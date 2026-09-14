@@ -523,6 +523,29 @@ Rules the runner enforces:
 6. **The outcome is derived, never asserted.** `failed` when any stage failed,
    `partial` when any stage was blocked or left unattempted, otherwise
    `succeeded`.
+7. **A timed-out stage stops its whole process tree.** The stage runs in its
+   own session, so a timeout signals the process group: SIGTERM, then SIGKILL.
+   A supervisor stage that leaves grandchildren behind would hold their ports
+   and poison the next campaign.
+8. **The stage environment matches the repository's own.** The interpreter's
+   `bin` directory goes first on `PATH`, so a console script beside that
+   interpreter resolves exactly as it does under `uv run`.
+
+## Known gap: the target stack is a supervisor, not a command
+
+`target_stack` is declared as a blocking command, but `mini_agents.kernel.stack`
+supervises the six MCP servers and OGX in the foreground and never exits. As a
+blocking stage it can only ever time out.
+
+`src/asago_orch/targets/stack.py` already implements the lifecycle the stage
+needs: start the servers as process groups, wait for health, and stop them with
+SIGTERM then SIGKILL. The next step is to register `target_stack` as an
+`in_process` stage that starts the stack and stops it when the campaign ends,
+rather than running the supervisor as a command.
+
+Measured 2026-09-14 against the live target: with the process-group fix in
+place, a `target_stack` timeout leaves no `ogx` process running and the
+pre-existing stack on the machine is unaffected.
 
 ## Verified: real target discovery through the orchestrator
 
@@ -607,15 +630,25 @@ moved since the pin was written.
 
 ## Next steps
 
-1. Implement the `repos/` subprocess adapters so each external command line
+1. Register `target_stack` as an `in_process` stage built on
+   `targets/stack.py`, so the stack starts and stops with the campaign instead
+   of running as a blocking command. See
+   [Known gap](#known-gap-the-target-stack-is-a-supervisor-not-a-command).
+2. Implement the `repos/` subprocess adapters so each external command line
    lives in one place with its own test.
-2. Implement `campaign/stages.py`: per-stage artifact discovery and collection
+3. Implement `campaign/stages.py`: per-stage artifact discovery and collection
    into the campaign ledger, including the hash verification of copied
    artifacts.
-3. Run one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6, with
+4. Run one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6, with
    the ledger and no scoring.
-4. Configure `ASAGO_ORCH_GARAK_PYTHON` or the Stage 6 interpreter so the
+5. Configure `ASAGO_ORCH_GARAK_PYTHON` or the Stage 6 interpreter so the
    `execution` stage can leave `blocked`.
-5. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
-6. Add CI that runs `ruff` and the unit suite, plus a jobs that exercise the
+6. Report the `ogx` launch fallback to `mini-agents`: `stack.py` falls back to
+   `python -m ogx`, but `ogx` ships no `__main__.py`, so that fallback can
+   never work. It only succeeds today because `uv run` puts the environment's
+   `bin` directory on `PATH`. asago-orch now does the same, so nothing is
+   blocked, but the fallback remains wrong for anyone invoking the interpreter
+   by absolute path.
+7. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
+8. Add CI that runs `ruff` and the unit suite, plus a job that exercises the
    `doctor` command against the sibling checkouts.

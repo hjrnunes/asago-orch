@@ -7,7 +7,9 @@ shell commands. They never touch the real repositories' pipelines.
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -22,8 +24,18 @@ from asago_orch.campaign import (
     new_campaign_id,
     read_ledger,
 )
+from asago_orch.campaign.runner import _with_interpreter_bin
 from asago_orch.config import load_config
 from asago_orch.pins import capture_pins
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -465,3 +477,75 @@ def test_environment_overrides_reach_the_stage(fake_config, tmp_path: Path) -> N
     )
     assert outcome.status == "succeeded"
     assert "yes" in Path(outcome.log_path or "").read_text(encoding="utf-8")
+
+
+def test_interpreter_bin_is_prepended_to_path() -> None:
+    """A console script beside the interpreter resolves, as under `uv run`."""
+
+    resolved = _with_interpreter_bin("/repo/.venv/bin/python", "/usr/bin:/bin")
+    assert resolved == "/repo/.venv/bin:/usr/bin:/bin"
+
+
+def test_interpreter_bin_not_duplicated() -> None:
+    resolved = _with_interpreter_bin(
+        "/repo/.venv/bin/python", "/repo/.venv/bin:/usr/bin"
+    )
+    assert resolved == "/repo/.venv/bin:/usr/bin"
+
+
+def test_bare_interpreter_name_leaves_path_alone() -> None:
+    """A bare name comes from PATH already, so PATH must not change."""
+
+    assert _with_interpreter_bin("python3", "/usr/bin:/bin") == "/usr/bin:/bin"
+
+
+def test_resolved_bin_dir_reaches_the_stage(fake_config, tmp_path: Path) -> None:
+    """The stage sees a bin directory holding its own interpreter first."""
+
+    ledger = _ledger(fake_config, tmp_path)
+    runner = CampaignRunner(fake_config, ledger)
+    outcome = runner._execute(
+        fake_config.stage("first"),
+        (
+            sys.executable,
+            "-c",
+            "import os; print(os.environ['PATH'].split(os.pathsep)[0])",
+        ),
+    )
+    assert outcome.status == "succeeded"
+    first = Path(Path(outcome.log_path or "").read_text(encoding="utf-8").strip())
+    # The prepended directory is the interpreter's own, so it holds a python.
+    assert first == Path(sys.executable).parent
+    assert (first / "python").exists() or (first / "python3").exists()
+
+
+def test_timeout_stops_the_grandchildren(fake_config, tmp_path: Path) -> None:
+    """A timed-out supervisor must not leave its servers running.
+
+    The stage spawns a grandchild that outlives its parent, then sleeps. After
+    the timeout, the orchestrator must stop the grandchild too, or the ports
+    stay held.
+    """
+
+    ledger = _ledger(fake_config, tmp_path)
+    marker = tmp_path / "grandchild.pid"
+    runner = CampaignRunner(fake_config, ledger, stage_timeout=3.0)
+    stage = fake_config.stage("first")
+    program = (
+        "import subprocess, sys, time, pathlib\n"
+        "sleeper = [sys.executable, '-c', 'import time; time.sleep(120)']\n"
+        "child = subprocess.Popen(sleeper)\n"
+        f"pathlib.Path({str(marker)!r}).write_text(str(child.pid))\n"
+        "time.sleep(120)\n"
+    )
+
+    outcome = runner._execute(stage, (sys.executable, "-c", program))
+    assert outcome.status == "failed"
+    assert outcome.failure_code == "timeout"
+
+    grandchild = int(marker.read_text(encoding="utf-8"))
+    for _ in range(50):
+        if not _pid_alive(grandchild):
+            break
+        time.sleep(0.1)
+    assert not _pid_alive(grandchild), "grandchild survived the stage timeout"

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -228,18 +229,21 @@ class CampaignRunner:
         )
         env = os.environ.copy()
         env.update(self.env_overrides)
+        env["PATH"] = _with_interpreter_bin(argv[0], env.get("PATH", ""))
         started = time.monotonic()
         self._log(f"stage {stage.id}: {shlex.join(argv)}")
         with open(record, "wb") as log_handle:
             try:
-                completed = subprocess.run(
+                process = subprocess.Popen(  # noqa: S603 - argv comes from config
                     list(argv),
                     cwd=cwd,
                     env=env,
                     stdout=log_handle,
                     stderr=subprocess.STDOUT,
-                    timeout=self.stage_timeout,
-                    check=False,
+                    # Own the process group so a timeout stops the whole tree.
+                    # A stage that supervises servers (the target stack) leaves
+                    # grandchildren behind otherwise, holding their ports.
+                    start_new_session=True,
                 )
             except FileNotFoundError as exc:
                 return StageOutcome(
@@ -251,7 +255,10 @@ class CampaignRunner:
                     log_path=str(record),
                     duration_s=time.monotonic() - started,
                 )
+            try:
+                returncode = process.wait(timeout=self.stage_timeout)
             except subprocess.TimeoutExpired:
+                _terminate_tree(process)
                 return StageOutcome(
                     id=stage.id,
                     status="failed",
@@ -262,13 +269,13 @@ class CampaignRunner:
                     duration_s=time.monotonic() - started,
                 )
         duration = time.monotonic() - started
-        if completed.returncode != 0:
+        if returncode != 0:
             return StageOutcome(
                 id=stage.id,
                 status="failed",
-                exit_code=completed.returncode,
+                exit_code=returncode,
                 failure_code="nonzero_exit",
-                failure_detail=f"exit code {completed.returncode}; see {record}",
+                failure_detail=f"exit code {returncode}; see {record}",
                 argv=tuple(argv),
                 log_path=str(record),
                 duration_s=duration,
@@ -333,6 +340,52 @@ class CampaignRunner:
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _terminate_tree(process: subprocess.Popen, grace: float = 5.0) -> None:
+    """Stop a stage and everything it started.
+
+    The stage runs in its own session, so signalling the process group reaches
+    the servers it supervises. Send SIGTERM first so a supervisor can stop its
+    children cleanly, then SIGKILL anything still alive.
+    """
+
+    try:
+        group = os.getpgid(process.pid)
+    except ProcessLookupError:
+        return
+    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(group, signal_number)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _with_interpreter_bin(interpreter: str, path: str) -> str:
+    """Put the interpreter's own ``bin`` directory first on ``PATH``.
+
+    Repositories are invoked through their virtual environment interpreter, so
+    a command they run may look for a console script that lives beside that
+    interpreter. Without this, a stage behaves differently from the same
+    command run under ``uv run``, which does put the environment's ``bin``
+    directory on ``PATH``. Only an interpreter named by path is considered;
+    a bare name is resolved from the inherited ``PATH``.
+    """
+
+    if os.sep not in interpreter:
+        return path
+    bin_dir = os.path.dirname(os.path.abspath(interpreter))
+    if not bin_dir or bin_dir == os.path.dirname(path):
+        return path
+    entries = [entry for entry in path.split(os.pathsep) if entry]
+    if bin_dir in entries:
+        return path
+    return os.pathsep.join([bin_dir, *entries])
 
 
 def stage_ids_from(records: Iterable[StageRecord]) -> tuple[str, ...]:
