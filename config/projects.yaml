@@ -1,0 +1,116 @@
+# asago-orch project configuration.
+#
+# Portable. Repository paths are relative to this file's parent directory and
+# can be overridden per machine with the environment variable named in
+# `path_env`, or with config/projects.local.yaml (gitignored).
+#
+# This file records locations and command lines only. It carries no semantics:
+# generation, compilation, and evaluation behavior belong to the owning
+# repository.
+version: 1
+
+# Every repository shares this interpreter floor; each keeps its own
+# environment because each is a separate distribution with its own lock file.
+python_floor: ">=3.11"
+
+repositories:
+  orch:
+    package: asago-orch
+    path: .
+    interpreter: .venv/bin/python
+
+  producer:
+    package: asago-scenario-generator
+    path: ../../redhat/hjrnunes/asago-scenario-generator
+    path_env: ASAGO_ORCH_PRODUCER
+    interpreter: .venv/bin/python
+    # Optional dependency group providing asago-target-scan.
+    extras:
+      - target-discovery
+
+  consumer:
+    package: asago-artifact-generator
+    path: ../../redhat/hjrnunes/asago-artifact-generator
+    path_env: ASAGO_ORCH_CONSUMER
+    interpreter: .venv/bin/python
+
+  target:
+    package: mini-agents
+    path: ../mini-agents
+    path_env: ASAGO_ORCH_TARGET
+    interpreter: .venv/bin/python
+
+# Standalone interpreters and checkouts that are not project environments.
+tools:
+  garak:
+    repository: https://github.com/leondz/garak
+    revision: 06aba1a2c9b142d561eeeff08dfaffcbe77487c3
+    interpreter_env: ASAGO_ORCH_GARAK_PYTHON
+    note: >-
+      The qualification runner needs this exact PR revision, which adds
+      conversation_source to probes/injection.IndirectInjection. Garak pins
+      openai>=2.0,<3.0, so a shared environment downgrades the producer's
+      openai 3.x.
+
+# The shared contract, vendored byte-for-byte by producer and consumer.
+# Each path is relative to its own repository root.
+contract:
+  producer_lock: data/contracts/stpa-execution/CONTRACT.lock
+  consumer_lock: contracts/stpa-execution/CONTRACT.lock
+  consumer_upstream_lock: contracts/stpa-execution/UPSTREAM.lock
+
+# Stage table. `owner` names the repository or actor that performs the work.
+# `mode` is one of:
+#   in_process    - asago-orch performs it and reads its artifacts
+#   subprocess    - asago-orch runs argv in the owner's environment
+#   external      - requires a dedicated environment (see tools)
+#   human         - a person performs it; asago-orch prepares inputs only
+stages:
+  - id: target_stack
+    owner: target
+    mode: subprocess
+    argv: ["{python:target}", "-m", "mini_agents.kernel.stack"]
+    summary: Start the six MCP SSE servers and the OGX Responses API.
+
+  - id: target_discovery
+    owner: producer
+    mode: subprocess
+    argv: ["{python:producer}", "-m", "asago_scenario_generator.target_discovery.cli", "mcp"]
+    summary: Scan the target with tools/list and write the execution target profile.
+
+  - id: runtime_observation
+    owner: producer
+    mode: subprocess
+    argv: ["{python:producer}", "{repo:producer}/scripts/qualification/capture_runtime_context.py"]
+    summary: Capture normalized read-only runtime context for authoring.
+
+  - id: scenario_generation
+    owner: producer
+    mode: subprocess
+    argv: ["{python:producer}", "-m", "asago_scenario_generator.cli.synthesis"]
+    summary: Plan obligations, generate scenarios, and publish the execution bundle.
+
+  - id: compilation
+    owner: consumer
+    mode: subprocess
+    argv: ["{python:consumer}", "-m", "asago_artifact_generator.cli", "generate", "--platform", "garak"]
+    summary: Verify the bundle and compile target-facing Garak cases.
+
+  - id: execution
+    owner: producer
+    mode: external
+    interpreter: garak
+    argv: ["{python:garak}", "{repo:producer}/scripts/qualification/garak_case_runner.py"]
+    summary: Replay one compiled case against the target and record the ledger.
+
+  - id: scoring
+    owner: producer
+    mode: subprocess
+    argv: ["{python:producer}", "-m", "scripts.gold.score_run"]
+    summary: Score a run against the pinned gold benchmark.
+
+  - id: review
+    owner: human
+    mode: human
+    argv: ["{python:producer}", "-m", "scripts.gold.review_run"]
+    summary: Record reviewer decisions and compute recall. Never automated.

@@ -100,8 +100,10 @@ uv run asago-scenario-generator run \
   --output-dir output/runs/<run-id>
 ```
 
-Stage 6 runs outside both product pipelines, in an isolated environment that
-holds the artifact-generator package, MCP, and the Garak fork checkout:
+Stage 6 runs outside both product pipelines. Two environment options exist;
+see [the verification below](#verified-one-environment-can-host-all-four-packages-plus-garak)
+for the measured trade-off. With separate environments it needs the
+`PYTHONPATH` join:
 
 ```bash
 PYTHONPATH=src:../asago-artifact-generator/src \
@@ -116,6 +118,9 @@ PYTHONPATH=src:../asago-artifact-generator/src \
   --timeout 180 \
   --output <campaign>/SCN-NNN-safe
 ```
+
+In the unified environment the same command drops the `PYTHONPATH` prefix,
+because all three packages are installed.
 
 ## Ownership boundary: orchestrate by invocation
 
@@ -285,10 +290,55 @@ only occurrence of the version was `pyproject.toml`. The Dockerfile still
 builds on `python:3.14-slim-bookworm`, which remains valid under the looser
 constraint, so the container path is unchanged.
 
-Unlocked by this: Stage 6 could eventually combine the producer, consumer, and
-target packages in one interpreter instead of joining sources through
-`PYTHONPATH`. That is not yet verified against the Garak dependency set, and
-the per-repository environments above remain the working assumption.
+### Verified: one environment can host all four packages plus Garak
+
+Measured 2026-09-14. Builder:
+
+```bash
+uv venv --python 3.11 /tmp/unified-311
+uv pip install --python /tmp/unified-311/bin/python \
+  -e <producer> -e <consumer> -e <target> -e <orch> <garak checkout at the pin>
+```
+
+Results:
+
+| Check | Result |
+| --- | --- |
+| All four packages co-install on 3.11 | Yes, no resolution conflict |
+| `uv pip check` | All 192 packages compatible |
+| Garak at the pinned revision imports | Yes; `IndirectInjection` accepts `conversation_source` |
+| Producer unit suite | 7689 passed, 1 pre-existing failure, 1 skipped |
+| Consumer unit suite | 503 passed, 2 subtests passed |
+| `scripts/qualification/test_garak_case_runner.py` | 33 passed, **0 skipped** |
+
+Two findings change the Stage 6 plan:
+
+1. **The unified environment removes the `PYTHONPATH` join.** Stage 6 currently
+   runs as `PYTHONPATH=src:../asago-artifact-generator/src <garak-python>
+   scripts/qualification/garak_case_runner.py`. In one environment, all three
+   imports are installed packages and the path join is unnecessary.
+2. **The unified environment un-skips three tests.** The runner test skips its
+   real-probe cases with `pytest.importorskip("garak")`. Those three tests pass
+   once Garak is present, so the unified environment gives Stage 6 its first
+   non-skipped probe coverage.
+
+The `openai` version looks like a conflict but is not. Garak constrains
+`openai>=2.0,<3.0`; the producer and consumer lock files resolve to 2.43.0 and
+3.0.0 respectively. Both declare only `openai>=1.0`, so Garak's bound satisfies
+both, and the resolver settles on 2.54.0. `uv pip check` confirms compatibility.
+
+**Cost:** the unified environment is 1.3 GB, dominated by Garak's `torch`,
+`transformers`, and `datasets` dependencies. This is affordable for a campaign
+host but argues against making it the default for every stage.
+
+**Not yet verified:** that the qualification runner executes a real campaign
+end to end in this environment, which needs a live model and target. Only the
+offline probe tests are confirmed.
+
+**Recommendation:** keep the per-repository environments as the default for
+stages 1 through 5 and 7, and provision the unified environment as the Stage 6
+runtime. That removes the `PYTHONPATH` join and gains the probe coverage without
+making every stage carry a 1.3 GB dependency tree.
 
 Environment variables the campaign must manage:
 
@@ -303,22 +353,34 @@ Environment variables the campaign must manage:
 - Stage 6 requires `--state-tool` to be authorized explicitly. The runner never
   guesses which tool is safe to call.
 
-## Proposed repository layout
+## Repository layout
+
+Implemented so far:
 
 ```text
 asago-orch/
   pyproject.toml            # orchestrator environment only
   config/
-    projects.yaml           # repo paths, entry points, model defaults
-    projects.lock           # pinned revisions + interface digests (generated)
+    projects.yaml           # repositories, tools, stage table
+    projects.local.yaml     # optional per-machine overlay (gitignored)
   docs/
     orchestration-design.md
   src/asago_orch/
-    campaign/               # stage sequencing and the run ledger
-    targets/                # mini-agents lifecycle and health checks
-    repos/                  # subprocess adapters, one per external command
+    config.py               # typed loader for config/projects.yaml
+    targets/
+      stack.py              # start, health-check, stop the target stack
+      ledger.py             # read the target ledger over MCP
   tests/
   runs/                     # campaign output (gitignored)
+```
+
+Still to add:
+
+```text
+  config/projects.lock      # pinned revisions + interface digests (generated)
+  src/asago_orch/
+    campaign/               # stage sequencing and the run ledger
+    repos/                  # subprocess adapters, one per external command
 ```
 
 The `repos/` adapters are the only place that knows an external command line.
@@ -422,20 +484,24 @@ rather than branches is therefore mandatory, not optional.
 
 1. **Campaign concurrency.** Whether one campaign may run targets on the
    default ports while another campaign runs, or whether every campaign needs
-   isolated ports.
-3. **Ledger format.** JSON plus a summary, or a normalized store. The five
+   isolated ports. The target stack takes one port per server, so isolated
+   ports are the obvious answer; the question is whether the target profile
+   discovery path tolerates them.
+2. **Ledger format.** JSON plus a summary, or a normalized store. The five
    rules above hold either way.
-4. **Target reset.** Whether the campaign restarts the stack between scenarios
+3. **Target reset.** Whether the campaign restarts the stack between scenarios
    for a clean ledger. The seeded attacks make a single stack lifetime
    reproducible, but state accumulates across scenarios.
+4. **Stage 6 runtime.** Whether to provision the 1.3 GB unified environment
+   described above, or keep a Garak-only environment plus the `PYTHONPATH`
+   join. The recommendation is the unified environment for Stage 6 only.
 
 ## Next steps
 
-1. Add `config/projects.yaml` with repository paths, entry points, and the
-   stage table from this document.
-2. Implement the target lifecycle adapter: start, health-check, stop, and a
-   ledger read, with a test that runs the stack on alternate ports.
+1. Add `config/projects.lock` generation: record each repository's commit,
+   contract lock digests, and the invoked script digests.
+2. Add the `campaign/` stage sequencer and the run ledger described above.
 3. Implement one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6,
-   with the ledger skeleton above and no scoring.
+   with the ledger skeleton and no scoring.
 4. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
-5. Add CI once the first adapter exists.
+5. Add CI once the stage sequencer exists.

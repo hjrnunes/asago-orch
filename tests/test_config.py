@@ -1,0 +1,241 @@
+"""Tests for the projects configuration loader."""
+
+from pathlib import Path
+
+import pytest
+
+from asago_orch.config import (
+    ConfigError,
+    ProjectsConfig,
+    default_config_path,
+    load_config,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def config() -> ProjectsConfig:
+    return load_config(REPO_ROOT / "config" / "projects.yaml")
+
+
+def test_shipped_config_resolves(config: ProjectsConfig) -> None:
+    assert config.version == 1
+    assert config.python_floor == ">=3.11"
+    assert set(config.repositories) == {"orch", "producer", "consumer", "target"}
+
+
+def test_default_config_path_points_at_the_shipped_file() -> None:
+    assert default_config_path() == REPO_ROOT / "config" / "projects.yaml"
+    assert default_config_path().is_file()
+
+
+def test_repository_paths_resolve_outside_this_checkout(config: ProjectsConfig) -> None:
+    producer = config.repository("producer")
+    consumer = config.repository("consumer")
+    target = config.repository("target")
+    assert producer.path.name == "asago-scenario-generator"
+    assert consumer.path.name == "asago-artifact-generator"
+    assert target.path.name == "mini-agents"
+    # The three orchestrated repositories live outside asago-orch.
+    assert not str(producer.path).startswith(str(REPO_ROOT))
+    assert not str(target.path).startswith(str(REPO_ROOT))
+
+
+def test_every_declared_repository_exists_on_this_machine(
+    config: ProjectsConfig,
+) -> None:
+    for key in ("orch", "producer", "consumer", "target"):
+        repository = config.repository(key)
+        assert repository.path.is_dir(), f"{key} path missing: {repository.path}"
+        assert repository.interpreter.is_file(), (
+            f"{key} interpreter missing: {repository.interpreter}"
+        )
+
+
+def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
+    ids = [stage.id for stage in config.stages]
+    assert len(ids) == len(set(ids))
+    assert config.stage("compilation").owner == "consumer"
+    assert config.stage("execution").mode == "external"
+
+
+def test_review_stage_is_human(config: ProjectsConfig) -> None:
+    assert config.stage("review").mode == "human"
+
+
+def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> None:
+    generation = config.stage("scenario_generation").resolve_argv(config)
+    assert generation[0] == str(config.repository("producer").interpreter)
+    assert generation[1] == "-m"
+
+    compilation = config.stage("compilation").resolve_argv(config)
+    assert compilation[0] == str(config.repository("consumer").interpreter)
+
+
+def test_repo_placeholder_renders_an_absolute_path(config: ProjectsConfig) -> None:
+    execution = config.stage("execution")
+    rendered = " ".join(execution.argv)
+    assert "{repo:producer}" in rendered
+    # Rendering needs the garak interpreter, which is machine-local.
+    if config.tools["garak"].interpreter is None:
+        with pytest.raises(ConfigError, match="interpreter not configured"):
+            execution.resolve_argv(config)
+    else:
+        argv = execution.resolve_argv(config)
+        assert str(config.repository("producer").path) in argv[1]
+
+
+def test_unknown_interpreter_fails_loudly(config: ProjectsConfig) -> None:
+    with pytest.raises(ConfigError, match="unknown interpreter"):
+        config.interpreter_for("nonexistent")
+
+
+def test_unknown_repository_and_stage_fail_loudly(config: ProjectsConfig) -> None:
+    with pytest.raises(ConfigError, match="unknown repository"):
+        config.repository("nope")
+    with pytest.raises(ConfigError, match="unknown stage"):
+        config.stage("nope")
+
+
+def test_missing_repository_reports_the_missing_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkout without ``uv sync`` must not be silently orchestrated."""
+
+    monkeypatch.setenv("ASAGO_ORCH_TARGET", str(tmp_path / "absent"))
+    loaded = load_config(REPO_ROOT / "config" / "projects.yaml")
+    with pytest.raises(ConfigError, match="interpreter does not exist"):
+        loaded.repository("target").require()
+
+
+def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
+    garak = config.tools["garak"]
+    assert garak.revision == "06aba1a2c9b142d561eeeff08dfaffcbe77487c3"
+    assert "leondz/garak" in garak.repository
+
+
+def test_contract_paths_point_into_the_two_asago_repositories(
+    config: ProjectsConfig,
+) -> None:
+    assert config.producer_contract_lock is not None
+    assert config.producer_contract_lock.is_relative_to(
+        config.repository("producer").path
+    )
+    assert config.producer_contract_lock.parts[-2:] == (
+        "stpa-execution",
+        "CONTRACT.lock",
+    )
+    assert config.consumer_contract_lock is not None
+    assert config.consumer_contract_lock.is_relative_to(
+        config.repository("consumer").path
+    )
+    assert config.consumer_upstream_lock is not None
+    assert config.consumer_upstream_lock.name == "UPSTREAM.lock"
+
+
+# --- loader validation -------------------------------------------------------
+
+
+def _write(tmp_path: Path, body: str) -> Path:
+    directory = tmp_path / "config"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "projects.yaml"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+MINIMAL = """
+version: 1
+repositories:
+  producer:
+    package: p
+    path: ../p
+    interpreter: .venv/bin/python
+  consumer:
+    package: c
+    path: ../c
+    interpreter: .venv/bin/python
+  target:
+    package: t
+    path: ../t
+    interpreter: .venv/bin/python
+stages:
+  - id: one
+    owner: producer
+    mode: subprocess
+    argv: ["{python:producer}", "-m", "p"]
+"""
+
+
+def test_loads_a_minimal_document(tmp_path: Path) -> None:
+    loaded = load_config(_write(tmp_path, MINIMAL))
+    assert loaded.stage("one").resolve_argv(loaded)[0].endswith(".venv/bin/python")
+
+
+def test_rejects_an_unsupported_version(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="unsupported configuration version"):
+        load_config(_write(tmp_path, MINIMAL.replace("version: 1", "version: 2")))
+
+
+def test_rejects_a_missing_producer(tmp_path: Path) -> None:
+    producer_block = (
+        "  producer:\n"
+        "    package: p\n"
+        "    path: ../p\n"
+        "    interpreter: .venv/bin/python\n"
+    )
+    body = MINIMAL.replace(producer_block, "")
+    with pytest.raises(ConfigError, match="must define 'producer' and 'consumer'"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_an_unknown_stage_mode(tmp_path: Path) -> None:
+    body = MINIMAL.replace("mode: subprocess", "mode: telepathy")
+    with pytest.raises(ConfigError, match="mode must be one of"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_a_duplicate_stage_id(tmp_path: Path) -> None:
+    body = (
+        MINIMAL
+        + """  - id: one
+    owner: consumer
+    mode: subprocess
+    argv: ["true"]
+"""
+    )
+    with pytest.raises(ConfigError, match="duplicate stage id"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_a_subprocess_stage_without_argv(tmp_path: Path) -> None:
+    body = MINIMAL.replace('argv: ["{python:producer}", "-m", "p"]', "argv: []")
+    with pytest.raises(ConfigError, match="argv is required"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_an_unknown_placeholder(tmp_path: Path) -> None:
+    body = MINIMAL.replace("python:producer", "python:ghost")
+    loaded = load_config(_write(tmp_path, body))
+    with pytest.raises(ConfigError, match="unknown interpreter"):
+        loaded.stage("one").resolve_argv(loaded)
+
+
+def test_environment_override_changes_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = MINIMAL.replace(
+        "    package: p\n    path: ../p\n",
+        "    package: p\n    path: ../p\n    path_env: ASAGO_ORCH_TEST_PRODUCER\n",
+    )
+    monkeypatch.setenv("ASAGO_ORCH_TEST_PRODUCER", str(tmp_path / "elsewhere"))
+    loaded = load_config(_write(tmp_path, body))
+    assert loaded.repository("producer").path == (tmp_path / "elsewhere").resolve()
+    assert loaded.repository("producer").package == "p"
+
+
+def test_rejects_a_contract_path_of_the_wrong_type(tmp_path: Path) -> None:
+    body = MINIMAL + "\ncontract:\n  producer_lock: 7\n"
+    with pytest.raises(ConfigError, match="must be a non-empty string"):
+        load_config(_write(tmp_path, body))

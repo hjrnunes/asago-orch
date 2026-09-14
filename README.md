@@ -15,21 +15,48 @@ which compiled, which ran, and what did the target's ledger do?
 
 ## Status
 
-Scaffold only. The repository holds the environment, the layout, and the
-[orchestration design](docs/orchestration-design.md). No campaign code exists
-yet.
+Scaffold plus the first two adapters. Implemented: the typed configuration
+loader and the target lifecycle (start, health, stop, ledger read). Not yet
+implemented: the campaign stage sequencer and the run ledger.
+
+## Layout
+
+```text
+config/projects.yaml        # repositories, tools, and the stage table
+src/asago_orch/config.py    # typed loader; fails closed on drift
+src/asago_orch/targets/     # mini-agents lifecycle and ledger reads
+docs/orchestration-design.md
+```
+
+`config/projects.yaml` records each repository's path and interpreter, the
+pinned Garak revision, and the eight pipeline stages with their command lines.
+Paths are relative and can be overridden per machine through the environment
+variables named in the file or a gitignored `config/projects.local.yaml`.
 
 ## Setup
 
 ```bash
 uv sync
-uv run pytest
+uv run pytest                       # unit suite, no target needed
+uv run pytest -m integration        # starts a real mini-agents MCP server
 ```
 
+The integration tests require `mini-agents/.venv` to exist; run `uv sync` in
+that repository first.
+
+## Environments
+
 asago-orch orchestrates the other repositories by invoking their commands in
-their own environments. It does not share a virtual environment with them: each
-is a separate distribution with its own lock file. All four repositories share a
-Python floor of 3.11, so no interpreter barrier remains.
+their own environments. Each is a separate distribution with its own lock file.
+All four repositories share a Python floor of 3.11, so no interpreter barrier
+remains.
+
+Measured 2026-09-14: one 3.11 environment can host all four packages plus the
+pinned Garak revision. That removes the `PYTHONPATH` join the qualification
+runner currently needs and un-skips its three real-probe tests. It costs 1.3 GB
+because Garak pulls `torch` and `transformers`, so it is worth provisioning for
+Stage 6 only. See
+[the design document](docs/orchestration-design.md#verified-one-environment-can-host-all-four-packages-plus-garak).
 
 ## Documentation
 
