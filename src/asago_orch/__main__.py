@@ -40,6 +40,47 @@ def _add_config_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_stage_arg_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--stage-arg",
+        action="append",
+        default=None,
+        metavar="STAGE=ARG",
+        dest="stage_args",
+        help=(
+            "Append one argument to a stage's command line. Repeat the flag per "
+            "argument, in order: --stage-arg scenario_generation=--use-case "
+            "--stage-arg scenario_generation=refund"
+        ),
+    )
+
+
+def parse_stage_args(
+    values: Sequence[str] | None, config: ProjectsConfig
+) -> dict[str, list[str]]:
+    """Turn repeated ``STAGE=ARG`` flags into per-stage extra arguments.
+
+    Fails closed on a malformed flag or an unknown stage id, so a typo cannot
+    silently drop an argument.
+    """
+
+    grouped: dict[str, list[str]] = {}
+    for value in values or ():
+        stage_id, separator, argument = value.partition("=")
+        if not separator or not stage_id:
+            raise ConfigError(
+                f"--stage-arg expects STAGE=ARG, got {value!r} "
+                "(use --stage-arg stage=--flag --stage-arg stage=value)"
+            )
+        if not config.has_stage(stage_id):
+            known = ", ".join(stage.id for stage in config.stages)
+            raise ConfigError(
+                f"unknown stage {stage_id!r} in --stage-arg; known: {known}"
+            )
+        grouped.setdefault(stage_id, []).append(argument)
+    return grouped
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="asago-orch",
@@ -75,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan = subparsers.add_parser("plan", help="Resolve stages without running them.")
     _add_config_flag(plan)
     plan.add_argument("--only", nargs="*", default=None, help="Stage ids to include.")
+    _add_stage_arg_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Ledger root."
     )
@@ -83,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = subparsers.add_parser("run", help="Execute a campaign and write its ledger.")
     _add_config_flag(run)
     run.add_argument("--only", nargs="*", default=None, help="Stage ids to run.")
+    _add_stage_arg_flag(run)
     run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Ledger root."
     )
@@ -284,31 +327,44 @@ def _new_ledger(
 
 def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
+    # Validate every argument before creating the ledger, so a rejected flag
+    # leaves no campaign directory behind.
+    extra_argv = _extra_argv(args, config)
     ledger = _new_ledger(config, args, args.only)
     print(f"campaign: {ledger.campaign_id}")
     print(f"ledger:   {ledger.path}")
 
-    for stage in config.stages:
-        if args.only and stage.id not in args.only:
-            continue
-        try:
-            argv = stage.resolve_argv(config)
-            rendered = " ".join(argv)
-            mark = "ok "
-        except ConfigError as exc:
-            rendered = str(exc)
+    runner = CampaignRunner(config, ledger, extra_argv=extra_argv)
+    for outcome in runner.plan(args.only):
+        stage = config.stage(outcome.id)
+        if outcome.status == "blocked":
             mark = "BLOCKED"
-        print(f"  {mark} {stage.id:20s} [{stage.mode}/{stage.owner}] {rendered}")
+            rendered = outcome.failure_detail or outcome.failure_code or "blocked"
+        else:
+            mark = "ok "
+            rendered = " ".join(outcome.argv)
+        print(f"  {mark} {outcome.id:20s} [{stage.mode}/{stage.owner}] {rendered}")
     return 0
+
+
+def _extra_argv(
+    args: argparse.Namespace, config: ProjectsConfig
+) -> dict[str, list[str]]:
+    try:
+        return parse_stage_args(getattr(args, "stage_args", None), config)
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
+    extra_argv = _extra_argv(args, config)
     ledger = _new_ledger(config, args, args.only)
     runner = CampaignRunner(
         config,
         ledger,
         dry_run=args.dry_run,
+        extra_argv=extra_argv,
         log=lambda message: print(f"  {message}"),
         **({"stage_timeout": args.timeout} if args.timeout else {}),
     )

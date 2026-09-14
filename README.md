@@ -61,6 +61,17 @@ uv run python -m asago_orch run --dry-run     # record the plan in the ledger
 uv run python -m asago_orch run --only target_stack target_discovery
 ```
 
+Supply a run's own arguments without editing the configured command line. Each
+`--stage-arg` appends one argument to one stage, in the order you write them:
+
+```bash
+uv run python -m asago_orch run --only target_discovery \
+  --stage-arg target_discovery=--target-id \
+  --stage-arg target_discovery=mini-klarna-safe \
+  --stage-arg target_discovery=--server-url \
+  --stage-arg target_discovery=http://127.0.0.1:8888/sse
+```
+
 `run` writes `runs/<campaign-id>/campaign.json` and one log per stage. It stops
 at the first failure or blocked stage unless you pass `--keep-going`. A stage
 whose interpreter is unconfigured is reported as `blocked`, not `failed`,

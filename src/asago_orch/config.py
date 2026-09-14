@@ -144,6 +144,9 @@ class ProjectsConfig:
         known = ", ".join(stage.id for stage in self.stages)
         raise ConfigError(f"unknown stage '{stage_id}' (known: {known})")
 
+    def has_stage(self, stage_id: str) -> bool:
+        return any(stage.id == stage_id for stage in self.stages)
+
     def interpreter_for(self, key: str) -> str:
         """Resolve a ``{python:key}`` placeholder for a repository or a tool."""
 
