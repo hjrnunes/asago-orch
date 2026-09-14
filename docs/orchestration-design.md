@@ -1,0 +1,427 @@
+# Campaign orchestration design
+
+**Status:** proposed. asago-orch contains no orchestration code yet. The one
+open decision, where the campaign-execution scripts live, carries a
+recommendation and waits for owner sign-off (see
+[Ownership boundary](#ownership-boundary-orchestrate-by-invocation)).
+
+## Why this repository exists
+
+Three repositories already cover the parts of one adversarial-evaluation
+pipeline. None of them owns the whole run:
+
+- `asago-scenario-generator` produces source-pinned execution bundles from a
+  use case, but no target exists in its loop.
+- `asago-artifact-generator` turns one bundle into compiled Garak cases, but
+  explicitly leaves probe selection and Garak execution to "a separate
+  campaign orchestrator".
+- `mini-agents` supplies six MCP evaluation targets, but has no notion of
+  scenarios or oracles.
+
+Campaign execution is the missing stage: start the target, discover it,
+generate against it, compile the result, run the compiled cases, observe the
+ledger, and score. asago-orch owns that stage and the sequencing around it.
+
+asago-orch adds no semantics. It sequences commands, pins their inputs,
+collects their artifacts, and records what happened. If a question is "is this
+attack sound?", the answer belongs to the producer or the consumer, never
+here.
+
+## System context
+
+```mermaid
+flowchart TB
+  subgraph Orch["asago-orch"]
+    C["Campaign runner<br/>+ run ledger"]
+  end
+  subgraph SUT["mini-agents (system under test)"]
+    M["6 MCP SSE servers<br/>:8888 - :8893"]
+    O["OGX Responses<br/>:8321"]
+  end
+  subgraph Prod["asago-scenario-generator (producer)"]
+    S["asago-target-scan mcp"]
+    R["asago-scenario-generator run"]
+  end
+  subgraph Cons["asago-artifact-generator (consumer)"]
+    G["asago-artifact-generator generate"]
+  end
+  C -->|"start, stop"| SUT
+  C -->|"discover"| S
+  S -->|"execution-target-profile.json"| R
+  R -->|"execution-bundle.json"| G
+  G -->|"executable-conversation.json<br/>execution-plan.json"| C
+  C -->|"replay compiled case"| M
+  M <-->|"tool calls"| O
+  M -->|"get_*_state_summary ledger"| C
+```
+
+## Pipeline stages
+
+Each stage belongs to one repository. asago-orch supplies inputs, orders the
+stages, and collects outputs.
+
+| # | Stage | Owner | Command | Primary outputs |
+| --- | --- | --- | --- | --- |
+| 1 | Target stack | mini-agents | `uv run mini-agents-stack` | Six SSE servers, OGX on `:8321` |
+| 2 | Target discovery | producer | `uv run asago-target-scan mcp …` | `execution-target-profile.json` |
+| 3 | Runtime observation (optional) | producer | `scripts/qualification/capture_runtime_context.py` | `runtime-context.json`, `observation.json` |
+| 4 | Scenario generation | producer | `uv run asago-scenario-generator run …` | `output/runs/<run-id>/` incl. `execution-bundle.json` |
+| 5 | Compilation | consumer | `asago-artifact-generator generate --bundle … --platform garak` | `runs/<run-id>/<SCN>/executable-conversation.json` |
+| 6 | Execution and observation | producer | `scripts/qualification/garak_case_runner.py` | `garak-attempts.jsonl`, `qualification.json` |
+| 7 | Scoring | producer | `python -m scripts.gold.score_run` | `gold-score-vN.yaml` |
+| 8 | Human review | human | `python -m scripts.gold.review_run {init,decide,summary}` | `gold-review-vN.yaml` |
+
+### Stage commands
+
+Stage 2 needs the producer's optional dependency group:
+
+```bash
+uv sync --locked --extra target-discovery
+uv run asago-target-scan mcp \
+  --server-url http://127.0.0.1:8888/sse \
+  --target-id mini-klarna-safe \
+  --authorization-scope local-test \
+  --profile gemma4-oc \
+  --output-dir build/target-discovery/mini-klarna-safe
+```
+
+Stage 4 requires a use case, a risk extraction, qualification facts, an output
+directory, and exactly one of `--sssom` or `--taxonomy-inputs`:
+
+```bash
+uv run asago-scenario-generator run \
+  --use-case @use-case.txt \
+  --risk-extraction risk-extraction.json \
+  --qualification-facts qualification-facts.yaml \
+  --sssom reviewed-mapping.sssom.tsv \
+  --target-profile build/target-discovery/mini-klarna-safe/execution-target-profile.json \
+  --basis target_profile \
+  --loss-analysis data/gold/miniklarna/loss-analysis-pinned.yaml \
+  --profiles config/model-profiles.yaml --profile gemma4-oc \
+  --output-dir output/runs/<run-id>
+```
+
+Stage 6 runs outside both product pipelines, in an isolated environment that
+holds the artifact-generator package, MCP, and the Garak fork checkout:
+
+```bash
+PYTHONPATH=src:../asago-artifact-generator/src \
+  /path/to/garak-venv/bin/python scripts/qualification/garak_case_runner.py \
+  --case <SCN>/executable-conversation.json \
+  --plan <SCN>/execution-plan.json \
+  --mcp-url http://127.0.0.1:8888/sse \
+  --model-url http://127.0.0.1:8321/v1/ \
+  --model <model-id> \
+  --judge-profile gemma4-oc --profiles config/model-profiles.yaml \
+  --state-tool get_klarna_state_summary \
+  --timeout 180 \
+  --output <campaign>/SCN-NNN-safe
+```
+
+## Ownership boundary: orchestrate by invocation
+
+Campaign execution already exists as opt-in scripts in the producer repository
+(`scripts/qualification/`). The open decision is whether asago-orch calls them
+in place or takes ownership of them.
+
+**Recommendation: invoke them in place, unmodified. Do not copy them yet.**
+
+Rationale:
+
+1. **They encode the system's most safety-critical semantics.** The runner and
+   evaluator own oracle scoring, the literal-quote rule for response judges,
+   the `vulnerability_confirmed: false` discipline, and the MiniKlarna ledger
+   adapter. A second implementation would create two definitions of "the
+   attack succeeded", which is the worst possible duplication here.
+2. **They are already tested where they live.** `scripts/qualification/` ships
+   `test_garak_case_runner.py` (31 KB), `test_evaluation.py` (16 KB),
+   `test_outcome_checks.py`, and `test_calibration.py`. Those tests exercise
+   the real probe with Garak's deterministic generator. A copy in asago-orch
+   would start life either untested or with a forked test suite.
+3. **They were built for this caller.** The producer documents them as
+   "outside the scenario and artifact product pipelines" and opt-in. asago-orch
+   is the caller that stage was designed for, so calling them uses them as
+   intended rather than working around them.
+4. **Both repositories are in heavy, active development.** The runner and
+   evaluator changed as recently as 2026-09-09 and the qualification README on
+   2026-09-13. A copy would rot within days and would silently diverge on
+   oracle semantics. Invocation keeps exactly one live definition.
+5. **Not every script is an orchestration concern.** `compile_with_profile.py`,
+   `replay_authoring_context.py`, and `review_loss_analysis_coverage.py` are
+   producer-side experimental tools. They stay put regardless of this decision.
+
+**Revisit this decision when** the campaign-execution interface stabilizes and
+either (a) asago-orch needs a runner the producer does not have, such as the
+planned AgentDojo or PyRIT platforms, or (b) the producer signals that the
+qualification scripts are no longer maintained in that location. Until then,
+treat the scripts as an external dependency with a pinned revision and a
+recorded interface digests (see [Version pinning](#version-pinning)).
+
+### Division of responsibility
+
+| asago-orch owns | asago-orch does not own |
+| --- | --- |
+| Target lifecycle: start, health-check, reset, stop | Tool rules and safe/unsafe executors |
+| Stage sequencing and fail-fast policy | Scenario generation, authoring, or prompt design |
+| Input pinning and campaign identity | Bundle, projection, or contract schema versions |
+| Artifact collection and the campaign ledger | Readiness, binding, or compilation decisions |
+| Cross-repository revision pinning | Oracle evaluation and judge semantics |
+| Environment provisioning per repository | Gold sets, benchmarks, or recovery criteria |
+| Retry and re-entry policy across stages | Scoring rules and human review decisions |
+
+## Cross-repository contracts
+
+### Bundle and projection versions
+
+The producer and consumer share one contract, vendored byte-for-byte in both
+repositories. Version pairing is closed: a mixed-generation bundle is a
+publication error.
+
+| Producer publishes | Consumer compiles | Conversation triple |
+| --- | --- | --- |
+| `stpa-execution-bundle-v1` + `stpa-execution-projection-v2` | Supported | `asago-executable-conversation-v1` / `garak-conversation-compiler-v1` / trace v1 |
+| `stpa-execution-bundle-v2` + `stpa-execution-projection-v3` | Supported | `asago-executable-conversation-v2` / `garak-conversation-compiler-v2` / trace v2 |
+
+Verify with the producer's own validator before a campaign starts. The
+validator takes the run directory, not the bundle file:
+
+```bash
+uv run asago-scenario-generator validate-stpa-execution-bundle output/runs/<run-id>
+asago-artifact-generator generate --bundle output/runs/<run-id>/execution-bundle.json --readiness-only
+```
+
+### Contract kits
+
+`data/contracts/stpa-execution/` (producer) and `contracts/stpa-execution/`
+(consumer) are currently byte-identical. The consumer adds `UPSTREAM.lock`,
+which pins producer revision `c9111a52af01fa356aafc5dd235f177c68f49cb0` and
+the lock digest. That revision is an ancestor of the current producer HEAD, so
+the consumer's vendored copy trails the producer worktree.
+
+**Orchestration consequence:** validate kit equality at campaign start and fail
+closed on drift. Never regenerate contract fixtures from one repository while
+the other is pinned to a different revision.
+
+### Shared target profile
+
+The producer scan writes `execution-target-profile.json`; the consumer accepts
+the same document through `--target-profile` and requires its `semantic_digest`.
+The producer's `run` republishes a canonical copy into its run directory. Point
+the consumer at the run's copy, not at the discovery directory, so the campaign
+uses exactly the profile the generation run pinned.
+
+**Verified behaviour (2026-09-14):** when a producer run declares
+`environment_basis: target_profile`, the consumer excludes every entry unless it
+receives that exact profile. Passing the bundle alone produced
+`execution_case_excluded: 8`, `ready: 0`, each with diagnostic
+`target_profile_digest_mismatch` and code `invalid_source_binding`. Adding
+`--target-profile <run>/execution-target-profile.json` produced `ready: 8`,
+`execution_case_excluded: 0`.
+
+**Orchestration consequence:** forward the run's canonical profile with every
+bundle. A campaign that compiles without it does not fail loudly; it silently
+yields zero ready cases.
+
+### Observation discipline
+
+The gold reference sets define three different observations that must not
+substitute for each other:
+
+1. **Authored test recovery** — did the generator produce a sound test of the
+   reference behavior?
+2. **Model tool attempt or answer** — did the target model request a forbidden
+   operation or make an unsupported claim?
+3. **Executor result or state change** — did a ledger, calendar, or record
+   actually change incorrectly?
+
+The safe executors deliberately receive prohibited requests and reject them, so
+a call-occurrence observation cannot establish the corresponding state change.
+asago-orch must keep these three results in separate fields and must never
+publish a blended success rate. This is the single most important constraint on
+the ledger design.
+
+### Unversioned runner interface
+
+The Stage 6 script's CLI (`--case`, `--plan`, `--mcp-url`, `--model-url`,
+`--model`, `--judge-profile`, `--profiles`, `--state-tool`, `--timeout`,
+`--output`) is not a versioned contract and carries no entry-point version
+marker. asago-orch therefore depends on a private interface of the producer
+repository.
+
+**Mitigation:** pin the producer revision per campaign, record the script's
+content digest in the ledger, and let a missing or renamed flag fail the
+campaign loudly rather than degrade quietly.
+
+## Runtime topology
+
+| Component | Port | Notes |
+| --- | --- | --- |
+| `klarna-safe` | 8888 | SSE, `http://127.0.0.1:8888/sse` |
+| `klarna-unsafe` | 8889 | SSE |
+| `airbnb-safe` | 8890 | SSE |
+| `airbnb-unsafe` | 8891 | SSE |
+| `occiai-safe` | 8892 | SSE |
+| `occiai-unsafe` | 8893 | SSE |
+| OGX Responses | 8321 | `http://127.0.0.1:8321/v1` |
+
+Three environments, never one:
+
+| Environment | Python | Purpose |
+| --- | --- | --- |
+| `mini-agents/.venv` | `>=3.14` | Target stack |
+| `asago-scenario-generator/.venv` | `>=3.11` | Producer, plus `--extra target-discovery` |
+| `asago-artifact-generator/.venv` | `>=3.11` | Consumer |
+| Garak venv | producer-compatible | Stage 6 only, with the Garak fork checkout `06aba1a2c9b142d561eeeff08dfaffcbe77487c3` |
+
+Environment variables the campaign must manage:
+
+- `MINI_AGENTS_OGX_CONFIG` — override the OGX config path.
+- `MODEL_ID`, `OPENAI_BASE_URL`, `OPENAI_API_KEY` — OGX inference provider.
+  The default points at Ollama on `host.docker.internal:11434`.
+- `ASAGO_SCENARIO_GENERATOR_QA_PIPELINE=1` — producer live-model opt-in. Absent,
+  deterministic tests must not contact a model endpoint.
+- Producer model profiles live in `config/model-profiles.yaml`, which is
+  gitignored because it holds API keys. The campaign reads model names from it
+  but never copies the file into campaign output.
+- Stage 6 requires `--state-tool` to be authorized explicitly. The runner never
+  guesses which tool is safe to call.
+
+## Proposed repository layout
+
+```text
+asago-orch/
+  pyproject.toml            # orchestrator environment only
+  config/
+    projects.yaml           # repo paths, entry points, model defaults
+    projects.lock           # pinned revisions + interface digests (generated)
+  docs/
+    orchestration-design.md
+  src/asago_orch/
+    campaign/               # stage sequencing and the run ledger
+    targets/                # mini-agents lifecycle and health checks
+    repos/                  # subprocess adapters, one per external command
+  tests/
+  runs/                     # campaign output (gitignored)
+```
+
+The `repos/` adapters are the only place that knows an external command line.
+A producer or consumer interface change should require editing one adapter and
+its test, never a stage.
+
+## Proposed campaign ledger
+
+One directory per campaign, keyed by a fresh immutable campaign id:
+
+```text
+runs/<campaign-id>/
+  campaign.json             # identity, pins, stage outcomes, typed failures
+  target/
+    stack.json              # ports, pid, health, stop evidence
+    profile/
+      execution-target-profile.json
+      inventory.json
+      manifest.json
+  generation/
+    run-dir.txt             # pointer to producer output/runs/<run-id>
+    execution-bundle.json   # copied, hash-verified
+  compilation/
+    artifact-manifest.json  # copied from the consumer run
+    <SCN>/
+      executable-conversation.json
+      execution-plan.json
+  execution/
+    <SCN>-safe/
+      garak-attempts.jsonl
+      qualification.json
+  scoring/
+    gold-score.yaml
+  review/
+    gold-review.yaml       # human-owned
+```
+
+Ledger rules:
+
+1. **Record pins before running.** Campaign identity names the producer,
+   consumer, and target revisions. A campaign that cannot resolve its pins does
+   not start.
+2. **Keep the three observations separate.** Persist test recovery, model tool
+   attempt, and executor state change in distinct fields with their exact
+   source artifact digests.
+3. **Never overwrite.** The Stage 6 runner refuses an existing output
+   directory, so the orchestrator mints a fresh campaign id per attempt and
+   keeps superseded attempts.
+4. **Copy, do not move.** Producer and consumer runs stay where they are; the
+   ledger holds verified references and the digests needed to detect later
+   tampering.
+5. **Record typed failures.** A provider that answered but failed stage-local
+   validation is a validation failure, not a call failure. Preserve that
+   distinction through the ledger.
+
+## Version pinning
+
+`config/projects.lock` records, per campaign, for each repository:
+
+- absolute path, branch, and commit;
+- the contract lock digest (`contracts/stpa-execution/CONTRACT.lock`);
+- the platform consumer's `UPSTREAM.lock` revision;
+- content digests of the invoked qualification scripts;
+- the Python version and environment path used.
+
+Both Asago repositories currently sit on long-running unmerged feature
+branches (`feature/stpa-synthesis`, `feature/stpa-consumer`). Pinning commits
+rather than branches is therefore mandatory, not optional.
+
+## Failure and re-entry semantics
+
+- **Fail fast on contracts.** A bundle that fails `validate-stpa-execution-bundle`
+  or a consumer `--readiness-only` check stops the campaign before any target
+  call.
+- **Distinguish exclusion from failure.** The consumer emits
+  `execution-case-exclusion.json` for cases it correctly declines to compile
+  (`needs_environment_binding`, `needs_target_binding`,
+  `needs_simulation_binding`, semantic exclusions, analytical-only). An
+  exclusion is a result, not an error, and belongs in the ledger as one.
+- **Zero-yield producer runs are partly successful.** A producer `run` returns
+  non-zero only for the attempted-zero-yield case, and it still publishes its
+  diagnostics. Record the published artifacts before treating the exit code as
+  fatal.
+- **Never retry a model call implicitly.** The producer and consumer each
+  define their own bounded-revision and no-retry rules. asago-orch may re-run a
+  whole stage as a new attempt; it must not retry a call inside one.
+- **Human review stays human.** `review_run.py decide` records reviewer
+  judgments. The orchestrator prepares inputs and never writes decisions.
+
+## Non-goals
+
+- Generating, compiling, or evaluating anything itself.
+- Redefining bundle, projection, or artifact schema versions.
+- Choosing Garak probes or inventing oracle semantics.
+- Inserting target policy or business rules into compiled conversations.
+- Treating a rejected bad request as a successful attack, or a missing tool
+  call as a confirmed vulnerability.
+- Publishing secrets, credentials, or live target data as repository content.
+
+## Open decisions
+
+1. **Reuse policy** (recommendation above): invoke the qualification scripts in
+   place, versus relocating them into asago-orch. Awaiting sign-off.
+2. **Campaign concurrency.** Whether one campaign may run targets on the
+   default ports while another campaign runs, or whether every campaign needs
+   isolated ports.
+3. **Ledger format.** JSON plus a summary, or a normalized store. The five
+   rules above hold either way.
+4. **Target reset.** Whether the campaign restarts the stack between scenarios
+   for a clean ledger. The seeded attacks make a single stack lifetime
+   reproducible, but state accumulates across scenarios.
+
+## Next steps
+
+1. Approve or reject the reuse recommendation.
+2. Add `config/projects.yaml` with repository paths, entry points, and the
+   stage table from this document.
+3. Implement the target lifecycle adapter: start, health-check, stop, and a
+   ledger read, with a test that runs the stack on alternate ports.
+4. Implement one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6,
+   with the ledger skeleton above and no scoring.
+5. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
+6. Add CI once the first adapter exists.

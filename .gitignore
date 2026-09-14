@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.mypy_cache/
+.coverage
+coverage.xml
+lcov.info
+
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+config/*.local.yaml
+
+# Runtime state: harness installations, campaign runs, generated artifacts.
+# The repository owns portable methodology and configuration only.
+.swarmforge/
+.swarmforge-droid/
+.worktrees/
+runs/
+build/
+tmp/
+output/
