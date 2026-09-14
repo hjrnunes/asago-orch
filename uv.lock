@@ -1,9 +1,9 @@
 version = 1
 revision = 3
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 
 [options]
-exclude-newer = "2026-09-07T09:42:35.939925Z"
+exclude-newer = "2026-09-07T09:47:47.264526Z"
 exclude-newer-span = "P7D"
 
 [[package]]
