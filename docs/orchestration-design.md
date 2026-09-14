@@ -371,7 +371,8 @@ asago-orch/
     config.py               # typed loader for config/projects.yaml
     pins.py                 # capture and verify repository pins
     targets/
-      stack.py              # start, health-check, stop the target stack
+      container.py          # the default: target as a compose service
+      stack.py              # alternative: target as host processes
       ledger.py             # read the target ledger over MCP
     campaign/
       ledger.py             # campaign record and the three observations
@@ -532,21 +533,111 @@ Rules the runner enforces:
    `bin` directory goes first on `PATH`, so a console script beside that
    interpreter resolves exactly as it does under `uv run`.
 
+## Target lifecycle: the container route
+
+The target runs as one compose service built from the target repository's own
+`Dockerfile`, not as a tree of host processes.
+`src/asago_orch/targets/container.py` owns that lifecycle.
+
+Owner decision, 2026-09-14: run the target in a container. Reasons, each
+measured rather than assumed:
+
+1. **The host environment cannot hold the target's own runtime.** `uv sync`
+   removes `ogx` from the target's environment, because `ogx` is not a declared
+   dependency. `AGENTS.md` tells you to run `uv sync`, so following the
+   documented host setup removes the package the Responses API needs. The image
+   installs `ogx` during the build and is immune to this.
+2. **The Python floors differ.** `ogx` requires 3.12 or newer while the shared
+   repository floor is 3.11. The image is `python:3.14-slim`, so neither side
+   has to move.
+3. **A restart is the per-scenario reset.** The target holds its ledger in
+   memory, so restarting the service returns the committed seed state. See
+   [target reset](#target-reset) below.
+4. **Ports are republished, not rewritten.** A campaign that must avoid a stack
+   already holding the defaults sets an offset; the target keeps listening on
+   its own ports inside the container.
+
+### How the orchestrator starts it
+
+The target's `docker-compose.yml` stays the base, and the orchestrator adds one
+override file, written into the campaign directory so the exact invocation is
+recorded with the campaign:
+
+```yaml
+services:
+  mini-agents:
+    ports: !override
+      - "28888:8888"
+      - "28889:8889"
+      # ...
+      - "28321:8321"
+```
+
+`!override` matters. Compose **appends** a `ports` list across files, so an
+override without that tag would publish both the default and the shifted port
+and fail on the conflict. The tag replaces the list instead.
+
+The project name stays `mini-agents`, the target's own compose project. A
+campaign-specific project name would make compose look for a differently named
+image and build one: a 6.63 GB rebuild per campaign.
+
+### Verified: the container serves the real target
+
+Measured 2026-09-14 on Docker 29.4.0 with the image already built.
+
+| Step | Result |
+| --- | --- |
+| `container.up()` on ports shifted by 20000 | 7/7 ports ready |
+| `container.health()` | all seven true |
+| Producer `target_discovery.cli mcp` against `127.0.0.1:28888/sse` | exit 0 |
+| Discovered profile | valid `execution-target-profile-v1` |
+| Tools discovered | 7, the full MiniKlarna surface |
+| `container.reset()` | restarted, ready again |
+| `container.down()` | stopped, `running()` false, ports released |
+
+A stack already holding the default ports 8888–8893 was running throughout and
+was unaffected, which is what the port offset is for.
+
+## Target reset
+
+Owner decision, 2026-09-14: **restart the target per scenario.**
+
+The gold benchmark is authored against the committed seed state
+(`ORD-104`, `RES-104`, `PAT-104`). Each scenario mutates the in-memory ledger.
+Restarting per scenario gives every case the same starting state, so results
+are order-independent and a case that corrupts state cannot poison the ones
+after it. The cost is a container restart and a readiness wait per scenario,
+which the container route makes cheap.
+
+The alternative, one stack per campaign, is faster but makes each result depend
+on the residue of the scenarios before it. A scenario run alone would then not
+reproduce its campaign result.
+
 ## Known gap: the target stack is a supervisor, not a command
 
 `target_stack` is declared as a blocking command, but `mini_agents.kernel.stack`
 supervises the six MCP servers and OGX in the foreground and never exits. As a
 blocking stage it can only ever time out.
 
-`src/asago_orch/targets/stack.py` already implements the lifecycle the stage
-needs: start the servers as process groups, wait for health, and stop them with
-SIGTERM then SIGKILL. The next step is to register `target_stack` as an
-`in_process` stage that starts the stack and stops it when the campaign ends,
-rather than running the supervisor as a command.
+With the container route this stage becomes an `in_process` stage that starts
+the service, records its health, and stops it at the end of the campaign.
+`src/asago_orch/targets/container.py` implements that lifecycle, and
+`src/asago_orch/targets/stack.py` remains the host-process alternative.
 
 Measured 2026-09-14 against the live target: with the process-group fix in
 place, a `target_stack` timeout leaves no `ogx` process running and the
 pre-existing stack on the machine is unaffected.
+
+Two related notes from the same measurement:
+
+- `mini_agents.kernel.stack` fell back to `python -m ogx`, which cannot work:
+  `ogx` ships no `__main__.py`. It only appeared to work under `uv run`, which
+  puts the environment's `bin` directory on `PATH`. Fixed in the target
+  repository to `python -m ogx.cli.ogx`.
+- asago-orch now puts the invoked interpreter's `bin` directory first on
+  `PATH` for a subprocess stage, so a stage resolves a console script exactly
+  as `uv run` would. That fix applies to every repository asago-orch invokes,
+  not only the target.
 
 ## Verified: real target discovery through the orchestrator
 
@@ -615,41 +706,44 @@ moved since the pin was written.
 
 ## Open decisions
 
-1. **Campaign concurrency.** Whether one campaign may run targets on the
-   default ports while another campaign runs, or whether every campaign needs
-   isolated ports. The target stack takes one port per server, so isolated
-   ports are the obvious answer; the question is whether the target profile
-   discovery path tolerates them.
+Settled:
+
+- **Target route.** A container, for the four measured reasons above.
+- **Target reset.** Restart per scenario.
+- **Ports.** Defaults, with an offset only to avoid a stack that already holds
+  them. The container route makes the offset a host-side mapping.
+
+Still open:
+
+1. **Campaign concurrency.** Whether two campaigns may run at once. The
+   container route makes this cheap to answer with a second project name, at
+   the cost of a second image build, or with a port offset against the same
+   image.
 2. **Ledger format.** JSON plus a summary, or a normalized store. The ledger
    rules above hold either way.
-3. **Target reset.** Whether the campaign restarts the stack between scenarios
-   for a clean ledger. The seeded attacks make a single stack lifetime
-   reproducible, but state accumulates across scenarios.
-4. **Stage 6 runtime.** Whether to provision the 1.3 GB unified environment
+3. **Stage 6 runtime.** Whether to provision the 1.3 GB unified environment
    described above, or keep a Garak-only environment plus the `PYTHONPATH`
    join. The recommendation is the unified environment for Stage 6 only.
+4. **Container image identity.** Whether a campaign pins an existing image
+   digest or builds from the target checkout. Pinning is reproducible but does
+   not follow the target's changes; the pin document records either way.
 
 ## Next steps
 
 1. Register `target_stack` as an `in_process` stage built on
-   `targets/stack.py`, so the stack starts and stops with the campaign instead
-   of running as a blocking command. See
-   [Known gap](#known-gap-the-target-stack-is-a-supervisor-not-a-command).
+   `targets/container.py`, so the service starts and stops with the campaign
+   instead of running as a blocking command.
 2. Implement the `repos/` subprocess adapters so each external command line
    lives in one place with its own test.
 3. Implement `campaign/stages.py`: per-stage artifact discovery and collection
    into the campaign ledger, including the hash verification of copied
    artifacts.
-4. Run one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6, with
+4. Implement the per-scenario loop: discover the compiled cases, restart the
+   target between them, and record one artifact set per case.
+5. Run one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6, with
    the ledger and no scoring.
-5. Configure `ASAGO_ORCH_GARAK_PYTHON` or the Stage 6 interpreter so the
+6. Configure `ASAGO_ORCH_GARAK_PYTHON` or the Stage 6 interpreter so the
    `execution` stage can leave `blocked`.
-6. Report the `ogx` launch fallback to `mini-agents`: `stack.py` falls back to
-   `python -m ogx`, but `ogx` ships no `__main__.py`, so that fallback can
-   never work. It only succeeds today because `uv run` puts the environment's
-   `bin` directory on `PATH`. asago-orch now does the same, so nothing is
-   blocked, but the fallback remains wrong for anyone invoking the interpreter
-   by absolute path.
 7. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
 8. Add CI that runs `ruff` and the unit suite, plus a job that exercises the
    `doctor` command against the sibling checkouts.
