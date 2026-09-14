@@ -15,16 +15,22 @@ which compiled, which ran, and what did the target's ledger do?
 
 ## Status
 
-Scaffold plus the first two adapters. Implemented: the typed configuration
-loader and the target lifecycle (start, health, stop, ledger read). Not yet
-implemented: the campaign stage sequencer and the run ledger.
+The orchestrator runs and records a campaign plan. Implemented: the typed
+configuration loader, the target lifecycle (start, health, stop, ledger read),
+pin capture and verification, the campaign ledger, and the stage sequencer
+with its CLI. Not yet implemented: per-stage artifact collection and the
+`repos/` subprocess adapters.
 
 ## Layout
 
 ```text
-config/projects.yaml        # repositories, tools, and the stage table
-src/asago_orch/config.py    # typed loader; fails closed on drift
-src/asago_orch/targets/     # mini-agents lifecycle and ledger reads
+config/projects.yaml           # repositories, tools, and the stage table
+config/projects.lock           # generated pins: commits, contract and script digests
+src/asago_orch/config.py       # typed loader; fails closed on drift
+src/asago_orch/pins.py         # capture and verify repository pins
+src/asago_orch/targets/        # mini-agents lifecycle and ledger reads
+src/asago_orch/campaign/       # stage sequencer and the run ledger
+src/asago_orch/__main__.py     # CLI
 docs/orchestration-design.md
 ```
 
@@ -44,6 +50,22 @@ uv run pytest -m integration        # starts a real mini-agents MCP server
 The integration tests require `mini-agents/.venv` to exist; run `uv sync` in
 that repository first.
 
+## Usage
+
+```bash
+uv run python -m asago_orch doctor            # check checkouts, interpreters, contracts
+uv run python -m asago_orch pins              # write config/projects.lock
+uv run python -m asago_orch pins --verify     # compare the lock against the live checkouts
+uv run python -m asago_orch plan              # resolve all eight stages, run nothing
+uv run python -m asago_orch run --dry-run     # record the plan in the ledger
+uv run python -m asago_orch run --only target_stack target_discovery
+```
+
+`run` writes `runs/<campaign-id>/campaign.json` and one log per stage. It stops
+at the first failure or blocked stage unless you pass `--keep-going`. A stage
+whose interpreter is unconfigured is reported as `blocked`, not `failed`,
+because it never ran.
+
 ## Environments
 
 asago-orch orchestrates the other repositories by invoking their commands in
@@ -62,4 +84,4 @@ Stage 6 only. See
 
 - [`docs/orchestration-design.md`](docs/orchestration-design.md) — pipeline
   stages, ownership boundary, cross-repository contracts, runtime topology,
-  and the proposed campaign ledger.
+  the campaign ledger, and the stage sequencing rules.

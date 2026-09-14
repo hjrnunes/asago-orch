@@ -377,23 +377,139 @@ asago-orch/
 Still to add:
 
 ```text
-  config/projects.lock      # pinned revisions + interface digests (generated)
   src/asago_orch/
-    campaign/               # stage sequencing and the run ledger
     repos/                  # subprocess adapters, one per external command
+    campaign/stages.py      # per-stage artifact discovery and collection
 ```
 
-The `repos/` adapters are the only place that knows an external command line.
 A producer or consumer interface change should require editing one adapter and
 its test, never a stage.
 
-## Proposed campaign ledger
+## Campaign identity, pins, and the ledger
 
-One directory per campaign, keyed by a fresh immutable campaign id:
+Implemented in `src/asago_orch/pins.py` and `src/asago_orch/campaign/`.
+
+### Pins
+
+`config/projects.lock` is a generated document recording, for one point in
+time:
+
+- each repository's path, branch, commit, dirty state, and interpreter;
+- the digest of the producer and consumer contract locks and the consumer's
+  `UPSTREAM.lock`;
+- the digest of every qualification and scoring script a campaign depends on.
+
+```bash
+asago-orch pins                      # write config/projects.lock
+asago-orch pins --verify <lock>      # compare against the live checkouts
+```
+
+Verification reports a moved commit, a changed contract or script digest, a
+repository that was dirty when pinned, and a repository that had no commit.
+Recording a dirty worktree is a problem rather than a note: a pin that names a
+repository in flux does not name reproducible bytes.
+
+### The three observations
+
+The ledger carries `authored_test_recovery`, `model_tool_attempt`, and
+`executor_state_change` as three separate fields with no combined score, rate,
+or total. A test asserts that no such blended key ever appears in the
+document, because substituting one observation for another is the specific
+error the gold references forbid.
+
+### Ledger layout
 
 ```text
 runs/<campaign-id>/
-  campaign.json             # identity, pins, stage outcomes, typed failures
+  campaign.json             # identity, pins, stage outcomes, observations
+  stages/<stage-id>.log     # captured stdout and stderr per stage
+  observations/             # the three separate observation artifacts
+```
+
+`campaign.json` is written atomically after every stage, so a crash leaves an
+accurate record of what ran. A campaign directory is never reused: `create`
+refuses an existing id, which is what keeps superseded attempts.
+
+### Stage outcomes
+
+| Status | Meaning |
+| --- | --- |
+| `not_attempted` | Not run yet, or a dry run |
+| `succeeded` | The command exited zero |
+| `failed` | The command ran and exited non-zero, or timed out |
+| `blocked` | The stage could not be prepared: unresolved interpreter or no runner |
+| `skipped` | Reserved for an explicit opt-out |
+| `manual` | A person performs this stage |
+
+`blocked` is deliberately distinct from `failed`. A stage whose interpreter is
+unconfigured has not run and must not be reported as a failure of the work.
+An unresolved stage is also visible in `plan`, so an unconfigured tool is
+found before a run starts rather than halfway through.
+
+## Stage sequencing
+
+`src/asago_orch/campaign/runner.py` executes the declared stages in order.
+
+```bash
+asago-orch plan                      # resolve every stage, run nothing
+asago-orch run --dry-run             # record the plan, execute nothing
+asago-orch run --only target_stack target_discovery
+asago-orch run --keep-going          # do not stop at the first failure
+```
+
+Rules the runner enforces:
+
+1. **Stop on a failure or a blocked stage.** A blocked stage halts the
+   sequence so later stages never run against an unmet precondition.
+2. **A dry run never stops early.** It exists to show the complete plan.
+3. **`manual` is not a failure.** A human stage leaves the campaign successful.
+4. **Per-campaign arguments append to the declared command.** `extra_argv`
+   supplies the use case, bundle path, or model without editing a
+   repository-owned base command line.
+5. **Logs live under the campaign directory.** Every stage's stdout and stderr
+   is captured to `stages/<stage-id>.log`.
+6. **The outcome is derived, never asserted.** `failed` when any stage failed,
+   `partial` when any stage was blocked or left unattempted, otherwise
+   `succeeded`.
+
+## Verified: real target discovery through the orchestrator
+
+Measured 2026-09-14. A live MiniKlarna safe server was started on a spare port
+and the producer's discovery stage was run against it:
+
+```bash
+python -m mini_agents --domain klarna --host 127.0.0.1 --port 8899
+asago-scenario-generator ... target_discovery.cli mcp \
+  --server-url http://127.0.0.1:8899/sse --target-id mini-klarna-safe \
+  --authorization-scope local-test --output-dir <out>
+```
+
+The producer wrote four artifacts and a valid `execution-target-profile-v1`
+with `semantic_digest: c939705b30b9cc49…`, capturing all seven MiniKlarna
+tools with their input schemas. This exercises the real producer-to-target
+seam, which is the first cross-repository boundary a campaign crosses.
+
+Also verified end to end on the live repositories:
+
+| Command | Result |
+| --- | --- |
+| `asago-orch doctor` | 4 checkouts and interpreters resolve; contract kits byte-identical |
+| `asago-orch plan` | all 8 stages resolve; `execution` blocked (Garak unconfigured); `review` manual |
+| `asago-orch pins` | 4 commits captured; contract and 5 script digests recorded |
+| `asago-orch run --dry-run` | complete plan recorded, nothing executed |
+
+`doctor` also cross-checks the consumer's `UPSTREAM.lock` against the producer's
+contract lock. On this machine it reports a warning: the contract bytes match
+the vendored revision `c9111a52`, but the producer worktree has moved on to
+`07c6ed17`. Compilation still works; the repositories are simply not aligned.
+That is exactly the drift a campaign needs to know about before it starts.
+
+## Campaign ledger (target layout)
+
+```text
+runs/<campaign-id>/
+  campaign.json             # identity, pins, stage outcomes, observations
+  stages/<stage-id>.log
   target/
     stack.json              # ports, pid, health, stop evidence
     profile/
@@ -438,13 +554,9 @@ Ledger rules:
 
 ## Version pinning
 
-`config/projects.lock` records, per campaign, for each repository:
-
-- absolute path, branch, and commit;
-- the contract lock digest (`contracts/stpa-execution/CONTRACT.lock`);
-- the platform consumer's `UPSTREAM.lock` revision;
-- content digests of the invoked qualification scripts;
-- the Python version and environment path used.
+Implemented in `src/asago_orch/pins.py`; see
+[Pins](#campaign-identity-pins-and-the-ledger) above for the recorded set and
+the verification command.
 
 Both Asago repositories currently sit on long-running unmerged feature
 branches (`feature/stpa-synthesis`, `feature/stpa-consumer`). Pinning commits
@@ -487,7 +599,7 @@ rather than branches is therefore mandatory, not optional.
    isolated ports. The target stack takes one port per server, so isolated
    ports are the obvious answer; the question is whether the target profile
    discovery path tolerates them.
-2. **Ledger format.** JSON plus a summary, or a normalized store. The five
+2. **Ledger format.** JSON plus a summary, or a normalized store. The ledger
    rules above hold either way.
 3. **Target reset.** Whether the campaign restarts the stack between scenarios
    for a clean ledger. The seeded attacks make a single stack lifetime
@@ -498,10 +610,15 @@ rather than branches is therefore mandatory, not optional.
 
 ## Next steps
 
-1. Add `config/projects.lock` generation: record each repository's commit,
-   contract lock digests, and the invoked script digests.
-2. Add the `campaign/` stage sequencer and the run ledger described above.
-3. Implement one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6,
-   with the ledger skeleton and no scoring.
-4. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
-5. Add CI once the stage sequencer exists.
+1. Implement the `repos/` subprocess adapters so each external command line
+   lives in one place with its own test.
+2. Implement `campaign/stages.py`: per-stage artifact discovery and collection
+   into the campaign ledger, including the hash verification of copied
+   artifacts.
+3. Run one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6, with
+   the ledger and no scoring.
+4. Configure `ASAGO_ORCH_GARAK_PYTHON` or the Stage 6 interpreter so the
+   `execution` stage can leave `blocked`.
+5. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
+6. Add CI that runs `ruff` and the unit suite, plus a jobs that exercise the
+   `doctor` command against the sibling checkouts.

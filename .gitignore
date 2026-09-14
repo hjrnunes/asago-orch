@@ -19,6 +19,11 @@ lcov.info
 !.env.example
 config/*.local.yaml
 
+# Generated pin document. It names absolute machine paths, interpreter
+# locations, and worktree dirty states, so it is not portable content. The
+# reproducible pin set lives in each campaign's runs/<campaign-id>/campaign.json.
+config/projects.lock
+
 # Runtime state: harness installations, campaign runs, generated artifacts.
 # The repository owns portable methodology and configuration only.
 .swarmforge/

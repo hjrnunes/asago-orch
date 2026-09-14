@@ -71,13 +71,16 @@ class Tool:
     revision: str
     interpreter: Path | None = None
     note: str = ""
+    interpreter_env: str | None = None
 
     def require(self) -> Path:
         if self.interpreter is None or not self.interpreter.is_file():
-            raise ConfigError(
-                f"tool '{self.key}': interpreter not configured "
-                f"(set {self.key.upper()}_PYTHON or the interpreter_env)"
+            hint = (
+                f"set {self.interpreter_env}"
+                if self.interpreter_env
+                else "declare interpreter_env in the configuration"
             )
+            raise ConfigError(f"tool '{self.key}': interpreter not configured ({hint})")
         return self.interpreter
 
 
@@ -304,6 +307,7 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
             revision=str(entry.get("revision", "")),
             interpreter=interpreter,
             note=str(entry.get("note", "")),
+            interpreter_env=env_name if isinstance(env_name, str) else None,
         )
     return tools
 
