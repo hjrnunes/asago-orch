@@ -515,9 +515,10 @@ Rules the runner enforces:
    sequence so later stages never run against an unmet precondition.
 2. **A dry run never stops early.** It exists to show the complete plan.
 3. **`manual` is not a failure.** A human stage leaves the campaign successful.
-4. **Per-campaign arguments append to the declared command.** `extra_argv`
-   supplies the use case, bundle path, or model without editing a
-   repository-owned base command line.
+4. **Per-campaign arguments append to the declared command.** The
+   `--stage-arg STAGE=ARG` flag, repeatable, supplies the use case, target, or
+   model without editing a repository-owned base command line. A malformed flag
+   or an unknown stage id is a hard error, raised before the ledger is created.
 5. **Logs live under the campaign directory.** Every stage's stdout and stderr
    is captured to `stages/<stage-id>.log`.
 6. **The outcome is derived, never asserted.** `failed` when any stage failed,
