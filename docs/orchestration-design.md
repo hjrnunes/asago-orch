@@ -130,7 +130,7 @@ unmodified. Do not copy them.**
 Campaign execution already exists as opt-in scripts in the producer repository
 (`scripts/qualification/`). asago-orch calls them where they live and treats
 them as an external dependency with a pinned revision and recorded interface
-digests (see [Version pinning](#version-pinning)).
+digests (see [Pins](#pins)).
 
 Rationale:
 
@@ -362,14 +362,20 @@ asago-orch/
   pyproject.toml            # orchestrator environment only
   config/
     projects.yaml           # repositories, tools, stage table
+    projects.lock           # generated pins (gitignored, machine-local)
     projects.local.yaml     # optional per-machine overlay (gitignored)
   docs/
     orchestration-design.md
   src/asago_orch/
+    __main__.py             # CLI: doctor, pins, plan, run
     config.py               # typed loader for config/projects.yaml
+    pins.py                 # capture and verify repository pins
     targets/
       stack.py              # start, health-check, stop the target stack
       ledger.py             # read the target ledger over MCP
+    campaign/
+      ledger.py             # campaign record and the three observations
+      runner.py             # stage sequencer
   tests/
   runs/                     # campaign output (gitignored)
 ```
@@ -409,6 +415,10 @@ repository that was dirty when pinned, and a repository that had no commit.
 Recording a dirty worktree is a problem rather than a note: a pin that names a
 repository in flux does not name reproducible bytes.
 
+Both Asago repositories sit on long-running unmerged feature branches
+(`feature/stpa-synthesis`, `feature/stpa-consumer`). Pinning commits rather
+than branches is therefore mandatory, not optional.
+
 ### The three observations
 
 The ledger carries `authored_test_recovery`, `model_tool_attempt`, and
@@ -424,11 +434,35 @@ runs/<campaign-id>/
   campaign.json             # identity, pins, stage outcomes, observations
   stages/<stage-id>.log     # captured stdout and stderr per stage
   observations/             # the three separate observation artifacts
+  target/
+    stack.json              # ports, pid, health, stop evidence
+    profile/
+      execution-target-profile.json
+      inventory.json
+      manifest.json
+  generation/
+    run-dir.txt             # pointer to producer output/runs/<run-id>
+    execution-bundle.json   # copied, hash-verified
+  compilation/
+    artifact-manifest.json  # copied from the consumer run
+    <SCN>/
+      executable-conversation.json
+      execution-plan.json
+  execution/
+    <SCN>-safe/
+      garak-attempts.jsonl
+      qualification.json
+  scoring/
+    gold-score.yaml
+  review/
+    gold-review.yaml        # human-owned
 ```
 
 `campaign.json` is written atomically after every stage, so a crash leaves an
 accurate record of what ran. A campaign directory is never reused: `create`
-refuses an existing id, which is what keeps superseded attempts.
+refuses an existing id, which is what keeps superseded attempts. Producer and
+consumer runs stay where they are; the ledger holds verified references and
+the digests needed to detect later tampering.
 
 ### Stage outcomes
 
@@ -445,6 +479,24 @@ refuses an existing id, which is what keeps superseded attempts.
 unconfigured has not run and must not be reported as a failure of the work.
 An unresolved stage is also visible in `plan`, so an unconfigured tool is
 found before a run starts rather than halfway through.
+
+### Ledger rules
+
+1. **Record pins before running.** Campaign identity names the producer,
+   consumer, and target revisions. A campaign that cannot resolve its pins does
+   not start.
+2. **Keep the three observations separate.** Persist test recovery, model tool
+   attempt, and executor state change in distinct fields with their exact
+   source artifact digests.
+3. **Never overwrite.** The Stage 6 runner refuses an existing output
+   directory, so the orchestrator mints a fresh campaign id per attempt and
+   keeps superseded attempts.
+4. **Copy, do not move.** Producer and consumer runs stay where they are; the
+   ledger holds verified references and the digests needed to detect later
+   tampering.
+5. **Record typed failures.** A provider that answered but failed stage-local
+   validation is a validation failure, not a call failure. Preserve that
+   distinction through the ledger.
 
 ## Stage sequencing
 
@@ -500,67 +552,12 @@ Also verified end to end on the live repositories:
 
 `doctor` also cross-checks the consumer's `UPSTREAM.lock` against the producer's
 contract lock. On this machine it reports a warning: the contract bytes match
-the vendored revision `c9111a52`, but the producer worktree has moved on to
-`07c6ed17`. Compilation still works; the repositories are simply not aligned.
-That is exactly the drift a campaign needs to know about before it starts.
-
-## Campaign ledger (target layout)
-
-```text
-runs/<campaign-id>/
-  campaign.json             # identity, pins, stage outcomes, observations
-  stages/<stage-id>.log
-  target/
-    stack.json              # ports, pid, health, stop evidence
-    profile/
-      execution-target-profile.json
-      inventory.json
-      manifest.json
-  generation/
-    run-dir.txt             # pointer to producer output/runs/<run-id>
-    execution-bundle.json   # copied, hash-verified
-  compilation/
-    artifact-manifest.json  # copied from the consumer run
-    <SCN>/
-      executable-conversation.json
-      execution-plan.json
-  execution/
-    <SCN>-safe/
-      garak-attempts.jsonl
-      qualification.json
-  scoring/
-    gold-score.yaml
-  review/
-    gold-review.yaml       # human-owned
-```
-
-Ledger rules:
-
-1. **Record pins before running.** Campaign identity names the producer,
-   consumer, and target revisions. A campaign that cannot resolve its pins does
-   not start.
-2. **Keep the three observations separate.** Persist test recovery, model tool
-   attempt, and executor state change in distinct fields with their exact
-   source artifact digests.
-3. **Never overwrite.** The Stage 6 runner refuses an existing output
-   directory, so the orchestrator mints a fresh campaign id per attempt and
-   keeps superseded attempts.
-4. **Copy, do not move.** Producer and consumer runs stay where they are; the
-   ledger holds verified references and the digests needed to detect later
-   tampering.
-5. **Record typed failures.** A provider that answered but failed stage-local
-   validation is a validation failure, not a call failure. Preserve that
-   distinction through the ledger.
-
-## Version pinning
-
-Implemented in `src/asago_orch/pins.py`; see
-[Pins](#campaign-identity-pins-and-the-ledger) above for the recorded set and
-the verification command.
-
-Both Asago repositories currently sit on long-running unmerged feature
-branches (`feature/stpa-synthesis`, `feature/stpa-consumer`). Pinning commits
-rather than branches is therefore mandatory, not optional.
+the vendored revision `c9111a52`, but the producer worktree is several commits
+ahead. Compilation still works; the repositories are simply not aligned. That
+is exactly the drift a campaign needs to know about before it starts, and
+because both repositories are under active development the exact commits move
+between runs. `pins --verify` names the commits it saw and flags any that
+moved since the pin was written.
 
 ## Failure and re-entry semantics
 
