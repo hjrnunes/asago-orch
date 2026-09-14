@@ -27,9 +27,9 @@ uv run pytest
 ```
 
 asago-orch orchestrates the other repositories by invoking their commands in
-their own environments. It does not share a virtual environment with them:
-`mini-agents` requires Python 3.14, the two Asago repositories require 3.11 or
-newer.
+their own environments. It does not share a virtual environment with them: each
+is a separate distribution with its own lock file. All four repositories share a
+Python floor of 3.11, so no interpreter barrier remains.
 
 ## Documentation
 

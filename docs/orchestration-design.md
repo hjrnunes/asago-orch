@@ -1,9 +1,8 @@
 # Campaign orchestration design
 
-**Status:** proposed. asago-orch contains no orchestration code yet. The one
-open decision, where the campaign-execution scripts live, carries a
-recommendation and waits for owner sign-off (see
-[Ownership boundary](#ownership-boundary-orchestrate-by-invocation)).
+**Status:** approved 2026-09-14. The reuse decision is settled (see
+[Ownership boundary](#ownership-boundary-orchestrate-by-invocation)). asago-orch
+contains no orchestration code yet.
 
 ## Why this repository exists
 
@@ -120,11 +119,13 @@ PYTHONPATH=src:../asago-artifact-generator/src \
 
 ## Ownership boundary: orchestrate by invocation
 
-Campaign execution already exists as opt-in scripts in the producer repository
-(`scripts/qualification/`). The open decision is whether asago-orch calls them
-in place or takes ownership of them.
+**Decided (owner approval, 2026-09-14): invoke the scripts in place,
+unmodified. Do not copy them.**
 
-**Recommendation: invoke them in place, unmodified. Do not copy them yet.**
+Campaign execution already exists as opt-in scripts in the producer repository
+(`scripts/qualification/`). asago-orch calls them where they live and treats
+them as an external dependency with a pinned revision and recorded interface
+digests (see [Version pinning](#version-pinning)).
 
 Rationale:
 
@@ -153,9 +154,9 @@ Rationale:
 **Revisit this decision when** the campaign-execution interface stabilizes and
 either (a) asago-orch needs a runner the producer does not have, such as the
 planned AgentDojo or PyRIT platforms, or (b) the producer signals that the
-qualification scripts are no longer maintained in that location. Until then,
-treat the scripts as an external dependency with a pinned revision and a
-recorded interface digests (see [Version pinning](#version-pinning)).
+qualification scripts are no longer maintained in that location. Until then
+the scripts are the single definition of oracle evaluation, and asago-orch
+never reimplements them.
 
 ### Division of responsibility
 
@@ -264,14 +265,30 @@ campaign loudly rather than degrade quietly.
 | `occiai-unsafe` | 8893 | SSE |
 | OGX Responses | 8321 | `http://127.0.0.1:8321/v1` |
 
-Three environments, never one:
+### One Python floor, one environment per repository
+
+All four repositories share a Python floor of 3.11, so no interpreter barrier
+remains between them. Each keeps its own virtual environment, because each is a
+separate distribution with its own lock file.
 
 | Environment | Python | Purpose |
 | --- | --- | --- |
-| `mini-agents/.venv` | `>=3.14` | Target stack |
+| `mini-agents/.venv` | `>=3.11` (was `>=3.14`) | Target stack: SSE servers and OGX |
 | `asago-scenario-generator/.venv` | `>=3.11` | Producer, plus `--extra target-discovery` |
 | `asago-artifact-generator/.venv` | `>=3.11` | Consumer |
-| Garak venv | producer-compatible | Stage 6 only, with the Garak fork checkout `06aba1a2c9b142d561eeeff08dfaffcbe77487c3` |
+| Garak venv | `>=3.11` | Stage 6 only, with the Garak fork checkout `06aba1a2c9b142d561eeeff08dfaffcbe77487c3` |
+
+`mini-agents` declared `>=3.14` without needing it. Measured 2026-09-14: its
+suite passes on 3.11, 3.13, and 3.14; all three domain builders register their
+25 tools under 3.11; every module and helper script compiles under 3.11. The
+only occurrence of the version was `pyproject.toml`. The Dockerfile still
+builds on `python:3.14-slim-bookworm`, which remains valid under the looser
+constraint, so the container path is unchanged.
+
+Unlocked by this: Stage 6 could eventually combine the producer, consumer, and
+target packages in one interpreter instead of joining sources through
+`PYTHONPATH`. That is not yet verified against the Garak dependency set, and
+the per-repository environments above remain the working assumption.
 
 Environment variables the campaign must manage:
 
@@ -403,9 +420,7 @@ rather than branches is therefore mandatory, not optional.
 
 ## Open decisions
 
-1. **Reuse policy** (recommendation above): invoke the qualification scripts in
-   place, versus relocating them into asago-orch. Awaiting sign-off.
-2. **Campaign concurrency.** Whether one campaign may run targets on the
+1. **Campaign concurrency.** Whether one campaign may run targets on the
    default ports while another campaign runs, or whether every campaign needs
    isolated ports.
 3. **Ledger format.** JSON plus a summary, or a normalized store. The five
@@ -416,12 +431,11 @@ rather than branches is therefore mandatory, not optional.
 
 ## Next steps
 
-1. Approve or reject the reuse recommendation.
-2. Add `config/projects.yaml` with repository paths, entry points, and the
+1. Add `config/projects.yaml` with repository paths, entry points, and the
    stage table from this document.
-3. Implement the target lifecycle adapter: start, health-check, stop, and a
+2. Implement the target lifecycle adapter: start, health-check, stop, and a
    ledger read, with a test that runs the stack on alternate ports.
-4. Implement one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6,
+3. Implement one thin vertical slice on MiniKlarna: stages 1, 2, 4, 5, and 6,
    with the ledger skeleton above and no scoring.
-5. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
-6. Add CI once the first adapter exists.
+4. Add `AGENTS.md` and a `LICENSE` to match the sibling repositories.
+5. Add CI once the first adapter exists.
