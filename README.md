@@ -15,11 +15,11 @@ which compiled, which ran, and what did the target's ledger do?
 
 ## Status
 
-The orchestrator runs and records a campaign plan. Implemented: the typed
-configuration loader, the target lifecycle (start, health, stop, ledger read),
-pin capture and verification, the campaign ledger, and the stage sequencer
-with its CLI. Not yet implemented: per-stage artifact collection and the
-`repos/` subprocess adapters.
+The orchestrator plans and records a campaign, and it runs the target. Implemented:
+the typed configuration loader, the target lifecycle both as a container and as
+host processes, pin capture and verification, the campaign ledger, and the
+stage sequencer with its CLI. Not yet implemented: per-stage artifact
+collection, the per-scenario loop, and the `repos/` subprocess adapters.
 
 ## Layout
 
@@ -28,7 +28,10 @@ config/projects.yaml           # repositories, tools, and the stage table
 config/projects.lock           # generated pins: commits, contract and script digests
 src/asago_orch/config.py       # typed loader; fails closed on drift
 src/asago_orch/pins.py         # capture and verify repository pins
-src/asago_orch/targets/        # mini-agents lifecycle and ledger reads
+src/asago_orch/targets/
+  container.py                 # target as a compose service (default)
+  stack.py                     # target as host processes (fallback)
+  ledger.py                    # read the target ledger over MCP
 src/asago_orch/campaign/       # stage sequencer and the run ledger
 src/asago_orch/__main__.py     # CLI
 docs/orchestration-design.md
@@ -76,6 +79,21 @@ uv run python -m asago_orch run --only target_discovery \
 at the first failure or blocked stage unless you pass `--keep-going`. A stage
 whose interpreter is unconfigured is reported as `blocked`, not `failed`,
 because it never ran.
+
+## Target route
+
+The target runs as a container built from `mini-agents/Dockerfile`, driven by
+the target's own `docker-compose.yml` plus a per-campaign override that
+republishes the ports. A campaign restarts the service between scenarios,
+which returns the target to its seed state.
+
+Use the host-process route (`targets/stack.py`) only when Docker is
+unavailable. The host route needs `ogx` installed separately, and `uv sync`
+removes it, because `ogx` is not a declared dependency of the target.
+
+```bash
+uv run pytest -m integration -k container    # starts the real container
+```
 
 ## Environments
 
