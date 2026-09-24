@@ -85,7 +85,8 @@ runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt}}
 `run.json` records configuration, pins, statuses, and outcome. Each
 `stage.json` records the command, inputs, output digest, timing, failure, and
 attempt fingerprint. Reuse copies only successful or reused predecessors and
-verifies their tree digests.
+verifies their tree digests while recording the source config digest and owner
+pin, so current code and configuration can differ.
 
 ## Loop guard
 

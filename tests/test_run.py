@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -431,11 +432,67 @@ def test_resume_copies_and_verifies_predecessor_outputs(tmp_path: Path) -> None:
         "run_id": "source",
         "stage": "generate",
         "tree_sha256": source.stage("generate").output_digest["tree_sha256"],
+        "owner_pin": {"commit": None, "dirty": None},
+        "config_digest": source.config_digest,
     }
     assert (
         resumed.stage_output_dir("generate") / "generated.txt"
     ).read_text() == "generated"
     assert resumed.outcome == "succeeded"
+
+
+def test_resume_allows_changed_config_and_pins_with_source_provenance(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_fake(tmp_path)
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute(to_stage="author")
+    source_repositories = dict(source.pins.repositories)
+    source_repositories["producer"] = replace(
+        source_repositories["producer"],
+        commit="producer-source",
+        dirty=True,
+    )
+    source_repositories["consumer"] = replace(
+        source_repositories["consumer"],
+        commit="consumer-source",
+        dirty=False,
+    )
+    source.pins = replace(source.pins, repositories=source_repositories)
+    source.config_digest = "source-config"
+    source.write()
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    current_repositories = dict(resumed.pins.repositories)
+    current_repositories["consumer"] = replace(
+        current_repositories["consumer"],
+        commit="consumer-current",
+        dirty=True,
+    )
+    resumed.pins = replace(resumed.pins, repositories=current_repositories)
+    resumed.config_digest = "current-config"
+    result = RunRunner(config, resumed).execute(
+        from_stage="execute",
+        to_stage="score",
+        reuse=source.path,
+    )
+
+    assert result.reused == ("generate", "author")
+    assert result.succeeded == ("execute", "score")
+    assert resumed.stage("generate").reused_from == {
+        "run_id": "source",
+        "stage": "generate",
+        "tree_sha256": source.stage("generate").output_digest["tree_sha256"],
+        "owner_pin": {"commit": "producer-source", "dirty": True},
+        "config_digest": "source-config",
+    }
+    assert resumed.stage("author").reused_from == {
+        "run_id": "source",
+        "stage": "author",
+        "tree_sha256": source.stage("author").output_digest["tree_sha256"],
+        "owner_pin": {"commit": "consumer-source", "dirty": False},
+        "config_digest": "source-config",
+    }
 
 
 def test_resume_rejects_changed_source_output(tmp_path: Path) -> None:

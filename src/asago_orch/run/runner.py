@@ -349,21 +349,6 @@ class RunRunner:
         source_root = (
             source_run if source_run.is_dir() else source_run.parent
         ).resolve()
-        current_digest = self.ledger.config_digest
-        source_digest = source_document.get("config_digest")
-        if current_digest != source_digest:
-            raise RunRecordError(
-                "cannot reuse stages: source config digest does not match "
-                "current config"
-            )
-        source_pins = source_document.get("pins")
-        current_pins = self.ledger.pins.to_document()
-        if not isinstance(source_pins, dict) or self._pin_identity(
-            source_pins
-        ) != self._pin_identity(current_pins):
-            raise RunRecordError(
-                "cannot reuse stages: source pins do not match current pins"
-            )
 
         stages = self.config.stages
         try:
@@ -423,10 +408,13 @@ class RunRunner:
 
             destination_inputs = self._input_records(stage, input_dirs)
             self._check_gold_argv(stage)
+            source_owner_pin = self._source_owner_pin(source_document, stage.owner)
             source_reference = {
                 "run_id": source_document.get("run_id"),
                 "stage": stage.id,
                 "tree_sha256": expected["tree_sha256"],
+                "owner_pin": source_owner_pin,
+                "config_digest": source_document.get("config_digest"),
             }
             record = StageRecord(
                 id=stage.id,
@@ -446,10 +434,25 @@ class RunRunner:
         return tuple(copied)
 
     @staticmethod
-    def _pin_identity(document: Mapping[str, Any]) -> dict[str, Any]:
-        """Ignore capture time while comparing immutable run inputs."""
+    def _source_owner_pin(
+        source_document: Mapping[str, Any],
+        owner: str,
+    ) -> dict[str, Any] | None:
+        """Return the source commit and dirty state for one stage owner."""
 
-        return {key: value for key, value in document.items() if key != "captured_at"}
+        pins = source_document.get("pins")
+        if not isinstance(pins, Mapping):
+            return None
+        repositories = pins.get("repositories")
+        if not isinstance(repositories, Mapping):
+            return None
+        source_pin = repositories.get(owner)
+        if not isinstance(source_pin, Mapping):
+            return None
+        return {
+            "commit": source_pin.get("commit"),
+            "dirty": source_pin.get("dirty"),
+        }
 
     def _execute_stage(
         self,
