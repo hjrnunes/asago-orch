@@ -58,11 +58,12 @@ loop-guard scanning.
 ## Resume by verified copy
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
-selected range does not start at `generate`. Resume checks the source
-configuration digest and repository pins, then copies every predecessor output.
-It verifies the source digest before copying and the destination digest after
-copying. Copied stages receive `reused` records with a source run reference.
-The hub never moves or edits the source outputs.
+selected range does not start at `generate`. Resume copies every predecessor
+output and records the source config digest and owner repository pin in each
+`reused_from` reference. It verifies the source digest before copying and the
+destination digest after copying, so current code and configuration may differ.
+Copied stages receive `reused` records with a source run reference. The hub
+never moves or edits the source outputs.
 
 ## Loop guard
 
