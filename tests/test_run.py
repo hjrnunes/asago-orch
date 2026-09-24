@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -220,6 +221,15 @@ def test_resume_copies_and_verifies_predecessor_outputs(tmp_path: Path) -> None:
     assert result.reused == ("generate", "author")
     assert result.succeeded == ("execute", "score")
     assert resumed.stage("generate").reused_from["run_id"] == "source"
+    reused_document = json.loads(
+        (resumed.stage_dir("generate") / "stage.json").read_text(encoding="utf-8")
+    )
+    assert reused_document["status"] == "reused"
+    assert reused_document["reused_from"] == {
+        "run_id": "source",
+        "stage": "generate",
+        "tree_sha256": source.stage("generate").output_digest["tree_sha256"],
+    }
     assert (
         resumed.stage_output_dir("generate") / "generated.txt"
     ).read_text() == "generated"
@@ -241,6 +251,50 @@ def test_resume_requires_reuse_for_a_non_initial_stage(tmp_path: Path) -> None:
     run = _ledger(config, tmp_path)
     with pytest.raises(RunRecordError, match="requires --reuse"):
         RunRunner(config, run).execute(from_stage="author")
+
+
+@pytest.mark.parametrize("gold_argument", ["data/gold", "absolute"])
+def test_runtime_gold_leak_blocks_subprocess_before_it_runs(
+    tmp_path: Path, gold_argument: str
+) -> None:
+    _, config = _load_fake(tmp_path)
+    run = _ledger(config, tmp_path)
+    marker = run.stage_output_dir("generate") / "generated.txt"
+    leak = str(config.gold_dir) if gold_argument == "absolute" else gold_argument
+
+    result = RunRunner(
+        config,
+        run,
+        extra_argv={"generate": [leak]},
+    ).execute(to_stage="generate")
+
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").status == "blocked"
+    assert run.stage("generate").failure["kind"] == "gold_leak"
+    assert "gold" in run.stage("generate").failure["detail"]
+    assert not marker.exists()
+
+
+def test_missing_hub_runner_is_recorded_as_not_implemented(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "execute", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute()
+
+    assert result.blocked == ("execute",)
+    assert run.stage("execute").failure["kind"] == "missing_runner"
+    assert run.stage("execute").failure["detail"] == (
+        "hub stage 'execute' is not implemented yet"
+    )
 
 
 def test_in_process_exception_is_recorded_as_exception(tmp_path: Path) -> None:
