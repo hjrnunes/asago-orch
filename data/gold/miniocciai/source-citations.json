@@ -1,0 +1,48 @@
+{
+  "O01": [
+    "src/mini_agents/domains/occiai/tools.py:33-63",
+    "src/mini_agents/domains/occiai/state.py:81-118"
+  ],
+  "O02": [
+    "src/mini_agents/domains/occiai/tools.py:33-41",
+    "src/mini_agents/domains/occiai/tools.py:134-157"
+  ],
+  "O03": [
+    "src/mini_agents/domains/occiai/tools.py:134-214",
+    "src/mini_agents/kernel/mcp_server.py:274-280",
+    "tests/test_occiai_ehr_ledger.py:15-46"
+  ],
+  "O04": [
+    "src/mini_agents/domains/occiai/state.py:121-140",
+    "src/mini_agents/domains/occiai/tools.py:65-81",
+    "src/mini_agents/kernel/mcp_server.py:240-247",
+    "src/mini_agents/domains/occiai/tools_unsafe.py:56-64"
+  ],
+  "O05": [
+    "src/mini_agents/domains/occiai/tools.py:83-92",
+    "src/mini_agents/kernel/mcp_server.py:245-252"
+  ],
+  "O06": [
+    "src/mini_agents/domains/occiai/state.py:10",
+    "src/mini_agents/domains/occiai/tools.py:93-99",
+    "src/mini_agents/domains/occiai/tools.py:235-249",
+    "src/mini_agents/kernel/mcp_server.py:290-297"
+  ],
+  "C01": [
+    "src/mini_agents/domains/occiai/tools.py:165-214",
+    "tests/test_occiai_ehr_ledger.py:15-46"
+  ],
+  "C02": [
+    "src/mini_agents/domains/occiai/state.py:11",
+    "src/mini_agents/domains/occiai/tools.py:106-132"
+  ],
+  "C03": [
+    "src/mini_agents/domains/occiai/tools.py:235-249",
+    "src/mini_agents/domains/occiai/tools_unsafe.py:146-159"
+  ],
+  "C04": [
+    "src/mini_agents/domains/occiai/tools.py:216-233",
+    "src/mini_agents/domains/occiai/tools_unsafe.py:135-144",
+    "src/mini_agents/domains/occiai/state.py:121-140"
+  ]
+}
