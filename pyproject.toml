@@ -5,13 +5,16 @@ build-backend = "hatchling.build"
 [project]
 name = "asago-orch"
 version = "0.1.0"
-description = "Campaign orchestration across the Asago scenario generator, artifact generator, and mini-agent evaluation targets."
+description = "Run orchestration across the Asago scenario generator, artifact generator, and mini-agent evaluation targets."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.9.0,<2",
     "pyyaml>=6.0",
 ]
+
+[project.scripts]
+asago-orch = "asago_orch.__main__:main"
 
 [dependency-groups]
 dev = [
@@ -33,6 +36,7 @@ markers = [
 [tool.ruff]
 line-length = 88
 target-version = "py311"
+exclude = ["data/gold/**"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

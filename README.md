@@ -1,8 +1,8 @@
 # asago-orch
 
-Campaign orchestration for the Asago adversarial-evaluation pipeline.
+Run orchestration for the Asago adversarial-evaluation pipeline.
 
-One campaign drives three separately versioned repositories end to end:
+One run drives three separately versioned repositories end to end:
 
 | Repository | Role |
 | --- | --- |
@@ -10,14 +10,14 @@ One campaign drives three separately versioned repositories end to end:
 | [`asago-artifact-generator`](../../redhat/hjrnunes/asago-artifact-generator) | Consumer. Verifies a bundle and compiles target-facing Garak cases. |
 | [`mini-agents`](../mini-agents) | System under test. Six MCP SSE servers plus an OGX Responses runtime, graded through a JSON ledger. |
 
-A campaign answers one question: for this target, which scenarios generated,
+A run answers one question: for this target, which scenarios generated,
 which compiled, which ran, and what did the target's ledger do?
 
 ## Status
 
-The orchestrator plans and records a campaign, and it runs the target. Implemented:
+The orchestrator plans and records a run, and it runs the target. Implemented:
 the typed configuration loader, the target lifecycle both as a container and as
-host processes, pin capture and verification, the campaign ledger, and the
+host processes, pin capture, the run record, and the
 stage sequencer with its CLI. Not yet implemented: per-stage artifact
 collection, the per-scenario loop, and the `repos/` subprocess adapters.
 
@@ -25,20 +25,19 @@ collection, the per-scenario loop, and the `repos/` subprocess adapters.
 
 ```text
 config/projects.yaml           # repositories, tools, and the stage table
-config/projects.lock           # generated pins: commits, contract and script digests
 src/asago_orch/config.py       # typed loader; fails closed on drift
-src/asago_orch/pins.py         # capture and verify repository pins
+src/asago_orch/pins.py         # capture repository pins
 src/asago_orch/targets/
   container.py                 # target as a compose service (default)
   stack.py                     # target as host processes (fallback)
   ledger.py                    # read the target ledger over MCP
-src/asago_orch/campaign/       # stage sequencer and the run ledger
+src/asago_orch/run/            # stage sequencer and run record
 src/asago_orch/__main__.py     # CLI
 docs/orchestration-design.md
 ```
 
 `config/projects.yaml` records each repository's path and interpreter, the
-pinned Garak revision, and the eight pipeline stages with their command lines.
+pinned Garak revision, and the seven pipeline stages with their command lines.
 Paths are relative and can be overridden per machine through the environment
 variables named in the file or a gitignored `config/projects.local.yaml`.
 
@@ -57,9 +56,8 @@ that repository first.
 
 ```bash
 uv run python -m asago_orch doctor            # check checkouts, interpreters, contracts
-uv run python -m asago_orch pins              # write config/projects.lock
-uv run python -m asago_orch pins --verify     # compare the lock against the live checkouts
-uv run python -m asago_orch plan              # resolve all eight stages, run nothing
+uv run asago-orch pins                        # print current pins as JSON
+uv run asago-orch plan                        # resolve all seven stages, run nothing
 uv run python -m asago_orch run --dry-run     # record the plan in the ledger
 uv run python -m asago_orch run --only target_stack target_discovery
 ```
@@ -75,7 +73,7 @@ uv run python -m asago_orch run --only target_discovery \
   --stage-arg target_discovery=http://127.0.0.1:8888/sse
 ```
 
-`run` writes `runs/<campaign-id>/campaign.json` and one log per stage. It stops
+`run` writes `runs/<run-id>/run.json` and one stage record and log per stage. It stops
 at the first failure or blocked stage unless you pass `--keep-going`. A stage
 whose interpreter is unconfigured is reported as `blocked`, not `failed`,
 because it never ran.
@@ -83,8 +81,8 @@ because it never ran.
 ## Target route
 
 The target runs as a container built from `mini-agents/Dockerfile`, driven by
-the target's own `docker-compose.yml` plus a per-campaign override that
-republishes the ports. A campaign restarts the service between scenarios,
+the target's own `docker-compose.yml` plus a per-run override that republishes
+the ports. A run restarts the service between scenarios,
 which returns the target to its seed state.
 
 Use the host-process route (`targets/stack.py`) only when Docker is
@@ -113,4 +111,4 @@ Stage 6 only. See
 
 - [`docs/orchestration-design.md`](docs/orchestration-design.md) — pipeline
   stages, ownership boundary, cross-repository contracts, runtime topology,
-  the campaign ledger, and the stage sequencing rules.
+  the run record, and the stage sequencing rules.

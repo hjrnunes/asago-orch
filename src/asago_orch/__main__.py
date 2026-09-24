@@ -1,32 +1,16 @@
-"""The asago-orch command line.
-
-Subcommands:
-
-``doctor``  Validate the environment: checkouts, interpreters, contract parity.
-``pins``    Capture or verify repository, contract, and interface pins.
-``plan``    Resolve every stage without running anything.
-``run``     Execute a campaign and write its ledger.
-"""
+"""The asago-orch command-line interface."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from asago_orch.campaign import CampaignLedger, CampaignRunner, read_ledger
 from asago_orch.config import ConfigError, ProjectsConfig, load_config
-from asago_orch.pins import (
-    PinError,
-    capture_pins,
-    read_pins,
-    sha256_file,
-    verify_pins,
-    write_pins,
-)
+from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.run import RunRecord, RunRunner, read_run
 
 DEFAULT_RUNS_DIR = "runs"
 
@@ -58,11 +42,7 @@ def _add_stage_arg_flag(parser: argparse.ArgumentParser) -> None:
 def parse_stage_args(
     values: Sequence[str] | None, config: ProjectsConfig
 ) -> dict[str, list[str]]:
-    """Turn repeated ``STAGE=ARG`` flags into per-stage extra arguments.
-
-    Fails closed on a malformed flag or an unknown stage id, so a typo cannot
-    silently drop an argument.
-    """
+    """Turn repeated ``STAGE=ARG`` flags into per-stage extra arguments."""
 
     grouped: dict[str, list[str]] = {}
     for value in values or ():
@@ -84,7 +64,7 @@ def parse_stage_args(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="asago-orch",
-        description="Campaign orchestration across the Asago repositories.",
+        description="Run orchestration across the Asago repositories.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -93,47 +73,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_config_flag(doctor)
 
-    pins = subparsers.add_parser("pins", help="Capture or verify pins.")
+    pins = subparsers.add_parser(
+        "pins", help="Print current repository, contract, and tool pins as JSON."
+    )
     _add_config_flag(pins)
-    pins.add_argument(
-        "--output",
-        type=Path,
-        default=Path("config/projects.lock"),
-        help="Where to write the pin document.",
-    )
-    pins.add_argument(
-        "--verify",
-        nargs="?",
-        const=Path("config/projects.lock"),
-        type=Path,
-        default=None,
-        help=(
-            "Verify a pin document instead of writing one "
-            "(default: config/projects.lock)."
-        ),
-    )
 
     plan = subparsers.add_parser("plan", help="Resolve stages without running them.")
     _add_config_flag(plan)
     plan.add_argument("--only", nargs="*", default=None, help="Stage ids to include.")
     _add_stage_arg_flag(plan)
     plan.add_argument(
-        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Ledger root."
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
-    plan.add_argument("--campaign-id", default=None, help="Explicit campaign id.")
+    plan.add_argument("--run-id", default=None, help="Explicit run id.")
 
-    run = subparsers.add_parser("run", help="Execute a campaign and write its ledger.")
+    run = subparsers.add_parser("run", help="Execute stages and write their records.")
     _add_config_flag(run)
     run.add_argument("--only", nargs="*", default=None, help="Stage ids to run.")
     _add_stage_arg_flag(run)
     run.add_argument(
-        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Ledger root."
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
-    run.add_argument("--campaign-id", default=None, help="Explicit campaign id.")
+    run.add_argument("--run-id", default=None, help="Explicit run id.")
     run.add_argument(
         "--dry-run",
         action="store_true",
-        help="Record the plan and the ledger without executing anything.",
+        help="Record the plan without executing anything.",
     )
     run.add_argument(
         "--keep-going",
@@ -212,16 +177,7 @@ def command_doctor(args: argparse.Namespace) -> int:
 
 
 def _check_upstream_lock(config: ProjectsConfig, warnings: list[str]) -> list[str]:
-    """Verify the consumer's vendored contract against its recorded upstream pin.
-
-    ``UPSTREAM.lock`` names the producer revision the consumer vendored and the
-    digest of the producer's contract lock at that revision. Recomputing the
-    digest proves the vendored copy is that pinned revision, not a later edit.
-
-    A differing digest is a hard problem: the two repositories disagree about
-    the contract bytes. A matching digest with a moved producer checkout is a
-    warning: the bytes still agree, but bundles may carry newer semantics.
-    """
+    """Verify the consumer's vendored contract against its recorded upstream pin."""
 
     upstream = config.consumer_upstream_lock
     producer_lock = config.producer_contract_lock
@@ -278,68 +234,44 @@ def _git_commit(config: ProjectsConfig, key: str) -> str | None:
 
 
 def command_pins(args: argparse.Namespace) -> int:
-    config = _load(args)
-    if args.verify is not None:
-        try:
-            recorded = read_pins(args.verify)
-        except PinError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        problems = verify_pins(recorded, config)
-        if problems:
-            print(f"{len(problems)} pin problem(s):")
-            for problem in problems:
-                print(f"  - {problem}")
-            return 1
-        print(f"pins verified against {args.verify}")
-        return 0
+    """Print current pins as the command's only output."""
 
-    pins = capture_pins(config)
-    try:
-        written = write_pins(pins, args.output)
-    except OSError as exc:
-        print(f"error: could not write {args.output}: {exc}", file=sys.stderr)
-        return 1
-    print(f"pins written to {written}")
-    for key, pin in sorted(pins.repositories.items()):
-        commit = (pin.commit or "no commit")[:12]
-        dirty = " (dirty)" if pin.dirty else ""
-        print(f"  {key:10s} {commit}{dirty}")
+    config = _load(args)
+    print(capture_pins(config).to_json(), end="")
     return 0
 
 
-def _new_ledger(
+def _new_run(
     config: ProjectsConfig, args: argparse.Namespace, stage_ids: Sequence[str] | None
-) -> CampaignLedger:
+) -> RunRecord:
     pins = capture_pins(config)
     selected = stage_ids if stage_ids is not None else [s.id for s in config.stages]
     try:
-        return CampaignLedger.create(
+        return RunRecord.create(
             args.runs_dir,
             pins=pins,
+            config_digest=sha256_file(config.source),
             stage_ids=selected,
-            campaign_id=args.campaign_id,
+            run_id=args.run_id,
             notes=["plan only"] if getattr(args, "dry_run", False) else [],
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
-        raise SystemExit(f"could not create campaign ledger: {exc}") from exc
+        raise SystemExit(f"could not create run record: {exc}") from exc
 
 
 def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
-    # Validate every argument before creating the ledger, so a rejected flag
-    # leaves no campaign directory behind.
     extra_argv = _extra_argv(args, config)
-    ledger = _new_ledger(config, args, args.only)
-    print(f"campaign: {ledger.campaign_id}")
-    print(f"ledger:   {ledger.path}")
+    run = _new_run(config, args, args.only)
+    print(f"run:  {run.run_id}")
+    print(f"path: {run.path}")
 
-    runner = CampaignRunner(config, ledger, extra_argv=extra_argv)
+    runner = RunRunner(config, run, extra_argv=extra_argv)
     for outcome in runner.plan(args.only):
         stage = config.stage(outcome.id)
         if outcome.status == "blocked":
             mark = "BLOCKED"
-            rendered = outcome.failure_detail or outcome.failure_code or "blocked"
+            rendered = outcome.failure_detail or "blocked"
         else:
             mark = "ok "
             rendered = " ".join(outcome.argv)
@@ -359,10 +291,10 @@ def _extra_argv(
 def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     extra_argv = _extra_argv(args, config)
-    ledger = _new_ledger(config, args, args.only)
-    runner = CampaignRunner(
+    run = _new_run(config, args, args.only)
+    runner = RunRunner(
         config,
-        ledger,
+        run,
         dry_run=args.dry_run,
         extra_argv=extra_argv,
         log=lambda message: print(f"  {message}"),
@@ -370,13 +302,14 @@ def command_run(args: argparse.Namespace) -> int:
     )
     result = runner.run(args.only, stop_on_failure=not args.keep_going)
 
-    print(f"campaign: {result.ledger.campaign_id}")
-    print(f"ledger:   {result.ledger.path}")
-    document = read_ledger(result.ledger.path)
-    for record in document["stages"]:
-        detail = f" ({record['failure_detail']})" if record["failure_detail"] else ""
-        print(f"  {record['status']:12s} {record['id']}{detail}")
-    print(f"outcome: {result.ledger.outcome}")
+    print(f"run:  {result.run.run_id}")
+    print(f"path: {result.run.path}")
+    document = read_run(result.run.path)
+    for stage_id, status in document["stages"].items():
+        record = result.run.stage(stage_id)
+        detail = f" ({record.failure['kind']})" if record.failure else ""
+        print(f"  {status:12s} {stage_id}{detail}")
+    print(f"outcome: {result.run.outcome}")
     return 0 if result.ok else 1
 
 

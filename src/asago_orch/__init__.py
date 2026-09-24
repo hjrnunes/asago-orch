@@ -1,4 +1,4 @@
-"""Campaign orchestration across the Asago repositories.
+"""Run orchestration across the Asago repositories.
 
 This package sequences existing producer, consumer, and target commands. It
 owns no generation, compilation, or evaluation semantics of its own; see

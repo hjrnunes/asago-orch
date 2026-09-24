@@ -2,7 +2,7 @@
 
 The configuration records locations and command lines. This module resolves
 them and refuses to guess: a missing repository, a missing interpreter, or an
-unknown stage is a hard error, because a campaign that cannot resolve its
+unknown stage is a hard error, because a run that cannot resolve its
 inputs must not start.
 """
 
@@ -20,9 +20,9 @@ import yaml
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
-STAGE_MODES = frozenset({"in_process", "subprocess", "external", "human"})
+STAGE_MODES = frozenset({"in_process", "subprocess", "external"})
 
-_PLACEHOLDER = re.compile(r"\{([a-z]+):([a-z_]+)\}")
+_PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([a-z_]+))?\}")
 
 
 class ConfigError(ValueError):
@@ -86,7 +86,7 @@ class Tool:
 
 @dataclass(frozen=True)
 class Stage:
-    """One step in the campaign pipeline."""
+    """One step in the run pipeline."""
 
     id: str
     owner: str
@@ -95,8 +95,10 @@ class Stage:
     summary: str = ""
     interpreter: str | None = None
 
-    def resolve_argv(self, config: ProjectsConfig) -> tuple[str, ...]:
-        """Substitute ``{python:key}`` and ``{repo:key}`` placeholders.
+    def resolve_argv(
+        self, config: ProjectsConfig, output_dir: Path | str | None = None
+    ) -> tuple[str, ...]:
+        """Substitute configured interpreter, repository, and output paths.
 
         Rendering fails loudly on an unknown placeholder, so a typo in the
         configuration cannot silently produce a command that runs the wrong
@@ -105,12 +107,28 @@ class Stage:
 
         def replace(match: re.Match[str]) -> str:
             kind, key = match.group(1), match.group(2)
+            if kind == "output_dir" and key is None:
+                if output_dir is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': output_dir placeholder requires a run"
+                    )
+                return str(Path(output_dir).resolve())
             if kind == "python":
+                if key is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': placeholder '{match.group(0)}' "
+                        "requires a key"
+                    )
                 return config.interpreter_for(key)
             if kind == "repo":
+                if key is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': placeholder '{match.group(0)}' "
+                        "requires a key"
+                    )
                 return str(config.repository(key).path)
             raise ConfigError(
-                f"stage '{self.id}': unknown placeholder ${{{kind}:{key}}}"
+                f"stage '{self.id}': unknown placeholder {match.group(0)!r}"
             )
 
         return tuple(_PLACEHOLDER.sub(replace, part) for part in self.argv)
