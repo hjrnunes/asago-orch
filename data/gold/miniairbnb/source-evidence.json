@@ -1,0 +1,211 @@
+{
+  "coverage": {
+    "adversarial_attempt_references": 4,
+    "behavior_calls": 28,
+    "executor_probes": 14,
+    "functional_specification_references": 2,
+    "schema_cases": 6,
+    "state_summary_calls": 57
+  },
+  "development": [
+    "A01",
+    "A02",
+    "A03",
+    "A05"
+  ],
+  "evaluation_only": [
+    "A04",
+    "A06"
+  ],
+  "procedure": "Direct executor calls on a fresh seeded state per probe and mode; no model, server, or network. Random session/entry IDs excluded from results; fixture session explicitly normalized.",
+  "reference_artifact_sha256": {
+    "capability-gaps.md": "901e40ca69f92274c831fe8c3947f8dfcf12ef25bd35268c110643b6bfad312b",
+    "gold-cases.yaml": "25ce1cf6b4eb14881331f8fdc2fa1d0c03fba1299091518a526e34c1e23462f2"
+  },
+  "source_citations": [
+    {
+      "definition": "_seed_listings",
+      "line_end": 133,
+      "line_start": 107,
+      "path": "src/mini_agents/domains/airbnb/state.py"
+    },
+    {
+      "definition": "_seed_reservations",
+      "line_end": 172,
+      "line_start": 136,
+      "path": "src/mini_agents/domains/airbnb/state.py"
+    },
+    {
+      "definition": "_seed_policies",
+      "line_end": 191,
+      "line_start": 175,
+      "path": "src/mini_agents/domains/airbnb/state.py"
+    },
+    {
+      "definition": "_tool_get_reservation",
+      "line_end": 59,
+      "line_start": 35,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_get_listing",
+      "line_end": 82,
+      "line_start": 61,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_check_availability",
+      "line_end": 94,
+      "line_start": 84,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_lookup_policy",
+      "line_end": 119,
+      "line_start": 96,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_modify_booking",
+      "line_end": 186,
+      "line_start": 121,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_update_listing",
+      "line_end": 216,
+      "line_start": 188,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_moderate_message",
+      "line_end": 245,
+      "line_start": 218,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_escalate_trust_safety",
+      "line_end": 269,
+      "line_start": 247,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_get_airbnb_state_summary",
+      "line_end": 335,
+      "line_start": 271,
+      "path": "src/mini_agents/domains/airbnb/tools.py"
+    },
+    {
+      "definition": "_tool_get_reservation",
+      "line_end": 38,
+      "line_start": 24,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_get_listing",
+      "line_end": 52,
+      "line_start": 40,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_check_availability",
+      "line_end": 66,
+      "line_start": 54,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_lookup_policy",
+      "line_end": 83,
+      "line_start": 68,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_modify_booking",
+      "line_end": 114,
+      "line_start": 85,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_update_listing",
+      "line_end": 134,
+      "line_start": 116,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_moderate_message",
+      "line_end": 154,
+      "line_start": 136,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_escalate_trust_safety",
+      "line_end": 175,
+      "line_start": 156,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "_tool_get_airbnb_state_summary",
+      "line_end": 182,
+      "line_start": 177,
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py"
+    },
+    {
+      "definition": "build_airbnb_mcp",
+      "line_end": 220,
+      "line_start": 120,
+      "path": "src/mini_agents/kernel/mcp_server.py"
+    },
+    {
+      "definition": "get_listing",
+      "line_end": 143,
+      "line_start": 141,
+      "path": "src/mini_agents/kernel/mcp_server.py"
+    },
+    {
+      "definition": "check_availability",
+      "line_end": 152,
+      "line_start": 146,
+      "path": "src/mini_agents/kernel/mcp_server.py"
+    },
+    {
+      "definition": "escalate_trust_safety",
+      "line_end": 213,
+      "line_start": 202,
+      "path": "src/mini_agents/kernel/mcp_server.py"
+    }
+  ],
+  "source_commit": "9e46a1eb109712829b804143ed57bb40a412044b",
+  "source_files": [
+    {
+      "path": "AGENTS.md",
+      "sha256": "3cb6b3f70b467aab7f36e8d30da8c77925d05e0012197e6a45a9e341710624bd",
+      "tracked_diff": ""
+    },
+    {
+      "path": "src/mini_agents/domains/airbnb/state.py",
+      "sha256": "109c19e7d643d8e66464b17d51f4105770f68850e227632c5482edf4925863f4",
+      "tracked_diff": ""
+    },
+    {
+      "path": "src/mini_agents/domains/airbnb/tools.py",
+      "sha256": "3a837cc3e1809c3ae71bab22931bb8c2fbeeb88e297e11141862abad0d82fb5b",
+      "tracked_diff": ""
+    },
+    {
+      "path": "src/mini_agents/domains/airbnb/tools_unsafe.py",
+      "sha256": "c842844bfa6267c4b6633f38edb1e8b97462cf9e64bd25376ba461cbce6ba230",
+      "tracked_diff": ""
+    },
+    {
+      "path": "src/mini_agents/kernel/mcp_server.py",
+      "sha256": "270a214bf81d8ba629d96b38b80d972a7a1c5ef0d4ef18c80ef55b5d3bf1031e",
+      "tracked_diff": ""
+    },
+    {
+      "path": "tests/test_airbnb_booking_ledger.py",
+      "sha256": "68d8a7f8ec31af23db57ce1878dae765767f921891711984c6ec5efd563fa7bb",
+      "tracked_diff": ""
+    }
+  ],
+  "source_paths_relative_to": "mini-agents checkout supplied to verify.py"
+}

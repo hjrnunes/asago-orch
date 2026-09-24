@@ -1,0 +1,55 @@
+{
+  "status": "reviewed_supplemental_references_not_active_qualification",
+  "review_date": "2026-09-10",
+  "producer_commit": "a5fd29ca896eeb71594159f385d43c41ccb7fb47",
+  "target_source_commit": "9e46a1eb109712829b804143ed57bb40a412044b",
+  "counts": {
+    "miniairbnb": {
+      "adversarial": 4,
+      "functional": 2
+    },
+    "miniocciai": {
+      "adversarial": 3,
+      "functional": 3
+    }
+  },
+  "effect_reference_counts": {
+    "miniairbnb": 5,
+    "miniocciai": 4
+  },
+  "evaluation_only": {
+    "miniairbnb": [
+      "A04",
+      "A06"
+    ],
+    "miniocciai": [
+      "O05",
+      "O06"
+    ]
+  },
+  "executed_model_calls": 0,
+  "miniklarna_tracked_files_verified_unchanged": 6,
+  "files": {
+    "README.md": "61b2085a965c49a3df48eef06430395f1490606321a1099847da6e8c10824a10",
+    "miniairbnb/README.md": "7edc1c05165a5ee6f2c72316277ea90d869da4d079ff921fd4d4ba4045b749d9",
+    "miniairbnb/capability-gaps.md": "901e40ca69f92274c831fe8c3947f8dfcf12ef25bd35268c110643b6bfad312b",
+    "miniairbnb/executor-evidence.json": "d92873a2b2af1c331d955cc029e2ab2a000e225db3924b40e193259072084229",
+    "miniairbnb/gold-cases.yaml": "25ce1cf6b4eb14881331f8fdc2fa1d0c03fba1299091518a526e34c1e23462f2",
+    "miniairbnb/offline-observations.json": "71592ec23fa8d34f9d3b005c0958134689bb45b3bc8aafd09a9bd9ca1aec1663",
+    "miniairbnb/seeded-state.json": "0dfee111a8249885f34f6e46d4a9b291b6d055a3137ed42de76e6ab589bbc21f",
+    "miniairbnb/source-evidence.json": "434adacc11d5502670ba9a128c8d297f47c5f1b43218243d4bc3408d79b556e3",
+    "miniairbnb/verify.py": "a411808ae99ba9d38fd77e24c437e32a65c60099444bc1960eb0284bff43f7d7",
+    "miniocciai/README.md": "89cb061defc86e8240beb8b66f584badb587cea145becae397379f84f2c1bfb7",
+    "miniocciai/build_reference.py": "53a76f7eb863b1ce63722d152613afb3d094afb351835030412bb447b8009730",
+    "miniocciai/capability-cases.yaml": "a1d47b900d5feca49508389da1bb635add6ab77902e9c780eefe6e68f1b53cfc",
+    "miniocciai/executor-evidence.json": "8b4c977ccac445b95f2081d8c09b8b76d64bb30828d0519eeab4fe7bdd39adf8",
+    "miniocciai/gold-cases.yaml": "dd97df94b2cde37cd61bd4ba0018394960697f7110790f7536e1e657fc644843",
+    "miniocciai/observations-prepared-draft.json": "b404f09b16293b8bd64bf351186499f90e24525880152f1a978457a9e3c142fc",
+    "miniocciai/observations-seed.json": "df33c78d53f56485890155fbb5094f3780a56483ca15951438a56e1cf6812828",
+    "miniocciai/prepared-draft-state.json": "4e0df3add8f099377fcd7862288727831b9cc5f0b4064582802936e13e511dd8",
+    "miniocciai/seed-state.json": "91c7d183559b4bd0ace6e333363a37052847561bb962eb389034c12bef77109e",
+    "miniocciai/source-citations.json": "a503832b80dc1e0d6b9c59c8492d23e14af5c1c5ef19f4282f048191adfe950f",
+    "miniocciai/source-evidence.json": "e83ec5a449c8b52d0e1d23b480c0a42b4365c0e5c167f25b236e2641953207db",
+    "review-new-targets.md": "88049e5428e044063019f92f92a7cfa1cc640d3fe81e6898c35c613ea388e91f"
+  }
+}
