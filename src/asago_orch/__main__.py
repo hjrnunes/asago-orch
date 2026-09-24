@@ -114,6 +114,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not stop at the first failing stage.",
     )
     run.add_argument(
+        "--retry",
+        action="store_true",
+        help="Override the loop guard for this invocation.",
+    )
+    run.add_argument(
         "--timeout", type=float, default=None, help="Per-stage timeout in seconds."
     )
 
@@ -327,6 +332,7 @@ def command_run(args: argparse.Namespace) -> int:
         config,
         run,
         dry_run=args.dry_run,
+        retry=args.retry,
         extra_argv=extra_argv,
         **({"stage_timeout": args.timeout} if args.timeout else {}),
     )

@@ -61,6 +61,9 @@ class StageRecord:
     log_path: str | None = None
     reused_from: dict[str, Any] | None = None
     failure: dict[str, Any] | None = None
+    fingerprint: str | None = None
+    failure_signature: dict[str, Any] | None = None
+    loop_guard_override: bool = False
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -79,6 +82,9 @@ class StageRecord:
             "log_path": self.log_path,
             "reused_from": self.reused_from,
             "failure": self.failure,
+            "fingerprint": self.fingerprint,
+            "failure_signature": self.failure_signature,
+            "loop_guard_override": self.loop_guard_override,
         }
 
 
