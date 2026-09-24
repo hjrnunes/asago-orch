@@ -57,8 +57,9 @@ def test_every_declared_repository_exists_on_this_machine(
 def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     ids = [stage.id for stage in config.stages]
     assert len(ids) == len(set(ids))
-    assert config.stage("compilation").owner == "consumer"
-    assert config.stage("execution").mode == "external"
+    assert ids == ["generate", "author", "execute", "score"]
+    assert config.stage("author").owner == "consumer"
+    assert config.stage("execute").mode == "external"
 
 
 def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> None:
@@ -66,12 +67,18 @@ def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> Non
 
 
 def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> None:
-    generation = config.stage("scenario_generation").resolve_argv(config)
+    generation = config.stage("generate").resolve_argv(
+        config, output_dir=REPO_ROOT / "runs"
+    )
     assert generation[0] == str(config.repository("producer").interpreter)
     assert generation[1] == "-m"
 
-    compilation = config.stage("compilation").resolve_argv(config)
-    assert compilation[0] == str(config.repository("consumer").interpreter)
+    author = config.stage("author").resolve_argv(
+        config,
+        output_dir=REPO_ROOT / "runs",
+        input_dirs={"generate": REPO_ROOT / "runs" / "generate"},
+    )
+    assert author[0] == str(config.repository("consumer").interpreter)
 
 
 def test_output_dir_placeholder_renders_an_absolute_path(
@@ -90,15 +97,23 @@ def test_output_dir_placeholder_renders_an_absolute_path(
 
 
 def test_repo_placeholder_renders_an_absolute_path(config: ProjectsConfig) -> None:
-    execution = config.stage("execution")
+    execution = config.stage("execute")
     rendered = " ".join(execution.argv)
     assert "{repo:producer}" in rendered
     # Rendering needs the garak interpreter, which is machine-local.
     if config.tools["garak"].interpreter is None:
         with pytest.raises(ConfigError, match="interpreter not configured"):
-            execution.resolve_argv(config)
+            execution.resolve_argv(
+                config,
+                output_dir=REPO_ROOT / "runs",
+                input_dirs={"author": REPO_ROOT / "runs" / "author"},
+            )
     else:
-        argv = execution.resolve_argv(config)
+        argv = execution.resolve_argv(
+            config,
+            output_dir=REPO_ROOT / "runs",
+            input_dirs={"author": REPO_ROOT / "runs" / "author"},
+        )
         assert str(config.repository("producer").path) in argv[1]
 
 
@@ -129,6 +144,21 @@ def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     garak = config.tools["garak"]
     assert garak.revision == "06aba1a2c9b142d561eeeff08dfaffcbe77487c3"
     assert "leondz/garak" in garak.repository
+
+
+def test_gold_directory_defaults_and_score_placeholder_resolves(
+    config: ProjectsConfig,
+) -> None:
+    assert config.gold_dir == (REPO_ROOT / "data" / "gold").resolve()
+    score = config.stage("score").resolve_argv(
+        config,
+        output_dir=REPO_ROOT / "runs",
+        input_dirs={
+            "author": REPO_ROOT / "runs" / "author",
+            "execute": REPO_ROOT / "runs" / "execute",
+        },
+    )
+    assert str(config.gold_dir) in score
 
 
 def test_contract_paths_point_into_the_two_asago_repositories(
@@ -228,6 +258,30 @@ def test_rejects_a_duplicate_stage_id(tmp_path: Path) -> None:
 def test_rejects_a_subprocess_stage_without_argv(tmp_path: Path) -> None:
     body = MINIMAL.replace('argv: ["{python:producer}", "-m", "p"]', "argv: []")
     with pytest.raises(ConfigError, match="argv is required"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_a_read_of_a_later_stage(tmp_path: Path) -> None:
+    body = MINIMAL.replace(
+        'argv: ["{python:producer}", "-m", "p"]',
+        'reads: ["two"]\n    argv: ["{python:producer}", "-m", "p"]',
+    )
+    body += """
+  - id: two
+    owner: consumer
+    mode: subprocess
+    argv: ["{python:consumer}", "-m", "c"]
+"""
+    with pytest.raises(ConfigError, match="earlier stages"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_an_undeclared_input_placeholder(tmp_path: Path) -> None:
+    body = MINIMAL.replace(
+        'argv: ["{python:producer}", "-m", "p"]',
+        'argv: ["{python:producer}", "{input:two}"]',
+    )
+    with pytest.raises(ConfigError, match="must name a stage in reads"):
         load_config(_write(tmp_path, body))
 
 

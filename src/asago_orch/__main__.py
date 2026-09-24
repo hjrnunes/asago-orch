@@ -10,7 +10,7 @@ from pathlib import Path
 
 from asago_orch.config import ConfigError, ProjectsConfig, load_config
 from asago_orch.pins import capture_pins, sha256_file
-from asago_orch.run import RunRecord, RunRunner, read_run
+from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
 
 DEFAULT_RUNS_DIR = "runs"
 
@@ -33,8 +33,8 @@ def _add_stage_arg_flag(parser: argparse.ArgumentParser) -> None:
         dest="stage_args",
         help=(
             "Append one argument to a stage's command line. Repeat the flag per "
-            "argument, in order: --stage-arg scenario_generation=--use-case "
-            "--stage-arg scenario_generation=refund"
+            "argument, in order: --stage-arg generate=--use-case "
+            "--stage-arg generate=refund"
         ),
     )
 
@@ -80,7 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     plan = subparsers.add_parser("plan", help="Resolve stages without running them.")
     _add_config_flag(plan)
-    plan.add_argument("--only", nargs="*", default=None, help="Stage ids to include.")
+    plan.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
+    plan.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     _add_stage_arg_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -89,7 +90,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser("run", help="Execute stages and write their records.")
     _add_config_flag(run)
-    run.add_argument("--only", nargs="*", default=None, help="Stage ids to run.")
+    run.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
+    run.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
+    run.add_argument(
+        "--reuse",
+        default=None,
+        metavar="RUN_ID",
+        help="Copy and verify stages before --from from an existing run.",
+    )
     _add_stage_arg_flag(run)
     run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -242,17 +250,20 @@ def command_pins(args: argparse.Namespace) -> int:
 
 
 def _new_run(
-    config: ProjectsConfig, args: argparse.Namespace, stage_ids: Sequence[str] | None
+    config: ProjectsConfig,
+    args: argparse.Namespace,
+    *,
+    reused_from: str | None = None,
 ) -> RunRecord:
     pins = capture_pins(config)
-    selected = stage_ids if stage_ids is not None else [s.id for s in config.stages]
     try:
         return RunRecord.create(
             args.runs_dir,
             pins=pins,
             config_digest=sha256_file(config.source),
-            stage_ids=selected,
+            stage_ids=[s.id for s in config.stages],
             run_id=args.run_id,
+            reused_from=reused_from,
             notes=["plan only"] if getattr(args, "dry_run", False) else [],
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
@@ -262,20 +273,26 @@ def _new_run(
 def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     extra_argv = _extra_argv(args, config)
-    run = _new_run(config, args, args.only)
+    run = _new_run(config, args)
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
 
     runner = RunRunner(config, run, extra_argv=extra_argv)
-    for outcome in runner.plan(args.only):
-        stage = config.stage(outcome.id)
+    try:
+        planned = runner.plan(from_stage=args.from_stage, to_stage=args.to_stage)
+    except (ConfigError, RunRecordError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    for outcome in planned:
+        stage = config.stage(outcome.stage_id)
         if outcome.status == "blocked":
             mark = "BLOCKED"
-            rendered = outcome.failure_detail or "blocked"
+            rendered = (outcome.failure or {}).get("detail", "blocked")
         else:
             mark = "ok "
             rendered = " ".join(outcome.argv)
-        print(f"  {mark} {outcome.id:20s} [{stage.mode}/{stage.owner}] {rendered}")
+        print(
+            f"  {mark} {outcome.stage_id:20s} [{stage.mode}/{stage.owner}] {rendered}"
+        )
     return 0
 
 
@@ -291,26 +308,47 @@ def _extra_argv(
 def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     extra_argv = _extra_argv(args, config)
-    run = _new_run(config, args, args.only)
+    if args.reuse and not args.from_stage:
+        raise SystemExit("error: --reuse requires --from")
+    reuse_path: Path | None = None
+    reused_from: str | None = None
+    if args.reuse:
+        reuse_path = Path(args.reuse)
+        if not reuse_path.is_absolute():
+            run_path = args.runs_dir / reuse_path
+            if run_path.exists():
+                reuse_path = run_path
+        try:
+            reused_from = read_run(reuse_path).get("run_id")
+        except Exception as exc:  # noqa: BLE001 - CLI boundary
+            raise SystemExit(f"error: cannot read --reuse run: {exc}") from exc
+    run = _new_run(config, args, reused_from=reused_from)
     runner = RunRunner(
         config,
         run,
         dry_run=args.dry_run,
         extra_argv=extra_argv,
-        log=lambda message: print(f"  {message}"),
         **({"stage_timeout": args.timeout} if args.timeout else {}),
     )
-    result = runner.run(args.only, stop_on_failure=not args.keep_going)
+    try:
+        result = runner.execute(
+            from_stage=args.from_stage,
+            to_stage=args.to_stage,
+            reuse=reuse_path,
+            stop_on_failure=not args.keep_going,
+        )
+    except (ConfigError, RunRecordError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
-    print(f"run:  {result.run.run_id}")
-    print(f"path: {result.run.path}")
-    document = read_run(result.run.path)
+    print(f"run:  {result.ledger.run_id}")
+    print(f"path: {result.ledger.path}")
+    document = read_run(result.ledger.path)
     for stage_id, status in document["stages"].items():
-        record = result.run.stage(stage_id)
+        record = result.ledger.stage(stage_id)
         detail = f" ({record.failure['kind']})" if record.failure else ""
         print(f"  {status:12s} {stage_id}{detail}")
-    print(f"outcome: {result.run.outcome}")
-    return 0 if result.ok else 1
+    print(f"outcome: {result.ledger.outcome}")
+    return 0 if not result.failed and not result.blocked else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -1,487 +1,692 @@
-"""Run configured stages and persist their stage-local records."""
+"""Execution of the configured, dependency-aware stage pipeline."""
 
 from __future__ import annotations
 
+import json
 import os
-import shlex
+import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage
 from asago_orch.run.record import (
+    STAGE_FILENAME,
     RunRecord,
+    RunRecordError,
     StageRecord,
     output_digest,
+    read_run,
 )
 
-DEFAULT_STAGE_TIMEOUT = 3600.0
+StageFunction = Callable[[Stage, RunRecord], None]
 
 
-class StageError(RuntimeError):
-    """A stage could not be run as declared."""
+def _with_interpreter_bin(interpreter: str, path: str) -> str:
+    """Put an interpreter's sibling ``bin`` directory first on ``PATH``."""
+
+    interpreter_path = Path(interpreter)
+    if not interpreter_path.is_absolute():
+        return path
+    bin_dir = str(interpreter_path.parent)
+    entries = [entry for entry in path.split(os.pathsep) if entry]
+    if bin_dir in entries:
+        entries.remove(bin_dir)
+    return os.pathsep.join([bin_dir, *entries])
 
 
-@dataclass
+def _tail(path: Path, limit: int = 20) -> list[str]:
+    if not path.is_file():
+        return []
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
+
+
+def _stage_output_path(ledger: RunRecord, stage_id: str) -> Path:
+    return ledger.stage_dir(stage_id) / "output"
+
+
+@dataclass(frozen=True)
 class StageOutcome:
-    """The in-memory result of running one stage."""
+    """The in-memory result of planning or executing one stage."""
 
-    id: str
+    stage_id: str
     status: str
-    exit_code: int | None = None
-    failure: dict[str, Any] | None = None
     argv: tuple[str, ...] = ()
-    cwd: str | None = None
-    output_dir: str | None = None
     log_path: str | None = None
-    started_at: str | None = None
-    ended_at: str | None = None
-    duration_s: float | None = None
-    artifacts: tuple[str, ...] = ()
-
-    @property
-    def failure_code(self) -> str | None:
-        """Return the failure kind for callers of the previous API."""
-
-        return self.failure.get("kind") if self.failure else None
-
-    @property
-    def failure_detail(self) -> str | None:
-        """Return a concise failure detail for CLI output."""
-
-        if not self.failure:
-            return None
-        return str(self.failure.get("detail") or self.failure.get("kind"))
+    failure: dict[str, Any] | None = None
+    output_digest: dict[str, Any] | None = None
 
 
 @dataclass
 class RunResult:
-    """The result of running a stage sequence."""
+    """The outcome of one selected pipeline range."""
 
-    run: RunRecord
-    outcomes: list[StageOutcome] = field(default_factory=list)
-
-    @property
-    def ledger(self) -> RunRecord:
-        """Compatibility name for callers that consume the run record."""
-
-        return self.run
-
-    @property
-    def failed(self) -> tuple[str, ...]:
-        return tuple(o.id for o in self.outcomes if o.status == "failed")
-
-    @property
-    def blocked(self) -> tuple[str, ...]:
-        return tuple(o.id for o in self.outcomes if o.status == "blocked")
-
-    @property
-    def succeeded(self) -> tuple[str, ...]:
-        return tuple(o.id for o in self.outcomes if o.status == "succeeded")
-
-    @property
-    def ok(self) -> bool:
-        """Return true when no stage failed or was blocked."""
-
-        return not self.failed and not self.blocked
+    ledger: RunRecord
+    selected: tuple[str, ...]
+    outcomes: tuple[StageOutcome, ...] = ()
+    succeeded: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+    blocked: tuple[str, ...] = ()
+    reused: tuple[str, ...] = ()
+    skipped: tuple[str, ...] = ()
 
 
-InProcessStage = Callable[[Stage, RunRecord], None]
-
-
+@dataclass
 class RunRunner:
-    """Run configured stages in order and record each outcome."""
+    """Plan and execute stages without embedding stage-specific behavior."""
 
-    def __init__(
+    config: ProjectsConfig
+    ledger: RunRecord
+    in_process: Mapping[str, StageFunction] = field(default_factory=dict)
+    extra_argv: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    env: Mapping[str, str] = field(default_factory=dict)
+    stage_timeout: float = 3600.0
+    dry_run: bool = False
+
+    def select_range(
         self,
-        config: ProjectsConfig,
-        run: RunRecord,
         *,
-        stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
-        env: Mapping[str, str] | None = None,
-        in_process: Mapping[str, InProcessStage] | None = None,
-        extra_argv: Mapping[str, Sequence[str]] | None = None,
-        dry_run: bool = False,
-        log: Callable[[str], None] | None = None,
-    ) -> None:
-        self.config = config
-        self.record = run
-        self.stage_timeout = stage_timeout
-        self.env_overrides = dict(env or {})
-        self.in_process = dict(in_process or {})
-        self.extra_argv = {
-            key: tuple(value) for key, value in (extra_argv or {}).items()
-        }
-        self.dry_run = dry_run
-        self._log = log or (lambda _message: None)
+        from_stage: str | None = None,
+        to_stage: str | None = None,
+    ) -> tuple[Stage, ...]:
+        """Return the inclusive configured stage range."""
 
-    def plan(self, stage_ids: Sequence[str] | None = None) -> list[StageOutcome]:
-        """Resolve requested stages without executing them."""
-
-        return [self._prepare(stage) for stage in self._select(stage_ids)]
-
-    def _prepare(self, stage: Stage) -> StageOutcome:
-        output_dir = self.record.stage_output_dir(stage.id)
-        base = {
-            "id": stage.id,
-            "cwd": self._cwd(stage),
-            "output_dir": str(output_dir.resolve()),
-            "log_path": str(self.record.stage_log_path(stage.id).resolve()),
-        }
-        if stage.mode == "in_process" and stage.id not in self.in_process:
-            return StageOutcome(
-                **base,
-                status="blocked",
-                failure=_failure(
-                    "spawn_error",
-                    detail=f"no in-process runner is registered for '{stage.id}'",
-                ),
-            )
+        stages = self.config.stages
+        ids = [stage.id for stage in stages]
         try:
-            argv = stage.resolve_argv(self.config, output_dir=output_dir)
-        except ConfigError as exc:
-            return StageOutcome(
-                **base,
-                status="blocked",
-                failure=_failure("spawn_error", detail=str(exc)),
+            start = ids.index(from_stage) if from_stage is not None else 0
+            end = ids.index(to_stage) if to_stage is not None else len(ids) - 1
+        except ValueError as exc:
+            unknown = (
+                from_stage
+                if from_stage is not None and from_stage not in ids
+                else to_stage
             )
-        extra = self.extra_argv.get(stage.id, ())
-        return StageOutcome(**base, status="not_attempted", argv=(*argv, *extra))
+            raise ConfigError(f"unknown stage '{unknown}'") from exc
+        if start > end:
+            raise ConfigError(
+                f"stage range is reversed: {from_stage or ids[0]} comes after "
+                f"{to_stage or ids[-1]}"
+            )
+        return stages[start : end + 1]
 
-    def run_stages(
+    def plan(
         self,
-        stage_ids: Sequence[str] | None = None,
         *,
+        from_stage: str | None = None,
+        to_stage: str | None = None,
+    ) -> tuple[StageOutcome, ...]:
+        """Resolve the selected commands without starting any stage."""
+
+        stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        input_dirs: dict[str, Path] = {}
+        planned: list[StageOutcome] = []
+        for stage in stages:
+            input_dirs = {
+                dependency: _stage_output_path(self.ledger, dependency)
+                for dependency in stage.reads
+            }
+            try:
+                argv = self._argv(stage, input_dirs)
+                self._check_gold_argv(stage, argv)
+            except (ConfigError, RunRecordError) as exc:
+                planned.append(
+                    StageOutcome(
+                        stage_id=stage.id,
+                        status="blocked",
+                        failure={"kind": "config", "detail": str(exc)},
+                    )
+                )
+            else:
+                planned.append(
+                    StageOutcome(stage_id=stage.id, status="not_attempted", argv=argv)
+                )
+            input_dirs[stage.id] = _stage_output_path(self.ledger, stage.id)
+        return tuple(planned)
+
+    def execute(
+        self,
+        *,
+        from_stage: str | None = None,
+        to_stage: str | None = None,
+        reuse: Path | None = None,
         stop_on_failure: bool = True,
     ) -> RunResult:
-        """Run requested stages and finish the run outcome."""
+        """Execute the selected inclusive pipeline range."""
 
-        if self.dry_run and "dry run: nothing executed" not in self.record.notes:
-            self.record.notes.append("dry run: nothing executed")
-        if not self.dry_run and "plan only" in self.record.notes:
-            self.record.notes.remove("plan only")
-
-        result = RunResult(run=self.record)
-        for stage in self._select(stage_ids):
-            prepared = self._prepare(stage)
-            if prepared.status == "blocked":
-                self._record(stage, prepared)
-                result.outcomes.append(prepared)
-                if stop_on_failure and not self.dry_run:
-                    break
-                continue
-            if self.dry_run:
-                prepared.failure = None
-                self._record(stage, prepared)
-                result.outcomes.append(prepared)
-                continue
-
-            outcome = (
-                self._run_in_process(stage, prepared)
-                if stage.mode == "in_process"
-                else self._execute(stage, prepared)
+        stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if (
+            not self.dry_run
+            and from_stage is not None
+            and from_stage != self.config.stages[0].id
+            and reuse is None
+        ):
+            raise RunRecordError(
+                f"--from {from_stage} requires --reuse to supply earlier outputs"
             )
-            self._record(stage, outcome)
-            result.outcomes.append(outcome)
-            if outcome.status in {"failed", "blocked"} and stop_on_failure:
-                break
-
-        result.run.finish(self._outcome_for(result))
-        return result
-
-    def run(
-        self,
-        stage_ids: Sequence[str] | None = None,
-        *,
-        stop_on_failure: bool = True,
-    ) -> RunResult:
-        """Alias for :meth:`run_stages`."""
-
-        return self.run_stages(stage_ids, stop_on_failure=stop_on_failure)
-
-    def _run_in_process(self, stage: Stage, prepared: StageOutcome) -> StageOutcome:
-        runner = self.in_process[stage.id]
-        started_clock = time.monotonic()
-        started_at = _utc_now()
-        try:
-            runner(stage, self.record)
-        except Exception as exc:  # noqa: BLE001 - stage boundary records all failures
-            return self._completed(
-                prepared,
-                status="failed",
-                started_at=started_at,
-                started_clock=started_clock,
-                failure=_failure(
-                    "spawn_error",
-                    detail=f"{type(exc).__name__}: {exc}",
-                    log_path=prepared.log_path,
-                ),
-            )
-        return self._completed(
-            prepared,
-            status="succeeded",
-            started_at=started_at,
-            started_clock=started_clock,
-            exit_code=0,
-        )
-
-    def _execute(
-        self, stage: Stage, prepared: StageOutcome | Sequence[str]
-    ) -> StageOutcome:
-        if isinstance(prepared, StageOutcome):
-            outcome = prepared
-            argv = prepared.argv
+        if reuse is not None:
+            if from_stage is None:
+                raise RunRecordError("--reuse requires --from")
+            copied = self.reuse_stage_outputs(reuse, stages[0].id)
         else:
-            argv = tuple(prepared)
-            output_dir = self.record.stage_output_dir(stage.id)
-            outcome = StageOutcome(
-                id=stage.id,
-                status="not_attempted",
-                argv=argv,
-                cwd=self._cwd(stage),
-                output_dir=str(output_dir.resolve()),
-            )
+            copied = ()
 
-        output_dir = Path(outcome.output_dir or self.record.stage_output_dir(stage.id))
-        log_path = self.record.stage_log_path(stage.id).resolve()
-        outcome.log_path = str(log_path)
-        started_clock = time.monotonic()
-        started_at = _utc_now()
-        self._log(f"stage {stage.id}: {shlex.join(argv)}")
-        with log_path.open("wb") as log_handle:
-            try:
-                process = subprocess.Popen(  # noqa: S603 - argv comes from config
-                    list(argv),
-                    cwd=outcome.cwd,
-                    env=self._environment(argv),
-                    stdout=log_handle,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-            except OSError as exc:
-                return self._completed(
-                    outcome,
-                    status="blocked",
-                    started_at=started_at,
-                    started_clock=started_clock,
-                    failure=_failure(
-                        "spawn_error",
-                        detail=str(exc),
-                        log_path=log_path,
-                    ),
-                )
-            try:
-                returncode = process.wait(timeout=self.stage_timeout)
-            except subprocess.TimeoutExpired:
-                _terminate_tree(process)
-                return self._completed(
-                    outcome,
-                    status="failed",
-                    started_at=started_at,
-                    started_clock=started_clock,
-                    failure=_failure(
-                        "timeout",
-                        detail=f"exceeded {self.stage_timeout}s",
-                        log_path=log_path,
-                    ),
-                )
+        outcomes: list[StageOutcome] = []
+        succeeded: list[str] = []
+        failed: list[str] = []
+        blocked: list[str] = []
+        reused: list[str] = list(copied)
+        skipped: list[str] = []
+        stopped = False
 
-        if returncode != 0:
-            return self._completed(
-                outcome,
-                status="failed",
-                started_at=started_at,
-                started_clock=started_clock,
-                exit_code=returncode,
-                failure=_failure(
-                    "exit_code",
-                    exit_code=returncode,
-                    detail=f"exit code {returncode}",
-                    log_path=log_path,
-                ),
-            )
-        return self._completed(
-            outcome,
-            status="succeeded",
-            started_at=started_at,
-            started_clock=started_clock,
-            exit_code=0,
+        for stage in stages:
+            if stopped:
+                skipped.append(stage.id)
+                continue
+
+            current = self.ledger.stage(stage.id)
+            if current.status == "reused":
+                reused.append(stage.id)
+                outcomes.append(
+                    StageOutcome(
+                        stage_id=stage.id,
+                        status="reused",
+                        argv=current.argv,
+                        log_path=current.log_path,
+                        output_digest=current.output_digest,
+                    )
+                )
+                continue
+
+            try:
+                if self.dry_run:
+                    input_dirs = {
+                        dependency: _stage_output_path(self.ledger, dependency)
+                        for dependency in stage.reads
+                    }
+                else:
+                    input_dirs = self._available_input_dirs(stage)
+                inputs = self._input_records(stage, input_dirs)
+                argv = self._argv(stage, input_dirs)
+                self._check_gold_argv(stage, argv)
+            except (ConfigError, RunRecordError) as exc:
+                outcome = self._record_blocked(stage, str(exc), kind="dependency")
+                outcomes.append(outcome)
+                blocked.append(stage.id)
+                if stop_on_failure:
+                    stopped = True
+                continue
+
+            if self.dry_run:
+                log_path = self.ledger.stage_log_path(stage.id)
+                log_path.write_text("dry run: nothing executed\n", encoding="utf-8")
+                record = StageRecord(
+                    id=stage.id,
+                    owner=stage.owner,
+                    mode=stage.mode,
+                    status="not_attempted",
+                    argv=argv,
+                    cwd=str(self._cwd(stage)),
+                    inputs=inputs,
+                    log_path=str(log_path),
+                )
+                self.ledger.record(record)
+                outcomes.append(
+                    StageOutcome(stage_id=stage.id, status="not_attempted", argv=argv)
+                )
+                continue
+
+            outcome = self._execute_stage(stage, argv, inputs)
+            outcomes.append(outcome)
+            if outcome.status == "succeeded":
+                succeeded.append(stage.id)
+            elif outcome.status == "blocked":
+                blocked.append(stage.id)
+            else:
+                failed.append(stage.id)
+            if outcome.status != "succeeded" and stop_on_failure:
+                stopped = True
+
+        if failed:
+            self.ledger.finish("failed")
+        elif blocked:
+            self.ledger.finish("partial")
+        elif self.dry_run:
+            self.ledger.notes.append("dry run: nothing executed")
+            self.ledger.finish("partial")
+        else:
+            self.ledger.finish("succeeded")
+
+        return RunResult(
+            ledger=self.ledger,
+            selected=tuple(stage.id for stage in stages),
+            outcomes=tuple(outcomes),
+            succeeded=tuple(succeeded),
+            failed=tuple(failed),
+            blocked=tuple(blocked),
+            reused=tuple(reused),
+            skipped=tuple(skipped),
         )
 
-    def _completed(
-        self,
-        prepared: StageOutcome,
-        *,
-        status: str,
-        started_at: str,
-        started_clock: float,
-        exit_code: int | None = None,
-        failure: dict[str, Any] | None = None,
-    ) -> StageOutcome:
-        return StageOutcome(
-            id=prepared.id,
-            status=status,
-            exit_code=exit_code,
-            failure=failure,
-            argv=prepared.argv,
-            cwd=prepared.cwd,
-            output_dir=prepared.output_dir,
-            log_path=prepared.log_path,
-            started_at=started_at,
-            ended_at=_utc_now(),
-            duration_s=time.monotonic() - started_clock,
-            artifacts=prepared.artifacts,
-        )
+    def reuse_stage_outputs(self, source_run: Path, from_stage: str) -> tuple[str, ...]:
+        """Copy and verify source outputs for stages before ``from_stage``."""
 
-    def _record(self, stage: Stage, outcome: StageOutcome) -> None:
-        started_at = outcome.started_at
-        ended_at = outcome.ended_at
-        if outcome.status not in {"not_attempted", "running"}:
-            started_at = started_at or _utc_now()
-            ended_at = ended_at or _utc_now()
-        output_dir = Path(
-            outcome.output_dir or self.record.stage_output_dir(stage.id)
+        source_run = Path(source_run)
+        source_document = read_run(source_run)
+        source_root = (
+            source_run if source_run.is_dir() else source_run.parent
         ).resolve()
-        log_path = Path(
-            outcome.log_path or self.record.stage_log_path(stage.id)
-        ).resolve()
-        log_path.touch(exist_ok=True)
+        current_digest = self.ledger.config_digest
+        source_digest = source_document.get("config_digest")
+        if current_digest != source_digest:
+            raise RunRecordError(
+                "cannot reuse stages: source config digest does not match "
+                "current config"
+            )
+        source_pins = source_document.get("pins")
+        current_pins = self.ledger.pins.to_document()
+        if not isinstance(source_pins, dict) or self._pin_identity(
+            source_pins
+        ) != self._pin_identity(current_pins):
+            raise RunRecordError(
+                "cannot reuse stages: source pins do not match current pins"
+            )
+
+        stages = self.config.stages
         try:
-            existing = self.record.stage(stage.id)
-        except Exception:  # noqa: BLE001 - a stage absent from the run is valid
-            existing = None
-        artifacts = list(existing.artifacts) if existing else []
-        artifacts.extend(
-            artifact for artifact in outcome.artifacts if artifact not in artifacts
-        )
-        digest = (
-            output_digest(output_dir)
-            if outcome.status not in {"not_attempted", "running"}
-            else None
-        )
-        self.record.record(
-            StageRecord(
+            boundary = next(
+                index for index, stage in enumerate(stages) if stage.id == from_stage
+            )
+        except StopIteration as exc:
+            raise ConfigError(f"unknown stage '{from_stage}'") from exc
+
+        input_dirs: dict[str, Path] = {}
+        copied: list[str] = []
+        for stage in stages[:boundary]:
+            source_stage_dir = source_root / "stages" / stage.id
+            source_stage_file = source_stage_dir / STAGE_FILENAME
+            if not source_stage_file.is_file():
+                raise RunRecordError(
+                    f"cannot reuse stage '{stage.id}': source record is missing"
+                )
+            try:
+                source_stage = json.loads(source_stage_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RunRecordError(
+                    f"cannot reuse stage '{stage.id}': source record is invalid"
+                ) from exc
+            if source_stage.get("status") not in {"succeeded", "reused"}:
+                raise RunRecordError(
+                    f"cannot reuse stage '{stage.id}': source status is "
+                    f"{source_stage.get('status')!r}"
+                )
+            expected = source_stage.get("output_digest")
+            source_output = source_stage_dir / "output"
+            if not source_output.is_dir():
+                raise RunRecordError(
+                    f"cannot reuse stage '{stage.id}': source output is missing"
+                )
+            actual = output_digest(source_output)
+            if not isinstance(expected, dict) or expected != actual:
+                raise RunRecordError(
+                    f"cannot reuse stage '{stage.id}': output digest "
+                    "verification failed"
+                )
+
+            destination_output = _stage_output_path(self.ledger, stage.id)
+            if destination_output.exists():
+                shutil.rmtree(destination_output)
+            destination_output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source_output, destination_output)
+            if output_digest(destination_output) != expected:
+                raise RunRecordError(
+                    f"cannot reuse stage '{stage.id}': copied output digest "
+                    "verification failed"
+                )
+            source_log = source_stage_dir / "log.txt"
+            destination_log = self.ledger.stage_log_path(stage.id)
+            if source_log.is_file():
+                shutil.copy2(source_log, destination_log)
+
+            destination_inputs = self._input_records(stage, input_dirs)
+            self._check_gold_argv(stage)
+            source_reference = {
+                "run_id": source_document.get("run_id"),
+                "stage": stage.id,
+                "path": str(source_root),
+                "output_digest": expected,
+            }
+            record = StageRecord(
                 id=stage.id,
                 owner=stage.owner,
                 mode=stage.mode,
-                status=outcome.status,
-                argv=outcome.argv,
-                cwd=outcome.cwd,
-                started_at=started_at,
-                ended_at=ended_at,
-                duration_s=outcome.duration_s,
-                exit_code=outcome.exit_code,
-                output_digest=digest,
-                inputs=[],
-                log_path=str(log_path),
-                artifacts=artifacts,
-                failure=outcome.failure,
+                status="reused",
+                argv=tuple(source_stage.get("argv") or ()),
+                cwd=str(source_stage.get("cwd") or self._cwd(stage)),
+                output_digest=expected,
+                inputs=destination_inputs,
+                log_path=str(destination_log) if destination_log.exists() else None,
+                reused_from=source_reference,
             )
-        )
-
-    def _cwd(self, stage: Stage) -> str | None:
-        if stage.owner in self.config.repositories:
-            return str(self.config.repository(stage.owner).path)
-        return None
-
-    def _environment(self, argv: Sequence[str]) -> dict[str, str]:
-        env = os.environ.copy()
-        env.update(self.env_overrides)
-        if argv:
-            env["PATH"] = _with_interpreter_bin(argv[0], env.get("PATH", ""))
-        return env
-
-    def _select(self, stage_ids: Sequence[str] | None) -> tuple[Stage, ...]:
-        if stage_ids is None:
-            return self.config.stages
-        return tuple(self.config.stage(stage_id) for stage_id in stage_ids)
+            self.ledger.record(record)
+            input_dirs[stage.id] = destination_output
+            copied.append(stage.id)
+        return tuple(copied)
 
     @staticmethod
-    def _outcome_for(result: RunResult) -> str:
-        if result.failed:
-            return "failed"
-        if result.blocked:
-            return "partial"
-        if any(outcome.status == "not_attempted" for outcome in result.outcomes):
-            return "partial"
-        return "succeeded"
+    def _pin_identity(document: Mapping[str, Any]) -> dict[str, Any]:
+        """Ignore capture time while comparing immutable run inputs."""
 
+        return {key: value for key, value in document.items() if key != "captured_at"}
 
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat()
+    def _execute_stage(
+        self,
+        stage: Stage,
+        argv: tuple[str, ...],
+        inputs: list[dict[str, Any]],
+    ) -> StageOutcome:
+        output_dir = self.ledger.stage_output_dir(stage.id)
+        log_path = self.ledger.stage_log_path(stage.id)
+        record = StageRecord(
+            id=stage.id,
+            owner=stage.owner,
+            mode=stage.mode,
+            status="running",
+            argv=argv,
+            cwd=str(self._cwd(stage)),
+            inputs=inputs,
+            log_path=str(log_path),
+        )
+        self.ledger.record(record)
+        started = time.monotonic()
+        started_at = time.time()
+        failure: dict[str, Any] | None = None
+        exit_code: int | None = None
 
-
-def _failure(
-    kind: str,
-    *,
-    exit_code: int | None = None,
-    detail: str | None = None,
-    log_path: str | Path | None = None,
-) -> dict[str, Any]:
-    failure: dict[str, Any] = {
-        "kind": kind,
-        "exit_code": exit_code,
-        "last_log_lines": _last_log_lines(Path(log_path)) if log_path else [],
-    }
-    if detail:
-        failure["detail"] = detail
-    return failure
-
-
-def _last_log_lines(path: Path) -> list[str]:
-    if not path.is_file():
-        return []
-    return path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
-
-
-def _terminate_tree(process: subprocess.Popen, grace: float = 5.0) -> None:
-    """Stop a stage and everything it started."""
-
-    try:
-        group = os.getpgid(process.pid)
-    except ProcessLookupError:
-        return
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
         try:
-            os.killpg(group, signal_number)
+            if stage.mode == "in_process":
+                function = self.in_process.get(stage.id)
+                if function is None:
+                    failure = self._failure(
+                        "missing_runner",
+                        f"no in-process runner is registered for '{stage.id}'",
+                        log_path,
+                    )
+                else:
+                    function(stage, self.ledger)
+            else:
+                exit_code, failure = self._run_subprocess(
+                    stage,
+                    argv,
+                    log_path,
+                )
+        except Exception as exc:  # noqa: BLE001 - stage boundary
+            failure = self._failure(
+                "exception",
+                f"{type(exc).__name__}: {exc}",
+                log_path,
+            )
+
+        duration = max(0.0, time.monotonic() - started)
+        digest = output_digest(output_dir)
+        status = "succeeded" if failure is None and exit_code in (None, 0) else "failed"
+        if failure is not None and failure.get("kind") in {
+            "gold_leak",
+            "missing_runner",
+        }:
+            status = "blocked"
+        record = StageRecord(
+            id=stage.id,
+            owner=stage.owner,
+            mode=stage.mode,
+            status=status,
+            argv=argv,
+            cwd=str(self._cwd(stage)),
+            started_at=str(started_at),
+            ended_at=str(time.time()),
+            duration_s=duration,
+            exit_code=exit_code,
+            output_digest=digest,
+            inputs=inputs,
+            log_path=str(log_path),
+            failure=failure,
+        )
+        self.ledger.record(record)
+        return StageOutcome(
+            stage_id=stage.id,
+            status=status,
+            argv=argv,
+            log_path=str(log_path),
+            failure=failure,
+            output_digest=digest,
+        )
+
+    def _run_subprocess(
+        self,
+        stage: Stage,
+        argv: tuple[str, ...],
+        log_path: Path,
+    ) -> tuple[int | None, dict[str, Any] | None]:
+        environment = os.environ.copy()
+        environment.update(self.env)
+        environment["PATH"] = _with_interpreter_bin(
+            argv[0], environment.get("PATH", "")
+        )
+        try:
+            with log_path.open("w", encoding="utf-8") as log:
+                process = subprocess.Popen(
+                    argv,
+                    cwd=self._cwd(stage),
+                    env=environment,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                try:
+                    exit_code = process.wait(timeout=self.stage_timeout)
+                except subprocess.TimeoutExpired:
+                    self._terminate_process_group(process)
+                    return None, self._failure(
+                        "timeout",
+                        f"stage exceeded timeout of {self.stage_timeout:g}s",
+                        log_path,
+                    )
+        except OSError as exc:
+            return None, self._failure("spawn_error", str(exc), log_path)
+
+        if exit_code:
+            return exit_code, self._failure(
+                "exit_code",
+                f"exit code {exit_code}",
+                log_path,
+                exit_code=exit_code,
+            )
+        return exit_code, None
+
+    @staticmethod
+    def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             return
         try:
-            process.wait(timeout=grace)
-            return
+            process.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            continue
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
 
+    def _available_input_dirs(self, stage: Stage) -> dict[str, Path]:
+        available: dict[str, Path] = {}
+        for dependency in stage.reads:
+            record = self.ledger.stage(dependency)
+            if record.status not in {"succeeded", "reused"}:
+                raise RunRecordError(
+                    f"stage '{stage.id}' requires successful input '{dependency}'"
+                )
+            output = _stage_output_path(self.ledger, dependency)
+            if not output.is_dir():
+                raise RunRecordError(
+                    f"stage '{stage.id}' input '{dependency}' output is missing"
+                )
+            if (
+                record.output_digest is not None
+                and output_digest(output) != record.output_digest
+            ):
+                raise RunRecordError(
+                    f"stage '{stage.id}' input '{dependency}' output digest changed"
+                )
+            available[dependency] = output
+        return available
 
-def _with_interpreter_bin(interpreter: str, path: str) -> str:
-    """Put a path interpreter's own ``bin`` directory first on ``PATH``."""
+    def _input_records(
+        self,
+        stage: Stage,
+        input_dirs: Mapping[str, Path],
+    ) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for dependency in stage.reads:
+            if dependency not in input_dirs:
+                raise RunRecordError(
+                    f"stage '{stage.id}' input '{dependency}' is unavailable"
+                )
+            source = self.ledger.stage(dependency)
+            records.append(
+                {
+                    "stage": dependency,
+                    "run_id": self.ledger.run_id,
+                    "output_dir": str(input_dirs[dependency]),
+                    "output_digest": source.output_digest,
+                }
+            )
+        return records
 
-    if os.sep not in interpreter:
-        return path
-    bin_dir = os.path.dirname(os.path.abspath(interpreter))
-    if not bin_dir or bin_dir == os.path.dirname(path):
-        return path
-    entries = [entry for entry in path.split(os.pathsep) if entry]
-    if bin_dir in entries:
-        return path
-    return os.pathsep.join([bin_dir, *entries])
+    def _argv(
+        self,
+        stage: Stage,
+        input_dirs: Mapping[str, Path],
+    ) -> tuple[str, ...]:
+        argv = list(
+            stage.resolve_argv(
+                self.config,
+                self.ledger.stage_output_dir(stage.id),
+                input_dirs,
+            )
+        )
+        for value in self.extra_argv.get(stage.id, ()):
+            argv.append(
+                stage.resolve_value(
+                    str(value),
+                    self.config,
+                    output_dir=self.ledger.stage_output_dir(stage.id),
+                    input_dirs=input_dirs,
+                )
+            )
+        return tuple(argv)
 
+    def _cwd(self, stage: Stage) -> Path:
+        try:
+            return self.config.repository(stage.owner).path
+        except ConfigError:
+            return self.ledger.path
 
-def stage_ids_from(records: Iterable[StageRecord]) -> tuple[str, ...]:
-    return tuple(record.id for record in records)
+    def _check_gold_argv(self, stage: Stage, argv: Sequence[str] | None = None) -> None:
+        if stage.id == "score":
+            return
+        gold = self.config.gold_dir.resolve()
+        bases = (
+            self.config.source.parent.resolve(),
+            self.config.source.parent.parent.resolve(),
+            self._cwd(stage).resolve(),
+        )
+        for value in argv or stage.argv:
+            if "{gold}" in value:
+                raise ConfigError(
+                    f"stage '{stage.id}' cannot access the configured gold directory"
+                )
+            if str(gold) in value:
+                raise ConfigError(
+                    f"stage '{stage.id}' cannot access the configured gold directory"
+                )
+            relative_forms = {
+                gold.relative_to(base).as_posix()
+                for base in bases
+                if gold == base or gold.is_relative_to(base)
+            }
+            if any(relative and relative in value for relative in relative_forms):
+                raise ConfigError(
+                    f"stage '{stage.id}' cannot access the configured gold directory"
+                )
+            try:
+                candidate = Path(value)
+                candidates = (
+                    (base / candidate).resolve()
+                    for base in bases
+                    if not candidate.is_absolute()
+                )
+                if candidate.is_absolute():
+                    candidates = (candidate.resolve(),)
+                if any(item == gold or gold in item.parents for item in candidates):
+                    raise ConfigError(
+                        f"stage '{stage.id}' cannot access the configured "
+                        "gold directory"
+                    )
+            except OSError:
+                continue
+
+    def _record_blocked(
+        self,
+        stage: Stage,
+        detail: str,
+        *,
+        kind: str,
+    ) -> StageOutcome:
+        log_path = self.ledger.stage_log_path(stage.id)
+        log_path.write_text(detail + "\n", encoding="utf-8")
+        record = StageRecord(
+            id=stage.id,
+            owner=stage.owner,
+            mode=stage.mode,
+            status="blocked",
+            cwd=str(self._cwd(stage)),
+            log_path=str(log_path),
+            failure=self._failure(kind, detail, log_path),
+        )
+        self.ledger.record(record)
+        return StageOutcome(
+            stage_id=stage.id,
+            status="blocked",
+            log_path=str(log_path),
+            failure=record.failure,
+        )
+
+    @staticmethod
+    def _failure(
+        kind: str,
+        detail: str,
+        log_path: Path,
+        *,
+        exit_code: int | None = None,
+    ) -> dict[str, Any]:
+        failure: dict[str, Any] = {
+            "kind": kind,
+            "detail": detail,
+            "last_log_lines": _tail(log_path),
+        }
+        if exit_code is not None:
+            failure["exit_code"] = exit_code
+        return failure
 
 
 __all__ = [
-    "DEFAULT_STAGE_TIMEOUT",
-    "InProcessStage",
     "RunResult",
     "RunRunner",
-    "StageError",
     "StageOutcome",
-    "stage_ids_from",
+    "_with_interpreter_bin",
 ]

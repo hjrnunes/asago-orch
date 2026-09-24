@@ -19,7 +19,7 @@ RUN_FILENAME = "run.json"
 STAGE_FILENAME = "stage.json"
 
 STAGE_STATUSES = frozenset(
-    {"not_attempted", "running", "succeeded", "failed", "skipped", "blocked", "manual"}
+    {"not_attempted", "running", "succeeded", "failed", "skipped", "blocked", "reused"}
 )
 RUN_OUTCOMES = frozenset({"running", "succeeded", "failed", "partial"})
 
@@ -28,9 +28,6 @@ _ID_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 class RunRecordError(RuntimeError):
     """A run record could not be created or written."""
-
-
-RunError = RunRecordError
 
 
 def _utc_now() -> str:
@@ -62,18 +59,8 @@ class StageRecord:
     output_digest: dict[str, Any] | None = None
     inputs: list[Any] = field(default_factory=list)
     log_path: str | None = None
-    artifacts: list[str] = field(default_factory=list)
+    reused_from: dict[str, Any] | None = None
     failure: dict[str, Any] | None = None
-
-    @property
-    def failure_code(self) -> str | None:
-        return self.failure.get("kind") if self.failure else None
-
-    @property
-    def failure_detail(self) -> str | None:
-        if not self.failure:
-            return None
-        return str(self.failure.get("detail") or self.failure.get("kind"))
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -90,7 +77,7 @@ class StageRecord:
             "output_digest": self.output_digest,
             "inputs": list(self.inputs),
             "log_path": self.log_path,
-            "artifacts": list(self.artifacts),
+            "reused_from": self.reused_from,
             "failure": self.failure,
         }
 
@@ -123,6 +110,7 @@ class RunRecord:
     stages: list[StageRecord]
     observations: ObservationSet = field(default_factory=ObservationSet)
     outcome: str = "running"
+    reused_from: str | None = None
     notes: list[str] = field(default_factory=list)
 
     @classmethod
@@ -134,6 +122,7 @@ class RunRecord:
         *,
         config_digest: str | None = None,
         run_id: str | None = None,
+        reused_from: str | None = None,
         notes: Sequence[str] = (),
     ) -> RunRecord:
         """Create a new run directory. Never reuses an existing one."""
@@ -159,6 +148,7 @@ class RunRecord:
             stages=[
                 StageRecord(id=stage_id, owner="", mode="") for stage_id in stage_ids
             ],
+            reused_from=reused_from,
             notes=list(notes),
         )
         run.write()
@@ -219,18 +209,6 @@ class RunRecord:
         directory.mkdir(exist_ok=True)
         return directory
 
-    def add_artifact(self, stage_id: str, artifact: str) -> None:
-        """Keep the compatibility artifact note in the stage record."""
-
-        record = self.stage(stage_id)
-        digest = record.output_digest or {"files": {}, "tree_sha256": None}
-        files = dict(digest.get("files", {}))
-        if artifact not in record.artifacts:
-            record.artifacts.append(artifact)
-        digest["files"] = dict(sorted(files.items()))
-        record.output_digest = digest
-        self.record(record)
-
     def to_document(self) -> dict[str, Any]:
         return {
             "schema_version": RUN_SCHEMA_VERSION,
@@ -240,6 +218,7 @@ class RunRecord:
             "pins": self.pins.to_document(),
             "stages": {record.id: record.status for record in self.stages},
             "outcome": self.outcome,
+            "reused_from": self.reused_from,
             "observations": self.observations.to_document(),
             "notes": list(self.notes),
         }
@@ -310,7 +289,10 @@ def read_run(path: Path) -> dict[str, Any]:
         target = target / RUN_FILENAME
     if not target.is_file():
         raise RunRecordError(f"run document not found: {target}")
-    document = json.loads(target.read_text(encoding="utf-8"))
+    try:
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RunRecordError(f"invalid run document: {target}") from exc
     if not isinstance(document, dict):
         raise RunRecordError("run document must be a JSON object")
     if document.get("schema_version") != RUN_SCHEMA_VERSION:
@@ -322,7 +304,6 @@ def read_run(path: Path) -> dict[str, Any]:
 
 __all__ = [
     "ObservationSet",
-    "RunError",
     "RunRecord",
     "RunRecordError",
     "RUN_FILENAME",
