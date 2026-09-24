@@ -72,7 +72,6 @@ class RunResult:
     failed: tuple[str, ...] = ()
     blocked: tuple[str, ...] = ()
     reused: tuple[str, ...] = ()
-    skipped: tuple[str, ...] = ()
 
 
 @dataclass
@@ -180,12 +179,10 @@ class RunRunner:
         failed: list[str] = []
         blocked: list[str] = []
         reused: list[str] = list(copied)
-        skipped: list[str] = []
         stopped = False
 
         for stage in stages:
             if stopped:
-                skipped.append(stage.id)
                 continue
 
             current = self.ledger.stage(stage.id)
@@ -269,7 +266,6 @@ class RunRunner:
             failed=tuple(failed),
             blocked=tuple(blocked),
             reused=tuple(reused),
-            skipped=tuple(skipped),
         )
 
     def reuse_stage_outputs(self, source_run: Path, from_stage: str) -> tuple[str, ...]:
