@@ -26,6 +26,10 @@ from asago_orch.run.record import (
 StageFunction = Callable[[Stage, RunRecord], None]
 
 
+class GoldLeakError(ConfigError):
+    """A stage command attempts to access the configured gold directory."""
+
+
 def _with_interpreter_bin(interpreter: str, path: str) -> str:
     """Put an interpreter's sibling ``bin`` directory first on ``PATH``."""
 
@@ -141,9 +145,23 @@ class RunRunner:
                     )
                 )
             else:
-                planned.append(
-                    StageOutcome(stage_id=stage.id, status="not_attempted", argv=argv)
-                )
+                if stage.mode == "in_process" and stage.id not in self.in_process:
+                    planned.append(
+                        StageOutcome(
+                            stage_id=stage.id,
+                            status="blocked",
+                            failure={
+                                "kind": "missing_runner",
+                                "detail": self._missing_runner_detail(stage),
+                            },
+                        )
+                    )
+                else:
+                    planned.append(
+                        StageOutcome(
+                            stage_id=stage.id, status="not_attempted", argv=argv
+                        )
+                    )
             input_dirs[stage.id] = _stage_output_path(self.ledger, stage.id)
         return tuple(planned)
 
@@ -211,7 +229,8 @@ class RunRunner:
                 argv = self._argv(stage, input_dirs)
                 self._check_gold_argv(stage, argv)
             except (ConfigError, RunRecordError) as exc:
-                outcome = self._record_blocked(stage, str(exc), kind="dependency")
+                kind = "gold_leak" if isinstance(exc, GoldLeakError) else "dependency"
+                outcome = self._record_blocked(stage, str(exc), kind=kind)
                 outcomes.append(outcome)
                 blocked.append(stage.id)
                 if stop_on_failure:
@@ -353,8 +372,7 @@ class RunRunner:
             source_reference = {
                 "run_id": source_document.get("run_id"),
                 "stage": stage.id,
-                "path": str(source_root),
-                "output_digest": expected,
+                "tree_sha256": expected["tree_sha256"],
             }
             record = StageRecord(
                 id=stage.id,
@@ -409,7 +427,7 @@ class RunRunner:
                 if function is None:
                     failure = self._failure(
                         "missing_runner",
-                        f"no in-process runner is registered for '{stage.id}'",
+                        self._missing_runner_detail(stage),
                         log_path,
                     )
                 else:
@@ -592,6 +610,12 @@ class RunRunner:
         except ConfigError:
             return self.ledger.path
 
+    @staticmethod
+    def _missing_runner_detail(stage: Stage) -> str:
+        if stage.owner == "orch":
+            return f"hub stage '{stage.id}' is not implemented yet"
+        return f"no in-process runner is registered for '{stage.id}'"
+
     def _check_gold_argv(self, stage: Stage, argv: Sequence[str] | None = None) -> None:
         if stage.id == "score":
             return
@@ -603,11 +627,11 @@ class RunRunner:
         )
         for value in argv or stage.argv:
             if "{gold}" in value:
-                raise ConfigError(
+                raise GoldLeakError(
                     f"stage '{stage.id}' cannot access the configured gold directory"
                 )
             if str(gold) in value:
-                raise ConfigError(
+                raise GoldLeakError(
                     f"stage '{stage.id}' cannot access the configured gold directory"
                 )
             relative_forms = {
@@ -616,7 +640,7 @@ class RunRunner:
                 if gold == base or gold.is_relative_to(base)
             }
             if any(relative and relative in value for relative in relative_forms):
-                raise ConfigError(
+                raise GoldLeakError(
                     f"stage '{stage.id}' cannot access the configured gold directory"
                 )
             try:
@@ -629,7 +653,7 @@ class RunRunner:
                 if candidate.is_absolute():
                     candidates = (candidate.resolve(),)
                 if any(item == gold or gold in item.parents for item in candidates):
-                    raise ConfigError(
+                    raise GoldLeakError(
                         f"stage '{stage.id}' cannot access the configured "
                         "gold directory"
                     )

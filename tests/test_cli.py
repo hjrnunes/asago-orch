@@ -10,7 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from asago_orch.__main__ import build_parser, command_pins, parse_stage_args
+from asago_orch.__main__ import (
+    build_parser,
+    command_pins,
+    command_plan,
+    command_run,
+    parse_stage_args,
+)
 from asago_orch.config import ConfigError, load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +52,50 @@ def test_run_accepts_an_inclusive_range_and_reuse_source() -> None:
     assert args.from_stage == "execute"
     assert args.to_stage == "score"
     assert args.reuse == "prior"
+
+
+def test_run_rejects_reuse_without_from(config) -> None:
+    args = build_parser().parse_args(
+        ["run", "--config", str(config.source), "--reuse", "prior"]
+    )
+    with pytest.raises(SystemExit, match="--reuse requires --from"):
+        command_run(args)
+
+
+def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
+    config, tmp_path: Path, capsys
+) -> None:
+    args = build_parser().parse_args(
+        [
+            "plan",
+            "--config",
+            str(config.source),
+            "--runs-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert command_plan(args) == 0
+
+    output = capsys.readouterr().out
+    assert (
+        str(
+            config.repository("producer").interpreter.parent
+            / "asago-scenario-generator"
+        )
+        in output
+    )
+    assert (
+        str(
+            config.repository("consumer").interpreter.parent
+            / "asago-artifact-generator"
+        )
+        in output
+    )
+    assert "BLOCKED execute" in output
+    assert "BLOCKED score" in output
+    assert "hub stage 'execute' is not implemented yet" in output
+    assert "hub stage 'score' is not implemented yet" in output
 
 
 def test_pins_prints_json_without_writing_a_lock(config, capsys) -> None:

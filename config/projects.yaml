@@ -66,15 +66,13 @@ gold_dir: data/gold
 # `mode` is one of:
 #   in_process    - asago-orch performs it and reads its artifacts
 #   subprocess    - asago-orch runs argv in the owner's environment
-#   external      - requires a dedicated environment (see tools)
 stages:
   - id: generate
     owner: producer
     mode: subprocess
     argv:
-      - "{python:producer}"
-      - "-m"
-      - "asago_scenario_generator.cli.synthesis"
+      - "{bin:producer}/asago-scenario-generator"
+      - "run"
       - "--output-dir"
       - "{output_dir}"
     summary: Generate the producer-owned scenario handoff.
@@ -84,46 +82,20 @@ stages:
     mode: subprocess
     reads: [generate]
     argv:
-      - "{python:consumer}"
-      - "-m"
-      - "asago_artifact_generator.cli"
+      - "{bin:consumer}/asago-artifact-generator"
       - "author"
-      - "{input:generate}"
-      - "--inventory"
-      - "{input:generate}"
-      - "--runtime-contract"
-      - "{input:generate}"
       - "--output-dir"
       - "{output_dir}"
     summary: Author target-free artifacts from the generated handoff.
 
   - id: execute
-    owner: producer
-    mode: external
-    interpreter: garak
+    owner: orch
+    mode: in_process
     reads: [author]
-    argv:
-      - "{python:garak}"
-      - "{repo:producer}/scripts/qualification/garak_case_runner.py"
-      - "--case"
-      - "{input:author}"
-      - "--plan"
-      - "{input:author}"
-      - "--output"
-      - "{output_dir}"
     summary: Execute the authored artifact against the target.
 
   - id: score
-    owner: producer
-    mode: subprocess
+    owner: orch
+    mode: in_process
     reads: [author, execute]
-    argv:
-      - "{python:producer}"
-      - "{repo:producer}/scripts/gold/score_run.py"
-      - "--run"
-      - "{input:execute}"
-      - "--gold"
-      - "{gold}"
-      - "--artifacts"
-      - "{input:author}"
     summary: Score execution evidence against the pinned gold benchmark.

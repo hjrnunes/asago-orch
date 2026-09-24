@@ -20,7 +20,7 @@ import yaml
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
-STAGE_MODES = frozenset({"in_process", "subprocess", "external"})
+STAGE_MODES = frozenset({"in_process", "subprocess"})
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -173,6 +173,13 @@ class Stage:
                         "requires a key"
                     )
                 return str(config.repository(key).path)
+            if kind == "bin":
+                if key is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': placeholder '{match.group(0)}' "
+                        "requires a repository key"
+                    )
+                return str(config.repository(key).interpreter.parent.resolve())
             raise ConfigError(
                 f"stage '{self.id}': unknown placeholder {match.group(0)!r}"
             )
@@ -408,7 +415,7 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
             not isinstance(item, str) for item in argv
         ):
             raise ConfigError(f"{where}.argv must be a list of strings")
-        if mode in {"subprocess", "external"} and not argv:
+        if mode == "subprocess" and not argv:
             raise ConfigError(f"{where}.argv is required for mode '{mode}'")
         raw_reads = entry.get("reads", [])
         if not isinstance(raw_reads, (list, tuple)) or any(

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from asago_orch.config import (
+    STAGE_MODES,
     ConfigError,
     ProjectsConfig,
     Stage,
@@ -59,7 +60,16 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     assert len(ids) == len(set(ids))
     assert ids == ["generate", "author", "execute", "score"]
     assert config.stage("author").owner == "consumer"
-    assert config.stage("execute").mode == "external"
+    assert config.stage("execute").owner == "orch"
+    assert config.stage("execute").mode == "in_process"
+    assert config.stage("execute").argv == ()
+    assert config.stage("score").owner == "orch"
+    assert config.stage("score").mode == "in_process"
+    assert config.stage("score").argv == ()
+
+
+def test_stage_modes_only_include_subprocess_and_in_process() -> None:
+    assert STAGE_MODES == frozenset({"subprocess", "in_process"})
 
 
 def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> None:
@@ -70,15 +80,31 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     generation = config.stage("generate").resolve_argv(
         config, output_dir=REPO_ROOT / "runs"
     )
-    assert generation[0] == str(config.repository("producer").interpreter)
-    assert generation[1] == "-m"
+    producer_bin = config.repository("producer").interpreter.parent.resolve()
+    assert generation[0] == str(producer_bin / "asago-scenario-generator")
+    assert Path(generation[0]).is_file()
 
     author = config.stage("author").resolve_argv(
         config,
         output_dir=REPO_ROOT / "runs",
         input_dirs={"generate": REPO_ROOT / "runs" / "generate"},
     )
-    assert author[0] == str(config.repository("consumer").interpreter)
+    consumer_bin = config.repository("consumer").interpreter.parent.resolve()
+    assert author[0] == str(consumer_bin / "asago-artifact-generator")
+    assert Path(author[0]).is_file()
+
+
+def test_bin_placeholder_rejects_an_unknown_repository(
+    config: ProjectsConfig,
+) -> None:
+    stage = Stage(
+        id="probe",
+        owner="producer",
+        mode="subprocess",
+        argv=("{bin:missing}/tool",),
+    )
+    with pytest.raises(ConfigError, match="unknown repository"):
+        stage.resolve_argv(config)
 
 
 def test_output_dir_placeholder_renders_an_absolute_path(
@@ -97,24 +123,20 @@ def test_output_dir_placeholder_renders_an_absolute_path(
 
 
 def test_repo_placeholder_renders_an_absolute_path(config: ProjectsConfig) -> None:
-    execution = config.stage("execute")
+    execution = Stage(
+        id="probe",
+        owner="producer",
+        mode="subprocess",
+        argv=("{repo:producer}/scripts/probe.py",),
+    )
     rendered = " ".join(execution.argv)
     assert "{repo:producer}" in rendered
-    # Rendering needs the garak interpreter, which is machine-local.
-    if config.tools["garak"].interpreter is None:
-        with pytest.raises(ConfigError, match="interpreter not configured"):
-            execution.resolve_argv(
-                config,
-                output_dir=REPO_ROOT / "runs",
-                input_dirs={"author": REPO_ROOT / "runs" / "author"},
-            )
-    else:
-        argv = execution.resolve_argv(
-            config,
-            output_dir=REPO_ROOT / "runs",
-            input_dirs={"author": REPO_ROOT / "runs" / "author"},
-        )
-        assert str(config.repository("producer").path) in argv[1]
+    argv = execution.resolve_argv(
+        config,
+        output_dir=REPO_ROOT / "runs",
+        input_dirs={"author": REPO_ROOT / "runs" / "author"},
+    )
+    assert str(config.repository("producer").path) in argv[0]
 
 
 def test_unknown_interpreter_fails_loudly(config: ProjectsConfig) -> None:
@@ -150,7 +172,12 @@ def test_gold_directory_defaults_and_score_placeholder_resolves(
     config: ProjectsConfig,
 ) -> None:
     assert config.gold_dir == (REPO_ROOT / "data" / "gold").resolve()
-    score = config.stage("score").resolve_argv(
+    score = Stage(
+        id="score",
+        owner="orch",
+        mode="in_process",
+        argv=("{gold}",),
+    ).resolve_argv(
         config,
         output_dir=REPO_ROOT / "runs",
         input_dirs={
@@ -238,6 +265,12 @@ def test_rejects_a_missing_producer(tmp_path: Path) -> None:
 
 def test_rejects_an_unknown_stage_mode(tmp_path: Path) -> None:
     body = MINIMAL.replace("mode: subprocess", "mode: telepathy")
+    with pytest.raises(ConfigError, match="mode must be one of"):
+        load_config(_write(tmp_path, body))
+
+
+def test_rejects_the_removed_external_stage_mode(tmp_path: Path) -> None:
+    body = MINIMAL.replace("mode: subprocess", "mode: external")
     with pytest.raises(ConfigError, match="mode must be one of"):
         load_config(_write(tmp_path, body))
 

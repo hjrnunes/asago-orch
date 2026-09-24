@@ -15,11 +15,12 @@ which compiled, which ran, and what did the target's ledger do?
 
 ## Status
 
-The orchestrator plans and records a run, and it runs the target. Implemented:
-the typed configuration loader, the target lifecycle both as a container and as
-host processes, pin capture, the run record, and the
-stage sequencer with its CLI. Not yet implemented: per-stage artifact
-collection, the per-scenario loop, and the `repos/` subprocess adapters.
+The orchestrator plans and records a run. Implemented: the typed configuration
+loader, the target lifecycle both as a container and as host processes, pin
+capture, the run record, and the stage sequencer with its CLI. The hub-owned
+`execute` and `score` stages remain blocked until their in-process runners are
+implemented. Other pending work includes per-stage artifact collection, the
+per-scenario loop, and the `repos/` subprocess adapters.
 
 ## Layout
 
@@ -38,7 +39,7 @@ docs/orchestration-design.md
 
 `config/projects.yaml` records each repository's path and interpreter, the
 pinned Garak revision, the gold directory, and the four pipeline stages with
-their command lines.
+their definitions.
 Paths are relative and can be overridden per machine through the environment
 variables named in the file or a gitignored `config/projects.local.yaml`.
 
@@ -58,7 +59,7 @@ that repository first.
 ```bash
 uv run python -m asago_orch doctor            # check checkouts, interpreters, contracts
 uv run asago-orch pins                        # print current pins as JSON
-uv run asago-orch plan                        # resolve all four stages, run nothing
+uv run asago-orch plan                        # resolve stages, report blocked ones, run nothing
 uv run python -m asago_orch run --dry-run     # record the plan in the ledger
 uv run python -m asago_orch run --from generate --to author
 ```
@@ -80,8 +81,8 @@ uv run python -m asago_orch run --from generate \
 `run` writes `runs/<run-id>/run.json` and one stage record and log per stage. It stops
 at the first failure or blocked stage unless you pass `--keep-going`. Stages
 before a resumed range are reported as `reused`, not rerun. A stage whose
-interpreter is unconfigured is reported as `blocked`, not `failed`, because it
-never ran.
+interpreter is unconfigured or whose in-process runner is unregistered is
+reported as `blocked`, not `failed`, because it never ran.
 
 ## Target route
 
