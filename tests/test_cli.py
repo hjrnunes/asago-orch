@@ -41,17 +41,28 @@ def test_run_uses_run_id_and_pins_has_no_lock_flags() -> None:
     assert args.from_stage is None
     assert args.to_stage is None
     assert args.reuse is None
+    assert args.retry is False
     with pytest.raises(SystemExit):
         parser.parse_args(["pins", "--output", "pins.json"])
 
 
 def test_run_accepts_an_inclusive_range_and_reuse_source() -> None:
     args = build_parser().parse_args(
-        ["run", "--from", "execute", "--to", "score", "--reuse", "prior"]
+        [
+            "run",
+            "--from",
+            "execute",
+            "--to",
+            "score",
+            "--reuse",
+            "prior",
+            "--retry",
+        ]
     )
     assert args.from_stage == "execute"
     assert args.to_stage == "score"
     assert args.reuse == "prior"
+    assert args.retry is True
 
 
 def test_run_rejects_reuse_without_from(config) -> None:

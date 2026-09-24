@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -49,6 +50,23 @@ def _tail(path: Path, limit: int = 20) -> list[str]:
     return path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
 
 
+def _git_diff_sha256(repository: Path) -> str | None:
+    """Hash the tracked worktree diff used by a dirty repository."""
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repository), "diff", "HEAD"],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return hashlib.sha256(completed.stdout).hexdigest()
+
+
 def _stage_output_path(ledger: RunRecord, stage_id: str) -> Path:
     return ledger.stage_dir(stage_id) / "output"
 
@@ -89,6 +107,7 @@ class RunRunner:
     env: Mapping[str, str] = field(default_factory=dict)
     stage_timeout: float = 3600.0
     dry_run: bool = False
+    retry: bool = False
 
     def select_range(
         self,
@@ -256,7 +275,42 @@ class RunRunner:
                 )
                 continue
 
-            outcome = self._execute_stage(stage, argv, inputs)
+            if stage.mode == "in_process" and stage.id not in self.in_process:
+                outcome = self._record_blocked(
+                    stage,
+                    self._missing_runner_detail(stage),
+                    kind="missing_runner",
+                )
+                outcomes.append(outcome)
+                blocked.append(stage.id)
+                if stop_on_failure:
+                    stopped = True
+                continue
+
+            fingerprint = self._stage_fingerprint(stage, inputs)
+            loop_guard_match = self._loop_guard_match(stage, fingerprint)
+            if loop_guard_match is not None and not self.retry:
+                run_ids, signature = loop_guard_match
+                detail = (
+                    f"loop guard blocked stage '{stage.id}': earlier runs "
+                    f"{', '.join(run_ids)} have identical failed attempts "
+                    "with failure signature "
+                    f"{json.dumps(signature, sort_keys=True)}"
+                )
+                outcome = self._record_blocked(stage, detail, kind="loop_guard")
+                outcomes.append(outcome)
+                blocked.append(stage.id)
+                if stop_on_failure:
+                    stopped = True
+                continue
+
+            outcome = self._execute_stage(
+                stage,
+                argv,
+                inputs,
+                fingerprint=fingerprint,
+                loop_guard_override=loop_guard_match is not None and self.retry,
+            )
             outcomes.append(outcome)
             if outcome.status == "succeeded":
                 succeeded.append(stage.id)
@@ -402,6 +456,9 @@ class RunRunner:
         stage: Stage,
         argv: tuple[str, ...],
         inputs: list[dict[str, Any]],
+        *,
+        fingerprint: str,
+        loop_guard_override: bool,
     ) -> StageOutcome:
         output_dir = self.ledger.stage_output_dir(stage.id)
         log_path = self.ledger.stage_log_path(stage.id)
@@ -414,6 +471,8 @@ class RunRunner:
             cwd=str(self._cwd(stage)),
             inputs=inputs,
             log_path=str(log_path),
+            fingerprint=fingerprint,
+            loop_guard_override=loop_guard_override,
         )
         self.ledger.record(record)
         started = time.monotonic()
@@ -453,6 +512,11 @@ class RunRunner:
             "missing_runner",
         }:
             status = "blocked"
+        failure_signature = (
+            {"kind": failure.get("kind"), "exit_code": exit_code}
+            if status == "failed" and failure is not None
+            else None
+        )
         record = StageRecord(
             id=stage.id,
             owner=stage.owner,
@@ -468,6 +532,9 @@ class RunRunner:
             inputs=inputs,
             log_path=str(log_path),
             failure=failure,
+            fingerprint=fingerprint,
+            failure_signature=failure_signature,
+            loop_guard_override=loop_guard_override,
         )
         self.ledger.record(record)
         return StageOutcome(
@@ -478,6 +545,93 @@ class RunRunner:
             failure=failure,
             output_digest=digest,
         )
+
+    def _stage_fingerprint(
+        self,
+        stage: Stage,
+        inputs: Sequence[Mapping[str, Any]],
+    ) -> str:
+        """Hash the immutable inputs that determine a stage attempt."""
+
+        read_digests = {
+            str(item["stage"]): (item.get("output_digest") or {}).get("tree_sha256")
+            for item in inputs
+        }
+        owner_pin = self.ledger.pins.repositories.get(stage.owner)
+        dirty_diff_sha256 = None
+        if owner_pin is not None and owner_pin.dirty:
+            repository = self.config.repositories.get(stage.owner)
+            if repository is not None:
+                dirty_diff_sha256 = _git_diff_sha256(repository.path)
+        document = {
+            "stage_id": stage.id,
+            "argv_template": [
+                *stage.argv,
+                *(str(value) for value in self.extra_argv.get(stage.id, ())),
+            ],
+            "read_tree_sha256": read_digests,
+            "owner_repository": {
+                "commit": owner_pin.commit if owner_pin is not None else None,
+                "dirty": owner_pin.dirty if owner_pin is not None else None,
+                "dirty_diff_sha256": dirty_diff_sha256,
+            },
+        }
+        canonical = json.dumps(
+            document,
+            ensure_ascii=True,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+
+    def _loop_guard_match(
+        self,
+        stage: Stage,
+        fingerprint: str,
+    ) -> tuple[tuple[str, ...], dict[str, Any]] | None:
+        """Return two matching prior failures, if the guard should block."""
+
+        runs_dir = self.ledger.path.parent
+        grouped: dict[str, tuple[dict[str, Any], list[str]]] = {}
+        for stage_path in sorted(runs_dir.glob("*/stages/*/stage.json")):
+            try:
+                relative = stage_path.relative_to(runs_dir)
+            except ValueError:
+                continue
+            if "legacy" in relative.parts:
+                continue
+            run_id = relative.parts[0]
+            if run_id == self.ledger.run_id or not stage_path.is_file():
+                continue
+            try:
+                document = json.loads(stage_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(document, dict):
+                continue
+            if (
+                document.get("id") != stage.id
+                or document.get("status") != "failed"
+                or document.get("fingerprint") != fingerprint
+            ):
+                continue
+            signature = document.get("failure_signature")
+            if not isinstance(signature, dict):
+                continue
+            key = json.dumps(signature, sort_keys=True, separators=(",", ":"))
+            if key not in grouped:
+                grouped[key] = (signature, [])
+            grouped[key][1].append(run_id)
+
+        candidates = [
+            (signature, tuple(run_ids))
+            for signature, run_ids in grouped.values()
+            if len(run_ids) >= 2
+        ]
+        if not candidates:
+            return None
+        signature, run_ids = min(candidates, key=lambda item: item[1])
+        return run_ids, signature
 
     def _run_subprocess(
         self,

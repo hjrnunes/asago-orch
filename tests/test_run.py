@@ -131,6 +131,31 @@ def _ledger(config, tmp_path: Path, *, run_id: str | None = None) -> RunRecord:
     )
 
 
+def _loop_guard_config(
+    tmp_path: Path, *, failing_stage: str = "author", input_changes: bool = False
+):
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root, failing=failing_stage)
+    for stage in document["stages"]:
+        if stage["id"] == failing_stage:
+            stage["argv"][2] = (
+                "from pathlib import Path; "
+                "Path(r'{output_dir}/attempted.txt').write_text('attempted'); "
+                "raise SystemExit(3)"
+            )
+    if input_changes:
+        document["stages"][0]["argv"][2] = (
+            "import sys; from pathlib import Path; "
+            "Path(r'{output_dir}/generated.txt').write_text("
+            "sys.argv[1] if len(sys.argv) > 1 else 'generated')"
+        )
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return load_config(path)
+
+
 def test_run_ids_are_unique_and_filesystem_safe() -> None:
     identifiers = {new_run_id() for _ in range(20)}
     assert len(identifiers) == 20
@@ -202,6 +227,183 @@ def test_failure_records_exit_code_and_stops_later_stages(tmp_path: Path) -> Non
     assert result.failed == ("author",)
     assert result.ledger.stage("author").failure["kind"] == "exit_code"
     assert result.ledger.stage("execute").status == "not_attempted"
+
+
+def test_loop_guard_allows_two_failures_then_blocks_execution(
+    tmp_path: Path,
+) -> None:
+    config = _loop_guard_config(tmp_path)
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        result = RunRunner(config, run).execute(to_stage="author")
+        assert result.failed == ("author",)
+        assert run.stage("author").failure_signature == {
+            "kind": "exit_code",
+            "exit_code": 3,
+        }
+
+    blocked = _ledger(config, tmp_path, run_id="third")
+    result = RunRunner(config, blocked).execute(to_stage="author")
+
+    assert result.blocked == ("author",)
+    record = blocked.stage("author")
+    assert record.failure["kind"] == "loop_guard"
+    assert "first" in record.failure["detail"]
+    assert "second" in record.failure["detail"]
+    assert '"exit_code": 3' in record.failure["detail"]
+    assert record.fingerprint is None
+    assert not (blocked.stage_output_dir("author") / "attempted.txt").exists()
+
+
+def test_loop_guard_retry_records_override_and_executes_stage(
+    tmp_path: Path,
+) -> None:
+    config = _loop_guard_config(tmp_path)
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        RunRunner(config, run).execute(to_stage="author")
+
+    retry_run = _ledger(config, tmp_path, run_id="retry")
+    result = RunRunner(config, retry_run, retry=True).execute(to_stage="author")
+
+    assert result.failed == ("author",)
+    record = retry_run.stage("author")
+    assert record.loop_guard_override is True
+    assert record.failure["kind"] == "exit_code"
+    assert (retry_run.stage_output_dir("author") / "attempted.txt").exists()
+
+
+def test_loop_guard_fingerprint_changes_with_stage_argument(
+    tmp_path: Path,
+) -> None:
+    config = _loop_guard_config(tmp_path, failing_stage="generate")
+    first_fingerprint = None
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        RunRunner(config, run).execute(to_stage="generate")
+        if first_fingerprint is None:
+            first_fingerprint = run.stage("generate").fingerprint
+
+    changed = _ledger(config, tmp_path, run_id="changed")
+    result = RunRunner(
+        config,
+        changed,
+        extra_argv={"generate": ["changed"]},
+    ).execute(to_stage="generate")
+
+    assert result.failed == ("generate",)
+    assert changed.stage("generate").failure["kind"] == "exit_code"
+    assert changed.stage("generate").fingerprint != first_fingerprint
+
+
+def test_loop_guard_fingerprint_changes_with_input_digest(tmp_path: Path) -> None:
+    config = _loop_guard_config(tmp_path, input_changes=True)
+    first_fingerprint = None
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        RunRunner(config, run).execute(to_stage="author")
+        if first_fingerprint is None:
+            first_fingerprint = run.stage("author").fingerprint
+
+    changed = _ledger(config, tmp_path, run_id="changed")
+    result = RunRunner(
+        config,
+        changed,
+        extra_argv={"generate": ["changed"]},
+    ).execute(to_stage="author")
+
+    assert result.failed == ("author",)
+    assert changed.stage("author").failure["kind"] == "exit_code"
+    assert changed.stage("author").fingerprint != first_fingerprint
+
+
+def test_loop_guard_does_not_count_blocked_or_reused_records(
+    tmp_path: Path,
+) -> None:
+    config = _loop_guard_config(tmp_path)
+    first = _ledger(config, tmp_path, run_id="first")
+    RunRunner(config, first).execute(to_stage="author")
+    fingerprint = first.stage("author").fingerprint
+    signature = first.stage("author").failure_signature
+    for run_id, status in (("blocked", "blocked"), ("reused", "reused")):
+        stage_path = tmp_path / "runs" / run_id / "stages" / "author"
+        stage_path.mkdir(parents=True)
+        (stage_path / "stage.json").write_text(
+            json.dumps(
+                {
+                    "id": "author",
+                    "status": status,
+                    "fingerprint": fingerprint,
+                    "failure_signature": signature,
+                }
+            ),
+            encoding="utf-8",
+        )
+    legacy_stage = tmp_path / "runs" / "legacy" / "stages" / "author"
+    legacy_stage.mkdir(parents=True)
+    (legacy_stage / "stage.json").write_text(
+        json.dumps(
+            {
+                "id": "author",
+                "status": "failed",
+                "fingerprint": fingerprint,
+                "failure_signature": signature,
+            }
+        ),
+        encoding="utf-8",
+    )
+    foreign_stage = tmp_path / "runs" / "foreign" / "stages" / "author"
+    foreign_stage.mkdir(parents=True)
+    (foreign_stage / "stage.json").write_text("{not-json", encoding="utf-8")
+
+    second = _ledger(config, tmp_path, run_id="second")
+    result = RunRunner(config, second).execute(to_stage="author")
+
+    assert result.failed == ("author",)
+
+
+def test_success_between_matching_failures_does_not_reset_loop_guard(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "probe", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    calls = 0
+
+    def fail_then_succeed(stage, ledger):
+        nonlocal calls
+        calls += 1
+        if calls != 2:
+            raise RuntimeError("same failure")
+
+    for run_id in ("first", "success", "third"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        result = RunRunner(
+            config,
+            run,
+            in_process={"probe": fail_then_succeed},
+        ).execute()
+        if run_id == "success":
+            assert result.succeeded == ("probe",)
+        else:
+            assert result.failed == ("probe",)
+
+    blocked = _ledger(config, tmp_path, run_id="blocked")
+    result = RunRunner(
+        config,
+        blocked,
+        in_process={"probe": fail_then_succeed},
+    ).execute()
+
+    assert result.blocked == ("probe",)
+    assert blocked.stage("probe").failure["kind"] == "loop_guard"
 
 
 def test_resume_copies_and_verifies_predecessor_outputs(tmp_path: Path) -> None:
