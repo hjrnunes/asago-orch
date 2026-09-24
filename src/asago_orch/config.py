@@ -22,7 +22,7 @@ LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess", "external"})
 
-_PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([a-z_]+))?\}")
+_PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
 
 class ConfigError(ValueError):
@@ -92,11 +92,15 @@ class Stage:
     owner: str
     mode: str
     argv: tuple[str, ...]
+    reads: tuple[str, ...] = ()
     summary: str = ""
     interpreter: str | None = None
 
     def resolve_argv(
-        self, config: ProjectsConfig, output_dir: Path | str | None = None
+        self,
+        config: ProjectsConfig,
+        output_dir: Path | str | None = None,
+        input_dirs: Mapping[str, Path | str] | None = None,
     ) -> tuple[str, ...]:
         """Substitute configured interpreter, repository, and output paths.
 
@@ -104,6 +108,26 @@ class Stage:
         configuration cannot silently produce a command that runs the wrong
         interpreter or an empty path.
         """
+
+        return tuple(
+            self.resolve_value(
+                part,
+                config,
+                output_dir=output_dir,
+                input_dirs=input_dirs,
+            )
+            for part in self.argv
+        )
+
+    def resolve_value(
+        self,
+        value: str,
+        config: ProjectsConfig,
+        *,
+        output_dir: Path | str | None = None,
+        input_dirs: Mapping[str, Path | str] | None = None,
+    ) -> str:
+        """Resolve placeholders in one configured or caller-supplied argument."""
 
         def replace(match: re.Match[str]) -> str:
             kind, key = match.group(1), match.group(2)
@@ -113,6 +137,28 @@ class Stage:
                         f"stage '{self.id}': output_dir placeholder requires a run"
                     )
                 return str(Path(output_dir).resolve())
+            if kind == "input":
+                if key is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': placeholder '{match.group(0)}' "
+                        "requires a stage id"
+                    )
+                if key not in self.reads:
+                    raise ConfigError(
+                        f"stage '{self.id}': input '{key}' is not listed in reads"
+                    )
+                if input_dirs is None or key not in input_dirs:
+                    raise ConfigError(
+                        f"stage '{self.id}': input '{key}' requires a run"
+                    )
+                return str(Path(input_dirs[key]).resolve())
+            if kind == "gold":
+                if self.id != "score":
+                    raise ConfigError(
+                        f"stage '{self.id}': gold placeholder is only allowed "
+                        "on the score stage"
+                    )
+                return str(config.gold_dir)
             if kind == "python":
                 if key is None:
                     raise ConfigError(
@@ -131,7 +177,7 @@ class Stage:
                 f"stage '{self.id}': unknown placeholder {match.group(0)!r}"
             )
 
-        return tuple(_PLACEHOLDER.sub(replace, part) for part in self.argv)
+        return _PLACEHOLDER.sub(replace, value)
 
 
 @dataclass(frozen=True)
@@ -146,6 +192,7 @@ class ProjectsConfig:
     producer_contract_lock: Path | None
     consumer_contract_lock: Path | None
     consumer_upstream_lock: Path | None
+    gold_dir: Path
     source: Path
 
     def repository(self, key: str) -> Repository:
@@ -226,6 +273,11 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
     )
     tools = _load_tools(_as_mapping(document.get("tools", {}), "tools"), base)
     stages = _load_stages(document.get("stages"))
+    gold_dir = _resolve_path(
+        document.get("gold_dir", document.get("gold", "data/gold")),
+        base,
+        "gold_dir",
+    )
 
     contract = _as_mapping(document.get("contract", {}), "contract")
     producer_lock = _repo_relative(
@@ -247,6 +299,7 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         producer_contract_lock=producer_lock,
         consumer_contract_lock=consumer_lock,
         consumer_upstream_lock=upstream_lock,
+        gold_dir=gold_dir,
         source=config_path,
     )
 
@@ -346,7 +399,6 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
             raise ConfigError(f"{where}.id must be a non-empty string")
         if stage_id in seen:
             raise ConfigError(f"duplicate stage id: {stage_id}")
-        seen.add(stage_id)
         mode = entry.get("mode")
         if mode not in STAGE_MODES:
             known = ", ".join(sorted(STAGE_MODES))
@@ -358,16 +410,42 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
             raise ConfigError(f"{where}.argv must be a list of strings")
         if mode in {"subprocess", "external"} and not argv:
             raise ConfigError(f"{where}.argv is required for mode '{mode}'")
+        raw_reads = entry.get("reads", [])
+        if not isinstance(raw_reads, (list, tuple)) or any(
+            not isinstance(item, str) or not item for item in raw_reads
+        ):
+            raise ConfigError(f"{where}.reads must be a list of stage ids")
+        reads = tuple(raw_reads)
+        if len(reads) != len(set(reads)):
+            raise ConfigError(f"{where}.reads must not contain duplicates")
+        unknown_reads = [read for read in reads if read not in seen]
+        if unknown_reads:
+            raise ConfigError(
+                f"{where}.reads must name earlier stages; unknown or later: "
+                + ", ".join(unknown_reads)
+            )
+        if stage_id != "score" and any("{gold}" in part for part in argv):
+            raise ConfigError(
+                f"{where}.gold placeholder is only allowed on the score stage"
+            )
+        for part in argv:
+            for match in _PLACEHOLDER.finditer(part):
+                if match.group(1) == "input" and match.group(2) not in reads:
+                    raise ConfigError(
+                        f"{where}.input placeholder must name a stage in reads"
+                    )
         stages.append(
             Stage(
                 id=stage_id,
                 owner=str(entry.get("owner", "")),
                 mode=mode,
                 argv=tuple(argv),
+                reads=reads,
                 summary=str(entry.get("summary", "")),
                 interpreter=entry.get("interpreter"),
             )
         )
+        seen.add(stage_id)
     return tuple(stages)
 
 

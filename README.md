@@ -37,7 +37,8 @@ docs/orchestration-design.md
 ```
 
 `config/projects.yaml` records each repository's path and interpreter, the
-pinned Garak revision, and the seven pipeline stages with their command lines.
+pinned Garak revision, the gold directory, and the four pipeline stages with
+their command lines.
 Paths are relative and can be overridden per machine through the environment
 variables named in the file or a gitignored `config/projects.local.yaml`.
 
@@ -57,26 +58,30 @@ that repository first.
 ```bash
 uv run python -m asago_orch doctor            # check checkouts, interpreters, contracts
 uv run asago-orch pins                        # print current pins as JSON
-uv run asago-orch plan                        # resolve all seven stages, run nothing
+uv run asago-orch plan                        # resolve all four stages, run nothing
 uv run python -m asago_orch run --dry-run     # record the plan in the ledger
-uv run python -m asago_orch run --only target_stack target_discovery
+uv run python -m asago_orch run --from generate --to author
 ```
+
+The fixed pipeline is `generate → author → execute → score`. Use `--from` and
+`--to` for an inclusive range. If you resume at a later stage, pass `--reuse`
+with a prior run id; the orchestrator verifies and copies every earlier stage's
+output before continuing.
 
 Supply a run's own arguments without editing the configured command line. Each
 `--stage-arg` appends one argument to one stage, in the order you write them:
 
 ```bash
-uv run python -m asago_orch run --only target_discovery \
-  --stage-arg target_discovery=--target-id \
-  --stage-arg target_discovery=mini-klarna-safe \
-  --stage-arg target_discovery=--server-url \
-  --stage-arg target_discovery=http://127.0.0.1:8888/sse
+uv run python -m asago_orch run --from generate \
+  --stage-arg generate=--use-case \
+  --stage-arg generate=refund
 ```
 
 `run` writes `runs/<run-id>/run.json` and one stage record and log per stage. It stops
-at the first failure or blocked stage unless you pass `--keep-going`. A stage
-whose interpreter is unconfigured is reported as `blocked`, not `failed`,
-because it never ran.
+at the first failure or blocked stage unless you pass `--keep-going`. Stages
+before a resumed range are reported as `reused`, not rerun. A stage whose
+interpreter is unconfigured is reported as `blocked`, not `failed`, because it
+never ran.
 
 ## Target route
 

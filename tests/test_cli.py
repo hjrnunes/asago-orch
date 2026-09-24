@@ -32,8 +32,20 @@ def test_run_uses_run_id_and_pins_has_no_lock_flags() -> None:
     parser = build_parser()
     args = parser.parse_args(["run", "--run-id", "fixed"])
     assert args.run_id == "fixed"
+    assert args.from_stage is None
+    assert args.to_stage is None
+    assert args.reuse is None
     with pytest.raises(SystemExit):
         parser.parse_args(["pins", "--output", "pins.json"])
+
+
+def test_run_accepts_an_inclusive_range_and_reuse_source() -> None:
+    args = build_parser().parse_args(
+        ["run", "--from", "execute", "--to", "score", "--reuse", "prior"]
+    )
+    assert args.from_stage == "execute"
+    assert args.to_stage == "score"
+    assert args.reuse == "prior"
 
 
 def test_pins_prints_json_without_writing_a_lock(config, capsys) -> None:
@@ -50,35 +62,35 @@ def test_stage_args_group_repeated_flags_in_order(config) -> None:
         [
             "run",
             "--stage-arg",
-            "target_discovery=--server-url",
+            "generate=--server-url",
             "--stage-arg",
-            "target_discovery=http://127.0.0.1:8888/sse",
+            "generate=http://127.0.0.1:8888/sse",
             "--stage-arg",
-            "scenario_generation=--use-case",
+            "author=--use-case",
         ]
     )
     grouped = parse_stage_args(args.stage_args, config)
     assert grouped == {
-        "target_discovery": ["--server-url", "http://127.0.0.1:8888/sse"],
-        "scenario_generation": ["--use-case"],
+        "generate": ["--server-url", "http://127.0.0.1:8888/sse"],
+        "author": ["--use-case"],
     }
 
 
 def test_stage_arg_accepts_an_equals_sign_in_the_value(config) -> None:
     """Only the first '=' separates the stage id from the argument."""
 
-    grouped = parse_stage_args(["compilation=--model=gpt-5"], config)
-    assert grouped == {"compilation": ["--model=gpt-5"]}
+    grouped = parse_stage_args(["author=--model=gpt-5"], config)
+    assert grouped == {"author": ["--model=gpt-5"]}
 
 
 def test_stage_arg_accepts_an_empty_value(config) -> None:
-    grouped = parse_stage_args(["execution="], config)
-    assert grouped == {"execution": [""]}
+    grouped = parse_stage_args(["execute="], config)
+    assert grouped == {"execute": [""]}
 
 
 def test_malformed_stage_arg_fails_closed(config) -> None:
     with pytest.raises(ConfigError, match="expects STAGE=ARG"):
-        parse_stage_args(["target_discovery"], config)
+        parse_stage_args(["generate"], config)
 
 
 def test_stage_arg_without_a_stage_id_fails_closed(config) -> None:
@@ -91,7 +103,7 @@ def test_unknown_stage_fails_closed_and_lists_known_stages(config) -> None:
         parse_stage_args(["no_such_stage=--flag"], config)
     message = str(excinfo.value)
     assert "unknown stage 'no_such_stage'" in message
-    assert "target_discovery" in message
+    assert "generate" in message
 
 
 def test_no_stage_args_yields_an_empty_mapping(config) -> None:
