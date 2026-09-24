@@ -7,6 +7,7 @@ import pytest
 from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
+    Stage,
     default_config_path,
     load_config,
 )
@@ -60,8 +61,8 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     assert config.stage("execution").mode == "external"
 
 
-def test_review_stage_is_human(config: ProjectsConfig) -> None:
-    assert config.stage("review").mode == "human"
+def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> None:
+    assert "review" not in {stage.id for stage in config.stages}
 
 
 def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> None:
@@ -71,6 +72,21 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
 
     compilation = config.stage("compilation").resolve_argv(config)
     assert compilation[0] == str(config.repository("consumer").interpreter)
+
+
+def test_output_dir_placeholder_renders_an_absolute_path(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
+    stage = Stage(
+        id="output",
+        owner="producer",
+        mode="subprocess",
+        argv=("{output_dir}/bundle.json",),
+    )
+    output = tmp_path / "runs" / "r" / "stages" / "output" / "output"
+    assert stage.resolve_argv(config, output_dir=output) == (
+        f"{output.resolve()}/bundle.json",
+    )
 
 
 def test_repo_placeholder_renders_an_absolute_path(config: ProjectsConfig) -> None:

@@ -64,7 +64,6 @@ contract:
 #   in_process    - asago-orch performs it and reads its artifacts
 #   subprocess    - asago-orch runs argv in the owner's environment
 #   external      - requires a dedicated environment (see tools)
-#   human         - a person performs it; asago-orch prepares inputs only
 stages:
   - id: target_stack
     owner: target
@@ -108,9 +107,3 @@ stages:
     mode: subprocess
     argv: ["{python:producer}", "-m", "scripts.gold.score_run"]
     summary: Score a run against the pinned gold benchmark.
-
-  - id: review
-    owner: human
-    mode: human
-    argv: ["{python:producer}", "-m", "scripts.gold.review_run"]
-    summary: Record reviewer decisions and compute recall. Never automated.

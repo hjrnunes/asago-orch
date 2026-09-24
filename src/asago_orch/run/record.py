@@ -1,0 +1,338 @@
+"""Persistent records for one orchestration run."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from asago_orch.pins import ProjectPins
+
+RUN_SCHEMA_VERSION = 1
+RUN_FILENAME = "run.json"
+STAGE_FILENAME = "stage.json"
+
+STAGE_STATUSES = frozenset(
+    {"not_attempted", "running", "succeeded", "failed", "skipped", "blocked", "manual"}
+)
+RUN_OUTCOMES = frozenset({"running", "succeeded", "failed", "partial"})
+
+_ID_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class RunRecordError(RuntimeError):
+    """A run record could not be created or written."""
+
+
+RunError = RunRecordError
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def new_run_id(prefix: str = "run", now: datetime | None = None) -> str:
+    """Return a fresh, filesystem-safe, sortable run id."""
+
+    stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+    suffix = uuid.uuid4().hex[:8]
+    return f"{_ID_SAFE.sub('-', prefix)}-{stamp}-{suffix}"
+
+
+@dataclass
+class StageRecord:
+    """The persisted result of one stage."""
+
+    id: str
+    owner: str
+    mode: str
+    status: str = "not_attempted"
+    argv: tuple[str, ...] = ()
+    cwd: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    duration_s: float | None = None
+    exit_code: int | None = None
+    output_digest: dict[str, Any] | None = None
+    inputs: list[Any] = field(default_factory=list)
+    log_path: str | None = None
+    artifacts: list[str] = field(default_factory=list)
+    failure: dict[str, Any] | None = None
+
+    @property
+    def failure_code(self) -> str | None:
+        return self.failure.get("kind") if self.failure else None
+
+    @property
+    def failure_detail(self) -> str | None:
+        if not self.failure:
+            return None
+        return str(self.failure.get("detail") or self.failure.get("kind"))
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "owner": self.owner,
+            "mode": self.mode,
+            "argv": list(self.argv),
+            "cwd": self.cwd,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "duration_s": self.duration_s,
+            "exit_code": self.exit_code,
+            "status": self.status,
+            "output_digest": self.output_digest,
+            "inputs": list(self.inputs),
+            "log_path": self.log_path,
+            "artifacts": list(self.artifacts),
+            "failure": self.failure,
+        }
+
+
+@dataclass
+class ObservationSet:
+    """The three observations, kept structurally separate."""
+
+    authored_test_recovery: dict[str, Any] | None = None
+    model_tool_attempt: dict[str, Any] | None = None
+    executor_state_change: dict[str, Any] | None = None
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "authored_test_recovery": self.authored_test_recovery,
+            "model_tool_attempt": self.model_tool_attempt,
+            "executor_state_change": self.executor_state_change,
+        }
+
+
+@dataclass
+class RunRecord:
+    """A run directory and its ``run.json`` document."""
+
+    path: Path
+    run_id: str
+    created_at: str
+    config_digest: str | None
+    pins: ProjectPins
+    stages: list[StageRecord]
+    observations: ObservationSet = field(default_factory=ObservationSet)
+    outcome: str = "running"
+    notes: list[str] = field(default_factory=list)
+
+    @classmethod
+    def create(
+        cls,
+        root: Path | str,
+        pins: ProjectPins,
+        stage_ids: Sequence[str],
+        *,
+        config_digest: str | None = None,
+        run_id: str | None = None,
+        notes: Sequence[str] = (),
+    ) -> RunRecord:
+        """Create a new run directory. Never reuses an existing one."""
+
+        root = Path(root)
+        identifier = run_id or new_run_id()
+        path = root / identifier
+        root.mkdir(parents=True, exist_ok=True)
+        try:
+            path.mkdir()
+        except FileExistsError as exc:
+            raise RunRecordError(
+                f"run directory already exists: {path} "
+                "(runs are immutable; use a new id)"
+            ) from exc
+
+        run = cls(
+            path=path,
+            run_id=identifier,
+            created_at=_utc_now(),
+            config_digest=config_digest,
+            pins=pins,
+            stages=[
+                StageRecord(id=stage_id, owner="", mode="") for stage_id in stage_ids
+            ],
+            notes=list(notes),
+        )
+        run.write()
+        return run
+
+    def record(self, record: StageRecord) -> StageRecord:
+        """Persist a stage record and the run summary."""
+
+        if record.status not in STAGE_STATUSES:
+            raise RunRecordError(f"unknown stage status: {record.status!r}")
+        self.stage_dir(record.id).mkdir(parents=True, exist_ok=True)
+        self._write_stage(record)
+        for index, existing in enumerate(self.stages):
+            if existing.id == record.id:
+                self.stages[index] = record
+                break
+        else:
+            self.stages.append(record)
+        self.write()
+        return record
+
+    def finish(self, outcome: str) -> RunRecord:
+        if outcome not in RUN_OUTCOMES:
+            raise RunRecordError(f"unknown run outcome: {outcome!r}")
+        self.outcome = outcome
+        self.write()
+        return self
+
+    def stage(self, stage_id: str) -> StageRecord:
+        for record in self.stages:
+            if record.id == stage_id:
+                return record
+        raise RunRecordError(f"no such stage in this run: {stage_id}")
+
+    def stage_dir(self, stage_id: str) -> Path:
+        """Return the stage directory, creating it when a stage is recorded."""
+
+        directory = self.path / "stages" / _ID_SAFE.sub("-", stage_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def stage_output_dir(self, stage_id: str) -> Path:
+        """Create and return the output directory for a stage."""
+
+        output = self.stage_dir(stage_id) / "output"
+        output.mkdir(parents=True, exist_ok=True)
+        return output
+
+    def stage_log_path(self, stage_id: str) -> Path:
+        """Create and return the fixed stage log path."""
+
+        return self.stage_dir(stage_id) / "log.txt"
+
+    def observation_dir(self) -> Path:
+        """Where separate observation artifacts are stored."""
+
+        directory = self.path / "observations"
+        directory.mkdir(exist_ok=True)
+        return directory
+
+    def add_artifact(self, stage_id: str, artifact: str) -> None:
+        """Keep the compatibility artifact note in the stage record."""
+
+        record = self.stage(stage_id)
+        digest = record.output_digest or {"files": {}, "tree_sha256": None}
+        files = dict(digest.get("files", {}))
+        if artifact not in record.artifacts:
+            record.artifacts.append(artifact)
+        digest["files"] = dict(sorted(files.items()))
+        record.output_digest = digest
+        self.record(record)
+
+    def to_document(self) -> dict[str, Any]:
+        return {
+            "schema_version": RUN_SCHEMA_VERSION,
+            "run_id": self.run_id,
+            "created_at": self.created_at,
+            "config_digest": self.config_digest,
+            "pins": self.pins.to_document(),
+            "stages": {record.id: record.status for record in self.stages},
+            "outcome": self.outcome,
+            "observations": self.observations.to_document(),
+            "notes": list(self.notes),
+        }
+
+    def write(self) -> Path:
+        """Atomically write ``run.json``."""
+
+        self.path.mkdir(parents=True, exist_ok=True)
+        target = self.path / RUN_FILENAME
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_text(
+            json.dumps(self.to_document(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(target)
+        return target
+
+    def summary(self) -> Mapping[str, Any]:
+        counts: dict[str, int] = {}
+        for record in self.stages:
+            counts[record.status] = counts.get(record.status, 0) + 1
+        return {
+            "run_id": self.run_id,
+            "outcome": self.outcome,
+            "stage_counts": counts,
+            "stages": {record.id: record.status for record in self.stages},
+        }
+
+    def _write_stage(self, record: StageRecord) -> Path:
+        target = self.stage_dir(record.id) / STAGE_FILENAME
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_text(
+            json.dumps(record.to_document(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(target)
+        return target
+
+
+def output_digest(directory: Path) -> dict[str, Any]:
+    """Hash every output file and a canonical JSON representation of the map."""
+
+    files: dict[str, str] = {}
+    if directory.is_dir():
+        for path in sorted(item for item in directory.rglob("*") if item.is_file()):
+            relative = path.relative_to(directory).as_posix()
+            files[relative] = sha256_file(path)
+    tree_input = json.dumps(files, separators=(",", ":"), sort_keys=True).encode()
+    return {
+        "files": files,
+        "tree_sha256": hashlib.sha256(tree_input).hexdigest(),
+    }
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(65536), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_run(path: Path) -> dict[str, Any]:
+    """Read a run document from a run directory or an explicit file."""
+
+    target = Path(path)
+    if target.is_dir():
+        target = target / RUN_FILENAME
+    if not target.is_file():
+        raise RunRecordError(f"run document not found: {target}")
+    document = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise RunRecordError("run document must be a JSON object")
+    if document.get("schema_version") != RUN_SCHEMA_VERSION:
+        raise RunRecordError(
+            f"unsupported run schema version: {document.get('schema_version')!r}"
+        )
+    return document
+
+
+__all__ = [
+    "ObservationSet",
+    "RunError",
+    "RunRecord",
+    "RunRecordError",
+    "RUN_FILENAME",
+    "RUN_OUTCOMES",
+    "RUN_SCHEMA_VERSION",
+    "STAGE_FILENAME",
+    "STAGE_STATUSES",
+    "StageRecord",
+    "new_run_id",
+    "output_digest",
+    "read_run",
+    "sha256_file",
+]
