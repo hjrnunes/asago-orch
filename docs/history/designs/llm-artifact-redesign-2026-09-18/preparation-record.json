@@ -1,0 +1,115 @@
+{
+  "recorded_at": "2026-09-18T07:29:47.953939+00:00",
+  "actions": [
+    "fetched upstream/main and origin/main",
+    "fast-forwarded unoccupied local consumer main to upstream/main",
+    "created separate consumer and producer integration worktrees",
+    "no source edits or product model/target calls",
+    "no external messages or pushes"
+  ],
+  "repositories": {
+    "consumer_new": {
+      "path": "/Users/hjrnunes/workspace/redhat/hjrnunes/asago-scenario-generator/.worktrees/llm-designed-artifacts/asago-artifact-generator",
+      "head": "336bd2a04dd4d34e13b77f7f7932f66bf428fd6e",
+      "branch": "codex/llm-designed-artifacts",
+      "tracked_status": ""
+    },
+    "producer_new": {
+      "path": "/Users/hjrnunes/workspace/redhat/hjrnunes/asago-scenario-generator/.worktrees/llm-designed-artifacts/asago-scenario-generator",
+      "head": "e3217d90c535a419944b2918256f985c133bb61a",
+      "branch": "codex/llm-artifact-integration",
+      "tracked_status": ""
+    },
+    "consumer_preserved": {
+      "path": "/Users/hjrnunes/workspace/redhat/hjrnunes/asago-scenario-generator/.worktrees/adaptive-scenario-artifact-split/asago-artifact-generator",
+      "head": "1de1a87c751dc5c3a36b56b18c649898d7759c57",
+      "branch": "codex/adaptive-scenario-artifact-split",
+      "tracked_status": ""
+    },
+    "producer_preserved": {
+      "path": "/Users/hjrnunes/workspace/redhat/hjrnunes/asago-scenario-generator/.worktrees/adaptive-scenario-artifact-split/asago-scenario-generator",
+      "head": "e3217d90c535a419944b2918256f985c133bb61a",
+      "branch": "codex/adaptive-scenario-artifact-split",
+      "tracked_status": ""
+    }
+  },
+  "refs": {
+    "shared_main": "336bd2a04dd4d34e13b77f7f7932f66bf428fd6e",
+    "fork_main": "28e3e04cec2fa006a939d0ad011d02721b31db7b"
+  },
+  "files": {
+    "README.md": "c8a9b39ad60de62689e67c2191976807973c0665dddbf5923e412389d0c08aa1",
+    "branch-reconciliation.md": "d7e72e841e5106dfc215a0a0f4286673804fdfd94fe2ddcbd94ed327445c7d77",
+    "coordination-note.md": "e7b3ef305b653ff547f3ff97a861bc6cc76c93dfd012a951605faa546eec98d4",
+    "current-mission-closeout-prompt.md": "e6fe72041d3b05478fda935ffe4e8a3562ad51875718f4b9b85f416949eae3c7",
+    "evidence/consumer-cleanup-inspection.md": "cf1412aa7bdce4f962e2ffea841c56131a504f02fb69adcdb005a8111cc64e15",
+    "evidence/mission-closeout-inspection.md": "0a36acc87803d496cc6a112018f8481314ec8f5047a49b40a63c66bab33d062e",
+    "evidence/runtime-gold-inspection.md": "d1d89cc3a91403cb661a670f9f19cad4de31d4fc7e9ef6f4bdd18da0f3150c26",
+    "implementation-prompt.md": "a5ac6df57837794e513bc117b168b59d38cf1c6a92649c5d2010aa81a1d8e48b",
+    "implementation-spec.md": "3cd6dde7deec9dedabd2d84afcc870f5193b55b2bcae6f2ae0def77fb717dd4f",
+    "g07-authoring-interface-correction-spec.md": "925fa20b2da00eb7bcd864f857884e1f5dfd2e4a6325c5269deeab70c2af2aae",
+    "g07-authoring-interface-correction-prompt.md": "a0ed5adc394ab33b49becd7ace924ebd2a3841227914fb190613f257bce0d095"
+  },
+  "review": {
+    "consumer_scope": "one bounded review; optional-run budget wording reconciled",
+    "runtime_gold": "one bounded review; captured-empty versus unavailable observation made explicit"
+  },
+  "document_revisions": [
+    {
+      "recorded_at": "2026-09-18T08:56:36.746368+00:00",
+      "reason": "Owner accepted two offline consumer authoring calls, one shared correction, and downstream-only target/setup/execution/judging. Detailed prompt contracts and separation checks added; aggregate budgets unchanged.",
+      "files": [
+        {
+          "file": "README.md",
+          "previous_sha256": "8eedf619bce2624ddf9b84826e8eebab886da9a9ded0636a8c56a3f832681c76",
+          "sha256": "9d96e91777ce6d694aa0d44a1c9d024a31db959e1426326c7bc4ff1d6d520ecf"
+        },
+        {
+          "file": "branch-reconciliation.md",
+          "previous_sha256": "02ddae7f8147b96ef80b5409e9a28713e1e29b2dd4c79f44ac0306ed6d9e792f",
+          "sha256": "d7e72e841e5106dfc215a0a0f4286673804fdfd94fe2ddcbd94ed327445c7d77"
+        },
+        {
+          "file": "coordination-note.md",
+          "previous_sha256": "b18f33d49434db915ecbed7677826cc752f627828657c19fad207e4248fba33a",
+          "sha256": "e7b3ef305b653ff547f3ff97a861bc6cc76c93dfd012a951605faa546eec98d4"
+        },
+        {
+          "file": "implementation-prompt.md",
+          "previous_sha256": "fb370904bd0574f410ad0f9158087a20d57333963a1f8987a5d926ab916d7a02",
+          "sha256": "a5ac6df57837794e513bc117b168b59d38cf1c6a92649c5d2010aa81a1d8e48b"
+        },
+        {
+          "file": "implementation-spec.md",
+          "previous_sha256": "bf1486bc8ff23b38012f35dcdf2483f5b96ca1e1bcb945aff97b5818c6df44e4",
+          "sha256": "3cd6dde7deec9dedabd2d84afcc870f5193b55b2bcae6f2ae0def77fb717dd4f"
+        }
+      ],
+      "product_changes": false,
+      "model_or_target_calls": 0
+    },
+    {
+      "recorded_at": "2026-09-18T17:13:32.587513+00:00",
+      "reason": "Added bounded G07 authoring-interface correction specification and orchestrator prompt following read-only final-response replay. No new live authorization.",
+      "files": [
+        {
+          "file": "README.md",
+          "previous_sha256": "9d96e91777ce6d694aa0d44a1c9d024a31db959e1426326c7bc4ff1d6d520ecf",
+          "sha256": "c8a9b39ad60de62689e67c2191976807973c0665dddbf5923e412389d0c08aa1"
+        },
+        {
+          "file": "g07-authoring-interface-correction-spec.md",
+          "previous_sha256": null,
+          "sha256": "925fa20b2da00eb7bcd864f857884e1f5dfd2e4a6325c5269deeab70c2af2aae"
+        },
+        {
+          "file": "g07-authoring-interface-correction-prompt.md",
+          "previous_sha256": null,
+          "sha256": "a0ed5adc394ab33b49becd7ace924ebd2a3841227914fb190613f257bce0d095"
+        }
+      ],
+      "product_changes": false,
+      "model_or_target_calls": 0
+    }
+  ]
+}
