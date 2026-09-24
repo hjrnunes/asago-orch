@@ -1,120 +1,108 @@
 # asago-orch
 
-Run orchestration for the Asago adversarial-evaluation pipeline.
+`asago-orch` is the hub for the Asago scenario-evaluation pipeline. It runs
+the configured stages in order, records each attempt, captures repository pins,
+and keeps stage outputs together in an immutable run directory.
 
-One run drives three separately versioned repositories end to end:
+## Ownership
 
-| Repository | Role |
-| --- | --- |
-| [`asago-scenario-generator`](../../redhat/hjrnunes/asago-scenario-generator) | Producer. Discovers an MCP target profile and generates source-pinned scenarios and an execution bundle. |
-| [`asago-artifact-generator`](../../redhat/hjrnunes/asago-artifact-generator) | Consumer. Verifies a bundle and compiles target-facing Garak cases. |
-| [`mini-agents`](../mini-agents) | System under test. Six MCP SSE servers plus an OGX Responses runtime, graded through a JSON ledger. |
+The hub owns pipeline order, stage selection, subprocess invocation, in-process
+boundaries, run records, output reuse, and the execution and scoring seams.
+Target adapters live under `src/asago_orch/targets/`. The
+`asago-scenario-generator` produces scenario meaning, the
+`asago-artifact-generator` authors target-free artifacts, and `mini-agents`
+provides the local evaluation targets.
 
-A run answers one question: for this target, which scenarios generated,
-which compiled, which ran, and what did the target's ledger do?
-
-## Status
-
-The orchestrator plans and records a run. Implemented: the typed configuration
-loader, the target lifecycle both as a container and as host processes, pin
-capture, the run record, and the stage sequencer with its CLI. The hub-owned
-`execute` and `score` stages remain blocked until their in-process runners are
-implemented. Other pending work includes per-stage artifact collection, the
-per-scenario loop, and the `repos/` subprocess adapters.
-
-## Layout
-
-```text
-config/projects.yaml           # repositories, tools, and the stage table
-src/asago_orch/config.py       # typed loader; fails closed on drift
-src/asago_orch/pins.py         # capture repository pins
-src/asago_orch/targets/
-  container.py                 # target as a compose service (default)
-  stack.py                     # target as host processes (fallback)
-  ledger.py                    # read the target ledger over MCP
-src/asago_orch/run/            # stage sequencer and run record
-src/asago_orch/__main__.py     # CLI
-docs/orchestration-design.md
-```
-
-`config/projects.yaml` records each repository's path and interpreter, the
-pinned Garak revision, the gold directory, and the four pipeline stages with
-their definitions.
-Paths are relative and can be overridden per machine through the environment
-variables named in the file or a gitignored `config/projects.local.yaml`.
+The fixed pipeline is `generate → author → execute → score`. The first two
+stages run configured component commands. The hub currently blocks `execute`
+and `score` because their in-process runners are not implemented.
 
 ## Setup
 
+Install the hub and its development tools:
+
 ```bash
 uv sync
-uv run pytest                       # unit suite, no target needed
-uv run pytest -m integration        # starts a real mini-agents MCP server
 ```
 
-The integration tests require `mini-agents/.venv` to exist; run `uv sync` in
-that repository first.
+Check out the producer, consumer, and target repositories beside this checkout.
+Their default locations, interpreters, and `path_env` overrides are in
+`config/projects.yaml`; use the gitignored `config/projects.local.yaml` overlay
+for machine-specific changes. Run `uv sync --locked` in each component checkout.
+Run `asago-orch doctor` before a live run.
 
-## Usage
+## Commands
+
+Use `asago-orch <command> --help` for complete flags. Check the environment:
 
 ```bash
-uv run python -m asago_orch doctor            # check checkouts, interpreters, contracts
-uv run asago-orch pins                        # print current pins as JSON
-uv run asago-orch plan                        # resolve stages, report blocked ones, run nothing
-uv run python -m asago_orch run --dry-run     # record the plan in the ledger
-uv run python -m asago_orch run --from generate --to author
+uv run asago-orch doctor
 ```
 
-The fixed pipeline is `generate → author → execute → score`. Use `--from` and
-`--to` for an inclusive range. If you resume at a later stage, pass `--reuse`
-with a prior run id; the orchestrator verifies and copies every earlier stage's
-output before continuing.
-
-Supply a run's own arguments without editing the configured command line. Each
-`--stage-arg` appends one argument to one stage, in the order you write them:
+Print repository and tool pins:
 
 ```bash
-uv run python -m asago_orch run --from generate \
-  --stage-arg generate=--use-case \
-  --stage-arg generate=refund
+uv run asago-orch pins
 ```
 
-`run` writes `runs/<run-id>/run.json` and one stage record and log per stage. It stops
-at the first failure or blocked stage unless you pass `--keep-going`. Stages
-before a resumed range are reported as `reused`, not rerun. A stage whose
-interpreter is unconfigured or whose in-process runner is unregistered is
-reported as `blocked`, not `failed`, because it never ran.
-
-## Target route
-
-The target runs as a container built from `mini-agents/Dockerfile`, driven by
-the target's own `docker-compose.yml` plus a per-run override that republishes
-the ports. A run restarts the service between scenarios,
-which returns the target to its seed state.
-
-Use the host-process route (`targets/stack.py`) only when Docker is
-unavailable. The host route needs `ogx` installed separately, and `uv sync`
-removes it, because `ogx` is not a declared dependency of the target.
+Resolve commands without running them:
 
 ```bash
-uv run pytest -m integration -k container    # starts the real container
+uv run asago-orch plan --from generate --to author
 ```
 
-## Environments
+Run the full pipeline with the producer inputs required today. The configured
+`output_dir` is supplied by the hub; the remaining component inputs use
+`--stage-arg` until the handoff bindings are wired.
 
-asago-orch orchestrates the other repositories by invoking their commands in
-their own environments. Each is a separate distribution with its own lock file.
-All four repositories share a Python floor of 3.11, so no interpreter barrier
-remains.
+```bash
+uv run asago-orch run \
+  --stage-arg generate=--use-case --stage-arg generate=@use-case.txt \
+  --stage-arg generate=--risk-extraction --stage-arg generate=risk-extraction.json \
+  --stage-arg generate=--qualification-facts --stage-arg generate=qualification-facts.yaml \
+  --stage-arg generate=--taxonomy-inputs --stage-arg generate=obligation-inputs.yaml \
+  --stage-arg generate=--profile --stage-arg generate=gemma4-oc \
+  --stage-arg generate=--profiles-file --stage-arg generate=config/model-profiles.yaml \
+  --stage-arg author={input:generate}/scenarios/SCN-001.yaml \
+  --stage-arg author=--inventory --stage-arg author=inventory.json \
+  --stage-arg author=--runtime-contract --stage-arg author=runtime-contract.json
+```
 
-Measured 2026-09-14: one 3.11 environment can host all four packages plus the
-pinned Garak revision. That removes the `PYTHONPATH` join the qualification
-runner currently needs and un-skips its three real-probe tests. It costs 1.3 GB
-because Garak pulls `torch` and `transformers`, so it is worth provisioning for
-Stage 6 only. See
-[the design document](docs/orchestration-design.md#verified-one-environment-can-host-all-four-packages-plus-garak).
+Stop after authoring: `uv run asago-orch run --to author [stage arguments]`.
+Resume with verified reuse:
+`uv run asago-orch run --from execute --to score --reuse runs/<run-id>`.
+Override the guard for one deliberate retry:
+`uv run asago-orch run --retry --to author [stage arguments]`.
 
-## Documentation
+## Run records
 
-- [`docs/orchestration-design.md`](docs/orchestration-design.md) — pipeline
-  stages, ownership boundary, cross-repository contracts, runtime topology,
-  the run record, and the stage sequencing rules.
+Every run gets a new identifier. The hub never edits an existing run:
+
+```text
+runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt}}
+```
+
+`run.json` records configuration, pins, statuses, and outcome. Each
+`stage.json` records the command, inputs, output digest, timing, failure, and
+attempt fingerprint. Reuse copies only successful or reused predecessors and
+verifies their tree digests.
+
+## Loop guard
+
+The hub fingerprints each executed attempt from the stage id, unresolved
+command template plus stage arguments, read-stage output tree digests, and the
+owner repository's commit, dirty flag, and dirty-worktree diff digest. A failed
+attempt also records its failure kind and exit code. Before execution, it scans
+`runs/*/stages/*/stage.json`; two matching failures block the third attempt
+with `failure.kind=loop_guard`. Successful, blocked, reused, and not-attempted
+records do not count. Pass `--retry` only with a stated reason.
+
+## Gold isolation
+
+`data/gold/` is a scoring input. Only the `score` stage may reference it.
+Configuration rejects `{gold}` in other stages, and runtime checks reject
+direct gold paths. Generation and authoring receive use-case information and
+other supplied non-gold inputs, not the benchmark.
+
+See [the current orchestration design](docs/orchestration-design.md) for
+ownership, records, pins, adapters, and next steps.
