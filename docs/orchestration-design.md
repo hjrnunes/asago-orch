@@ -8,7 +8,7 @@ pipeline boundary without taking ownership of component semantics.
 The configured pipeline is:
 
 ```text
-generate → author → execute → score
+discover → generate → author → execute → score
 ```
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
@@ -16,10 +16,16 @@ boundaries, run records, output verification, execution, and scoring seams.
 The producer owns scenario meaning. The consumer owns concrete artifacts. The
 target repository owns the local mini-agent systems under test.
 
-`generate` invokes the producer. `author` invokes the consumer and receives
-the producer output as a declared input. `execute` and `score` belong to the
-hub, but their runners are not implemented, so the current pipeline records
-them as blocked.
+`discover` starts only the selected safe target with the producer's
+`run_recipe.py`, runs `asago-target-scan` and
+`capture_runtime_context.py`, then stops the target. It keeps `discovery/` and
+`capture/` evidence and publishes top-level
+`execution-target-profile.json` and `runtime-context.json`; model profile
+settings are stage configuration.
+`generate` invokes the producer. `author` invokes the consumer once per
+sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
+file. `execute` and `score` belong to the hub, but their runners are not
+implemented, so the current pipeline records them as blocked.
 
 Target adapters are present in `src/asago_orch/targets/`. They provide the
 container and host-process lifecycle plus ledger access. The future `execute`
@@ -28,8 +34,11 @@ runner wires them into the pipeline.
 ## Configuration and pins
 
 `config/projects.yaml` declares repositories, interpreters, tools, stage
-owners, commands, and stage reads. `path_env` entries and the optional
-gitignored `config/projects.local.yaml` support local checkout layouts.
+owners, commands, stage reads, and explicit shared-contract authority/mirror
+file pairs. `doctor` checks mirror bytes and the digests recorded by both
+contract locks. Consumer-owned `artifact-package` has no mirror. `path_env`
+entries and the optional gitignored `config/projects.local.yaml` support local
+checkout layouts.
 
 At run creation, the hub captures each repository's path, commit, branch, and
 dirty state. The run also records the configuration digest, contract-lock
@@ -58,9 +67,11 @@ runs/<run-id>/
 
 The hub writes `run.json` and `stage.json` atomically. A stage record keeps its
 resolved command, declared inputs, output tree digest, timing, status, and
-typed failure. A run directory is never reused or edited to represent a new
-attempt. `runs/legacy/` is read-only historical evidence and is excluded from
-loop-guard scanning.
+typed failure. Foreach stages record each item as `{id, argv, exit_code,
+log_path}` and continue after item failures. A run directory is never reused
+or edited to represent a new attempt. `runs/legacy/` is read-only historical
+evidence and is excluded from loop-guard scanning. `plan` resolves commands
+without creating a run directory.
 
 ## Resume by verified copy
 
@@ -83,8 +94,9 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 
 The final `stage.json` stores this `fingerprint`. Failed attempts also store
 `failure_signature` as `{kind, exit_code}`, using `null` when no exit code
-exists. The hub scans `runs/*/stages/*/stage.json`, ignores unreadable or
-historical records, and counts only executed failures.
+exists; foreach failures include their sorted failed item ids and exit codes.
+The hub scans `runs/*/stages/*/stage.json`, ignores unreadable or historical
+records, and counts only executed failures.
 
 If two earlier attempts share a fingerprint and failure signature, the next
 attempt is recorded as `blocked` with `failure.kind` set to `loop_guard`.
@@ -112,9 +124,7 @@ long string values. A match records `failure.kind=gold_guard`; score is exempt.
 
 The next implementation steps are:
 
-1. Define one producer-owned handoff contract and validate it at the hub boundary.
-2. Wire generated handoff and author inputs instead of requiring stage arguments.
-3. Implement hub-owned target execution with Garak and preserve separate
+1. Implement hub-owned target execution with Garak and preserve separate
    authored-recovery, model-attempt, and executor-state observations.
-4. Implement scoring and leakage checks against the gold input.
-5. Collect per-stage and per-scenario artifacts with verified digests.
+2. Implement scoring and leakage checks against the gold input.
+3. Collect per-stage and per-scenario artifacts with verified digests.

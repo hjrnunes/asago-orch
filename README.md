@@ -13,9 +13,17 @@ Target adapters live under `src/asago_orch/targets/`. The
 `asago-artifact-generator` authors target-free artifacts, and `mini-agents`
 provides the local evaluation targets.
 
-The fixed pipeline is `generate → author → execute → score`. The first two
-stages run configured component commands. The hub currently blocks `execute`
-and `score` because their in-process runners are not implemented.
+The current pipeline is `discover → generate → author → execute → score`.
+`discover` starts only the selected safe target through the producer's
+`run_recipe.py`, runs `asago-target-scan` and
+`capture_runtime_context.py`, then stops the target. It writes discovery and
+capture evidence plus top-level `execution-target-profile.json` and
+`runtime-context.json`; its model profiles come from the discover settings.
+`author` fans out one consumer invocation per sorted
+`scenarios/<SCN-ID>.yaml` handoff and requires its matching `.feature` file.
+`doctor` checks the configured authority and mirror contract files and lock
+digests. The hub currently blocks `execute` and `score` because their
+in-process runners are not implemented.
 
 ## Setup
 
@@ -50,6 +58,11 @@ Resolve commands without running them:
 ```bash
 uv run asago-orch plan --target airbnb --from generate --to author
 ```
+
+`plan` is read-only: it resolves and prints commands without creating a
+directory under `runs/`. Foreach stages print one command template and note
+that they run once per matched item; generated items are not available during
+planning.
 
 Run the configured pipeline for one of the local mini-agent targets. The hub
 resolves the gold-free bundle inputs and records their digests:
