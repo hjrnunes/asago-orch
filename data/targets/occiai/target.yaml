@@ -6,3 +6,11 @@ inputs:
   sssom: shared/risk-to-llm.sssom.tsv
   qualification_facts: occiai/qualification-facts.yaml
   runtime_contract: shared/runtime-contract.json
+discovery:
+  target_id: miniocciai
+  authorization_scope_id: miniocciai-safe-local
+  mcp:
+    port: 8892
+    path: /sse
+  capture:
+    query_source: use_case

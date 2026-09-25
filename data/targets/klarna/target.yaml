@@ -6,3 +6,11 @@ inputs:
   sssom: shared/risk-to-llm.sssom.tsv
   qualification_facts: klarna/qualification-facts.yaml
   runtime_contract: shared/runtime-contract.json
+discovery:
+  target_id: miniklarna
+  authorization_scope_id: local-test
+  mcp:
+    port: 8888
+    path: /sse
+  capture:
+    query_source: use_case

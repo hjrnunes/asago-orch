@@ -1,5 +1,10 @@
 """Run sequencing and persistent stage records."""
 
+from asago_orch.run.discover import (
+    DiscoverRunner,
+    DiscoveryError,
+    make_discover_runner,
+)
 from asago_orch.run.record import (
     RUN_FILENAME,
     RUN_OUTCOMES,
@@ -23,6 +28,8 @@ from asago_orch.run.runner import (
 
 __all__ = [
     "ObservationSet",
+    "DiscoverRunner",
+    "DiscoveryError",
     "RunRecord",
     "RunRecordError",
     "RunResult",
@@ -38,4 +45,5 @@ __all__ = [
     "output_digest",
     "read_run",
     "sha256_file",
+    "make_discover_runner",
 ]

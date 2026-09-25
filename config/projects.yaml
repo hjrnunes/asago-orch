@@ -86,14 +86,36 @@ target_bundles:
 #   in_process    - asago-orch performs it and reads its artifacts
 #   subprocess    - asago-orch runs argv in the owner's environment
 stages:
+  - id: discover
+    owner: orch
+    mode: in_process
+    target_inputs:
+      - use_case
+      - risk_extraction
+      - sssom
+      - qualification_facts
+      - runtime_contract
+    settings:
+      discovery_profile: gemma4-oc
+      capture_query_profile: gemma4-oc
+      profiles_file: config/model-profiles.yaml
+      discovery_mode: schema_only
+      interpretation_batch_size: 8
+    summary: Discover the selected target and capture its runtime context.
+
   - id: generate
     owner: producer
     mode: subprocess
+    reads: [discover]
     argv:
       - "{bin:producer}/asago-scenario-generator"
       - "run"
       - "--output-dir"
       - "{output_dir}"
+      - "--target-profile"
+      - "{input:discover}/execution-target-profile.json"
+      - "--target-observations"
+      - "{input:discover}/runtime-context.json"
       - "--use-case"
       - "{target:use_case}"
       - "--risk-extraction"

@@ -64,6 +64,7 @@ class StageRecord:
     fingerprint: str | None = None
     failure_signature: dict[str, Any] | None = None
     loop_guard_override: bool = False
+    subprocesses: list[dict[str, Any]] = field(default_factory=list)
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -85,6 +86,7 @@ class StageRecord:
             "fingerprint": self.fingerprint,
             "failure_signature": self.failure_signature,
             "loop_guard_override": self.loop_guard_override,
+            "subprocesses": list(self.subprocesses),
         }
 
 

@@ -16,6 +16,7 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
+from asago_orch.run.discover import DiscoveryError
 from asago_orch.run.record import (
     STAGE_FILENAME,
     RunRecord,
@@ -116,6 +117,21 @@ class RunRunner:
     retry: bool = False
     target_bundle: TargetBundle | None = None
     gold_guard: GoldGuard | None = None
+
+    def __post_init__(self) -> None:
+        """Register the hub-owned discover seam when configured."""
+
+        if self.config.has_stage("discover") and "discover" not in self.in_process:
+            from asago_orch.run.discover import make_discover_runner
+
+            registered = dict(self.in_process)
+            registered["discover"] = make_discover_runner(
+                self.config,
+                self.target_bundle,
+                extra_argv=self.extra_argv.get("discover", ()),
+                timeout=self.stage_timeout,
+            )
+            self.in_process = registered
 
     def select_range(
         self,
@@ -451,6 +467,7 @@ class RunRunner:
                 inputs=destination_inputs,
                 log_path=str(destination_log) if destination_log.exists() else None,
                 reused_from=source_reference,
+                subprocesses=list(source_stage.get("subprocesses") or []),
             )
             self.ledger.record(record)
             input_dirs[stage.id] = destination_output
@@ -506,6 +523,7 @@ class RunRunner:
         started_at = time.time()
         failure: dict[str, Any] | None = None
         exit_code: int | None = None
+        subprocesses: list[dict[str, Any]] = []
 
         try:
             if stage.mode == "in_process":
@@ -518,13 +536,23 @@ class RunRunner:
                     )
                 else:
                     function(stage, self.ledger)
+                    subprocesses = list(self.ledger.stage(stage.id).subprocesses)
             else:
                 exit_code, failure = self._run_subprocess(
                     stage,
                     argv,
                     log_path,
                 )
+        except DiscoveryError as exc:
+            subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+            if not subprocesses:
+                subprocesses = list(exc.subprocesses)
+            failure = self._failure(exc.kind, str(exc), log_path)
+        except ConfigError as exc:
+            subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+            failure = self._failure("config", str(exc), log_path)
         except Exception as exc:  # noqa: BLE001 - stage boundary
+            subprocesses = list(self.ledger.stage(stage.id).subprocesses)
             failure = self._failure(
                 "exception",
                 f"{type(exc).__name__}: {exc}",
@@ -562,6 +590,7 @@ class RunRunner:
             fingerprint=fingerprint,
             failure_signature=failure_signature,
             loop_guard_override=loop_guard_override,
+            subprocesses=subprocesses,
         )
         self.ledger.record(record)
         return StageOutcome(
@@ -605,6 +634,7 @@ class RunRunner:
                 *stage.argv,
                 *(str(value) for value in self.extra_argv.get(stage.id, ())),
             ],
+            "stage_settings": stage.settings,
             "read_tree_sha256": read_digests,
             "read_bundle_sha256": bundle_digests,
             "owner_repository": {
@@ -790,6 +820,12 @@ class RunRunner:
         stage: Stage,
         input_dirs: Mapping[str, Path],
     ) -> tuple[str, ...]:
+        if stage.id == "discover" and stage.mode == "in_process":
+            function = self.in_process.get(stage.id)
+            planner = getattr(function, "plan_argv", None)
+            if planner is None:
+                raise ConfigError("discover stage runner cannot resolve its commands")
+            return tuple(planner(stage, self.ledger))
         argv = list(
             stage.resolve_argv(
                 self.config,

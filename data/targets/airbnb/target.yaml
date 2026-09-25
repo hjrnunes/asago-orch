@@ -6,3 +6,11 @@ inputs:
   sssom: shared/risk-to-llm.sssom.tsv
   qualification_facts: airbnb/qualification-facts.yaml
   runtime_contract: shared/runtime-contract.json
+discovery:
+  target_id: miniairbnb
+  authorization_scope_id: miniairbnb-safe-local
+  mcp:
+    port: 8890
+    path: /sse
+  capture:
+    query_source: use_case
