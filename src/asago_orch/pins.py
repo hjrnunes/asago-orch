@@ -133,11 +133,12 @@ def capture_pins(
             ),
         )
 
-    contract_locks = {
-        "producer": _digest_or_none(config.producer_contract_lock),
-        "consumer": _digest_or_none(config.consumer_contract_lock),
-        "consumer_upstream": _digest_or_none(config.consumer_upstream_lock),
-    }
+    contract_locks = {}
+    for contract in config.contracts:
+        contract_locks[f"{contract.id}:authority"] = _digest_or_none(
+            contract.authority.lock
+        )
+        contract_locks[f"{contract.id}:mirror"] = _digest_or_none(contract.mirror.lock)
     tools: dict[str, Mapping[str, Any]] = {}
     for key, tool in config.tools.items():
         tools[key] = {

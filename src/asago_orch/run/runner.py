@@ -11,6 +11,7 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from glob import glob
 from pathlib import Path
 from typing import Any
 
@@ -445,6 +446,23 @@ class RunRunner:
             destination_log = self.ledger.stage_log_path(stage.id)
             if source_log.is_file():
                 shutil.copy2(source_log, destination_log)
+            source_items_dir = source_stage_dir / "items"
+            destination_items_dir = destination_output.parent / "items"
+            if source_items_dir.is_dir():
+                if destination_items_dir.exists():
+                    shutil.rmtree(destination_items_dir)
+                shutil.copytree(source_items_dir, destination_items_dir)
+            reused_items = []
+            for source_item in source_stage.get("items") or []:
+                item = dict(source_item)
+                source_item_log = source_item.get("log_path")
+                if source_item_log:
+                    destination_item_log = (
+                        destination_items_dir / Path(str(source_item_log)).name
+                    )
+                    if destination_item_log.is_file():
+                        item["log_path"] = str(destination_item_log)
+                reused_items.append(item)
 
             destination_inputs = self._input_records(stage, input_dirs)
             self._check_gold_argv(stage)
@@ -468,6 +486,7 @@ class RunRunner:
                 log_path=str(destination_log) if destination_log.exists() else None,
                 reused_from=source_reference,
                 subprocesses=list(source_stage.get("subprocesses") or []),
+                items=reused_items,
             )
             self.ledger.record(record)
             input_dirs[stage.id] = destination_output
@@ -524,6 +543,8 @@ class RunRunner:
         failure: dict[str, Any] | None = None
         exit_code: int | None = None
         subprocesses: list[dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
+        failure_signature: dict[str, Any] | None = None
 
         try:
             if stage.mode == "in_process":
@@ -537,6 +558,13 @@ class RunRunner:
                 else:
                     function(stage, self.ledger)
                     subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+            elif stage.foreach is not None:
+                failure, items, failure_signature = self._run_foreach(
+                    stage,
+                    argv,
+                    inputs,
+                    log_path,
+                )
             else:
                 exit_code, failure = self._run_subprocess(
                     stage,
@@ -567,11 +595,11 @@ class RunRunner:
             "missing_runner",
         }:
             status = "blocked"
-        failure_signature = (
-            {"kind": failure.get("kind"), "exit_code": exit_code}
-            if status == "failed" and failure is not None
-            else None
-        )
+        if status == "failed" and failure is not None and failure_signature is None:
+            failure_signature = {
+                "kind": failure.get("kind"),
+                "exit_code": exit_code,
+            }
         record = StageRecord(
             id=stage.id,
             owner=stage.owner,
@@ -591,6 +619,7 @@ class RunRunner:
             failure_signature=failure_signature,
             loop_guard_override=loop_guard_override,
             subprocesses=subprocesses,
+            items=items,
         )
         self.ledger.record(record)
         return StageOutcome(
@@ -635,6 +664,9 @@ class RunRunner:
                 *(str(value) for value in self.extra_argv.get(stage.id, ())),
             ],
             "stage_settings": stage.settings,
+            "foreach": (
+                stage.foreach.to_document() if stage.foreach is not None else None
+            ),
             "read_tree_sha256": read_digests,
             "read_bundle_sha256": bundle_digests,
             "owner_repository": {
@@ -845,6 +877,138 @@ class RunRunner:
                 )
             )
         return tuple(argv)
+
+    def _run_foreach(
+        self,
+        stage: Stage,
+        argv_template: tuple[str, ...],
+        inputs: Sequence[Mapping[str, Any]],
+        stage_log_path: Path,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], dict[str, Any] | None]:
+        """Run one subprocess for every sorted item matched by a stage glob."""
+
+        if stage.foreach is None:  # pragma: no cover - guarded by caller
+            raise ConfigError(f"stage '{stage.id}' is not configured as foreach")
+
+        input_dirs = {
+            str(item["stage"]): Path(str(item["output_dir"]))
+            for item in inputs
+            if "stage" in item and "output_dir" in item
+        }
+        pattern = stage.resolve_foreach_glob(
+            self.config,
+            input_dirs=input_dirs,
+            output_dir=self.ledger.stage_output_dir(stage.id),
+            target_bundle=self.target_bundle,
+        )
+        matched = sorted(
+            (Path(path).resolve() for path in glob(pattern) if Path(path).is_file()),
+            key=lambda path: str(path),
+        )
+        if not matched:
+            detail = (
+                f"stage '{stage.id}' foreach matched no items for pattern: {pattern}"
+            )
+            stage_log_path.write_text(detail + "\n", encoding="utf-8")
+            return (
+                self._failure("no_items", detail, stage_log_path),
+                [],
+                {"kind": "no_items"},
+            )
+
+        missing = sorted(
+            item.stem
+            for item in matched
+            if stage.foreach.pair_suffix
+            and not item.with_name(item.stem + stage.foreach.pair_suffix).is_file()
+        )
+        if missing:
+            detail = (
+                f"stage '{stage.id}' has incomplete handoffs; missing pair files "
+                f"for: {', '.join(missing)}"
+            )
+            stage_log_path.write_text(detail + "\n", encoding="utf-8")
+            failure = self._failure("incomplete_handoff", detail, stage_log_path)
+            failure["missing_stems"] = missing
+            return (
+                failure,
+                [],
+                {"kind": "incomplete_handoff", "missing_stems": missing},
+            )
+
+        item_records: list[dict[str, Any]] = []
+        failures: list[dict[str, Any]] = []
+        output_dir = self.ledger.stage_output_dir(stage.id)
+        stage_log_path.write_text(
+            "foreach template: " + json.dumps(list(argv_template)) + "\n",
+            encoding="utf-8",
+        )
+        for item in matched:
+            item_argv = list(
+                stage.resolve_argv(
+                    self.config,
+                    output_dir,
+                    input_dirs,
+                    self.target_bundle,
+                    item=item,
+                )
+            )
+            for value in self.extra_argv.get(stage.id, ()):
+                item_argv.append(
+                    stage.resolve_value(
+                        str(value),
+                        self.config,
+                        output_dir=output_dir,
+                        input_dirs=input_dirs,
+                        target_bundle=self.target_bundle,
+                        item=item,
+                    )
+                )
+            item_id = item.stem
+            item_log_path = self.ledger.stage_item_log_path(stage.id, item_id)
+            item_log_path.parent.mkdir(parents=True, exist_ok=True)
+            exit_code, item_failure = self._run_subprocess(
+                stage,
+                tuple(item_argv),
+                item_log_path,
+            )
+            item_record = {
+                "id": item_id,
+                "argv": item_argv,
+                "exit_code": exit_code,
+                "log_path": str(item_log_path),
+            }
+            item_records.append(item_record)
+            if item_failure is not None or exit_code != 0:
+                failures.append(item_record)
+
+        if not failures:
+            stage_log_path.write_text(
+                f"foreach completed {len(item_records)} item(s)\n",
+                encoding="utf-8",
+            )
+            return None, item_records, None
+
+        failures.sort(key=lambda item: str(item["id"]))
+        failed_items = [
+            {"id": str(item["id"]), "exit_code": item["exit_code"]} for item in failures
+        ]
+        failed_ids = [str(item["id"]) for item in failures]
+        detail = f"stage '{stage.id}' failed for items: " + ", ".join(
+            f"{item['id']} (exit_code={item['exit_code']})" for item in failed_items
+        )
+        stage_log_path.write_text(
+            detail + "\n" + json.dumps(failed_items, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        failure = self._failure("item_failures", detail, stage_log_path)
+        failure["failed_ids"] = failed_ids
+        failure["failed_items"] = failed_items
+        return (
+            failure,
+            item_records,
+            {"kind": "item_failures", "failed_items": failed_items},
+        )
 
     def _cwd(self, stage: Stage) -> Path:
         try:
