@@ -33,8 +33,9 @@ selected target, with the pinned Garak runtime. The launcher starts and stops
 the gateway and target itself. Each launcher run directory is
 `stages/execute/output/<SCN-ID>/`, and `stages/execute/output/summary.json`
 counts packages by execution status and detector outcome. A package counts as
-executed when its `receipt.json` exists, whatever the detector outcome; a
-package without a receipt fails the stage after the remaining packages run.
+executed when it produced a readable `receipt.json`, whatever the detector
+outcome. A package without one is an item failure; the remaining packages
+still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus the Garak checkout revision. The hub currently blocks `score`
@@ -104,10 +105,15 @@ uv run asago-orch run --target airbnb --to author
 Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
-Pass the same `--target` as the reused run; the author stage in that run must
-have succeeded.
+Pass the same `--target` as the reused run; its author stage must be reusable
+(see Run records).
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
+
+`run` exits with `0` when every executed stage succeeded, `1` when a stage
+failed or was blocked, and `3` when at least one stage was `partial` and none
+failed or was blocked. Configuration and usage errors also exit nonzero
+(`argparse` uses `2`).
 
 ## Run records
 
@@ -119,9 +125,25 @@ runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt}}
 
 `run.json` records configuration, pins, statuses, and outcome. Each
 `stage.json` records the command, inputs, output digest, timing, failure, and
-attempt fingerprint. Reuse copies only successful or reused predecessors and
-verifies their tree digests while recording the source config digest and owner
-pin, so current code and configuration can differ.
+attempt fingerprint.
+
+A stage status is `not_attempted`, `running`, `succeeded`, `partial`,
+`failed`, `blocked`, or `reused`. Item-based stages (foreach stages and
+`execute`) are `succeeded` when every item succeeds, `partial` when at least
+one item succeeds and at least one fails, and `failed` when every item fails.
+A stage with zero items keeps its earlier behavior: foreach fails with
+`no_items`, and `execute` succeeds. A `partial` stage keeps the same
+`item_failures` failure, `failed_ids`, `failed_items`, and failure signature as
+a failed one. The runner continues after `partial`, and downstream stages read
+only the outputs that exist; it stops after `failed` or `blocked` unless you
+pass `--keep-going`. The run outcome is `failed` when a stage failed,
+`partial` when a stage was blocked or partial, and otherwise `succeeded`.
+
+Reuse copies a predecessor when its source status is `succeeded`, `partial`,
+or `reused`, or when it is `failed` with failure kind `item_failures` and at
+least one successful item; the last case covers records written before
+`partial` existed. Reuse verifies tree digests and records the source status,
+config digest, and owner pin, so current code and configuration can differ.
 
 ## Loop guard
 
@@ -132,9 +154,9 @@ owner repository's commit, dirty flag, and dirty-worktree diff digest. The
 repositories, plus the configured tool revisions, because it runs their code. A
 failed attempt also records its failure kind and exit code; per-item stages
 record the failed item ids and exit codes. Before execution, it scans
-`runs/*/stages/*/stage.json`; two matching failures block the third attempt
-with `failure.kind=loop_guard`. Successful, blocked, reused, and not-attempted
-records do not count. Pass `--retry` only with a stated reason.
+`runs/*/stages/*/stage.json`; two matching failed or partial attempts block
+the third attempt with `failure.kind=loop_guard`. Successful, blocked, reused,
+and not-attempted records do not count. Pass `--retry` only with a stated reason.
 
 ## Target bundles and gold isolation
 

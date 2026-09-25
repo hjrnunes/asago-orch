@@ -39,14 +39,15 @@ per-item timeout. The launcher owns preflight, the gateway and target
 lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
 service for this stage.
 
-A package counts as executed when `receipt.json` exists, whatever its
-detector outcome. The item record adds the receipt's execution status,
+A package counts as executed when it produced a readable `receipt.json`,
+whatever its detector outcome. The item record adds the receipt's execution status,
 detector outcome, judge verdict or reason, package and detector digests, and
 the receipt SHA-256; missing receipt fields are `null`. A package without a
 receipt is an item failure that records the preflight rejection reason when
 `preflight.json` exists. The stage runs every package, writes `summary.json`
-with per-item records and counts by execution status and detector outcome, and
-then fails with `failure.kind=item_failures` if any package has no receipt.
+with per-item records and counts by execution status and detector outcome. If
+any package has no receipt, it records `failure.kind=item_failures`; the stage
+is `partial` when at least one package executed and `failed` when none did.
 Zero packages is a success with an empty summary.
 
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
@@ -96,7 +97,28 @@ runs/<run-id>/
 The hub writes `run.json` and `stage.json` atomically. A stage record keeps its
 resolved command, declared inputs, output tree digest, timing, status, and
 typed failure. Foreach stages record each item as `{id, argv, exit_code,
-log_path}` and continue after item failures. A run directory is never reused
+log_path}` and continue after item failures; `execute` items add receipt
+fields and `executed`.
+
+`stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
+`partial`, `failed`, `blocked`, or `reused`. An item-based stage (a foreach
+stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
+least one item succeeds and at least one fails, and `failed` when every item
+fails. A foreach item succeeds with exit code 0; an `execute` item succeeds
+when it produced a readable receipt. Zero items keeps the earlier behavior:
+foreach fails with `no_items`, and `execute` succeeds. A `partial` record
+carries the same `failure` (`kind=item_failures`, `failed_ids`,
+`failed_items`) and `failure_signature` as a failed one. The runner continues
+after `partial`, so downstream stages read only the outputs that exist, and it
+stops after `failed` or `blocked` unless `--keep-going` is set.
+
+`run.json` `outcome` is `failed` when any stage failed, `partial` when any
+stage was blocked or partial (or the run was a dry run), and otherwise
+`succeeded`. `asago-orch run` exits `0` when every executed stage succeeded,
+`1` when a stage failed or was blocked, and `3` when at least one stage was
+partial and none failed or was blocked.
+
+A run directory is never reused
 or edited to represent a new attempt. `runs/legacy/` is read-only historical
 evidence and is excluded from loop-guard scanning. `plan` resolves commands
 without creating a run directory.
@@ -105,8 +127,12 @@ without creating a run directory.
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
 selected range does not start at `generate`. Resume copies every predecessor
-output and records the source config digest and owner repository pin in each
-`reused_from` reference. It verifies the source digest before copying and the
+output and records the source status, config digest, and owner repository pin
+in each `reused_from` reference. A source stage is reusable when its status is
+`succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind
+`item_failures` and at least one successful item. The last case covers
+records written before `partial` existed; the hub reads those records as they
+are and never rewrites them. It verifies the source digest before copying and the
 destination digest after copying, so current code and configuration may differ.
 Copied stages receive `reused` records with a source run reference. The hub
 never moves or edits the source outputs.
@@ -123,15 +149,16 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
   same state for each of those repositories (producer and target) and the
   configured tool revisions.
 
-The final `stage.json` stores this `fingerprint`. Failed attempts also store
-`failure_signature` as `{kind, exit_code}`, using `null` when no exit code
-exists; foreach and `execute` failures include their sorted failed item ids
-and exit codes.
+The final `stage.json` stores this `fingerprint`. Failed and partial attempts
+also store `failure_signature` as `{kind, exit_code}`, using `null` when no
+exit code exists; foreach and `execute` item failures include their sorted
+failed item ids and exit codes.
 The hub scans `runs/*/stages/*/stage.json`, ignores unreadable or historical
-records, and counts only executed failures.
+records, and counts only executed `failed` and `partial` attempts.
 
-If two earlier attempts share a fingerprint and failure signature, the next
-attempt is recorded as `blocked` with `failure.kind` set to `loop_guard`.
+If two earlier failed or partial attempts share a fingerprint and failure
+signature, the next attempt is recorded as `blocked` with `failure.kind` set
+to `loop_guard`.
 The stage command does not run. A success with the same fingerprint does not
 reset the failure count; the rule counts matching failures. `--retry` overrides
 the guard for that invocation and records `loop_guard_override: true`.

@@ -19,7 +19,15 @@ RUN_FILENAME = "run.json"
 STAGE_FILENAME = "stage.json"
 
 STAGE_STATUSES = frozenset(
-    {"not_attempted", "running", "succeeded", "failed", "blocked", "reused"}
+    {
+        "not_attempted",
+        "running",
+        "succeeded",
+        "partial",
+        "failed",
+        "blocked",
+        "reused",
+    }
 )
 RUN_OUTCOMES = frozenset({"running", "succeeded", "failed", "partial"})
 

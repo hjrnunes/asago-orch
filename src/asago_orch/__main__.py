@@ -15,6 +15,11 @@ from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
 
 DEFAULT_RUNS_DIR = "runs"
 
+# `run` exit codes. 2 stays free because argparse uses it for usage errors.
+EXIT_SUCCEEDED = 0
+EXIT_FAILED = 1
+EXIT_PARTIAL = 3
+
 
 def _add_config_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
@@ -101,7 +106,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("--run-id", default=None, help="Explicit run id.")
 
-    run = subparsers.add_parser("run", help="Execute stages and write their records.")
+    run = subparsers.add_parser(
+        "run",
+        help="Execute stages and write their records.",
+        epilog=(
+            f"Exit codes: {EXIT_SUCCEEDED} when every executed stage succeeded; "
+            f"{EXIT_FAILED} when a stage failed or was blocked; {EXIT_PARTIAL} "
+            "when at least one stage was partial and none failed or was blocked."
+        ),
+    )
     _add_config_flag(run)
     _add_target_flag(run)
     run.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
@@ -514,7 +527,17 @@ def command_run(args: argparse.Namespace) -> int:
         detail = f" ({record.failure['kind']})" if record.failure else ""
         print(f"  {status:12s} {stage_id}{detail}")
     print(f"outcome: {result.ledger.outcome}")
-    return 0 if not result.failed and not result.blocked else 1
+    return run_exit_code(result)
+
+
+def run_exit_code(result) -> int:
+    """Map a run result to the documented ``asago-orch run`` exit code."""
+
+    if result.failed or result.blocked:
+        return EXIT_FAILED
+    if result.partial:
+        return EXIT_PARTIAL
+    return EXIT_SUCCEEDED
 
 
 def _target_bundle(config: ProjectsConfig, target_id: str | None):

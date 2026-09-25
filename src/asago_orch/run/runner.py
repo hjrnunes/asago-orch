@@ -80,6 +80,46 @@ def _stage_output_path(ledger: RunRecord, stage_id: str) -> Path:
     return ledger.stage_dir(stage_id) / "output"
 
 
+# Statuses whose attempts count toward the loop guard.
+LOOP_GUARD_STATUSES = frozenset({"failed", "partial"})
+# Statuses whose outputs a downstream stage may read in the same run.
+READABLE_STATUSES = frozenset({"succeeded", "partial", "reused"})
+
+
+def item_succeeded(item: Mapping[str, Any]) -> bool:
+    """Return whether one recorded stage item produced its output.
+
+    Execute items carry ``executed`` (a readable receipt exists) because a
+    launcher exit code of 1 still accompanies a valid measurement; foreach
+    items succeed on exit code 0.
+    """
+
+    if "executed" in item:
+        return item.get("executed") is True
+    return item.get("exit_code") == 0
+
+
+def is_reusable_stage(document: Mapping[str, Any]) -> bool:
+    """Return whether a saved ``stage.json`` document may be reused.
+
+    ``failed`` records with ``item_failures`` and a successful item were
+    written before the ``partial`` status existed and mean the same thing.
+    """
+
+    status = document.get("status")
+    if status in {"succeeded", "partial", "reused"}:
+        return True
+    if status != "failed":
+        return False
+    failure = document.get("failure")
+    if not isinstance(failure, Mapping) or failure.get("kind") != "item_failures":
+        return False
+    items = document.get("items")
+    return isinstance(items, list) and any(
+        isinstance(item, Mapping) and item_succeeded(item) for item in items
+    )
+
+
 @dataclass(frozen=True)
 class StageOutcome:
     """The in-memory result of planning or executing one stage."""
@@ -103,6 +143,7 @@ class RunResult:
     failed: tuple[str, ...] = ()
     blocked: tuple[str, ...] = ()
     reused: tuple[str, ...] = ()
+    partial: tuple[str, ...] = ()
 
 
 @dataclass
@@ -253,6 +294,7 @@ class RunRunner:
         succeeded: list[str] = []
         failed: list[str] = []
         blocked: list[str] = []
+        partial: list[str] = []
         reused: list[str] = list(copied)
         stopped = False
 
@@ -347,7 +389,7 @@ class RunRunner:
                 run_ids, signature = loop_guard_match
                 detail = (
                     f"loop guard blocked stage '{stage.id}': earlier runs "
-                    f"{', '.join(run_ids)} have identical failed attempts "
+                    f"{', '.join(run_ids)} have identical failed or partial attempts "
                     "with failure signature "
                     f"{json.dumps(signature, sort_keys=True)}"
                 )
@@ -368,16 +410,18 @@ class RunRunner:
             outcomes.append(outcome)
             if outcome.status == "succeeded":
                 succeeded.append(stage.id)
+            elif outcome.status == "partial":
+                partial.append(stage.id)
             elif outcome.status == "blocked":
                 blocked.append(stage.id)
             else:
                 failed.append(stage.id)
-            if outcome.status != "succeeded" and stop_on_failure:
+            if outcome.status in {"failed", "blocked"} and stop_on_failure:
                 stopped = True
 
         if failed:
             self.ledger.finish("failed")
-        elif blocked:
+        elif blocked or partial:
             self.ledger.finish("partial")
         elif self.dry_run:
             self.ledger.notes.append("dry run: nothing executed")
@@ -393,6 +437,7 @@ class RunRunner:
             failed=tuple(failed),
             blocked=tuple(blocked),
             reused=tuple(reused),
+            partial=tuple(partial),
         )
 
     def reuse_stage_outputs(self, source_run: Path, from_stage: str) -> tuple[str, ...]:
@@ -427,10 +472,17 @@ class RunRunner:
                 raise RunRecordError(
                     f"cannot reuse stage '{stage.id}': source record is invalid"
                 ) from exc
-            if source_stage.get("status") not in {"succeeded", "reused"}:
+            if not isinstance(source_stage, dict) or not is_reusable_stage(
+                source_stage
+            ):
+                status = (
+                    source_stage.get("status")
+                    if isinstance(source_stage, dict)
+                    else None
+                )
                 raise RunRecordError(
                     f"cannot reuse stage '{stage.id}': source status is "
-                    f"{source_stage.get('status')!r}"
+                    f"{status!r} without a successful item"
                 )
             expected = source_stage.get("output_digest")
             source_output = source_stage_dir / "output"
@@ -483,6 +535,7 @@ class RunRunner:
             source_reference = {
                 "run_id": source_document.get("run_id"),
                 "stage": stage.id,
+                "source_status": source_stage.get("status"),
                 "tree_sha256": expected["tree_sha256"],
                 "owner_pin": source_owner_pin,
                 "config_digest": source_document.get("config_digest"),
@@ -614,6 +667,13 @@ class RunRunner:
             "missing_runner",
         }:
             status = "blocked"
+        if (
+            status == "failed"
+            and failure is not None
+            and failure.get("kind") == "item_failures"
+            and any(item_succeeded(item) for item in items)
+        ):
+            status = "partial"
         if status == "failed" and failure is not None and failure_signature is None:
             failure_signature = {
                 "kind": failure.get("kind"),
@@ -747,7 +807,7 @@ class RunRunner:
                 continue
             if (
                 document.get("id") != stage.id
-                or document.get("status") != "failed"
+                or document.get("status") not in LOOP_GUARD_STATUSES
                 or document.get("fingerprint") != fingerprint
             ):
                 continue
@@ -830,7 +890,7 @@ class RunRunner:
         available: dict[str, Path] = {}
         for dependency in stage.reads:
             record = self.ledger.stage(dependency)
-            if record.status not in {"succeeded", "reused"}:
+            if record.status not in READABLE_STATUSES:
                 raise RunRecordError(
                     f"stage '{stage.id}' requires successful input '{dependency}'"
                 )
@@ -1185,6 +1245,10 @@ class RunRunner:
 
 
 __all__ = [
+    "LOOP_GUARD_STATUSES",
+    "READABLE_STATUSES",
+    "is_reusable_stage",
+    "item_succeeded",
     "RunResult",
     "RunRunner",
     "StageOutcome",
