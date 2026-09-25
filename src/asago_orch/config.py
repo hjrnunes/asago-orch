@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,11 @@ TARGET_INPUT_KEYS = (
     "qualification_facts",
     "runtime_contract",
 )
+DEFAULT_SAFE_MCP_PORTS = {
+    "klarna": 8888,
+    "airbnb": 8890,
+    "occiai": 8892,
+}
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -92,6 +97,23 @@ class Tool:
 
 
 @dataclass(frozen=True)
+class TargetDiscoverySettings:
+    """Non-secret inputs that describe one target discovery run."""
+
+    target_id: str
+    authorization_scope_id: str
+    mcp_port: int
+    mcp_path: str = "/sse"
+    query_source: str = "use_case"
+
+    @property
+    def mcp_url(self) -> str:
+        """Return the local, non-secret MCP endpoint."""
+
+        return f"http://127.0.0.1:{self.mcp_port}{self.mcp_path}"
+
+
+@dataclass(frozen=True)
 class TargetBundle:
     """One gold-free, pinned input bundle for a local target."""
 
@@ -99,6 +121,7 @@ class TargetBundle:
     root: Path
     manifest: Path
     inputs: Mapping[str, Path]
+    discovery: TargetDiscoverySettings
 
     @classmethod
     def load(cls, root: Path, key: str) -> TargetBundle:
@@ -155,7 +178,17 @@ class TargetBundle:
                     f"target bundle '{key}'.inputs.{input_key} is missing: {input_path}"
                 )
             inputs[input_key] = input_path
-        return cls(key=key, root=root.resolve(), manifest=manifest, inputs=inputs)
+        discovery = _load_target_discovery(
+            entry.get("discovery"),
+            key=key,
+        )
+        return cls(
+            key=key,
+            root=root.resolve(),
+            manifest=manifest,
+            inputs=inputs,
+            discovery=discovery,
+        )
 
     def file(self, key: str) -> Path:
         """Return one named input path, or fail closed."""
@@ -205,6 +238,8 @@ class Stage:
     reads: tuple[str, ...] = ()
     summary: str = ""
     interpreter: str | None = None
+    settings: Mapping[str, Any] = field(default_factory=dict)
+    target_inputs: tuple[str, ...] = ()
 
     def resolve_argv(
         self,
@@ -315,6 +350,7 @@ class Stage:
         """Return target-input keys referenced by this stage template."""
 
         keys: list[str] = []
+        keys.extend(self.target_inputs)
         for value in (*self.argv, *extra_values):
             keys.extend(
                 match.group(2)
@@ -381,6 +417,76 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} must be a mapping")
     return value
+
+
+def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
+    """Load and validate one target's non-secret discovery settings."""
+
+    defaults = {
+        "target_id": f"mini{key}",
+        "authorization_scope_id": (
+            "local-test" if key == "klarna" else f"mini{key}-safe-local"
+        ),
+        "mcp_port": DEFAULT_SAFE_MCP_PORTS.get(key),
+    }
+    entry = _as_mapping(
+        raw if raw is not None else {},
+        f"target bundle '{key}'.discovery",
+    )
+    mcp = _as_mapping(
+        entry.get("mcp", {}),
+        f"target bundle '{key}'.discovery.mcp",
+    )
+    capture = _as_mapping(
+        entry.get("capture", {}),
+        f"target bundle '{key}'.discovery.capture",
+    )
+
+    target_id = entry.get("target_id", defaults["target_id"])
+    scope = entry.get("authorization_scope_id", defaults["authorization_scope_id"])
+    port = mcp.get("port", defaults["mcp_port"] or 8888)
+    path = mcp.get("path", "/sse")
+    query_source = capture.get("query_source", "use_case")
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.target_id must be a non-empty string"
+        )
+    if not isinstance(scope, str) or not scope.strip():
+        raise ConfigError(
+            "target bundle "
+            f"'{key}'.discovery.authorization_scope_id must be a non-empty string"
+        )
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.mcp.port must be an integer in 1..65535"
+        )
+    expected_port = DEFAULT_SAFE_MCP_PORTS.get(key, 8888)
+    if port != expected_port:
+        raise ConfigError(
+            f"target bundle '{key}' discovery must use safe MCP port "
+            f"{expected_port}, not {port}"
+        )
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or "://" in path
+        or "?" in path
+        or "#" in path
+    ):
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.mcp.path must be a local URL path"
+        )
+    if query_source != "use_case":
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.capture.query_source must be 'use_case'"
+        )
+    return TargetDiscoverySettings(
+        target_id=target_id.strip(),
+        authorization_scope_id=scope.strip(),
+        mcp_port=port,
+        mcp_path=path,
+        query_source=query_source,
+    )
 
 
 def _resolve_path(raw: Any, base: Path, where: str) -> Path:
@@ -615,6 +721,17 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                     raise ConfigError(
                         f"{where}.target placeholder must name a target input"
                     )
+        raw_settings = entry.get("settings", {})
+        settings = _as_mapping(raw_settings, f"{where}.settings")
+        raw_target_inputs = entry.get("target_inputs", [])
+        if not isinstance(raw_target_inputs, (list, tuple)) or any(
+            not isinstance(item, str) or item not in TARGET_INPUT_KEYS
+            for item in raw_target_inputs
+        ):
+            raise ConfigError(
+                f"{where}.target_inputs must be a list of known target input keys"
+            )
+        target_inputs = tuple(dict.fromkeys(raw_target_inputs))
         stages.append(
             Stage(
                 id=stage_id,
@@ -624,6 +741,8 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                 reads=reads,
                 summary=str(entry.get("summary", "")),
                 interpreter=entry.get("interpreter"),
+                settings=settings,
+                target_inputs=target_inputs,
             )
         )
         seen.add(stage_id)
@@ -640,6 +759,7 @@ __all__ = [
     "Stage",
     "TARGET_INPUT_KEYS",
     "TargetBundle",
+    "TargetDiscoverySettings",
     "Tool",
     "default_config_path",
     "load_config",

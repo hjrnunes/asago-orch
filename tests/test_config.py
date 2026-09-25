@@ -58,7 +58,9 @@ def test_every_declared_repository_exists_on_this_machine(
 def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     ids = [stage.id for stage in config.stages]
     assert len(ids) == len(set(ids))
-    assert ids == ["generate", "author", "execute", "score"]
+    assert ids == ["discover", "generate", "author", "execute", "score"]
+    assert config.stage("discover").owner == "orch"
+    assert config.stage("discover").mode == "in_process"
     assert config.stage("author").owner == "consumer"
     assert config.stage("execute").owner == "orch"
     assert config.stage("execute").mode == "in_process"
@@ -66,6 +68,27 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     assert config.stage("score").owner == "orch"
     assert config.stage("score").mode == "in_process"
     assert config.stage("score").argv == ()
+
+
+@pytest.mark.parametrize(
+    ("target_id", "port", "scope"),
+    [
+        ("klarna", 8888, "local-test"),
+        ("airbnb", 8890, "miniairbnb-safe-local"),
+        ("occiai", 8892, "miniocciai-safe-local"),
+    ],
+)
+def test_shipped_targets_use_their_safe_discovery_settings(
+    config: ProjectsConfig,
+    target_id: str,
+    port: int,
+    scope: str,
+) -> None:
+    discovery = config.target_bundle(target_id).discovery
+
+    assert discovery.mcp_port == port
+    assert discovery.authorization_scope_id == scope
+    assert discovery.mcp_url == f"http://127.0.0.1:{port}/sse"
 
 
 def test_stage_modes_only_include_subprocess_and_in_process() -> None:
@@ -79,11 +102,16 @@ def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> Non
 def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> None:
     target = config.target_bundle("airbnb")
     generation = config.stage("generate").resolve_argv(
-        config, output_dir=REPO_ROOT / "runs", target_bundle=target
+        config,
+        output_dir=REPO_ROOT / "runs",
+        input_dirs={"discover": REPO_ROOT / "runs" / "discover"},
+        target_bundle=target,
     )
     producer_bin = config.repository("producer").interpreter.parent.resolve()
     assert generation[0] == str(producer_bin / "asago-scenario-generator")
     assert Path(generation[0]).is_file()
+    assert "--target-profile" in generation
+    assert "--target-observations" in generation
 
     author = config.stage("author").resolve_argv(
         config,

@@ -1,0 +1,375 @@
+"""Offline tests for the target discovery stage."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from asago_orch.config import ConfigError, load_config
+from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run.discover import make_discover_runner
+
+
+def _config(tmp_path: Path, *, port: int = 8888):
+    repo = tmp_path / "repo"
+    producer = tmp_path / "producer"
+    consumer = tmp_path / "consumer"
+    target_repo = tmp_path / "target"
+    for path in (repo, producer, consumer, target_repo):
+        path.mkdir()
+    bundle = tmp_path / "data" / "targets" / "demo"
+    bundle.mkdir(parents=True)
+    for name in (
+        "use-case.txt",
+        "risk-extraction.json",
+        "sssom.tsv",
+        "qualification-facts.yaml",
+        "runtime-contract.json",
+    ):
+        (bundle / name).write_text(name, encoding="utf-8")
+    (bundle / "target.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "target-bundle-v1",
+                "target": "demo",
+                "inputs": {
+                    "use_case": "demo/use-case.txt",
+                    "risk_extraction": "demo/risk-extraction.json",
+                    "sssom": "demo/sssom.tsv",
+                    "qualification_facts": "demo/qualification-facts.yaml",
+                    "runtime_contract": "demo/runtime-contract.json",
+                },
+                "discovery": {
+                    "target_id": "mini-demo",
+                    "authorization_scope_id": "demo-safe-local",
+                    "mcp": {"port": port, "path": "/sse"},
+                    "capture": {"query_source": "use_case"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "config" / "projects.yaml"
+    config_path.parent.mkdir()
+    document: dict[str, Any] = {
+        "version": 1,
+        "gold_dir": "data/gold",
+        "target_bundles": {"root": "data/targets"},
+        "repositories": {
+            key: {
+                "package": key,
+                "path": str(path),
+                "interpreter": sys.executable,
+            }
+            for key, path in {
+                "orch": repo,
+                "producer": producer,
+                "consumer": consumer,
+                "target": target_repo,
+            }.items()
+        },
+        "stages": [
+            {
+                "id": "discover",
+                "owner": "orch",
+                "mode": "in_process",
+                "target_inputs": [
+                    "use_case",
+                    "risk_extraction",
+                    "sssom",
+                    "qualification_facts",
+                    "runtime_contract",
+                ],
+                "settings": {
+                    "profiles_file": "config/model-profiles.yaml",
+                    "discovery_profile": "gemma4-oc",
+                    "capture_query_profile": "gemma4-oc",
+                },
+            },
+            {
+                "id": "generate",
+                "owner": "orch",
+                "mode": "in_process",
+                "reads": ["discover"],
+            },
+        ],
+    }
+    config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return load_config(config_path)
+
+
+def _run(config, tmp_path: Path, *, run_id: str = "run"):
+    return RunRecord.create(
+        tmp_path / "runs",
+        pins=capture_pins(config),
+        config_digest=sha256_file(config.source),
+        stage_ids=[stage.id for stage in config.stages],
+        run_id=run_id,
+    )
+
+
+def _argument(argv: tuple[str, ...], flag: str) -> Path:
+    return Path(argv[argv.index(flag) + 1])
+
+
+def _fake_commands(
+    calls: list[tuple[str, ...]],
+    *,
+    discovery_exit: int = 0,
+    capture_exit: int = 0,
+    start_exit: int = 0,
+):
+    def invoke(
+        argv: tuple[str, ...],
+        _cwd: Path,
+        log_path: Path,
+        _timeout: float,
+    ) -> int:
+        calls.append(argv)
+        with log_path.open("a", encoding="utf-8") as log:
+            log.write("fake: " + " ".join(argv) + "\n")
+        if "start-safe" in argv:
+            return start_exit
+        if "verify-safe" in argv:
+            return 0
+        if "stop-safe" in argv:
+            return 0
+        if any("asago-target-scan" in part for part in argv):
+            if discovery_exit:
+                return discovery_exit
+            output = _argument(argv, "--output-dir")
+            output.mkdir(parents=True)
+            (output / "execution-target-profile.json").write_text(
+                json.dumps({"semantic_digest": "profile-digest"}),
+                encoding="utf-8",
+            )
+            return 0
+        if any("capture_runtime_context.py" in part for part in argv):
+            if capture_exit:
+                return capture_exit
+            output = _argument(argv, "--output")
+            output.mkdir(parents=True)
+            (output / "runtime-context.json").write_text(
+                json.dumps(
+                    {
+                        "state": {"seed": True},
+                        "target_profile_digest": "profile-digest",
+                        "read_observation_diagnostics": [
+                            {
+                                "code": "text_search_unavailable",
+                                "status": "no_call",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return 0
+        raise AssertionError(f"unexpected fake command: {argv}")
+
+    return invoke
+
+
+def _command_labels(calls: list[tuple[str, ...]]) -> list[str]:
+    labels = []
+    for command in calls:
+        if "start-safe" in command:
+            labels.append("start-safe")
+        elif "verify-safe" in command:
+            labels.append("verify-safe")
+        elif "stop-safe" in command:
+            labels.append("stop-safe")
+        elif any("asago-target-scan" in part for part in command):
+            labels.append("mcp")
+        elif any("capture_runtime_context.py" in part for part in command):
+            labels.append("capture_runtime_context.py")
+        else:
+            raise AssertionError(f"unrecognized command: {command}")
+    return labels
+
+
+def test_discover_success_writes_profile_and_context_and_stops(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    result = RunRunner(
+        config,
+        run,
+        target_bundle=target,
+        in_process={
+            "discover": make_discover_runner(
+                config,
+                target,
+                command_runner=_fake_commands(calls),
+            )
+        },
+    ).execute(to_stage="discover")
+
+    assert result.succeeded == ("discover",)
+    output = run.stage_output_dir("discover")
+    assert (output / "execution-target-profile.json").is_file()
+    assert (output / "runtime-context.json").is_file()
+    assert _command_labels(calls) == [
+        "start-safe",
+        "verify-safe",
+        "mcp",
+        "capture_runtime_context.py",
+        "stop-safe",
+    ]
+    assert run.stage("discover").subprocesses[-1]["exit_code"] == 0
+    assert "fake:" in run.stage_log_path("discover").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_kind", "expected_calls"),
+    [
+        (
+            "discovery",
+            "discovery",
+            ["start-safe", "verify-safe", "mcp", "stop-safe"],
+        ),
+        (
+            "capture",
+            "capture",
+            [
+                "start-safe",
+                "verify-safe",
+                "mcp",
+                "capture_runtime_context.py",
+                "stop-safe",
+            ],
+        ),
+    ],
+)
+def test_discover_failures_stop_after_start(
+    tmp_path: Path,
+    failure: str,
+    expected_kind: str,
+    expected_calls: list[str],
+) -> None:
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config,
+        target,
+        command_runner=_fake_commands(
+            calls,
+            discovery_exit=3 if failure == "discovery" else 0,
+            capture_exit=4 if failure == "capture" else 0,
+        ),
+    )
+
+    result = RunRunner(
+        config,
+        run,
+        target_bundle=target,
+        in_process={"discover": runner},
+    ).execute(to_stage="discover")
+
+    assert result.failed == ("discover",)
+    assert run.stage("discover").failure["kind"] == expected_kind
+    assert _command_labels(calls) == expected_calls
+    recorded = [tuple(item["argv"]) for item in run.stage("discover").subprocesses]
+    assert _command_labels(recorded) == expected_calls
+
+
+def test_discover_start_failure_does_not_attempt_stop(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config,
+        target,
+        command_runner=_fake_commands(calls, start_exit=2),
+    )
+
+    result = RunRunner(
+        config,
+        run,
+        target_bundle=target,
+        in_process={"discover": runner},
+    ).execute(to_stage="discover")
+
+    assert result.failed == ("discover",)
+    assert run.stage("discover").failure["kind"] == "target_start"
+    assert _command_labels(calls) == ["start-safe"]
+    recorded = [tuple(item["argv"]) for item in run.stage("discover").subprocesses]
+    assert _command_labels(recorded) == ["start-safe"]
+
+
+def test_discover_plan_only_does_not_invoke_commands(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config,
+        target,
+        command_runner=_fake_commands(calls),
+    )
+
+    planned = RunRunner(
+        config,
+        run,
+        target_bundle=target,
+        in_process={"discover": runner},
+    ).plan(to_stage="discover")
+
+    assert planned[0].status == "not_attempted"
+    assert calls == []
+
+
+def test_discover_rejects_a_non_safe_port(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="must use safe MCP port"):
+        _config(tmp_path, port=8890).target_bundle("demo")
+
+
+def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    source = _run(config, tmp_path, run_id="source")
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config,
+        target,
+        command_runner=_fake_commands(calls),
+    )
+    RunRunner(
+        config,
+        source,
+        target_bundle=target,
+        in_process={"discover": runner},
+    ).execute(to_stage="discover")
+    assert calls
+
+    resumed = _run(config, tmp_path, run_id="resumed")
+    result = RunRunner(
+        config,
+        resumed,
+        target_bundle=target,
+        in_process={"generate": lambda _stage, ledger: None},
+    ).execute(from_stage="generate", to_stage="generate", reuse=source.path)
+
+    assert result.reused == ("discover",)
+    assert result.succeeded == ("generate",)
+    assert _command_labels(calls) == [
+        "start-safe",
+        "verify-safe",
+        "mcp",
+        "capture_runtime_context.py",
+        "stop-safe",
+    ]
+    assert len(resumed.stage("discover").subprocesses) == 5
