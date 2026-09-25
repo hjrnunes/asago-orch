@@ -980,6 +980,25 @@ def test_run_probes_reads_results_and_records_errors(tmp_path: Path) -> None:
     assert crashed.error == "probe command crashed (exit code 2)"
 
 
+def test_run_probes_passes_absolute_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    run_probes(
+        _command(tmp_path),
+        Path("pkg"),
+        [],
+        Path("runs/w"),
+        tmp_path / "log",
+        _fake_probe_runner(calls),
+    )
+    argv = calls[0]
+    for flag in ("--package", "--probes", "--output"):
+        assert Path(argv[argv.index(flag) + 1]).is_absolute(), flag
+    assert argv[argv.index("--probes") + 1] == str(tmp_path / "runs/w/probes.json")
+
+
 def test_probe_error_fails_the_oracle_without_failing_the_score(tmp_path: Path) -> None:
     gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
 
