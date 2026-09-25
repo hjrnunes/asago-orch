@@ -540,6 +540,10 @@ def run_probes(
 ) -> ProbeRun:
     """Invoke the producer probe command once for one package."""
 
+    # The command runs in the producer checkout, so relative paths would
+    # resolve there instead of inside the run directory.
+    package = package.absolute()
+    work_dir = work_dir.absolute()
     work_dir.mkdir(parents=True, exist_ok=True)
     request_path = work_dir / "probes.json"
     result_path = work_dir / "results.json"
