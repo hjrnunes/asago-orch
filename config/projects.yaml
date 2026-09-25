@@ -64,14 +64,18 @@ gold_dir: data/gold
 
 # Gold answers are the only files in the corpus used by the content guard.
 # Target descriptions and guard tooling remain outside these globs.
+# executor-evidence.json stays out: its outcome records repeat seeded target
+# state that live discovery captures legitimately.
 gold_guard:
   answers:
     - "*/gold-cases.yaml"
+    - "*/source-evidence.json"
     - "miniklarna/benchmark-v*.yaml"
     - "miniklarna/loss-analysis-pinned.yaml"
     - "miniklarna/reviewed-obligation-bindings.yaml"
     - "miniklarna/replay/*"
     - "miniocciai/capability-cases.yaml"
+    - "miniocciai/source-citations.json"
 
 # Gold-free, owner-reviewed inputs for the local mini-agent targets.
 target_bundles:
