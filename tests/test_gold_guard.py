@@ -84,6 +84,83 @@ def test_long_gold_string_matches_inside_text_candidate(tmp_path: Path) -> None:
     assert any(match.check == "long_string" for match in matches)
 
 
+def _supplied_ids_fixture(tmp_path: Path) -> tuple[GoldGuard, list[str], Path]:
+    gold, _ = _guard(tmp_path)
+    ids = [f"supplied-risk-identifier-{index:02d}" for index in range(12)]
+    (gold / "answer.yaml").write_text(
+        yaml.safe_dump({"loss": {"description": "gold wording", "risks": ids}}),
+        encoding="utf-8",
+    )
+    supplied = tmp_path / "risk-extraction.json"
+    supplied.write_text(
+        json.dumps([{"id": value, "title": "t"} for value in ids]), encoding="utf-8"
+    )
+    return GoldGuard(gold, ["*.yaml"]), ids, supplied
+
+
+def test_subtree_made_only_of_supplied_values_is_ignored(tmp_path: Path) -> None:
+    guard, ids, supplied = _supplied_ids_fixture(tmp_path)
+    candidate = tmp_path / "derived.yaml"
+    candidate.write_text(
+        yaml.safe_dump({"loss": {"description": "model wording", "risks": ids}}),
+        encoding="utf-8",
+    )
+
+    assert guard.scan([candidate]) != ()
+    assert guard.scan([candidate], supplied_inputs=[supplied]) == ()
+
+
+def test_subtree_with_an_unsupplied_value_still_matches(tmp_path: Path) -> None:
+    guard, ids, supplied = _supplied_ids_fixture(tmp_path)
+    candidate = tmp_path / "derived.yaml"
+    candidate.write_text(
+        yaml.safe_dump({"loss": {"description": "gold wording", "risks": ids}}),
+        encoding="utf-8",
+    )
+
+    matches = guard.scan([candidate], supplied_inputs=[supplied])
+
+    assert any(match.check in {"raw_sha256", "canonical_json"} for match in matches)
+    candidate.write_text(
+        yaml.safe_dump(
+            {"wrapper": {"loss": {"description": "gold wording", "risks": ids}}}
+        ),
+        encoding="utf-8",
+    )
+
+    matches = guard.scan([candidate], supplied_inputs=[supplied])
+
+    assert [match.check for match in matches] == ["embedded_subtree"]
+
+
+def test_long_string_found_in_supplied_input_is_ignored(tmp_path: Path) -> None:
+    gold, _ = _guard(tmp_path)
+    long_value = "risk description copied from the supplied input " + ("x" * 100)
+    (gold / "answer.yaml").write_text(
+        yaml.safe_dump({"answer": long_value}), encoding="utf-8"
+    )
+    guard = GoldGuard(gold, ["*.yaml"])
+    supplied = tmp_path / "use-case.txt"
+    supplied.write_text(f"context\n{long_value}\n", encoding="utf-8")
+    candidate = tmp_path / "derived.txt"
+    candidate.write_text(f"derived: {long_value}", encoding="utf-8")
+
+    assert guard.scan([candidate], supplied_inputs=[supplied]) == ()
+    assert [match.check for match in guard.scan([candidate])] == ["long_string"]
+
+
+def test_whole_file_match_counts_even_when_supplied_covers_it(tmp_path: Path) -> None:
+    guard, _, supplied = _supplied_ids_fixture(tmp_path)
+    candidate = tmp_path / "copy.yaml"
+    candidate.write_bytes((guard.gold_dir / "answer.yaml").read_bytes())
+    supplied_copy = tmp_path / "supplied-copy.yaml"
+    supplied_copy.write_bytes(candidate.read_bytes())
+
+    matches = guard.scan([candidate], supplied_inputs=[supplied, supplied_copy])
+
+    assert {match.check for match in matches} >= {"raw_sha256", "canonical_json"}
+
+
 def test_short_common_subtrees_and_target_state_do_not_match(tmp_path: Path) -> None:
     gold, _ = _guard(tmp_path)
     (gold / "answer.yaml").write_text("common: shared\n", encoding="utf-8")

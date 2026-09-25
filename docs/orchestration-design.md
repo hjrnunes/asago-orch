@@ -119,6 +119,11 @@ descriptions such as seeded state and observations, plus evidence, manifests,
 README files, and verifier/build tooling. Before every non-score stage, the
 guard checks raw and canonical file digests, large structured subtrees, and
 long string values. A match records `failure.kind=gold_guard`; score is exempt.
+Upstream outputs may repeat bundle content they were given. For example, a
+derived loss can cite the same supplied risk IDs as a pinned answer. The guard
+therefore ignores an upstream subtree whose values all appear in the target
+bundle, and an upstream long string that appears in the bundle. Bundle files
+are the trusted root and get no allowance, and whole-file matches always count.
 
 ## Next
 
