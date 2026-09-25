@@ -184,6 +184,27 @@ def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
     assert "hub stage 'score' is not implemented yet" in output
 
 
+def test_plan_does_not_create_a_run_directory(config, tmp_path: Path, capsys) -> None:
+    runs_dir = tmp_path / "runs"
+    args = build_parser().parse_args(
+        [
+            "plan",
+            "--config",
+            str(config.source),
+            "--target",
+            "klarna",
+            "--runs-dir",
+            str(runs_dir),
+        ]
+    )
+
+    assert command_plan(args) == 0
+
+    output = capsys.readouterr().out
+    assert "once per matched item" in output
+    assert not runs_dir.exists()
+
+
 def test_doctor_accepts_matching_contract_files_and_locks(
     tmp_path: Path, capsys
 ) -> None:
