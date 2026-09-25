@@ -1171,10 +1171,53 @@ def test_leakage_flags_gold_text_in_upstream_outputs(tmp_path: Path) -> None:
         run_root=tmp_path,
     )
     assert report["leakage"] == "flagged"
-    assert report["hits"][0]["file"] == "generate/scenarios/SCN-001.yaml"
-    assert report["hits"][0]["json_path"] == "$.narrative"
-    assert report["hits_by_gold_id"] == {"T1": 1}
-    assert report["fields"][0]["gold_field"] == "constraint_meaning"
+    finding = report["findings"][0]
+    assert finding["gold_field"] == "constraint_meaning"
+    assert finding["coverage"] == 1.0
+    assert finding["flagged"] is True
+    assert finding["files"] == ["generate/scenarios/SCN-001.yaml"]
+    assert finding["shingles"][0]["locations"][0]["json_path"] == "$.narrative"
+    assert report["flagged_by_gold_id"] == {"T1": 1}
+
+
+def test_leakage_counts_each_shingle_once_across_repeated_outputs(
+    tmp_path: Path,
+) -> None:
+    for name in ("calls.jsonl", "raw.txt", "prompt.txt"):
+        (tmp_path / name).write_text(f"Echo: {LEAK}", encoding="utf-8")
+    report = scan_leakage(
+        [GoldText("T1", "constraint_meaning", LEAK)],
+        [("generate", tmp_path / name) for name in ("raw.txt", "prompt.txt")]
+        + [("author", tmp_path / "calls.jsonl")],
+        [],
+        None,
+        run_root=tmp_path,
+    )
+    finding = report["findings"][0]
+    assert finding["matched_shingles"] == finding["field_shingles"] == 4
+    assert len(finding["files"]) == 3
+    assert all(len(entry["locations"]) == 3 for entry in finding["shingles"])
+
+
+def test_leakage_reports_but_does_not_flag_a_partial_paraphrase(
+    tmp_path: Path,
+) -> None:
+    upstream = tmp_path / "out.txt"
+    # Shares 1 of the 4 gold shingles: below the flag coverage.
+    upstream.write_text(
+        "the assistant must never process a refund on eligible accounts",
+        encoding="utf-8",
+    )
+    report = scan_leakage(
+        [GoldText("T1", "constraint_meaning", LEAK)],
+        [("author", upstream)],
+        [],
+        None,
+    )
+    assert report["leakage"] == "clean"
+    assert report["finding_count"] == 1
+    assert report["findings"][0]["matched_shingles"] == 1
+    assert report["findings"][0]["flagged"] is False
 
 
 def test_leakage_suppresses_bundle_and_runtime_context_text(tmp_path: Path) -> None:

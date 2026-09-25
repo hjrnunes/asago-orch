@@ -619,9 +619,23 @@ def render_markdown(score: Mapping[str, Any]) -> str:
         + ". Executor state change: not observed.",
         f"Unmatched packages: {len(score['unmatched_packages'])}.",
         f"Leakage: {score['leakage']['leakage']} "
-        f"({score['leakage']['hit_count']} hit(s)).",
+        f"({score['leakage']['flagged_count']} flagged of "
+        f"{score['leakage']['finding_count']} gold field(s) with overlap).",
         "",
     ]
+    leakage_rows = [
+        f"| {item['gold_id']} | {item['gold_field']} | {item['matched_shingles']}"
+        f"/{item['field_shingles']} | {'yes' if item['flagged'] else 'no'} "
+        f"| {len(item['files'])} |"
+        for item in score["leakage"]["findings"]
+    ]
+    if leakage_rows:
+        lines += [
+            "| Gold | Field | Shingles matched | Flagged | Files |",
+            "| --- | --- | --- | --- | --- |",
+            *leakage_rows,
+            "",
+        ]
     return "\n".join(lines)
 
 

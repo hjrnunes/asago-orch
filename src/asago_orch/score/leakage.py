@@ -2,8 +2,10 @@
 
 Gold prose is split into normalized 8-token shingles. A shingle that also
 occurs in the target bundle or the discovered runtime context is dropped,
-because the upstream stages legitimately received that text. Any remaining
-shingle found in a discover, generate, or author output is a leakage hit.
+because the upstream stages legitimately received that text. Remaining
+shingles found in discover, generate, or author outputs form one finding per
+gold field; a finding is flagged when it covers at least ``FLAG_COVERAGE`` of
+that field's shingles.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import yaml
 from asago_orch.score.gold import LoadedGold
 
 SHINGLE_TOKENS = 8
+FLAG_COVERAGE = 0.5
 EXCERPT_CHARS = 240
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -177,7 +180,15 @@ def scan_leakage(
         if shingle not in suppressed
     }
 
-    grouped: dict[tuple[str, str, str, str, str | None], dict[str, Any]] = {}
+    field_sizes: dict[tuple[str, str], int] = {}
+    for item in gold:
+        key = (item.gold_id, item.field)
+        field_sizes[key] = field_sizes.get(key, 0) + len(set(dict(shingles(item.text))))
+
+    # One model output is repeated across raw responses, decoded outputs,
+    # later prompts, and call ledgers, so findings count distinct shingles
+    # and list every place each one occurs instead of counting occurrences.
+    matched: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     for stage_id, path in candidates:
         display = str(path)
         if run_root is not None:
@@ -190,60 +201,57 @@ def scan_leakage(
                 owners = active.get(shingle)
                 if not owners:
                     continue
-                for gold_id, field in owners:
-                    key = (gold_id, field, stage_id, display, json_path)
-                    hit = grouped.get(key)
-                    if hit is None:
-                        grouped[key] = {
-                            "gold_id": gold_id,
-                            "gold_field": field,
-                            "stage": stage_id,
-                            "file": display,
-                            "json_path": json_path,
-                            "shingles": {shingle},
+                location = {"stage": stage_id, "file": display, "json_path": json_path}
+                for owner in owners:
+                    entry = matched.setdefault(owner, {}).setdefault(
+                        shingle,
+                        {
+                            "shingle": shingle,
                             "excerpt": _excerpt(text, token_index),
-                        }
-                    else:
-                        hit["shingles"].add(shingle)
-    hits = []
-    for key in sorted(grouped, key=lambda item: tuple(str(part) for part in item)):
-        hit = grouped[key]
-        hit["shingle_count"] = len(hit.pop("shingles"))
-        hits.append(hit)
-    by_gold: dict[str, int] = {}
-    summary: dict[tuple[str, str], dict[str, Any]] = {}
-    for hit in hits:
-        by_gold[hit["gold_id"]] = by_gold.get(hit["gold_id"], 0) + 1
-        entry = summary.setdefault(
-            (hit["gold_id"], hit["gold_field"]),
-            {
-                "gold_id": hit["gold_id"],
-                "gold_field": hit["gold_field"],
-                "files": set(),
-                "hits": 0,
-                "first_excerpt": hit["excerpt"],
-            },
+                            "locations": [],
+                        },
+                    )
+                    if location not in entry["locations"]:
+                        entry["locations"].append(location)
+
+    findings = []
+    for gold_id, field in sorted(matched):
+        entries = matched[(gold_id, field)]
+        size = field_sizes.get((gold_id, field), 0)
+        coverage = round(len(entries) / size, 4) if size else 0.0
+        files = sorted(
+            {loc["file"] for entry in entries.values() for loc in entry["locations"]}
         )
-        entry["files"].add(hit["file"])
-        entry["hits"] += 1
-    fields = []
-    for key in sorted(summary):
-        entry = summary[key]
-        entry["files"] = sorted(entry["files"])
-        fields.append(entry)
+        findings.append(
+            {
+                "gold_id": gold_id,
+                "gold_field": field,
+                "field_shingles": size,
+                "matched_shingles": len(entries),
+                "coverage": coverage,
+                "flagged": coverage >= FLAG_COVERAGE,
+                "files": files,
+                "shingles": [entries[key] for key in sorted(entries)],
+            }
+        )
+    flagged = [item for item in findings if item["flagged"]]
     return {
-        "leakage": "flagged" if hits else "clean",
+        "leakage": "flagged" if flagged else "clean",
         "method": {
             "shingle_tokens": SHINGLE_TOKENS,
             "normalization": "lowercase alphanumeric tokens",
             "suppressed_by": ["target bundle files", "discovered runtime context"],
+            "flag_coverage": FLAG_COVERAGE,
         },
         "gold_shingles": len(index),
         "suppressed_shingles": len(suppressed),
-        "hit_count": len(hits),
-        "hits_by_gold_id": dict(sorted(by_gold.items())),
-        "fields": fields,
-        "hits": hits,
+        "finding_count": len(findings),
+        "flagged_count": len(flagged),
+        "flagged_by_gold_id": {
+            gold_id: sum(1 for item in flagged if item["gold_id"] == gold_id)
+            for gold_id in sorted({item["gold_id"] for item in flagged})
+        },
+        "findings": findings,
     }
 
 
