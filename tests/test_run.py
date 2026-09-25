@@ -916,7 +916,7 @@ def test_missing_hub_runner_is_recorded_as_not_implemented(tmp_path: Path) -> No
     root.mkdir()
     document = _document(root)
     document["stages"] = [
-        {"id": "score", "owner": "orch", "mode": "in_process", "argv": []}
+        {"id": "report", "owner": "orch", "mode": "in_process", "argv": []}
     ]
     path = tmp_path / "config" / "projects.yaml"
     path.parent.mkdir()
@@ -926,10 +926,10 @@ def test_missing_hub_runner_is_recorded_as_not_implemented(tmp_path: Path) -> No
 
     result = RunRunner(config, run).execute()
 
-    assert result.blocked == ("score",)
-    assert run.stage("score").failure["kind"] == "missing_runner"
-    assert run.stage("score").failure["detail"] == (
-        "hub stage 'score' is not implemented yet"
+    assert result.blocked == ("report",)
+    assert run.stage("report").failure["kind"] == "missing_runner"
+    assert run.stage("report").failure["detail"] == (
+        "hub stage 'report' is not implemented yet"
     )
 
 

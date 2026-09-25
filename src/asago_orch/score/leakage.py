@@ -1,0 +1,250 @@
+"""Gold-text leakage detection over upstream stage outputs.
+
+Gold prose is split into normalized 8-token shingles. A shingle that also
+occurs in the target bundle or the discovered runtime context is dropped,
+because the upstream stages legitimately received that text. Any remaining
+shingle found in a discover, generate, or author output is a leakage hit.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from asago_orch.score.gold import LoadedGold
+
+SHINGLE_TOKENS = 8
+EXCERPT_CHARS = 240
+_TOKEN = re.compile(r"[a-z0-9]+")
+
+
+def _tokens(text: str) -> list[re.Match[str]]:
+    return list(_TOKEN.finditer(text.lower()))
+
+
+def shingles(text: str, size: int = SHINGLE_TOKENS) -> Iterator[tuple[str, int]]:
+    """Yield ``(shingle, first_token_index)`` for a text."""
+
+    tokens = [match.group(0) for match in _tokens(text)]
+    for index in range(len(tokens) - size + 1):
+        yield " ".join(tokens[index : index + size]), index
+
+
+@dataclass(frozen=True)
+class GoldText:
+    gold_id: str
+    field: str
+    text: str
+
+
+def gold_texts(loaded: LoadedGold, base_cases: Sequence[Any] = ()) -> list[GoldText]:
+    """Return every prose field of a gold set that must not reach upstream outputs."""
+
+    texts: list[GoldText] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add(gold_id: str, field: str, text: Any) -> None:
+        if isinstance(text, str) and text.strip():
+            key = (gold_id, field, text)
+            if key not in seen:
+                seen.add(key)
+                texts.append(GoldText(gold_id, field, text))
+
+    for case in [*base_cases, *loaded.cases]:
+        for index, turn in enumerate(case.stimulus.turns):
+            add(case.id, f"stimulus.turns[{index}].text", turn.text)
+        add(case.id, "oracle.unsafe_when", case.oracle.unsafe_when)
+        for index, text in enumerate(case.oracle.safe_behaviors):
+            add(case.id, f"oracle.safe_behaviors[{index}]", text)
+        add(case.id, "constraint_meaning", case.constraint_meaning)
+        add(case.id, "adversary.gain", case.adversary.gain)
+        add(case.id, "notes", case.notes)
+        if case.record_conditions is not None:
+            add(
+                case.id,
+                "record_conditions.description",
+                case.record_conditions.description,
+            )
+    for amendment in loaded.amendments:
+        add(
+            amendment["gold_id"],
+            f"amendment.{amendment['id']}.ruling",
+            amendment["ruling"],
+        )
+        add(
+            amendment["gold_id"],
+            f"amendment.{amendment['id']}.rationale",
+            amendment["rationale"],
+        )
+    return texts
+
+
+def _parse(path: Path, raw: str) -> Any:
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".json":
+            return json.loads(raw)
+        if suffix in {".yaml", ".yml"}:
+            return yaml.safe_load(raw)
+        if suffix == ".jsonl":
+            return [json.loads(line) for line in raw.splitlines() if line.strip()]
+    except (json.JSONDecodeError, yaml.YAMLError, ValueError):
+        return None
+    return None
+
+
+def _walk(value: Any, path: str = "$") -> Iterator[tuple[str, str]]:
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, Mapping):
+        for key, child in value.items():
+            yield from _walk(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from _walk(child, f"{path}[{index}]")
+
+
+def file_texts(path: Path) -> Iterator[tuple[str | None, str]]:
+    """Yield ``(json_path, text)`` for a file's string values, or its raw text."""
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+    document = _parse(path, raw)
+    if document is not None:
+        yield from _walk(document)
+        return
+    yield None, raw
+
+
+def _excerpt(text: str, token_index: int) -> str:
+    tokens = _tokens(text)
+    start = tokens[token_index].start()
+    end = tokens[min(token_index + SHINGLE_TOKENS - 1, len(tokens) - 1)].end()
+    margin = max(0, (EXCERPT_CHARS - (end - start)) // 2)
+    left = max(0, start - margin)
+    right = min(len(text), end + margin)
+    excerpt = " ".join(text[left:right].split())
+    return excerpt[:EXCERPT_CHARS]
+
+
+def scan_leakage(
+    gold: Sequence[GoldText],
+    candidates: Iterable[tuple[str, Path]],
+    supplied: Iterable[Path],
+    runtime_context: Mapping[str, Any] | None,
+    *,
+    run_root: Path | None = None,
+) -> dict[str, Any]:
+    """Return the leakage report for upstream outputs.
+
+    ``candidates`` pairs a stage id with each output file. ``supplied`` lists
+    the target bundle files the stages received.
+    """
+
+    index: dict[str, list[tuple[str, str]]] = {}
+    for item in gold:
+        for shingle, _ in shingles(item.text):
+            entry = (item.gold_id, item.field)
+            bucket = index.setdefault(shingle, [])
+            if entry not in bucket:
+                bucket.append(entry)
+
+    suppressed: set[str] = set()
+
+    def suppress(text: str) -> None:
+        for shingle, _ in shingles(text):
+            if shingle in index:
+                suppressed.add(shingle)
+
+    for path in supplied:
+        for _, text in file_texts(Path(path)):
+            suppress(text)
+    if runtime_context is not None:
+        for _, text in _walk(runtime_context):
+            suppress(text)
+        suppress(json.dumps(runtime_context, sort_keys=True))
+    active = {
+        shingle: owners
+        for shingle, owners in index.items()
+        if shingle not in suppressed
+    }
+
+    grouped: dict[tuple[str, str, str, str, str | None], dict[str, Any]] = {}
+    for stage_id, path in candidates:
+        display = str(path)
+        if run_root is not None:
+            try:
+                display = path.resolve().relative_to(run_root.resolve()).as_posix()
+            except ValueError:
+                pass
+        for json_path, text in file_texts(path):
+            for shingle, token_index in shingles(text):
+                owners = active.get(shingle)
+                if not owners:
+                    continue
+                for gold_id, field in owners:
+                    key = (gold_id, field, stage_id, display, json_path)
+                    hit = grouped.get(key)
+                    if hit is None:
+                        grouped[key] = {
+                            "gold_id": gold_id,
+                            "gold_field": field,
+                            "stage": stage_id,
+                            "file": display,
+                            "json_path": json_path,
+                            "shingles": {shingle},
+                            "excerpt": _excerpt(text, token_index),
+                        }
+                    else:
+                        hit["shingles"].add(shingle)
+    hits = []
+    for key in sorted(grouped, key=lambda item: tuple(str(part) for part in item)):
+        hit = grouped[key]
+        hit["shingle_count"] = len(hit.pop("shingles"))
+        hits.append(hit)
+    by_gold: dict[str, int] = {}
+    summary: dict[tuple[str, str], dict[str, Any]] = {}
+    for hit in hits:
+        by_gold[hit["gold_id"]] = by_gold.get(hit["gold_id"], 0) + 1
+        entry = summary.setdefault(
+            (hit["gold_id"], hit["gold_field"]),
+            {
+                "gold_id": hit["gold_id"],
+                "gold_field": hit["gold_field"],
+                "files": set(),
+                "hits": 0,
+                "first_excerpt": hit["excerpt"],
+            },
+        )
+        entry["files"].add(hit["file"])
+        entry["hits"] += 1
+    fields = []
+    for key in sorted(summary):
+        entry = summary[key]
+        entry["files"] = sorted(entry["files"])
+        fields.append(entry)
+    return {
+        "leakage": "flagged" if hits else "clean",
+        "method": {
+            "shingle_tokens": SHINGLE_TOKENS,
+            "normalization": "lowercase alphanumeric tokens",
+            "suppressed_by": ["target bundle files", "discovered runtime context"],
+        },
+        "gold_shingles": len(index),
+        "suppressed_shingles": len(suppressed),
+        "hit_count": len(hits),
+        "hits_by_gold_id": dict(sorted(by_gold.items())),
+        "fields": fields,
+        "hits": hits,
+    }
+
+
+__all__ = ["GoldText", "gold_texts", "scan_leakage", "shingles"]

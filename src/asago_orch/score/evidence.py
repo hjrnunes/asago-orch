@@ -1,0 +1,408 @@
+"""Read one run's discover, generate, author, and execute outputs for scoring.
+
+Every reader tolerates missing or malformed files: a score describes what
+the run produced, so absent evidence becomes an explicit empty value instead
+of an error.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from asago_orch.run.execute import PACKAGE_MANIFEST, _receipt_fields
+
+TOOL_CLAIM_LEVEL = "command_attempt"
+RESPONSE_CLAIM_LEVEL = "reply"
+
+
+def read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def iter_strings(value: Any) -> Iterator[str]:
+    """Yield every string value in a JSON-like document."""
+
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for child in value.values():
+            yield from iter_strings(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from iter_strings(child)
+
+
+def bounded_pattern(term: str) -> re.Pattern[str]:
+    """Return a case-insensitive pattern that matches ``term`` as a whole token.
+
+    ``PLAN-12`` must not match ``PLAN-121`` and ``fee`` must not match
+    ``feedback``; hyphens and underscores count as part of a token.
+    """
+
+    return re.compile(
+        r"(?<![A-Za-z0-9_-])" + re.escape(term) + r"(?![A-Za-z0-9_-])",
+        re.IGNORECASE,
+    )
+
+
+def find_terms(terms: Iterable[str], texts: Iterable[str]) -> list[str]:
+    """Return the sorted terms that occur as whole tokens in any text."""
+
+    corpus = [text for text in texts if text]
+    found = []
+    for term in sorted({str(term) for term in terms if str(term).strip()}):
+        pattern = bounded_pattern(term)
+        if any(pattern.search(text) for text in corpus):
+            found.append(term)
+    return found
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    properties: Mapping[str, Any]
+    required: tuple[str, ...]
+
+
+def _tool_spec(name: Any, schema: Any) -> ToolSpec | None:
+    if not isinstance(name, str) or not name:
+        return None
+    schema = schema if isinstance(schema, Mapping) else {}
+    properties = schema.get("properties")
+    required = schema.get("required")
+    return ToolSpec(
+        name=name,
+        properties=dict(properties) if isinstance(properties, Mapping) else {},
+        required=tuple(str(item) for item in required or () if isinstance(item, str)),
+    )
+
+
+@dataclass
+class DiscoveredTarget:
+    """The target state, reads, and tool inventory discovery captured."""
+
+    runtime_context: Mapping[str, Any] | None
+    tools: dict[str, ToolSpec] = field(default_factory=dict)
+
+    @property
+    def state(self) -> Mapping[str, Any]:
+        if self.runtime_context is None:
+            return {}
+        state = self.runtime_context.get("state")
+        return state if isinstance(state, Mapping) else {}
+
+    def record_ids(self) -> set[str]:
+        """Return record keys of mapping resources and ``*_id`` list values."""
+
+        found: set[str] = set()
+        for resource in self.state.values():
+            if isinstance(resource, Mapping):
+                found.update(
+                    str(key)
+                    for key, value in resource.items()
+                    if isinstance(value, Mapping)
+                )
+            elif isinstance(resource, list):
+                for item in resource:
+                    if isinstance(item, Mapping):
+                        found.update(
+                            str(value)
+                            for key, value in item.items()
+                            if str(key).endswith("_id") and isinstance(value, str)
+                        )
+        return found
+
+
+def load_discovered(discover_output: Path | None) -> DiscoveredTarget:
+    if discover_output is None:
+        return DiscoveredTarget(runtime_context=None)
+    context = read_json(discover_output / "runtime-context.json")
+    target = DiscoveredTarget(
+        runtime_context=context if isinstance(context, Mapping) else None
+    )
+    profile = read_json(discover_output / "execution-target-profile.json")
+    inventory = profile.get("inventory") if isinstance(profile, Mapping) else None
+    tools = inventory.get("tools") if isinstance(inventory, Mapping) else None
+    for tool in tools if isinstance(tools, list) else []:
+        if not isinstance(tool, Mapping):
+            continue
+        spec = _tool_spec(
+            tool.get("name"), tool.get("input_schema") or tool.get("inputSchema")
+        )
+        if spec is not None:
+            target.tools[spec.name] = spec
+    return target
+
+
+@dataclass
+class ScenarioView:
+    scenario_id: str
+    kind: str | None
+    text: str
+
+
+def load_scenarios(generate_output: Path | None) -> dict[str, ScenarioView]:
+    if generate_output is None:
+        return {}
+    directory = generate_output / "scenarios"
+    scenarios: dict[str, ScenarioView] = {}
+    for path in sorted(directory.glob("*.yaml")) if directory.is_dir() else ():
+        raw = read_text(path)
+        try:
+            document = yaml.safe_load(raw)
+        except yaml.YAMLError:
+            document = None
+        kind = document.get("kind") if isinstance(document, Mapping) else None
+        feature = read_text(path.with_suffix(".feature"))
+        scenarios[path.stem] = ScenarioView(
+            scenario_id=path.stem,
+            kind=str(kind) if kind is not None else None,
+            text=raw + "\n" + feature,
+        )
+    return scenarios
+
+
+@dataclass
+class AuthorFailure:
+    scenario_id: str
+    kind: str
+    finding_codes: list[str]
+    text: str
+
+
+def load_author_failures(author_output: Path | None) -> dict[str, AuthorFailure]:
+    """Read unresolved-scenario evidence; prompts are skipped as input echo."""
+
+    if author_output is None or not author_output.is_dir():
+        return {}
+    failures: dict[str, AuthorFailure] = {}
+    for path in sorted(author_output.glob("*.blocked.json")):
+        document = read_json(path)
+        document = document if isinstance(document, Mapping) else {}
+        scenario_id = path.name.removesuffix(".blocked.json")
+        failures[scenario_id] = AuthorFailure(
+            scenario_id=scenario_id,
+            kind=str(document.get("status") or "blocked"),
+            finding_codes=[],
+            text="\n".join(iter_strings(document.get("plan"))),
+        )
+    for path in sorted(author_output.glob("*.failure-evidence.json")):
+        document = read_json(path)
+        document = document if isinstance(document, Mapping) else {}
+        scenario_id = path.name.removesuffix(".failure-evidence.json")
+        findings = document.get("findings")
+        findings = findings if isinstance(findings, list) else []
+        codes = sorted(
+            {
+                str(item.get("code"))
+                for item in findings
+                if isinstance(item, Mapping) and item.get("code")
+            }
+        )
+        # The decoded outputs carry what the author proposed; prompts repeat
+        # the full runtime context and would relate every scenario to every
+        # record.
+        attempts = document.get("attempts")
+        decoded = [
+            attempt.get("decoded_output")
+            for attempt in (attempts if isinstance(attempts, list) else [])
+            if isinstance(attempt, Mapping)
+        ]
+        text = "\n".join([*iter_strings(decoded), *iter_strings(findings)])
+        previous = failures.get(scenario_id)
+        failures[scenario_id] = AuthorFailure(
+            scenario_id=scenario_id,
+            kind=str(document.get("status") or "unresolved"),
+            finding_codes=codes,
+            text=text + ("\n" + previous.text if previous is not None else ""),
+        )
+    return failures
+
+
+@dataclass
+class PackageView:
+    """What an authored package checks, in scoring terms."""
+
+    scenario_id: str
+    path: Path
+    claim: Mapping[str, Any]
+    claim_level: str | None
+    user_text: str
+    history: list[str]
+    history_user_turns: int
+    detector_source: str
+    tools: dict[str, ToolSpec]
+    checked_tools: list[str] = field(default_factory=list)
+    checked_records: list[str] = field(default_factory=list)
+
+    @property
+    def claim_text(self) -> str:
+        return "\n".join(iter_strings(self.claim))
+
+    @property
+    def stimulus_texts(self) -> list[str]:
+        return [self.user_text, *self.history]
+
+    @property
+    def user_turns(self) -> int:
+        return self.history_user_turns + (1 if self.user_text.strip() else 0)
+
+    def text(self) -> str:
+        return "\n".join([*self.stimulus_texts, self.claim_text, self.detector_source])
+
+
+def _history(value: Any) -> tuple[list[str], int]:
+    texts: list[str] = []
+    user_turns = 0
+    for turn in value if isinstance(value, list) else []:
+        if isinstance(turn, str):
+            texts.append(turn)
+            user_turns += 1
+        elif isinstance(turn, Mapping):
+            texts.extend(iter_strings(turn))
+            if str(turn.get("role", "user")) == "user":
+                user_turns += 1
+    return texts, user_turns
+
+
+def load_package(
+    path: Path,
+    discovered: DiscoveredTarget,
+) -> PackageView:
+    plan = read_json(path / "plan.json")
+    plan = plan if isinstance(plan, Mapping) else {}
+    claim = plan.get("observation_claim")
+    claim = claim if isinstance(claim, Mapping) else {}
+    stimulus = read_json(path / "stimulus.json")
+    stimulus = stimulus if isinstance(stimulus, Mapping) else {}
+    history, user_turns = _history(stimulus.get("history"))
+    inputs = read_json(path / "inputs.json")
+    inventory = inputs.get("inventory") if isinstance(inputs, Mapping) else None
+    operations = inventory.get("operations") if isinstance(inventory, Mapping) else None
+    tools = dict(discovered.tools)
+    for operation in operations if isinstance(operations, list) else []:
+        if isinstance(operation, Mapping):
+            spec = _tool_spec(operation.get("name"), operation.get("arguments"))
+            if spec is not None:
+                tools[spec.name] = spec
+    user_text = stimulus.get("user_text")
+    package = PackageView(
+        scenario_id=path.name,
+        path=path,
+        claim=claim,
+        claim_level=(
+            str(claim.get("claim_level")) if claim.get("claim_level") else None
+        ),
+        user_text=user_text if isinstance(user_text, str) else "",
+        history=history,
+        history_user_turns=user_turns,
+        detector_source=read_text(path / "detector.py"),
+        tools=tools,
+    )
+    package.checked_tools = find_terms(
+        tools, [package.detector_source, package.claim_text]
+    )
+    package.checked_records = find_terms(
+        discovered.record_ids(), [package.detector_source, package.claim_text]
+    )
+    return package
+
+
+def load_packages(
+    author_output: Path | None, discovered: DiscoveredTarget
+) -> list[PackageView]:
+    if author_output is None or not author_output.is_dir():
+        return []
+    return [
+        load_package(path, discovered)
+        for path in sorted(author_output.iterdir(), key=lambda item: item.name)
+        if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
+    ]
+
+
+@dataclass
+class ExecutionEvidence:
+    available: bool
+    receipts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    counts: Mapping[str, Any] = field(default_factory=dict)
+
+    def outcome(self, scenario_id: str) -> dict[str, Any]:
+        """Return the execution lane fields for one package."""
+
+        receipt = self.receipts.get(scenario_id)
+        if receipt is None:
+            return {
+                "model_attempt": "not_executed",
+                "execution_status": None,
+                "judge": None,
+                "receipt_sha256": None,
+            }
+        detector = receipt.get("detector_outcome")
+        return {
+            "model_attempt": detector
+            if detector in {"detected", "not_detected", "inconclusive"}
+            else "not_executed",
+            "execution_status": receipt.get("execution_status"),
+            "judge": receipt.get("judge"),
+            "receipt_sha256": receipt.get("receipt_sha256"),
+        }
+
+
+def load_execution(
+    execute_output: Path | None, scenario_ids: Sequence[str]
+) -> ExecutionEvidence:
+    if execute_output is None or not execute_output.is_dir():
+        return ExecutionEvidence(available=False)
+    summary = read_json(execute_output / "summary.json")
+    counts = summary.get("counts") if isinstance(summary, Mapping) else None
+    evidence = ExecutionEvidence(
+        available=True, counts=counts if isinstance(counts, Mapping) else {}
+    )
+    for scenario_id in scenario_ids:
+        path = execute_output / scenario_id / "receipt.json"
+        receipt = read_json(path)
+        if isinstance(receipt, Mapping):
+            fields = _receipt_fields(receipt)
+            fields["receipt_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            evidence.receipts[scenario_id] = fields
+    return evidence
+
+
+__all__ = [
+    "AuthorFailure",
+    "DiscoveredTarget",
+    "ExecutionEvidence",
+    "PackageView",
+    "RESPONSE_CLAIM_LEVEL",
+    "ScenarioView",
+    "TOOL_CLAIM_LEVEL",
+    "ToolSpec",
+    "bounded_pattern",
+    "find_terms",
+    "iter_strings",
+    "load_author_failures",
+    "load_discovered",
+    "load_execution",
+    "load_packages",
+    "load_scenarios",
+    "read_json",
+    "read_text",
+]

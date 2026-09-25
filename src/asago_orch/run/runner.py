@@ -186,6 +186,18 @@ class RunRunner:
                 self.target_bundle,
                 extra_argv=self.extra_argv.get("execute", ()),
             )
+        if (
+            self.config.has_stage("score")
+            and self.config.stage("score").mode == "in_process"
+            and "score" not in registered
+        ):
+            from asago_orch.run.score import make_score_runner
+
+            registered["score"] = make_score_runner(
+                self.config,
+                self.target_bundle,
+                extra_argv=self.extra_argv.get("score", ()),
+            )
         self.in_process = registered
 
     def select_range(
@@ -757,6 +769,17 @@ class RunRunner:
                 key: {"repository": tool.repository, "revision": tool.revision}
                 for key, tool in sorted(self.config.tools.items())
             }
+        # Stages that read files outside the run (score reads gold) declare
+        # them here so a gold change makes an otherwise identical attempt new.
+        extra_inputs = getattr(
+            self.in_process.get(stage.id), "fingerprint_inputs", None
+        )
+        if stage.mode == "in_process" and callable(extra_inputs):
+            try:
+                document["extra_inputs"] = extra_inputs(stage)
+            except ConfigError as exc:
+                # The stage run reports the same error as a config failure.
+                document["extra_inputs"] = {"error": str(exc)}
         canonical = json.dumps(
             document,
             ensure_ascii=True,

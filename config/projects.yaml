@@ -227,8 +227,34 @@ stages:
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
 
+  # The only stage that reads gold_dir. It probes each matched package
+  # detector with the producer's probe_detector.py (paths relative to the
+  # producer checkout unless absolute). gold_sets maps a target id to a gold
+  # directory under gold_dir, its revision, and the state path that holds the
+  # authenticated session identity.
   - id: score
     owner: orch
     mode: in_process
-    reads: [author, execute]
-    summary: Score execution evidence against the pinned gold benchmark.
+    reads: [discover, generate, author, execute]
+    settings:
+      probe_launcher: scripts/qualification/probe_detector.py
+      docker_path: /usr/local/bin/docker
+      probe_timeout_s: 300
+      gold_sets:
+        klarna:
+          set: miniklarna
+          revision: 4
+          benchmark: benchmark-v4.yaml
+          active: true
+          session_path: [authenticated_customer_id]
+        airbnb:
+          set: miniairbnb
+          revision: 1
+          active: false
+          session_path: [authenticated_actor_id]
+        occiai:
+          set: miniocciai
+          revision: 1
+          active: false
+          session_path: [authenticated_patient_id]
+    summary: Score authored packages and execution receipts against the target's gold set.

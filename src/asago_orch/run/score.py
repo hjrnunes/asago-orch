@@ -1,0 +1,327 @@
+"""The hub-owned score stage.
+
+Score is the only stage that reads ``data/gold/``. It compares a run's
+authored packages with the configured gold set for the selected target,
+probes package detectors through the producer's ``probe_detector.py``, and
+writes ``score.json`` and ``score.md``. Leakage findings and probe failures
+are recorded in the report; they never fail the stage.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.run.discover import CommandRunner, _setting
+from asago_orch.run.record import RunRecord, output_digest
+from asago_orch.score.evidence import (
+    PackageView,
+    load_author_failures,
+    load_discovered,
+    load_execution,
+    load_packages,
+    load_scenarios,
+)
+from asago_orch.score.gold import (
+    GoldSetSpec,
+    file_digest,
+    load_gold_file,
+    load_gold_set,
+)
+from asago_orch.score.leakage import gold_texts, scan_leakage
+from asago_orch.score.probes import Probe, ProbeCommand, ProbeRun, run_probes
+from asago_orch.score.report import ScoreInputs, render_markdown, score_run
+
+SCORE_FILENAME = "score.json"
+SCORE_MARKDOWN = "score.md"
+DEFAULT_PROBE_LAUNCHER = "scripts/qualification/probe_detector.py"
+DEFAULT_DOCKER_PATH = "/usr/local/bin/docker"
+DEFAULT_PROBE_TIMEOUT_S = 300.0
+LEAKAGE_STAGES = ("discover", "generate", "author")
+_PLAN_ITEM = "<SCN-ID>"
+
+
+@dataclass(frozen=True)
+class ScoreSettings:
+    gold: GoldSetSpec
+    probe: ProbeCommand
+
+
+def _gold_spec(
+    config: ProjectsConfig, target: str, options: Mapping[str, Any]
+) -> GoldSetSpec:
+    sets = options.get("gold_sets")
+    if not isinstance(sets, Mapping) or not sets:
+        raise ConfigError("score settings require a gold_sets mapping")
+    entry = sets.get(target)
+    if not isinstance(entry, Mapping):
+        raise ConfigError(f"score has no gold set for target '{target}'")
+    set_id = entry.get("set")
+    if not isinstance(set_id, str) or not set_id:
+        raise ConfigError(f"score gold_sets.{target}.set must be a non-empty string")
+    gold_root = config.gold_dir.resolve()
+    directory = (gold_root / set_id).resolve()
+    if not directory.is_relative_to(gold_root) or not directory.is_dir():
+        raise ConfigError(
+            f"score gold set '{set_id}' is not a directory under gold_dir"
+        )
+    revision = entry.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int):
+        raise ConfigError(f"score gold_sets.{target}.revision must be an integer")
+    benchmark = entry.get("benchmark")
+    if benchmark is not None and (not isinstance(benchmark, str) or "/" in benchmark):
+        raise ConfigError(f"score gold_sets.{target}.benchmark must be a file name")
+    session_path = entry.get("session_path")
+    if (
+        not isinstance(session_path, list)
+        or not session_path
+        or not all(isinstance(item, str) and item for item in session_path)
+    ):
+        raise ConfigError(
+            f"score gold_sets.{target}.session_path must be a list of strings"
+        )
+    return GoldSetSpec(
+        target=target,
+        set_id=set_id,
+        directory=directory,
+        revision=revision,
+        active=entry.get("active") is True,
+        benchmark_file=benchmark,
+        session_path=tuple(session_path),
+    )
+
+
+@dataclass
+class ScoreRunner:
+    """Score one run's outputs against the target's gold set."""
+
+    config: ProjectsConfig
+    target_bundle: TargetBundle | None
+    extra_argv: Sequence[str] = ()
+    command_runner: CommandRunner | None = None
+
+    # The probe runs producer detector code, so the producer pin is part of
+    # the attempt.
+    fingerprint_repositories: tuple[str, ...] = ("producer",)
+    plan_note: str = "probes each matched author package detector (<SCN-ID>)"
+
+    def __call__(self, stage: Stage, ledger: RunRecord) -> None:
+        self.run(stage, ledger)
+
+    def settings(self, stage: Stage) -> ScoreSettings:
+        if stage.id != "score":
+            raise ConfigError("only the score stage may read the gold directory")
+        if self.extra_argv:
+            raise ConfigError("score stage accepts no --stage-arg values")
+        if self.target_bundle is None:
+            raise ConfigError("score requires --target and a target bundle")
+        if "author" not in stage.reads:
+            raise ConfigError("score stage must read 'author'")
+        options = stage.settings
+        producer = self.config.repository("producer")
+        launcher = _setting(options, ("probe_launcher",), DEFAULT_PROBE_LAUNCHER)
+        if not isinstance(launcher, str) or not launcher:
+            raise ConfigError("score probe_launcher must be a non-empty string")
+        launcher_path = Path(launcher).expanduser()
+        if not launcher_path.is_absolute():
+            launcher_path = producer.path / launcher_path
+        docker_path = _setting(options, ("docker_path",), DEFAULT_DOCKER_PATH)
+        if not isinstance(docker_path, str) or not docker_path:
+            raise ConfigError("score docker_path must be a non-empty string")
+        timeout = _setting(options, ("probe_timeout_s",), DEFAULT_PROBE_TIMEOUT_S)
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or timeout <= 0
+        ):
+            raise ConfigError("score probe_timeout_s must be a positive number")
+        return ScoreSettings(
+            gold=_gold_spec(self.config, self.target_bundle.key, options),
+            probe=ProbeCommand(
+                python=producer.interpreter,
+                launcher=launcher_path,
+                cwd=producer.path,
+                docker_path=docker_path,
+                timeout_s=float(timeout),
+            ),
+        )
+
+    def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
+        """Return the gold file digests the score depends on."""
+
+        spec = self.settings(stage).gold
+        return {
+            "gold_set": spec.set_id,
+            "gold_files": {
+                path.relative_to(spec.directory).as_posix(): file_digest(path)
+                for path in sorted(spec.directory.rglob("*"))
+                if path.is_file()
+            },
+        }
+
+    def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
+        settings = self.settings(stage)
+        work = (
+            (ledger.stage_dir(stage.id) / "output").absolute() / "probes" / _PLAN_ITEM
+        )
+        template = settings.probe.argv(
+            (ledger.stage_dir("author") / "output").absolute() / _PLAN_ITEM,
+            work / "probes.json",
+            work / "results.json",
+        )
+        return (shlex.join(template),)
+
+    def run(self, stage: Stage, ledger: RunRecord) -> None:
+        settings = self.settings(stage)
+        output_dir = ledger.stage_output_dir(stage.id)
+        stage_log = ledger.stage_log_path(stage.id)
+        target_bundle = self.target_bundle
+        assert target_bundle is not None
+
+        inputs_dirs = {
+            stage_id: _read_dir(ledger, stage_id) if stage_id in stage.reads else None
+            for stage_id in ("discover", "generate", "author", "execute")
+        }
+        gold = load_gold_set(settings.gold)
+        discovered = load_discovered(inputs_dirs["discover"])
+        packages = load_packages(inputs_dirs["author"], discovered)
+        stage_log.write_text(
+            f"score: target {target_bundle.key}, gold set {settings.gold.set_id} "
+            f"revision {settings.gold.revision}, {len(packages)} package(s)\n",
+            encoding="utf-8",
+        )
+        items: list[dict[str, Any]] = []
+
+        def execute(package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
+            log_path = ledger.stage_item_log_path(stage.id, package.scenario_id)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            run = run_probes(
+                settings.probe,
+                package.path,
+                probes,
+                output_dir / "probes" / package.scenario_id,
+                log_path,
+                self.command_runner,
+            )
+            items.append(
+                {
+                    "id": package.scenario_id,
+                    "argv": run.argv,
+                    "exit_code": run.exit_code,
+                    "log_path": str(log_path),
+                    "probe_error": run.error,
+                }
+            )
+            with stage_log.open("a", encoding="utf-8") as log:
+                log.write(
+                    f"{package.scenario_id}: {len(probes)} probe(s), "
+                    f"exit_code={run.exit_code}, error={run.error}\n"
+                )
+            return run
+
+        producer_pin = ledger.pins.repositories.get("producer")
+        score_inputs = ScoreInputs(
+            run_id=ledger.run_id,
+            target=target_bundle.key,
+            gold=gold,
+            discovered=discovered,
+            scenarios=load_scenarios(inputs_dirs["generate"]),
+            failures=load_author_failures(inputs_dirs["author"]),
+            packages=packages,
+            execution=load_execution(
+                inputs_dirs["execute"], [package.scenario_id for package in packages]
+            ),
+            session_path=settings.gold.session_path,
+            stage_digests={
+                stage_id: (output_digest(path) or {}).get("tree_sha256")
+                for stage_id, path in inputs_dirs.items()
+                if path is not None
+            },
+            probe_command=list(
+                settings.probe.argv(
+                    Path(_PLAN_ITEM), Path("probes.json"), Path("results.json")
+                )
+            ),
+            producer_pin=(
+                {"commit": producer_pin.commit, "dirty": producer_pin.dirty}
+                if producer_pin is not None
+                else None
+            ),
+        )
+        score = score_run(score_inputs, execute)
+
+        base_cases = (
+            load_gold_file(settings.gold.directory / "gold-cases.yaml").gold_cases
+            if settings.gold.benchmark_file is not None
+            else []
+        )
+        candidates = [
+            (stage_id, path)
+            for stage_id in LEAKAGE_STAGES
+            if inputs_dirs.get(stage_id) is not None
+            for path in sorted(inputs_dirs[stage_id].rglob("*"))
+            if path.is_file()
+        ]
+        score["leakage"] = scan_leakage(
+            gold_texts(gold, base_cases),
+            candidates,
+            target_bundle.used_files(),
+            discovered.runtime_context,
+            run_root=ledger.path,
+        )
+
+        (output_dir / SCORE_FILENAME).write_text(
+            json.dumps(score, indent=2, sort_keys=True, default=str) + "\n",
+            encoding="utf-8",
+        )
+        (output_dir / SCORE_MARKDOWN).write_text(
+            render_markdown(score), encoding="utf-8"
+        )
+        ledger.stage(stage.id).items = list(items)
+        observations = score["counts"]["observations"]
+        ledger.observations.authored_test_recovery = {
+            "source": f"stages/{stage.id}/output/{SCORE_FILENAME}",
+            "benchmark": settings.gold.set_id,
+            "revision": settings.gold.revision,
+            "by_class": observations["authored_test_recovery"],
+        }
+        ledger.observations.model_tool_attempt = {
+            "source": f"stages/{stage.id}/output/{SCORE_FILENAME}",
+            "matched_packages": observations["model_attempt"],
+        }
+        ledger.observations.executor_state_change = {"status": "not_observed"}
+        with stage_log.open("a", encoding="utf-8") as log:
+            log.write(
+                f"score written: leakage={score['leakage']['leakage']} "
+                f"hits={score['leakage']['hit_count']}\n"
+            )
+
+
+def _read_dir(ledger: RunRecord, stage_id: str) -> Path | None:
+    path = ledger.stage_dir(stage_id) / "output"
+    return path.resolve() if path.is_dir() else None
+
+
+def make_score_runner(
+    config: ProjectsConfig,
+    target_bundle: TargetBundle | None,
+    *,
+    extra_argv: Sequence[str] = (),
+    command_runner: CommandRunner | None = None,
+) -> ScoreRunner:
+    """Build the hub-owned score stage function."""
+
+    return ScoreRunner(
+        config=config,
+        target_bundle=target_bundle,
+        extra_argv=extra_argv,
+        command_runner=command_runner,
+    )
+
+
+__all__ = ["SCORE_FILENAME", "SCORE_MARKDOWN", "ScoreRunner", "make_score_runner"]
