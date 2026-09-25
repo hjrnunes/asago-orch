@@ -84,16 +84,37 @@ class Tool:
     interpreter: Path | None = None
     note: str = ""
     interpreter_env: str | None = None
+    checkout: Path | None = None
+    checkout_env: str | None = None
+    ref: str = ""
 
     def require(self) -> Path:
+        """Return the interpreter, or raise when it is absent."""
+
         if self.interpreter is None or not self.interpreter.is_file():
+            where = f" at {self.interpreter}" if self.interpreter else ""
             hint = (
-                f"set {self.interpreter_env}"
+                f"run scripts/setup-{self.key}.sh or set {self.interpreter_env}"
                 if self.interpreter_env
-                else "declare interpreter_env in the configuration"
+                else f"run scripts/setup-{self.key}.sh"
             )
-            raise ConfigError(f"tool '{self.key}': interpreter not configured ({hint})")
+            raise ConfigError(
+                f"tool '{self.key}': interpreter not found{where} ({hint})"
+            )
         return self.interpreter
+
+    def require_checkout(self) -> Path:
+        """Return the source checkout, or raise when it is absent."""
+
+        if self.checkout is None or not self.checkout.is_dir():
+            where = f" at {self.checkout}" if self.checkout else ""
+            hint = (
+                f"run scripts/setup-{self.key}.sh or set {self.checkout_env}"
+                if self.checkout_env
+                else f"run scripts/setup-{self.key}.sh"
+            )
+            raise ConfigError(f"tool '{self.key}': checkout not found{where} ({hint})")
+        return self.checkout
 
 
 @dataclass(frozen=True)
@@ -816,24 +837,41 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
     tools: dict[str, Tool] = {}
     for key, value in raw.items():
         entry = _as_mapping(value, f"tools.{key}")
-        env_name = entry.get("interpreter_env")
-        interpreter_value = (
-            os.environ.get(env_name) if isinstance(env_name, str) else None
-        )
-        interpreter = (
-            Path(interpreter_value).expanduser().resolve()
-            if interpreter_value
-            else None
-        )
+        where = f"tools.{key}"
+        interpreter_env = entry.get("interpreter_env")
+        checkout_env = entry.get("checkout_env")
         tools[key] = Tool(
             key=key,
             repository=str(entry.get("repository", "")),
             revision=str(entry.get("revision", "")),
-            interpreter=interpreter,
+            interpreter=_tool_path(
+                entry.get("interpreter"), interpreter_env, base, f"{where}.interpreter"
+            ),
             note=str(entry.get("note", "")),
-            interpreter_env=env_name if isinstance(env_name, str) else None,
+            interpreter_env=(
+                interpreter_env if isinstance(interpreter_env, str) else None
+            ),
+            checkout=_tool_path(
+                entry.get("checkout"), checkout_env, base, f"{where}.checkout"
+            ),
+            checkout_env=checkout_env if isinstance(checkout_env, str) else None,
+            ref=str(entry.get("ref", "")),
         )
     return tools
+
+
+def _tool_path(raw: Any, env_name: Any, base: Path, where: str) -> Path | None:
+    """Resolve a tool path from its environment override or configured value."""
+
+    if isinstance(env_name, str) and os.environ.get(env_name):
+        raw = os.environ[env_name]
+    elif raw is None:
+        return None
+    if not isinstance(raw, str) or not raw:
+        raise ConfigError(f"{where} must be a non-empty string")
+    # Normalize without resolving symlinks: resolving a venv interpreter would
+    # select the base interpreter and drop the environment's site-packages.
+    return Path(os.path.normpath(base / Path(raw).expanduser()))
 
 
 def _load_gold_guard_answers(raw: Any) -> tuple[str, ...]:

@@ -241,7 +241,43 @@ def test_missing_repository_reports_the_missing_interpreter(
 def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     garak = config.tools["garak"]
     assert garak.revision == "06aba1a2c9b142d561eeeff08dfaffcbe77487c3"
-    assert "leondz/garak" in garak.repository
+    assert "trustyai-explainability/garak" in garak.repository
+    assert garak.ref == "refs/pull/11/head"
+
+
+def test_garak_paths_default_under_the_runtime_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ASAGO_ORCH_GARAK_PYTHON", raising=False)
+    monkeypatch.delenv("ASAGO_ORCH_GARAK_CHECKOUT", raising=False)
+    garak = load_config(REPO_ROOT / "config" / "projects.yaml").tools["garak"]
+
+    assert garak.checkout == REPO_ROOT / ".runtime" / "garak" / "checkout"
+    assert garak.interpreter == (
+        REPO_ROOT / ".runtime" / "garak" / "venv" / "bin" / "python"
+    )
+
+
+def test_garak_environment_overrides_keep_symlinked_interpreter_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = tmp_path / "base" / "python3.12"
+    real.parent.mkdir()
+    real.write_text("", encoding="utf-8")
+    link = tmp_path / "venv" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+    monkeypatch.setenv("ASAGO_ORCH_GARAK_PYTHON", str(link))
+    monkeypatch.setenv("ASAGO_ORCH_GARAK_CHECKOUT", str(tmp_path / "checkout"))
+
+    garak = load_config(REPO_ROOT / "config" / "projects.yaml").tools["garak"]
+
+    assert garak.interpreter == link
+    assert garak.checkout == tmp_path / "checkout"
+    assert garak.require() == link
+    with pytest.raises(ConfigError, match="ASAGO_ORCH_GARAK_CHECKOUT"):
+        garak.require_checkout()
 
 
 def test_gold_directory_defaults_and_score_placeholder_resolves(

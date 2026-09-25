@@ -24,12 +24,40 @@ target repository owns the local mini-agent systems under test.
 settings are stage configuration.
 `generate` invokes the producer. `author` invokes the consumer once per
 sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
-file. `execute` and `score` belong to the hub, but their runners are not
-implemented, so the current pipeline records them as blocked.
+file. `execute` and `score` belong to the hub. `score` has no runner yet, so
+the pipeline records it as blocked.
+
+`execute` is an in-process runner that invokes the producer's
+`scripts/qualification/run_fresh_package_live.py` once per author package, in
+directory-name order. A package is an author output directory that contains
+`manifest.json`; unresolved scenarios leave only failure evidence and are not
+executed. Each invocation receives the package, the selected target id, a new
+run directory `stages/execute/output/<SCN-ID>/`, the model profile and
+profiles file, the target checkout and interpreter, the pinned Garak checkout
+and interpreter, and the Docker path. It runs in the producer checkout with a
+per-item timeout. The launcher owns preflight, the gateway and target
+lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
+service for this stage.
+
+A package counts as executed when `receipt.json` exists, whatever its
+detector outcome. The item record adds the receipt's execution status,
+detector outcome, judge verdict or reason, package and detector digests, and
+the receipt SHA-256; missing receipt fields are `null`. A package without a
+receipt is an item failure that records the preflight rejection reason when
+`preflight.json` exists. The stage runs every package, writes `summary.json`
+with per-item records and counts by execution status and detector outcome, and
+then fails with `failure.kind=item_failures` if any package has no receipt.
+Zero packages is a success with an empty summary.
+
+`scripts/setup-garak.sh` builds the Garak runtime under the gitignored
+`.runtime/garak/` from `tools.garak`: a checkout of the pinned
+trustyai-explainability pull-request revision and a Python 3.12 environment
+with Garak installed editable under `config/garak-constraints.txt`. The Garak
+child process imports only `garak` and `openai`.
 
 Target adapters are present in `src/asago_orch/targets/`. They provide the
-container and host-process lifecycle plus ledger access. The future `execute`
-runner wires them into the pipeline.
+container and host-process lifecycle plus ledger access. The `execute` stage
+does not use them because the producer launcher manages its own services.
 
 ## Configuration and pins
 
@@ -91,10 +119,14 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 - The unresolved configured `argv` template followed by its `--stage-arg` values.
 - The output tree digest for each declared read stage.
 - The owner repository's commit, dirty flag, and dirty-worktree diff digest.
+- For an in-process stage that runs other repositories' code (`execute`), the
+  same state for each of those repositories (producer and target) and the
+  configured tool revisions.
 
 The final `stage.json` stores this `fingerprint`. Failed attempts also store
 `failure_signature` as `{kind, exit_code}`, using `null` when no exit code
-exists; foreach failures include their sorted failed item ids and exit codes.
+exists; foreach and `execute` failures include their sorted failed item ids
+and exit codes.
 The hub scans `runs/*/stages/*/stage.json`, ignores unreadable or historical
 records, and counts only executed failures.
 
@@ -129,7 +161,6 @@ are the trusted root and get no allowance, and whole-file matches always count.
 
 The next implementation steps are:
 
-1. Implement hub-owned target execution with Garak and preserve separate
-   authored-recovery, model-attempt, and executor-state observations.
-2. Implement scoring and leakage checks against the gold input.
-3. Collect per-stage and per-scenario artifacts with verified digests.
+1. Implement scoring and leakage checks against the gold input, keeping
+   authored-recovery, model-attempt, and executor-state observations separate.
+2. Collect per-stage and per-scenario artifacts with verified digests.

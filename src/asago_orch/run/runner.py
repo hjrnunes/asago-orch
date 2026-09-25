@@ -18,6 +18,7 @@ from typing import Any
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.run.discover import DiscoveryError
+from asago_orch.run.execute import ExecuteError
 from asago_orch.run.record import (
     STAGE_FILENAME,
     RunRecord,
@@ -120,19 +121,31 @@ class RunRunner:
     gold_guard: GoldGuard | None = None
 
     def __post_init__(self) -> None:
-        """Register the hub-owned discover seam when configured."""
+        """Register the hub-owned discover and execute seams when configured."""
 
-        if self.config.has_stage("discover") and "discover" not in self.in_process:
+        registered = dict(self.in_process)
+        if self.config.has_stage("discover") and "discover" not in registered:
             from asago_orch.run.discover import make_discover_runner
 
-            registered = dict(self.in_process)
             registered["discover"] = make_discover_runner(
                 self.config,
                 self.target_bundle,
                 extra_argv=self.extra_argv.get("discover", ()),
                 timeout=self.stage_timeout,
             )
-            self.in_process = registered
+        if (
+            self.config.has_stage("execute")
+            and self.config.stage("execute").mode == "in_process"
+            and "execute" not in registered
+        ):
+            from asago_orch.run.execute import make_execute_runner
+
+            registered["execute"] = make_execute_runner(
+                self.config,
+                self.target_bundle,
+                extra_argv=self.extra_argv.get("execute", ()),
+            )
+        self.in_process = registered
 
     def select_range(
         self,
@@ -558,6 +571,7 @@ class RunRunner:
                 else:
                     function(stage, self.ledger)
                     subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+                    items = list(self.ledger.stage(stage.id).items)
             elif stage.foreach is not None:
                 failure, items, failure_signature = self._run_foreach(
                     stage,
@@ -576,6 +590,11 @@ class RunRunner:
             if not subprocesses:
                 subprocesses = list(exc.subprocesses)
             failure = self._failure(exc.kind, str(exc), log_path)
+        except ExecuteError as exc:
+            items = list(self.ledger.stage(stage.id).items)
+            failure = self._failure(exc.kind, str(exc), log_path)
+            failure.update(exc.failure_fields())
+            failure_signature = exc.failure_signature()
         except ConfigError as exc:
             subprocesses = list(self.ledger.stage(stage.id).subprocesses)
             failure = self._failure("config", str(exc), log_path)
@@ -651,12 +670,6 @@ class RunRunner:
         read_digests.update(
             {f"target_bundle:{path}": digest for path, digest in bundle_digests.items()}
         )
-        owner_pin = self.ledger.pins.repositories.get(stage.owner)
-        dirty_diff_sha256 = None
-        if owner_pin is not None and owner_pin.dirty:
-            repository = self.config.repositories.get(stage.owner)
-            if repository is not None:
-                dirty_diff_sha256 = _git_diff_sha256(repository.path)
         document = {
             "stage_id": stage.id,
             "argv_template": [
@@ -669,12 +682,21 @@ class RunRunner:
             ),
             "read_tree_sha256": read_digests,
             "read_bundle_sha256": bundle_digests,
-            "owner_repository": {
-                "commit": owner_pin.commit if owner_pin is not None else None,
-                "dirty": owner_pin.dirty if owner_pin is not None else None,
-                "dirty_diff_sha256": dirty_diff_sha256,
-            },
+            "owner_repository": self._repository_state(stage.owner),
         }
+        # Only stages that run another repository's code declare this, so
+        # fingerprints of every other stage keep their earlier form.
+        code_repositories = getattr(
+            self.in_process.get(stage.id), "fingerprint_repositories", ()
+        )
+        if stage.mode == "in_process" and code_repositories:
+            document["code_repositories"] = {
+                key: self._repository_state(key) for key in code_repositories
+            }
+            document["tools"] = {
+                key: {"repository": tool.repository, "revision": tool.revision}
+                for key, tool in sorted(self.config.tools.items())
+            }
         canonical = json.dumps(
             document,
             ensure_ascii=True,
@@ -682,6 +704,21 @@ class RunRunner:
             separators=(",", ":"),
         ).encode("utf-8")
         return hashlib.sha256(canonical).hexdigest()
+
+    def _repository_state(self, key: str) -> dict[str, Any]:
+        """Return a repository's commit, dirty flag, and dirty-diff digest."""
+
+        pin = self.ledger.pins.repositories.get(key)
+        dirty_diff_sha256 = None
+        if pin is not None and pin.dirty:
+            repository = self.config.repositories.get(key)
+            if repository is not None:
+                dirty_diff_sha256 = _git_diff_sha256(repository.path)
+        return {
+            "commit": pin.commit if pin is not None else None,
+            "dirty": pin.dirty if pin is not None else None,
+            "dirty_diff_sha256": dirty_diff_sha256,
+        }
 
     def _loop_guard_match(
         self,
@@ -852,12 +889,13 @@ class RunRunner:
         stage: Stage,
         input_dirs: Mapping[str, Path],
     ) -> tuple[str, ...]:
-        if stage.id == "discover" and stage.mode == "in_process":
+        if stage.mode == "in_process":
             function = self.in_process.get(stage.id)
             planner = getattr(function, "plan_argv", None)
-            if planner is None:
+            if planner is not None:
+                return tuple(planner(stage, self.ledger))
+            if stage.id == "discover":
                 raise ConfigError("discover stage runner cannot resolve its commands")
-            return tuple(planner(stage, self.ledger))
         argv = list(
             stage.resolve_argv(
                 self.config,

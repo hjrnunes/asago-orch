@@ -27,6 +27,7 @@ config/projects.lock
 .swarmforge/
 .swarmforge-droid/
 .worktrees/
+.runtime/
 runs/
 build/
 tmp/
