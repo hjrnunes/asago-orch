@@ -175,8 +175,17 @@ adversary gain, notes, record-condition descriptions, amendment rulings and
 rationales, and the version 1 base cases. Shingles that also occur in the
 target bundle files or the discovered runtime context are suppressed, because
 the stages received that text legitimately. JSON and YAML files are scanned
-per string value with its JSON path. The result is `clean` or `flagged`, with
-hits grouped by gold case and field. Leakage never fails the stage.
+per string value with its JSON path.
+
+The report has one finding per gold case and field with any overlap. A model
+output is usually repeated across raw responses, decoded outputs, later
+prompts, and `calls.jsonl`, so a finding counts distinct shingles and lists
+each shingle once with every location where it occurs. `coverage` is the share
+of the field's shingles found upstream. A finding is flagged when coverage is
+at least 0.5, and the result is `flagged` when any finding is. A verbatim copy
+of a gold field has coverage 1.0, while a paraphrase of a domain rule that
+shares a phrase stays below the threshold and is still listed. Leakage never
+fails the stage.
 
 ## Report shape
 

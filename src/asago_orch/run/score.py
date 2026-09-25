@@ -298,7 +298,8 @@ class ScoreRunner:
         with stage_log.open("a", encoding="utf-8") as log:
             log.write(
                 f"score written: leakage={score['leakage']['leakage']} "
-                f"hits={score['leakage']['hit_count']}\n"
+                f"findings={score['leakage']['finding_count']} "
+                f"flagged={score['leakage']['flagged_count']}\n"
             )
 
 
