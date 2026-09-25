@@ -214,11 +214,6 @@ class GoldGuard:
 
         return tuple(_deduplicate_matches(matches))
 
-    def check(self, candidate: Path | str) -> tuple[GoldGuardMatch, ...]:
-        """Compatibility alias for :meth:`check_file`."""
-
-        return self.check_file(candidate)
-
     def scan(self, candidates: Iterable[Path | str]) -> tuple[GoldGuardMatch, ...]:
         """Check candidates in stable order and return all unique matches."""
 
