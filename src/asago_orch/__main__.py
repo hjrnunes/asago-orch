@@ -345,6 +345,7 @@ def _new_run(
     *,
     reused_from: str | None = None,
     target_bundle=None,
+    persist: bool = True,
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -357,6 +358,7 @@ def _new_run(
             reused_from=reused_from,
             notes=["plan only"] if getattr(args, "dry_run", False) else [],
             target=_target_document(target_bundle),
+            persist=persist,
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         raise SystemExit(f"could not create run record: {exc}") from exc
@@ -366,7 +368,7 @@ def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
-    run = _new_run(config, args, target_bundle=target_bundle)
+    run = _new_run(config, args, target_bundle=target_bundle, persist=False)
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
 
@@ -391,6 +393,8 @@ def command_plan(args: argparse.Namespace) -> int:
         print(
             f"  {mark} {outcome.stage_id:20s} [{stage.mode}/{stage.owner}] {rendered}"
         )
+        if outcome.status != "blocked" and stage.foreach is not None:
+            print("       note: runs once per matched item")
     return int(
         any(
             outcome.status == "blocked"
