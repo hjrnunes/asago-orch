@@ -159,14 +159,21 @@ stages:
       - "{input:discover}/execution-target-profile.json"
       - "--target-observations"
       - "{input:discover}/runtime-context.json"
+      - "--basis"
+      - "target_profile"
+      # `@` makes the producer read the file; a bare path is taken as text.
       - "--use-case"
-      - "{target:use_case}"
+      - "@{target:use_case}"
       - "--risk-extraction"
       - "{target:risk_extraction}"
       - "--sssom"
       - "{target:sssom}"
       - "--qualification-facts"
       - "{target:qualification_facts}"
+      - "--profile"
+      - "gemma4-oc"
+      - "--profiles-file"
+      - "{repo:producer}/config/model-profiles.yaml"
     summary: Generate the producer-owned scenario handoff.
 
   - id: author
@@ -190,6 +197,11 @@ stages:
       - "{input:discover}/runtime-context.json"
       - "--runtime-contract"
       - "{target:runtime_contract}"
+      # The consumer keeps no profiles file; it reads the producer's.
+      - "--profile"
+      - "gemma4-oc"
+      - "--profiles-file"
+      - "{repo:producer}/config/model-profiles.yaml"
     summary: Author target-free artifacts from the generated handoff.
 
   - id: execute
