@@ -91,10 +91,6 @@ stages:
     mode: in_process
     target_inputs:
       - use_case
-      - risk_extraction
-      - sssom
-      - qualification_facts
-      - runtime_contract
     settings:
       discovery_profile: gemma4-oc
       capture_query_profile: gemma4-oc
