@@ -219,6 +219,8 @@ def test_discover_success_writes_profile_and_context_and_stops(
     output = run.stage_output_dir("discover")
     assert (output / "execution-target-profile.json").is_file()
     assert (output / "runtime-context.json").is_file()
+    assert (output / "discovery" / "execution-target-profile.json").is_file()
+    assert (output / "capture" / "runtime-context.json").is_file()
     assert _command_labels(calls) == [
         "start-safe",
         "verify-safe",

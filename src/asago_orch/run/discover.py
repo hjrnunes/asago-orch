@@ -30,6 +30,10 @@ _DISCOVERY_PROFILE_FLAGS = {
     "--interpretation-batch-size",
 }
 _CAPTURE_PROFILE_FLAGS = {"--query-profile", "--profiles"}
+# Both producer tools refuse an existing output directory, so each writes its
+# own subdirectory; the subdirectories stay as discovery evidence.
+_DISCOVERY_DIR = "discovery"
+_CAPTURE_DIR = "capture"
 
 
 class DiscoveryError(RuntimeError):
@@ -173,7 +177,7 @@ class DiscoverRunner:
         options = self._options(stage)
         output_dir = ledger.stage_output_dir(stage.id)
         lifecycle_dir = ledger.stage_dir(stage.id) / "lifecycle"
-        discovery_output = output_dir / ".target-discovery"
+        discovery_output = output_dir / _DISCOVERY_DIR
         profile_path = self._profiles_path(producer.path, options["profiles_file"])
         lifecycle_script = producer.path / "scripts" / "qualification" / "run_recipe.py"
         scanner = producer.interpreter.parent / "asago-target-scan"
@@ -224,7 +228,7 @@ class DiscoverRunner:
             "--interpretation-batch-size",
             str(options["interpretation_batch_size"]),
         )
-        capture_output = output_dir / ".runtime-context"
+        capture_output = output_dir / _CAPTURE_DIR
         capture = (
             str(producer.interpreter),
             str(capture_script),
@@ -312,7 +316,7 @@ class DiscoverRunner:
                 )
             self._require_file(
                 ledger.stage_output_dir(stage.id)
-                / ".target-discovery"
+                / _DISCOVERY_DIR
                 / "execution-target-profile.json",
                 "discovery",
                 subprocesses,
@@ -355,8 +359,6 @@ class DiscoverRunner:
                             f"{type(error).__name__}: {error}",
                             subprocesses=subprocesses,
                         )
-            if primary_error is None:
-                self._cleanup_staging(stage, ledger)
             ledger.stage(stage.id).subprocesses = list(subprocesses)
         if primary_error is not None:
             raise primary_error
@@ -397,8 +399,8 @@ class DiscoverRunner:
         subprocesses: Sequence[Mapping[str, Any]],
     ) -> None:
         output_dir = ledger.stage_output_dir(stage.id)
-        discovery_dir = output_dir / ".target-discovery"
-        capture_dir = output_dir / ".runtime-context"
+        discovery_dir = output_dir / _DISCOVERY_DIR
+        capture_dir = output_dir / _CAPTURE_DIR
         runtime_path = capture_dir / "runtime-context.json"
         if not runtime_path.is_file():
             raise DiscoveryError(
@@ -447,16 +449,6 @@ class DiscoverRunner:
                 f"could not publish runtime-context.json: {error}",
                 subprocesses=subprocesses,
             ) from error
-
-    @staticmethod
-    def _cleanup_staging(stage: Stage, ledger: RunRecord) -> None:
-        """Remove producer-only staging directories after a complete attempt."""
-
-        output_dir = ledger.stage_output_dir(stage.id)
-        for name in (".target-discovery", ".runtime-context"):
-            path = output_dir / name
-            if path.is_dir():
-                shutil.rmtree(path)
 
     @staticmethod
     def _require_file(
