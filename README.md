@@ -38,8 +38,14 @@ outcome. A package without one is an item failure; the remaining packages
 still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
 `doctor` checks the configured authority and mirror contract files and lock
-digests, plus the Garak checkout revision. The hub currently blocks `score`
-because its in-process runner is not implemented.
+digests, plus the Garak checkout revision.
+`score` is an in-process hub stage and the only stage that reads `data/gold/`.
+It compares the run's author packages with the target's configured gold set,
+probes each matched package detector offline through the producer's
+`scripts/qualification/probe_detector.py`, and writes
+`stages/score/output/score.json` and `score.md`. It reports recovery per test
+class, the execution lane, the loss stage of each unrecovered case, and a
+leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
 
 ## Setup
 

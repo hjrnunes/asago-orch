@@ -147,7 +147,7 @@ def test_run_rejects_reuse_without_from(config) -> None:
         command_run(args)
 
 
-def test_shipped_plan_resolves_commands_and_blocks_score(
+def test_shipped_plan_resolves_every_stage_command(
     config, tmp_path: Path, capsys
 ) -> None:
     args = build_parser().parse_args(
@@ -183,8 +183,9 @@ def test_shipped_plan_resolves_commands_and_blocks_score(
     assert "run_fresh_package_live.py" in output
     assert "--target airbnb" in output
     assert "note: runs once per author package directory" in output
-    assert "BLOCKED score" in output
-    assert "hub stage 'score' is not implemented yet" in output
+    assert "BLOCKED" not in output
+    assert "probe_detector.py" in output
+    assert "note: probes each matched author package detector" in output
 
 
 def test_plan_does_not_create_a_run_directory(config, tmp_path: Path, capsys) -> None:

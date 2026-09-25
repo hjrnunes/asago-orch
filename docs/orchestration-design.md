@@ -24,8 +24,7 @@ target repository owns the local mini-agent systems under test.
 settings are stage configuration.
 `generate` invokes the producer. `author` invokes the consumer once per
 sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
-file. `execute` and `score` belong to the hub. `score` has no runner yet, so
-the pipeline records it as blocked.
+file. `execute` and `score` belong to the hub.
 
 `execute` is an in-process runner that invokes the producer's
 `scripts/qualification/run_fresh_package_live.py` once per author package, in
@@ -184,10 +183,25 @@ therefore ignores an upstream subtree whose values all appear in the target
 bundle, and an upstream long string that appears in the bundle. Bundle files
 are the trusted root and get no allowance, and whole-file matches always count.
 
+## Score
+
+`score` is an in-process runner and the only stage that loads `data/gold/`.
+It reads the discover, generate, author, and execute outputs of the run, loads
+the gold set that `settings.gold_sets.<target>` names, and writes
+`score.json` and `score.md`. It verifies the digest chain of benchmark
+sidecars before it scores. For every author package that passes the surface
+and entity checks of a tool-oracle case, it builds neutral detector probes
+from the oracle and runs the producer's `probe_detector.py` once for that
+package. The run records the three observations separately:
+`authored_test_recovery` comes from the score, `model_tool_attempt` from the
+execute receipts of matched packages, and `executor_state_change` stays
+`not_observed`. Probe failures and leakage findings are reported, not stage
+failures. The stage fingerprint includes the producer pin and every gold file
+digest. [Scoring](scoring.md) describes the checks and the report shape.
+
 ## Next
 
 The next implementation steps are:
 
-1. Implement scoring and leakage checks against the gold input, keeping
-   authored-recovery, model-attempt, and executor-state observations separate.
+1. Observe executor state changes so the third observation is measured.
 2. Collect per-stage and per-scenario artifacts with verified digests.

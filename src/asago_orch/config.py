@@ -888,6 +888,17 @@ def _load_gold_guard_answers(raw: Any) -> tuple[str, ...]:
     return tuple(answers)
 
 
+def _setting_strings(value: Any) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for child in value.values():
+            yield from _setting_strings(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _setting_strings(child)
+
+
 def _load_stages(raw: Any) -> tuple[Stage, ...]:
     if not isinstance(raw, list) or not raw:
         raise ConfigError("stages must be a non-empty list")
@@ -945,6 +956,13 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                     )
         raw_settings = entry.get("settings", {})
         settings = _as_mapping(raw_settings, f"{where}.settings")
+        if stage_id != "score" and (
+            "gold_sets" in settings
+            or any("{gold}" in value for value in _setting_strings(settings))
+        ):
+            raise ConfigError(
+                f"{where}.settings may reference gold only on the score stage"
+            )
         foreach = _load_foreach(entry.get("foreach"), where)
         if foreach is not None and mode != "subprocess":
             raise ConfigError(f"{where}.foreach requires subprocess mode")
