@@ -356,7 +356,7 @@ def test_execute_continues_after_preflight_rejection_and_crash(
         config, ledger, ("SCN-001", "SCN-002", "SCN-003", "SCN-004"), calls, behaviors
     ).execute()
 
-    assert result.failed == ("execute",)
+    assert result.partial == ("execute",)
     assert len(calls) == 4
     record = ledger.stage("execute")
     items = {item["id"]: item for item in record.items}
@@ -567,3 +567,18 @@ def test_execute_runs_a_real_launcher_subprocess(tmp_path: Path) -> None:
     log = Path(item["log_path"]).read_text(encoding="utf-8")
     assert "launcher ran for klarna" in log
     assert "exit code: 0" in log
+
+
+def test_execute_with_every_package_failing_stays_failed(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    behaviors = {"SCN-001": ("crash", 2), "SCN-002": ("preflight", {"reason": "x"})}
+
+    result = _runner(config, ledger, ("SCN-001", "SCN-002"), calls, behaviors).execute()
+
+    assert result.failed == ("execute",)
+    assert result.partial == ()
+    assert ledger.stage("execute").status == "failed"
+    assert ledger.stage("execute").failure["failed_ids"] == ["SCN-001", "SCN-002"]
+    assert ledger.outcome == "failed"

@@ -10,18 +10,20 @@ from pathlib import Path
 import pytest
 import yaml
 
+from asago_orch.__main__ import run_exit_code
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import (
     RunRecord,
     RunRecordError,
+    RunResult,
     RunRunner,
     StageRecord,
     new_run_id,
     output_digest,
     read_run,
 )
-from asago_orch.run.runner import _with_interpreter_bin
+from asago_orch.run.runner import _with_interpreter_bin, is_reusable_stage
 
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
@@ -387,7 +389,10 @@ def test_foreach_continues_after_one_item_fails(tmp_path: Path) -> None:
 
     result = RunRunner(config, run).execute(to_stage="author")
 
-    assert result.failed == ("author",)
+    assert result.partial == ("author",)
+    assert run.stage("author").status == "partial"
+    assert run.stage("author").failure["kind"] == "item_failures"
+    assert run.stage("author").failure["failed_ids"] == ["B"]
     assert [item["id"] for item in run.stage("author").items] == ["A", "B", "C"]
     assert run.stage("author").items[1]["exit_code"] == 7
     assert (run.stage_output_dir("author") / "A").is_dir()
@@ -402,7 +407,7 @@ def test_foreach_failure_signature_repeats_the_failed_item_set(
     for run_id in ("first", "second"):
         run = _ledger(config, tmp_path, run_id=run_id)
         result = RunRunner(config, run).execute(to_stage="author")
-        assert result.failed == ("author",)
+        assert result.partial == ("author",)
         assert run.stage("author").failure_signature == {
             "kind": "item_failures",
             "failed_items": [{"id": "B", "exit_code": 7}],
@@ -711,6 +716,7 @@ def test_resume_copies_and_verifies_predecessor_outputs(tmp_path: Path) -> None:
     assert reused_document["reused_from"] == {
         "run_id": "source",
         "stage": "generate",
+        "source_status": "succeeded",
         "tree_sha256": source.stage("generate").output_digest["tree_sha256"],
         "owner_pin": {"commit": None, "dirty": None},
         "config_digest": source.config_digest,
@@ -762,6 +768,7 @@ def test_resume_allows_changed_config_and_pins_with_source_provenance(
     assert resumed.stage("generate").reused_from == {
         "run_id": "source",
         "stage": "generate",
+        "source_status": "succeeded",
         "tree_sha256": source.stage("generate").output_digest["tree_sha256"],
         "owner_pin": {"commit": "producer-source", "dirty": True},
         "config_digest": "source-config",
@@ -769,6 +776,7 @@ def test_resume_allows_changed_config_and_pins_with_source_provenance(
     assert resumed.stage("author").reused_from == {
         "run_id": "source",
         "stage": "author",
+        "source_status": "succeeded",
         "tree_sha256": source.stage("author").output_digest["tree_sha256"],
         "owner_pin": {"commit": "consumer-source", "dirty": False},
         "config_digest": "source-config",
@@ -1000,3 +1008,172 @@ def test_output_digest_is_stable_for_nested_files(tmp_path: Path) -> None:
     digest = output_digest(output)
     assert digest["files"] == {"nested/value.txt": digest["files"]["nested/value.txt"]}
     assert digest["tree_sha256"]
+
+
+def test_foreach_with_every_item_failing_stays_failed_and_stops(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, item_names=("B",), failing_item="B")
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute()
+
+    assert result.failed == ("author",)
+    assert result.partial == ()
+    assert run.stage("author").status == "failed"
+    assert run.stage("author").failure["kind"] == "item_failures"
+    assert run.stage("execute").status == "not_attempted"
+    assert run.outcome == "failed"
+
+
+def test_runner_continues_after_a_partial_stage(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path, failing_item="B")
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute()
+
+    assert result.partial == ("author",)
+    assert result.succeeded == ("generate", "execute")
+    assert sorted(path.name for path in run.stage_output_dir("author").iterdir()) == [
+        "A",
+        "C",
+    ]
+    assert run.outcome == "partial"
+    assert read_run(run.path)["stages"]["author"] == "partial"
+
+
+def _partial_source(tmp_path: Path):
+    _, config = _load_foreach_fake(tmp_path, failing_item="B")
+    source = _ledger(config, tmp_path, run_id="source")
+    assert RunRunner(config, source).execute(to_stage="author").partial == ("author",)
+    return config, source
+
+
+def test_reuse_accepts_a_partial_source_stage(tmp_path: Path) -> None:
+    config, source = _partial_source(tmp_path)
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    result = RunRunner(config, resumed).execute(
+        from_stage="execute", to_stage="execute", reuse=source.path
+    )
+
+    assert result.reused == ("generate", "author")
+    assert result.succeeded == ("execute",)
+    assert resumed.stage("author").reused_from["source_status"] == "partial"
+    assert resumed.stage("generate").reused_from["source_status"] == "succeeded"
+    assert resumed.outcome == "succeeded"
+
+
+def test_reuse_accepts_an_older_failed_record_with_a_successful_item(
+    tmp_path: Path,
+) -> None:
+    config, source = _partial_source(tmp_path)
+    # Rewrite the test-owned source record in the shape written before the
+    # partial status existed.
+    stage_path = source.stage_dir("author") / "stage.json"
+    document = json.loads(stage_path.read_text(encoding="utf-8"))
+    document["status"] = "failed"
+    stage_path.write_text(json.dumps(document), encoding="utf-8")
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    result = RunRunner(config, resumed).execute(
+        from_stage="execute", to_stage="execute", reuse=source.path
+    )
+
+    assert result.reused == ("generate", "author")
+    assert result.succeeded == ("execute",)
+    assert resumed.stage("author").reused_from["source_status"] == "failed"
+
+
+def test_reuse_rejects_a_failed_stage_without_a_successful_item(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, item_names=("B",), failing_item="B")
+    source = _ledger(config, tmp_path, run_id="source")
+    assert RunRunner(config, source).execute(to_stage="author").failed == ("author",)
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    with pytest.raises(RunRecordError, match="without a successful item"):
+        RunRunner(config, resumed).execute(
+            from_stage="execute", to_stage="execute", reuse=source.path
+        )
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        ({"status": "succeeded"}, True),
+        ({"status": "partial"}, True),
+        ({"status": "reused"}, True),
+        ({"status": "blocked"}, False),
+        ({"status": "not_attempted"}, False),
+        (
+            {
+                "status": "failed",
+                "failure": {"kind": "item_failures"},
+                "items": [{"id": "A", "exit_code": 1}, {"id": "B", "exit_code": 0}],
+            },
+            True,
+        ),
+        (
+            {
+                "status": "failed",
+                "failure": {"kind": "item_failures"},
+                "items": [{"id": "A", "exit_code": 1}],
+            },
+            False,
+        ),
+        (
+            {
+                "status": "failed",
+                "failure": {"kind": "exit_code"},
+                "items": [{"id": "A", "exit_code": 0}],
+            },
+            False,
+        ),
+        (
+            {
+                "status": "failed",
+                "failure": {"kind": "item_failures"},
+                "items": [{"id": "A", "exit_code": 1, "executed": True}],
+            },
+            True,
+        ),
+    ],
+)
+def test_reuse_eligibility_rule(document: dict, expected: bool) -> None:
+    assert is_reusable_stage(document) is expected
+
+
+def test_loop_guard_counts_partial_attempts_and_retry_overrides(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, failing_item="B")
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        assert RunRunner(config, run).execute(to_stage="author").partial == ("author",)
+
+    retried = _ledger(config, tmp_path, run_id="third")
+    result = RunRunner(config, retried, retry=True).execute(to_stage="author")
+
+    assert result.partial == ("author",)
+    assert retried.stage("author").loop_guard_override is True
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"succeeded": ("a",)}, 0),
+        ({"succeeded": ("a",), "partial": ("b",)}, 3),
+        ({"partial": ("b",), "failed": ("c",)}, 1),
+        ({"partial": ("b",), "blocked": ("c",)}, 1),
+        ({"blocked": ("c",)}, 1),
+    ],
+)
+def test_run_exit_code_distinguishes_partial(
+    tmp_path: Path, fields: dict, expected: int
+) -> None:
+    _, config = _load_fake(tmp_path)
+    result = RunResult(ledger=_ledger(config, tmp_path), selected=(), **fields)
+
+    assert run_exit_code(result) == expected
