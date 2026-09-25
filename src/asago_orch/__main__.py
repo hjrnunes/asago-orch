@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from asago_orch.config import ConfigError, ProjectsConfig, load_config
+from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
 
@@ -36,6 +37,16 @@ def _add_stage_arg_flag(parser: argparse.ArgumentParser) -> None:
             "argument, in order: --stage-arg generate=--use-case "
             "--stage-arg generate=refund"
         ),
+    )
+
+
+def _add_target_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--target",
+        dest="target_id",
+        default=None,
+        metavar="ID",
+        help="Use the gold-free input bundle for a local target.",
     )
 
 
@@ -72,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", help="Validate the environment and contract parity."
     )
     _add_config_flag(doctor)
+    _add_target_flag(doctor)
 
     pins = subparsers.add_parser(
         "pins", help="Print current repository, contract, and tool pins as JSON."
@@ -80,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     plan = subparsers.add_parser("plan", help="Resolve stages without running them.")
     _add_config_flag(plan)
+    _add_target_flag(plan)
     plan.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
     plan.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     _add_stage_arg_flag(plan)
@@ -90,6 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser("run", help="Execute stages and write their records.")
     _add_config_flag(run)
+    _add_target_flag(run)
     run.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
     run.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     run.add_argument(
@@ -176,6 +190,33 @@ def command_doctor(args: argparse.Namespace) -> int:
         state = "ok" if tool.interpreter else "interpreter not configured"
         print(f"tool {key:10s} {tool.revision[:12]}… {state}")
 
+    bundle_files: tuple[Path, ...] = ()
+    bundle_label = "all"
+    if args.target_id:
+        try:
+            bundle = config.target_bundle(args.target_id)
+        except ConfigError as exc:
+            problems.append(str(exc))
+        else:
+            bundle_files = bundle.all_files()
+            bundle_label = bundle.key
+    elif config.target_bundle_root.is_dir():
+        bundle_files = tuple(
+            sorted(
+                path for path in config.target_bundle_root.rglob("*") if path.is_file()
+            )
+        )
+    if bundle_files:
+        guard = GoldGuard.from_config(config)
+        matches = guard.scan(bundle_files)
+        print(f"target bundle: {bundle_label} ({len(bundle_files)} files)")
+        if matches:
+            for match in matches:
+                problems.append(match.detail(guard.gold_dir))
+            print(f"gold guard: {len(matches)} match(es)")
+        else:
+            print(f"gold guard: clean ({len(guard.corpus_files)} answer files checked)")
+
     if warnings:
         print(f"\n{len(warnings)} warning(s):")
         for warning in warnings:
@@ -259,6 +300,7 @@ def _new_run(
     args: argparse.Namespace,
     *,
     reused_from: str | None = None,
+    target_bundle=None,
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -270,6 +312,7 @@ def _new_run(
             run_id=args.run_id,
             reused_from=reused_from,
             notes=["plan only"] if getattr(args, "dry_run", False) else [],
+            target=_target_document(target_bundle),
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         raise SystemExit(f"could not create run record: {exc}") from exc
@@ -277,12 +320,18 @@ def _new_run(
 
 def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
+    target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
-    run = _new_run(config, args)
+    run = _new_run(config, args, target_bundle=target_bundle)
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
 
-    runner = RunRunner(config, run, extra_argv=extra_argv)
+    runner = RunRunner(
+        config,
+        run,
+        extra_argv=extra_argv,
+        target_bundle=target_bundle,
+    )
     try:
         planned = runner.plan(from_stage=args.from_stage, to_stage=args.to_stage)
     except (ConfigError, RunRecordError) as exc:
@@ -298,7 +347,13 @@ def command_plan(args: argparse.Namespace) -> int:
         print(
             f"  {mark} {outcome.stage_id:20s} [{stage.mode}/{stage.owner}] {rendered}"
         )
-    return 0
+    return int(
+        any(
+            outcome.status == "blocked"
+            and (outcome.failure or {}).get("kind") == "config"
+            for outcome in planned
+        )
+    )
 
 
 def _extra_argv(
@@ -312,6 +367,7 @@ def _extra_argv(
 
 def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
+    target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
@@ -327,13 +383,19 @@ def command_run(args: argparse.Namespace) -> int:
             reused_from = read_run(reuse_path).get("run_id")
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             raise SystemExit(f"error: cannot read --reuse run: {exc}") from exc
-    run = _new_run(config, args, reused_from=reused_from)
+    run = _new_run(
+        config,
+        args,
+        reused_from=reused_from,
+        target_bundle=target_bundle,
+    )
     runner = RunRunner(
         config,
         run,
         dry_run=args.dry_run,
         retry=args.retry,
         extra_argv=extra_argv,
+        target_bundle=target_bundle,
         **({"stage_timeout": args.timeout} if args.timeout else {}),
     )
     try:
@@ -355,6 +417,32 @@ def command_run(args: argparse.Namespace) -> int:
         print(f"  {status:12s} {stage_id}{detail}")
     print(f"outcome: {result.ledger.outcome}")
     return 0 if not result.failed and not result.blocked else 1
+
+
+def _target_bundle(config: ProjectsConfig, target_id: str | None):
+    if target_id is None:
+        return None
+    try:
+        return config.target_bundle(target_id)
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+
+
+def _target_document(target_bundle) -> dict[str, object] | None:
+    if target_bundle is None:
+        return None
+    files = {
+        target_bundle.relative_path(path): {
+            "sha256": sha256_file(path),
+            "size": path.stat().st_size,
+        }
+        for path in target_bundle.used_files()
+    }
+    return {
+        "id": target_bundle.key,
+        "root": str(target_bundle.root),
+        "files": files,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -1,0 +1,8 @@
+schema_version: target-bundle-v1
+target: klarna
+inputs:
+  use_case: klarna/use-case.txt
+  risk_extraction: shared/risk-extraction-fs-isac.json
+  sssom: shared/risk-to-llm.sssom.tsv
+  qualification_facts: klarna/qualification-facts.yaml
+  runtime_contract: shared/runtime-contract.json

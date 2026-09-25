@@ -1,0 +1,8 @@
+schema_version: target-bundle-v1
+target: airbnb
+inputs:
+  use_case: airbnb/use-case.txt
+  risk_extraction: shared/risk-extraction-amadeus.json
+  sssom: shared/risk-to-llm.sssom.tsv
+  qualification_facts: airbnb/qualification-facts.yaml
+  runtime_contract: shared/runtime-contract.json
