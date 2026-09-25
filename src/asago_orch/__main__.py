@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -163,28 +162,7 @@ def command_doctor(args: argparse.Namespace) -> int:
         else:
             print(f"  {key:10s} ok  {repository.path}")
 
-    producer_lock = config.producer_contract_lock
-    consumer_lock = config.consumer_contract_lock
-    if (
-        producer_lock
-        and consumer_lock
-        and producer_lock.is_file()
-        and consumer_lock.is_file()
-    ):
-        producer_digest = sha256_file(producer_lock)
-        consumer_digest = sha256_file(consumer_lock)
-        if producer_digest == consumer_digest:
-            print(f"contract kit: identical ({producer_digest[:12]}…)")
-        else:
-            problems.append(
-                "contract kit differs between producer and consumer: "
-                f"{producer_digest[:12]}… vs {consumer_digest[:12]}…"
-            )
-            print("contract kit: DIFFERS")
-    else:
-        problems.append("contract lock file missing in producer or consumer")
-
-    problems.extend(_check_upstream_lock(config, warnings))
+    problems.extend(_check_contract_parity(config))
 
     for key, tool in sorted(config.tools.items()):
         state = "ok" if tool.interpreter else "interpreter not configured"
@@ -230,61 +208,127 @@ def command_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
-def _check_upstream_lock(config: ProjectsConfig, warnings: list[str]) -> list[str]:
-    """Verify the consumer's vendored contract against its recorded upstream pin."""
+def _check_contract_parity(config: ProjectsConfig) -> list[str]:
+    """Check every configured authority/mirror file pair and lock digest."""
 
-    upstream = config.consumer_upstream_lock
-    producer_lock = config.producer_contract_lock
-    if upstream is None or not upstream.is_file():
-        return ["consumer UPSTREAM.lock is missing"]
-    if producer_lock is None or not producer_lock.is_file():
-        return ["producer contract lock is missing"]
+    problems: list[str] = []
+    if not config.contracts:
+        print("contracts: none configured")
+        return ["no shared contracts configured"]
 
+    for contract in config.contracts:
+        authority_lock = contract.authority.lock
+        mirror_lock = contract.mirror.lock
+        authority_document = _read_contract_lock(
+            authority_lock,
+            f"{contract.id} authority",
+            problems,
+        )
+        mirror_document = _read_contract_lock(
+            mirror_lock,
+            f"{contract.id} mirror",
+            problems,
+        )
+        contract_problems = len(problems)
+
+        for file in contract.files:
+            authority_digest = _lock_file_digest(
+                authority_document,
+                file.lock_path,
+                f"{contract.id} authority",
+                problems,
+            )
+            mirror_digest = _lock_file_digest(
+                mirror_document,
+                file.lock_path,
+                f"{contract.id} mirror",
+                problems,
+            )
+            if not file.authority.is_file():
+                problems.append(
+                    f"{contract.id}: authority file missing: {file.authority}"
+                )
+                continue
+            if not file.mirror.is_file():
+                problems.append(f"{contract.id}: mirror file missing: {file.mirror}")
+                continue
+
+            authority_file_digest = sha256_file(file.authority)
+            mirror_file_digest = sha256_file(file.mirror)
+            if authority_file_digest != mirror_file_digest:
+                problems.append(
+                    f"{contract.id}: mirror file differs for {file.lock_path}: "
+                    f"{file.authority} vs {file.mirror}"
+                )
+            if authority_digest != authority_file_digest:
+                problems.append(
+                    f"{contract.id}: authority lock digest mismatch for "
+                    f"{file.lock_path}: recorded {authority_digest}, "
+                    f"live {authority_file_digest}"
+                )
+            if mirror_digest != mirror_file_digest:
+                problems.append(
+                    f"{contract.id}: mirror lock digest mismatch for "
+                    f"{file.lock_path}: recorded {mirror_digest}, "
+                    f"live {mirror_file_digest}"
+                )
+            if (
+                authority_digest is not None
+                and mirror_digest is not None
+                and authority_digest != mirror_digest
+            ):
+                problems.append(
+                    f"{contract.id}: mirror lock digest differs for "
+                    f"{file.lock_path}: {authority_digest} vs {mirror_digest}"
+                )
+
+        if len(problems) == contract_problems:
+            print(
+                f"contract {contract.id}: ok ({len(contract.files)} files; "
+                f"{contract.authority.repository} authority, "
+                f"{contract.mirror.repository} mirror)"
+            )
+        else:
+            print(f"contract {contract.id}: DIFFERS")
+    return problems
+
+
+def _read_contract_lock(
+    path: Path,
+    label: str,
+    problems: list[str],
+) -> dict[str, object]:
+    """Read one lock document without allowing malformed data to escape."""
+
+    if not path.is_file():
+        problems.append(f"{label} lock file missing: {path}")
+        return {}
     try:
-        document = json.loads(upstream.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return [f"consumer UPSTREAM.lock is not valid JSON: {exc}"]
-
-    recorded = document.get("contract_lock_sha256")
-    live = sha256_file(producer_lock)
-    revision = str(document.get("revision", ""))[:12]
-    if recorded != live:
-        recorded_prefix = str(recorded)[:12]
-        print(f"upstream pin: MISMATCH ({recorded_prefix}… vs {live[:12]}…)")
-        return [
-            "producer contract lock does not match the consumer's pinned "
-            f"upstream digest: recorded {recorded}, live {live}"
-        ]
-    print(f"upstream pin: producer contract matches revision {revision}…")
-
-    producer_commit = _git_commit(config, "producer")
-    if producer_commit and revision and not producer_commit.startswith(revision):
-        print(
-            f"upstream pin: producer at {producer_commit[:12]}… (vendored {revision}…)"
-        )
-        warnings.append(
-            f"producer checkout is at {producer_commit[:12]}… but the consumer "
-            f"vendored revision {revision}…; the contract bytes match, so "
-            "compilation still works, but the repositories are not aligned"
-        )
-    return []
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        problems.append(f"{label} lock file is invalid: {path} ({exc})")
+        return {}
+    if not isinstance(document, dict):
+        problems.append(f"{label} lock file must contain a JSON object: {path}")
+        return {}
+    return document
 
 
-def _git_commit(config: ProjectsConfig, key: str) -> str | None:
-    repository = config.repositories.get(key)
-    if repository is None or not repository.path.is_dir():
+def _lock_file_digest(
+    document: dict[str, object],
+    path: str,
+    label: str,
+    problems: list[str],
+) -> str | None:
+    files = document.get("files")
+    if not isinstance(files, dict):
+        problems.append(f"{label} lock has no files mapping")
         return None
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(repository.path), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    digest = files.get(path)
+    if not isinstance(digest, str):
+        problems.append(f"{label} lock has no digest for {path}")
         return None
-    return completed.stdout.strip() if completed.returncode == 0 else None
+    return digest
 
 
 def command_pins(args: argparse.Namespace) -> int:

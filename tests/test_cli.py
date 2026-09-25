@@ -5,13 +5,17 @@ These tests cover argument parsing and the flag wiring. They never run a stage.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from asago_orch.__main__ import (
     build_parser,
+    command_doctor,
     command_pins,
     command_plan,
     command_run,
@@ -25,6 +29,75 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def config():
     return load_config(REPO_ROOT / "config" / "projects.yaml")
+
+
+def _contract_config(tmp_path: Path, *, lock_digest: str | None = None) -> Path:
+    producer = tmp_path / "producer"
+    consumer = tmp_path / "consumer"
+    target = tmp_path / "target"
+    for repository in (producer, consumer, target):
+        repository.mkdir()
+    authority = producer / "contract.json"
+    mirror = consumer / "contract.json"
+    authority.write_text('{"contract": "shared"}\n', encoding="utf-8")
+    mirror.write_text(authority.read_text(encoding="utf-8"), encoding="utf-8")
+    digest = hashlib.sha256(authority.read_bytes()).hexdigest()
+    recorded = lock_digest or digest
+    (producer / "CONTRACT.lock").write_text(
+        json.dumps({"files": {"contract.json": recorded}}),
+        encoding="utf-8",
+    )
+    (consumer / "CONTRACT.lock").write_text(
+        json.dumps({"files": {"contract.json": digest}}),
+        encoding="utf-8",
+    )
+    document = {
+        "version": 1,
+        "repositories": {
+            key: {
+                "package": key,
+                "path": str(repository),
+                "interpreter": sys.executable,
+            }
+            for key, repository in (
+                ("producer", producer),
+                ("consumer", consumer),
+                ("target", target),
+            )
+        },
+        "contracts": [
+            {
+                "id": "shared",
+                "authority": {
+                    "repository": "producer",
+                    "lock": "CONTRACT.lock",
+                },
+                "mirror": {
+                    "repository": "consumer",
+                    "lock": "CONTRACT.lock",
+                },
+                "files": [
+                    {
+                        "authority": "contract.json",
+                        "mirror": "contract.json",
+                        "lock": "contract.json",
+                    }
+                ],
+            }
+        ],
+        "stages": [
+            {
+                "id": "probe",
+                "owner": "producer",
+                "mode": "subprocess",
+                "argv": ["true"],
+            }
+        ],
+    }
+    config_path = tmp_path / "config" / "projects.yaml"
+    config_path.parent.mkdir()
+    config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return config_path
 
 
 def test_stage_args_default_to_none_for_both_commands() -> None:
@@ -109,6 +182,41 @@ def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
     assert "BLOCKED score" in output
     assert "hub stage 'execute' is not implemented yet" in output
     assert "hub stage 'score' is not implemented yet" in output
+
+
+def test_doctor_accepts_matching_contract_files_and_locks(
+    tmp_path: Path, capsys
+) -> None:
+    config_path = _contract_config(tmp_path)
+    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
+
+    assert command_doctor(args) == 0
+
+    assert "contract shared: ok" in capsys.readouterr().out
+
+
+def test_doctor_rejects_a_drifted_mirror_file(tmp_path: Path, capsys) -> None:
+    config_path = _contract_config(tmp_path)
+    (tmp_path / "consumer" / "contract.json").write_text(
+        '{"contract": "drifted"}\n',
+        encoding="utf-8",
+    )
+    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
+
+    assert command_doctor(args) == 1
+
+    output = capsys.readouterr().out
+    assert "mirror file differs" in output
+
+
+def test_doctor_rejects_a_contract_lock_digest_mismatch(tmp_path: Path, capsys) -> None:
+    config_path = _contract_config(tmp_path, lock_digest="0" * 64)
+    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
+
+    assert command_doctor(args) == 1
+
+    output = capsys.readouterr().out
+    assert "authority lock digest mismatch" in output
 
 
 def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> None:
