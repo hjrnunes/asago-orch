@@ -36,6 +36,13 @@ dirty state. The run also records the configuration digest, contract-lock
 digests, and configured tool revisions. A dirty owner repository contributes a
 SHA-256 digest of `git diff HEAD` to each owned stage's attempt fingerprint.
 
+`data/targets/` contains gold-free, pinned input bundles for `klarna`, `airbnb`,
+and `occiai`. Each manifest maps the producer's use case, risk extraction,
+shared SSSOM, qualification facts, and consumer runtime contract. The producer
+continues to derive loss analysis and capability profiles. `--target <id>`
+resolves `{target:<key>}` placeholders to absolute bundle paths, and `run.json`
+records the selected target and every bundle-file digest.
+
 ## Run records and immutability
 
 The hub creates a new run directory for every invocation:
@@ -92,6 +99,14 @@ placeholder on another stage, and runtime validation rejects direct gold paths.
 Generation and authoring use supplied use-case information and non-gold
 inputs. This isolation keeps recovery scores focused on discovery rather than
 leaking reference answers into earlier stages.
+
+The content guard's answer corpus includes only the configured gold answer
+globs: gold cases, Klarna benchmark and replay answers, pinned loss analysis,
+reviewed obligation bindings, and OcciAI capability cases. It excludes target
+descriptions such as seeded state and observations, plus evidence, manifests,
+README files, and verifier/build tooling. Before every non-score stage, the
+guard checks raw and canonical file digests, large structured subtrees, and
+long string values. A match records `failure.kind=gold_guard`; score is exempt.
 
 ## Next
 

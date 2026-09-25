@@ -1,8 +1,8 @@
 # asago-orch
-
+Check the environment and target bundle:
 `asago-orch` is the hub for the Asago scenario-evaluation pipeline. It runs
 the configured stages in order, records each attempt, captures repository pins,
-and keeps stage outputs together in an immutable run directory.
+uv run asago-orch doctor --target airbnb
 
 ## Ownership
 
@@ -48,27 +48,17 @@ uv run asago-orch pins
 Resolve commands without running them:
 
 ```bash
-uv run asago-orch plan --from generate --to author
+uv run asago-orch plan --target airbnb --from generate --to author
 ```
 
-Run the full pipeline with the producer inputs required today. The configured
-`output_dir` is supplied by the hub; the remaining component inputs use
-`--stage-arg` until the handoff bindings are wired.
+Run the configured pipeline for one of the local mini-agent targets. The hub
+resolves the gold-free bundle inputs and records their digests:
 
 ```bash
-uv run asago-orch run \
-  --stage-arg generate=--use-case --stage-arg generate=@use-case.txt \
-  --stage-arg generate=--risk-extraction --stage-arg generate=risk-extraction.json \
-  --stage-arg generate=--qualification-facts --stage-arg generate=qualification-facts.yaml \
-  --stage-arg generate=--taxonomy-inputs --stage-arg generate=obligation-inputs.yaml \
-  --stage-arg generate=--profile --stage-arg generate=gemma4-oc \
-  --stage-arg generate=--profiles-file --stage-arg generate=config/model-profiles.yaml \
-  --stage-arg author={input:generate}/scenarios/SCN-001.yaml \
-  --stage-arg author=--inventory --stage-arg author=inventory.json \
-  --stage-arg author=--runtime-contract --stage-arg author=runtime-contract.json
+uv run asago-orch run --target airbnb --to author
 ```
 
-Stop after authoring: `uv run asago-orch run --to author [stage arguments]`.
+Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Resume with verified reuse:
 `uv run asago-orch run --from execute --to score --reuse runs/<run-id>`.
 Override the guard for one deliberate retry:
@@ -98,7 +88,18 @@ attempt also records its failure kind and exit code. Before execution, it scans
 with `failure.kind=loop_guard`. Successful, blocked, reused, and not-attempted
 records do not count. Pass `--retry` only with a stated reason.
 
-## Gold isolation
+## Target bundles and gold isolation
+
+`data/targets/` pins the shared SSSOM, risk extractions, runtime contract, and
+target-specific use-case and qualification-facts files. Loss analysis and
+capability profiles remain producer-derived. Use `--target klarna`,
+`--target airbnb`, or `--target occiai` to select a bundle.
+
+The hub keeps path-based gold isolation and adds a content-based guard. Before
+each non-score stage, the guard compares bundle and upstream files with the
+configured answer corpus by raw digest, canonical JSON/YAML digest, large
+subtrees, and long strings. A match blocks the stage without printing answer
+content. The score stage remains exempt.
 
 `data/gold/` is a scoring input. Only the `score` stage may reference it.
 Configuration rejects `{gold}` in other stages, and runtime checks reject
