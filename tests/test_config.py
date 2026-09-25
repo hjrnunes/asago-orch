@@ -62,6 +62,8 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     assert config.stage("discover").owner == "orch"
     assert config.stage("discover").mode == "in_process"
     assert config.stage("author").owner == "consumer"
+    assert config.stage("author").foreach is not None
+    assert config.stage("author").reads == ("discover", "generate")
     assert config.stage("execute").owner == "orch"
     assert config.stage("execute").mode == "in_process"
     assert config.stage("execute").argv == ()
@@ -116,7 +118,10 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     author = config.stage("author").resolve_argv(
         config,
         output_dir=REPO_ROOT / "runs",
-        input_dirs={"generate": REPO_ROOT / "runs" / "generate"},
+        input_dirs={
+            "discover": REPO_ROOT / "runs" / "discover",
+            "generate": REPO_ROOT / "runs" / "generate",
+        },
         target_bundle=target,
     )
     consumer_bin = config.repository("consumer").interpreter.parent.resolve()
@@ -262,20 +267,26 @@ def test_gold_directory_defaults_and_score_placeholder_resolves(
 def test_contract_paths_point_into_the_two_asago_repositories(
     config: ProjectsConfig,
 ) -> None:
-    assert config.producer_contract_lock is not None
-    assert config.producer_contract_lock.is_relative_to(
-        config.repository("producer").path
+    assert [contract.id for contract in config.contracts] == [
+        "scenario-handoff",
+        "target-profile",
+    ]
+    assert all(
+        file.authority.is_file() and file.mirror.is_file()
+        for contract in config.contracts
+        for file in contract.files
     )
-    assert config.producer_contract_lock.parts[-2:] == (
+    scenario = config.contracts[0]
+    assert scenario.authority.repository == "producer"
+    assert scenario.authority.lock.is_relative_to(config.repository("producer").path)
+    assert scenario.mirror.repository == "consumer"
+    assert scenario.mirror.lock.is_relative_to(config.repository("consumer").path)
+    target_profile = config.contracts[1]
+    assert target_profile.files[0].authority.parts[-3:] == (
         "stpa-execution",
-        "CONTRACT.lock",
+        "target-profile-v1",
+        "schema.json",
     )
-    assert config.consumer_contract_lock is not None
-    assert config.consumer_contract_lock.is_relative_to(
-        config.repository("consumer").path
-    )
-    assert config.consumer_upstream_lock is not None
-    assert config.consumer_upstream_lock.name == "UPSTREAM.lock"
 
 
 # --- loader validation -------------------------------------------------------

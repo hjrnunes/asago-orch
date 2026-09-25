@@ -101,11 +101,12 @@ def test_capture_records_every_configured_repository(config) -> None:
 
 def test_capture_records_contract_digests_without_script_digests(config) -> None:
     pins = capture_pins(config)
-    assert pins.contract_locks["producer"]
+    assert pins.contract_locks["scenario-handoff:authority"]
     assert set(pins.contract_locks) == {
-        "producer",
-        "consumer",
-        "consumer_upstream",
+        "scenario-handoff:authority",
+        "scenario-handoff:mirror",
+        "target-profile:authority",
+        "target-profile:mirror",
     }
     assert "interface_scripts" not in pins.to_document()
 

@@ -65,6 +65,7 @@ class StageRecord:
     failure_signature: dict[str, Any] | None = None
     loop_guard_override: bool = False
     subprocesses: list[dict[str, Any]] = field(default_factory=list)
+    items: list[dict[str, Any]] = field(default_factory=list)
 
     def to_document(self) -> dict[str, Any]:
         return {
@@ -87,6 +88,7 @@ class StageRecord:
             "failure_signature": self.failure_signature,
             "loop_guard_override": self.loop_guard_override,
             "subprocesses": list(self.subprocesses),
+            "items": list(self.items),
         }
 
 
@@ -121,6 +123,7 @@ class RunRecord:
     reused_from: str | None = None
     notes: list[str] = field(default_factory=list)
     target: dict[str, Any] | None = None
+    persist: bool = True
 
     @classmethod
     def create(
@@ -134,20 +137,22 @@ class RunRecord:
         reused_from: str | None = None,
         notes: Sequence[str] = (),
         target: Mapping[str, Any] | None = None,
+        persist: bool = True,
     ) -> RunRecord:
-        """Create a new run directory. Never reuses an existing one."""
+        """Create a run record, optionally without touching the filesystem."""
 
         root = Path(root)
         identifier = run_id or new_run_id()
         path = root / identifier
-        root.mkdir(parents=True, exist_ok=True)
-        try:
-            path.mkdir()
-        except FileExistsError as exc:
-            raise RunRecordError(
-                f"run directory already exists: {path} "
-                "(runs are immutable; use a new id)"
-            ) from exc
+        if persist:
+            root.mkdir(parents=True, exist_ok=True)
+            try:
+                path.mkdir()
+            except FileExistsError as exc:
+                raise RunRecordError(
+                    f"run directory already exists: {path} "
+                    "(runs are immutable; use a new id)"
+                ) from exc
 
         run = cls(
             path=path,
@@ -161,8 +166,10 @@ class RunRecord:
             reused_from=reused_from,
             notes=list(notes),
             target=dict(target) if target is not None else None,
+            persist=persist,
         )
-        run.write()
+        if persist:
+            run.write()
         return run
 
     def record(self, record: StageRecord) -> StageRecord:
@@ -170,6 +177,14 @@ class RunRecord:
 
         if record.status not in STAGE_STATUSES:
             raise RunRecordError(f"unknown stage status: {record.status!r}")
+        if not self.persist:
+            for index, existing in enumerate(self.stages):
+                if existing.id == record.id:
+                    self.stages[index] = record
+                    break
+            else:
+                self.stages.append(record)
+            return record
         self.stage_dir(record.id).mkdir(parents=True, exist_ok=True)
         self._write_stage(record)
         for index, existing in enumerate(self.stages):
@@ -198,14 +213,16 @@ class RunRecord:
         """Return the stage directory, creating it when a stage is recorded."""
 
         directory = self.path / "stages" / _ID_SAFE.sub("-", stage_id)
-        directory.mkdir(parents=True, exist_ok=True)
+        if self.persist:
+            directory.mkdir(parents=True, exist_ok=True)
         return directory
 
     def stage_output_dir(self, stage_id: str) -> Path:
         """Create and return the output directory for a stage."""
 
         output = self.stage_dir(stage_id) / "output"
-        output.mkdir(parents=True, exist_ok=True)
+        if self.persist:
+            output.mkdir(parents=True, exist_ok=True)
         return output
 
     def stage_log_path(self, stage_id: str) -> Path:
@@ -213,11 +230,18 @@ class RunRecord:
 
         return self.stage_dir(stage_id) / "log.txt"
 
+    def stage_item_log_path(self, stage_id: str, item_id: str) -> Path:
+        """Return a per-item log path below the stage directory."""
+
+        safe_id = _ID_SAFE.sub("-", item_id)
+        return self.stage_dir(stage_id) / "items" / f"{safe_id}.log"
+
     def observation_dir(self) -> Path:
         """Where separate observation artifacts are stored."""
 
         directory = self.path / "observations"
-        directory.mkdir(exist_ok=True)
+        if self.persist:
+            directory.mkdir(parents=True, exist_ok=True)
         return directory
 
     def to_document(self) -> dict[str, Any]:
@@ -238,8 +262,10 @@ class RunRecord:
     def write(self) -> Path:
         """Atomically write ``run.json``."""
 
-        self.path.mkdir(parents=True, exist_ok=True)
         target = self.path / RUN_FILENAME
+        if not self.persist:
+            return target
+        self.path.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(target.name + ".tmp")
         temporary.write_text(
             json.dumps(self.to_document(), indent=2, sort_keys=True) + "\n",

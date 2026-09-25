@@ -158,6 +158,106 @@ def _load_target_fake(tmp_path: Path):
     return root, load_config(path)
 
 
+def _load_foreach_fake(
+    tmp_path: Path,
+    *,
+    item_names: tuple[str, ...] = ("B", "A", "C"),
+    feature_names: tuple[str, ...] | None = None,
+    failing_item: str | None = None,
+    include_execute: bool = True,
+):
+    root = tmp_path / "repo"
+    root.mkdir()
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    python = sys.executable
+    yaml_writes = [
+        f"(scenarios / '{name}.yaml').write_text('{name}')" for name in item_names
+    ]
+    feature_names = item_names if feature_names is None else feature_names
+    yaml_writes.extend(
+        f"(scenarios / '{name}.feature').write_text('Feature: {name}')"
+        for name in feature_names
+    )
+    generate_script = (
+        "from pathlib import Path; "
+        "scenarios=Path(r'{output_dir}')/'scenarios'; "
+        "scenarios.mkdir(parents=True); " + "; ".join(yaml_writes)
+    )
+    failure_check = (
+        f"\nif item.stem == {failing_item!r}:\n    raise SystemExit(7)\n"
+        if failing_item is not None
+        else "\n"
+    )
+    author_script = (
+        "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])"
+        + failure_check
+        + "package=Path(r'{output_dir}')/item.stem\n"
+        "package.mkdir()\n"
+        "package.joinpath('source.txt').write_text(item.read_text())"
+    )
+    execute_script = (
+        "from pathlib import Path; import sys; "
+        "author=Path(sys.argv[1]); "
+        "assert any(author.iterdir()); "
+        "Path(r'{output_dir}/executed.txt').write_text('executed')"
+    )
+    stages = [
+        {
+            "id": "generate",
+            "owner": "producer",
+            "mode": "subprocess",
+            "argv": [python, "-c", generate_script],
+        },
+        {
+            "id": "author",
+            "owner": "consumer",
+            "mode": "subprocess",
+            "reads": ["generate"],
+            "foreach": {
+                "glob": "{input:generate}/scenarios/*.yaml",
+                "pair_suffix": ".feature",
+            },
+            "argv": [
+                python,
+                "-c",
+                author_script,
+                "{item}",
+                "--task-id",
+                "{item_stem}",
+                "--output-dir",
+                "{output_dir}",
+            ],
+        },
+    ]
+    if include_execute:
+        stages.append(
+            {
+                "id": "execute",
+                "owner": "producer",
+                "mode": "subprocess",
+                "reads": ["author"],
+                "argv": [python, "-c", execute_script, "{input:author}"],
+            }
+        )
+    document = {
+        "version": 1,
+        "python_floor": ">=3.11",
+        "gold_dir": "data/gold",
+        "repositories": {
+            key: {
+                "package": key,
+                "path": str(root),
+                "interpreter": python,
+            }
+            for key in ("producer", "consumer", "target", "orch")
+        },
+        "stages": stages,
+    }
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return root, load_config(path)
+
+
 def _ledger(config, tmp_path: Path, *, run_id: str | None = None) -> RunRecord:
     return RunRecord.create(
         tmp_path / "runs",
@@ -230,6 +330,123 @@ def test_plan_resolves_inputs_without_running_stages(tmp_path: Path) -> None:
     assert [item.stage_id for item in planned] == ["author", "execute", "score"]
     assert all(item.status == "not_attempted" for item in planned)
     assert run.stage("author").status == "not_attempted"
+
+
+def test_foreach_runs_sorted_items_with_resolved_argv(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate", "author")
+    items = run.stage("author").items
+    assert [item["id"] for item in items] == ["A", "B", "C"]
+    assert all(
+        item["argv"][item["argv"].index("--task-id") + 1] == item["id"]
+        for item in items
+    )
+    assert all(
+        Path(item["argv"][item["argv"].index("--output-dir") + 1])
+        == run.stage_output_dir("author")
+        for item in items
+    )
+    assert (run.stage_output_dir("author") / "A" / "source.txt").read_text() == "A"
+
+
+def test_foreach_fails_when_no_items_match(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path, item_names=(), feature_names=())
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate",)
+    assert result.failed == ("author",)
+    assert run.stage("author").failure["kind"] == "no_items"
+    assert run.stage("author").items == []
+
+
+def test_foreach_rejects_an_incomplete_handoff(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        item_names=("A", "B"),
+        feature_names=("A",),
+    )
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.failed == ("author",)
+    assert run.stage("author").failure["kind"] == "incomplete_handoff"
+    assert run.stage("author").failure["missing_stems"] == ["B"]
+    assert run.stage("author").items == []
+
+
+def test_foreach_continues_after_one_item_fails(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path, failing_item="B")
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.failed == ("author",)
+    assert [item["id"] for item in run.stage("author").items] == ["A", "B", "C"]
+    assert run.stage("author").items[1]["exit_code"] == 7
+    assert (run.stage_output_dir("author") / "A").is_dir()
+    assert (run.stage_output_dir("author") / "C").is_dir()
+    assert not (run.stage_output_dir("author") / "B").exists()
+
+
+def test_foreach_failure_signature_repeats_the_failed_item_set(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, failing_item="B")
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        result = RunRunner(config, run).execute(to_stage="author")
+        assert result.failed == ("author",)
+        assert run.stage("author").failure_signature == {
+            "kind": "item_failures",
+            "failed_items": [{"id": "B", "exit_code": 7}],
+        }
+
+    blocked = _ledger(config, tmp_path, run_id="third")
+    result = RunRunner(config, blocked).execute(to_stage="author")
+
+    assert result.blocked == ("author",)
+    assert blocked.stage("author").failure["kind"] == "loop_guard"
+    assert (
+        '"failed_items": [{"exit_code": 7, "id": "B"}]'
+        in (blocked.stage("author").failure["detail"])
+    )
+
+
+def test_foreach_reuses_a_saved_author_output(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path)
+    source = _ledger(config, tmp_path, run_id="source")
+    assert RunRunner(config, source).execute(to_stage="author").succeeded == (
+        "generate",
+        "author",
+    )
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    result = RunRunner(config, resumed).execute(
+        from_stage="execute",
+        to_stage="execute",
+        reuse=source.path,
+    )
+
+    assert result.reused == ("generate", "author")
+    assert result.succeeded == ("execute",)
+    assert [
+        (item["id"], item["argv"], item["exit_code"])
+        for item in resumed.stage("author").items
+    ] == [
+        (item["id"], item["argv"], item["exit_code"])
+        for item in source.stage("author").items
+    ]
+    assert all(
+        Path(item["log_path"]).is_file() for item in resumed.stage("author").items
+    )
+    assert (resumed.stage_output_dir("author") / "A" / "source.txt").read_text() == "A"
 
 
 def test_execute_records_dependencies_outputs_and_digests(tmp_path: Path) -> None:

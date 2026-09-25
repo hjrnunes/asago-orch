@@ -228,6 +228,46 @@ class TargetBundle:
 
 
 @dataclass(frozen=True)
+class Foreach:
+    """The input matching and pairing rules for a per-item stage."""
+
+    glob: str
+    pair_suffix: str = ""
+
+    def to_document(self) -> dict[str, str]:
+        """Return the stable configuration form used in fingerprints."""
+
+        return {"glob": self.glob, "pair_suffix": self.pair_suffix}
+
+
+@dataclass(frozen=True)
+class ContractEndpoint:
+    """One repository's lock for a shared contract."""
+
+    repository: str
+    lock: Path
+
+
+@dataclass(frozen=True)
+class ContractFile:
+    """One byte-for-byte file pair and its lock entry."""
+
+    authority: Path
+    mirror: Path
+    lock_path: str
+
+
+@dataclass(frozen=True)
+class SharedContract:
+    """A contract with one authority and one repository mirror."""
+
+    id: str
+    authority: ContractEndpoint
+    mirror: ContractEndpoint
+    files: tuple[ContractFile, ...]
+
+
+@dataclass(frozen=True)
 class Stage:
     """One step in the run pipeline."""
 
@@ -240,6 +280,7 @@ class Stage:
     interpreter: str | None = None
     settings: Mapping[str, Any] = field(default_factory=dict)
     target_inputs: tuple[str, ...] = ()
+    foreach: Foreach | None = None
 
     def resolve_argv(
         self,
@@ -247,6 +288,7 @@ class Stage:
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
         target_bundle: TargetBundle | None = None,
+        item: Path | str | None = None,
     ) -> tuple[str, ...]:
         """Substitute configured interpreter, repository, and output paths.
 
@@ -262,6 +304,7 @@ class Stage:
                 output_dir=output_dir,
                 input_dirs=input_dirs,
                 target_bundle=target_bundle,
+                item=item,
             )
             for part in self.argv
         )
@@ -274,11 +317,24 @@ class Stage:
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
         target_bundle: TargetBundle | None = None,
+        item: Path | str | None = None,
     ) -> str:
         """Resolve placeholders in one configured or caller-supplied argument."""
 
         def replace(match: re.Match[str]) -> str:
             kind, key = match.group(1), match.group(2)
+            if kind in {"item", "item_stem"}:
+                if self.foreach is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': placeholder "
+                        f"'{match.group(0)}' is only valid in a foreach stage"
+                    )
+                if item is None:
+                    # Planning renders the template once. Execution supplies
+                    # the matched path and resolves these placeholders.
+                    return match.group(0)
+                item_path = Path(item).resolve()
+                return str(item_path if kind == "item" else item_path.stem)
             if kind == "output_dir" and key is None:
                 if output_dir is None:
                     raise ConfigError(
@@ -346,6 +402,26 @@ class Stage:
 
         return _PLACEHOLDER.sub(replace, value)
 
+    def resolve_foreach_glob(
+        self,
+        config: ProjectsConfig,
+        *,
+        input_dirs: Mapping[str, Path | str] | None = None,
+        output_dir: Path | str | None = None,
+        target_bundle: TargetBundle | None = None,
+    ) -> str:
+        """Resolve the file pattern for a foreach stage."""
+
+        if self.foreach is None:
+            raise ConfigError(f"stage '{self.id}' is not configured as foreach")
+        return self.resolve_value(
+            self.foreach.glob,
+            config,
+            output_dir=output_dir,
+            input_dirs=input_dirs,
+            target_bundle=target_bundle,
+        )
+
     def target_keys(self, extra_values: Iterable[str] = ()) -> tuple[str, ...]:
         """Return target-input keys referenced by this stage template."""
 
@@ -369,9 +445,7 @@ class ProjectsConfig:
     repositories: Mapping[str, Repository]
     tools: Mapping[str, Tool]
     stages: tuple[Stage, ...]
-    producer_contract_lock: Path | None
-    consumer_contract_lock: Path | None
-    consumer_upstream_lock: Path | None
+    contracts: tuple[SharedContract, ...]
     gold_dir: Path
     gold_guard_answers: tuple[str, ...]
     target_bundle_root: Path
@@ -543,16 +617,11 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         "target_bundles.root",
     )
 
-    contract = _as_mapping(document.get("contract", {}), "contract")
-    producer_lock = _repo_relative(
-        contract.get("producer_lock"), repositories, "producer"
-    )
-    consumer_lock = _repo_relative(
-        contract.get("consumer_lock"), repositories, "consumer"
-    )
-    upstream_lock = _repo_relative(
-        contract.get("consumer_upstream_lock"), repositories, "consumer"
-    )
+    if "contract" in document:
+        # Keep the old shape's type errors actionable for local overlays while
+        # the shipped configuration uses the explicit contracts list below.
+        _validate_legacy_contract(document["contract"], repositories)
+    contracts = _load_contracts(document.get("contracts", []), repositories)
 
     return ProjectsConfig(
         version=version,
@@ -560,9 +629,7 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         repositories=repositories,
         tools=tools,
         stages=stages,
-        producer_contract_lock=producer_lock,
-        consumer_contract_lock=consumer_lock,
-        consumer_upstream_lock=upstream_lock,
+        contracts=contracts,
         gold_dir=gold_dir,
         gold_guard_answers=gold_guard_answers,
         target_bundle_root=target_bundle_root,
@@ -580,6 +647,123 @@ def _repo_relative(
     if not isinstance(raw, str) or not raw:
         raise ConfigError(f"contract.{key} path must be a non-empty string")
     return repositories[key].path / raw
+
+
+def _validate_legacy_contract(
+    raw: Any,
+    repositories: Mapping[str, Repository],
+) -> None:
+    """Validate the removed contract shape for compatibility error messages."""
+
+    contract = _as_mapping(raw, "contract")
+    _repo_relative(contract.get("producer_lock"), repositories, "producer")
+    _repo_relative(contract.get("consumer_lock"), repositories, "consumer")
+    _repo_relative(contract.get("consumer_upstream_lock"), repositories, "consumer")
+
+
+def _load_contracts(
+    raw: Any,
+    repositories: Mapping[str, Repository],
+) -> tuple[SharedContract, ...]:
+    """Load explicit authority/mirror contract file pairs."""
+
+    if raw is None:
+        return ()
+    if not isinstance(raw, (list, tuple)):
+        raise ConfigError("contracts must be a list")
+
+    contracts: list[SharedContract] = []
+    seen: set[str] = set()
+    for index, value in enumerate(raw):
+        where = f"contracts[{index}]"
+        entry = _as_mapping(value, where)
+        contract_id = entry.get("id")
+        if not isinstance(contract_id, str) or not contract_id:
+            raise ConfigError(f"{where}.id must be a non-empty string")
+        if contract_id in seen:
+            raise ConfigError(f"duplicate contract id: {contract_id}")
+
+        authority = _load_contract_endpoint(
+            entry.get("authority"),
+            repositories,
+            f"{where}.authority",
+        )
+        mirror = _load_contract_endpoint(
+            entry.get("mirror"),
+            repositories,
+            f"{where}.mirror",
+        )
+        raw_files = entry.get("files")
+        if not isinstance(raw_files, (list, tuple)) or not raw_files:
+            raise ConfigError(f"{where}.files must be a non-empty list")
+        files: list[ContractFile] = []
+        for file_index, raw_file in enumerate(raw_files):
+            file_where = f"{where}.files[{file_index}]"
+            file_entry = _as_mapping(raw_file, file_where)
+            authority_path = _contract_file_path(
+                file_entry.get("authority"),
+                authority.repository,
+                repositories,
+                f"{file_where}.authority",
+            )
+            mirror_path = _contract_file_path(
+                file_entry.get("mirror"),
+                mirror.repository,
+                repositories,
+                f"{file_where}.mirror",
+            )
+            lock_path = file_entry.get("lock")
+            if not isinstance(lock_path, str) or not lock_path:
+                raise ConfigError(f"{file_where}.lock must be a non-empty string")
+            files.append(
+                ContractFile(
+                    authority=authority_path,
+                    mirror=mirror_path,
+                    lock_path=lock_path,
+                )
+            )
+        contracts.append(
+            SharedContract(
+                id=contract_id,
+                authority=authority,
+                mirror=mirror,
+                files=tuple(files),
+            )
+        )
+        seen.add(contract_id)
+    return tuple(contracts)
+
+
+def _load_contract_endpoint(
+    raw: Any,
+    repositories: Mapping[str, Repository],
+    where: str,
+) -> ContractEndpoint:
+    entry = _as_mapping(raw, where)
+    repository = entry.get("repository")
+    if not isinstance(repository, str) or not repository:
+        raise ConfigError(f"{where}.repository must be a non-empty string")
+    if repository not in repositories:
+        known = ", ".join(sorted(repositories))
+        raise ConfigError(
+            f"{where}.repository names unknown repository '{repository}' "
+            f"(known: {known})"
+        )
+    lock = _repo_relative(entry.get("lock"), repositories, repository)
+    if lock is None:  # pragma: no cover - _repo_relative validates non-None input
+        raise ConfigError(f"{where}.lock must be a non-empty string")
+    return ContractEndpoint(repository=repository, lock=lock)
+
+
+def _contract_file_path(
+    raw: Any,
+    repository: str,
+    repositories: Mapping[str, Repository],
+    where: str,
+) -> Path:
+    if not isinstance(raw, str) or not raw:
+        raise ConfigError(f"{where} must be a non-empty string")
+    return repositories[repository].path / raw
 
 
 def default_config_path() -> Path:
@@ -723,6 +907,24 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                     )
         raw_settings = entry.get("settings", {})
         settings = _as_mapping(raw_settings, f"{where}.settings")
+        foreach = _load_foreach(entry.get("foreach"), where)
+        if foreach is not None and mode != "subprocess":
+            raise ConfigError(f"{where}.foreach requires subprocess mode")
+        if foreach is not None:
+            for match in _PLACEHOLDER.finditer(foreach.glob):
+                if match.group(1) == "input" and match.group(2) not in reads:
+                    raise ConfigError(
+                        f"{where}.foreach.glob input placeholder must name "
+                        "a stage in reads"
+                    )
+                if (
+                    match.group(1) == "target"
+                    and match.group(2) not in TARGET_INPUT_KEYS
+                ):
+                    raise ConfigError(
+                        f"{where}.foreach.glob target placeholder must name "
+                        "a target input"
+                    )
         raw_target_inputs = entry.get("target_inputs", [])
         if not isinstance(raw_target_inputs, (list, tuple)) or any(
             not isinstance(item, str) or item not in TARGET_INPUT_KEYS
@@ -732,6 +934,18 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                 f"{where}.target_inputs must be a list of known target input keys"
             )
         target_inputs = tuple(dict.fromkeys(raw_target_inputs))
+        for part in argv:
+            for match in _PLACEHOLDER.finditer(part):
+                if match.group(1) in {"item", "item_stem"} and foreach is None:
+                    raise ConfigError(
+                        f"{where}.{match.group(1)} placeholder requires foreach"
+                    )
+        if foreach is not None:
+            for match in _PLACEHOLDER.finditer(foreach.glob):
+                if match.group(1) in {"item", "item_stem"}:
+                    raise ConfigError(
+                        f"{where}.foreach.glob cannot use item placeholders"
+                    )
         stages.append(
             Stage(
                 id=stage_id,
@@ -743,16 +957,35 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                 interpreter=entry.get("interpreter"),
                 settings=settings,
                 target_inputs=target_inputs,
+                foreach=foreach,
             )
         )
         seen.add(stage_id)
     return tuple(stages)
 
 
+def _load_foreach(raw: Any, where: str) -> Foreach | None:
+    """Validate one optional per-item stage declaration."""
+
+    if raw is None:
+        return None
+    entry = _as_mapping(raw, f"{where}.foreach")
+    glob = entry.get("glob")
+    if not isinstance(glob, str) or not glob:
+        raise ConfigError(f"{where}.foreach.glob must be a non-empty string")
+    pair_suffix = entry.get("pair_suffix", "")
+    if not isinstance(pair_suffix, str):
+        raise ConfigError(f"{where}.foreach.pair_suffix must be a string")
+    return Foreach(glob=glob, pair_suffix=pair_suffix)
+
+
 __all__ = [
     "CONFIG_FILENAME",
     "LOCAL_CONFIG_FILENAME",
     "ConfigError",
+    "ContractEndpoint",
+    "ContractFile",
+    "Foreach",
     "ProjectsConfig",
     "Repository",
     "STAGE_MODES",
@@ -761,6 +994,7 @@ __all__ = [
     "TargetBundle",
     "TargetDiscoverySettings",
     "Tool",
+    "SharedContract",
     "default_config_path",
     "load_config",
 ]

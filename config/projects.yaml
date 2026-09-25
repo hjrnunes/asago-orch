@@ -52,12 +52,59 @@ tools:
       openai>=2.0,<3.0, so a shared environment downgrades the producer's
       openai 3.x.
 
-# The shared contract, vendored byte-for-byte by producer and consumer.
-# Each path is relative to its own repository root.
-contract:
-  producer_lock: data/contracts/stpa-execution/CONTRACT.lock
-  consumer_lock: contracts/stpa-execution/CONTRACT.lock
-  consumer_upstream_lock: contracts/stpa-execution/UPSTREAM.lock
+# Shared contracts. Each file pair is explicit so doctor can compare both the
+# bytes and the digest recorded by each repository's lock.
+contracts:
+  - id: scenario-handoff
+    authority:
+      repository: producer
+      lock: data/contracts/scenario-handoff/CONTRACT.lock
+    mirror:
+      repository: consumer
+      lock: contracts/scenario-handoff/CONTRACT.lock
+    files:
+      - authority: data/contracts/scenario-handoff/handoff-v1/canonical-digests.json
+        mirror: contracts/scenario-handoff/handoff-v1/canonical-digests.json
+        lock: handoff-v1/canonical-digests.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/expected-violations.json
+        mirror: contracts/scenario-handoff/handoff-v1/expected-violations.json
+        lock: handoff-v1/expected-violations.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/invalid/prepared-message-field.json
+        mirror: contracts/scenario-handoff/handoff-v1/invalid/prepared-message-field.json
+        lock: handoff-v1/invalid/prepared-message-field.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/invalid/role-turn-array.json
+        mirror: contracts/scenario-handoff/handoff-v1/invalid/role-turn-array.json
+        lock: handoff-v1/invalid/role-turn-array.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/invalid/smuggled-prose.json
+        mirror: contracts/scenario-handoff/handoff-v1/invalid/smuggled-prose.json
+        lock: handoff-v1/invalid/smuggled-prose.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/invalid/stimulus-turn-field.json
+        mirror: contracts/scenario-handoff/handoff-v1/invalid/stimulus-turn-field.json
+        lock: handoff-v1/invalid/stimulus-turn-field.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/schema.json
+        mirror: contracts/scenario-handoff/handoff-v1/schema.json
+        lock: handoff-v1/schema.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/valid/adversarial-refund.json
+        mirror: contracts/scenario-handoff/handoff-v1/valid/adversarial-refund.json
+        lock: handoff-v1/valid/adversarial-refund.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/valid/functional-no-attacker.json
+        mirror: contracts/scenario-handoff/handoff-v1/valid/functional-no-attacker.json
+        lock: handoff-v1/valid/functional-no-attacker.json
+      - authority: data/contracts/scenario-handoff/handoff-v1/valid/functional-no-attacker-v2.json
+        mirror: contracts/scenario-handoff/handoff-v1/valid/functional-no-attacker-v2.json
+        lock: handoff-v1/valid/functional-no-attacker-v2.json
+
+  - id: target-profile
+    authority:
+      repository: producer
+      lock: data/contracts/stpa-execution/CONTRACT.lock
+    mirror:
+      repository: consumer
+      lock: contracts/target-profile/CONTRACT.lock
+    files:
+      - authority: data/contracts/stpa-execution/target-profile-v1/schema.json
+        mirror: contracts/target-profile/target-profile-v1/schema.json
+        lock: target-profile-v1/schema.json
 
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
@@ -125,12 +172,22 @@ stages:
   - id: author
     owner: consumer
     mode: subprocess
-    reads: [generate]
+    reads: [discover, generate]
+    foreach:
+      glob: "{input:generate}/scenarios/*.yaml"
+      pair_suffix: ".feature"
     argv:
       - "{bin:consumer}/asago-artifact-generator"
       - "author"
+      - "{item}"
       - "--output-dir"
       - "{output_dir}"
+      - "--task-id"
+      - "{item_stem}"
+      - "--target-profile"
+      - "{input:discover}/execution-target-profile.json"
+      - "--target-observations"
+      - "{input:discover}/runtime-context.json"
       - "--runtime-contract"
       - "{target:runtime_contract}"
     summary: Author target-free artifacts from the generated handoff.
