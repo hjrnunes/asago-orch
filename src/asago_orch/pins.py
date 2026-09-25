@@ -145,6 +145,12 @@ def capture_pins(
             "repository": tool.repository,
             "revision": tool.revision,
             "interpreter": str(tool.interpreter) if tool.interpreter else None,
+            "checkout": str(tool.checkout) if tool.checkout else None,
+            "checkout_commit": (
+                _git(tool.checkout, "rev-parse", "HEAD")
+                if tool.checkout is not None and tool.checkout.is_dir()
+                else None
+            ),
         }
 
     stamp = captured_at or (now or datetime.now(UTC)).isoformat()

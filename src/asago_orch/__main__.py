@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from asago_orch.config import ConfigError, ProjectsConfig, load_config
+from asago_orch.config import ConfigError, ProjectsConfig, Tool, load_config
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
@@ -165,7 +166,11 @@ def command_doctor(args: argparse.Namespace) -> int:
     problems.extend(_check_contract_parity(config))
 
     for key, tool in sorted(config.tools.items()):
-        state = "ok" if tool.interpreter else "interpreter not configured"
+        state, problem, warning = _check_tool(tool)
+        if problem:
+            problems.append(problem)
+        if warning:
+            warnings.append(warning)
         print(f"tool {key:10s} {tool.revision[:12]}… {state}")
 
     bundle_files: tuple[Path, ...] = ()
@@ -206,6 +211,48 @@ def command_doctor(args: argparse.Namespace) -> int:
         return 1
     print("\nenvironment ok")
     return 0
+
+
+def _check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
+    """Return a tool's display state, a problem, and a warning."""
+
+    missing = []
+    if tool.interpreter is None or not tool.interpreter.is_file():
+        missing.append(f"interpreter {tool.interpreter or '(not configured)'}")
+    if tool.checkout is not None and not tool.checkout.is_dir():
+        missing.append(f"checkout {tool.checkout}")
+    if missing:
+        detail = "; ".join(missing)
+        return (
+            f"MISSING {detail}",
+            None,
+            f"tool {tool.key}: missing {detail} (run scripts/setup-{tool.key}.sh; "
+            "required by the stages that use it)",
+        )
+    if tool.checkout is not None and tool.revision:
+        head = _git_head(tool.checkout)
+        if head != tool.revision:
+            return (
+                f"REVISION {head or 'unknown'}",
+                f"tool {tool.key}: checkout {tool.checkout} is at "
+                f"{head or 'an unknown revision'}, expected {tool.revision}",
+                None,
+            )
+    return f"ok  {tool.interpreter}", None, None
+
+
+def _git_head(repository: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repository), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() if completed.returncode == 0 else None
 
 
 def _check_contract_parity(config: ProjectsConfig) -> list[str]:
@@ -395,6 +442,9 @@ def command_plan(args: argparse.Namespace) -> int:
         )
         if outcome.status != "blocked" and stage.foreach is not None:
             print("       note: runs once per matched item")
+        plan_note = getattr(runner.in_process.get(stage.id), "plan_note", None)
+        if outcome.status != "blocked" and plan_note:
+            print(f"       note: {plan_note}")
     return int(
         any(
             outcome.status == "blocked"

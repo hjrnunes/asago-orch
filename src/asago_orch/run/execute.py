@@ -1,0 +1,482 @@
+"""Artifact-package execution orchestration.
+
+The hub finds every package the author stage wrote and runs the producer's
+fresh-package launcher once per package. The launcher owns preflight, the
+gateway and target lifecycle, Garak generation, detection, and the receipt;
+this module composes its command lines, records each attempt, and summarizes
+the receipts.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shlex
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.run.discover import CommandRunner, _run_command, _setting
+from asago_orch.run.record import RunRecord
+
+SUMMARY_FILENAME = "summary.json"
+SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
+PACKAGE_MANIFEST = "manifest.json"
+DEFAULT_LAUNCHER = "scripts/qualification/run_fresh_package_live.py"
+DEFAULT_PROFILE = "gemma4-oc"
+DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
+DEFAULT_DOCKER_PATH = "/usr/local/bin/docker"
+DEFAULT_ITEM_TIMEOUT_S = 1800.0
+_INPUT_STAGE = "author"
+_PLAN_ITEM = "<SCN-ID>"
+_PREFLIGHT_REASON_KEYS = (
+    "rejection_reason",
+    "reason",
+    "capability_gap",
+    "incomplete_reason",
+    "error",
+)
+
+
+class ExecuteError(RuntimeError):
+    """An execute stage action failed with a typed failure kind."""
+
+    def __init__(
+        self,
+        kind: str,
+        detail: str,
+        *,
+        failed_items: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
+        super().__init__(detail)
+        self.kind = kind
+        self.failed_items = tuple(dict(item) for item in failed_items)
+
+    @property
+    def failed_ids(self) -> list[str]:
+        return [str(item["id"]) for item in self.failed_items]
+
+    def failure_fields(self) -> dict[str, Any]:
+        """Return the fields added to the stage failure record."""
+
+        return {
+            "failed_ids": self.failed_ids,
+            "failed_items": [dict(item) for item in self.failed_items],
+        }
+
+    def failure_signature(self) -> dict[str, Any]:
+        """Return a loop-guard signature in the foreach stage shape."""
+
+        return {
+            "kind": self.kind,
+            "failed_items": [
+                {"id": str(item["id"]), "exit_code": item.get("exit_code")}
+                for item in self.failed_items
+            ],
+        }
+
+
+@dataclass(frozen=True)
+class ExecuteSettings:
+    """Resolved paths and limits shared by every package invocation."""
+
+    producer_python: Path
+    producer_root: Path
+    launcher: Path
+    target: str
+    profile: str
+    profiles_file: Path
+    target_root: Path
+    target_python: Path
+    garak_checkout: Path
+    garak_python: Path
+    docker_path: str
+    item_timeout_s: float
+
+
+@dataclass
+class ExecuteRunner:
+    """Run the producer launcher once per authored artifact package."""
+
+    config: ProjectsConfig
+    target_bundle: TargetBundle | None
+    extra_argv: Sequence[str] = ()
+    command_runner: CommandRunner | None = None
+
+    # The launcher runs producer code against the target checkout, so a change
+    # in either repository makes an otherwise identical attempt different.
+    fingerprint_repositories: tuple[str, ...] = ("producer", "target")
+    plan_note: str = "runs once per author package directory (<SCN-ID>)"
+
+    def __call__(self, stage: Stage, ledger: RunRecord) -> None:
+        self.run(stage, ledger)
+
+    def settings(self, stage: Stage) -> ExecuteSettings:
+        """Resolve every configured path without checking tool presence."""
+
+        if self.extra_argv:
+            raise ConfigError("execute stage accepts no --stage-arg values")
+        if self.target_bundle is None:
+            raise ConfigError("execute requires --target and a target bundle")
+        if _INPUT_STAGE not in stage.reads:
+            raise ConfigError(f"execute stage must read '{_INPUT_STAGE}'")
+        producer = self.config.repository("producer")
+        target_repository = self.config.repository("target")
+        garak = self.config.tools.get("garak")
+        if garak is None:
+            raise ConfigError("execute requires tools.garak in the configuration")
+        if garak.checkout is None or garak.interpreter is None:
+            raise ConfigError(
+                "execute requires tools.garak.checkout and tools.garak.interpreter"
+            )
+        options = stage.settings
+        profile = _setting(options, ("profile",), DEFAULT_PROFILE)
+        if not isinstance(profile, str) or not profile:
+            raise ConfigError("execute profile must be a non-empty string")
+        docker_path = _setting(options, ("docker_path",), DEFAULT_DOCKER_PATH)
+        if not isinstance(docker_path, str) or not docker_path:
+            raise ConfigError("execute docker_path must be a non-empty string")
+        timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or timeout <= 0
+        ):
+            raise ConfigError("execute item_timeout_s must be a positive number")
+        return ExecuteSettings(
+            producer_python=producer.interpreter,
+            producer_root=producer.path,
+            launcher=_producer_path(
+                producer.path,
+                _setting(options, ("launcher",), DEFAULT_LAUNCHER),
+                "launcher",
+            ),
+            target=self.target_bundle.key,
+            profile=profile,
+            profiles_file=_producer_path(
+                producer.path,
+                _setting(
+                    options,
+                    ("profiles_file", "model_profiles_file"),
+                    DEFAULT_PROFILES_FILE,
+                ),
+                "profiles_file",
+            ),
+            target_root=target_repository.path,
+            target_python=target_repository.interpreter,
+            garak_checkout=garak.checkout,
+            garak_python=garak.interpreter,
+            docker_path=docker_path,
+            item_timeout_s=float(timeout),
+        )
+
+    @staticmethod
+    def item_argv(
+        settings: ExecuteSettings,
+        package: Path | str,
+        run_dir: Path | str,
+    ) -> tuple[str, ...]:
+        """Compose one launcher command line."""
+
+        return (
+            str(settings.producer_python),
+            str(settings.launcher),
+            "--package",
+            str(package),
+            "--target",
+            settings.target,
+            "--run-dir",
+            str(run_dir),
+            "--profile",
+            settings.profile,
+            "--profiles-file",
+            str(settings.profiles_file),
+            "--target-root",
+            str(settings.target_root),
+            "--target-python",
+            str(settings.target_python),
+            "--garak-checkout",
+            str(settings.garak_checkout),
+            "--garak-python",
+            str(settings.garak_python),
+            "--docker-path",
+            settings.docker_path,
+        )
+
+    def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
+        """Return the per-package command template; packages are not known yet."""
+
+        settings = self.settings(stage)
+        template = self.item_argv(
+            settings,
+            _author_output(ledger).absolute() / _PLAN_ITEM,
+            (ledger.stage_dir(stage.id) / "output").absolute() / _PLAN_ITEM,
+        )
+        return (shlex.join(template),)
+
+    @staticmethod
+    def packages(author_output: Path) -> tuple[Path, ...]:
+        """Return package directories in name order; other entries are skipped."""
+
+        if not author_output.is_dir():
+            return ()
+        return tuple(
+            sorted(
+                (
+                    path
+                    for path in author_output.iterdir()
+                    if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
+                ),
+                key=lambda path: path.name,
+            )
+        )
+
+    def run(self, stage: Stage, ledger: RunRecord) -> None:
+        """Execute every package, continuing after item failures."""
+
+        settings = self.settings(stage)
+        garak = self.config.tools["garak"]
+        garak.require()
+        garak.require_checkout()
+
+        output_dir = ledger.stage_output_dir(stage.id)
+        packages = self.packages(_author_output(ledger).resolve())
+        stage_log = ledger.stage_log_path(stage.id)
+        stage_log.write_text(
+            f"execute: {len(packages)} package(s) for target {settings.target}\n",
+            encoding="utf-8",
+        )
+        items: list[dict[str, Any]] = []
+        for package in packages:
+            item = self._run_item(stage, ledger, settings, package, output_dir)
+            items.append(item)
+            ledger.stage(stage.id).items = list(items)
+            with stage_log.open("a", encoding="utf-8") as log:
+                log.write(
+                    f"{item['id']}: exit_code={item['exit_code']} "
+                    f"execution_status={item['execution_status']} "
+                    f"detector_outcome={item['detector_outcome']}\n"
+                )
+
+        summary = _summary(settings.target, items)
+        (output_dir / SUMMARY_FILENAME).write_text(
+            json.dumps(summary, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        ledger.stage(stage.id).items = list(items)
+
+        failed = [item for item in items if not item["executed"]]
+        if failed:
+            failed_items = [
+                {
+                    "id": item["id"],
+                    "exit_code": item["exit_code"],
+                    "reason": item["failure_reason"],
+                }
+                for item in failed
+            ]
+            detail = f"stage '{stage.id}' failed for items: " + ", ".join(
+                f"{item['id']} (exit_code={item['exit_code']})" for item in failed
+            )
+            with stage_log.open("a", encoding="utf-8") as log:
+                log.write(detail + "\n")
+            raise ExecuteError("item_failures", detail, failed_items=failed_items)
+
+    def _run_item(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        settings: ExecuteSettings,
+        package: Path,
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        item_id = package.name
+        run_dir = output_dir.resolve() / item_id
+        argv = self.item_argv(settings, package, run_dir)
+        log_path = ledger.stage_item_log_path(stage.id, item_id)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        runner = self.command_runner or _run_command
+        exit_code = runner(
+            argv,
+            settings.producer_root,
+            log_path,
+            settings.item_timeout_s,
+        )
+        record: dict[str, Any] = {
+            "id": item_id,
+            "argv": list(argv),
+            "exit_code": exit_code,
+            "log_path": str(log_path),
+            "package_dir": str(package),
+            "run_dir": str(run_dir),
+        }
+        record.update(_item_outcome(run_dir, exit_code))
+        return record
+
+
+def _author_output(ledger: RunRecord) -> Path:
+    return ledger.stage_dir(_INPUT_STAGE) / "output"
+
+
+def _producer_path(producer_root: Path, value: Any, name: str) -> Path:
+    if not isinstance(value, str) or not value:
+        raise ConfigError(f"execute {name} must be a non-empty string")
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else producer_root / path
+
+
+def _read_object(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Read a JSON object, returning an error description instead of raising."""
+
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return None, f"{path.name} is unreadable: {type(error).__name__}"
+    if not isinstance(document, dict):
+        return None, f"{path.name} is not a JSON object"
+    return document, None
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _receipt_fields(receipt: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract the recorded measurement fields; absent fields become null."""
+
+    observation = _mapping(receipt.get("observation"))
+    rich_result = _mapping(receipt.get("rich_result"))
+    detector = _mapping(receipt.get("detector"))
+    judge_value = receipt.get("judge")
+    judge = None
+    if isinstance(judge_value, Mapping):
+        judge = {
+            "verdict": _text(_mapping(judge_value.get("output")).get("verdict")),
+            "reason": _text(judge_value.get("reason")),
+        }
+    return {
+        "execution_status": _text(receipt.get("status")),
+        "detector_outcome": _text(observation.get("outcome"))
+        or _text(rich_result.get("outcome")),
+        "judge": judge,
+        "package_digest": _text(receipt.get("package_digest")),
+        "detector_digest": _text(receipt.get("detector_digest"))
+        or _text(detector.get("source_digest")),
+        "incomplete_reason": _text(receipt.get("incomplete_reason")),
+    }
+
+
+def _preflight_reason(preflight: Mapping[str, Any]) -> str | None:
+    for key in _PREFLIGHT_REASON_KEYS:
+        reason = _text(preflight.get(key))
+        if reason is not None:
+            return reason
+    rejection = _mapping(preflight.get("rejection"))
+    return _text(rejection.get("reason")) or _text(rejection.get("code"))
+
+
+def _item_outcome(run_dir: Path, exit_code: int) -> dict[str, Any]:
+    """Classify one launcher attempt from the files in its run directory."""
+
+    outcome: dict[str, Any] = {
+        "executed": False,
+        "execution_status": None,
+        "detector_outcome": None,
+        "judge": None,
+        "package_digest": None,
+        "detector_digest": None,
+        "incomplete_reason": None,
+        "receipt_sha256": None,
+        "preflight_reason": None,
+        "failure_reason": None,
+    }
+    receipt_path = run_dir / "receipt.json"
+    preflight_path = run_dir / "preflight.json"
+    if receipt_path.is_file():
+        outcome["receipt_sha256"] = hashlib.sha256(
+            receipt_path.read_bytes()
+        ).hexdigest()
+        receipt, error = _read_object(receipt_path)
+        if receipt is not None:
+            outcome.update(_receipt_fields(receipt))
+            outcome["executed"] = True
+            return outcome
+        outcome["failure_reason"] = error
+        return outcome
+    if preflight_path.is_file():
+        preflight, error = _read_object(preflight_path)
+        reason = _preflight_reason(preflight) if preflight is not None else error
+        outcome["preflight_reason"] = reason
+        outcome["failure_reason"] = (
+            f"preflight rejected: {reason}"
+            if reason
+            else "preflight rejected without a recorded reason"
+        )
+        return outcome
+    outcome["failure_reason"] = (
+        f"launcher exited with code {exit_code} without writing "
+        "receipt.json or preflight.json"
+    )
+    return outcome
+
+
+def _summary(target: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    executed = [item for item in items if item["executed"]]
+    return {
+        "schema": SUMMARY_SCHEMA,
+        "target": target,
+        "counts": {
+            "packages": len(items),
+            "executed": len(executed),
+            "failed": len(items) - len(executed),
+            "execution_status": dict(
+                sorted(
+                    Counter(
+                        item["execution_status"] or "unknown" for item in executed
+                    ).items()
+                )
+            ),
+            "detector_outcome": dict(
+                sorted(
+                    Counter(
+                        item["detector_outcome"] or "unknown" for item in executed
+                    ).items()
+                )
+            ),
+        },
+        "failed_ids": [str(item["id"]) for item in items if not item["executed"]],
+        "items": [dict(item) for item in items],
+    }
+
+
+def make_execute_runner(
+    config: ProjectsConfig,
+    target_bundle: TargetBundle | None,
+    *,
+    extra_argv: Sequence[str] = (),
+    command_runner: CommandRunner | None = None,
+) -> ExecuteRunner:
+    """Build the hub-owned execute stage function."""
+
+    return ExecuteRunner(
+        config=config,
+        target_bundle=target_bundle,
+        extra_argv=extra_argv,
+        command_runner=command_runner,
+    )
+
+
+__all__ = [
+    "ExecuteError",
+    "ExecuteRunner",
+    "ExecuteSettings",
+    "SUMMARY_FILENAME",
+    "make_execute_runner",
+]

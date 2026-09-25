@@ -1,8 +1,14 @@
 # asago-orch
-Check the environment and target bundle:
+
 `asago-orch` is the hub for the Asago scenario-evaluation pipeline. It runs
 the configured stages in order, records each attempt, captures repository pins,
+and reuses verified outputs from earlier runs.
+
+Check the environment and target bundle:
+
+```bash
 uv run asago-orch doctor --target airbnb
+```
 
 ## Ownership
 
@@ -21,9 +27,18 @@ capture evidence plus top-level `execution-target-profile.json` and
 `runtime-context.json`; its model profiles come from the discover settings.
 `author` fans out one consumer invocation per sorted
 `scenarios/<SCN-ID>.yaml` handoff and requires its matching `.feature` file.
+`execute` runs the producer's `scripts/qualification/run_fresh_package_live.py`
+once per author package (`<SCN-ID>/manifest.json`, in name order) against the
+selected target, with the pinned Garak runtime. The launcher starts and stops
+the gateway and target itself. Each launcher run directory is
+`stages/execute/output/<SCN-ID>/`, and `stages/execute/output/summary.json`
+counts packages by execution status and detector outcome. A package counts as
+executed when its `receipt.json` exists, whatever the detector outcome; a
+package without a receipt fails the stage after the remaining packages run.
+Unresolved scenarios have no package directory and are not executed.
 `doctor` checks the configured authority and mirror contract files and lock
-digests. The hub currently blocks `execute` and `score` because their
-in-process runners are not implemented.
+digests, plus the Garak checkout revision. The hub currently blocks `score`
+because its in-process runner is not implemented.
 
 ## Setup
 
@@ -38,6 +53,21 @@ Their default locations, interpreters, and `path_env` overrides are in
 `config/projects.yaml`; use the gitignored `config/projects.local.yaml` overlay
 for machine-specific changes. Run `uv sync --locked` in each component checkout.
 Run `asago-orch doctor` before a live run.
+
+Build the pinned Garak runtime that `execute` passes to the launcher:
+
+```bash
+./scripts/setup-garak.sh
+```
+
+The script reads `tools.garak` from `config/projects.yaml`. It creates
+`.runtime/garak/checkout` at the pinned revision, with `origin` set to the
+trustyai-explainability GitHub repository, and `.runtime/garak/venv` (Python
+3.12, `uv`) with Garak installed editable from that checkout under
+`config/garak-constraints.txt`. The Garak child process imports only `garak`
+and its `openai` dependency. The script is idempotent. Set `GARAK_SOURCE` to a
+local clone that contains the revision to avoid a network fetch. Override the
+paths with `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
 
 ## Commands
 
@@ -60,9 +90,9 @@ uv run asago-orch plan --target airbnb --from generate --to author
 ```
 
 `plan` is read-only: it resolves and prints commands without creating a
-directory under `runs/`. Foreach stages print one command template and note
-that they run once per matched item; generated items are not available during
-planning.
+directory under `runs/`. Foreach stages and `execute` print one command
+template and note that they run once per matched item or package; generated
+items are not available during planning.
 
 Run the configured pipeline for one of the local mini-agent targets. The hub
 resolves the gold-free bundle inputs and records their digests:
@@ -72,8 +102,10 @@ uv run asago-orch run --target airbnb --to author
 ```
 
 Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
-Resume with verified reuse:
-`uv run asago-orch run --from execute --to score --reuse runs/<run-id>`.
+Run only `execute`, reusing verified earlier outputs:
+`uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
+Pass the same `--target` as the reused run; the author stage in that run must
+have succeeded.
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
@@ -95,8 +127,11 @@ pin, so current code and configuration can differ.
 
 The hub fingerprints each executed attempt from the stage id, unresolved
 command template plus stage arguments, read-stage output tree digests, and the
-owner repository's commit, dirty flag, and dirty-worktree diff digest. A failed
-attempt also records its failure kind and exit code. Before execution, it scans
+owner repository's commit, dirty flag, and dirty-worktree diff digest. The
+`execute` fingerprint also includes the same state for the producer and target
+repositories, plus the configured tool revisions, because it runs their code. A
+failed attempt also records its failure kind and exit code; per-item stages
+record the failed item ids and exit codes. Before execution, it scans
 `runs/*/stages/*/stage.json`; two matching failures block the third attempt
 with `failure.kind=loop_guard`. Successful, blocked, reused, and not-attempted
 records do not count. Pass `--retry` only with a stated reason.

@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from asago_orch.__main__ import (
+    _check_tool,
     build_parser,
     command_doctor,
     command_pins,
@@ -21,7 +22,7 @@ from asago_orch.__main__ import (
     command_run,
     parse_stage_args,
 )
-from asago_orch.config import ConfigError, load_config
+from asago_orch.config import ConfigError, Tool, load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -146,7 +147,7 @@ def test_run_rejects_reuse_without_from(config) -> None:
         command_run(args)
 
 
-def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
+def test_shipped_plan_resolves_commands_and_blocks_score(
     config, tmp_path: Path, capsys
 ) -> None:
     args = build_parser().parse_args(
@@ -178,9 +179,11 @@ def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
         )
         in output
     )
-    assert "BLOCKED execute" in output
+    assert "BLOCKED execute" not in output
+    assert "run_fresh_package_live.py" in output
+    assert "--target airbnb" in output
+    assert "note: runs once per author package directory" in output
     assert "BLOCKED score" in output
-    assert "hub stage 'execute' is not implemented yet" in output
     assert "hub stage 'score' is not implemented yet" in output
 
 
@@ -329,3 +332,35 @@ def test_unknown_stage_fails_closed_and_lists_known_stages(config) -> None:
 def test_no_stage_args_yields_an_empty_mapping(config) -> None:
     assert parse_stage_args(None, config) == {}
     assert parse_stage_args([], config) == {}
+
+
+def test_doctor_tool_check_reports_missing_runtime_and_wrong_revision(
+    tmp_path: Path,
+) -> None:
+    missing = Tool(
+        key="garak",
+        repository="https://example.invalid/garak.git",
+        revision="0" * 40,
+        interpreter=tmp_path / "absent" / "python",
+        checkout=tmp_path / "absent-checkout",
+    )
+    state, problem, warning = _check_tool(missing)
+    assert state.startswith("MISSING")
+    assert problem is None
+    assert "setup-garak.sh" in warning
+
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    interpreter = tmp_path / "python"
+    interpreter.write_text("", encoding="utf-8")
+    not_a_repository = Tool(
+        key="garak",
+        repository="https://example.invalid/garak.git",
+        revision="0" * 40,
+        interpreter=interpreter,
+        checkout=checkout,
+    )
+    state, problem, warning = _check_tool(not_a_repository)
+    assert state.startswith("REVISION")
+    assert "expected " + "0" * 40 in problem
+    assert warning is None
