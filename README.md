@@ -112,7 +112,10 @@ The hub keeps path-based gold isolation and adds a content-based guard. Before
 each non-score stage, the guard compares bundle and upstream files with the
 configured answer corpus by raw digest, canonical JSON/YAML digest, large
 subtrees, and long strings. A match blocks the stage without printing answer
-content. The score stage remains exempt.
+content. An upstream subtree or long string made only of values from the
+target bundle does not count, because the stage already received that content;
+bundle files and whole-file matches get no such allowance. The score stage
+remains exempt.
 
 `data/gold/` is a scoring input. Only the `score` stage may reference it.
 Configuration rejects `{gold}` in other stages, and runtime checks reject

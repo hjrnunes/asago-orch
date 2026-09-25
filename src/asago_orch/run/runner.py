@@ -1076,16 +1076,24 @@ class RunRunner:
         if stage.id == "score":
             return
         guard = self.gold_guard or GoldGuard.from_config(self.config)
-        candidates: list[Path] = []
+        bundle_candidates: list[Path] = []
+        supplied: tuple[Path, ...] = ()
         if self.target_bundle is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            candidates.extend(self.target_bundle.files_for(target_keys))
+            bundle_candidates.extend(self.target_bundle.files_for(target_keys))
+            supplied = self.target_bundle.used_files()
+        stage_candidates: list[Path] = []
         for directory in input_dirs.values():
             if directory.is_dir():
-                candidates.extend(
+                stage_candidates.extend(
                     path for path in directory.rglob("*") if path.is_file()
                 )
-        matches = guard.scan(candidates)
+        # Bundle files are the trusted root, so they get no allowance; upstream
+        # outputs may repeat bundle content they were given.
+        matches = (
+            *guard.scan(bundle_candidates),
+            *guard.scan(stage_candidates, supplied_inputs=supplied),
+        )
         if matches:
             match = matches[0]
             raise GoldGuardError(match.detail(guard.gold_dir))

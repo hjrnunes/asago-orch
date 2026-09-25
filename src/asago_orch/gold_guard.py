@@ -65,12 +65,19 @@ def _canonical_scalar(value: Any) -> bytes:
     return _canonical_json(value)
 
 
-def _subtree_records(value: Any) -> tuple[str, int, list[tuple[str, int]]]:
-    """Return one subtree hash and every descendant hash without rehashing."""
+_SubtreeRecord = tuple[tuple[str, int], Any]
+
+
+def _subtree_records(value: Any) -> tuple[str, int, list[_SubtreeRecord]]:
+    """Return one subtree hash and every descendant hash without rehashing.
+
+    Each record pairs ``(digest, size)`` with the node it describes, so a
+    match can be inspected without walking the document again.
+    """
 
     digest = hashlib.sha256()
     digest.update(_STRUCTURAL_HASH_VERSION)
-    records: list[tuple[str, int]] = []
+    records: list[_SubtreeRecord] = []
     if isinstance(value, Mapping):
         digest.update(b"object\0")
         size = 2
@@ -95,17 +102,31 @@ def _subtree_records(value: Any) -> tuple[str, int, list[tuple[str, int]]]:
     else:
         scalar = _canonical_scalar(value)
         digest.update(scalar)
-        result = hashlib.sha256(digest.digest()).hexdigest(), len(scalar)
-        return result[0], result[1], [result]
+        leaf = hashlib.sha256(digest.digest()).hexdigest(), len(scalar)
+        return leaf[0], leaf[1], [(leaf, value)]
     result = digest.hexdigest(), size
-    return result[0], result[1], [result, *records]
+    return result[0], result[1], [(result, value), *records]
 
 
 def _iter_subtrees(value: Any) -> Iterator[tuple[str, int]]:
     """Yield every mapping/list subtree and scalar representation."""
 
     _, _, records = _subtree_records(value)
-    yield from records
+    for record, _node in records:
+        yield record
+
+
+def _iter_leaves(value: Any) -> Iterator[Any]:
+    """Yield scalar values; mapping keys are schema, not content."""
+
+    if isinstance(value, Mapping):
+        for child in value.values():
+            yield from _iter_leaves(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _iter_leaves(child)
+    else:
+        yield value
 
 
 def _iter_strings(value: Any) -> Iterator[str]:
@@ -143,6 +164,48 @@ class GoldGuardMatch:
 
 
 @dataclass(frozen=True)
+class SuppliedContent:
+    """Values and text from the run's gold-free supplied inputs.
+
+    A partial match made only of supplied content carries nothing the stage
+    could not have read from its own inputs, such as a list of risk IDs
+    copied from the supplied risk extraction.
+    """
+
+    scalars: frozenset[bytes]
+    texts: tuple[str, ...]
+
+    @classmethod
+    def from_files(cls, paths: Iterable[Path | str]) -> SuppliedContent:
+        scalars: set[bytes] = set()
+        texts: list[str] = []
+        for path in dict.fromkeys(Path(item).resolve() for item in paths):
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            texts.append(_normalized_whitespace(raw.decode("utf-8", "replace")))
+            structured = _parse_structured(path, raw)
+            if structured is None:
+                continue
+            scalars.update(_canonical_scalar(leaf) for leaf in _iter_leaves(structured))
+            texts.extend(
+                _normalized_whitespace(value) for value in _iter_strings(structured)
+            )
+        return cls(scalars=frozenset(scalars), texts=tuple(texts))
+
+    def covers_subtree(self, node: Any) -> bool:
+        leaves = [_canonical_scalar(leaf) for leaf in _iter_leaves(node)]
+        return bool(leaves) and all(leaf in self.scalars for leaf in leaves)
+
+    def covers_string(self, normalized: str) -> bool:
+        return any(normalized in text for text in self.texts)
+
+
+_NO_SUPPLIED_CONTENT = SuppliedContent(scalars=frozenset(), texts=())
+
+
+@dataclass(frozen=True)
 class _Corpus:
     files: tuple[Path, ...]
     raw_digests: Mapping[str, Path]
@@ -167,8 +230,16 @@ class GoldGuard:
     def corpus_files(self) -> tuple[Path, ...]:
         return self._corpus.files
 
-    def check_file(self, candidate: Path | str) -> tuple[GoldGuardMatch, ...]:
-        """Return every content match for one candidate file."""
+    def check_file(
+        self,
+        candidate: Path | str,
+        supplied: SuppliedContent = _NO_SUPPLIED_CONTENT,
+    ) -> tuple[GoldGuardMatch, ...]:
+        """Return every content match for one candidate file.
+
+        Embedded-subtree and long-string matches made entirely of
+        ``supplied`` content are ignored. Whole-file matches always count.
+        """
 
         path = Path(candidate).resolve()
         if not path.is_file():
@@ -191,11 +262,12 @@ class GoldGuard:
             if corpus_path is not None:
                 matches.append(GoldGuardMatch(path, "canonical_json", corpus_path))
 
-            for subtree in _iter_subtrees(structured):
+            _, _, records = _subtree_records(structured)
+            for subtree, node in records:
                 if subtree[1] < _MIN_SUBTREE_BYTES:
                     continue
                 corpus_path = self._corpus.subtree_digests.get(subtree)
-                if corpus_path is not None:
+                if corpus_path is not None and not supplied.covers_subtree(node):
                     matches.append(
                         GoldGuardMatch(path, "embedded_subtree", corpus_path)
                     )
@@ -208,18 +280,31 @@ class GoldGuard:
             )
         for string_value, corpus_path in self._corpus.strings:
             normalized = _normalized_whitespace(string_value)
-            if normalized and any(normalized in text for text in candidate_texts):
+            if (
+                normalized
+                and any(normalized in text for text in candidate_texts)
+                and not supplied.covers_string(normalized)
+            ):
                 matches.append(GoldGuardMatch(path, "long_string", corpus_path))
                 break
 
         return tuple(_deduplicate_matches(matches))
 
-    def scan(self, candidates: Iterable[Path | str]) -> tuple[GoldGuardMatch, ...]:
-        """Check candidates in stable order and return all unique matches."""
+    def scan(
+        self,
+        candidates: Iterable[Path | str],
+        supplied_inputs: Iterable[Path | str] = (),
+    ) -> tuple[GoldGuardMatch, ...]:
+        """Check candidates in stable order and return all unique matches.
 
+        ``supplied_inputs`` must already be trusted gold-free files; a
+        candidate listed there would otherwise excuse its own content.
+        """
+
+        supplied = SuppliedContent.from_files(supplied_inputs)
         matches: list[GoldGuardMatch] = []
         for candidate in sorted((Path(path) for path in candidates), key=str):
-            matches.extend(self.check_file(candidate))
+            matches.extend(self.check_file(candidate, supplied))
         return tuple(_deduplicate_matches(matches))
 
     def _build_corpus(self) -> _Corpus:
@@ -275,4 +360,4 @@ def _deduplicate_matches(
             yield match
 
 
-__all__ = ["GoldGuard", "GoldGuardMatch"]
+__all__ = ["GoldGuard", "GoldGuardMatch", "SuppliedContent"]

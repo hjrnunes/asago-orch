@@ -839,6 +839,70 @@ def test_content_gold_guard_blocks_upstream_answer_before_authoring(
     assert run.stage("author").failure["kind"] == "gold_guard"
 
 
+@pytest.mark.parametrize("extra_value", [None, "unsupplied-gold-value"])
+def test_content_gold_guard_allows_upstream_output_that_repeats_bundle_values(
+    tmp_path: Path, extra_value: str | None
+) -> None:
+    _, config = _load_target_fake(tmp_path)
+    ids = [f"supplied-risk-identifier-{index:02d}" for index in range(12)]
+    gold_ids = ids if extra_value is None else [*ids, extra_value]
+    gold = tmp_path / "data" / "gold"
+    gold.mkdir(parents=True)
+    (gold / "answer.yaml").write_text(
+        yaml.safe_dump({"loss": {"risks": gold_ids}}), encoding="utf-8"
+    )
+    target = config.target_bundle("demo")
+    target.file("risk_extraction").write_text(
+        json.dumps([{"id": value} for value in ids]), encoding="utf-8"
+    )
+    derived = yaml.safe_dump({"analysis": {"loss": {"risks": gold_ids}}})
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["gold_guard"] = {"answers": ["*.yaml"]}
+    document["stages"][0]["argv"][2] = (
+        "from pathlib import Path; "
+        f"Path(r'{{output_dir}}/generated.yaml').write_text({derived!r}); "
+        "Path(r'{output_dir}/generated.txt').write_text('generated')"
+    )
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(config.source)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run, target_bundle=config.target_bundle("demo")).execute(
+        to_stage="author"
+    )
+
+    assert result.succeeded[0] == "generate"
+    if extra_value is None:
+        assert "author" in result.succeeded
+    else:
+        assert result.blocked == ("author",)
+        assert run.stage("author").failure["kind"] == "gold_guard"
+
+
+def test_content_gold_guard_gives_bundle_files_no_allowance(tmp_path: Path) -> None:
+    _, config = _load_target_fake(tmp_path)
+    gold = tmp_path / "data" / "gold"
+    gold.mkdir(parents=True)
+    answer = "gold-only answer sentence that must never reach generation " * 3
+    (gold / "answer.yaml").write_text(
+        yaml.safe_dump({"answer": answer}), encoding="utf-8"
+    )
+    target = config.target_bundle("demo")
+    target.file("use_case").write_text(f"Use case.\n{answer}\n", encoding="utf-8")
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["gold_guard"] = {"answers": ["*.yaml"]}
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(config.source)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run, target_bundle=config.target_bundle("demo")).execute(
+        to_stage="generate"
+    )
+
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").failure["kind"] == "gold_guard"
+
+
 def test_missing_hub_runner_is_recorded_as_not_implemented(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()
