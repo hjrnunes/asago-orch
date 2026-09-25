@@ -81,6 +81,8 @@ def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
             "plan",
             "--config",
             str(config.source),
+            "--target",
+            "airbnb",
             "--runs-dir",
             str(tmp_path),
         ]
@@ -107,6 +109,34 @@ def test_shipped_plan_resolves_commands_and_blocks_unimplemented_stages(
     assert "BLOCKED score" in output
     assert "hub stage 'execute' is not implemented yet" in output
     assert "hub stage 'score' is not implemented yet" in output
+
+
+def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> None:
+    args = build_parser().parse_args(
+        [
+            "run",
+            "--target",
+            "airbnb",
+            "--to",
+            "generate",
+            "--dry-run",
+            "--runs-dir",
+            str(tmp_path),
+        ]
+    )
+
+    assert command_run(args) == 0
+
+    path_line = next(
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("path:")
+    )
+    document = json.loads(
+        (Path(path_line.split(":", 1)[1].strip()) / "run.json").read_text()
+    )
+    assert document["target"]["id"] == "airbnb"
+    assert document["target"]["files"]["airbnb/qualification-facts.yaml"]["sha256"]
 
 
 def test_pins_prints_json_without_writing_a_lock(config, capsys) -> None:

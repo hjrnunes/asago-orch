@@ -21,6 +21,13 @@ CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess"})
+TARGET_INPUT_KEYS = (
+    "use_case",
+    "risk_extraction",
+    "sssom",
+    "qualification_facts",
+    "runtime_contract",
+)
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -85,6 +92,109 @@ class Tool:
 
 
 @dataclass(frozen=True)
+class TargetBundle:
+    """One gold-free, pinned input bundle for a local target."""
+
+    key: str
+    root: Path
+    manifest: Path
+    inputs: Mapping[str, Path]
+
+    @classmethod
+    def load(cls, root: Path, key: str) -> TargetBundle:
+        """Load and validate one target manifest and its referenced files."""
+
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
+            raise ConfigError(f"invalid target id: {key!r}")
+        bundle_root = (root / key).resolve()
+        manifest = bundle_root / "target.yaml"
+        if not manifest.is_file():
+            raise ConfigError(f"target bundle '{key}' is missing: {manifest}")
+        try:
+            document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            raise ConfigError(f"target bundle '{key}' manifest is invalid") from exc
+        entry = _as_mapping(document, f"target bundle '{key}'")
+        if entry.get("schema_version") != "target-bundle-v1":
+            raise ConfigError(
+                f"target bundle '{key}' has unsupported schema_version: "
+                f"{entry.get('schema_version')!r}"
+            )
+        if entry.get("target") != key:
+            raise ConfigError(
+                f"target bundle '{key}' manifest target does not match its id"
+            )
+        raw_inputs = _as_mapping(entry.get("inputs"), f"target bundle '{key}'.inputs")
+        missing = [name for name in TARGET_INPUT_KEYS if name not in raw_inputs]
+        if missing:
+            raise ConfigError(
+                f"target bundle '{key}' is missing inputs: {', '.join(missing)}"
+            )
+        unknown = sorted(set(raw_inputs) - set(TARGET_INPUT_KEYS))
+        if unknown:
+            raise ConfigError(
+                f"target bundle '{key}' has unknown inputs: {', '.join(unknown)}"
+            )
+
+        inputs: dict[str, Path] = {}
+        for input_key in TARGET_INPUT_KEYS:
+            raw_path = raw_inputs[input_key]
+            if not isinstance(raw_path, str) or not raw_path:
+                raise ConfigError(
+                    f"target bundle '{key}'.inputs.{input_key} "
+                    "must be a non-empty string"
+                )
+            input_path = (root / raw_path).resolve()
+            if not input_path.is_relative_to(root.resolve()):
+                raise ConfigError(
+                    f"target bundle '{key}'.inputs.{input_key} escapes "
+                    f"the bundle root: {raw_path}"
+                )
+            if not input_path.is_file():
+                raise ConfigError(
+                    f"target bundle '{key}'.inputs.{input_key} is missing: {input_path}"
+                )
+            inputs[input_key] = input_path
+        return cls(key=key, root=root.resolve(), manifest=manifest, inputs=inputs)
+
+    def file(self, key: str) -> Path:
+        """Return one named input path, or fail closed."""
+
+        try:
+            return self.inputs[key]
+        except KeyError:
+            known = ", ".join(TARGET_INPUT_KEYS)
+            raise ConfigError(
+                f"target bundle '{self.key}' has no input '{key}' (known: {known})"
+            ) from None
+
+    def files(self) -> tuple[Path, ...]:
+        """Return the manifest and the input files referenced by this bundle."""
+
+        return self.used_files()
+
+    def used_files(self) -> tuple[Path, ...]:
+        """Return unique files consumed by this target, in stable order."""
+
+        return tuple(dict.fromkeys((self.manifest, *self.inputs.values())))
+
+    def files_for(self, keys: Iterable[str]) -> tuple[Path, ...]:
+        """Return the manifest and only the named target input files."""
+
+        return tuple(dict.fromkeys((self.manifest, *(self.file(key) for key in keys))))
+
+    def all_files(self) -> tuple[Path, ...]:
+        """Return every file beneath the shared target-bundle root."""
+
+        return tuple(sorted(path for path in self.root.rglob("*") if path.is_file()))
+
+    def relative_path(self, path: Path) -> str:
+        """Return a stable path relative to the shared bundle root."""
+
+        return path.resolve().relative_to(self.root).as_posix()
+
+
+@dataclass(frozen=True)
 class Stage:
     """One step in the run pipeline."""
 
@@ -101,6 +211,7 @@ class Stage:
         config: ProjectsConfig,
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
+        target_bundle: TargetBundle | None = None,
     ) -> tuple[str, ...]:
         """Substitute configured interpreter, repository, and output paths.
 
@@ -115,6 +226,7 @@ class Stage:
                 config,
                 output_dir=output_dir,
                 input_dirs=input_dirs,
+                target_bundle=target_bundle,
             )
             for part in self.argv
         )
@@ -126,6 +238,7 @@ class Stage:
         *,
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
+        target_bundle: TargetBundle | None = None,
     ) -> str:
         """Resolve placeholders in one configured or caller-supplied argument."""
 
@@ -159,6 +272,18 @@ class Stage:
                         "on the score stage"
                     )
                 return str(config.gold_dir)
+            if kind == "target":
+                if key is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': placeholder '{match.group(0)}' "
+                        "requires an input key"
+                    )
+                if target_bundle is None:
+                    raise ConfigError(
+                        f"stage '{self.id}': target placeholder "
+                        f"'{match.group(0)}' requires --target"
+                    )
+                return str(target_bundle.file(key).resolve())
             if kind == "python":
                 if key is None:
                     raise ConfigError(
@@ -186,6 +311,18 @@ class Stage:
 
         return _PLACEHOLDER.sub(replace, value)
 
+    def target_keys(self, extra_values: Iterable[str] = ()) -> tuple[str, ...]:
+        """Return target-input keys referenced by this stage template."""
+
+        keys: list[str] = []
+        for value in (*self.argv, *extra_values):
+            keys.extend(
+                match.group(2)
+                for match in _PLACEHOLDER.finditer(str(value))
+                if match.group(1) == "target" and match.group(2) is not None
+            )
+        return tuple(dict.fromkeys(keys))
+
 
 @dataclass(frozen=True)
 class ProjectsConfig:
@@ -200,6 +337,8 @@ class ProjectsConfig:
     consumer_contract_lock: Path | None
     consumer_upstream_lock: Path | None
     gold_dir: Path
+    gold_guard_answers: tuple[str, ...]
+    target_bundle_root: Path
     source: Path
 
     def repository(self, key: str) -> Repository:
@@ -218,6 +357,11 @@ class ProjectsConfig:
 
     def has_stage(self, stage_id: str) -> bool:
         return any(stage.id == stage_id for stage in self.stages)
+
+    def target_bundle(self, key: str) -> TargetBundle:
+        """Load one configured target bundle."""
+
+        return TargetBundle.load(self.target_bundle_root, key)
 
     def interpreter_for(self, key: str) -> str:
         """Resolve a ``{python:key}`` placeholder for a repository or a tool."""
@@ -285,6 +429,13 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         base,
         "gold_dir",
     )
+    gold_guard_answers = _load_gold_guard_answers(document.get("gold_guard", {}))
+    target_bundles = _as_mapping(document.get("target_bundles", {}), "target_bundles")
+    target_bundle_root = _resolve_path(
+        target_bundles.get("root", "data/targets"),
+        base,
+        "target_bundles.root",
+    )
 
     contract = _as_mapping(document.get("contract", {}), "contract")
     producer_lock = _repo_relative(
@@ -307,6 +458,8 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         consumer_contract_lock=consumer_lock,
         consumer_upstream_lock=upstream_lock,
         gold_dir=gold_dir,
+        gold_guard_answers=gold_guard_answers,
+        target_bundle_root=target_bundle_root,
         source=config_path,
     )
 
@@ -393,6 +546,20 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
     return tools
 
 
+def _load_gold_guard_answers(raw: Any) -> tuple[str, ...]:
+    """Validate configured gold-answer globs without broadening the corpus."""
+
+    if raw is None:
+        return ()
+    entry = _as_mapping(raw, "gold_guard")
+    answers = entry.get("answers", [])
+    if not isinstance(answers, (list, tuple)) or any(
+        not isinstance(item, str) or not item for item in answers
+    ):
+        raise ConfigError("gold_guard.answers must be a list of strings")
+    return tuple(answers)
+
+
 def _load_stages(raw: Any) -> tuple[Stage, ...]:
     if not isinstance(raw, list) or not raw:
         raise ConfigError("stages must be a non-empty list")
@@ -441,6 +608,13 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
                     raise ConfigError(
                         f"{where}.input placeholder must name a stage in reads"
                     )
+                if (
+                    match.group(1) == "target"
+                    and match.group(2) not in TARGET_INPUT_KEYS
+                ):
+                    raise ConfigError(
+                        f"{where}.target placeholder must name a target input"
+                    )
         stages.append(
             Stage(
                 id=stage_id,
@@ -464,6 +638,8 @@ __all__ = [
     "Repository",
     "STAGE_MODES",
     "Stage",
+    "TARGET_INPUT_KEYS",
+    "TargetBundle",
     "Tool",
     "default_config_path",
     "load_config",

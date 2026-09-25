@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.gold_guard import GoldGuard
 from asago_orch.run.record import (
     STAGE_FILENAME,
     RunRecord,
@@ -22,6 +23,7 @@ from asago_orch.run.record import (
     StageRecord,
     output_digest,
     read_run,
+    sha256_file,
 )
 
 StageFunction = Callable[[Stage, RunRecord], None]
@@ -29,6 +31,10 @@ StageFunction = Callable[[Stage, RunRecord], None]
 
 class GoldLeakError(ConfigError):
     """A stage command attempts to access the configured gold directory."""
+
+
+class GoldGuardError(ConfigError):
+    """A stage input contains content from the configured gold corpus."""
 
 
 def _with_interpreter_bin(interpreter: str, path: str) -> str:
@@ -108,6 +114,8 @@ class RunRunner:
     stage_timeout: float = 3600.0
     dry_run: bool = False
     retry: bool = False
+    target_bundle: TargetBundle | None = None
+    gold_guard: GoldGuard | None = None
 
     def select_range(
         self,
@@ -236,6 +244,8 @@ class RunRunner:
                 )
                 continue
 
+            inputs: list[dict[str, Any]] = []
+            argv: tuple[str, ...] = ()
             try:
                 if self.dry_run:
                     input_dirs = {
@@ -247,9 +257,23 @@ class RunRunner:
                 inputs = self._input_records(stage, input_dirs)
                 argv = self._argv(stage, input_dirs)
                 self._check_gold_argv(stage, argv)
+                self._check_gold_inputs(stage, input_dirs)
             except (ConfigError, RunRecordError) as exc:
-                kind = "gold_leak" if isinstance(exc, GoldLeakError) else "dependency"
-                outcome = self._record_blocked(stage, str(exc), kind=kind)
+                if isinstance(exc, GoldLeakError):
+                    kind = "gold_leak"
+                elif isinstance(exc, GoldGuardError):
+                    kind = "gold_guard"
+                elif isinstance(exc, ConfigError):
+                    kind = "config"
+                else:
+                    kind = "dependency"
+                outcome = self._record_blocked(
+                    stage,
+                    str(exc),
+                    kind=kind,
+                    argv=argv,
+                    inputs=inputs,
+                )
                 outcomes.append(outcome)
                 blocked.append(stage.id)
                 if stop_on_failure:
@@ -559,7 +583,16 @@ class RunRunner:
         read_digests = {
             str(item["stage"]): (item.get("output_digest") or {}).get("tree_sha256")
             for item in inputs
+            if "stage" in item
         }
+        bundle_digests = {
+            str(item["path"]): item.get("sha256")
+            for item in inputs
+            if item.get("kind") == "target_bundle"
+        }
+        read_digests.update(
+            {f"target_bundle:{path}": digest for path, digest in bundle_digests.items()}
+        )
         owner_pin = self.ledger.pins.repositories.get(stage.owner)
         dirty_diff_sha256 = None
         if owner_pin is not None and owner_pin.dirty:
@@ -573,6 +606,7 @@ class RunRunner:
                 *(str(value) for value in self.extra_argv.get(stage.id, ())),
             ],
             "read_tree_sha256": read_digests,
+            "read_bundle_sha256": bundle_digests,
             "owner_repository": {
                 "commit": owner_pin.commit if owner_pin is not None else None,
                 "dirty": owner_pin.dirty if owner_pin is not None else None,
@@ -736,6 +770,19 @@ class RunRunner:
                     "output_digest": source.output_digest,
                 }
             )
+        if self.target_bundle is not None:
+            target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
+            target_files = self.target_bundle.files_for(target_keys)
+            records.extend(
+                {
+                    "kind": "target_bundle",
+                    "target": self.target_bundle.key,
+                    "path": str(path),
+                    "sha256": sha256_file(path),
+                    "size": path.stat().st_size,
+                }
+                for path in target_files
+            )
         return records
 
     def _argv(
@@ -748,6 +795,7 @@ class RunRunner:
                 self.config,
                 self.ledger.stage_output_dir(stage.id),
                 input_dirs,
+                self.target_bundle,
             )
         )
         for value in self.extra_argv.get(stage.id, ()):
@@ -757,6 +805,7 @@ class RunRunner:
                     self.config,
                     output_dir=self.ledger.stage_output_dir(stage.id),
                     input_dirs=input_dirs,
+                    target_bundle=self.target_bundle,
                 )
             )
         return tuple(argv)
@@ -817,12 +866,38 @@ class RunRunner:
             except OSError:
                 continue
 
+    def _check_gold_inputs(
+        self,
+        stage: Stage,
+        input_dirs: Mapping[str, Path],
+    ) -> None:
+        """Reject answer content in all inputs before a non-score stage runs."""
+
+        if stage.id == "score":
+            return
+        guard = self.gold_guard or GoldGuard.from_config(self.config)
+        candidates: list[Path] = []
+        if self.target_bundle is not None:
+            target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
+            candidates.extend(self.target_bundle.files_for(target_keys))
+        for directory in input_dirs.values():
+            if directory.is_dir():
+                candidates.extend(
+                    path for path in directory.rglob("*") if path.is_file()
+                )
+        matches = guard.scan(candidates)
+        if matches:
+            match = matches[0]
+            raise GoldGuardError(match.detail(guard.gold_dir))
+
     def _record_blocked(
         self,
         stage: Stage,
         detail: str,
         *,
         kind: str,
+        argv: Sequence[str] = (),
+        inputs: list[dict[str, Any]] | None = None,
     ) -> StageOutcome:
         log_path = self.ledger.stage_log_path(stage.id)
         log_path.write_text(detail + "\n", encoding="utf-8")
@@ -831,7 +906,9 @@ class RunRunner:
             owner=stage.owner,
             mode=stage.mode,
             status="blocked",
+            argv=tuple(argv),
             cwd=str(self._cwd(stage)),
+            inputs=inputs or [],
             log_path=str(log_path),
             failure=self._failure(kind, detail, log_path),
         )

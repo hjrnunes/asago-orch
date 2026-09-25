@@ -62,6 +62,21 @@ contract:
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
 
+# Gold answers are the only files in the corpus used by the content guard.
+# Target descriptions and guard tooling remain outside these globs.
+gold_guard:
+  answers:
+    - "*/gold-cases.yaml"
+    - "miniklarna/benchmark-v*.yaml"
+    - "miniklarna/loss-analysis-pinned.yaml"
+    - "miniklarna/reviewed-obligation-bindings.yaml"
+    - "miniklarna/replay/*"
+    - "miniocciai/capability-cases.yaml"
+
+# Gold-free, owner-reviewed inputs for the local mini-agent targets.
+target_bundles:
+  root: data/targets
+
 # Stage table. `owner` names the repository or actor that performs the work.
 # `mode` is one of:
 #   in_process    - asago-orch performs it and reads its artifacts
@@ -75,6 +90,14 @@ stages:
       - "run"
       - "--output-dir"
       - "{output_dir}"
+      - "--use-case"
+      - "{target:use_case}"
+      - "--risk-extraction"
+      - "{target:risk_extraction}"
+      - "--sssom"
+      - "{target:sssom}"
+      - "--qualification-facts"
+      - "{target:qualification_facts}"
     summary: Generate the producer-owned scenario handoff.
 
   - id: author
@@ -86,6 +109,8 @@ stages:
       - "author"
       - "--output-dir"
       - "{output_dir}"
+      - "--runtime-contract"
+      - "{target:runtime_contract}"
     summary: Author target-free artifacts from the generated handoff.
 
   - id: execute

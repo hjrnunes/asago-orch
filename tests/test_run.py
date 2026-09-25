@@ -122,6 +122,42 @@ def _load_fake(tmp_path: Path, *, failing: str | None = None) -> tuple[Path, obj
     return root, load_config(path)
 
 
+def _load_target_fake(tmp_path: Path):
+    root, _ = _load_fake(tmp_path)
+    bundle_root = tmp_path / "data" / "targets" / "demo"
+    bundle_root.mkdir(parents=True)
+    for name in (
+        "use-case.txt",
+        "risk-extraction.json",
+        "sssom.tsv",
+        "qualification-facts.yaml",
+        "runtime-contract.json",
+    ):
+        (bundle_root / name).write_text(name, encoding="utf-8")
+    (bundle_root / "target.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "target-bundle-v1",
+                "target": "demo",
+                "inputs": {
+                    "use_case": "demo/use-case.txt",
+                    "risk_extraction": "demo/risk-extraction.json",
+                    "sssom": "demo/sssom.tsv",
+                    "qualification_facts": "demo/qualification-facts.yaml",
+                    "runtime_contract": "demo/runtime-contract.json",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    path = tmp_path / "config" / "projects.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["target_bundles"] = {"root": "data/targets"}
+    document["stages"][0]["argv"].append("{target:use_case}")
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return root, load_config(path)
+
+
 def _ledger(config, tmp_path: Path, *, run_id: str | None = None) -> RunRecord:
     return RunRecord.create(
         tmp_path / "runs",
@@ -316,6 +352,33 @@ def test_loop_guard_fingerprint_changes_with_input_digest(tmp_path: Path) -> Non
     assert result.failed == ("author",)
     assert changed.stage("author").failure["kind"] == "exit_code"
     assert changed.stage("author").fingerprint != first_fingerprint
+
+
+def test_target_bundle_is_recorded_and_changes_stage_fingerprint(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_target_fake(tmp_path)
+    target = config.target_bundle("demo")
+
+    first = _ledger(config, tmp_path, run_id="first")
+    first.target = {"id": "demo"}
+    first.write()
+    RunRunner(config, first, target_bundle=target).execute(to_stage="generate")
+    first_fingerprint = first.stage("generate").fingerprint
+    first_document = read_run(first.path)
+    assert first_document["target"]["id"] == "demo"
+    assert any(
+        item["kind"] == "target_bundle" for item in first.stage("generate").inputs
+    )
+
+    target.file("use_case").write_text("changed", encoding="utf-8")
+    second = _ledger(config, tmp_path, run_id="second")
+    result = RunRunner(
+        config, second, target_bundle=config.target_bundle("demo")
+    ).execute(to_stage="generate")
+
+    assert result.succeeded == ("generate",)
+    assert second.stage("generate").fingerprint != first_fingerprint
 
 
 def test_loop_guard_does_not_count_blocked_or_reused_records(
@@ -532,6 +595,31 @@ def test_runtime_gold_leak_blocks_subprocess_before_it_runs(
     assert run.stage("generate").failure["kind"] == "gold_leak"
     assert "gold" in run.stage("generate").failure["detail"]
     assert not marker.exists()
+
+
+def test_content_gold_guard_blocks_upstream_answer_before_authoring(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_fake(tmp_path)
+    gold = tmp_path / "data" / "gold"
+    gold.mkdir(parents=True)
+    answer = "answer: leaked\n"
+    (gold / "answer.yaml").write_text(answer, encoding="utf-8")
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["gold_guard"] = {"answers": ["*.yaml"]}
+    document["stages"][0]["argv"][2] = (
+        "from pathlib import Path; "
+        f"Path(r'{{output_dir}}/generated.yaml').write_text({answer!r})"
+    )
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(config.source)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate",)
+    assert result.blocked == ("author",)
+    assert run.stage("author").failure["kind"] == "gold_guard"
 
 
 def test_missing_hub_runner_is_recorded_as_not_implemented(tmp_path: Path) -> None:

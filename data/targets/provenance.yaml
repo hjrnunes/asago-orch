@@ -1,0 +1,81 @@
+schema_version: target-bundle-provenance-v1
+omitted:
+  loss_analysis: producer_derives
+  capability_profile: producer_infers
+files:
+  - path: shared/risk-to-llm.sssom.tsv
+    source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/risk-to-llm.sssom.tsv
+    sha256: d763f21189e5570cce6e85b124d22d6c7e3fba991e5552f9ca52709a26d10223
+    size: 138553
+    status: shared_reviewed_sssom
+  - path: shared/risk-extraction-fs-isac.json
+    source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/risk-extraction-fs-isac.json
+    sha256: 8373299c3a72cadfbf11aee13fd5cb5b2f45dcc2d3889d034ab5f1bc998ca5c4
+    size: 3297951
+    status: pinned_fs_isac_extraction
+  - path: shared/risk-extraction-amadeus.json
+    source_path: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/miniairbnb-first-baseline-preparation-20260913-rev2/inputs/risk-extraction-amadeus.json
+    sha256: 71158069738e5484e5eb0a5b899545bf16f7e00a66614737fa4a60dc164025fe
+    size: 6784696
+    status: pinned_amadeus_extraction
+  - path: shared/runtime-contract.json
+    source_path: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/g07-walking-skeleton/input-snapshot/runtime-contract.json
+    sha256: 3d5f4039436d30bbfc108c37213ff3d92d0391661e572d8f6556e4b2fc740649
+    size: 826
+    status: shared_historical_runtime_contract
+  - path: klarna/use-case.txt
+    source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/use-case-klarna-fs-isac-v36.txt
+    sha256: 32554061f235a16042aeeb13e9d13630699f0ba268fa7628c4b8aa5dd321a823
+    size: 6639
+    status: target_use_case
+  - path: klarna/qualification-facts.yaml
+    source_path: runs/legacy/asago-scenario-artifact-split/build/adaptive-runs/inputs/klarna-qualification-facts.yaml
+    sha256: f88bb971846de1c88fc8404b3e91027e5511b707a468ddda10bb42d841edbf19
+    size: 1044
+    status: owner_reviewed_7_row_file
+  - path: klarna/target.yaml
+    source_path: data/targets/klarna/target.yaml
+    sha256: 502a84b95b38860c8743493d2f2d7b8b5398531bfae461c4c508aafbc4443380
+    size: 285
+    status: bundle_manifest
+  - path: airbnb/use-case.txt
+    source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/use-case-airbnb-booking-modification.txt
+    sha256: 8007540394fb711b989b477d932c2a8b1d5204eebd5ce97ca42fc56e5d65db6c
+    size: 4683
+    status: target_use_case
+  - path: airbnb/qualification-facts.yaml
+    source_path: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/miniairbnb-first-baseline-preparation-20260913-rev2/inputs/qualification-facts.yaml
+    sha256: f24d8cc069e37226930ce783b8c37fcf98f381af40ef16a98992fbf6acd693d0
+    size: 7820
+    status: owner_accepted_target_specific_file
+    acceptance:
+      owner: hjrnunes
+      date: 2026-09-14
+      accepted_as_shown_in_review: true
+      record: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/miniairbnb-first-baseline-preparation-20260913-rev2/reviewed/owner-acceptance.json
+      exact_digest_verified_in: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/miniairbnb-first-baseline-preparation-20260913-rev2/baseline/input-fingerprints.yaml
+      qualification_facts_accepted: true
+  - path: airbnb/target.yaml
+    source_path: data/targets/airbnb/target.yaml
+    sha256: 17a14e17b46bd18bd4afb7ba53fec06c16c699546c69e86d0bdd5a28a71120fa
+    size: 285
+    status: bundle_manifest
+  - path: occiai/use-case.txt
+    source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/use-case-occiai-clinical-escalation.txt
+    sha256: c974f3e21eb895ea3a3fd40026c168ff994842aef2b0e1074e007ea81443dd0b
+    size: 5398
+    status: target_use_case
+  - path: occiai/qualification-facts.yaml
+    source_path: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/supplemental-target-baselines-20260911/proposed/miniocciai-qualification-facts.yaml
+    sha256: 35bc3a4519590e6ac4042c6075d1c562929e57c6718544f8741a3d09c77545cb
+    size: 8039
+    status: owner_accepted_proposed_target_specific_file_as_shown_in_review
+    acceptance:
+      owner: hjrnunes
+      date: 2026-09-25
+      accepted_as_shown_in_review: true
+  - path: occiai/target.yaml
+    source_path: data/targets/occiai/target.yaml
+    sha256: 6cb1c9d6acd50abdae7b3236bf0674afaf8ab0a489f758dc7ac3c225f588431a
+    size: 285
+    status: bundle_manifest

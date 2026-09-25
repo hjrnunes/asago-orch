@@ -118,6 +118,7 @@ class RunRecord:
     outcome: str = "running"
     reused_from: str | None = None
     notes: list[str] = field(default_factory=list)
+    target: dict[str, Any] | None = None
 
     @classmethod
     def create(
@@ -130,6 +131,7 @@ class RunRecord:
         run_id: str | None = None,
         reused_from: str | None = None,
         notes: Sequence[str] = (),
+        target: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         """Create a new run directory. Never reuses an existing one."""
 
@@ -156,6 +158,7 @@ class RunRecord:
             ],
             reused_from=reused_from,
             notes=list(notes),
+            target=dict(target) if target is not None else None,
         )
         run.write()
         return run
@@ -225,6 +228,7 @@ class RunRecord:
             "stages": {record.id: record.status for record in self.stages},
             "outcome": self.outcome,
             "reused_from": self.reused_from,
+            "target": self.target,
             "observations": self.observations.to_document(),
             "notes": list(self.notes),
         }
