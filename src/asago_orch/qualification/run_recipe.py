@@ -9,10 +9,9 @@ The script never edits mini-agents source or its ``.env``. It passes the working
 model endpoint from the producer profile to the stack process through the
 environment only, and it never prints that endpoint.
 
-Run it with an interpreter that provides ``yaml`` and ``mcp``, for example the
-producer environment::
+Run it with the orch interpreter, which provides ``yaml`` and ``mcp``::
 
-    <python> scripts/qualification/run_recipe.py <command> [options]
+    <orch-python> -m asago_orch.qualification.run_recipe <command> [options]
 
 Commands::
 
