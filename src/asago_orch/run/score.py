@@ -190,6 +190,13 @@ class ScoreRunner:
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
         packages = load_packages(inputs_dirs["author"], discovered)
+        author_items = ledger.stage("author").items
+        skipped = {
+            str(item["id"]): dict(item["skip_reason"])
+            for item in author_items
+            if item.get("skipped") is True
+            and isinstance(item.get("skip_reason"), Mapping)
+        }
         stage_log.write_text(
             f"score: target {target_bundle.key}, gold set {settings.gold.set_id} "
             f"revision {settings.gold.revision}, {len(packages)} package(s)\n",
@@ -252,6 +259,7 @@ class ScoreRunner:
                 if producer_pin is not None
                 else None
             ),
+            skipped=skipped,
         )
         score = score_run(score_inputs, execute)
 

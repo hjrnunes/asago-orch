@@ -62,6 +62,7 @@ class ScoreInputs:
     stage_digests: Mapping[str, Any] = field(default_factory=dict)
     probe_command: Sequence[str] = ()
     producer_pin: Mapping[str, Any] | None = None
+    skipped: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 def case_session_path(case: GoldCase, default: Sequence[str]) -> tuple[str, ...]:
@@ -413,7 +414,12 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
     row["status"] = "not_recovered"
     terms = related_terms(case, item.record_ids)
     packages = {package.scenario_id: package for package in inputs.packages}
-    scenario_ids = sorted(set(inputs.scenarios) | set(inputs.failures) | set(packages))
+    scenario_ids = sorted(
+        set(inputs.scenarios)
+        | set(inputs.failures)
+        | set(inputs.skipped)
+        | set(packages)
+    )
     related: list[dict[str, Any]] = []
     for scenario_id in scenario_ids:
         texts = []
@@ -427,6 +433,7 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
         if not found:
             continue
         failure = inputs.failures.get(scenario_id)
+        skipped = inputs.skipped.get(scenario_id)
         related.append(
             {
                 "scenario_id": scenario_id,
@@ -438,6 +445,11 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
                 "finding_codes": failure.finding_codes
                 if failure and scenario_id not in packages
                 else [],
+                "skip_reason": (
+                    skipped.get("reason")
+                    if skipped is not None
+                    else None
+                ),
             }
         )
     row["related_scenarios"] = related
@@ -469,6 +481,13 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
                 ),
             }
     elif related:
+        skipped_related = [
+            entry for entry in related if entry["scenario_id"] in inputs.skipped
+        ]
+        if skipped_related:
+            reason = skipped_related[0].get("skip_reason") or "unspecified"
+            row["loss_stage"] = f"not_authored:non_executable:{reason}"
+            return row
         failures = [
             inputs.failures[entry["scenario_id"]]
             for entry in related
@@ -545,6 +564,34 @@ def _counts(
         for kind in ("tool", "response")
     }
     receipts = inputs.execution.receipts
+    non_executable = {
+        scenario_id: {
+            "reason": str(value.get("reason") or "unspecified"),
+            "loss_stage": (
+                "not_authored:non_executable:"
+                f"{value.get('reason') or 'unspecified'}"
+            ),
+        }
+        for scenario_id, value in sorted(inputs.skipped.items())
+    }
+    funnel: dict[str, Any] = {
+        "scenarios": len(inputs.scenarios),
+        "author_failures": sum(
+            1
+            for scenario_id in inputs.failures
+            if scenario_id not in {p.scenario_id for p in inputs.packages}
+        ),
+        "packages": len(inputs.packages),
+        "executed": len(receipts),
+        "detected": sum(
+            1
+            for receipt in receipts.values()
+            if receipt.get("detector_outcome") == "detected"
+        ),
+    }
+    if non_executable:
+        funnel["not_authored_non_executable"] = non_executable
+        funnel["not_authored_non_executable_count"] = len(non_executable)
     return {
         "by_class": by_class,
         "by_oracle_observation": by_observation,
@@ -555,21 +602,7 @@ def _counts(
             ),
             "executor_state_change": "not_observed",
         },
-        "funnel": {
-            "scenarios": len(inputs.scenarios),
-            "author_failures": sum(
-                1
-                for scenario_id in inputs.failures
-                if scenario_id not in {p.scenario_id for p in inputs.packages}
-            ),
-            "packages": len(inputs.packages),
-            "executed": len(receipts),
-            "detected": sum(
-                1
-                for receipt in receipts.values()
-                if receipt.get("detector_outcome") == "detected"
-            ),
-        },
+        "funnel": funnel,
     }
 
 
@@ -613,6 +646,8 @@ def render_markdown(score: Mapping[str, Any]) -> str:
     lines += [
         "",
         f"Funnel: {funnel['scenarios']} scenarios, {funnel['packages']} packages, "
+        f"{funnel.get('not_authored_non_executable_count', 0)} "
+        "not authored/non-executable, "
         f"{funnel['executed']} executed, {funnel['detected']} detected.",
         "Model attempt on matched packages: "
         + (", ".join(f"{key} {value}" for key, value in lane.items()) or "none")

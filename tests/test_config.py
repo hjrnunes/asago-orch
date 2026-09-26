@@ -114,6 +114,14 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     assert Path(generation[0]).is_file()
     assert "--target-profile" in generation
     assert "--target-observations" in generation
+    contract_index = generation.index("--observation-contract")
+    assert Path(generation[contract_index + 1]) == (
+        config.repository("producer").path
+        / "data"
+        / "contracts"
+        / "observation-contract-v1.yaml"
+    ).resolve()
+    assert Path(generation[contract_index + 1]).is_file()
 
     author = config.stage("author").resolve_argv(
         config,

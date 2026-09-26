@@ -15,6 +15,8 @@ from glob import glob
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.run.discover import DiscoveryError
@@ -97,6 +99,33 @@ def item_succeeded(item: Mapping[str, Any]) -> bool:
     if "executed" in item:
         return item.get("executed") is True
     return item.get("exit_code") == 0
+
+
+def _non_executable_reason(stage: Stage, item: Path) -> str | None:
+    """Read the producer assessment used to skip an authoring item."""
+
+    if stage.id != "author":
+        return None
+    try:
+        payload = yaml.safe_load(item.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    observation = payload.get("observation")
+    if not isinstance(observation, Mapping):
+        return None
+    assessment = observation.get("assessment")
+    if not isinstance(assessment, Mapping):
+        return None
+    if assessment.get("disposition") != "analytical_only":
+        return None
+    reason = assessment.get("reason")
+    return (
+        reason.strip()
+        if isinstance(reason, str) and reason.strip()
+        else "unspecified"
+    )
 
 
 def is_reusable_stage(document: Mapping[str, Any]) -> bool:
@@ -1065,6 +1094,29 @@ class RunRunner:
             encoding="utf-8",
         )
         for item in matched:
+            skip_reason = _non_executable_reason(stage, item)
+            if skip_reason is not None:
+                item_id = item.stem
+                item_record = {
+                    "id": item_id,
+                    "status": "skipped",
+                    "skipped": True,
+                    "skip_reason": {
+                        "kind": "not_authored",
+                        "code": "non_executable",
+                        "reason": skip_reason,
+                    },
+                    "source_path": str(item),
+                    "exit_code": None,
+                    "log_path": None,
+                }
+                item_records.append(item_record)
+                with stage_log_path.open("a", encoding="utf-8") as log:
+                    log.write(
+                        f"{item_id}: skipped "
+                        f"not_authored:non_executable:{skip_reason}\n"
+                    )
+                continue
             item_argv = list(
                 stage.resolve_argv(
                     self.config,
