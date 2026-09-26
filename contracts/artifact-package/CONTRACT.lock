@@ -1,0 +1,11 @@
+{
+  "authority": "asago-artifact-generator",
+  "contract": "artifact-package",
+  "digest_domain": "artifact-package-v2",
+  "package_schema_version": "artifact-package-v2",
+  "files": {
+    "artifact-package-v2/schema.json": "d698c5e69a2f065d99b26cd5f219694017972677d0db4894345ff7facb44956d",
+    "artifact-result-v1/schema.json": "72482e19865d20f47336b4a11f365769ec72df54a8564f45d67e96b6fb915613",
+    "judge-normalization-v1/cases.json": "69605598a44607d2e3c3e4ba94d384318c2d67b826f340374f3892733a8c7c57"
+  }
+}
