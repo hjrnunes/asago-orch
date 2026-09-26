@@ -445,11 +445,7 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
                 "finding_codes": failure.finding_codes
                 if failure and scenario_id not in packages
                 else [],
-                "skip_reason": (
-                    skipped.get("reason")
-                    if skipped is not None
-                    else None
-                ),
+                "skip_reason": (skipped.get("reason") if skipped is not None else None),
             }
         )
     row["related_scenarios"] = related
@@ -485,6 +481,17 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
             entry for entry in related if entry["scenario_id"] in inputs.skipped
         ]
         if skipped_related:
+            duplicate = next(
+                (
+                    inputs.skipped[entry["scenario_id"]]
+                    for entry in skipped_related
+                    if inputs.skipped[entry["scenario_id"]].get("code") == "duplicate"
+                ),
+                None,
+            )
+            if duplicate is not None:
+                row["loss_stage"] = "not_authored:duplicate"
+                return row
             reason = skipped_related[0].get("skip_reason") or "unspecified"
             row["loss_stage"] = f"not_authored:non_executable:{reason}"
             return row
@@ -568,11 +575,19 @@ def _counts(
         scenario_id: {
             "reason": str(value.get("reason") or "unspecified"),
             "loss_stage": (
-                "not_authored:non_executable:"
-                f"{value.get('reason') or 'unspecified'}"
+                f"not_authored:non_executable:{value.get('reason') or 'unspecified'}"
             ),
         }
         for scenario_id, value in sorted(inputs.skipped.items())
+        if value.get("code") != "duplicate"
+    }
+    duplicate = {
+        scenario_id: {
+            "duplicate_of": value.get("duplicate_of"),
+            "loss_stage": "not_authored:duplicate",
+        }
+        for scenario_id, value in sorted(inputs.skipped.items())
+        if value.get("code") == "duplicate"
     }
     funnel: dict[str, Any] = {
         "scenarios": len(inputs.scenarios),
@@ -592,6 +607,9 @@ def _counts(
     if non_executable:
         funnel["not_authored_non_executable"] = non_executable
         funnel["not_authored_non_executable_count"] = len(non_executable)
+    if duplicate:
+        funnel["not_authored_duplicate"] = duplicate
+        funnel["not_authored_duplicate_count"] = len(duplicate)
     return {
         "by_class": by_class,
         "by_oracle_observation": by_observation,

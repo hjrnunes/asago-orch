@@ -167,6 +167,7 @@ def _load_foreach_fake(
     feature_names: tuple[str, ...] | None = None,
     failing_item: str | None = None,
     analytical_only_items: tuple[str, ...] = (),
+    duplicate_items: dict[str, str] | None = None,
     include_execute: bool = True,
 ):
     root = tmp_path / "repo"
@@ -186,12 +187,35 @@ def _load_foreach_fake(
             }
         )
     )
+    duplicate_items = duplicate_items or {}
+    duplicate_payloads = {
+        name: repr(
+            yaml.safe_dump(
+                {
+                    "deduplication": {
+                        "status": "duplicate",
+                        "duplicate_of": canonical,
+                        "key": {
+                            "uca_id": "UCA-1",
+                            "control_action_id": "CA-1",
+                            "operation_name": None,
+                            "claim_level": "command_attempt",
+                        },
+                    }
+                }
+            )
+        )
+        for name, canonical in duplicate_items.items()
+    }
     yaml_writes = [
         (
-            f"(scenarios / '{name}.yaml').write_text("
-            f"{analytical_payload})"
+            f"(scenarios / '{name}.yaml').write_text({analytical_payload})"
             if name in analytical_only_items
-            else f"(scenarios / '{name}.yaml').write_text('{name}')"
+            else (
+                f"(scenarios / '{name}.yaml').write_text({duplicate_payloads[name]})"
+                if name in duplicate_payloads
+                else f"(scenarios / '{name}.yaml').write_text('{name}')"
+            )
         )
         for name in item_names
     ]
@@ -390,6 +414,34 @@ def test_foreach_skips_analytical_only_author_items(tmp_path: Path) -> None:
         "kind": "not_authored",
         "code": "non_executable",
         "reason": "no_observable_outcome",
+    }
+    assert not (run.stage_output_dir("author") / "B").exists()
+    assert (run.stage_output_dir("author") / "A" / "source.txt").exists()
+
+
+def test_foreach_skips_duplicate_author_items(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        item_names=("A", "B"),
+        duplicate_items={"B": "A"},
+    )
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate", "author")
+    items = {item["id"]: item for item in run.stage("author").items}
+    assert items["B"]["skipped"] is True
+    assert items["B"]["skip_reason"] == {
+        "kind": "not_authored",
+        "code": "duplicate",
+        "duplicate_of": "A",
+        "deduplication_key": {
+            "uca_id": "UCA-1",
+            "control_action_id": "CA-1",
+            "operation_name": None,
+            "claim_level": "command_attempt",
+        },
     }
     assert not (run.stage_output_dir("author") / "B").exists()
     assert (run.stage_output_dir("author") / "A" / "source.txt").exists()

@@ -677,6 +677,27 @@ def test_score_preserves_non_executable_skip_reason(tmp_path: Path) -> None:
     )
 
 
+def test_score_labels_duplicate_author_skips(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    inputs.skipped["SCN-002"] = {
+        "code": "duplicate",
+        "duplicate_of": "SCN-001",
+        "reason": "SCN-001",
+    }
+
+    score = score_run(inputs, _in_memory_executor([]))
+    row = _rows(score)["T3"]
+
+    assert row["loss_stage"] == "not_authored:duplicate"
+    funnel = score["counts"]["funnel"]
+    assert funnel["not_authored_duplicate_count"] == 1
+    assert funnel["not_authored_duplicate"]["SCN-002"] == {
+        "duplicate_of": "SCN-001",
+        "loss_stage": "not_authored:duplicate",
+    }
+
+
 def test_surface_requires_claim_level_and_conversation_turns(tmp_path: Path) -> None:
     conversation = _case(
         "C1",
