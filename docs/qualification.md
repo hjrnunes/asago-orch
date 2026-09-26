@@ -1,0 +1,109 @@
+# Qualification runtime
+
+The `asago_orch.qualification` package owns the qualification runtime in the
+orch checkout. It keeps stage execution in the orch virtual environment while
+preserving the producer's ownership of scenario meaning, target scanning, and
+model-profile data.
+
+## Stage boundaries
+
+| Stage | Orch-owned action | Other owner |
+| --- | --- | --- |
+| `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
+| `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, Garak generation, detection, and receipts. | The target checkout provides the system under test. Garak runs in its pinned, separate environment. |
+| `score` | Run `probe_detector` offline for each matched package detector. | The score stage remains the only reader of `data/gold/`. |
+
+The hub starts no service for `execute`. The live launcher starts and stops
+the gateway and target, and writes evidence under the item run directory.
+
+## Command templates
+
+`config/projects.yaml` resolves `{orch-python}` to the orch interpreter. The
+producer profile file remains the source of model settings.
+
+Execute uses this command for each `<SCN-ID>`:
+
+```text
+{orch-python} -m asago_orch.qualification.run_fresh_package_live \
+  --package <author-output>/<SCN-ID> \
+  --target <target-id> \
+  --run-dir <execute-output>/<SCN-ID> \
+  --profile <profile> \
+  --profiles-file <producer>/config/model-profiles.yaml \
+  --target-root <target-checkout> \
+  --target-python <target-python> \
+  --garak-checkout <garak-checkout> \
+  --garak-python <garak-python> \
+  --docker-path /usr/local/bin/docker
+```
+
+Score uses this command for each package:
+
+```text
+{orch-python} -m asago_orch.qualification.probe_detector \
+  --package <author-output>/<SCN-ID> \
+  --probes <score-output>/probes/<SCN-ID>/probes.json \
+  --output <score-output>/probes/<SCN-ID>/results.json \
+  --docker-path /usr/local/bin/docker
+```
+
+Discover invokes `run_recipe` and `capture_runtime_context` with the selected
+target's MCP URL, target profile, query source, producer profile name, and
+producer profile file. It invokes the producer interpreter's
+`asago-target-scan` executable between those orch module calls.
+
+## Runtime modules
+
+The package contains these modules, excluding the package initializer:
+
+- Entry points: `run_recipe`, `capture_runtime_context`,
+  `run_fresh_package_live`, `probe_detector`.
+- Live runtime: `artifact_package_runtime`, `detector_runtime_adapter`,
+  `frozen_live_dispatch`, `frozen_runtime`, `safe_lifecycle`,
+  `stack_cleanup`, `runtime_bindings`, `prerequisite_runtime`, and
+  `live_helpers`.
+- Evidence and model handling: `evaluation`, `evidence_adapter`, `frozen_judge`,
+  `frozen_judge_transport`, `garak_case_runner`, `model_runtime`,
+  `request_ledger`, and `target_profile`.
+
+The moved package does not import the producer's Python package. The only
+producer-owned runtime inputs are the target-scan executable and the explicit
+model-profile file.
+
+## Dependencies and contracts
+
+The orch environment provides the qualification dependencies:
+
+- `mcp`
+- `openai>=2.0,<3`
+- `pydantic`
+- `pyyaml`
+
+Garak uses the separate pinned environment under `.runtime/garak/`; its
+environment is not reused as the orch environment. The OpenAI dependency is
+direct in orch because `model_runtime` creates the qualification model client.
+
+The artifact-package contract is consumer-authoritative and mirrored at
+`contracts/artifact-package/`. Its `CONTRACT.lock` and schema files are
+verified by `asago-orch doctor`. The qualification runtime validates the
+mirror before accepting a package. The producer-owned target-profile contract
+continues to be checked through the configured producer and consumer
+authority/mirror pair.
+
+## Validation
+
+Run deterministic checks from the orch checkout:
+
+```bash
+uv sync --locked
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run pytest -q
+```
+
+Do not run live execution as part of these checks. Use the stage plan command
+to inspect resolved argv without starting a target:
+
+```bash
+uv run asago-orch plan --target airbnb --from execute --to score
+```
