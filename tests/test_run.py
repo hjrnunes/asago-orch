@@ -166,6 +166,7 @@ def _load_foreach_fake(
     item_names: tuple[str, ...] = ("B", "A", "C"),
     feature_names: tuple[str, ...] | None = None,
     failing_item: str | None = None,
+    analytical_only_items: tuple[str, ...] = (),
     include_execute: bool = True,
 ):
     root = tmp_path / "repo"
@@ -173,8 +174,26 @@ def _load_foreach_fake(
     path = tmp_path / "config" / "projects.yaml"
     path.parent.mkdir()
     python = sys.executable
+    analytical_payload = repr(
+        yaml.safe_dump(
+            {
+                "observation": {
+                    "assessment": {
+                        "disposition": "analytical_only",
+                        "reason": "no_observable_outcome",
+                    }
+                }
+            }
+        )
+    )
     yaml_writes = [
-        f"(scenarios / '{name}.yaml').write_text('{name}')" for name in item_names
+        (
+            f"(scenarios / '{name}.yaml').write_text("
+            f"{analytical_payload})"
+            if name in analytical_only_items
+            else f"(scenarios / '{name}.yaml').write_text('{name}')"
+        )
+        for name in item_names
     ]
     feature_names = item_names if feature_names is None else feature_names
     yaml_writes.extend(
@@ -353,6 +372,27 @@ def test_foreach_runs_sorted_items_with_resolved_argv(tmp_path: Path) -> None:
         for item in items
     )
     assert (run.stage_output_dir("author") / "A" / "source.txt").read_text() == "A"
+
+
+def test_foreach_skips_analytical_only_author_items(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        analytical_only_items=("B",),
+    )
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate", "author")
+    items = {item["id"]: item for item in run.stage("author").items}
+    assert items["B"]["skipped"] is True
+    assert items["B"]["skip_reason"] == {
+        "kind": "not_authored",
+        "code": "non_executable",
+        "reason": "no_observable_outcome",
+    }
+    assert not (run.stage_output_dir("author") / "B").exists()
+    assert (run.stage_output_dir("author") / "A" / "source.txt").exists()
 
 
 def test_foreach_fails_when_no_items_match(tmp_path: Path) -> None:

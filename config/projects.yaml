@@ -167,6 +167,8 @@ stages:
       - "{input:discover}/execution-target-profile.json"
       - "--target-observations"
       - "{input:discover}/runtime-context.json"
+      - "--observation-contract"
+      - "{repo:producer}/data/contracts/observation-contract-v1.yaml"
       - "--basis"
       - "target_profile"
       # `@` makes the producer read the file; a bare path is taken as text.
