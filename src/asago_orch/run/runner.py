@@ -122,10 +122,35 @@ def _non_executable_reason(stage: Stage, item: Path) -> str | None:
         return None
     reason = assessment.get("reason")
     return (
-        reason.strip()
-        if isinstance(reason, str) and reason.strip()
-        else "unspecified"
+        reason.strip() if isinstance(reason, str) and reason.strip() else "unspecified"
     )
+
+
+def _duplicate_skip_reason(
+    stage: Stage, item: Path
+) -> tuple[str, dict[str, Any]] | None:
+    """Read producer deduplication metadata used to skip authoring."""
+
+    if stage.id != "author":
+        return None
+    try:
+        payload = yaml.safe_load(item.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    deduplication = payload.get("deduplication")
+    if not isinstance(deduplication, Mapping):
+        return None
+    if deduplication.get("status") != "duplicate":
+        return None
+    canonical = deduplication.get("duplicate_of")
+    key = deduplication.get("key")
+    if not isinstance(canonical, str) or not canonical.strip():
+        return None
+    if not isinstance(key, Mapping):
+        key = {}
+    return canonical.strip(), dict(key)
 
 
 def is_reusable_stage(document: Mapping[str, Any]) -> bool:
@@ -1094,6 +1119,30 @@ class RunRunner:
             encoding="utf-8",
         )
         for item in matched:
+            duplicate = _duplicate_skip_reason(stage, item)
+            if duplicate is not None:
+                canonical, key = duplicate
+                item_id = item.stem
+                item_record = {
+                    "id": item_id,
+                    "status": "skipped",
+                    "skipped": True,
+                    "skip_reason": {
+                        "kind": "not_authored",
+                        "code": "duplicate",
+                        "duplicate_of": canonical,
+                        "deduplication_key": key,
+                    },
+                    "source_path": str(item),
+                    "exit_code": None,
+                    "log_path": None,
+                }
+                item_records.append(item_record)
+                with stage_log_path.open("a", encoding="utf-8") as log:
+                    log.write(
+                        f"{item_id}: skipped not_authored:duplicate:{canonical}\n"
+                    )
+                continue
             skip_reason = _non_executable_reason(stage, item)
             if skip_reason is not None:
                 item_id = item.stem
