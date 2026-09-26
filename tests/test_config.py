@@ -115,12 +115,15 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     assert "--target-profile" in generation
     assert "--target-observations" in generation
     contract_index = generation.index("--observation-contract")
-    assert Path(generation[contract_index + 1]) == (
-        config.repository("producer").path
-        / "data"
-        / "contracts"
-        / "observation-contract-v1.yaml"
-    ).resolve()
+    assert (
+        Path(generation[contract_index + 1])
+        == (
+            config.repository("producer").path
+            / "data"
+            / "contracts"
+            / "observation-contract-v1.yaml"
+        ).resolve()
+    )
     assert Path(generation[contract_index + 1]).is_file()
 
     author = config.stage("author").resolve_argv(
@@ -308,12 +311,13 @@ def test_gold_directory_defaults_and_score_placeholder_resolves(
     assert str(config.gold_dir) in score
 
 
-def test_contract_paths_point_into_the_two_asago_repositories(
+def test_contract_paths_point_into_the_configured_repositories(
     config: ProjectsConfig,
 ) -> None:
     assert [contract.id for contract in config.contracts] == [
         "scenario-handoff",
         "target-profile",
+        "artifact-package",
     ]
     assert all(
         file.authority.is_file() and file.mirror.is_file()
@@ -331,6 +335,10 @@ def test_contract_paths_point_into_the_two_asago_repositories(
         "target-profile-v1",
         "schema.json",
     )
+    artifact = config.contracts[2]
+    assert artifact.authority.repository == "consumer"
+    assert artifact.mirror.repository == "orch"
+    assert artifact.mirror.lock.is_relative_to(config.repository("orch").path)
 
 
 # --- loader validation -------------------------------------------------------

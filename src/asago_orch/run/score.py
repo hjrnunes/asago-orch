@@ -2,9 +2,9 @@
 
 Score is the only stage that reads ``data/gold/``. It compares a run's
 authored packages with the configured gold set for the selected target,
-probes package detectors through the producer's ``probe_detector.py``, and
-writes ``score.json`` and ``score.md``. Leakage findings and probe failures
-are recorded in the report; they never fail the stage.
+probes package detectors through the orch qualification module, and writes
+``score.json`` and ``score.md``. Leakage findings and probe failures are
+recorded in the report; they never fail the stage.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from asago_orch.score.report import ScoreInputs, render_markdown, score_run
 
 SCORE_FILENAME = "score.json"
 SCORE_MARKDOWN = "score.md"
-DEFAULT_PROBE_LAUNCHER = "scripts/qualification/probe_detector.py"
+DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
 DEFAULT_DOCKER_PATH = "/usr/local/bin/docker"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
@@ -105,9 +105,9 @@ class ScoreRunner:
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
 
-    # The probe runs producer detector code, so the producer pin is part of
-    # the attempt.
-    fingerprint_repositories: tuple[str, ...] = ("producer",)
+    # The probe runs orch qualification code. The owner repository (orch) is
+    # already part of this in-process stage fingerprint.
+    fingerprint_repositories: tuple[str, ...] = ()
     plan_note: str = "probes each matched author package detector (<SCN-ID>)"
 
     def __call__(self, stage: Stage, ledger: RunRecord) -> None:
@@ -123,13 +123,14 @@ class ScoreRunner:
         if "author" not in stage.reads:
             raise ConfigError("score stage must read 'author'")
         options = stage.settings
-        producer = self.config.repository("producer")
+        orch = self.config.repository("orch")
         launcher = _setting(options, ("probe_launcher",), DEFAULT_PROBE_LAUNCHER)
         if not isinstance(launcher, str) or not launcher:
-            raise ConfigError("score probe_launcher must be a non-empty string")
-        launcher_path = Path(launcher).expanduser()
-        if not launcher_path.is_absolute():
-            launcher_path = producer.path / launcher_path
+            raise ConfigError("score probe_launcher must be a non-empty module name")
+        if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
+            raise ConfigError(
+                "score probe_launcher must be an importable qualification module"
+            )
         docker_path = _setting(options, ("docker_path",), DEFAULT_DOCKER_PATH)
         if not isinstance(docker_path, str) or not docker_path:
             raise ConfigError("score docker_path must be a non-empty string")
@@ -143,9 +144,9 @@ class ScoreRunner:
         return ScoreSettings(
             gold=_gold_spec(self.config, self.target_bundle.key, options),
             probe=ProbeCommand(
-                python=producer.interpreter,
-                launcher=launcher_path,
-                cwd=producer.path,
+                python=orch.interpreter,
+                launcher=launcher,
+                cwd=orch.path,
                 docker_path=docker_path,
                 timeout_s=float(timeout),
             ),

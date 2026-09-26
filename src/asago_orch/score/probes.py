@@ -3,8 +3,8 @@
 A probe is a synthetic evidence packet: tool calls with arguments and a
 neutral assistant message. Probes carry record identifiers and argument
 values only; gold stimuli, expected answers, and rule text never leave the
-score stage. The producer's ``probe_detector.py`` runs one package detector
-over every probe for that package.
+score stage. The orch qualification ``probe_detector`` module runs one package
+detector over every probe for that package.
 """
 
 from __future__ import annotations
@@ -498,7 +498,7 @@ def evaluate_plan(
 @dataclass(frozen=True)
 class ProbeCommand:
     python: Path
-    launcher: Path
+    launcher: str
     cwd: Path
     docker_path: str
     timeout_s: float
@@ -506,7 +506,8 @@ class ProbeCommand:
     def argv(self, package: Path, probes: Path, output: Path) -> tuple[str, ...]:
         return (
             str(self.python),
-            str(self.launcher),
+            "-m",
+            self.launcher,
             "--package",
             str(package),
             "--probes",
@@ -538,10 +539,10 @@ def run_probes(
     log_path: Path,
     command_runner: CommandRunner | None = None,
 ) -> ProbeRun:
-    """Invoke the producer probe command once for one package."""
+    """Invoke the orch qualification probe once for one package."""
 
-    # The command runs in the producer checkout, so relative paths would
-    # resolve there instead of inside the run directory.
+    # The command runs in the orch checkout, so relative paths would resolve
+    # there instead of inside the run directory.
     package = package.absolute()
     work_dir = work_dir.absolute()
     work_dir.mkdir(parents=True, exist_ok=True)

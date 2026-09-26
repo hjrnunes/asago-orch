@@ -114,6 +114,24 @@ contracts:
         mirror: contracts/target-profile/target-profile-v1/schema.json
         lock: target-profile-v1/schema.json
 
+  - id: artifact-package
+    authority:
+      repository: consumer
+      lock: contracts/artifact-package/CONTRACT.lock
+    mirror:
+      repository: orch
+      lock: contracts/artifact-package/CONTRACT.lock
+    files:
+      - authority: contracts/artifact-package/artifact-package-v2/schema.json
+        mirror: contracts/artifact-package/artifact-package-v2/schema.json
+        lock: artifact-package-v2/schema.json
+      - authority: contracts/artifact-package/artifact-result-v1/schema.json
+        mirror: contracts/artifact-package/artifact-result-v1/schema.json
+        lock: artifact-result-v1/schema.json
+      - authority: contracts/artifact-package/judge-normalization-v1/cases.json
+        mirror: contracts/artifact-package/judge-normalization-v1/cases.json
+        lock: judge-normalization-v1/cases.json
+
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
 
@@ -214,15 +232,15 @@ stages:
       - "{repo:producer}/config/model-profiles.yaml"
     summary: Author target-free artifacts from the generated handoff.
 
-  # Runs the producer's run_fresh_package_live.py once per author package
+  # Runs the orch qualification module once per author package
   # (`<SCN-ID>/manifest.json`). The launcher starts and stops the gateway and
-  # target itself. Paths are relative to the producer checkout unless absolute.
+  # target itself. The model profiles file remains in the producer checkout.
   - id: execute
     owner: orch
     mode: in_process
     reads: [author]
     settings:
-      launcher: scripts/qualification/run_fresh_package_live.py
+      launcher: asago_orch.qualification.run_fresh_package_live
       profile: gemma4-oc
       profiles_file: config/model-profiles.yaml
       docker_path: /usr/local/bin/docker
@@ -230,16 +248,15 @@ stages:
     summary: Execute every authored artifact package against the target.
 
   # The only stage that reads gold_dir. It probes each matched package
-  # detector with the producer's probe_detector.py (paths relative to the
-  # producer checkout unless absolute). gold_sets maps a target id to a gold
-  # directory under gold_dir, its revision, and the state path that holds the
-  # authenticated session identity.
+  # detector with the orch qualification module. gold_sets maps a target id
+  # to a gold directory under gold_dir, its revision, and the state path that
+  # holds the authenticated session identity.
   - id: score
     owner: orch
     mode: in_process
     reads: [discover, generate, author, execute]
     settings:
-      probe_launcher: scripts/qualification/probe_detector.py
+      probe_launcher: asago_orch.qualification.probe_detector
       docker_path: /usr/local/bin/docker
       probe_timeout_s: 300
       gold_sets:

@@ -150,7 +150,7 @@ def _fake_commands(
                 encoding="utf-8",
             )
             return 0
-        if any("capture_runtime_context.py" in part for part in argv):
+        if any("capture_runtime_context" in part for part in argv):
             if capture_exit:
                 return capture_exit
             output = _argument(argv, "--output")
@@ -187,8 +187,8 @@ def _command_labels(calls: list[tuple[str, ...]]) -> list[str]:
             labels.append("stop-safe")
         elif any("asago-target-scan" in part for part in command):
             labels.append("mcp")
-        elif any("capture_runtime_context.py" in part for part in command):
-            labels.append("capture_runtime_context.py")
+        elif any("capture_runtime_context" in part for part in command):
+            labels.append("capture_runtime_context")
         else:
             raise AssertionError(f"unrecognized command: {command}")
     return labels
@@ -225,7 +225,7 @@ def test_discover_success_writes_profile_and_context_and_stops(
         "start-safe",
         "verify-safe",
         "mcp",
-        "capture_runtime_context.py",
+        "capture_runtime_context",
         "stop-safe",
     ]
     assert run.stage("discover").subprocesses[-1]["exit_code"] == 0
@@ -247,7 +247,7 @@ def test_discover_success_writes_profile_and_context_and_stops(
                 "start-safe",
                 "verify-safe",
                 "mcp",
-                "capture_runtime_context.py",
+                "capture_runtime_context",
                 "stop-safe",
             ],
         ),
@@ -371,7 +371,7 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
         "start-safe",
         "verify-safe",
         "mcp",
-        "capture_runtime_context.py",
+        "capture_runtime_context",
         "stop-safe",
     ]
     assert len(resumed.stage("discover").subprocesses) == 5
