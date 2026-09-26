@@ -390,6 +390,32 @@ def test_execute_continues_after_preflight_rejection_and_crash(
     assert summary["failed_ids"] == ["SCN-001", "SCN-002", "SCN-004"]
 
 
+def test_execute_treats_busy_port_receipt_as_preflight_failure(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    behaviors = {
+        "SCN-001": _receipt(
+            "SCN-001",
+            status="failed",
+            runtime_status="not_started",
+            incomplete_reason="port_in_use:gateway:8321",
+            runtime_failure="port_in_use:gateway:8321",
+            port_probes={"8321": False},
+        )
+    }
+
+    result = _runner(config, ledger, ("SCN-001",), calls, behaviors).execute()
+
+    assert result.failed == ("execute",)
+    item = ledger.stage("execute").items[0]
+    assert item["executed"] is False
+    assert item["preflight_reason"] == "port_in_use:gateway:8321"
+    assert item["failure_reason"] == "preflight rejected: port_in_use:gateway:8321"
+
+
 def test_execute_with_zero_packages_succeeds_with_empty_summary(
     tmp_path: Path,
 ) -> None:

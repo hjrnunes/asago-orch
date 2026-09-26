@@ -406,6 +406,15 @@ def _item_outcome(run_dir: Path, exit_code: int) -> dict[str, Any]:
         receipt, error = _read_object(receipt_path)
         if receipt is not None:
             outcome.update(_receipt_fields(receipt))
+            if (
+                receipt.get("runtime_status") == "not_started"
+                and isinstance(receipt.get("incomplete_reason"), str)
+                and receipt["incomplete_reason"].startswith("port_in_use:")
+            ):
+                reason = receipt["incomplete_reason"]
+                outcome["preflight_reason"] = reason
+                outcome["failure_reason"] = f"preflight rejected: {reason}"
+                return outcome
             outcome["executed"] = True
             return outcome
         outcome["failure_reason"] = error
