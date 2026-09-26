@@ -963,7 +963,7 @@ def test_fill_arguments_types() -> None:
 def _command(tmp_path: Path) -> ProbeCommand:
     return ProbeCommand(
         Path(sys.executable),
-        tmp_path / "probe_detector.py",
+        "asago_orch.qualification.probe_detector",
         tmp_path,
         "/usr/local/bin/docker",
         30.0,
@@ -1388,9 +1388,7 @@ def test_score_settings_validation(tmp_path: Path) -> None:
     runner = make_score_runner(config, bundle)
     settings = runner.settings(config.stage("score"))
     assert settings.gold.set_id == "toy"
-    assert settings.probe.launcher == (
-        config.repository("producer").path / "scripts/qualification/probe_detector.py"
-    )
+    assert settings.probe.launcher == "asago_orch.qualification.probe_detector"
     with pytest.raises(ConfigError, match="only the score stage may read"):
         runner.settings(config.stage("author"))
     with pytest.raises(ConfigError, match="accepts no --stage-arg"):
@@ -1471,11 +1469,9 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     argv = calls[0]
     assert argv[:2] == (
         sys.executable,
-        str(
-            config.repository("producer").path
-            / "scripts/qualification/probe_detector.py"
-        ),
+        "-m",
     )
+    assert argv[2] == "asago_orch.qualification.probe_detector"
     assert (
         Path(argv[argv.index("--package") + 1])
         == (ledger.stage_output_dir("author") / "SCN-001").resolve()

@@ -92,7 +92,7 @@ def _config(
                 "settings": settings
                 if settings is not None
                 else {
-                    "launcher": "scripts/qualification/run_fresh_package_live.py",
+                    "launcher": "asago_orch.qualification.run_fresh_package_live",
                     "profile": "gemma4-oc",
                     "profiles_file": "config/model-profiles.yaml",
                     "docker_path": "/usr/local/bin/docker",
@@ -212,6 +212,7 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
     result = _runner(config, ledger, ("SCN-011",), calls).execute()
 
     assert result.succeeded == ("author", "execute")
+    orch = config.repository("orch")
     producer = config.repository("producer")
     target = config.repository("target")
     garak = config.tools["garak"]
@@ -219,8 +220,9 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
     run_dir = (ledger.stage_output_dir("execute") / "SCN-011").resolve()
     assert calls == [
         (
-            str(producer.interpreter),
-            str(producer.path / "scripts/qualification/run_fresh_package_live.py"),
+            str(orch.interpreter),
+            "-m",
+            "asago_orch.qualification.run_fresh_package_live",
             "--package",
             str(package),
             "--target",
@@ -499,25 +501,25 @@ def test_execute_plan_resolves_a_template_without_running(tmp_path: Path) -> Non
 
     execute = planned[1]
     assert execute.status == "not_attempted"
-    assert "run_fresh_package_live.py" in execute.argv[0]
+    assert "asago_orch.qualification.run_fresh_package_live" in execute.argv[0]
     assert "<SCN-ID>" in execute.argv[0]
     assert calls == []
     assert not (tmp_path / "runs").exists()
 
 
-def test_execute_fingerprint_includes_the_producer_pin(tmp_path: Path) -> None:
+def test_execute_fingerprint_includes_the_orch_pin(tmp_path: Path) -> None:
     config = _config(tmp_path)
     ledger = _ledger(config, tmp_path)
     runner = _runner(config, ledger, (), [])
     stage = config.stage("execute")
 
     baseline = runner._stage_fingerprint(stage, [])
-    producer_pin = ledger.pins.repositories["producer"]
+    orch_pin = ledger.pins.repositories["orch"]
     ledger.pins = dataclasses.replace(
         ledger.pins,
         repositories={
             **ledger.pins.repositories,
-            "producer": dataclasses.replace(producer_pin, commit="f" * 40),
+            "orch": dataclasses.replace(orch_pin, commit="f" * 40),
         },
     )
 

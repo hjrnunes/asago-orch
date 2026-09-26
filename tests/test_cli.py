@@ -180,11 +180,11 @@ def test_shipped_plan_resolves_every_stage_command(
         in output
     )
     assert "BLOCKED execute" not in output
-    assert "run_fresh_package_live.py" in output
+    assert "asago_orch.qualification.run_fresh_package_live" in output
     assert "--target airbnb" in output
     assert "note: runs once per author package directory" in output
     assert "BLOCKED" not in output
-    assert "probe_detector.py" in output
+    assert "asago_orch.qualification.probe_detector" in output
     assert "note: probes each matched author package detector" in output
 
 

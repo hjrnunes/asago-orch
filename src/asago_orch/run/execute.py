@@ -1,10 +1,9 @@
 """Artifact-package execution orchestration.
 
-The hub finds every package the author stage wrote and runs the producer's
-fresh-package launcher once per package. The launcher owns preflight, the
-gateway and target lifecycle, Garak generation, detection, and the receipt;
-this module composes its command lines, records each attempt, and summarizes
-the receipts.
+The hub finds every package the author stage wrote and runs its qualification
+launcher once per package. The launcher owns preflight, the gateway and target
+lifecycle, Garak generation, detection, and the receipt; this module composes
+its command lines, records each attempt, and summarizes the receipts.
 """
 
 from __future__ import annotations
@@ -20,12 +19,12 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.discover import CommandRunner, _run_command, _setting
-from asago_orch.run.record import RunRecord
+from asago_orch.run.record import RunRecord, sha256_file
 
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
 PACKAGE_MANIFEST = "manifest.json"
-DEFAULT_LAUNCHER = "scripts/qualification/run_fresh_package_live.py"
+DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILE = "gemma4-oc"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_DOCKER_PATH = "/usr/local/bin/docker"
@@ -83,9 +82,9 @@ class ExecuteError(RuntimeError):
 class ExecuteSettings:
     """Resolved paths and limits shared by every package invocation."""
 
-    producer_python: Path
-    producer_root: Path
-    launcher: Path
+    orch_python: Path
+    orch_root: Path
+    launcher: str
     target: str
     profile: str
     profiles_file: Path
@@ -99,20 +98,33 @@ class ExecuteSettings:
 
 @dataclass
 class ExecuteRunner:
-    """Run the producer launcher once per authored artifact package."""
+    """Run the orch qualification launcher once per authored package."""
 
     config: ProjectsConfig
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
 
-    # The launcher runs producer code against the target checkout, so a change
-    # in either repository makes an otherwise identical attempt different.
-    fingerprint_repositories: tuple[str, ...] = ("producer", "target")
+    # The launcher runs orch qualification code against the target checkout.
+    # The owner repository (orch) is already in the in-process fingerprint.
+    fingerprint_repositories: tuple[str, ...] = ("target",)
     plan_note: str = "runs once per author package directory (<SCN-ID>)"
 
     def __call__(self, stage: Stage, ledger: RunRecord) -> None:
         self.run(stage, ledger)
+
+    def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
+        """Return the producer profile file passed to the orch launcher."""
+
+        settings = self.settings(stage)
+        return {
+            "profiles_file": str(settings.profiles_file),
+            "profiles_sha256": (
+                sha256_file(settings.profiles_file)
+                if settings.profiles_file.is_file()
+                else None
+            ),
+        }
 
     def settings(self, stage: Stage) -> ExecuteSettings:
         """Resolve every configured path without checking tool presence."""
@@ -123,6 +135,7 @@ class ExecuteRunner:
             raise ConfigError("execute requires --target and a target bundle")
         if _INPUT_STAGE not in stage.reads:
             raise ConfigError(f"execute stage must read '{_INPUT_STAGE}'")
+        orch = self.config.repository("orch")
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
         garak = self.config.tools.get("garak")
@@ -146,14 +159,19 @@ class ExecuteRunner:
             or timeout <= 0
         ):
             raise ConfigError("execute item_timeout_s must be a positive number")
+        launcher = _setting(options, ("launcher",), DEFAULT_LAUNCHER)
+        if not isinstance(launcher, str) or not launcher:
+            raise ConfigError("execute launcher must be a non-empty module name")
+        if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
+            if not Path(launcher).expanduser().is_absolute():
+                raise ConfigError(
+                    "execute launcher must be an importable qualification module "
+                    "or an absolute script path"
+                )
         return ExecuteSettings(
-            producer_python=producer.interpreter,
-            producer_root=producer.path,
-            launcher=_producer_path(
-                producer.path,
-                _setting(options, ("launcher",), DEFAULT_LAUNCHER),
-                "launcher",
-            ),
+            orch_python=orch.interpreter,
+            orch_root=orch.path,
+            launcher=launcher,
             target=self.target_bundle.key,
             profile=profile,
             profiles_file=_producer_path(
@@ -181,9 +199,14 @@ class ExecuteRunner:
     ) -> tuple[str, ...]:
         """Compose one launcher command line."""
 
+        launcher_argv = (
+            (settings.launcher,)
+            if Path(settings.launcher).expanduser().is_absolute()
+            else ("-m", settings.launcher)
+        )
         return (
-            str(settings.producer_python),
-            str(settings.launcher),
+            str(settings.orch_python),
+            *launcher_argv,
             "--package",
             str(package),
             "--target",
@@ -301,7 +324,7 @@ class ExecuteRunner:
         runner = self.command_runner or _run_command
         exit_code = runner(
             argv,
-            settings.producer_root,
+            settings.orch_root,
             log_path,
             settings.item_timeout_s,
         )

@@ -107,6 +107,8 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "scenario-handoff:mirror",
         "target-profile:authority",
         "target-profile:mirror",
+        "artifact-package:authority",
+        "artifact-package:mirror",
     }
     assert "interface_scripts" not in pins.to_document()
 

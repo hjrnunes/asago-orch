@@ -1,8 +1,8 @@
 """Target discovery orchestration.
 
-The hub owns the boundary around target discovery. Producer code still owns
-MCP interpretation and runtime-context capture; this module only starts one
-safe target, invokes those producer commands, and publishes their paired
+The hub owns the boundary around target discovery. Qualification code in
+``asago_orch.qualification`` owns lifecycle and runtime-context capture; this
+module starts one safe target, invokes the scanner, and publishes paired
 outputs.
 """
 
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.run.record import RunRecord
+from asago_orch.run.record import RunRecord, sha256_file
 
 CommandRunner = Callable[[Sequence[str], Path, Path, float], int]
 
@@ -157,16 +157,28 @@ def _parse_stage_options(values: Sequence[str]) -> dict[str, str]:
 
 @dataclass
 class DiscoverRunner:
-    """Run the lifecycle and producer commands for one target."""
+    """Run the lifecycle, scanner, and capture commands for one target."""
 
     config: ProjectsConfig
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
     timeout: float = 3600.0
+    fingerprint_repositories: tuple[str, ...] = ("producer", "target")
 
     def __call__(self, stage: Stage, ledger: RunRecord) -> None:
         self.run(stage, ledger)
+
+    def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
+        """Return the external profile file that discovery reads."""
+
+        options = self._options(stage)
+        producer = self.config.repository("producer")
+        path = self._profiles_path(producer.path, options["profiles_file"])
+        return {
+            "profiles_file": str(path),
+            "profiles_sha256": sha256_file(path) if path.is_file() else None,
+        }
 
     def _commands(
         self,
@@ -179,34 +191,33 @@ class DiscoverRunner:
         lifecycle_dir = ledger.stage_dir(stage.id) / "lifecycle"
         discovery_output = output_dir / _DISCOVERY_DIR
         profile_path = self._profiles_path(producer.path, options["profiles_file"])
-        lifecycle_script = producer.path / "scripts" / "qualification" / "run_recipe.py"
         scanner = producer.interpreter.parent / "asago-target-scan"
-        capture_script = (
-            producer.path / "scripts" / "qualification" / "capture_runtime_context.py"
-        )
         start = self._lifecycle_command(
-            lifecycle_script,
             "start-safe",
             target=target,
-            producer_python=producer.interpreter,
+            orch_python=self.config.repository("orch").interpreter,
             target_repository=target_repository,
             lifecycle_dir=lifecycle_dir,
+            profile=options["capture_query_profile"],
+            profiles_file=profile_path,
         )
         verify = self._lifecycle_command(
-            lifecycle_script,
             "verify-safe",
             target=target,
-            producer_python=producer.interpreter,
+            orch_python=self.config.repository("orch").interpreter,
             target_repository=target_repository,
             lifecycle_dir=lifecycle_dir,
+            profile=options["capture_query_profile"],
+            profiles_file=profile_path,
         )
         stop = self._lifecycle_command(
-            lifecycle_script,
             "stop-safe",
             target=target,
-            producer_python=producer.interpreter,
+            orch_python=self.config.repository("orch").interpreter,
             target_repository=target_repository,
             lifecycle_dir=lifecycle_dir,
+            profile=options["capture_query_profile"],
+            profiles_file=profile_path,
         )
         discover = (
             str(scanner),
@@ -230,8 +241,9 @@ class DiscoverRunner:
         )
         capture_output = output_dir / _CAPTURE_DIR
         capture = (
-            str(producer.interpreter),
-            str(capture_script),
+            str(self.config.repository("orch").interpreter),
+            "-m",
+            "asago_orch.qualification.capture_runtime_context",
             "--mcp-url",
             target.discovery.mcp_url,
             "--target-profile",
@@ -371,13 +383,15 @@ class DiscoverRunner:
         subprocesses: list[dict[str, Any]],
     ) -> int:
         producer = self.config.repository("producer")
+        orch = self.config.repository("orch")
         log_path = ledger.stage_log_path("discover")
+        cwd = orch.path if str(argv[0]) == str(orch.interpreter) else producer.path
         if self.command_runner is None:
-            exit_code = _run_command(argv, producer.path, log_path, self.timeout)
+            exit_code = _run_command(argv, cwd, log_path, self.timeout)
         else:
             exit_code = self.command_runner(
                 tuple(argv),
-                producer.path,
+                cwd,
                 log_path,
                 self.timeout,
             )
@@ -385,7 +399,7 @@ class DiscoverRunner:
             {
                 "kind": kind,
                 "argv": list(argv),
-                "cwd": str(producer.path),
+                "cwd": str(cwd),
                 "exit_code": exit_code,
                 "log_path": str(log_path),
             }
@@ -533,17 +547,19 @@ class DiscoverRunner:
 
     @staticmethod
     def _lifecycle_command(
-        script: Path,
         command: str,
         *,
         target: TargetBundle,
-        producer_python: Path,
+        orch_python: Path,
         target_repository: Any,
         lifecycle_dir: Path,
+        profile: Any,
+        profiles_file: Path,
     ) -> tuple[str, ...]:
         return (
-            str(producer_python),
-            str(script),
+            str(orch_python),
+            "-m",
+            "asago_orch.qualification.run_recipe",
             command,
             "--component",
             "target",
@@ -555,6 +571,10 @@ class DiscoverRunner:
             str(lifecycle_dir.resolve()),
             "--mini-agents-root",
             str(target_repository.path),
+            "--profile",
+            str(profile),
+            "--profiles-file",
+            str(profiles_file),
         )
 
 
