@@ -9,7 +9,7 @@ constrained Docker sandbox.
 
 Usage::
 
-    python scripts/qualification/probe_detector.py --package <dir> \
+    python -m asago_orch.qualification.probe_detector --package <dir> \
         --probes <probes.json> --output <results.json> \
         [--docker-path /usr/local/bin/docker]
 
