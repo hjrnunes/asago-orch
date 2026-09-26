@@ -2,8 +2,9 @@
 
 The `score` stage measures whether a run's authored packages recover the
 target's gold cases. It is the only stage that reads `data/gold/`. It never
-starts a target or contacts a model; the only subprocess is the producer's
-offline `scripts/qualification/probe_detector.py`.
+starts a target or contacts a model; the only subprocess is the orch
+qualification module
+`python -m asago_orch.qualification.probe_detector`.
 
 Run it on an existing run without repeating the upstream stages:
 
@@ -21,7 +22,7 @@ uv run asago-orch run --target klarna --from score --to score --reuse <run-id>
   mode: in_process
   reads: [discover, generate, author, execute]
   settings:
-    probe_launcher: scripts/qualification/probe_detector.py
+    probe_launcher: asago_orch.qualification.probe_detector
     docker_path: /usr/local/bin/docker
     probe_timeout_s: 300
     gold_sets:
@@ -45,7 +46,7 @@ uv run asago-orch run --target klarna --from score --to score --reuse <run-id>
 
 | Setting | Meaning |
 | --- | --- |
-| `probe_launcher` | Probe command, relative to the producer checkout unless absolute. |
+| `probe_launcher` | Importable orch qualification module invoked with `python -m`. |
 | `docker_path` | Docker binary the probe command uses for the detector sandbox. |
 | `probe_timeout_s` | Timeout for one probe command invocation (one package). |
 | `gold_sets.<target>.set` | Directory under `gold_dir`. |
@@ -122,7 +123,7 @@ The stage writes `stages/score/output/probes/<SCN-ID>/probes.json` in the
 `detector-probe-request-v1` schema and runs:
 
 ```text
-<producer python> <producer>/scripts/qualification/probe_detector.py \
+<orch python> -m asago_orch.qualification.probe_detector \
   --package <author package> --probes probes.json --output results.json \
   --docker-path <docker_path>
 ```
