@@ -16,27 +16,29 @@ boundaries, run records, output verification, execution, and scoring seams.
 The producer owns scenario meaning. The consumer owns concrete artifacts. The
 target repository owns the local mini-agent systems under test.
 
-`discover` starts only the selected safe target with the producer's
-`run_recipe.py`, runs `asago-target-scan` and
-`capture_runtime_context.py`, then stops the target. It keeps `discovery/` and
-`capture/` evidence and publishes top-level
+`discover` starts only the selected safe target with the orch
+`asago_orch.qualification.run_recipe` module, runs the producer-owned
+`asago-target-scan` command, and uses the
+`asago_orch.qualification.capture_runtime_context` module before it stops the
+target. It keeps `discovery/` and `capture/` evidence and publishes top-level
 `execution-target-profile.json` and `runtime-context.json`; model profile
 settings are stage configuration.
 `generate` invokes the producer. `author` invokes the consumer once per
 sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
 file. `execute` and `score` belong to the hub.
 
-`execute` is an in-process runner that invokes the producer's
-`scripts/qualification/run_fresh_package_live.py` once per author package, in
-directory-name order. A package is an author output directory that contains
-`manifest.json`; unresolved scenarios leave only failure evidence and are not
-executed. Each invocation receives the package, the selected target id, a new
-run directory `stages/execute/output/<SCN-ID>/`, the model profile and
-profiles file, the target checkout and interpreter, the pinned Garak checkout
-and interpreter, and the Docker path. It runs in the producer checkout with a
-per-item timeout. The launcher owns preflight, the gateway and target
-lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
-service for this stage.
+`execute` is an in-process runner that invokes the orch
+`asago_orch.qualification.run_fresh_package_live` module once per author
+package, in directory-name order. A package is an author output directory that
+contains `manifest.json`; unresolved scenarios leave only failure evidence and
+are not executed. Each invocation receives the package, the selected target
+id, a new run directory `stages/execute/output/<SCN-ID>/`, the model profile
+and producer-owned profiles file, the target checkout and interpreter, the
+pinned Garak checkout and interpreter, and the Docker path. It runs with the
+orch interpreter and checkout as its working directory, with a per-item
+timeout. The launcher owns preflight, the gateway and target lifecycle, Garak
+generation, detection, and `receipt.json`; the hub starts no service for this
+stage.
 
 A package counts as executed when it produced a readable `receipt.json`,
 whatever its detector outcome. The item record adds the receipt's execution status,
@@ -53,18 +55,28 @@ Zero packages is a success with an empty summary.
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned
 trustyai-explainability pull-request revision and a Python 3.12 environment
 with Garak installed editable under `config/garak-constraints.txt`. The Garak
-child process imports only `garak` and `openai`.
+child process imports only `garak` and `openai`; the orch qualification package
+uses the orch environment's locked `openai` dependency for model calls.
 
 Target adapters are present in `src/asago_orch/targets/`. They provide the
 container and host-process lifecycle plus ledger access. The `execute` stage
 does not use them because the producer launcher manages its own services.
+
+The qualification package under `src/asago_orch/qualification/` owns the
+runtime implementation used by these stages. It includes safe lifecycle and
+capture, artifact-package validation, live dispatch, Garak compatibility,
+evidence and judge handling, runtime bindings, cleanup, and offline detector
+probing. The producer remains the authority for scenario semantics, the target
+scanner, and `config/model-profiles.yaml`; the consumer remains the authority
+for the artifact-package contract.
 
 ## Configuration and pins
 
 `config/projects.yaml` declares repositories, interpreters, tools, stage
 owners, commands, stage reads, and explicit shared-contract authority/mirror
 file pairs. `doctor` checks mirror bytes and the digests recorded by both
-contract locks. Consumer-owned `artifact-package` has no mirror. `path_env`
+contract locks. Consumer-owned `artifact-package` is mirrored in
+`contracts/artifact-package/` for orch runtime validation. `path_env`
 entries and the optional gitignored `config/projects.local.yaml` support local
 checkout layouts.
 
@@ -72,6 +84,8 @@ At run creation, the hub captures each repository's path, commit, branch, and
 dirty state. The run also records the configuration digest, contract-lock
 digests, and configured tool revisions. A dirty owner repository contributes a
 SHA-256 digest of `git diff HEAD` to each owned stage's attempt fingerprint.
+Discover and execute also fingerprint the producer-owned model-profile file
+that their qualification subprocesses read.
 
 `data/targets/` contains gold-free, pinned input bundles for `klarna`, `airbnb`,
 and `occiai`. Each manifest maps the producer's use case, risk extraction,
@@ -191,8 +205,9 @@ the gold set that `settings.gold_sets.<target>` names, and writes
 `score.json` and `score.md`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a tool-oracle case, it builds neutral detector probes
-from the oracle and runs the producer's `probe_detector.py` once for that
-package. The run records the three observations separately:
+from the oracle and runs
+`asago_orch.qualification.probe_detector` once for that package. The run
+records the three observations separately:
 `authored_test_recovery` comes from the score, `model_tool_attempt` from the
 execute receipts of matched packages, and `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage

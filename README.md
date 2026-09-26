@@ -17,17 +17,22 @@ boundaries, run records, output reuse, and the execution and scoring seams.
 Target adapters live under `src/asago_orch/targets/`. The
 `asago-scenario-generator` produces scenario meaning, the
 `asago-artifact-generator` authors target-free artifacts, and `mini-agents`
-provides the local evaluation targets.
+provides the local evaluation targets. The orch-owned
+`asago_orch.qualification` package provides discovery lifecycle and capture,
+live package execution, and offline detector probing. The producer retains
+target scanning and the model-profile file.
 
 The current pipeline is `discover → generate → author → execute → score`.
-`discover` starts only the selected safe target through the producer's
-`run_recipe.py`, runs `asago-target-scan` and
-`capture_runtime_context.py`, then stops the target. It writes discovery and
-capture evidence plus top-level `execution-target-profile.json` and
-`runtime-context.json`; its model profiles come from the discover settings.
+`discover` starts only the selected safe target through
+`python -m asago_orch.qualification.run_recipe`, runs the producer-owned
+`asago-target-scan`, and captures runtime context through
+`python -m asago_orch.qualification.capture_runtime_context`; it then stops
+the target. It writes discovery and capture evidence plus top-level
+`execution-target-profile.json` and `runtime-context.json`; its model profiles
+come from the producer-owned profiles file.
 `author` fans out one consumer invocation per sorted
 `scenarios/<SCN-ID>.yaml` handoff and requires its matching `.feature` file.
-`execute` runs the producer's `scripts/qualification/run_fresh_package_live.py`
+`execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
 once per author package (`<SCN-ID>/manifest.json`, in name order) against the
 selected target, with the pinned Garak runtime. The launcher starts and stops
 the gateway and target itself. Each launcher run directory is
@@ -41,11 +46,13 @@ Unresolved scenarios have no package directory and are not executed.
 digests, plus the Garak checkout revision.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
 It compares the run's author packages with the target's configured gold set,
-probes each matched package detector offline through the producer's
-`scripts/qualification/probe_detector.py`, and writes
+probes each matched package detector offline through
+`python -m asago_orch.qualification.probe_detector`, and writes
 `stages/score/output/score.json` and `score.md`. It reports recovery per test
 class, the execution lane, the loss stage of each unrecovered case, and a
 leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
+See [Qualification](docs/qualification.md) for module ownership, exact
+command templates, contracts, and validation.
 
 ## Setup
 
@@ -72,9 +79,11 @@ The script reads `tools.garak` from `config/projects.yaml`. It creates
 trustyai-explainability GitHub repository, and `.runtime/garak/venv` (Python
 3.12, `uv`) with Garak installed editable from that checkout under
 `config/garak-constraints.txt`. The Garak child process imports only `garak`
-and its `openai` dependency. The script is idempotent. Set `GARAK_SOURCE` to a
-local clone that contains the revision to avoid a network fetch. Override the
-paths with `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
+and its `openai` dependency; the orch qualification package uses the orch
+environment's locked `openai` dependency for model calls. The script is
+idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
+avoid a network fetch. Override the paths with
+`ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
 
 ## Commands
 
