@@ -1,21 +1,27 @@
 # Asago orchestration guide
 
-`asago-orch` runs the full pipeline and owns order, run records, execution, and scoring; components own semantics in the repositories named by `config/projects.yaml`.
+`asago-orch` runs the full pipeline (`discover → generate → author → execute → score`) and owns order, run records, qualification tooling (`src/asago_orch/qualification/`), execution, and scoring; components own semantics in the repositories named by `config/projects.yaml`.
 
-- Change producer, consumer, and target behavior in the owning repository.
+- Change producer, consumer, and target behavior in the owning repository. Before editing a sibling checkout, read its `CLAUDE.md` and run its own gates there.
 - Keep `data/gold/` reachable only by `score`; generation and authoring receive use-case information because gold input contaminates recovery scores.
 - Treat every executed scenario as producer output in the scenario-generator format; keep hand-written and reference-task inputs outside end-to-end runs.
 - Run the full pipeline by default; isolate a stage only by reusing a saved run with `--from` and `--reuse`.
-- Treat runs as immutable records; start a new run instead of editing one, and keep `runs/legacy/` read-only.
+- Treat runs as immutable records; start a new run instead of editing one, and keep `runs/legacy/` read-only. `runs/` is gitignored, so run evidence exists only on this machine.
 - When the loop guard blocks a stage, change the failing input or code; use `--retry` only with a stated reason.
+- Mirror contract changes from their authority: the producer owns `scenario-handoff`, the consumer owns `artifact-package` and `target-profile`. Copy byte-identically, then pass `uv run asago-orch doctor`.
 - Read the producer's `docs/development/private-live-model-approval.md` before private model use.
 - Read credentials from the local profile without printing or committing them.
 - Run attacks only against the local mini-agent targets.
 - Keep tests offline and deterministic; run `uv run pytest -q` and Ruff before committing.
+- Stage only your own paths in every repository (the consumer's untracked `.codex/` is not yours). Push only with explicit approval.
 
 | Need | Read |
 | --- | --- |
 | Architecture | `docs/orchestration-design.md` |
+| Discover, execute, or probe tooling | `docs/qualification.md` |
+| Recovery, loss stages, leakage | `docs/scoring.md` |
+| Diagnosing a run | `runs/<id>/stages/<stage>/stage.json`, then `author/output/<SCN>.failure-evidence.json` (`terminal`), `execute/output/<SCN>/receipt.json`, `score/output/score.md` |
+| Current work and open decisions | the newest `docs/history/*-handoff.md` |
 | Past decisions | `docs/history/` when a task asks about history |
 
 Use `README.md`, `asago-orch <command> --help`, and `config/projects.yaml` for current commands, flags, and stage inputs.
