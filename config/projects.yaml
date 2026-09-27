@@ -116,6 +116,9 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v2/schema.json
         mirror: contracts/scenario-handoff/handoff-v2/schema.json
         lock: handoff-v2/schema.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/valid/adversarial-condition-omitted.json
+        mirror: contracts/scenario-handoff/handoff-v2/valid/adversarial-condition-omitted.json
+        lock: handoff-v2/valid/adversarial-condition-omitted.json
       - authority: data/contracts/scenario-handoff/handoff-v2/valid/adversarial-observed-record.json
         mirror: contracts/scenario-handoff/handoff-v2/valid/adversarial-observed-record.json
         lock: handoff-v2/valid/adversarial-observed-record.json
@@ -125,6 +128,9 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v2/valid/functional-record-unavailable.json
         mirror: contracts/scenario-handoff/handoff-v2/valid/functional-record-unavailable.json
         lock: handoff-v2/valid/functional-record-unavailable.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/valid/functional-not-called.json
+        mirror: contracts/scenario-handoff/handoff-v2/valid/functional-not-called.json
+        lock: handoff-v2/valid/functional-not-called.json
 
   - id: target-profile
     authority:
