@@ -19,6 +19,7 @@ from typing import Any
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.discover import CommandRunner, _setting
 from asago_orch.run.record import RunRecord, output_digest
+from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
     PackageView,
     load_author_failures,
@@ -282,6 +283,10 @@ class ScoreRunner:
             target_bundle.used_files(),
             discovered.runtime_context,
             run_root=ledger.path,
+        )
+
+        score[REPORT_KEY] = condition_grounding(
+            inputs_dirs["generate"], inputs_dirs["discover"]
         )
 
         (output_dir / SCORE_FILENAME).write_text(

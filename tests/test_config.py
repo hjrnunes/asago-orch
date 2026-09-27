@@ -326,6 +326,21 @@ def test_contract_paths_point_into_the_configured_repositories(
     )
     scenario = config.contracts[0]
     assert scenario.authority.repository == "producer"
+    v2_locks = {
+        file.lock_path
+        for file in scenario.files
+        if file.lock_path.startswith("handoff-v2/")
+    }
+    assert v2_locks == {
+        "handoff-v2/canonical-digests.json",
+        "handoff-v2/expected-violations.json",
+        "handoff-v2/invalid/observed-selection-without-record-path.json",
+        "handoff-v2/invalid/unknown-operand-source.json",
+        "handoff-v2/schema.json",
+        "handoff-v2/valid/adversarial-observed-record.json",
+        "handoff-v2/valid/analytical-only.json",
+        "handoff-v2/valid/functional-record-unavailable.json",
+    }
     assert scenario.authority.lock.is_relative_to(config.repository("producer").path)
     assert scenario.mirror.repository == "consumer"
     assert scenario.mirror.lock.is_relative_to(config.repository("consumer").path)
