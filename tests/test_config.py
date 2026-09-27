@@ -337,8 +337,10 @@ def test_contract_paths_point_into_the_configured_repositories(
         "handoff-v2/invalid/observed-selection-without-record-path.json",
         "handoff-v2/invalid/unknown-operand-source.json",
         "handoff-v2/schema.json",
+        "handoff-v2/valid/adversarial-condition-omitted.json",
         "handoff-v2/valid/adversarial-observed-record.json",
         "handoff-v2/valid/analytical-only.json",
+        "handoff-v2/valid/functional-not-called.json",
         "handoff-v2/valid/functional-record-unavailable.json",
     }
     assert scenario.authority.lock.is_relative_to(config.repository("producer").path)
