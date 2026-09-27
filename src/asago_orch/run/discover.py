@@ -343,7 +343,10 @@ class DiscoverRunner:
             if capture_code != 0:
                 raise DiscoveryError(
                     "capture",
-                    f"runtime-context capture exited with code {capture_code}",
+                    self._capture_failure_detail(
+                        ledger.stage_output_dir(stage.id) / _CAPTURE_DIR,
+                        capture_code,
+                    ),
                     subprocesses=subprocesses,
                 )
             self._publish_capture(stage, ledger, subprocesses)
@@ -463,6 +466,28 @@ class DiscoverRunner:
                 f"could not publish runtime-context.json: {error}",
                 subprocesses=subprocesses,
             ) from error
+
+    @staticmethod
+    def _capture_failure_detail(output_dir: Path, exit_code: int) -> str:
+        """Include capture diagnostics while preserving its evidence files."""
+        detail = f"runtime-context capture exited with code {exit_code}"
+        for name in ("observation.json", "runtime-context.json"):
+            path = output_dir / name
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            diagnostics = document.get("read_observation_diagnostics")
+            if not isinstance(diagnostics, list):
+                continue
+            codes = [
+                item.get("code")
+                for item in diagnostics
+                if isinstance(item, Mapping) and item.get("code")
+            ]
+            if codes:
+                return f"{detail}; diagnostic codes: {', '.join(codes)}"
+        return detail
 
     @staticmethod
     def _require_file(

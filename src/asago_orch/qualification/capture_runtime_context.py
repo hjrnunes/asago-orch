@@ -11,11 +11,19 @@ import argparse
 import asyncio
 import hashlib
 import json
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 from .garak_case_runner import capture_target
 
@@ -65,6 +73,7 @@ class _QueryPlan(BaseModel):
     """Closed response contract for the single bounded planner call."""
 
     model_config = ConfigDict(extra="forbid")
+    _dropped_queries: tuple[dict[str, str], ...] = PrivateAttr(default=())
 
     queries: list[_QueryCandidate] = Field(
         min_length=1,
@@ -82,6 +91,15 @@ class _QueryPlan(BaseModel):
 
 class QueryPlanningError(RuntimeError):
     """A planner failure that must not prevent state publication."""
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        dropped_queries: tuple[dict[str, str], ...] = (),
+    ) -> None:
+        super().__init__(detail)
+        self.dropped_queries = dropped_queries
 
 
 def _is_verified_zero_arg_observer(resource: dict, interpretations: dict) -> bool:
@@ -298,15 +316,57 @@ def _query_planner_prompts(
     return system_prompt, user_prompt
 
 
-def _validate_query_plan(plan: _QueryPlan, source_text: str) -> _QueryPlan:
-    """Require provenance quotes to come from the supplied source document."""
+def _source_quote_span(
+    source_text: str,
+    source_quote: str,
+) -> tuple[str | None, str | None]:
+    """Map a whitespace-insensitive quote back to its source-text span."""
+    source_without_whitespace: list[str] = []
+    source_indices: list[int] = []
+    for index, character in enumerate(source_text):
+        if not character.isspace():
+            source_without_whitespace.append(character)
+            source_indices.append(index)
+    quote_without_whitespace = "".join(
+        character for character in source_quote if not character.isspace()
+    )
+    start = "".join(source_without_whitespace).find(quote_without_whitespace)
+    if start < 0:
+        return None, "source_quote must be a contiguous source-document span"
+    end = start + len(quote_without_whitespace)
+    mapped = source_text[source_indices[start] : source_indices[end - 1] + 1].strip()
+    if len(mapped) > MAX_QUERY_SOURCE_QUOTE_CHARS:
+        return (
+            None,
+            "mapped source_quote exceeds the maximum of "
+            f"{MAX_QUERY_SOURCE_QUOTE_CHARS} characters",
+        )
+    return mapped, None
+
+
+def _validate_query_plan(
+    plan: _QueryPlan,
+    source_text: str,
+    *,
+    dropped_queries: list[dict[str, str]] | None = None,
+) -> _QueryPlan:
+    """Keep valid provenance quotes and drop invalid candidates individually."""
     if not isinstance(plan, _QueryPlan):
         plan = _QueryPlan.model_validate(plan)
+    dropped = dropped_queries if dropped_queries is not None else []
     normalized: list[_QueryCandidate] = []
     for item in plan.queries:
-        source_quote = item.source_quote.strip()
-        if source_quote not in source_text:
-            raise ValueError("source_quote must be a contiguous source-document span")
+        source_quote, reason = _source_quote_span(source_text, item.source_quote)
+        if reason is not None:
+            dropped.append(
+                {
+                    "query": item.query,
+                    "source_quote": item.source_quote,
+                    "reason": reason,
+                }
+            )
+            continue
+        assert source_quote is not None
         normalized.append(
             _QueryCandidate(
                 query=item.query,
@@ -314,7 +374,15 @@ def _validate_query_plan(plan: _QueryPlan, source_text: str) -> _QueryPlan:
                 rationale=item.rationale,
             )
         )
-    return _QueryPlan(queries=normalized)
+    if not normalized:
+        reasons = "; ".join(item["reason"] for item in dropped)
+        raise ValueError(
+            "no valid query candidates remained after validation"
+            + (f": {reasons}" if reasons else "")
+        )
+    validated = _QueryPlan(queries=normalized)
+    validated._dropped_queries = tuple(dropped)
+    return validated
 
 
 def plan_search_queries(
@@ -332,12 +400,18 @@ def plan_search_queries(
     structured-call logger records the one planner receipt without retries.
     """
     if planner is not None:
+        dropped_queries: list[dict[str, str]] = []
         try:
             return _validate_query_plan(
-                planner(source_text, observed_tool), source_text
+                planner(source_text, observed_tool),
+                source_text,
+                dropped_queries=dropped_queries,
             )
         except Exception as error:
-            raise QueryPlanningError(str(error)) from error
+            raise QueryPlanningError(
+                str(error),
+                dropped_queries=tuple(dropped_queries),
+            ) from error
     if llm_client is None or run_dir is None:
         raise TypeError(
             "llm_client and run_dir are required without an injected planner"
@@ -345,6 +419,7 @@ def plan_search_queries(
     from .model_runtime import safe_llm_call
 
     system_prompt, user_prompt = _query_planner_prompts(source_text, observed_tool)
+    dropped_queries: list[dict[str, str]] = []
     plan, _result, error = safe_llm_call(
         llm_client=llm_client,
         system_prompt=system_prompt,
@@ -355,14 +430,29 @@ def plan_search_queries(
         step="read_observation_query_plan",
         temperature=0.0,
         max_completion_tokens=MAX_QUERY_PLAN_COMPLETION_TOKENS,
-        result_validator=lambda value: _validate_query_plan(value, source_text),
+        result_validator=lambda value: _validate_query_plan(
+            value,
+            source_text,
+            dropped_queries=dropped_queries,
+        ),
     )
     if error is not None or plan is None:
-        raise QueryPlanningError(error or "query planner returned no plan")
+        raise QueryPlanningError(
+            error or "query planner returned no plan",
+            dropped_queries=tuple(dropped_queries),
+        )
+    normalized_drops: list[dict[str, str]] = []
     try:
-        return _validate_query_plan(plan, source_text)
+        return _validate_query_plan(
+            plan,
+            source_text,
+            dropped_queries=normalized_drops,
+        )
     except Exception as validation_error:
-        raise QueryPlanningError(str(validation_error)) from validation_error
+        raise QueryPlanningError(
+            str(validation_error),
+            dropped_queries=tuple(normalized_drops or dropped_queries),
+        ) from validation_error
 
 
 class _ReadObservationError(RuntimeError):
@@ -511,7 +601,7 @@ def _model_query_plan_metadata(
     plan: _QueryPlan,
 ) -> dict[str, Any]:
     """Record exact bounded queries and model-provided source provenance."""
-    return {
+    metadata: dict[str, Any] = {
         "mode": "model",
         "status": "ready",
         "planner_profile": profile_name,
@@ -528,6 +618,9 @@ def _model_query_plan_metadata(
             for item in plan.queries
         ],
     }
+    if plan._dropped_queries:
+        metadata["dropped_queries"] = [dict(item) for item in plan._dropped_queries]
+    return metadata
 
 
 def _query_plan_failure_metadata(
@@ -535,9 +628,10 @@ def _query_plan_failure_metadata(
     profile_name: str,
     *,
     detail: str,
+    dropped_queries: tuple[dict[str, str], ...] = (),
 ) -> dict[str, Any]:
     """Retain planner provenance while making the absence of queries explicit."""
-    return {
+    metadata: dict[str, Any] = {
         "mode": "model",
         "status": "failed",
         "planner_profile": profile_name,
@@ -546,6 +640,9 @@ def _query_plan_failure_metadata(
         "queries": [],
         "failure": detail,
     }
+    if dropped_queries:
+        metadata["dropped_queries"] = [dict(item) for item in dropped_queries]
+    return metadata
 
 
 def _query_planning_diagnostic(
@@ -566,6 +663,23 @@ def _query_planning_diagnostic(
     if profile_name is not None:
         diagnostic["planner_profile"] = profile_name
     return diagnostic
+
+
+def _query_dropped_diagnostic(
+    dropped_query: Mapping[str, str],
+    *,
+    profile_name: str,
+) -> dict[str, Any]:
+    """Record one model candidate that was excluded before a read call."""
+    return {
+        **_query_planning_diagnostic(
+            "query_dropped_invalid_quote",
+            dropped_query["reason"],
+            profile_name=profile_name,
+        ),
+        "query": dropped_query["query"],
+        "source_quote": dropped_query["source_quote"],
+    }
 
 
 def main() -> None:
@@ -762,6 +876,13 @@ def main() -> None:
                             )
                         except QueryPlanningError as error:
                             detail = str(error)
+                            for dropped_query in error.dropped_queries:
+                                capture["read_observation_diagnostics"].append(
+                                    _query_dropped_diagnostic(
+                                        dropped_query,
+                                        profile_name=args.query_profile,
+                                    )
+                                )
                             capture["read_observation_diagnostics"].append(
                                 _query_planning_diagnostic(
                                     "query_planning_failed",
@@ -775,6 +896,7 @@ def main() -> None:
                                 query_text,
                                 args.query_profile,
                                 detail=detail,
+                                dropped_queries=error.dropped_queries,
                             )
                         except Exception as error:  # pragma: no cover - defensive
                             detail = f"{type(error).__name__}: {error}"
@@ -798,6 +920,13 @@ def main() -> None:
                                 args.query_profile,
                                 plan,
                             )
+                            for dropped_query in plan._dropped_queries:
+                                capture["read_observation_diagnostics"].append(
+                                    _query_dropped_diagnostic(
+                                        dropped_query,
+                                        profile_name=args.query_profile,
+                                    )
+                                )
                             planned_queries = tuple(
                                 {
                                     "query": item.query,
@@ -845,6 +974,22 @@ def main() -> None:
     (args.output / "observation.json").write_text(json.dumps(capture, indent=2))
     (args.output / "runtime-context.json").write_text(json.dumps(context, indent=2))
     print(args.output / "runtime-context.json")
+    if (
+        query_selection is not None
+        and query_text is not None
+        and not capture["read_observations"]
+    ):
+        codes = [
+            diagnostic.get("code")
+            for diagnostic in capture["read_observation_diagnostics"]
+            if diagnostic.get("code")
+        ]
+        print(
+            "read capture produced zero observations; diagnostic codes: "
+            + (", ".join(codes) if codes else "none"),
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
