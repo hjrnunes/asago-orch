@@ -50,7 +50,10 @@ Score uses this command for each package:
 Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and
 producer profile file. It invokes the producer interpreter's
-`asago-target-scan` executable between those orch module calls.
+`asago-target-scan` executable between those orch module calls. Capture writes
+`observation.json` and `runtime-context.json` before failing when a selected
+text-search operation produces no observations; the diagnostic codes appear in
+the discover failure detail.
 
 ## Runtime modules
 

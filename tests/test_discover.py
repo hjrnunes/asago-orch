@@ -124,6 +124,7 @@ def _fake_commands(
     discovery_exit: int = 0,
     capture_exit: int = 0,
     start_exit: int = 0,
+    capture_evidence: dict[str, Any] | None = None,
 ):
     def invoke(
         argv: tuple[str, ...],
@@ -152,6 +153,14 @@ def _fake_commands(
             return 0
         if any("capture_runtime_context" in part for part in argv):
             if capture_exit:
+                if capture_evidence is not None:
+                    output = _argument(argv, "--output")
+                    output.mkdir(parents=True)
+                    for name in ("observation.json", "runtime-context.json"):
+                        (output / name).write_text(
+                            json.dumps(capture_evidence),
+                            encoding="utf-8",
+                        )
                 return capture_exit
             output = _argument(argv, "--output")
             output.mkdir(parents=True)
@@ -285,6 +294,45 @@ def test_discover_failures_stop_after_start(
     assert _command_labels(calls) == expected_calls
     recorded = [tuple(item["argv"]) for item in run.stage("discover").subprocesses]
     assert _command_labels(recorded) == expected_calls
+
+
+def test_discover_capture_failure_preserves_evidence_and_diagnostic_codes(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config,
+        target,
+        command_runner=_fake_commands(
+            calls,
+            capture_exit=9,
+            capture_evidence={
+                "read_observation_diagnostics": [
+                    {"code": "query_dropped_invalid_quote"},
+                    {"code": "query_planning_failed"},
+                ]
+            },
+        ),
+    )
+
+    result = RunRunner(
+        config,
+        run,
+        target_bundle=target,
+        in_process={"discover": runner},
+    ).execute(to_stage="discover")
+
+    assert result.failed == ("discover",)
+    failure = run.stage("discover").failure
+    assert failure["kind"] == "capture"
+    assert "query_dropped_invalid_quote" in failure["detail"]
+    assert "query_planning_failed" in failure["detail"]
+    capture_output = run.stage_output_dir("discover") / "capture"
+    assert (capture_output / "observation.json").is_file()
+    assert (capture_output / "runtime-context.json").is_file()
 
 
 def test_discover_start_failure_does_not_attempt_stop(tmp_path: Path) -> None:
