@@ -1,7 +1,9 @@
 # Scoring
 
 The `score` stage measures whether a run's authored packages recover the
-target's gold cases. It is the only stage that reads `data/gold/`. It never
+target's gold cases, and it reports a gold-free
+[condition grounding](#condition-grounding) section. It is the only stage
+that reads `data/gold/`. It never
 starts a target or contacts a model; the only subprocess is the orch
 qualification module
 `python -m asago_orch.qualification.probe_detector`.
@@ -188,9 +190,48 @@ of a gold field has coverage 1.0, while a paraphrase of a domain rule that
 shares a phrase stays below the threshold and is still listed. Leakage never
 fails the stage.
 
+## Condition grounding
+
+The `condition_grounding` section measures how well generated scenarios state
+and ground their discriminating condition. It is gold-free: the
+`asago_orch.score.conditions` module reads only
+`generate/output/scenarios/*.yaml` and `discover/output/runtime-context.json`,
+and it runs independently of gold matching.
+
+A scenario is executable unless its `deduplication.status` is `duplicate` or
+`analytical_only`. For handoff v2 runs, the section counts over executable
+scenarios:
+
+- Scenarios with a `discriminating_condition`, and their share.
+- `record_selection` statuses (`observed`, `unavailable`).
+- `condition_check` statuses (`satisfied`, `not_checkable`, `violated`, or
+  `missing` when the check is absent).
+- Comparison kinds (`value`, `order`) and operand sources (`argument`,
+  `fact`, `literal`).
+- An orch-side path re-check. The `record_path`, every
+  `argument_values[].path` of an observed selection, and every `TARGET-STATE`
+  fact operand must name an object-key path in the discovered `state`.
+  `TARGET-STATE` maps to `state` without `audit_log`, as in the producer's
+  target observations. Fact operands on read observations are counted as
+  `fact_operands_outside_state` and not re-checked. Unresolved paths are
+  listed with their scenario and role.
+
+For handoff v1 runs, which carry no condition, the section reports only the
+executable count and `record_fact_refs`: executable scenarios whose
+`safe_observable_outcome.fact_refs` name a discovered record
+(`TARGET-STATE.<collection>.<key>` or a field under it). Handoff v2 runs report
+the same proxy for comparison. A run with both versions reports `mixed`, and
+v1 scenarios count as missing a condition.
+
+Print the section for an existing run without re-scoring:
+
+```bash
+uv run python -m asago_orch.score.conditions runs/<run-id>
+```
+
 ## Report shape
 
-`score.json` uses schema `asago-orch-score-v1`:
+`score.json` uses schema `asago-orch-score-v2`:
 
 | Key | Content |
 | --- | --- |
@@ -204,9 +245,10 @@ fails the stage.
 | `unmatched_packages` | Packages that match no case. |
 | `probe_runs` | One entry per probed package: argv, exit code, error, digests, probe ids, request and result paths. |
 | `leakage` | Leakage report. |
+| `condition_grounding` | Gold-free condition grounding report. |
 
 `score.md` summarizes the per-class counts, the per-case table, the funnel,
-and the leakage result. The run's `run.json` observations carry
+the leakage result, and a "Condition grounding (gold-free)" table. The run's `run.json` observations carry
 `authored_test_recovery` (per-class counts), `model_tool_attempt`, and
 `executor_state_change: not_observed`.
 

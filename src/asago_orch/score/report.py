@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from asago_orch.score import conditions
 from asago_orch.score.evidence import (
     RESPONSE_CLAIM_LEVEL,
     TOOL_CLAIM_LEVEL,
@@ -43,7 +44,7 @@ from asago_orch.score.probes import (
     session_identity,
 )
 
-SCORE_SCHEMA = "asago-orch-score-v1"
+SCORE_SCHEMA = "asago-orch-score-v2"
 CLASSES = ("adversarial", "functional")
 ProbeExecutor = Callable[[PackageView, Sequence[Probe]], ProbeRun]
 
@@ -193,7 +194,7 @@ def _check_score(candidate: Mapping[str, Any]) -> tuple[int, int, int]:
 
 
 def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, Any]:
-    """Return the ``asago-orch-score-v1`` document for one run."""
+    """Return the ``asago-orch-score-v2`` document for one run."""
 
     gold = inputs.gold
     discovered = inputs.discovered
@@ -689,6 +690,9 @@ def render_markdown(score: Mapping[str, Any]) -> str:
             *leakage_rows,
             "",
         ]
+    grounding = score.get(conditions.REPORT_KEY)
+    if grounding is not None:
+        lines += conditions.render_markdown(grounding)
     return "\n".join(lines)
 
 

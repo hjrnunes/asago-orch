@@ -1485,6 +1485,8 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
         "execute",
     }
     assert score["leakage"]["leakage"] in {"clean", "flagged"}
+    assert score["condition_grounding"]["schema"] == "none"
+    assert "## Condition grounding (gold-free)" in render_markdown(score)
     item = ledger.stage("score").items[0]
     assert item["id"] == "SCN-001"
     assert item["exit_code"] == 0

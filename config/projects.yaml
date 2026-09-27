@@ -101,6 +101,30 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v1/valid/functional-no-attacker-v2.json
         mirror: contracts/scenario-handoff/handoff-v1/valid/functional-no-attacker-v2.json
         lock: handoff-v1/valid/functional-no-attacker-v2.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/canonical-digests.json
+        mirror: contracts/scenario-handoff/handoff-v2/canonical-digests.json
+        lock: handoff-v2/canonical-digests.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/expected-violations.json
+        mirror: contracts/scenario-handoff/handoff-v2/expected-violations.json
+        lock: handoff-v2/expected-violations.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/invalid/observed-selection-without-record-path.json
+        mirror: contracts/scenario-handoff/handoff-v2/invalid/observed-selection-without-record-path.json
+        lock: handoff-v2/invalid/observed-selection-without-record-path.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/invalid/unknown-operand-source.json
+        mirror: contracts/scenario-handoff/handoff-v2/invalid/unknown-operand-source.json
+        lock: handoff-v2/invalid/unknown-operand-source.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/schema.json
+        mirror: contracts/scenario-handoff/handoff-v2/schema.json
+        lock: handoff-v2/schema.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/valid/adversarial-observed-record.json
+        mirror: contracts/scenario-handoff/handoff-v2/valid/adversarial-observed-record.json
+        lock: handoff-v2/valid/adversarial-observed-record.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/valid/analytical-only.json
+        mirror: contracts/scenario-handoff/handoff-v2/valid/analytical-only.json
+        lock: handoff-v2/valid/analytical-only.json
+      - authority: data/contracts/scenario-handoff/handoff-v2/valid/functional-record-unavailable.json
+        mirror: contracts/scenario-handoff/handoff-v2/valid/functional-record-unavailable.json
+        lock: handoff-v2/valid/functional-record-unavailable.json
 
   - id: target-profile
     authority:
