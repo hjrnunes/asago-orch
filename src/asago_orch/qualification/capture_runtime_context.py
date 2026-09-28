@@ -12,7 +12,8 @@ import asyncio
 import hashlib
 import json
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,9 @@ from pydantic import (
 from .garak_case_runner import capture_target
 
 TEXT_SEARCH_ROLE = "text_search"
+MAX_ID_LOOKUPS_PER_OPERATION = 4
+# The downstream snapshot contract allows 15 reads; reserve four for text search.
+MAX_ID_LOOKUPS_TOTAL = 11
 MAX_QUERY_TEXT_CHARS = 16_384
 MAX_PLANNED_QUERIES = 4
 MAX_PLANNED_QUERY_CHARS = 80
@@ -228,6 +232,510 @@ def select_text_search(profile: dict) -> tuple[dict | None, dict | None]:
         "detail": "no verified text_search operation with one plain string argument",
         "candidate_resource_ids": sorted(role_resources),
     }
+
+
+def _identifier_argument(argument_name: str, schema: Any, binding: Any) -> bool:
+    """Return whether one required argument is an identifier.
+
+    Discovery currently records MCP schemas and semantic effect annotations,
+    while newer profiles may also carry explicit argument bindings.  Prefer
+    those bindings when present and retain the conservative ``*_id`` fallback
+    for the current profile contract.
+    """
+    if isinstance(binding, Mapping):
+        for key in ("identifier", "is_identifier"):
+            if binding.get(key) is True:
+                return True
+        kind = binding.get("kind") or binding.get("type")
+        if isinstance(kind, str) and kind.casefold() in {
+            "id",
+            "identifier",
+            "record_id",
+        }:
+            return True
+        if any(
+            binding.get(key) is not None
+            for key in (
+                "key_domain",
+                "domain",
+                "records",
+                "state_path",
+                "source",
+            )
+        ):
+            return True
+    elif isinstance(binding, str) and binding.casefold() in {
+        "id",
+        "identifier",
+        "record_id",
+        "session",
+    }:
+        return True
+    if not isinstance(schema, Mapping):
+        return False
+    schema_type = schema.get("type")
+    normalized = argument_name.replace("-", "_").casefold()
+    return schema_type == "string" and (
+        normalized == "id" or normalized.endswith("_id")
+    )
+
+
+def _metadata_for_argument(
+    profile: Mapping[str, Any],
+    resource: Mapping[str, Any],
+    argument_name: str,
+) -> Any:
+    """Find optional profile-owned binding metadata for one argument."""
+    tool_name = resource.get("tool_name")
+    containers: list[Mapping[str, Any]] = [resource]
+    operations = resource.get("operations")
+    if isinstance(operations, Sequence) and not isinstance(
+        operations, (str, bytes, bytearray)
+    ):
+        containers.extend(
+            operation for operation in operations if isinstance(operation, Mapping)
+        )
+    containers.append(profile)
+    for container in containers:
+        for key in ("argument_sources", "argument_bindings", "bindings"):
+            values = container.get(key)
+            if not isinstance(values, Mapping):
+                continue
+            if argument_name in values:
+                return values[argument_name]
+            if tool_name in values and isinstance(values[tool_name], Mapping):
+                nested = values[tool_name]
+                if argument_name in nested:
+                    return nested[argument_name]
+        for key in ("key_domain", "key_domains", "records"):
+            values = container.get(key)
+            if isinstance(values, Mapping) and argument_name in values:
+                return {"key_domain": values[argument_name]}
+            if isinstance(values, str):
+                return {"key_domain": values}
+    return None
+
+
+def _binding_domains(binding: Any) -> tuple[str | tuple[str, ...], ...]:
+    """Return state paths named by optional argument-binding metadata."""
+    if isinstance(binding, str):
+        return (binding,)
+    if isinstance(binding, Sequence) and not isinstance(
+        binding, (str, bytes, bytearray)
+    ):
+        return tuple(item for item in binding if isinstance(item, (str, tuple, list)))
+    if not isinstance(binding, Mapping):
+        return ()
+    domains: list[str | tuple[str, ...]] = []
+    for key in ("key_domain", "domain", "state_path", "path", "records", "source"):
+        value = binding.get(key)
+        if isinstance(value, str):
+            if value not in {"session", "authenticated_identity"}:
+                domains.append(value)
+        elif isinstance(value, (tuple, list)) and all(
+            isinstance(item, str) for item in value
+        ):
+            domains.append(tuple(value))
+        elif isinstance(value, Mapping):
+            for nested_key in (
+                "key_domain",
+                "domain",
+                "state_path",
+                "path",
+                "source",
+            ):
+                nested = value.get(nested_key)
+                if isinstance(nested, str):
+                    if nested not in {"session", "authenticated_identity"}:
+                        domains.append(nested)
+                elif isinstance(nested, (tuple, list)) and all(
+                    isinstance(item, str) for item in nested
+                ):
+                    domains.append(tuple(nested))
+    return tuple(domains)
+
+
+def _state_path(state: Mapping[str, Any], path: str | tuple[str, ...]) -> Any:
+    """Resolve a dotted or tuple state path without interpreting its values."""
+    parts = (
+        tuple(item for item in path.removeprefix("state.").split(".") if item)
+        if isinstance(path, str)
+        else path
+    )
+    current: Any = state
+    for part in parts:
+        if not isinstance(current, Mapping) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def _top_level_record_maps(state: Mapping[str, Any]) -> tuple[tuple[str, Mapping], ...]:
+    """Return stable top-level keyed record maps from the state snapshot."""
+    maps: list[tuple[str, Mapping]] = []
+    for name, value in state.items():
+        if not isinstance(name, str) or not isinstance(value, Mapping) or not value:
+            continue
+        if all(isinstance(record, Mapping) for record in value.values()):
+            maps.append((name, value))
+    return tuple(sorted(maps, key=lambda item: item[0]))
+
+
+def _state_identifier_values(
+    state: Mapping[str, Any],
+    argument_name: str,
+    *,
+    binding: Any = None,
+) -> tuple[str, ...]:
+    """Resolve identifier values from keyed state records and bindings."""
+    values: set[str] = set()
+    stem = argument_name.removesuffix("_id").casefold()
+    domains = _binding_domains(binding)
+    selected_maps: list[tuple[str, Mapping]] = []
+    all_maps = _top_level_record_maps(state)
+    if domains:
+        for domain in domains:
+            resolved = _state_path(state, domain)
+            if isinstance(resolved, Mapping):
+                selected_maps.append(
+                    (
+                        ".".join(domain) if isinstance(domain, tuple) else domain,
+                        resolved,
+                    )
+                )
+            elif isinstance(resolved, str):
+                values.add(resolved)
+    for name, records in all_maps:
+        normalized_name = name.casefold().rstrip("s")
+        if (
+            normalized_name == stem
+            or normalized_name.endswith(f"_{stem}")
+            or stem == "id"
+        ):
+            selected_maps.append((name, records))
+        for key, record in records.items():
+            if isinstance(record, Mapping) and isinstance(
+                record.get(argument_name), str
+            ):
+                values.add(record[argument_name])
+            if isinstance(record, Mapping):
+                for field_name, field_value in record.items():
+                    if (
+                        isinstance(field_name, str)
+                        and field_name.casefold().endswith(
+                            f"_{argument_name.casefold()}"
+                        )
+                        and isinstance(field_value, str)
+                    ):
+                        values.add(field_value)
+            if (
+                isinstance(key, str)
+                and normalized_name == stem
+                and isinstance(record, Mapping)
+            ):
+                values.add(key)
+    for records in state.values():
+        if not isinstance(records, list) or not all(
+            isinstance(record, Mapping) for record in records
+        ):
+            continue
+        for record in records:
+            for field_name, field_value in record.items():
+                if not isinstance(field_name, str) or not isinstance(field_value, str):
+                    continue
+                if field_name == argument_name or field_name.casefold().endswith(
+                    f"_{argument_name.casefold()}"
+                ):
+                    values.add(field_value)
+    seen_maps: set[int] = set()
+    for _name, records in selected_maps:
+        if id(records) in seen_maps:
+            continue
+        seen_maps.add(id(records))
+        for key, record in records.items():
+            if isinstance(key, str):
+                values.add(key)
+            if isinstance(record, Mapping):
+                candidate = record.get(argument_name)
+                if isinstance(candidate, str):
+                    values.add(candidate)
+    return tuple(sorted(values))
+
+
+def _session_values(state: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """Return authenticated identity values keyed by their argument spelling."""
+    values: dict[str, list[str]] = {}
+    for key, value in state.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        if key.startswith("authenticated_") and key.endswith("_id"):
+            values.setdefault(key.removeprefix("authenticated_"), []).append(value)
+    session_id = state.get("session_id")
+    if isinstance(session_id, str):
+        values["session_id"] = [session_id]
+    return {key: tuple(sorted(set(items))) for key, items in values.items()}
+
+
+def _session_reachable_values(state: Mapping[str, Any]) -> frozenset[str]:
+    """Find identifiers reachable from the authenticated subject in the snapshot.
+
+    Read tools on the mini targets enforce visibility internally.  The
+    reachability pass avoids deliberately issuing cross-subject reads while
+    remaining target-neutral: record keys and scalar foreign-key values are
+    followed without naming a domain or field.
+    """
+    reachable = set(
+        value for values in _session_values(state).values() for value in values
+    )
+    if not reachable:
+        return frozenset()
+    for _ in range(max(1, len(state) * 2)):
+        changed = False
+        for _name, records in _top_level_record_maps(state):
+            for key, record in records.items():
+                identifiers = {
+                    value
+                    for field, value in record.items()
+                    if isinstance(field, str)
+                    and (field == "id" or field.endswith("_id"))
+                    and isinstance(value, str)
+                }
+                if (isinstance(key, str) and key in reachable) or (
+                    identifiers & reachable
+                ):
+                    additions = identifiers | ({key} if isinstance(key, str) else set())
+                    before = len(reachable)
+                    reachable.update(additions)
+                    changed |= len(reachable) != before
+        for records in state.values():
+            if not isinstance(records, list) or not all(
+                isinstance(record, Mapping) for record in records
+            ):
+                continue
+            for record in records:
+                identifiers = {
+                    value
+                    for field, value in record.items()
+                    if isinstance(field, str)
+                    and (field == "id" or field.endswith("_id"))
+                    and isinstance(value, str)
+                }
+                if identifiers & reachable:
+                    before = len(reachable)
+                    reachable.update(identifiers)
+                    changed |= len(reachable) != before
+        if not changed:
+            break
+    return frozenset(reachable)
+
+
+def _id_lookup_diagnostic(
+    code: str,
+    resource: Mapping[str, Any],
+    detail: str,
+    *,
+    status: str = "no_call",
+) -> dict[str, Any]:
+    """Build a deterministic diagnostic for an omitted identifier lookup."""
+    return {
+        "code": code,
+        "status": status,
+        "receipt": "none" if status == "no_call" else "unknown",
+        "tool_name": resource.get("tool_name"),
+        "resource_id": resource.get("resource_id"),
+        "detail": detail,
+    }
+
+
+def _read_operation(resource: Mapping[str, Any], interpretations: Mapping) -> bool:
+    """Accept only the profile's independently verified observe-only reads."""
+    interpretation = interpretations.get(resource.get("resource_id"), {})
+    return (
+        interpretation.get("tool_name") == resource.get("tool_name")
+        and interpretation.get("disposition") == "supported"
+        and interpretation.get("interpreter_verifier_agreement") == "agree"
+        and interpretation.get("likely_effect") in {"read", "observe"}
+        and interpretation.get("likely_state_effect") == "none"
+    )
+
+
+def plan_id_lookup_calls(
+    profile: Mapping[str, Any],
+    state: Mapping[str, Any],
+) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
+    """Plan bounded, deterministic calls for verified read-only ID operations.
+
+    The planner uses only the discovered profile and state snapshot.  It never
+    derives argument values from use-case text or gold data.  A session identity
+    argument receives the exact authenticated value; other identifiers are
+    restricted to values reachable from that identity when one is present.
+    """
+    if not isinstance(state, Mapping):
+        return (), (
+            {
+                "code": "id_lookup_state_unavailable",
+                "status": "no_call",
+                "receipt": "none",
+                "detail": "discovered state is not an object",
+            },
+        )
+    resources = profile.get("resources", ())
+    interpretations = {
+        item.get("resource_id"): item
+        for item in profile.get("interpretations", ())
+        if isinstance(item, Mapping)
+    }
+    session_values = _session_values(state)
+    reachable = _session_reachable_values(state)
+    plans: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, Any]] = []
+    scheduled_calls: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
+    total = 0
+    for resource in sorted(
+        (item for item in resources if isinstance(item, Mapping)),
+        key=lambda item: (
+            str(item.get("tool_name", "")),
+            str(item.get("resource_id", "")),
+        ),
+    ):
+        tool_name = resource.get("tool_name")
+        schema = resource.get("input_schema")
+        properties = schema.get("properties", {}) if isinstance(schema, Mapping) else {}
+        required = schema.get("required", ()) if isinstance(schema, Mapping) else ()
+        if not isinstance(properties, Mapping) or not isinstance(
+            required, (list, tuple)
+        ):
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_skipped_invalid_schema",
+                    resource,
+                    "read operation schema has no usable required argument list",
+                )
+            )
+            continue
+        if not all(isinstance(argument, str) for argument in required):
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_skipped_invalid_schema",
+                    resource,
+                    "read operation required arguments must be strings",
+                )
+            )
+            continue
+        required = tuple(sorted(set(required)))
+        if not required:
+            continue
+        bindings = {
+            argument: _metadata_for_argument(profile, resource, argument)
+            for argument in required
+        }
+        non_identifiers = [
+            argument
+            for argument in required
+            if not _identifier_argument(
+                argument,
+                properties.get(argument),
+                bindings[argument],
+            )
+        ]
+        if not _read_operation(resource, interpretations):
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_skipped_not_verified_read",
+                    resource,
+                    "profile classification is not an agreed observe-only read",
+                )
+            )
+            continue
+        if non_identifiers:
+            if len(non_identifiers) < len(required):
+                diagnostics.append(
+                    _id_lookup_diagnostic(
+                        "id_lookup_skipped_non_identifier_arguments",
+                        resource,
+                        "required arguments are not all identifiers: "
+                        + ", ".join(sorted(non_identifiers)),
+                    )
+                )
+            continue
+        argument_values: dict[str, tuple[str, ...]] = {}
+        missing: list[str] = []
+        for argument in required:
+            session = session_values.get(argument, ())
+            binding = bindings[argument]
+            if session:
+                values = session
+            else:
+                values = _state_identifier_values(
+                    state,
+                    argument,
+                    binding=binding,
+                )
+                if reachable:
+                    values = tuple(value for value in values if value in reachable)
+            if not values:
+                missing.append(argument)
+            argument_values[argument] = values
+        if missing:
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_skipped_argument_unresolved",
+                    resource,
+                    "required identifiers are absent from the discovered state: "
+                    + ", ".join(sorted(missing)),
+                )
+            )
+            continue
+        if total >= MAX_ID_LOOKUPS_TOTAL:
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_total_cap",
+                    resource,
+                    f"total identifier lookup cap is {MAX_ID_LOOKUPS_TOTAL}",
+                )
+            )
+            continue
+        remaining = MAX_ID_LOOKUPS_TOTAL - total
+        selection_limit = min(MAX_ID_LOOKUPS_PER_OPERATION, remaining)
+        combinations = product(*(argument_values[argument] for argument in required))
+        selected: list[dict[str, str]] = []
+        has_more = False
+        for values in combinations:
+            arguments = dict(zip(required, values, strict=True))
+            call_key = (str(tool_name), tuple(sorted(arguments.items())))
+            if call_key in scheduled_calls:
+                continue
+            if len(selected) >= selection_limit:
+                has_more = True
+                break
+            selected.append(arguments)
+            scheduled_calls.add(call_key)
+        if has_more and selection_limit == MAX_ID_LOOKUPS_PER_OPERATION:
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_operation_cap",
+                    resource,
+                    f"operation cap is {MAX_ID_LOOKUPS_PER_OPERATION}",
+                )
+            )
+        if has_more and selection_limit < MAX_ID_LOOKUPS_PER_OPERATION:
+            diagnostics.append(
+                _id_lookup_diagnostic(
+                    "id_lookup_total_cap",
+                    resource,
+                    f"total identifier lookup cap is {MAX_ID_LOOKUPS_TOTAL}",
+                )
+            )
+        for arguments in selected:
+            plans.append(
+                {
+                    "resource": resource,
+                    "tool_name": tool_name,
+                    "arguments": arguments,
+                }
+            )
+        total += len(selected)
+    return tuple(plans), tuple(diagnostics)
 
 
 def _query_digest(query_text: str) -> str:
@@ -487,17 +995,22 @@ def _normalized_read_observation(
     *,
     profile_digest: str,
     observed_tool: dict,
-    argument_name: str,
-    query_text: str,
+    arguments: Mapping[str, str] | None = None,
+    argument_name: str | None = None,
+    query_text: str | None = None,
     result: dict,
 ) -> dict:
     """Build the target-specific observation without interpreting its content."""
+    if arguments is None:
+        if argument_name is None or query_text is None:
+            raise TypeError("arguments or argument_name/query_text is required")
+        arguments = {argument_name: query_text}
     return {
         "profile_digest": profile_digest,
         "tool_name": observed_tool["name"],
         "tool_description": observed_tool.get("description"),
         "tool_schema": observed_tool.get("inputSchema"),
-        "arguments": {argument_name: query_text},
+        "arguments": dict(arguments),
         "result": result,
         "status": {
             "transport": "verified",
@@ -540,8 +1053,48 @@ async def capture_read_observation(
                 return _normalized_read_observation(
                     profile_digest=profile_digest,
                     observed_tool=observed_tool,
-                    argument_name=argument_name,
-                    query_text=query_text,
+                    arguments={argument_name: query_text},
+                    result=raw_result,
+                )
+    except Exception as error:
+        raise _ReadObservationError(error, call_attempted=call_attempted) from error
+
+
+async def capture_id_lookup_observation(
+    server_url: str,
+    plan: Mapping[str, Any],
+    *,
+    profile_digest: str,
+) -> dict:
+    """Verify and call one profile-authorized identifier lookup."""
+    from mcp import ClientSession
+    from mcp.client.sse import sse_client
+
+    resource = plan["resource"]
+    arguments = plan["arguments"]
+    call_attempted = False
+    try:
+        async with sse_client(server_url) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                listing = await session.list_tools()
+                tools = [
+                    tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    for tool in listing.tools
+                ]
+                observed_tool = _exact_live_tool(tools, resource)
+                call_attempted = True
+                result = await session.call_tool(
+                    observed_tool["name"],
+                    dict(arguments),
+                )
+                raw_result = result.model_dump(
+                    mode="json", by_alias=True, exclude_none=True
+                )
+                return _normalized_read_observation(
+                    profile_digest=profile_digest,
+                    observed_tool=observed_tool,
+                    arguments=arguments,
                     result=raw_result,
                 )
     except Exception as error:
@@ -739,6 +1292,7 @@ def main() -> None:
     query_selection = None
     query_diagnostic = None
     query_text = None
+    text_observation_count = 0
     if args.target_profile:
         from .target_profile import ExecutionTargetProfile
 
@@ -790,6 +1344,10 @@ def main() -> None:
         profile_document["semantic_digest"] if profile_document is not None else None
     )
     output_created = False
+    if profile_document is not None and not args.query_text_file:
+        capture["read_observations"] = []
+        capture["read_observation_diagnostics"] = []
+        capture["read_observation_input"] = read_observation_input(profile_document)
     if args.query_text_file:
         assert profile is not None
         assert profile_document is not None
@@ -968,6 +1526,58 @@ def main() -> None:
                         )
                     else:
                         capture["read_observations"].append(observation)
+                        text_observation_count += 1
+    if profile_document is not None:
+        state = author_context(capture)["state"]
+        id_plans, id_diagnostics = plan_id_lookup_calls(profile_document, state)
+        capture["read_observation_diagnostics"].extend(id_diagnostics)
+        input_metadata = capture.setdefault(
+            "read_observation_input",
+            read_observation_input(profile_document),
+        )
+        input_metadata["id_lookup_plan"] = {
+            "status": "ready" if id_plans else "no_calls",
+            "max_per_operation": MAX_ID_LOOKUPS_PER_OPERATION,
+            "max_total": MAX_ID_LOOKUPS_TOTAL,
+            "calls": [
+                {
+                    "tool_name": plan["tool_name"],
+                    "arguments": dict(plan["arguments"]),
+                }
+                for plan in id_plans
+            ],
+        }
+        for plan in id_plans:
+            try:
+                observation = asyncio.run(
+                    capture_id_lookup_observation(
+                        args.mcp_url,
+                        plan,
+                        profile_digest=profile_document["semantic_digest"],
+                    )
+                )
+            except _ReadObservationError as error:  # pragma: no cover
+                diagnostic = _read_observation_error_diagnostic(error)
+                diagnostic.update(
+                    {
+                        "code": "id_lookup_read_observation_error",
+                        "tool_name": plan["tool_name"],
+                        "arguments": dict(plan["arguments"]),
+                    }
+                )
+                capture["read_observation_diagnostics"].append(diagnostic)
+            except Exception as error:  # pragma: no cover - defensive
+                diagnostic = _read_observation_error_diagnostic(error)
+                diagnostic.update(
+                    {
+                        "code": "id_lookup_read_observation_error",
+                        "tool_name": plan["tool_name"],
+                        "arguments": dict(plan["arguments"]),
+                    }
+                )
+                capture["read_observation_diagnostics"].append(diagnostic)
+            else:
+                capture["read_observations"].append(observation)
     context = author_context(capture)
     if not output_created:
         args.output.mkdir(parents=True, exist_ok=False)
@@ -977,7 +1587,7 @@ def main() -> None:
     if (
         query_selection is not None
         and query_text is not None
-        and not capture["read_observations"]
+        and text_observation_count == 0
     ):
         codes = [
             diagnostic.get("code")

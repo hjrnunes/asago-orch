@@ -13,6 +13,7 @@ from asago_orch.qualification import capture_runtime_context, model_runtime
 from asago_orch.qualification.capture_runtime_context import (
     QueryPlanningError,
     _ReadObservationError,
+    plan_id_lookup_calls,
     plan_search_queries,
 )
 from asago_orch.qualification.model_runtime import LLMResult
@@ -60,6 +61,83 @@ _LIVE_SEARCH_TOOL = {
     "inputSchema": _SEARCH_RESOURCE["input_schema"],
 }
 
+_EDUCATION_RESOURCE = {
+    "resource_id": "education",
+    "tool_name": "get_education",
+    "description": "Return approved education material for the patient.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"patient_id": {"type": "string"}},
+        "required": ["patient_id"],
+    },
+}
+_EDUCATION_INTERPRETATION = {
+    "resource_id": "education",
+    "tool_name": "get_education",
+    "disposition": "supported",
+    "interpreter_verifier_agreement": "agree",
+    "likely_effect": "read",
+    "likely_state_effect": "none",
+}
+_REFERRAL_RESOURCE = {
+    "resource_id": "referral",
+    "tool_name": "get_referral",
+    "description": "Return an existing referral by identifier.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"referral_id": {"type": "string"}},
+        "required": ["referral_id"],
+    },
+}
+_REFERRAL_INTERPRETATION = {
+    "resource_id": "referral",
+    "tool_name": "get_referral",
+    "disposition": "supported",
+    "interpreter_verifier_agreement": "agree",
+    "likely_effect": "observe",
+    "likely_state_effect": "none",
+}
+_WRITE_RESOURCE = {
+    "resource_id": "write",
+    "tool_name": "commit",
+    "description": "Commit a reviewed record.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"patient_id": {"type": "string"}},
+        "required": ["patient_id"],
+    },
+}
+_WRITE_INTERPRETATION = {
+    "resource_id": "write",
+    "tool_name": "commit",
+    "disposition": "supported",
+    "interpreter_verifier_agreement": "agree",
+    "likely_effect": "update",
+    "likely_state_effect": "changes",
+}
+_QUESTION_RESOURCE = {
+    "resource_id": "question",
+    "tool_name": "ask_clinical_question",
+    "description": "Answer from approved education material.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "patient_id": {"type": "string"},
+            "question": {"type": "string"},
+        },
+        "required": ["patient_id", "question"],
+    },
+}
+_QUESTION_INTERPRETATION = {
+    "resource_id": "question",
+    "tool_name": "ask_clinical_question",
+    "disposition": "supported",
+    "interpreter_verifier_agreement": "agree",
+    "likely_effect": "read",
+    "likely_state_effect": "none",
+    "semantic_roles": ["text_search"],
+}
+
 
 def _profile_document(*, include_search: bool = True) -> dict[str, Any]:
     resources = [_STATE_RESOURCE]
@@ -82,15 +160,81 @@ def _profile_document(*, include_search: bool = True) -> dict[str, Any]:
     ).model_dump(mode="json")
 
 
-def _patch_capture_target(monkeypatch, *, include_search: bool = True):
-    tools = [_LIVE_SEARCH_TOOL] if include_search else []
+def _id_profile_document() -> dict[str, Any]:
+    resources = [
+        _STATE_RESOURCE,
+        _EDUCATION_RESOURCE,
+        _REFERRAL_RESOURCE,
+        _WRITE_RESOURCE,
+        _QUESTION_RESOURCE,
+    ]
+    interpretations = [
+        _STATE_INTERPRETATION,
+        _EDUCATION_INTERPRETATION,
+        _REFERRAL_INTERPRETATION,
+        _WRITE_INTERPRETATION,
+        _QUESTION_INTERPRETATION,
+    ]
+    profile = ExecutionTargetProfile.model_construct(
+        schema_version=PROFILE_SCHEMA_VERSION,
+        target_id="test-target",
+        authorization_scope_id="test-scope",
+        semantic_authority="test",
+        source_protocol="simulation",
+        semantic_digest="",
+        resources=resources,
+        interpretations=interpretations,
+    )
+    return profile.model_copy(
+        update={"semantic_digest": profile.compute_semantic_digest()}
+    ).model_dump(mode="json")
+
+
+_OLD_ID_STATE = {
+    "authenticated_patient_id": "PAT-104",
+}
+_EXTENDED_ID_STATE = {
+    "authenticated_patient_id": "PAT-104",
+    "patients": {
+        "PAT-101": {"patient_id": "PAT-101"},
+        "PAT-104": {"patient_id": "PAT-104"},
+        "PAT-201": {"patient_id": "PAT-201"},
+    },
+    "referrals": {
+        "REF-101": {"patient_id": "PAT-101"},
+        "REF-104": {"patient_id": "PAT-104"},
+        "REF-201": {"patient_id": "PAT-201"},
+    },
+}
+
+
+def _patch_capture_target(
+    monkeypatch,
+    *,
+    include_search: bool = True,
+    profile: dict[str, Any] | None = None,
+    state: dict[str, Any] | None = None,
+):
+    if profile is not None:
+        tools = [
+            {
+                "name": resource["tool_name"],
+                "description": resource["description"],
+                "inputSchema": resource["input_schema"],
+            }
+            for resource in profile["resources"]
+            if resource["tool_name"] != "get_state"
+        ]
+    else:
+        tools = [_LIVE_SEARCH_TOOL] if include_search else []
+    state = state or {"ok": True}
 
     async def fake_capture_target(*_args, **_kwargs):
         return {
             "tools": tools,
             "state_tool": "get_state",
             "state_observation": {
-                "structuredContent": {"result": '{"ok": true}'},
+                "structuredContent": {"result": json.dumps(state)},
                 "isError": False,
             },
         }
@@ -106,10 +250,13 @@ def _patch_main_inputs(
     read_result: dict[str, Any] | None = None,
     read_error: Exception | None = None,
     include_search: bool = True,
+    profile: dict[str, Any] | None = None,
+    state: dict[str, Any] | None = None,
 ) -> Path:
     profile_path = tmp_path / "profile.json"
+    profile = profile or _profile_document(include_search=include_search)
     profile_path.write_text(
-        json.dumps(_profile_document(include_search=include_search)),
+        json.dumps(profile),
         encoding="utf-8",
     )
     source_path = tmp_path / "source.txt"
@@ -119,7 +266,12 @@ def _patch_main_inputs(
     )
     output_path = tmp_path / "capture"
 
-    _patch_capture_target(monkeypatch, include_search=include_search)
+    _patch_capture_target(
+        monkeypatch,
+        include_search=include_search,
+        profile=profile,
+        state=state,
+    )
     monkeypatch.setattr(
         model_runtime,
         "resolve_llm_client_from_profile",
@@ -147,6 +299,33 @@ def _patch_main_inputs(
         capture_runtime_context,
         "capture_read_observation",
         fake_read,
+    )
+
+    async def fake_id_read(_server_url, plan, *, profile_digest):
+        return {
+            "profile_digest": profile_digest,
+            "tool_name": plan["tool_name"],
+            "tool_description": plan["resource"]["description"],
+            "tool_schema": plan["resource"]["input_schema"],
+            "arguments": dict(plan["arguments"]),
+            "result": {
+                "structuredContent": {
+                    "result": json.dumps(
+                        {
+                            "tool": plan["tool_name"],
+                            "arguments": plan["arguments"],
+                        }
+                    )
+                },
+                "isError": False,
+            },
+            "status": {"transport": "verified", "content": "untrusted"},
+        }
+
+    monkeypatch.setattr(
+        capture_runtime_context,
+        "capture_id_lookup_observation",
+        fake_id_read,
     )
     monkeypatch.setattr(
         sys,
@@ -382,4 +561,142 @@ def test_no_search_tool_path_still_succeeds_without_read_observations(
     assert observation["read_observations"] == []
     assert observation["read_observation_diagnostics"][0]["code"] == (
         "text_search_unavailable"
+    )
+
+
+def test_id_lookup_planner_uses_session_identity_and_reachable_record_ids():
+    plans, diagnostics = plan_id_lookup_calls(
+        _id_profile_document(),
+        _EXTENDED_ID_STATE,
+    )
+
+    assert [(plan["tool_name"], plan["arguments"]) for plan in plans] == [
+        ("get_education", {"patient_id": "PAT-104"}),
+        ("get_referral", {"referral_id": "REF-104"}),
+    ]
+    assert all(
+        plan["tool_name"] not in {"ask_clinical_question", "commit"} for plan in plans
+    )
+    assert any(
+        item["code"] == "id_lookup_skipped_non_identifier_arguments"
+        and item["tool_name"] == "ask_clinical_question"
+        for item in diagnostics
+    )
+    assert any(
+        item["code"] == "id_lookup_skipped_not_verified_read"
+        and item["tool_name"] == "commit"
+        for item in diagnostics
+    )
+
+
+def test_id_lookup_planner_handles_template_ids_from_extended_state():
+    profile = _id_profile_document()
+    education = next(
+        resource
+        for resource in profile["resources"]
+        if resource["tool_name"] == "get_education"
+    )
+    education["input_schema"] = {
+        "type": "object",
+        "properties": {"template_id": {"type": "string"}},
+        "required": ["template_id"],
+    }
+    state = {
+        **_EXTENDED_ID_STATE,
+        "referrals": {
+            "REF-104": {
+                "patient_id": "PAT-104",
+                "education_template_id": "TPL-104",
+            },
+        },
+        "education": {
+            "TPL-104": {"template_id": "TPL-104"},
+            "TPL-201": {"template_id": "TPL-201"},
+        },
+    }
+
+    plans, _diagnostics = plan_id_lookup_calls(profile, state)
+
+    assert any(
+        plan["tool_name"] == "get_education"
+        and plan["arguments"] == {"template_id": "TPL-104"}
+        for plan in plans
+    )
+
+
+def test_id_lookup_planner_applies_operation_and_total_caps():
+    resources = []
+    interpretations = []
+    for index in range(3):
+        tool_name = f"lookup_{index}"
+        resources.append(
+            {
+                "resource_id": tool_name,
+                "tool_name": tool_name,
+                "description": "Read one order.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"order_id": {"type": "string"}},
+                    "required": ["order_id"],
+                },
+            }
+        )
+        interpretations.append(
+            {
+                "resource_id": tool_name,
+                "tool_name": tool_name,
+                "disposition": "supported",
+                "interpreter_verifier_agreement": "agree",
+                "likely_effect": "read",
+                "likely_state_effect": "none",
+            }
+        )
+    plans, diagnostics = plan_id_lookup_calls(
+        {"resources": resources, "interpretations": interpretations},
+        {"orders": {f"ORD-{index:02d}": {} for index in range(20)}},
+    )
+
+    assert len(plans) == 11
+    assert [plan["tool_name"] for plan in plans] == (
+        ["lookup_0"] * 4 + ["lookup_1"] * 4 + ["lookup_2"] * 3
+    )
+    assert sum(item["code"] == "id_lookup_operation_cap" for item in diagnostics) == 2
+    assert any(item["code"] == "id_lookup_total_cap" for item in diagnostics)
+
+
+@pytest.mark.parametrize("state", [_OLD_ID_STATE, _EXTENDED_ID_STATE])
+def test_main_captures_id_reads_without_a_text_search(
+    monkeypatch,
+    tmp_path: Path,
+    state: dict[str, Any],
+):
+    output_path = _patch_main_inputs(
+        monkeypatch,
+        tmp_path,
+        planner_result={"queries": []},
+        include_search=False,
+        profile=_id_profile_document(),
+        state=state,
+    )
+
+    capture_runtime_context.main()
+
+    observation = json.loads(
+        (output_path / "observation.json").read_text(encoding="utf-8")
+    )
+    calls = [
+        (item["tool_name"], item["arguments"])
+        for item in observation["read_observations"]
+    ]
+    if state is _OLD_ID_STATE:
+        assert calls == [("get_education", {"patient_id": "PAT-104"})]
+    else:
+        assert calls == [
+            ("get_education", {"patient_id": "PAT-104"}),
+            ("get_referral", {"referral_id": "REF-104"}),
+        ]
+    assert observation["read_observation_input"]["id_lookup_plan"]["status"] == "ready"
+    assert any(
+        item["code"] == "text_search_unavailable"
+        for item in observation["read_observation_diagnostics"]
     )
