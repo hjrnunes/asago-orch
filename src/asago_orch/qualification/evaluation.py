@@ -838,6 +838,7 @@ def _provider_evidence(
                 request_controls.get("response_schema_document")
                 or SemanticJudgeResponse.model_json_schema()
             ),
+            "json_schema_strict": request_controls.get("json_schema_strict", True),
             "stage": "qualification",
             "step": "semantic_judge",
             "temperature": temperature,

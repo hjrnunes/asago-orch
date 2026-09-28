@@ -79,6 +79,10 @@ The orch model runtime accepts these optional profile fields:
   `chat_template_kwargs`; the default `true` preserves existing requests.
 - `strict_json_schema: true` adapts Pydantic schemas to OpenAI strict form and
   removes transport nulls for originally optional fields before validation.
+- `json_schema_strict: false` sends the original Pydantic schema with
+  `"strict": false`; local Pydantic validation remains authoritative, and this
+  setting takes precedence over `strict_json_schema` for the request schema.
+  The OpenRouter JSON-object compatibility path remains unchanged.
 - `timeout` is passed to the OpenAI client unchanged.
 
 The profile file remains producer-owned and gitignored. Read it in process;
