@@ -15,6 +15,7 @@ import yaml
 
 from asago_orch.__main__ import (
     _check_tool,
+    _extra_argv,
     build_parser,
     command_doctor,
     command_pins,
@@ -333,6 +334,32 @@ def test_unknown_stage_fails_closed_and_lists_known_stages(config) -> None:
 def test_no_stage_args_yields_an_empty_mapping(config) -> None:
     assert parse_stage_args(None, config) == {}
     assert parse_stage_args([], config) == {}
+
+
+def test_profile_override_routes_only_model_producing_stages(config) -> None:
+    args = build_parser().parse_args(["plan", "--profile", "luna"])
+
+    assert _extra_argv(args, config) == {
+        "discover": [
+            "--profile",
+            "luna",
+            "--query-profile",
+            "luna",
+            "--gateway-profile",
+            "gemma4-oc",
+        ],
+        "generate": [
+            "--profile",
+            "luna",
+            "--sp1-profile",
+            "luna",
+            "--sp2-profile",
+            "luna",
+            "--sp3-profile",
+            "luna",
+        ],
+        "author": ["--profile", "luna", "--review-model-profile", "luna"],
+    }
 
 
 def test_doctor_tool_check_reports_missing_runtime_and_wrong_revision(

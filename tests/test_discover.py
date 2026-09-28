@@ -382,6 +382,33 @@ def test_discover_plan_only_does_not_invoke_commands(tmp_path: Path) -> None:
     assert calls == []
 
 
+def test_discover_separates_planner_and_gateway_profiles(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    stage = config.stage("discover")
+    stage.settings["discovery_profile"] = "luna"
+    stage.settings["capture_query_profile"] = "luna"
+    stage.settings["gateway_profile"] = "gemma4-oc"
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+
+    commands = make_discover_runner(config, target).plan_commands(stage, run)
+
+    lifecycle_profiles = [
+        command[command.index("--profile") + 1]
+        for command in commands
+        if any("run_recipe" in part for part in command)
+    ]
+    scanner = next(command for command in commands if "asago-target-scan" in command[0])
+    capture = next(
+        command
+        for command in commands
+        if any("capture_runtime_context" in part for part in command)
+    )
+    assert lifecycle_profiles == ["gemma4-oc", "gemma4-oc", "gemma4-oc"]
+    assert scanner[scanner.index("--profile") + 1] == "luna"
+    assert capture[capture.index("--query-profile") + 1] == "luna"
+
+
 def test_discover_rejects_a_non_safe_port(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="must use safe MCP port"):
         _config(tmp_path, port=8890).target_bundle("demo")

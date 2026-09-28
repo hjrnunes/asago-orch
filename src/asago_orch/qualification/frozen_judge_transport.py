@@ -66,13 +66,19 @@ def request_judge(
     max_completion_tokens: int = 512,
     timeout: float = 180.0,
     max_retries: int = 0,
+    **profile_fields: Any,
 ) -> JudgeTransportResult:
     """Call one completion, persist raw evidence, then parse its JSON content.
 
     ``persist`` runs after a response or transport exception is normalized into
     a non-secret record and before this function attempts JSON parsing.
+
+    The runtime judge remains on its configured Gemma request controls.  Accept
+    extra model-profile fields so a profile document can evolve without
+    breaking this frozen transport seam.
     """
 
+    del profile_fields
     controls = {
         "temperature": temperature,
         "thinking_enabled": enable_thinking,

@@ -42,6 +42,11 @@ def test_transport_persists_raw_response_and_controls_before_parse() -> None:
         model="wire-model",
         completion_create=create,
         persist=persisted.append,
+        reasoning_effort="high",
+        service_tier="flex",
+        service_tier_fallback="default",
+        sampling_controls=False,
+        strict_json_schema=True,
     )
 
     assert result.status == "parsed"

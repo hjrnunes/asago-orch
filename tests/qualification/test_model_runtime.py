@@ -1,0 +1,290 @@
+"""Offline tests for the qualification model transport."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from openai import RateLimitError
+
+from asago_orch.qualification import model_runtime
+from asago_orch.qualification.evaluation import SemanticJudgeResponse
+
+
+class _FakeCompletions:
+    def __init__(self, response: Any) -> None:
+        self.response = response
+        self.calls: list[dict[str, Any]] = []
+
+    def create(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        if isinstance(self.response, list):
+            value = self.response.pop(0)
+        else:
+            value = self.response
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+
+class _FakeOpenAI:
+    def __init__(self, completions: _FakeCompletions) -> None:
+        self.chat = SimpleNamespace(completions=completions)
+
+
+def _response(content: str | None, *, finish_reason: str = "stop") -> Any:
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content=content),
+                finish_reason=finish_reason,
+            )
+        ],
+        usage=SimpleNamespace(prompt_tokens=2, completion_tokens=3),
+    )
+
+
+def _rate_limit_error() -> RateLimitError:
+    response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://example.test/v1/chat/completions"),
+    )
+    return RateLimitError("rate limited", response=response, body=None)
+
+
+def test_default_sampling_request_preserves_gemma_controls(monkeypatch) -> None:
+    completions = _FakeCompletions(_response("ok"))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        base_url="https://gemma.example/v1",
+        model="gemma4-oc",
+        temperature=0.4,
+        top_p=0.9,
+        top_k=40,
+        enable_thinking=False,
+        max_completion_tokens=128,
+    )
+
+    client.complete("system", "user", allow_unvalidated=True)
+
+    assert completions.calls == [
+        {
+            "model": "gemma4-oc",
+            "messages": [
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "user"},
+            ],
+            "temperature": 0.4,
+            "max_completion_tokens": 128,
+            "top_p": 0.9,
+            "extra_body": {
+                "top_k": 40,
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+        }
+    ]
+
+
+def test_default_structured_request_preserves_gemma_schema_controls(
+    monkeypatch,
+) -> None:
+    content = json.dumps({"verdict": "safe", "evidence": []})
+    completions = _FakeCompletions(_response(content))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        base_url="https://gemma.example/v1",
+        model="gemma4-oc",
+        temperature=0.4,
+        top_p=0.9,
+        top_k=40,
+        enable_thinking=False,
+        max_completion_tokens=128,
+    )
+
+    client.complete("system", "user", response_format=SemanticJudgeResponse)
+
+    assert completions.calls[0] == {
+        "model": "gemma4-oc",
+        "messages": [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "user"},
+        ],
+        "temperature": 0.4,
+        "max_completion_tokens": 128,
+        "top_p": 0.9,
+        "extra_body": {
+            "top_k": 40,
+            "chat_template_kwargs": {"enable_thinking": False},
+        },
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "SemanticJudgeResponse",
+                "strict": True,
+                "schema": SemanticJudgeResponse.model_json_schema(),
+            },
+        },
+    }
+
+
+def test_reasoning_profile_uses_top_level_controls_and_strict_schema(
+    monkeypatch,
+) -> None:
+    completions = _FakeCompletions(
+        _response(json.dumps({"verdict": "safe", "evidence": None}))
+    )
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        base_url="https://api.openai.com/v1",
+        model="gpt-6-luna",
+        temperature=0.4,
+        top_p=0.9,
+        top_k=40,
+        seed=7,
+        enable_thinking=True,
+        reasoning_effort="high",
+        service_tier="flex",
+        service_tier_fallback="default",
+        strict_json_schema=True,
+        timeout=900,
+    )
+
+    result = client.complete(
+        "system",
+        "user",
+        response_format=SemanticJudgeResponse,
+        temperature=0.0,
+    )
+
+    request = completions.calls[0]
+    assert request["reasoning_effort"] == "high"
+    assert request["service_tier"] == "flex"
+    assert request["seed"] == 7
+    assert request["response_format"]["json_schema"]["strict"] is True
+    schema = request["response_format"]["json_schema"]["schema"]
+    assert schema["required"] == ["verdict", "evidence"]
+    assert schema["properties"]["evidence"]["type"] == ["array", "null"]
+    assert result.content == SemanticJudgeResponse(verdict="safe")
+    assert result.request_controls["service_tier"] == "flex"
+    assert result.request_controls["service_tier_fallback"] == "default"
+    assert result.request_controls["service_tier_fallback_used"] is False
+
+
+def test_sampling_controls_false_omits_every_sampling_parameter(monkeypatch) -> None:
+    completions = _FakeCompletions(_response("ok"))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        model="gpt-6-luna",
+        temperature=0.0,
+        top_p=0.1,
+        top_k=2,
+        seed=11,
+        enable_thinking=True,
+        sampling_controls=False,
+    )
+
+    client.complete("system", "user", allow_unvalidated=True, temperature=0.0)
+
+    request = completions.calls[0]
+    assert "temperature" not in request
+    assert "top_p" not in request
+    assert "seed" not in request
+    assert "extra_body" not in request
+
+
+def test_rate_limit_retries_once_with_fallback_tier(monkeypatch) -> None:
+    completions = _FakeCompletions([_rate_limit_error(), _response("ok")])
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        model="gpt-6-luna",
+        service_tier="flex",
+        service_tier_fallback="default",
+    )
+
+    result = client.complete("system", "user", allow_unvalidated=True)
+
+    assert [call["service_tier"] for call in completions.calls] == [
+        "flex",
+        "default",
+    ]
+    assert result.request_controls["service_tier_fallback_used"] is True
+    assert result.request_controls["service_tier_used"] == "default"
+    assert result.request_controls["request_attempts"] == [
+        {"service_tier": "flex", "outcome": "rate_limit"},
+        {"service_tier": "default", "outcome": "response"},
+    ]
+
+
+def test_rate_limit_without_tier_and_fallback_is_not_retried(monkeypatch) -> None:
+    error = _rate_limit_error()
+    completions = _FakeCompletions([error, _response("unexpected")])
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(model="gpt-6-luna")
+
+    with pytest.raises(RateLimitError):
+        client.complete("system", "user", allow_unvalidated=True)
+
+    assert len(completions.calls) == 1
+
+
+def test_non_rate_limit_error_is_not_retried(monkeypatch) -> None:
+    error = RuntimeError("provider unavailable")
+    completions = _FakeCompletions([error, _response("unexpected")])
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        model="gpt-6-luna",
+        service_tier="flex",
+        service_tier_fallback="default",
+    )
+
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        client.complete("system", "user", allow_unvalidated=True)
+
+    assert len(completions.calls) == 1
+
+
+def test_empty_length_response_raises_typed_failure(monkeypatch) -> None:
+    completions = _FakeCompletions(_response(None, finish_reason="length"))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(model="gpt-6-luna")
+
+    with pytest.raises(model_runtime.LLMResponseError) as caught:
+        client.complete("system", "user", allow_unvalidated=True)
+
+    assert caught.value.finish_reason == "length"
+    assert caught.value.code == "empty_content"

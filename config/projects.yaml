@@ -197,6 +197,9 @@ stages:
     settings:
       discovery_profile: gemma4-oc
       capture_query_profile: gemma4-oc
+      # The planner may be overridden independently; the target gateway stays
+      # on this profile unless an explicit gateway override is supplied.
+      gateway_profile: gemma4-oc
       profiles_file: config/model-profiles.yaml
       discovery_mode: schema_only
       interpretation_batch_size: 8

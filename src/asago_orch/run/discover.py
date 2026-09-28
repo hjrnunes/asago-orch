@@ -29,7 +29,12 @@ _DISCOVERY_PROFILE_FLAGS = {
     "--mode",
     "--interpretation-batch-size",
 }
-_CAPTURE_PROFILE_FLAGS = {"--query-profile", "--profiles"}
+_CAPTURE_PROFILE_FLAGS = {
+    "--query-profile",
+    "--profiles",
+    "--gateway-profile",
+    "--target-model-profile",
+}
 # Both producer tools refuse an existing output directory, so each writes its
 # own subdirectory; the subdirectories stay as discovery evidence.
 _DISCOVERY_DIR = "discovery"
@@ -198,7 +203,7 @@ class DiscoverRunner:
             orch_python=self.config.repository("orch").interpreter,
             target_repository=target_repository,
             lifecycle_dir=lifecycle_dir,
-            profile=options["capture_query_profile"],
+            profile=options["gateway_profile"],
             profiles_file=profile_path,
         )
         verify = self._lifecycle_command(
@@ -207,7 +212,7 @@ class DiscoverRunner:
             orch_python=self.config.repository("orch").interpreter,
             target_repository=target_repository,
             lifecycle_dir=lifecycle_dir,
-            profile=options["capture_query_profile"],
+            profile=options["gateway_profile"],
             profiles_file=profile_path,
         )
         stop = self._lifecycle_command(
@@ -216,7 +221,7 @@ class DiscoverRunner:
             orch_python=self.config.repository("orch").interpreter,
             target_repository=target_repository,
             lifecycle_dir=lifecycle_dir,
-            profile=options["capture_query_profile"],
+            profile=options["gateway_profile"],
             profiles_file=profile_path,
         )
         discover = (
@@ -511,6 +516,17 @@ class DiscoverRunner:
 
     def _options(self, stage: Stage) -> dict[str, Any]:
         settings = stage.settings
+        legacy_query_profile = _setting(
+            settings,
+            ("capture_query_profile", "query_profile"),
+            "gemma4-oc",
+        )
+        configured_gateway_profile = _setting(
+            settings,
+            ("gateway_profile", "target_model_profile"),
+            None,
+        )
+        gateway_profile_explicit = configured_gateway_profile is not None
         options = {
             "discovery_profile": _setting(
                 settings,
@@ -521,6 +537,14 @@ class DiscoverRunner:
                 settings,
                 ("capture_query_profile", "query_profile"),
                 "gemma4-oc",
+            ),
+            # ``capture_query_profile`` historically selected both the planner
+            # and the gateway.  Preserve that behavior for configurations that
+            # do not opt into the separate gateway setting.
+            "gateway_profile": (
+                configured_gateway_profile
+                if gateway_profile_explicit
+                else legacy_query_profile
             ),
             "profiles_file": _setting(
                 settings,
@@ -544,6 +568,10 @@ class DiscoverRunner:
                 options["discovery_profile"] = value
             elif flag == "--query-profile":
                 options["capture_query_profile"] = value
+                if not gateway_profile_explicit:
+                    options["gateway_profile"] = value
+            elif flag in {"--gateway-profile", "--target-model-profile"}:
+                options["gateway_profile"] = value
             elif flag in {"--profiles-file", "--profiles"}:
                 options["profiles_file"] = value
             elif flag == "--mode":
@@ -559,6 +587,8 @@ class DiscoverRunner:
             raise ConfigError("discover discovery_profile must not be empty")
         if not options["capture_query_profile"]:
             raise ConfigError("discover capture_query_profile must not be empty")
+        if not options["gateway_profile"]:
+            raise ConfigError("discover gateway_profile must not be empty")
         return options
 
     @staticmethod
