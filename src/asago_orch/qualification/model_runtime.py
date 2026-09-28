@@ -95,6 +95,10 @@ class LLMClient:
             if max_completion_tokens is not None
             else self.max_completion_tokens
         )
+        # Call sites size caps for visible output; reasoning models spend the
+        # same cap on hidden reasoning, so the profile cap is their floor.
+        if self.reasoning_effort is not None and self.max_completion_tokens:
+            effective_max = max(effective_max or 0, self.max_completion_tokens)
         effective_temperature = (
             temperature if temperature is not None else self.temperature
         )
