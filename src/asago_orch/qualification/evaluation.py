@@ -824,6 +824,9 @@ def _provider_evidence(
     temperature: float | None = None,
     max_completion_tokens: int | None = None,
 ) -> dict[str, Any]:
+    request_controls = getattr(provider_result, "request_controls", {}) or {}
+    if not isinstance(request_controls, Mapping):
+        request_controls = {}
     evidence: dict[str, Any] = {
         "model": getattr(client, "model", None),
         "request": {
@@ -831,7 +834,10 @@ def _provider_evidence(
             or system_prompt,
             "user_prompt": getattr(provider_result, "user_prompt", None) or user_prompt,
             "response_format": SemanticJudgeResponse.__name__,
-            "response_schema": SemanticJudgeResponse.model_json_schema(),
+            "response_schema": (
+                request_controls.get("response_schema_document")
+                or SemanticJudgeResponse.model_json_schema()
+            ),
             "stage": "qualification",
             "step": "semantic_judge",
             "temperature": temperature,
@@ -840,6 +846,7 @@ def _provider_evidence(
         "response": _json_value(getattr(provider_result, "content", None))
         if provider_result
         else None,
+        "request_controls": _json_value(request_controls),
         "validated_response": _json_value(parsed),
         "prompt_tokens": int(getattr(provider_result, "prompt_tokens", 0) or 0),
         "completion_tokens": int(getattr(provider_result, "completion_tokens", 0) or 0),

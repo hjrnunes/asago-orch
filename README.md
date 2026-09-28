@@ -54,6 +54,31 @@ leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
 See [Qualification](docs/qualification.md) for module ownership, exact
 command templates, contracts, and validation.
 
+## Model profiles
+
+The shipped configuration uses `gemma4-oc` for every role. To use the
+producer's `luna` profile (`gpt-6-luna`, Flex tier) for discovery
+interpretation, runtime-context query planning, generation, and authoring,
+select it explicitly:
+
+```bash
+uv run asago-orch run --target klarna --profile luna
+```
+
+The execute-stage target model, runtime judge, semantic judge, and target
+gateway remain on their configured Gemma profile. Inspect the resolved
+commands without starting a stage:
+
+```bash
+uv run asago-orch plan --target klarna --to author --profile luna
+```
+
+Use `discover.settings.gateway_profile` when a discovery planner profile must
+differ from the target gateway profile. The legacy
+`capture_query_profile` setting still supplies both values when
+`gateway_profile` is absent. See [Qualification](docs/qualification.md) for
+the optional reasoning-model request controls and fallback behavior.
+
 ## Setup
 
 Install the hub and its development tools:

@@ -45,6 +45,20 @@ def _add_stage_arg_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_profile_override_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--profile",
+        dest="profile_override",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Use one producer model profile for discovery interpretation, query "
+            "planning, generation, and authoring. Execute, gateway, and judges "
+            "keep their configured profiles."
+        ),
+    )
+
+
 def _add_target_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--target",
@@ -101,6 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
     plan.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     _add_stage_arg_flag(plan)
+    _add_profile_override_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
@@ -126,6 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Copy and verify stages before --from from an existing run.",
     )
     _add_stage_arg_flag(run)
+    _add_profile_override_flag(run)
     run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
@@ -471,9 +487,50 @@ def _extra_argv(
     args: argparse.Namespace, config: ProjectsConfig
 ) -> dict[str, list[str]]:
     try:
-        return parse_stage_args(getattr(args, "stage_args", None), config)
+        grouped = parse_stage_args(getattr(args, "stage_args", None), config)
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
+    profile = getattr(args, "profile_override", None)
+    if profile is None:
+        return grouped
+    if not profile.strip():
+        raise SystemExit("error: --profile must not be empty")
+    gateway_profile = "gemma4-oc"
+    if config.has_stage("discover"):
+        settings = config.stage("discover").settings
+        gateway_profile = str(
+            settings.get("gateway_profile")
+            or settings.get("target_model_profile")
+            or settings.get("capture_query_profile")
+            or settings.get("query_profile")
+            or gateway_profile
+        )
+    profile_args = {
+        "discover": [
+            "--profile",
+            profile,
+            "--query-profile",
+            profile,
+            "--gateway-profile",
+            gateway_profile,
+        ],
+        "generate": [
+            "--profile",
+            profile,
+            "--sp1-profile",
+            profile,
+            "--sp2-profile",
+            profile,
+            "--sp3-profile",
+            profile,
+        ],
+        "author": ["--profile", profile, "--review-model-profile", profile],
+    }
+    return {
+        stage_id: [*profile_args.get(stage_id, ()), *grouped.get(stage_id, ())]
+        for stage_id in set(grouped) | set(profile_args)
+        if config.has_stage(stage_id)
+    }
 
 
 def command_run(args: argparse.Namespace) -> int:

@@ -53,7 +53,36 @@ producer profile file. It invokes the producer interpreter's
 `asago-target-scan` executable between those orch module calls. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in
-the discover failure detail.
+the discover failure detail. `discover.settings.capture_query_profile` selects
+the planner. `discover.settings.gateway_profile` separately selects the
+profile used to configure the target gateway; it defaults to `gemma4-oc`.
+Before `gateway_profile` existed, `capture_query_profile` selected both, and
+that behavior remains the fallback for custom configurations that omit the
+new setting.
+
+The shipped configuration keeps `gemma4-oc` for all roles. Pass
+`--profile luna` to `asago-orch run` or `asago-orch plan` to override the
+discovery interpreter and planner, producer generation, and consumer
+authoring. The execute-stage target model, runtime judge, semantic judge, and
+target gateway stay on their configured Gemma profiles. The override expands
+to the producer's `--profile`, `--sp1-profile`, `--sp2-profile`, and
+`--sp3-profile`, and the consumer's `--profile` and
+`--review-model-profile`.
+
+The orch model runtime accepts these optional profile fields:
+
+- `reasoning_effort` and `service_tier` become top-level OpenAI request fields.
+- `service_tier_fallback` retries once on `openai.RateLimitError` when a
+  service tier is set; the selected tier and fallback attempt are recorded in
+  call evidence. No other retry occurs.
+- `sampling_controls: false` omits temperature, top-p, top-k, seed, and
+  `chat_template_kwargs`; the default `true` preserves existing requests.
+- `strict_json_schema: true` adapts Pydantic schemas to OpenAI strict form and
+  removes transport nulls for originally optional fields before validation.
+- `timeout` is passed to the OpenAI client unchanged.
+
+The profile file remains producer-owned and gitignored. Read it in process;
+never print or commit its credentials.
 
 ## Runtime modules
 
