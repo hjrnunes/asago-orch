@@ -230,6 +230,13 @@ stages:
       - "{target:qualification_facts}"
       - "--profile"
       - "gemma4-oc"
+      # Stages 1a through ICA generation sample at temperature 0.4; Stage 5
+      # keeps `gemma4-oc` at 1.0. The producer's
+      # config/model-profiles.example.yaml defines `gemma4-oc-t04`.
+      - "--sp1-profile"
+      - "gemma4-oc-t04"
+      - "--sp2-profile"
+      - "gemma4-oc-t04"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
     summary: Generate the producer-owned scenario handoff.
