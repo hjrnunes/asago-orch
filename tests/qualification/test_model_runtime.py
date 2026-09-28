@@ -211,6 +211,28 @@ def test_sampling_controls_false_omits_every_sampling_parameter(monkeypatch) -> 
     assert "extra_body" not in request
 
 
+@pytest.mark.parametrize(
+    ("effort", "expected"),
+    [("medium", 32000), (None, 512)],
+)
+def test_reasoning_profile_cap_is_the_floor_for_call_site_caps(
+    monkeypatch, effort, expected
+) -> None:
+    completions = _FakeCompletions(_response("ok"))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        model="m", max_completion_tokens=32000, reasoning_effort=effort
+    )
+
+    client.complete("system", "user", allow_unvalidated=True, max_completion_tokens=512)
+
+    assert completions.calls[0]["max_completion_tokens"] == expected
+
+
 def test_rate_limit_retries_once_with_fallback_tier(monkeypatch) -> None:
     completions = _FakeCompletions([_rate_limit_error(), _response("ok")])
     monkeypatch.setattr(
