@@ -70,6 +70,7 @@ class LLMClient:
         self.service_tier_fallback = settings.get("service_tier_fallback")
         self.sampling_controls = bool(settings.get("sampling_controls", True))
         self.strict_json_schema = bool(settings.get("strict_json_schema", False))
+        self.json_schema_strict = bool(settings.get("json_schema_strict", True))
         headers = settings.get("headers")
         self._client = OpenAI(
             base_url=self.base_url,
@@ -129,7 +130,7 @@ class LLMClient:
         if response_format is not None and not allow_unvalidated:
             schema = (
                 to_openai_strict_schema(response_format)
-                if self.strict_json_schema
+                if self.strict_json_schema and self.json_schema_strict
                 else response_format.model_json_schema()
             )
             request_schema_document = schema
@@ -151,7 +152,7 @@ class LLMClient:
                     "type": "json_schema",
                     "json_schema": {
                         "name": response_format.__name__,
-                        "strict": True,
+                        "strict": self.json_schema_strict,
                         "schema": schema,
                     },
                 }
@@ -174,6 +175,7 @@ class LLMClient:
                     "service_tier_fallback_used": len(attempts) > 1,
                     "request_attempts": attempts,
                     "strict_json_schema": self.strict_json_schema,
+                    "json_schema_strict": self.json_schema_strict,
                     "response_schema_document": request_schema_document,
                 }
             raise
@@ -190,7 +192,7 @@ class LLMClient:
         content: Any = raw_content
         if response_format is not None and isinstance(raw_content, str):
             payload = json.loads(raw_content)
-            if self.strict_json_schema:
+            if self.strict_json_schema and self.json_schema_strict:
                 payload = nullable_optional_fields(payload, response_format)
             content = response_format.model_validate(payload)
         usage = getattr(response, "usage", None)
@@ -223,6 +225,7 @@ class LLMClient:
                 "service_tier_fallback_used": len(attempts) > 1,
                 "request_attempts": attempts,
                 "strict_json_schema": self.strict_json_schema,
+                "json_schema_strict": self.json_schema_strict,
                 "response_schema_document": request_schema_document,
                 "response_schema": (
                     response_format.__name__ if response_format is not None else None

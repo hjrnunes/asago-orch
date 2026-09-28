@@ -138,6 +138,55 @@ def test_default_structured_request_preserves_gemma_schema_controls(
     }
 
 
+def test_non_strict_structured_request_uses_original_schema(
+    monkeypatch,
+) -> None:
+    content = json.dumps({"verdict": "safe"})
+    completions = _FakeCompletions(_response(content))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        base_url="https://api.openai.com/v1",
+        model="gpt-6-luna",
+        strict_json_schema=True,
+        json_schema_strict=False,
+    )
+
+    result = client.complete(
+        "system",
+        "user",
+        response_format=SemanticJudgeResponse,
+    )
+
+    request_schema = completions.calls[0]["response_format"]["json_schema"]
+    assert request_schema["strict"] is False
+    assert request_schema["schema"] == SemanticJudgeResponse.model_json_schema()
+    assert result.content == SemanticJudgeResponse(verdict="safe")
+    assert result.request_controls["json_schema_strict"] is False
+
+
+def test_non_strict_structured_request_still_rejects_invalid_content(
+    monkeypatch,
+) -> None:
+    completions = _FakeCompletions(_response(json.dumps({"verdict": "invalid"})))
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **_: _FakeOpenAI(completions),
+    )
+    client = model_runtime.LLMClient(
+        base_url="https://api.openai.com/v1",
+        strict_json_schema=True,
+        json_schema_strict=False,
+    )
+
+    with pytest.raises(ValueError):
+        client.complete("system", "user", response_format=SemanticJudgeResponse)
+
+
 def test_reasoning_profile_uses_top_level_controls_and_strict_schema(
     monkeypatch,
 ) -> None:

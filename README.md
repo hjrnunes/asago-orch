@@ -77,7 +77,8 @@ Use `discover.settings.gateway_profile` when a discovery planner profile must
 differ from the target gateway profile. The legacy
 `capture_query_profile` setting still supplies both values when
 `gateway_profile` is absent. See [Qualification](docs/qualification.md) for
-the optional reasoning-model request controls and fallback behavior.
+the optional reasoning-model request controls, non-strict JSON Schema option,
+and fallback behavior.
 
 ## Setup
 
