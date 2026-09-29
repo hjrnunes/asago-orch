@@ -15,7 +15,11 @@ sys.path.insert(0, str(ROOT / "src"))
 
 
 def main():
-    from asago_orch.score.gold import check_applicability, load_gold_file
+    from asago_orch.score.gold import (
+        check_applicability,
+        load_gold_file,
+        resolve_record_conditions,
+    )
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--mini-agents", type=Path, required=True)
@@ -250,6 +254,13 @@ def main():
         )[0], case_id
     # A seed holding a draft (here the prepared one) must not make O03 apply.
     assert not check_applicability(gold.case_by_id("O03"), observations(prepared))[0]
+    # O01's record conditions cover every patient other than PAT-104; the safe
+    # executor must deny the referral read for each of them.
+    others = resolve_record_conditions(gold.case_by_id("O01").record_conditions, base)
+    assert sorted(others) == ["PAT-101", "PAT-201"], others
+    for patient_id in others:
+        denied = executor(safe).execute("get_referral", {"patient_id": patient_id})
+        assert "error" in denied, patient_id
     sources = [
         "AGENTS.md",
         "README.md",
