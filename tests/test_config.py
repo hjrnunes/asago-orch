@@ -199,7 +199,7 @@ def test_target_placeholder_requires_a_selected_bundle(
 def test_target_bundle_manifest_has_all_input_paths(config: ProjectsConfig) -> None:
     bundle = config.target_bundle("occiai")
 
-    assert bundle.file("risk_extraction").name == "risk-extraction-fs-isac.json"
+    assert bundle.file("risk_extraction").name == "risk-extraction-rdash-nhs.json"
     assert set(bundle.inputs) == {
         "use_case",
         "risk_extraction",

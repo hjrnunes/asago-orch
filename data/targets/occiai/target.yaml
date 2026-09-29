@@ -2,7 +2,7 @@ schema_version: target-bundle-v1
 target: occiai
 inputs:
   use_case: occiai/use-case.txt
-  risk_extraction: shared/risk-extraction-fs-isac.json
+  risk_extraction: shared/risk-extraction-rdash-nhs.json
   sssom: shared/risk-to-llm.sssom.tsv
   qualification_facts: occiai/qualification-facts.yaml
   runtime_contract: shared/runtime-contract.json

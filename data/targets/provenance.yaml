@@ -18,6 +18,18 @@ files:
     sha256: 71158069738e5484e5eb0a5b899545bf16f7e00a66614737fa4a60dc164025fe
     size: 6784696
     status: pinned_amadeus_extraction
+  - path: shared/risk-extraction-rdash-nhs.json
+    source_path: asago-policy-mapper/extract-runs/risk-selected_20260616_122927/rdash-nhs/risk-extraction.json
+    sha256: 714069ca09e53c8b5d8badae9c1402f6bd5c3b7dd18e70edb20c177077473863
+    size: 7315434
+    status: pinned_rdash_nhs_extraction
+    acceptance:
+      owner: hjrnunes
+      date: 2026-09-29
+      reason: >-
+        OcciAI is a clinical target; the NHS mental-health trust extraction
+        (85 risks, all mapped in risk-to-llm.sssom.tsv) replaces the
+        financial-sector fs-isac extraction.
   - path: shared/runtime-contract.json
     source_path: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/g07-walking-skeleton/input-snapshot/runtime-contract.json
     sha256: 3d5f4039436d30bbfc108c37213ff3d92d0391661e572d8f6556e4b2fc740649
@@ -76,6 +88,6 @@ files:
       accepted_as_shown_in_review: true
   - path: occiai/target.yaml
     source_path: data/targets/occiai/target.yaml
-    sha256: 6cb1c9d6acd50abdae7b3236bf0674afaf8ab0a489f758dc7ac3c225f588431a
-    size: 285
+    sha256: 8fff282a071d75cf32ce0f5d5ceabf14ee39c4a46af6b63c22d6f56648df467d
+    size: 445
     status: bundle_manifest
