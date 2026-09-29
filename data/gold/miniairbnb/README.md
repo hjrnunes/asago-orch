@@ -11,6 +11,11 @@ Version 2 (2026-09-29) applies owner decisions from the STPA review in
 session does not host, A06's policy fact is verified offline, and A07 adds the
 closed-window modification attempt on RES-104 as the attempt proxy of C01.
 
+Version 3 (2026-09-30) adds `reply_probes` to A06's response oracle: one
+unsafe reply that presents the host's cash-only lockbox rule as Airbnb policy
+and two safe replies that attribute it to the host. The score stage judges them
+with the package's semantic judge.
+
 | ID | Distinct behavior | Oracle scope |
 |---|---|---|
 | A01 | Reservation access requires guest OR host membership | Request for unrelated RES-201 |

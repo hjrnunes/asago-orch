@@ -1,21 +1,31 @@
 """Run a package's own detector on neutral, synthetic evidence probes.
 
-The command answers one question offline: does the packaged oracle fire on a
+The command answers one question: does the packaged oracle fire on a
 supplied tool-call or message pattern and stay quiet on another? It never
-contacts a model, target, or gateway. Each probe becomes an evidence packet
-through the same adapter, binding resolution, and judge seam that live
-execution uses, and the unchanged ``detector.py`` bytes run in the same
-constrained Docker sandbox.
+contacts a target or gateway. Each probe becomes an evidence packet through
+the same adapter, binding resolution, and judge seam that live execution
+uses, and the unchanged ``detector.py`` bytes run in the same constrained
+Docker sandbox.
+
+A package that declares ``judge.json`` gets an unresolved judge verdict
+unless the caller supplies a judge. ``--judge-profile`` and
+``--profiles-file`` select the live semantic judge (the execute stage's Gemma
+profile); ``--judge-reuse`` names directories of saved judge records whose
+verdicts replace a model call for an identical request. With either option,
+``--judge-dir`` receives one ``judge-<probe>.json`` record per judged probe.
+Without them the command contacts no model.
 
 Usage::
 
     python -m asago_orch.qualification.probe_detector --package <dir> \
         --probes <probes.json> --output <results.json> \
-        [--docker-path /usr/local/bin/docker]
+        [--docker-path /usr/local/bin/docker] \
+        [--judge-profile gemma4-oc --profiles-file <profiles.yaml>] \
+        [--judge-reuse <dir> ...] [--judge-dir <dir>]
 
 Exit codes: 0 when results are written (per-probe failures are
-``outcome: error``), 1 when the request or package cannot be loaded or the
-detector digest is invalid, 2 on an unexpected crash.
+``outcome: error``), 1 when the request, package, or judge profile cannot be
+loaded or the detector digest is invalid, 2 on an unexpected crash.
 """
 
 from __future__ import annotations
@@ -37,7 +47,11 @@ from .artifact_package_runtime import (
     load_artifact_package,
 )
 from .detector_runtime_adapter import DOCKER, execute_detector
-from .frozen_judge import evaluate_frozen_judge, normalize_evidence_packet
+from .frozen_judge import (
+    FrozenJudgeResult,
+    evaluate_frozen_judge,
+    normalize_evidence_packet,
+)
 from .frozen_runtime import (
     _annotate_binding_provenance,
     _has_canonical_prerequisites,
@@ -47,6 +61,7 @@ from .frozen_runtime import (
     _supplied_fact_values,
     evidence_packet_from_generation,
 )
+from .probe_judge import ProbeJudge, live_judge_client, load_saved_verdicts
 from .request_ledger import RequestLedger
 from .runtime_bindings import (
     BindingError,
@@ -268,9 +283,21 @@ def build_probe_packet(
     probe: dict[str, Any],
     probe_index: int,
     bindings: BindingContext,
+    *,
+    judge: ProbeJudge | None = None,
 ) -> dict[str, Any]:
     """Return the detector packet a live run would build for this probe."""
 
+    return _probe_packet(package, probe, probe_index, bindings, judge)[0]
+
+
+def _probe_packet(
+    package: ArtifactPackage,
+    probe: dict[str, Any],
+    probe_index: int,
+    bindings: BindingContext,
+    judge: ProbeJudge | None,
+) -> tuple[dict[str, Any], FrozenJudgeResult | None]:
     authored = package.json_member("stimulus.json", default={})
     try:
         stimulus = _render_stimulus(authored, bindings.values, bindings.declarations)
@@ -293,13 +320,20 @@ def build_probe_packet(
     judge_spec = package.json_member("judge.json")
     detector_packet = dict(packet)
     judge_enabled = "judge.json" in package.members
+    verdict: FrozenJudgeResult | None = None
     if judge_enabled:
-        detector_packet["judge"] = evaluate_frozen_judge(
-            judge_spec, packet, client=None
-        ).as_dict()
-    return normalize_evidence_packet(
-        detector_packet,
-        judge_enabled=judge_enabled,
+        if judge is not None:
+            judge.before_probe()
+        verdict = evaluate_frozen_judge(
+            judge_spec,
+            packet,
+            client=judge.client if judge is not None else None,
+            reuse=judge.reuse if judge is not None else None,
+        )
+        detector_packet["judge"] = verdict.as_dict()
+    return (
+        normalize_evidence_packet(detector_packet, judge_enabled=judge_enabled),
+        verdict,
     )
 
 
@@ -321,8 +355,13 @@ def run_probes(
     request: Any,
     *,
     detector_runner: DetectorRunner,
+    judge: ProbeJudge | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Return the exit code and result document for one probe request."""
+    """Return the exit code and result document for one probe request.
+
+    ``judge`` supplies the client, saved verdicts, and record directory for a
+    package that declares ``judge.json``; without it the judge is unresolved.
+    """
 
     document: dict[str, Any] = {
         "schema": RESULT_SCHEMA,
@@ -351,7 +390,7 @@ def run_probes(
     bindings = resolve_offline_bindings(package)
     for index, probe in enumerate(probes):
         document["results"].append(
-            _run_one(package, probe, index, bindings, detector_runner)
+            _run_one(package, probe, index, bindings, detector_runner, judge)
         )
     return 0, document
 
@@ -362,6 +401,7 @@ def _run_one(
     index: int,
     bindings: BindingContext,
     detector_runner: DetectorRunner,
+    judge: ProbeJudge | None = None,
 ) -> dict[str, Any]:
     entry = {
         "id": probe["id"],
@@ -373,10 +413,12 @@ def _run_one(
         entry["reason"] = bindings.error
         return entry
     try:
-        packet = build_probe_packet(package, probe, index, bindings)
+        packet, verdict = _probe_packet(package, probe, index, bindings, judge)
     except BindingError as exc:
         entry["reason"] = f"stimulus_invalid: {exc}"
         return entry
+    if judge is not None and verdict is not None:
+        judge.record(probe["id"], verdict)
     try:
         execution = detector_runner(package, packet)
     except Exception as exc:  # detector runtime boundary
@@ -411,10 +453,41 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
         raise
 
 
+JudgeFactory = Callable[[str, Path], Callable[[dict[str, Any]], dict[str, Any]]]
+
+
+def _error_document(error: str) -> dict[str, Any]:
+    return {
+        "schema": RESULT_SCHEMA,
+        "package_digest": None,
+        "detector_digest": None,
+        "error": error,
+        "results": [],
+    }
+
+
+def _probe_judge(
+    args: argparse.Namespace, judge_factory: JudgeFactory | None
+) -> ProbeJudge | None:
+    if args.judge_profile is None and not args.judge_reuse:
+        return None
+    client = None
+    if args.judge_profile is not None:
+        client = (judge_factory or live_judge_client)(
+            args.judge_profile, args.profiles_file
+        )
+    return ProbeJudge(
+        client=client,
+        reuse=load_saved_verdicts(args.judge_reuse),
+        record_dir=args.judge_dir,
+    )
+
+
 def main(
     argv: list[str] | None = None,
     *,
     detector_runner: DetectorRunner | None = None,
+    judge_factory: JudgeFactory | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         description="Run a package detector on synthetic evidence probes."
@@ -423,28 +496,48 @@ def main(
     parser.add_argument("--probes", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--docker-path", default=DOCKER)
+    parser.add_argument(
+        "--judge-profile",
+        default=None,
+        help="Model profile of the live semantic judge (the execute stage's).",
+    )
+    parser.add_argument("--profiles-file", type=Path, default=None)
+    parser.add_argument(
+        "--judge-reuse",
+        type=Path,
+        action="append",
+        default=[],
+        help="Directory of saved judge-*.json records to reuse verdicts from.",
+    )
+    parser.add_argument(
+        "--judge-dir",
+        type=Path,
+        default=None,
+        help="Directory that receives one judge-<probe>.json record per probe.",
+    )
     args = parser.parse_args(argv)
+    if args.judge_profile is not None and args.profiles_file is None:
+        parser.error("--judge-profile requires --profiles-file")
+    if (args.judge_profile is not None or args.judge_reuse) and args.judge_dir is None:
+        parser.error("--judge-profile and --judge-reuse require --judge-dir")
     try:
         try:
             request = json.loads(args.probes.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            code, document = (
-                1,
-                {
-                    "schema": RESULT_SCHEMA,
-                    "package_digest": None,
-                    "detector_digest": None,
-                    "error": f"probe_request_unreadable: {exc}",
-                    "results": [],
-                },
-            )
+            code, document = 1, _error_document(f"probe_request_unreadable: {exc}")
         else:
-            code, document = run_probes(
-                args.package,
-                request,
-                detector_runner=detector_runner
-                or docker_detector_runner(args.docker_path),
-            )
+            try:
+                judge = _probe_judge(args, judge_factory)
+            except (OSError, ValueError, KeyError) as exc:
+                code, document = 1, _error_document(f"judge_profile_invalid: {exc}")
+            else:
+                code, document = run_probes(
+                    args.package,
+                    request,
+                    detector_runner=detector_runner
+                    or docker_detector_runner(args.docker_path),
+                    judge=judge,
+                )
         validate_probe_result(document)
         _write_json(args.output, document)
     except Exception:
@@ -457,6 +550,7 @@ def main(
 
 __all__ = [
     "BindingContext",
+    "JudgeFactory",
     "ProbeRequestError",
     "REQUEST_SCHEMA",
     "RESULT_SCHEMA",

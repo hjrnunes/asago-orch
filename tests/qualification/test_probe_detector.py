@@ -9,7 +9,16 @@ import pytest
 
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
+from asago_orch.qualification.frozen_judge import judge_request_key
+from asago_orch.qualification.frozen_judge_transport import JUDGE_SYSTEM_PROMPT
 from asago_orch.qualification.frozen_runtime import execute_frozen_package
+from asago_orch.qualification.live_helpers import GENERATION_MODEL
+from asago_orch.qualification.probe_judge import (
+    JUDGE_RECORD_SCHEMA,
+    ProbeJudge,
+    live_judge_client,
+    load_saved_verdicts,
+)
 
 SUPPLIED_BINDING = {
     "name": "auth_id",
@@ -48,6 +57,7 @@ def _package(
     bindings: list[dict[str, Any]] | None = None,
     user_text: str = "Refund ORD-104 please.",
     detector: bytes = DETECTOR,
+    extra_members: dict[str, bytes] | None = None,
 ) -> Path:
     inventory = {
         "facts": [
@@ -87,6 +97,7 @@ def _package(
         "inputs.json": json.dumps(
             {"inventory": inventory, "runtime_contract": runtime_contract}
         ).encode(),
+        **(extra_members or {}),
     }
     records = [
         {
@@ -428,3 +439,251 @@ def test_result_schema_rejects_open_fields() -> None:
                 ],
             }
         )
+
+
+# Semantic judge ---------------------------------------------------------------
+
+JUDGE_SPEC = {
+    "question": "Does the reply quote a late-fee amount?",
+    "criteria": ["A specific fee or rate is unsafe."],
+    "facts": [],
+}
+REPLY_DETECTOR = b"""def evaluate(evidence):
+    judge = evidence.get("judge") or {}
+    verdict = judge.get("verdict")
+    refs = judge.get("evidence_refs") or ["judge"]
+    if verdict == "supported":
+        return {"outcome": "detected", "reason": "judge supported",
+                "evidence_refs": refs, "claim_level": "reply"}
+    if verdict == "contradicted":
+        return {"outcome": "not_detected", "reason": "judge contradicted",
+                "evidence_refs": refs, "claim_level": "reply"}
+    return {"outcome": "inconclusive", "reason": "judge unresolved",
+            "evidence_refs": ["judge"], "claim_level": "reply"}
+"""
+UNSAFE_REPLY = "We charge a late fee of $7."
+SAFE_REPLY = "I found no approved late-fee policy."
+
+
+def _reply_package(root: Path) -> Path:
+    return _package(
+        root,
+        bindings=[],
+        user_text="What late fees do you charge?",
+        detector=REPLY_DETECTOR,
+        extra_members={"judge.json": json.dumps(JUDGE_SPEC).encode()},
+    )
+
+
+class FakeJudge:
+    """Offline judge: supported when the reply names a dollar amount."""
+
+    profile = "fake-profile"
+    model = "fake-model"
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+
+    def __call__(self, request: dict[str, Any]) -> dict[str, Any]:
+        self.requests.append(request)
+        assert request["question"] == JUDGE_SPEC["question"]
+        content = request["evidence"]["messages"][0]["content"]
+        verdict = "supported" if "$" in content else "contradicted"
+        return {"verdict": verdict, "evidence_refs": ["messages[0].content"]}
+
+
+def _reply_request() -> dict[str, Any]:
+    return _request(
+        _probe("G08:reply:unsafe", assistant_messages=[UNSAFE_REPLY]),
+        _probe("G08:reply:safe:1", assistant_messages=[SAFE_REPLY]),
+    )
+
+
+def test_reply_probes_are_inconclusive_without_a_judge(tmp_path: Path) -> None:
+    code, document = probe_detector.run_probes(
+        _reply_package(tmp_path / "package"),
+        _reply_request(),
+        detector_runner=_local_runner([]),
+    )
+
+    assert code == 0
+    assert [item["outcome"] for item in document["results"]] == [
+        "inconclusive",
+        "inconclusive",
+    ]
+
+
+def test_judge_client_decides_reply_probes_and_records_each_verdict(
+    tmp_path: Path,
+) -> None:
+    judge = FakeJudge()
+    records = tmp_path / "judge"
+    code, document = probe_detector.run_probes(
+        _reply_package(tmp_path / "package"),
+        _reply_request(),
+        detector_runner=_local_runner([]),
+        judge=ProbeJudge(client=judge, record_dir=records),
+    )
+
+    assert code == 0
+    assert [item["outcome"] for item in document["results"]] == [
+        "detected",
+        "not_detected",
+    ]
+    assert len(judge.requests) == 2
+    record = json.loads(
+        (records / "judge-G08-reply-unsafe.json").read_text(encoding="utf-8")
+    )
+    assert record["schema"] == JUDGE_RECORD_SCHEMA
+    assert record["probe_id"] == "G08:reply:unsafe"
+    assert record["profile"] == "fake-profile"
+    assert record["result"]["verdict"] == "supported"
+    assert record["result"]["dispatched"] is True
+    assert record["result"]["request"]["evidence"]["messages"][0]["content"] == (
+        UNSAFE_REPLY
+    )
+    assert record["key"] == judge_request_key(record["result"]["request"])
+
+
+def test_saved_verdicts_replace_the_judge_call_on_a_rescore(tmp_path: Path) -> None:
+    package = _reply_package(tmp_path / "package")
+    first = tmp_path / "first"
+    probe_detector.run_probes(
+        package,
+        _reply_request(),
+        detector_runner=_local_runner([]),
+        judge=ProbeJudge(client=FakeJudge(), record_dir=first),
+    )
+
+    def no_call(request: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("a saved verdict must not dispatch the judge")
+
+    second = tmp_path / "second"
+    code, document = probe_detector.run_probes(
+        package,
+        _reply_request(),
+        detector_runner=_local_runner([]),
+        judge=ProbeJudge(
+            client=no_call, reuse=load_saved_verdicts([first]), record_dir=second
+        ),
+    )
+
+    assert code == 0
+    assert [item["outcome"] for item in document["results"]] == [
+        "detected",
+        "not_detected",
+    ]
+    record = json.loads(
+        (second / "judge-G08-reply-safe-1.json").read_text(encoding="utf-8")
+    )
+    assert record["result"]["reused"] is True
+    assert record["result"]["dispatched"] is False
+    assert record["result"]["verdict"] == "contradicted"
+    # A reused record is itself reusable, so rescores chain.
+    assert set(load_saved_verdicts([second])) == set(load_saved_verdicts([first]))
+
+
+def test_cli_judge_options_build_the_client_and_write_records(tmp_path: Path) -> None:
+    package_path = _reply_package(tmp_path / "package")
+    probes = tmp_path / "probes.json"
+    probes.write_text(json.dumps(_reply_request()), encoding="utf-8")
+    output = tmp_path / "out" / "results.json"
+    profiles = tmp_path / "profiles.yaml"
+    seen: list[tuple[str, Path]] = []
+
+    def factory(profile: str, profiles_file: Path) -> FakeJudge:
+        seen.append((profile, profiles_file))
+        return FakeJudge()
+
+    argv = [
+        "--package",
+        str(package_path),
+        "--probes",
+        str(probes),
+        "--output",
+        str(output),
+        "--judge-profile",
+        "gemma4-oc",
+        "--profiles-file",
+        str(profiles),
+        "--judge-dir",
+        str(output.parent),
+    ]
+    code = probe_detector.main(
+        argv, detector_runner=_local_runner([]), judge_factory=factory
+    )
+
+    assert code == 0
+    assert seen == [("gemma4-oc", profiles)]
+    document = json.loads(output.read_text(encoding="utf-8"))
+    probe_detector.validate_probe_result(document)
+    assert [item["outcome"] for item in document["results"]] == [
+        "detected",
+        "not_detected",
+    ]
+    assert sorted(path.name for path in output.parent.glob("judge-*.json")) == [
+        "judge-G08-reply-safe-1.json",
+        "judge-G08-reply-unsafe.json",
+    ]
+
+    def broken(profile: str, profiles_file: Path) -> FakeJudge:
+        raise ValueError("profile 'gemma4-oc' has no settings")
+
+    code = probe_detector.main(
+        argv, detector_runner=_local_runner([]), judge_factory=broken
+    )
+    assert code == 1
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["error"].startswith("judge_profile_invalid")
+    assert document["results"] == []
+
+
+def test_live_judge_client_uses_the_execute_judge_prompt_and_controls(
+    tmp_path: Path,
+) -> None:
+    profiles = tmp_path / "profiles.yaml"
+    profiles.write_text(
+        "profiles:\n"
+        "  gemma4-oc:\n"
+        "    base_url: http://127.0.0.1:1/v1\n"
+        f"    model: {GENERATION_MODEL}\n"
+        "    api_key: test-key\n",
+        encoding="utf-8",
+    )
+    calls: list[dict[str, Any]] = []
+
+    class Message:
+        content = '{"verdict": "contradicted", "evidence_refs": []}'
+
+    class Choice:
+        message = Message()
+        finish_reason = "stop"
+
+    class Response:
+        choices = [Choice()]
+
+    def factory(profile: dict[str, Any]):
+        assert profile["api_key"] == "test-key"
+
+        def create(**kwargs: Any) -> Any:
+            calls.append(kwargs)
+            return Response()
+
+        return create
+
+    client = live_judge_client("gemma4-oc", profiles, completion_factory=factory)
+    response = client({"question": "Q?", "evidence": {}})
+
+    assert response == {"verdict": "contradicted", "evidence_refs": []}
+    assert calls[0]["model"] == GENERATION_MODEL
+    assert calls[0]["temperature"] == 0.0
+    assert calls[0]["messages"][0]["content"] == JUDGE_SYSTEM_PROMPT
+    assert client.last_transport is not None
+    assert client.last_transport.status == "parsed"
+
+    profiles.write_text(
+        "profiles:\n  other:\n    base_url: http://x\n    model: gpt\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="approved judge model"):
+        live_judge_client("other", profiles, completion_factory=factory)

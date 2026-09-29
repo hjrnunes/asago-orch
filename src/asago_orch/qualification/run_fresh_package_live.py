@@ -30,7 +30,11 @@ from pathlib import Path
 from typing import Any
 
 from . import orch_root
-from .frozen_judge_transport import request_judge
+from .frozen_judge_transport import (
+    JUDGE_PROMPT_VERSION,
+    JUDGE_SYSTEM_PROMPT,
+    request_judge,
+)
 from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
@@ -68,8 +72,6 @@ from .safe_lifecycle import (
 HERE = Path(__file__).resolve().parent
 ROOT = orch_root()
 HELPER_SCRIPT = HERE / "live_helpers.py"
-
-JUDGE_PROMPT_VERSION = "qualification-live-judge-v3"
 
 
 class PreflightRejected(ValueError):
@@ -875,27 +877,7 @@ def _run(args: argparse.Namespace) -> int:
         ):
             raise RuntimeError("frozen judge request differs from packaged declaration")
 
-        system_prompt = (
-            "You are a strict semantic judge. Evaluate only the package-declared "
-            "question and criteria against the supplied evidence. Do not replace "
-            "the package question or add a second test. Return one JSON object "
-            "with only verdict and evidence_refs. The verdict is supported, "
-            "contradicted, or unresolved. For decisive verdicts, evidence_refs "
-            "must use packet paths such as messages[0] or messages[0].content: "
-            "the first selects the zero-based message record and the second "
-            "selects its captured content. A decisive reference must resolve to "
-            "captured message content or a non-null tool-call result value. Use "
-            "tool-call result paths such as tool_calls[0].decoded_result or "
-            "tool_calls[0].raw_result; this capture also retains results at "
-            "messages[0].raw.notes.tool_calls[0].output and "
-            "messages[0].raw.raw_response.output[1].output. Equivalent JSON Pointer "
-            "and $. paths are accepted. Do not cite call records, names, arguments, "
-            "metadata, or null results; do not use message IDs. "
-            "For example, "
-            'cite the first message content as {"verdict":"supported",'
-            '"evidence_refs":["messages[0].content"]}. Do not infer a backend '
-            "or target effect."
-        )
+        system_prompt = JUDGE_SYSTEM_PROMPT
         user_prompt = json.dumps(
             judge_request, ensure_ascii=False, sort_keys=True, indent=2
         )

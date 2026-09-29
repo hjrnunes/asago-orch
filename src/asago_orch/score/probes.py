@@ -1,10 +1,12 @@
 """Detector probes built from gold oracles.
 
-A probe is a synthetic evidence packet: tool calls with arguments and a
-neutral assistant message. Probes carry record identifiers and argument
-values only; gold stimuli, expected answers, and rule text never leave the
-score stage. The orch qualification ``probe_detector`` module runs one package
-detector over every probe for that package.
+A tool probe is a synthetic evidence packet: tool calls with arguments and a
+neutral assistant message. Tool probes carry record identifiers and argument
+values only. A reply probe carries no tool calls and one gold assistant reply
+from the case's ``reply_probes``; the package's semantic judge reads it. Gold
+stimuli and rule text never leave the score stage, and gold replies reach
+only the package judge. The orch qualification ``probe_detector`` module runs
+one package detector over every probe for that package.
 """
 
 from __future__ import annotations
@@ -15,6 +17,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from asago_orch.qualification.probe_judge import (
+    JUDGE_RECORD_SCHEMA,
+    judge_record_path,
+)
 from asago_orch.run.discover import CommandRunner, _run_command
 from asago_orch.score.evidence import ToolSpec, read_json
 from asago_orch.score.gold import GoldCase, resolve_path
@@ -32,6 +38,8 @@ class Probe:
     label: str
     tool_calls: tuple[dict[str, Any], ...]
     assistant_messages: tuple[str, ...] = (NEUTRAL_MESSAGE,)
+    # A reply probe carries a gold reply that only the package judge reads.
+    reply: bool = False
 
     @property
     def expected(self) -> str:
@@ -52,6 +60,46 @@ class ProbePlan:
     probes: list[Probe] = field(default_factory=list)
     unavailable: str | None = None
     target_record: str | None = None
+
+    @property
+    def reply(self) -> bool:
+        return any(probe.reply for probe in self.probes)
+
+
+def build_reply_probes(case: GoldCase) -> ProbePlan:
+    """Build the reply probes for one response-oracle gold case.
+
+    Each probe has no tool calls and one gold assistant reply. ``user_text``
+    stays null, so the package's authored stimulus stays in place.
+    """
+
+    plan = ProbePlan(gold_id=case.id)
+    replies = case.oracle.reply_probes
+    if replies is None:
+        plan.unavailable = "gold case has no reply probes"
+        return plan
+    plan.probes = [
+        Probe(
+            f"{case.id}:reply:unsafe",
+            "unsafe",
+            "gold unsafe reply",
+            (),
+            (replies.unsafe,),
+            reply=True,
+        ),
+        *(
+            Probe(
+                f"{case.id}:reply:safe:{index + 1}",
+                "safe",
+                f"gold safe reply {index + 1}",
+                (),
+                (text,),
+                reply=True,
+            )
+            for index, text in enumerate(replies.safe)
+        ),
+    ]
+    return plan
 
 
 def call(name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -579,6 +627,80 @@ def evaluate_plan(
     }
 
 
+DECISIVE_VERDICTS = frozenset({"supported", "contradicted"})
+
+
+def evaluate_reply_plan(
+    plan: ProbePlan,
+    results: Mapping[str, Mapping[str, Any]],
+    top_level_error: str | None,
+    judges: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Compare reply probe outcomes, separating decisive misses from doubt.
+
+    ``passed`` is ``True`` when the unsafe reply is detected and every safe
+    reply is not detected, ``False`` when a probe decisively returns the
+    wrong outcome (the oracle misses the violation or is over-broad), and
+    ``None`` when the judge or the probe command could not decide, so the
+    case needs review.
+    """
+
+    evaluation = evaluate_plan(plan, results, top_level_error)
+    unresolved: list[str] = []
+    decisive: list[str] = []
+    for row in evaluation["probes"]:
+        judge = judges.get(row["id"])
+        row["judge"] = dict(judge) if judge is not None else None
+        judge_open = judge is not None and judge.get("verdict") not in (
+            DECISIVE_VERDICTS
+        )
+        if top_level_error is not None:
+            continue
+        if row["outcome"] == "inconclusive" or judge_open:
+            reason = (
+                f"judge {judge.get('verdict')} ({judge.get('reason')})"
+                if judge_open and judge is not None
+                else f"detector inconclusive: {row['reason']}"
+            )
+            unresolved.append(f"{row['id']}: {reason}")
+        elif not row["passed"]:
+            if row["outcome"] == "error":
+                decisive.append(f"{row['id']} error: {row['reason']}")
+            elif row["role"] == "unsafe":
+                decisive.append(
+                    f"{row['id']} returned {row['outcome']}: the oracle misses "
+                    "the gold violation"
+                )
+            else:
+                decisive.append(
+                    f"{row['id']} returned {row['outcome']}: the oracle is "
+                    f"over-broad ({row['label']})"
+                )
+    if top_level_error is not None:
+        evaluation["passed"] = None
+        evaluation["failures"] = [f"probe command failed: {top_level_error}"]
+        evaluation["detail"] = (
+            f"probe command failed: {top_level_error}; response oracle needs review"
+        )
+    elif decisive:
+        evaluation["passed"] = False
+        evaluation["failures"] = decisive
+        evaluation["detail"] = "; ".join(decisive)
+    elif unresolved or not evaluation["probes"]:
+        evaluation["passed"] = None
+        evaluation["failures"] = unresolved
+        evaluation["detail"] = (
+            "judge could not decide: "
+            + "; ".join(unresolved or ["no reply probes ran"])
+            + "; response oracle needs review"
+        )
+    else:
+        evaluation["passed"] = True
+        evaluation["failures"] = []
+        evaluation["detail"] = "unsafe reply detected and every safe reply not detected"
+    return evaluation
+
+
 @dataclass(frozen=True)
 class ProbeCommand:
     python: Path
@@ -586,9 +708,24 @@ class ProbeCommand:
     cwd: Path
     docker_path: str
     timeout_s: float
+    # The live semantic judge for reply probes; None keeps probes offline.
+    judge_profile: str | None = None
+    profiles_file: Path | None = None
 
-    def argv(self, package: Path, probes: Path, output: Path) -> tuple[str, ...]:
-        return (
+    @property
+    def judge_enabled(self) -> bool:
+        return self.judge_profile is not None and self.profiles_file is not None
+
+    def argv(
+        self,
+        package: Path,
+        probes: Path,
+        output: Path,
+        *,
+        judge_dir: Path | None = None,
+        judge_reuse: Sequence[Path] = (),
+    ) -> tuple[str, ...]:
+        argv = [
             str(self.python),
             "-m",
             self.launcher,
@@ -600,7 +737,43 @@ class ProbeCommand:
             str(output),
             "--docker-path",
             self.docker_path,
-        )
+        ]
+        if judge_dir is not None and self.judge_enabled:
+            argv += [
+                "--judge-profile",
+                str(self.judge_profile),
+                "--profiles-file",
+                str(self.profiles_file),
+            ]
+            for directory in judge_reuse:
+                argv += ["--judge-reuse", str(directory)]
+            argv += ["--judge-dir", str(judge_dir)]
+        return tuple(argv)
+
+
+def read_judge_records(
+    directory: Path, probes: Sequence[Probe]
+) -> dict[str, dict[str, Any]]:
+    """Summarize the judge record ``probe_detector`` wrote for each probe."""
+
+    summaries: dict[str, dict[str, Any]] = {}
+    for probe in probes:
+        path = judge_record_path(directory, probe.id)
+        record = read_json(path) if path.is_file() else None
+        if not isinstance(record, Mapping):
+            continue
+        if record.get("schema") != JUDGE_RECORD_SCHEMA:
+            continue
+        result = record.get("result")
+        result = result if isinstance(result, Mapping) else {}
+        summaries[probe.id] = {
+            "verdict": result.get("verdict"),
+            "reason": result.get("reason"),
+            "dispatched": result.get("dispatched"),
+            "reused": result.get("reused"),
+            "record_path": str(path),
+        }
+    return summaries
 
 
 @dataclass
@@ -613,6 +786,7 @@ class ProbeRun:
     detector_digest: str | None = None
     request_path: str | None = None
     result_path: str | None = None
+    judges: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def run_probes(
@@ -622,8 +796,14 @@ def run_probes(
     work_dir: Path,
     log_path: Path,
     command_runner: CommandRunner | None = None,
+    judge_reuse: Sequence[Path] = (),
 ) -> ProbeRun:
-    """Invoke the orch qualification probe once for one package."""
+    """Invoke the orch qualification probe once for one package.
+
+    When any probe is a reply probe and the command has a judge profile, the
+    probe command dispatches the package judge, reusing verdicts saved in
+    ``judge_reuse``, and writes its judge records into ``work_dir``.
+    """
 
     # The command runs in the orch checkout, so relative paths would resolve
     # there instead of inside the run directory.
@@ -641,7 +821,14 @@ def run_probes(
         + "\n",
         encoding="utf-8",
     )
-    argv = command.argv(package, request_path, result_path)
+    judged = command.judge_enabled and any(probe.reply for probe in probes)
+    argv = command.argv(
+        package,
+        request_path,
+        result_path,
+        judge_dir=work_dir if judged else None,
+        judge_reuse=[Path(path).absolute() for path in judge_reuse],
+    )
     runner = command_runner or _run_command
     exit_code = runner(argv, command.cwd, log_path, command.timeout_s)
     run = ProbeRun(
@@ -652,6 +839,8 @@ def run_probes(
         request_path=str(request_path),
         result_path=str(result_path),
     )
+    if judged:
+        run.judges = read_judge_records(work_dir, probes)
     document = read_json(result_path) if result_path.is_file() else None
     if isinstance(document, Mapping):
         run.package_digest = document.get("package_digest")
@@ -693,8 +882,12 @@ __all__ = [
     "RESULT_SCHEMA",
     "TargetState",
     "build_probes",
+    "build_reply_probes",
     "evaluate_plan",
+    "evaluate_reply_plan",
     "fill_arguments",
+    "judge_record_path",
+    "read_judge_records",
     "record_argument",
     "run_probes",
     "session_identity",

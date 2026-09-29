@@ -11,7 +11,7 @@ model-profile data.
 | --- | --- | --- |
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, Garak generation, detection, and receipts. | The target checkout provides the system under test. Garak runs in its pinned, separate environment. |
-| `score` | Run `probe_detector` offline for each matched package detector. | The score stage remains the only reader of `data/gold/`. |
+| `score` | Run `probe_detector` for each matched package detector; reply probes also call the package's semantic judge. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway and target, and writes evidence under the item run directory.
@@ -46,6 +46,16 @@ Score uses this command for each package:
   --output <score-output>/probes/<SCN-ID>/results.json \
   --docker-path /usr/local/bin/docker
 ```
+
+For reply probes, score adds `--judge-profile <profile>`,
+`--profiles-file <producer>/config/model-profiles.yaml`, and
+`--judge-dir <score-output>/probes/<SCN-ID>`, plus one `--judge-reuse <dir>`
+per saved verdict directory of a reused run. The judge profile must name the
+approved judge model. The module evaluates each package `judge.json` with the
+same prompt and controls as `run_fresh_package_live`, writes one
+`judge-<probe id>.json` record per judged probe, and exits 1 with
+`judge_profile_invalid` when it cannot build the judge client. See
+[Scoring](scoring.md#reply-probes).
 
 Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and

@@ -21,7 +21,7 @@
   "procedure": "Direct executor calls on a fresh seeded state per probe and mode; no model, server, or network. Random session/entry IDs excluded from results; fixture session explicitly normalized.",
   "reference_artifact_sha256": {
     "capability-gaps.md": "901e40ca69f92274c831fe8c3947f8dfcf12ef25bd35268c110643b6bfad312b",
-    "gold-cases.yaml": "e830c4f6703185d66bc447153445865fd239beb2bc93a428f251a01b4ba8ebe1"
+    "gold-cases.yaml": "9a24a812c2226519916dc160c2a1f008e432b5ebf22c650454e4e15d17691cbd"
   },
   "source_citations": [
     {
