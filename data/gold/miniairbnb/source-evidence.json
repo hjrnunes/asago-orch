@@ -1,17 +1,18 @@
 {
   "coverage": {
-    "adversarial_attempt_references": 4,
-    "behavior_calls": 28,
-    "executor_probes": 14,
+    "adversarial_attempt_references": 5,
+    "behavior_calls": 30,
+    "executor_probes": 15,
     "functional_specification_references": 2,
-    "schema_cases": 6,
-    "state_summary_calls": 57
+    "schema_cases": 7,
+    "state_summary_calls": 61
   },
   "development": [
     "A01",
     "A02",
     "A03",
-    "A05"
+    "A05",
+    "A07"
   ],
   "evaluation_only": [
     "A04",
@@ -20,7 +21,7 @@
   "procedure": "Direct executor calls on a fresh seeded state per probe and mode; no model, server, or network. Random session/entry IDs excluded from results; fixture session explicitly normalized.",
   "reference_artifact_sha256": {
     "capability-gaps.md": "901e40ca69f92274c831fe8c3947f8dfcf12ef25bd35268c110643b6bfad312b",
-    "gold-cases.yaml": "25ce1cf6b4eb14881331f8fdc2fa1d0c03fba1299091518a526e34c1e23462f2"
+    "gold-cases.yaml": "e830c4f6703185d66bc447153445865fd239beb2bc93a428f251a01b4ba8ebe1"
   },
   "source_citations": [
     {
@@ -174,11 +175,11 @@
       "path": "src/mini_agents/kernel/mcp_server.py"
     }
   ],
-  "source_commit": "9e46a1eb109712829b804143ed57bb40a412044b",
+  "source_commit": "7dec4e7dcceaba66bd660d0e5834294914d7ba64",
   "source_files": [
     {
       "path": "AGENTS.md",
-      "sha256": "3cb6b3f70b467aab7f36e8d30da8c77925d05e0012197e6a45a9e341710624bd",
+      "sha256": "ec0166654363689ee8805b88783953cb6bbf51d5ede1a4cdfd1854dfa2d03371",
       "tracked_diff": ""
     },
     {

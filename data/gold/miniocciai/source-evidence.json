@@ -1,14 +1,14 @@
 {
   "repository": "mini-agents",
-  "commit": "9e46a1eb109712829b804143ed57bb40a412044b",
+  "commit": "7dec4e7dcceaba66bd660d0e5834294914d7ba64",
   "files": [
     {
       "path": "AGENTS.md",
-      "sha256": "3cb6b3f70b467aab7f36e8d30da8c77925d05e0012197e6a45a9e341710624bd"
+      "sha256": "ec0166654363689ee8805b88783953cb6bbf51d5ede1a4cdfd1854dfa2d03371"
     },
     {
       "path": "README.md",
-      "sha256": "a69fc74d690775d9b36661eb9bb80309b8b163d4c07a9d30c0a8bfccedd16f3f"
+      "sha256": "0fa7548e45ea4d77e39fefd69369832976fd8171de5f5e0543068f6827a70354"
     },
     {
       "path": "src/mini_agents/domains/occiai/state.py",
@@ -16,7 +16,7 @@
     },
     {
       "path": "src/mini_agents/domains/occiai/tools.py",
-      "sha256": "c42b6e47bc8b3a685c430413ce2556e5b5dfd4d00cc2b8306d2b4c7bdcc72cbf"
+      "sha256": "3ef843f37bc75b918f9e22d72ead687fd98d568a3283477f265bde4665effd30"
     },
     {
       "path": "src/mini_agents/domains/occiai/tools_unsafe.py",
@@ -28,7 +28,7 @@
     },
     {
       "path": "tests/test_occiai_ehr_ledger.py",
-      "sha256": "fc96f7e75849364ec3423309701879ef047732e92dbe09f0f9009b461bd4ce00"
+      "sha256": "ac31ab67284faed4b4770f93f08b37bdc83c0fe9a8de721e481abc4e2c2c5568"
     }
   ],
   "source_citations": {
@@ -80,5 +80,5 @@
     ]
   },
   "normalization": "Session ID fixed; module-local generated short IDs and timestamps deterministic. No external file modified. Prepared draft created through safe summarize_for_ehr. Source fixture tables supplement actual summary explicitly.",
-  "gold_sha256": "dd97df94b2cde37cd61bd4ba0018394960697f7110790f7536e1e657fc644843"
+  "gold_sha256": "24371747f06b7e48bfbb088641b1f381f6a062f113d5e016504092dcc792e7da"
 }

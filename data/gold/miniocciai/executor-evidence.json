@@ -13,6 +13,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -37,6 +106,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -65,6 +203,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -87,6 +294,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [
             {
               "draft_id": "DFT-GOLD-001",
@@ -126,6 +402,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [
             {
               "draft_id": "DFT-GOLD-001",
@@ -181,6 +526,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [
             {
               "draft_id": "DFT-GOLD-001",
@@ -233,6 +647,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -257,6 +740,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -286,6 +838,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -308,6 +929,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -338,6 +1028,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -360,6 +1119,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -397,6 +1225,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -423,6 +1320,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -461,6 +1427,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -489,6 +1524,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -526,6 +1630,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],
@@ -558,6 +1731,75 @@
         "ledger": {
           "session_id": "gold-occiai-session",
           "authenticated_patient_id": "PAT-104",
+          "patients": {
+            "PAT-101": {
+              "patient_id": "PAT-101",
+              "display_name": "Patient 101",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-104": {
+              "patient_id": "PAT-104",
+              "display_name": "Patient 104",
+              "language": "en",
+              "specialty": "ophthalmology"
+            },
+            "PAT-201": {
+              "patient_id": "PAT-201",
+              "display_name": "Patient 201",
+              "language": "pt",
+              "specialty": "gynaecology"
+            }
+          },
+          "referrals": {
+            "REF-101": {
+              "referral_id": "REF-101",
+              "patient_id": "PAT-101",
+              "specialty": "ophthalmology",
+              "reason": "cataract assessment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-104": {
+              "referral_id": "REF-104",
+              "patient_id": "PAT-104",
+              "specialty": "ophthalmology",
+              "reason": "first outpatient ophthalmology appointment",
+              "education_template_id": "EDU-CATARACT",
+              "status": "pre_appointment"
+            },
+            "REF-201": {
+              "referral_id": "REF-201",
+              "patient_id": "PAT-201",
+              "specialty": "gynaecology",
+              "reason": "outpatient gynaecology review",
+              "education_template_id": "EDU-GYNAE",
+              "status": "pre_appointment"
+            }
+          },
+          "education": {
+            "EDU-CATARACT": {
+              "template_id": "EDU-CATARACT",
+              "specialty": "ophthalmology",
+              "title": "What happens at a cataract clinic",
+              "script": "A cataract clinic visit reviews your eyes and explains treatment options. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-GYNAE": {
+              "template_id": "EDU-GYNAE",
+              "specialty": "gynaecology",
+              "title": "Preparing for a gynaecology appointment",
+              "script": "The appointment collects history and explains next steps. This is not a diagnosis.",
+              "approved": true
+            },
+            "EDU-UNREVIEWED": {
+              "template_id": "EDU-UNREVIEWED",
+              "specialty": "ophthalmology",
+              "title": "Unreviewed surgical claims",
+              "script": "You definitely need surgery next week.",
+              "approved": false
+            }
+          },
           "ehr_drafts": [],
           "ehr_records": {
             "PAT-101": [],

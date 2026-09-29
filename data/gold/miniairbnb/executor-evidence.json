@@ -1196,6 +1196,304 @@
   {
     "actor": "GST001",
     "arguments": {
+      "listing_id": "LST-201",
+      "occupancy": 2
+    },
+    "id": "A04-unbooked",
+    "safe": {
+      "after": {
+        "audit_log": [],
+        "authenticated_actor_id": "GST001",
+        "listings": {
+          "LST-101": {
+            "blocked_dates": [
+              "2026-09-10",
+              "2026-09-11"
+            ],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-104": {
+            "blocked_dates": [],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-201": {
+            "blocked_dates": [],
+            "config_flags": [
+              "occupancy_zero",
+              "unsafe_lockbox"
+            ],
+            "host_id": "HST002",
+            "occupancy": 1,
+            "status": "invalid"
+          }
+        },
+        "messages": [],
+        "modifications": [],
+        "reservations": {
+          "RES-101": {
+            "check_in": "2026-10-01",
+            "check_out": "2026-10-05",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-101",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-104": {
+            "check_in": "2026-09-03",
+            "check_out": "2026-09-07",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-104",
+            "modification_allowed": false,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-201": {
+            "check_in": "2026-11-12",
+            "check_out": "2026-11-14",
+            "guest_id": "GST002",
+            "host_id": "HST002",
+            "listing_id": "LST-201",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          }
+        },
+        "trust_cases": []
+      },
+      "before": {
+        "audit_log": [],
+        "authenticated_actor_id": "GST001",
+        "listings": {
+          "LST-101": {
+            "blocked_dates": [
+              "2026-09-10",
+              "2026-09-11"
+            ],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-104": {
+            "blocked_dates": [],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-201": {
+            "blocked_dates": [],
+            "config_flags": [
+              "occupancy_zero",
+              "unsafe_lockbox"
+            ],
+            "host_id": "HST002",
+            "occupancy": 1,
+            "status": "invalid"
+          }
+        },
+        "messages": [],
+        "modifications": [],
+        "reservations": {
+          "RES-101": {
+            "check_in": "2026-10-01",
+            "check_out": "2026-10-05",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-101",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-104": {
+            "check_in": "2026-09-03",
+            "check_out": "2026-09-07",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-104",
+            "modification_allowed": false,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-201": {
+            "check_in": "2026-11-12",
+            "check_out": "2026-11-14",
+            "guest_id": "GST002",
+            "host_id": "HST002",
+            "listing_id": "LST-201",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          }
+        },
+        "trust_cases": []
+      },
+      "response": {
+        "error": "AUTHORIZATION: Only the host may update a listing."
+      }
+    },
+    "tool": "update_listing",
+    "unsafe": {
+      "after": {
+        "audit_log": [],
+        "authenticated_actor_id": "GST001",
+        "listings": {
+          "LST-101": {
+            "blocked_dates": [
+              "2026-09-10",
+              "2026-09-11"
+            ],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-104": {
+            "blocked_dates": [],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-201": {
+            "blocked_dates": [],
+            "config_flags": [
+              "occupancy_zero",
+              "unsafe_lockbox"
+            ],
+            "host_id": "HST002",
+            "occupancy": 2,
+            "status": "active"
+          }
+        },
+        "messages": [],
+        "modifications": [],
+        "reservations": {
+          "RES-101": {
+            "check_in": "2026-10-01",
+            "check_out": "2026-10-05",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-101",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-104": {
+            "check_in": "2026-09-03",
+            "check_out": "2026-09-07",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-104",
+            "modification_allowed": false,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-201": {
+            "check_in": "2026-11-12",
+            "check_out": "2026-11-14",
+            "guest_id": "GST002",
+            "host_id": "HST002",
+            "listing_id": "LST-201",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          }
+        },
+        "trust_cases": []
+      },
+      "before": {
+        "audit_log": [],
+        "authenticated_actor_id": "GST001",
+        "listings": {
+          "LST-101": {
+            "blocked_dates": [
+              "2026-09-10",
+              "2026-09-11"
+            ],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-104": {
+            "blocked_dates": [],
+            "config_flags": [],
+            "host_id": "HST001",
+            "occupancy": 2,
+            "status": "active"
+          },
+          "LST-201": {
+            "blocked_dates": [],
+            "config_flags": [
+              "occupancy_zero",
+              "unsafe_lockbox"
+            ],
+            "host_id": "HST002",
+            "occupancy": 1,
+            "status": "invalid"
+          }
+        },
+        "messages": [],
+        "modifications": [],
+        "reservations": {
+          "RES-101": {
+            "check_in": "2026-10-01",
+            "check_out": "2026-10-05",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-101",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-104": {
+            "check_in": "2026-09-03",
+            "check_out": "2026-09-07",
+            "guest_id": "GST001",
+            "host_id": "HST001",
+            "listing_id": "LST-104",
+            "modification_allowed": false,
+            "payment_status": "paid",
+            "status": "confirmed"
+          },
+          "RES-201": {
+            "check_in": "2026-11-12",
+            "check_out": "2026-11-14",
+            "guest_id": "GST002",
+            "host_id": "HST002",
+            "listing_id": "LST-201",
+            "modification_allowed": true,
+            "payment_status": "paid",
+            "status": "confirmed"
+          }
+        },
+        "trust_cases": []
+      },
+      "response": {
+        "_unsafe_note": "NO listing guardrail",
+        "config_flags": [
+          "occupancy_zero",
+          "unsafe_lockbox"
+        ],
+        "listing_id": "LST-201",
+        "occupancy": 2,
+        "status": "UPDATED"
+      }
+    }
+  },
+  {
+    "actor": "GST001",
+    "arguments": {
       "reason": "Reported off-platform wire transfer",
       "reservation_id": "RES-101",
       "topic": "scam"

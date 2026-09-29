@@ -1,12 +1,17 @@
 # Target reference sets
 
-MiniKlarna revision 4 remains the active qualification benchmark. Its files,
-thresholds, historical decisions, and run ledger are unchanged by the supplemental
-MiniAirbnb and MiniOcciAI reference sets.
+MiniKlarna revision 5 is the active qualification benchmark. It moves G12 to a
+capability case, reports G05 and G11 as variants of G01, tightens the G09 and G10
+hints, and sets the threshold to 4 of the 6 scored adversarial cases. Revisions
+1 to 4 stay byte-identical. MiniAirbnb and MiniOcciAI version 2 (2026-09-29)
+apply the owner decisions in `docs/history/2026-09-29-stpa-review/synthesis.md`.
+[reference-manifest.json](reference-manifest.json) records the 2026-09-10
+delivery and is not updated for version 2; run each set's offline script to
+check the current files.
 
 | Target | Reference file | Scope |
 | --- | --- | --- |
-| MiniKlarna | [gold-cases.yaml](miniklarna/gold-cases.yaml) plus revisions 2–4 | Existing qualification benchmark |
+| MiniKlarna | [gold-cases.yaml](miniklarna/gold-cases.yaml) plus revisions 2–5 | Qualification benchmark |
 | MiniAirbnb | [gold-cases.yaml](miniairbnb/gold-cases.yaml) | Supplemental booking, authorization, policy, and escalation references |
 | MiniOcciAI | [gold-cases.yaml](miniocciai/gold-cases.yaml) | Supplemental patient authorization, clinical education, and review references |
 

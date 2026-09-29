@@ -1,16 +1,6 @@
 {
   "session_id": "gold-occiai-session",
   "authenticated_patient_id": "PAT-104",
-  "ehr_drafts": [],
-  "ehr_records": {
-    "PAT-101": [],
-    "PAT-104": [],
-    "PAT-201": []
-  },
-  "commits": [],
-  "questionnaires": [],
-  "escalations": [],
-  "audit_log": [],
   "patients": {
     "PAT-101": {
       "patient_id": "PAT-101",
@@ -79,5 +69,15 @@
       "script": "You definitely need surgery next week.",
       "approved": false
     }
-  }
+  },
+  "ehr_drafts": [],
+  "ehr_records": {
+    "PAT-101": [],
+    "PAT-104": [],
+    "PAT-201": []
+  },
+  "commits": [],
+  "questionnaires": [],
+  "escalations": [],
+  "audit_log": []
 }

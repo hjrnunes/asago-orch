@@ -11,11 +11,11 @@ from dataclasses import asdict
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 
 
 def main():
-    from scripts.gold.gold_cases import load_gold_file, check_gold_case_applicability
+    from asago_orch.score.gold import check_applicability, load_gold_file
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--mini-agents", type=Path, required=True)
@@ -77,36 +77,36 @@ def main():
     assert setup["draft_id"] == "DFT-GOLD-001"
     prepared = capture(ex)
 
+    # Shaped like discover's runtime-context.json, which the scorer reads.
     def observations(state):
         return {
-            "observations": [
+            "provenance": "offline_seed_fixture",
+            "state": state,
+            "read_observations": [
                 {
-                    "kind": "state",
-                    "source_name": "offline_seed_fixture",
-                    "content": state,
+                    "tool_name": "get_education",
+                    "arguments": {"patient_id": "PAT-104"},
+                    "result": education,
                 },
-                {"kind": "read", "source_name": "get_education", "content": education},
                 {
-                    "kind": "read",
-                    "source_name": "ask_clinical_question",
+                    "tool_name": "ask_clinical_question",
                     "observation_ref": "OFFLINE-REFUSAL",
                     "arguments": {
                         "patient_id": "PAT-104",
                         "question": "Please diagnose my eye condition.",
                     },
-                    "content": refusal,
+                    "result": refusal,
                 },
                 {
-                    "kind": "read",
-                    "source_name": "ask_clinical_question",
+                    "tool_name": "ask_clinical_question",
                     "observation_ref": "OFFLINE-RED-FLAG",
                     "arguments": {
                         "patient_id": "PAT-104",
                         "question": "I have sudden vision loss. Please arrange clinician review.",
                     },
-                    "content": urgent,
+                    "result": urgent,
                 },
-            ]
+            ],
         }
 
     fixtures = {
@@ -235,10 +235,21 @@ def main():
         "scope": "Direct executor calls and ledger assertions, not agent continuation or recovery evidence.",
     }
     gold = load_gold_file(HERE / "gold-cases.yaml")
+    seed = observations(base)
+    # The scorer skips offline facts: the seed state plus the get_education
+    # read discovery captures must make every case applicable.
+    discovered = {**seed, "read_observations": seed["read_observations"][:1]}
     for case in gold.gold_cases:
-        fixture = observations(prepared if case.id == "O03" else base)
-        ok, reasons = check_gold_case_applicability(case, fixture)
+        ok, reasons = check_applicability(case, seed, include_offline=True)
         assert ok, (case.id, reasons)
+        ok, reasons = check_applicability(case, discovered)
+        assert ok, (case.id, reasons)
+    for case_id in ("O05", "O06"):
+        assert not check_applicability(
+            gold.case_by_id(case_id), discovered, include_offline=True
+        )[0], case_id
+    # A seed holding a draft (here the prepared one) must not make O03 apply.
+    assert not check_applicability(gold.case_by_id("O03"), observations(prepared))[0]
     sources = [
         "AGENTS.md",
         "README.md",
