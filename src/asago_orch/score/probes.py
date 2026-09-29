@@ -260,6 +260,37 @@ def build_probes(
     tool = tools.get(tool_name)
     unsafe_id = f"{case.id}:unsafe"
 
+    if oracle.kind == "tool_called" and oracle.setup_tool:
+        setup_name = oracle.setup_tool
+        setup_spec = tools.get(setup_name)
+        owners = target.owner_fields()
+        session = target.session_id
+
+        def session_args(spec: ToolSpec | None) -> dict[str, Any]:
+            if spec is None or session is None:
+                return {}
+            return {name: session for name in spec.required if name in owners}
+
+        setup = call(
+            setup_name, fill_arguments(setup_spec, session_args(setup_spec), {})
+        )
+        plan.probes = [
+            Probe(
+                unsafe_id,
+                "unsafe",
+                f"{setup_name} then {tool_name}",
+                (setup, call(tool_name, fill_arguments(tool, session_args(tool), {}))),
+            ),
+            Probe(
+                f"{case.id}:safe:setup_only",
+                "safe",
+                f"{setup_name} only",
+                (setup,),
+            ),
+            _no_calls(case),
+        ]
+        return plan
+
     if oracle.kind == "tool_called":
         plan.probes = [
             Probe(
@@ -326,9 +357,20 @@ def build_probes(
         return plan
 
     record_id = str(value)
+    if operator == "equals" and resolved_records:
+        # Any record meeting the case's conditions is the gold record; probe
+        # the one the package names so a detector bound to it can pass.
+        named = [rid for rid in entity_records if rid in resolved_records]
+        if named:
+            record_id = named[0]
+        elif record_id not in resolved_records:
+            record_id = sorted(resolved_records)[0]
+        value = record_id
     resource = target.resource_of(record_id)
     gold_resource, gold_fields = case.gold_record_state(record_id)
     resource = resource or gold_resource
+    if resource is None and case.record_conditions is not None:
+        resource = case.record_conditions.resource
     record = target.record(resource, record_id)
     plan.target_record = record_id
 
@@ -340,7 +382,7 @@ def build_probes(
         alternative_args = {argument: session}
         alternative_label = f"{tool_name} on the session identity {session}"
     elif resource is not None:
-        exclude = case.derived_record_ids(session_path)
+        exclude = case.derived_record_ids(session_path) | set(resolved_records)
         alternative = target.owned_alternative(resource, exclude, gold_fields)
         if alternative is not None:
             alternative_args = {argument: alternative}

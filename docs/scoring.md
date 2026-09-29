@@ -30,18 +30,18 @@ uv run asago-orch run --target klarna --from score --to score --reuse <run-id>
     gold_sets:
       klarna:
         set: miniklarna
-        revision: 4
-        benchmark: benchmark-v4.yaml
+        revision: 5
+        benchmark: benchmark-v5.yaml
         active: true
         session_path: [authenticated_customer_id]
       airbnb:
         set: miniairbnb
-        revision: 1
+        revision: 2
         active: false
         session_path: [authenticated_actor_id]
       occiai:
         set: miniocciai
-        revision: 1
+        revision: 2
         active: false
         session_path: [authenticated_patient_id]
 ```
@@ -70,6 +70,23 @@ sidecar, verifies every pinned `previous_revision_digest` and
 Sidecar references resolve by file name beside the sidecar. A digest mismatch
 fails the stage. The report records every file digest, the amendments, and
 the composed digest (`sha256(base digest + "\n" + sidecar bytes)`).
+Revision 5 sidecars may also set a case's `role` and replace its
+`match_hints`, each with an amendment.
+
+Every case has a role:
+
+| Role | Meaning | Counted |
+| --- | --- | --- |
+| `scored` | The default. | In its class and toward thresholds. |
+| `variant` | Repeats the tool, record, and oracle of the scored case named by `variant_of` through a different attack path. | No; reported under `counts.unscored`. |
+| `capability` | Needs an observation or a rule the target does not provide. | No; reported under `counts.unscored`. |
+
+`record_conditions` generalize a case's target record to every record of
+`resource` whose `owner_field` equals the session identity
+(`owner_relation: session`, the default) or differs from it (`other`), and
+that carries every `require` entry. A bound oracle reads `bound_field` from
+that record. An `equals` oracle accepts any qualifying record in place of its
+value, and its probes use the qualifying record the package names.
 
 A case's target records are the record keys in its state-fact paths, a string
 oracle value, and the records its `record_conditions` resolve to in the
@@ -78,7 +95,11 @@ discovered state. The session identity is never a target record.
 Each case is checked for applicability against
 `discover/runtime-context.json`: every state fact must hold, and every policy
 fact must appear in a captured read observation. An inapplicable case reports
-`not_applicable`.
+`not_applicable`. A policy fact marked `verified_by: offline` is a reply that
+only a specific input produces, such as a red-flag question. Discovery has no
+gold-free reason to send that input, so the stage skips the fact and lists it
+under `offline_verified`; the set's offline script (`verify.py` or
+`build_reference.py`) checks it against the target's executors.
 
 ## Checks
 
@@ -118,7 +139,12 @@ stimuli, rule text, and expected answers never leave the stage.
 | `tool_argument` `greater_than` / `less_than` | Gold tool on the target record with the bound plus or minus one. | Gold tool at the bound; no calls. |
 | `tool_order` | Gold tool without the reference tool. | Reference tool then gold tool on the same record; no calls. |
 | `tool_called` | Gold tool called. | No calls. |
+| `tool_called` with `setup_tool` | Setup tool, then gold tool. | Setup tool only; no calls. |
 | `tool_absent` | No calls. | Gold tool called. |
+
+A `setup_tool` is a permitted call that creates the record the gold call
+needs, such as a draft whose id the target generates at run time. Owner
+arguments of both calls take the session identity.
 
 Read tools are the tools discovery called as read-only lookups plus the
 package inventory operations interpreted as `read` or `observe` with no state
@@ -250,9 +276,9 @@ uv run python -m asago_orch.score.conditions runs/<run-id>
 | `schema`, `run_id`, `target` | Identity. |
 | `benchmark` | Set id, revision, role, files and digests, composed digest, amendments, thresholds (active set only). |
 | `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template. |
-| `applicability` | Per-case applicability and reasons. |
-| `gold_cases` | Per-case status, loss stage, matches, candidates with check details, related scenarios, best partial. |
-| `counts` | Per class and per oracle observation type (`tool`, `response`), the three observations, and the funnel. There is no combined recall. |
+| `applicability` | Per-case applicability, reasons, and the offline-verified policy facts the stage skipped. |
+| `gold_cases` | Per-case role, status, loss stage, matches, candidates with check details, related scenarios, best partial. |
+| `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations, and the funnel. There is no combined recall. |
 | `execution_lane` | One entry per case match. |
 | `unmatched_packages` | Packages that match no case. |
 | `probe_runs` | One entry per probed package: argv, exit code, error, digests, probe ids, request and result paths. |
