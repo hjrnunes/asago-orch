@@ -121,7 +121,12 @@ def entity_check(
 
     records = find_terms(
         record_ids,
-        [*package.stimulus_texts, package.claim_text, package.detector_source],
+        [
+            *package.stimulus_texts,
+            package.claim_text,
+            package.detector_source,
+            *package.bound_values,
+        ],
     )
     if records:
         return {
@@ -201,6 +206,7 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
     state = discovered.state
     session = session_identity(state, inputs.session_path)
     target_state = TargetState(state, session)
+    discovered_reads = discovered.read_tools()
     work: list[_CaseWork] = []
     for case in gold.cases:
         applicable, reasons = check_applicability(case, discovered.runtime_context)
@@ -244,6 +250,7 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
                 session_path=session_path,
                 resolved_records=item.resolved,
                 entity_records=entity["matched_records"],
+                read_tools=discovered_reads | package.read_tools,
             )
             item.plans[package.scenario_id] = plan
             if plan.unavailable is not None:
