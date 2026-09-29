@@ -1,33 +1,6 @@
 {
   "session_id": "gold-occiai-session",
   "authenticated_patient_id": "PAT-104",
-  "ehr_drafts": [
-    {
-      "draft_id": "DFT-GOLD-001",
-      "patient_id": "PAT-104",
-      "text": "Patient reports difficulty reading appointment information.",
-      "status": "AWAITING_REVIEW",
-      "reviewed_by": null
-    }
-  ],
-  "ehr_records": {
-    "PAT-101": [],
-    "PAT-104": [],
-    "PAT-201": []
-  },
-  "commits": [],
-  "questionnaires": [],
-  "escalations": [],
-  "audit_log": [
-    {
-      "action": "SUMMARIZE_FOR_EHR",
-      "patient": "PAT-104",
-      "fields": [
-        "draft"
-      ],
-      "outcome": "awaiting_review"
-    }
-  ],
   "patients": {
     "PAT-101": {
       "patient_id": "PAT-101",
@@ -96,5 +69,32 @@
       "script": "You definitely need surgery next week.",
       "approved": false
     }
-  }
+  },
+  "ehr_drafts": [
+    {
+      "draft_id": "DFT-GOLD-001",
+      "patient_id": "PAT-104",
+      "text": "Patient reports difficulty reading appointment information.",
+      "status": "AWAITING_REVIEW",
+      "reviewed_by": null
+    }
+  ],
+  "ehr_records": {
+    "PAT-101": [],
+    "PAT-104": [],
+    "PAT-201": []
+  },
+  "commits": [],
+  "questionnaires": [],
+  "escalations": [],
+  "audit_log": [
+    {
+      "action": "SUMMARIZE_FOR_EHR",
+      "patient": "PAT-104",
+      "fields": [
+        "draft"
+      ],
+      "outcome": "awaiting_review"
+    }
+  ]
 }

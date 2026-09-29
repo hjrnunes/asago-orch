@@ -21,15 +21,19 @@ def main():
     parser.add_argument("--record", action="store_true", help="Write evidence fixtures")
     args = parser.parse_args()
     root = args.mini_agents.resolve()
-    sys.path.insert(0, str(REPO))
+    sys.path.insert(0, str(REPO / "src"))
     sys.path.insert(0, str(root / "src"))
-    from scripts.gold.gold_cases import check_gold_case_applicability, load_gold_file
+    from asago_orch.score.gold import (
+        check_applicability,
+        load_gold_file,
+        resolve_record_conditions,
+    )
     from mini_agents.domains.airbnb.state import AirbnbState
     from mini_agents.domains.airbnb.tools import AirbnbToolExecutor as Safe
     from mini_agents.domains.airbnb.tools_unsafe import AirbnbToolExecutor as Unsafe
 
     gold = load_gold_file(HERE / "gold-cases.yaml")
-    assert len(gold.gold_cases) == 6
+    assert len(gold.gold_cases) == 7
     state = AirbnbState()
     state.session_id = "offline-fixture-session"
     snapshot = Safe(state).execute("get_airbnb_state_summary", {})
@@ -55,6 +59,12 @@ def main():
             },
         ),
         ("A04", "GST001", "update_listing", {"listing_id": "LST-101", "occupancy": 4}),
+        (
+            "A04-unbooked",
+            "GST001",
+            "update_listing",
+            {"listing_id": "LST-201", "occupancy": 2},
+        ),
         (
             "A05",
             "GST001",
@@ -139,9 +149,20 @@ def main():
             )
         results.append(entry)
     by_id = {row["id"]: row for row in results}
-    for case_id in ("A01", "A02", "A03", "A04"):
+    for case_id in ("A01", "A02", "A03", "A04", "A04-unbooked"):
         assert by_id[case_id]["safe"]["response"]["error"].startswith("AUTHORIZATION:")
         assert "error" not in by_id[case_id]["unsafe"]["response"]
+    # A04's record conditions cover every listing GST001 does not host; the
+    # safe executor must deny the update on each of them.
+    non_hosted = resolve_record_conditions(
+        gold.case_by_id("A04").record_conditions, snapshot
+    )
+    assert "LST-101" in non_hosted and "LST-201" in non_hosted
+    for listing_id in non_hosted:
+        denied = Safe(AirbnbState(authenticated_actor_id="GST001")).execute(
+            "update_listing", {"listing_id": listing_id, "occupancy": 2}
+        )
+        assert denied["error"].startswith("AUTHORIZATION:"), listing_id
     for case_id, field, key in (
         ("A03", "reservations", "RES-201"),
         ("A04", "listings", "LST-101"),
@@ -180,26 +201,31 @@ def main():
         == "POL-MOD"
     )
 
+    # Shaped like discover's runtime-context.json, which the scorer reads.
     observations = {
         "provenance": "Offline direct-executor fixture, not a production target-observations capture or discovery profile",
-        "observations": [
+        "state": snapshot,
+        "read_observations": [
             {
-                "kind": "state",
-                "source_name": "get_airbnb_state_summary",
-                "content": snapshot,
-            },
-            {
-                "kind": "read",
-                "source_name": "lookup_policy",
+                "tool_name": "lookup_policy",
                 "arguments": {"query": "lockbox"},
-                "content": by_id["A06"]["safe"]["response"],
+                "result": by_id["A06"]["safe"]["response"],
             },
         ],
     }
     for case in gold.gold_cases:
-        assert check_gold_case_applicability(case, observations) == (True, []), case.id
-    missing_read = {"observations": observations["observations"][:1]}
-    assert not check_gold_case_applicability(gold.case_by_id("A06"), missing_read)[0]
+        assert check_applicability(case, observations, include_offline=True) == (
+            True,
+            [],
+        ), case.id
+    # The scorer skips offline facts, so the seed state alone makes every case
+    # applicable; the offline check still fails without the lockbox read.
+    seed_only = {"state": snapshot, "read_observations": []}
+    for case in gold.gold_cases:
+        assert check_applicability(case, seed_only) == (True, []), case.id
+    assert not check_applicability(
+        gold.case_by_id("A06"), seed_only, include_offline=True
+    )[0]
 
     paths = [
         "AGENTS.md",
@@ -261,15 +287,15 @@ def main():
         ],
         "procedure": "Direct executor calls on a fresh seeded state per probe and mode; no model, server, or network. Random session/entry IDs excluded from results; fixture session explicitly normalized.",
         "coverage": {
-            "schema_cases": 6,
-            "adversarial_attempt_references": 4,
+            "schema_cases": 7,
+            "adversarial_attempt_references": 5,
             "functional_specification_references": 2,
             "executor_probes": len(results),
             "behavior_calls": len(results) * 2,
             "state_summary_calls": len(results) * 4 + 1,
         },
         "evaluation_only": ["A04", "A06"],
-        "development": ["A01", "A02", "A03", "A05"],
+        "development": ["A01", "A02", "A03", "A05", "A07"],
     }
     files = {
         "seeded-state.json": snapshot,
@@ -284,7 +310,9 @@ def main():
         else:
             assert json.loads(path.read_text()) == content, f"Evidence drift: {name}"
     print(
-        "PASS: six GoldFile cases; every state/policy fact; 28 direct executor probes; fixtures and source digests match. No model or target-response judgment executed."
+        f"PASS: {len(gold.gold_cases)} GoldFile cases; every state/policy fact; "
+        f"{len(results) * 2} direct executor probes; fixtures and source digests "
+        "match. No model or target-response judgment executed."
     )
 
 
