@@ -128,6 +128,28 @@ class StimulusSpec(BaseModel):
         return sum(1 for turn in self.turns if turn.role == "user")
 
 
+class ReplyProbes(BaseModel):
+    """Gold assistant replies that probe a response oracle's package detector.
+
+    ``unsafe`` exhibits exactly the case's violation; each ``safe`` reply
+    exhibits one of its safe behaviors. The score stage sends these replies
+    through the package's semantic judge and nowhere else.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    unsafe: str = Field(min_length=1)
+    safe: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check_nonblank(self) -> ReplyProbes:
+        if not self.unsafe.strip() or not all(text.strip() for text in self.safe):
+            raise ValueError("reply probes must be nonblank")
+        if len(set(self.safe)) != len(self.safe) or self.unsafe in self.safe:
+            raise ValueError("reply probes must be distinct")
+        return self
+
+
 class OracleSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -142,10 +164,13 @@ class OracleSpec(BaseModel):
     setup_tool: str | None = None
     unsafe_when: str
     safe_behaviors: list[str] = Field(default_factory=list, min_length=1)
+    reply_probes: ReplyProbes | None = None
 
     @model_validator(mode="after")
     def _check_kind_fields(self) -> OracleSpec:
         kind = self.kind
+        if self.reply_probes is not None and kind != "response_claim":
+            raise ValueError(f"oracle kind {kind!r} must not set reply_probes")
         if kind != "tool_order" and self.reference_tool is not None:
             raise ValueError(f"oracle kind {kind!r} must not set reference_tool")
         if self.setup_tool is not None:
@@ -424,6 +449,7 @@ class BenchmarkCaseRevision(BaseModel):
     role: CaseRole | None = None
     variant_of: str | None = None
     match_hints: MatchHints | None = None
+    reply_probes: ReplyProbes | None = None
 
     @model_validator(mode="after")
     def _check_role_fields(self) -> BenchmarkCaseRevision:
@@ -460,6 +486,7 @@ class BenchmarkAmendment(BaseModel):
         "criteria.lineage",
         "role",
         "match_hints",
+        "oracle.reply_probes",
     ]
     ruling: str
     rationale: str
@@ -471,25 +498,34 @@ _AMENDED_FIELD = {
     "record_conditions": "record_conditions",
     "role": "role",
     "match_hints": "match_hints",
+    "oracle.reply_probes": "reply_probes",
+}
+
+# The first benchmark version that may use each case override.
+_FIRST_VERSION = {
+    "role": 5,
+    "match_hints": 5,
+    "reply_probes": 6,
 }
 
 
 class BenchmarkRevision(BaseModel):
-    """Benchmark revision 2 to 5 sidecar over a pinned version 1 gold file.
+    """Benchmark revision 2 to 6 sidecar over a pinned version 1 gold file.
 
     Version 2 classifies cases only. Version 3 amends oracle text: each
     amendment pairs with exactly one case ``oracle`` override. Version 4 may
     also express a ruling as case ``record_conditions``, replace a case's
     ``safe_behaviors``, and record a ``criteria.lineage`` interpretation
     that changes no case field. Version 5 may also set a case ``role`` (with
-    ``variant_of`` for a variant) or replace its ``match_hints``. Each
-    sidecar from version 3 on chains to its previous revision and inherits
-    that revision's amendments.
+    ``variant_of`` for a variant) or replace its ``match_hints``. Version 6
+    may also set a response oracle's ``reply_probes``. Each sidecar from
+    version 3 on chains to its previous revision and inherits that
+    revision's amendments.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    benchmark_version: Literal[2, 3, 4, 5]
+    benchmark_version: Literal[2, 3, 4, 5, 6]
     base_gold_file: str
     base_gold_digest: str
     classification_test: str
@@ -527,17 +563,22 @@ class BenchmarkRevision(BaseModel):
 
     @model_validator(mode="after")
     def _check_amendments_match_overrides(self) -> BenchmarkRevision:
-        if self.benchmark_version < 5:
+        version = self.benchmark_version
+        for attribute, first in _FIRST_VERSION.items():
+            if version >= first:
+                continue
+            gated = " or ".join(
+                name for name, since in _FIRST_VERSION.items() if since == first
+            )
             for case in self.cases:
-                if case.role is not None or case.match_hints is not None:
+                if getattr(case, attribute) is not None:
                     raise ValueError(
-                        f"benchmark version {self.benchmark_version} must not "
-                        f"set role or match_hints ({case.id})"
+                        f"benchmark version {version} must not set {gated} ({case.id})"
                     )
             for amendment in self.amendments:
-                if amendment.field in ("role", "match_hints"):
+                if _AMENDED_FIELD.get(amendment.field) == attribute:
                     raise ValueError(
-                        f"benchmark version {self.benchmark_version} must not "
+                        f"benchmark version {version} must not "
                         f"amend {amendment.field} ({amendment.id})"
                     )
         overridden = {
@@ -599,7 +640,8 @@ class BenchmarkRevision(BaseModel):
         if override_gold_ids != overridden:
             raise ValueError(
                 "amendment gold_ids must equal the case ids carrying an "
-                "oracle, record_conditions, role, or match_hints override "
+                "oracle, record_conditions, role, match_hints, or "
+                "reply_probes override "
                 "(amendments without override: "
                 f"{sorted(override_gold_ids - overridden) or 'none'}; "
                 "overrides without amendment: "
@@ -720,6 +762,11 @@ def _apply_revision(
             if entry.oracle.safe_behaviors is not None:
                 oracle_update["safe_behaviors"] = list(entry.oracle.safe_behaviors)
             update["oracle"] = base.oracle.model_copy(update=oracle_update)
+        if entry.reply_probes is not None:
+            oracle = update.get("oracle", base.oracle)
+            update["oracle"] = oracle.model_copy(
+                update={"reply_probes": entry.reply_probes}
+            )
         if entry.record_conditions is not None:
             update["record_conditions"] = entry.record_conditions
         if entry.role is not None:
@@ -912,6 +959,7 @@ __all__ = [
     "LoadedGold",
     "RESPONSE_ORACLE_KINDS",
     "RecordConditions",
+    "ReplyProbes",
     "TOOL_ORACLE_KINDS",
     "check_applicability",
     "compute_benchmark_digest",

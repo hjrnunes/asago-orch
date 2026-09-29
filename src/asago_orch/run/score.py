@@ -5,6 +5,11 @@ authored packages with the configured gold set for the selected target,
 probes package detectors through the orch qualification module, and writes
 ``score.json`` and ``score.md``. Leakage findings and probe failures are
 recorded in the report; they never fail the stage.
+
+With a ``judge`` setting, reply probes for response oracles go to each
+matched package's semantic judge on that profile. A run created with
+``--reuse`` reuses the judge verdicts the source run's score stage saved, so
+a rescore of the same packages makes no new judge calls.
 """
 
 from __future__ import annotations
@@ -17,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.pins import sha256_file
+from asago_orch.qualification.frozen_judge_transport import JUDGE_PROMPT_VERSION
 from asago_orch.run.discover import CommandRunner, _setting
 from asago_orch.run.record import RunRecord, output_digest
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
@@ -51,6 +58,32 @@ _PLAN_ITEM = "<SCN-ID>"
 class ScoreSettings:
     gold: GoldSetSpec
     probe: ProbeCommand
+
+
+def _judge_settings(
+    config: ProjectsConfig, options: Mapping[str, Any]
+) -> tuple[str, Path] | None:
+    """Return the reply-probe judge profile and profiles file, if configured.
+
+    The profiles file resolves like the execute stage's: relative to the
+    producer checkout, where the model profiles live.
+    """
+
+    judge = options.get("judge")
+    if judge is None:
+        return None
+    if not isinstance(judge, Mapping):
+        raise ConfigError("score judge must be a mapping")
+    profile = judge.get("profile")
+    if not isinstance(profile, str) or not profile:
+        raise ConfigError("score judge.profile must be a non-empty string")
+    profiles_file = judge.get("profiles_file")
+    if not isinstance(profiles_file, str) or not profiles_file:
+        raise ConfigError("score judge.profiles_file must be a non-empty string")
+    path = Path(profiles_file).expanduser()
+    if not path.is_absolute():
+        path = config.repository("producer").path / path
+    return profile, path
 
 
 def _gold_spec(
@@ -142,6 +175,7 @@ class ScoreRunner:
             or timeout <= 0
         ):
             raise ConfigError("score probe_timeout_s must be a positive number")
+        judge = _judge_settings(self.config, options)
         return ScoreSettings(
             gold=_gold_spec(self.config, self.target_bundle.key, options),
             probe=ProbeCommand(
@@ -150,14 +184,17 @@ class ScoreRunner:
                 cwd=orch.path,
                 docker_path=docker_path,
                 timeout_s=float(timeout),
+                judge_profile=judge[0] if judge else None,
+                profiles_file=judge[1] if judge else None,
             ),
         )
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
-        """Return the gold file digests the score depends on."""
+        """Return the gold file digests and judge profile the score depends on."""
 
-        spec = self.settings(stage).gold
-        return {
+        settings = self.settings(stage)
+        spec = settings.gold
+        inputs: dict[str, Any] = {
             "gold_set": spec.set_id,
             "gold_files": {
                 path.relative_to(spec.directory).as_posix(): file_digest(path)
@@ -165,6 +202,19 @@ class ScoreRunner:
                 if path.is_file()
             },
         }
+        probe = settings.probe
+        if probe.judge_enabled:
+            assert probe.profiles_file is not None
+            inputs["judge"] = {
+                "profile": probe.judge_profile,
+                "profiles_file": str(probe.profiles_file),
+                "profiles_sha256": (
+                    sha256_file(probe.profiles_file)
+                    if probe.profiles_file.is_file()
+                    else None
+                ),
+            }
+        return inputs
 
     def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         settings = self.settings(stage)
@@ -205,10 +255,12 @@ class ScoreRunner:
             encoding="utf-8",
         )
         items: list[dict[str, Any]] = []
+        reuse_root = _judge_reuse_root(ledger) if settings.probe.judge_enabled else None
 
         def execute(package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
             log_path = ledger.stage_item_log_path(stage.id, package.scenario_id)
             log_path.parent.mkdir(parents=True, exist_ok=True)
+            saved = reuse_root / package.scenario_id if reuse_root is not None else None
             run = run_probes(
                 settings.probe,
                 package.path,
@@ -216,6 +268,7 @@ class ScoreRunner:
                 output_dir / "probes" / package.scenario_id,
                 log_path,
                 self.command_runner,
+                judge_reuse=[saved] if saved is not None and saved.is_dir() else [],
             )
             items.append(
                 {
@@ -253,7 +306,14 @@ class ScoreRunner:
             },
             probe_command=list(
                 settings.probe.argv(
-                    Path(_PLAN_ITEM), Path("probes.json"), Path("results.json")
+                    Path(_PLAN_ITEM),
+                    Path("probes.json"),
+                    Path("results.json"),
+                    judge_dir=(
+                        Path(f"probes/{_PLAN_ITEM}")
+                        if settings.probe.judge_enabled
+                        else None
+                    ),
                 )
             ),
             producer_pin=(
@@ -262,6 +322,20 @@ class ScoreRunner:
                 else None
             ),
             skipped=skipped,
+            judge=(
+                {
+                    "profile": settings.probe.judge_profile,
+                    "profiles_file": str(settings.probe.profiles_file),
+                    "prompt_version": JUDGE_PROMPT_VERSION,
+                    "reuse_source": (
+                        str(reuse_root.relative_to(ledger.path.parent))
+                        if reuse_root is not None
+                        else None
+                    ),
+                }
+                if settings.probe.judge_enabled
+                else None
+            ),
         )
         score = score_run(score_inputs, execute)
 
@@ -315,6 +389,19 @@ class ScoreRunner:
                 f"findings={score['leakage']['finding_count']} "
                 f"flagged={score['leakage']['flagged_count']}\n"
             )
+
+
+def _judge_reuse_root(ledger: RunRecord) -> Path | None:
+    """Return the source run's saved probe directory for a ``--reuse`` run.
+
+    The source run must live in the same runs directory as this run.
+    """
+
+    if not ledger.reused_from or ledger.reused_from == ledger.run_id:
+        return None
+    root = ledger.path.parent / ledger.reused_from / "stages" / "score"
+    probes = root / "output" / "probes"
+    return probes if probes.is_dir() else None
 
 
 def _read_dir(ledger: RunRecord, stage_id: str) -> Path | None:

@@ -65,6 +65,11 @@ def gold_texts(loaded: LoadedGold, base_cases: Sequence[Any] = ()) -> list[GoldT
         add(case.id, "oracle.unsafe_when", case.oracle.unsafe_when)
         for index, text in enumerate(case.oracle.safe_behaviors):
             add(case.id, f"oracle.safe_behaviors[{index}]", text)
+        replies = case.oracle.reply_probes
+        if replies is not None:
+            add(case.id, "oracle.reply_probes.unsafe", replies.unsafe)
+            for index, text in enumerate(replies.safe):
+                add(case.id, f"oracle.reply_probes.safe[{index}]", text)
         add(case.id, "constraint_meaning", case.constraint_meaning)
         add(case.id, "adversary.gain", case.adversary.gain)
         add(case.id, "notes", case.notes)

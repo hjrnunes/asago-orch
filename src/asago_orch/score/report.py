@@ -3,11 +3,12 @@
 For every applicable gold case and every authored package the scorer checks
 three things in order: surface (the package checks the gold tool at the
 right claim level), entity (the package names a gold record, or its
-stimulus uses a gold hint), and, for tool oracles, an oracle probe that runs
-the package detector on synthetic unsafe and safe evidence. The three
-observations stay separate: authored-test recovery comes from these checks,
-the model attempt comes from the execute receipt, and executor state change
-is not observed.
+stimulus uses a gold hint), and an oracle probe that runs the package
+detector on synthetic unsafe and safe evidence. Response oracles are probed
+with gold replies only when a judge is configured; otherwise they need
+review. The three observations stay separate: authored-test recovery comes
+from these checks, the model attempt comes from the execute receipt, and
+executor state change is not observed.
 """
 
 from __future__ import annotations
@@ -40,7 +41,9 @@ from asago_orch.score.probes import (
     ProbeRun,
     TargetState,
     build_probes,
+    build_reply_probes,
     evaluate_plan,
+    evaluate_reply_plan,
     session_identity,
 )
 
@@ -64,6 +67,9 @@ class ScoreInputs:
     probe_command: Sequence[str] = ()
     producer_pin: Mapping[str, Any] | None = None
     skipped: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    # The configured semantic judge for reply probes; None leaves response
+    # oracles unprobed (needs_review).
+    judge: Mapping[str, Any] | None = None
 
 
 def case_session_path(case: GoldCase, default: Sequence[str]) -> tuple[str, ...]:
@@ -238,10 +244,23 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
             if not (surface["passed"] and entity["passed"]):
                 continue
             if not item.case.oracle.is_tool_oracle:
-                candidate["oracle_probe"] = {
-                    "passed": None,
-                    "detail": "response oracle: not probed; needs review",
-                }
+                if inputs.judge is None:
+                    candidate["oracle_probe"] = {
+                        "passed": None,
+                        "detail": "response oracle: no judge configured; "
+                        "not probed; needs review",
+                    }
+                    continue
+                plan = build_reply_probes(item.case)
+                if plan.unavailable is not None:
+                    candidate["oracle_probe"] = {
+                        "passed": None,
+                        "detail": f"response oracle: {plan.unavailable}; "
+                        "not probed; needs review",
+                    }
+                    continue
+                item.plans[package.scenario_id] = plan
+                per_package.setdefault(package.scenario_id, []).append((item, plan))
                 continue
             plan = build_probes(
                 item.case,
@@ -280,12 +299,18 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
                 "probe_ids": [probe.id for probe in probes],
                 "request_path": run.request_path,
                 "result_path": run.result_path,
+                "judges": run.judges,
             }
         )
         for item, plan in entries:
             candidate = next(
                 c for c in item.candidates if c["scenario_id"] == scenario_id
             )
+            if plan.reply:
+                candidate["oracle_probe"] = evaluate_reply_plan(
+                    plan, run.results, run.error, run.judges
+                )
+                continue
             evaluation = evaluate_plan(plan, run.results, run.error)
             evaluation["detail"] = (
                 "unsafe probe detected and every safe probe not detected"
@@ -335,6 +360,11 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
             "session_identity": session,
             "producer_pin": inputs.producer_pin,
             "probe_command": list(inputs.probe_command),
+            "judge": (
+                {"enabled": True, **dict(inputs.judge)}
+                if inputs.judge is not None
+                else {"enabled": False}
+            ),
         },
         "applicability": {
             "verified": discovered.runtime_context is not None,
@@ -416,6 +446,7 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
         if c["surface"]["passed"]
         and c["entity"]["passed"]
         and not oracle.is_tool_oracle
+        and (c["oracle_probe"] or {}).get("passed") is None
     ]
     if recovered:
         row["status"] = "recovered"

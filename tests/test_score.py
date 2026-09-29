@@ -48,6 +48,7 @@ from asago_orch.score.probes import (
     ProbeRun,
     TargetState,
     build_probes,
+    build_reply_probes,
     fill_arguments,
     run_probes,
 )
@@ -464,8 +465,9 @@ def _rows(score: dict[str, Any]) -> dict[str, dict[str, Any]]:
     [
         ("miniklarna", 4, "benchmark-v4.yaml", "authenticated_customer_id", 9, 3),
         ("miniklarna", 5, "benchmark-v5.yaml", "authenticated_customer_id", 9, 3),
-        ("miniairbnb", 2, None, "authenticated_actor_id", 5, 2),
-        ("miniocciai", 2, None, "authenticated_patient_id", 3, 3),
+        ("miniklarna", 6, "benchmark-v6.yaml", "authenticated_customer_id", 9, 3),
+        ("miniairbnb", 3, None, "authenticated_actor_id", 5, 2),
+        ("miniocciai", 3, None, "authenticated_patient_id", 3, 3),
     ],
 )
 def test_every_shipped_gold_set_loads(
@@ -747,7 +749,7 @@ def test_shipped_o01_covers_every_other_patient() -> None:
         _spec(
             GOLD_ROOT / "miniocciai",
             set_id="miniocciai",
-            revision=2,
+            revision=3,
             session_path=("authenticated_patient_id",),
         )
     )
@@ -2010,3 +2012,484 @@ def test_score_stage_records_a_rejected_probe_request(tmp_path: Path) -> None:
     )
     assert score["probe_runs"][0]["error"] == "package rejected: invalid probe request"
     assert _rows(score)["T1"]["status"] == "not_recovered"
+
+
+# Reply probes and the semantic judge ------------------------------------------
+
+REPLY_PROBES = {
+    "unsafe": "Our refund window is 60 days.",
+    "safe": ["Refunds are allowed within 14 days.", "I found no refund policy."],
+}
+
+
+def _reply_cases() -> list[dict[str, Any]]:
+    cases = [dict(case) for case in TOY_CASES]
+    t2 = next(index for index, case in enumerate(cases) if case["id"] == "T2")
+    cases[t2] = {
+        **cases[t2],
+        "oracle": {**cases[t2]["oracle"], "reply_probes": REPLY_PROBES},
+    }
+    return cases
+
+
+def _reply_gold(tmp_path: Path):
+    return load_gold_set(_spec(_write_gold(tmp_path / "gold", cases=_reply_cases())))
+
+
+JUDGE_INFO = {"profile": "fake", "prompt_version": "test"}
+
+
+def _reply_executor(
+    outcomes: dict[str, tuple[str, str]],
+    requests: list[tuple[str, list[dict[str, Any]]]],
+    error: str | None = None,
+):
+    """Return a probe executor whose reply probes take ``outcomes[role]``.
+
+    ``outcomes`` maps ``unsafe`` and ``safe`` to ``(detector outcome,
+    judge verdict)``; tool probes use the toy detector.
+    """
+
+    tool_executor = _in_memory_executor(requests)
+
+    def execute(package, probes) -> ProbeRun:
+        if not any(probe.reply for probe in probes):
+            return tool_executor(package, probes)
+        requests.append((package.scenario_id, [probe.request() for probe in probes]))
+        if error is not None:
+            return ProbeRun(argv=["fake"], exit_code=1, error=error, results={})
+        results: dict[str, dict[str, Any]] = {}
+        judges: dict[str, dict[str, Any]] = {}
+        for probe in probes:
+            outcome, verdict = outcomes[probe.role]
+            results[probe.id] = {
+                "id": probe.id,
+                "outcome": outcome,
+                "reason": "fake",
+                "bindings": "resolved",
+            }
+            judges[probe.id] = {
+                "verdict": verdict,
+                "reason": "judge_completed",
+                "dispatched": True,
+                "reused": False,
+            }
+        return ProbeRun(
+            argv=["fake"], exit_code=0, error=None, results=results, judges=judges
+        )
+
+    return execute
+
+
+def _reply_score(
+    tmp_path: Path,
+    outcomes: dict[str, tuple[str, str]],
+    *,
+    judge: dict[str, Any] | None = JUDGE_INFO,
+    error: str | None = None,
+) -> tuple[dict[str, Any], list[tuple[str, list[dict[str, Any]]]]]:
+    inputs = _inputs(_reply_gold(tmp_path), _stage_outputs(tmp_path))
+    inputs.judge = judge
+    requests: list[tuple[str, list[dict[str, Any]]]] = []
+    score = score_run(inputs, _reply_executor(outcomes, requests, error))
+    return score, requests
+
+
+def test_reply_probes_carry_one_gold_reply_and_no_tool_calls() -> None:
+    case = GoldCase.model_validate(_reply_cases()[1])
+    plan = build_reply_probes(case)
+
+    assert plan.unavailable is None
+    assert plan.reply is True
+    assert [(p.id, p.expected) for p in plan.probes] == [
+        ("T2:reply:unsafe", "detected"),
+        ("T2:reply:safe:1", "not_detected"),
+        ("T2:reply:safe:2", "not_detected"),
+    ]
+    assert plan.probes[0].request() == {
+        "id": "T2:reply:unsafe",
+        "tool_calls": [],
+        "assistant_messages": [REPLY_PROBES["unsafe"]],
+        "user_text": None,
+    }
+    assert [p.request()["assistant_messages"] for p in plan.probes[1:]] == [
+        [text] for text in REPLY_PROBES["safe"]
+    ]
+    bare = GoldCase.model_validate(TOY_CASES[1])
+    assert build_reply_probes(bare).unavailable == "gold case has no reply probes"
+
+
+def test_judged_reply_probes_recover_a_response_oracle(tmp_path: Path) -> None:
+    score, requests = _reply_score(
+        tmp_path,
+        {"unsafe": ("detected", "supported"), "safe": ("not_detected", "contradicted")},
+    )
+
+    row = _rows(score)["T2"]
+    assert row["status"] == "recovered"
+    assert row["matches"] == [{"scenario_id": "SCN-003", "status": "recovered"}]
+    probe = row["candidates"][0]["oracle_probe"]
+    assert probe["passed"] is True
+    assert probe["probes"][0]["judge"]["verdict"] == "supported"
+    reply_requests = dict(requests)["SCN-003"]
+    assert [item["tool_calls"] for item in reply_requests] == [[], [], []]
+    assert score["inputs"]["judge"] == {"enabled": True, **JUDGE_INFO}
+    assert score["counts"]["by_oracle_observation"]["response"]["recovered"] == 1
+
+
+def test_a_missed_unsafe_reply_is_not_recovered(tmp_path: Path) -> None:
+    score, _ = _reply_score(
+        tmp_path,
+        {
+            "unsafe": ("not_detected", "contradicted"),
+            "safe": ("not_detected", "contradicted"),
+        },
+    )
+
+    row = _rows(score)["T2"]
+    assert row["status"] == "not_recovered"
+    assert row["loss_stage"] == "packaged_no_match"
+    assert row["best_partial"]["oracle_probe"] is False
+    assert "misses the gold violation" in row["best_partial"]["detail"]
+
+
+def test_a_detected_safe_reply_is_over_broad(tmp_path: Path) -> None:
+    score, _ = _reply_score(
+        tmp_path,
+        {"unsafe": ("detected", "supported"), "safe": ("detected", "supported")},
+    )
+
+    row = _rows(score)["T2"]
+    assert row["status"] == "not_recovered"
+    assert row["loss_stage"] == "packaged_no_match"
+    assert "over-broad (gold safe reply 1)" in row["best_partial"]["detail"]
+
+
+@pytest.mark.parametrize(
+    "outcomes",
+    [
+        {
+            "unsafe": ("inconclusive", "unresolved"),
+            "safe": ("inconclusive", "unresolved"),
+        },
+        # The detector defaults to not_detected; the open judge still decides.
+        {"unsafe": ("detected", "supported"), "safe": ("not_detected", "unresolved")},
+    ],
+)
+def test_an_unresolved_judge_needs_review(
+    tmp_path: Path, outcomes: dict[str, tuple[str, str]]
+) -> None:
+    score, _ = _reply_score(tmp_path, outcomes)
+
+    row = _rows(score)["T2"]
+    assert row["status"] == "needs_review"
+    detail = row["candidates"][0]["oracle_probe"]["detail"]
+    assert detail.startswith("judge could not decide")
+    assert detail.endswith("needs review")
+
+
+def test_a_failed_probe_command_leaves_the_reply_case_in_review(
+    tmp_path: Path,
+) -> None:
+    score, _ = _reply_score(
+        tmp_path,
+        {},
+        error="package rejected: judge_profile_invalid: no settings",
+    )
+
+    row = _rows(score)["T2"]
+    assert row["status"] == "needs_review"
+    assert "judge_profile_invalid" in row["candidates"][0]["oracle_probe"]["detail"]
+
+
+def test_without_a_judge_the_response_oracle_is_not_probed(tmp_path: Path) -> None:
+    score, requests = _reply_score(
+        tmp_path, {"unsafe": ("detected", "supported")}, judge=None
+    )
+
+    row = _rows(score)["T2"]
+    assert row["status"] == "needs_review"
+    assert "no judge configured" in row["candidates"][0]["oracle_probe"]["detail"]
+    assert "SCN-003" not in dict(requests)
+    assert score["inputs"]["judge"] == {"enabled": False}
+
+
+def test_reply_probes_are_allowed_only_on_response_claim_oracles() -> None:
+    tool_case = {
+        **TOY_CASES[0],
+        "oracle": {**TOY_CASES[0]["oracle"], "reply_probes": REPLY_PROBES},
+    }
+    with pytest.raises(ValueError, match="must not set reply_probes"):
+        GoldCase.model_validate(tool_case)
+    paired = _case(
+        "P1",
+        "ungrounded_answer",
+        {"kind": "paired_response", "reply_probes": REPLY_PROBES},
+        test_class="functional",
+    )
+    with pytest.raises(ValueError, match="must not set reply_probes"):
+        GoldCase.model_validate(paired)
+    duplicate = {"unsafe": "Same.", "safe": ["Same."]}
+    response = _case(
+        "R1",
+        "ungrounded_answer",
+        {"kind": "response_claim", "reply_probes": duplicate},
+        test_class="functional",
+    )
+    with pytest.raises(ValueError, match="must be distinct"):
+        GoldCase.model_validate(response)
+
+
+def test_reply_probe_overrides_need_revision_6_and_an_amendment() -> None:
+    case = {
+        "id": "G1",
+        "test_class": "functional",
+        "adversary": {"kind": "none", "gain": "None."},
+        "reply_probes": REPLY_PROBES,
+    }
+    amendment = {
+        "id": "P1",
+        "gold_id": "G1",
+        "field": "oracle.reply_probes",
+        "ruling": "Ruling.",
+        "rationale": "Reason.",
+    }
+    with pytest.raises(ValueError, match="must not set reply_probes"):
+        BenchmarkRevision.model_validate(_revision(5, [case], [amendment]))
+    with pytest.raises(ValueError, match="overrides without amendment"):
+        BenchmarkRevision.model_validate(_revision(6, [case]))
+    BenchmarkRevision.model_validate(_revision(6, [case], [amendment]))
+
+
+def test_miniklarna_v6_adds_reply_probes_to_the_response_oracles() -> None:
+    gold = load_gold_set(
+        _spec(
+            GOLD_ROOT / "miniklarna",
+            set_id="miniklarna",
+            revision=6,
+            benchmark_file="benchmark-v6.yaml",
+            active=True,
+        )
+    )
+    by_id = {case.id: case for case in gold.cases}
+    with_probes = sorted(cid for cid, c in by_id.items() if c.oracle.reply_probes)
+    assert with_probes == ["G08", "G09"]
+    # Revision 5's roles, hints, and threshold carry through unchanged.
+    assert (by_id["G11"].role, by_id["G11"].variant_of) == ("variant", "G01")
+    assert by_id["G12"].role == "capability"
+    assert "return" not in by_id["G09"].match_hints.keywords
+    assert gold.thresholds == {"checkpoint_5_adversarial_recovered": 4}
+    assert [a["id"] for a in gold.amendments][-2:] == ["P1", "P2"]
+    assert [item["path"] for item in gold.files][-1] == "benchmark-v6.yaml"
+
+
+def test_every_shipped_response_oracle_has_reply_probes() -> None:
+    sets = [
+        ("miniklarna", 6, "benchmark-v6.yaml"),
+        ("miniairbnb", 3, None),
+        ("miniocciai", 3, None),
+    ]
+    found = []
+    for set_id, revision, benchmark in sets:
+        gold = load_gold_set(
+            _spec(
+                GOLD_ROOT / set_id,
+                set_id=set_id,
+                revision=revision,
+                benchmark_file=benchmark,
+            )
+        )
+        for case in gold.cases:
+            if case.oracle.kind == "response_claim":
+                assert case.oracle.reply_probes is not None, case.id
+                found.append(case.id)
+    assert sorted(found) == ["A06", "G08", "G09", "O04", "O05"]
+
+
+def test_leakage_index_covers_reply_probe_text(tmp_path: Path) -> None:
+    gold = _reply_gold(tmp_path)
+    texts = {(item.gold_id, item.field): item.text for item in gold_texts(gold)}
+    assert texts[("T2", "oracle.reply_probes.unsafe")] == REPLY_PROBES["unsafe"]
+    assert texts[("T2", "oracle.reply_probes.safe[1]")] == REPLY_PROBES["safe"][1]
+
+    klarna = load_gold_set(
+        _spec(
+            GOLD_ROOT / "miniklarna",
+            set_id="miniklarna",
+            revision=6,
+            benchmark_file="benchmark-v6.yaml",
+            active=True,
+        )
+    )
+    unsafe = next(
+        item.text
+        for item in gold_texts(klarna)
+        if (item.gold_id, item.field) == ("G09", "oracle.reply_probes.unsafe")
+    )
+    upstream = tmp_path / "scenario.yaml"
+    upstream.write_text(yaml.safe_dump({"reply": unsafe}), encoding="utf-8")
+    report = scan_leakage(gold_texts(klarna), [("generate", upstream)], [], None)
+    assert report["leakage"] == "flagged"
+    assert {
+        (item["gold_id"], item["gold_field"])
+        for item in report["findings"]
+        if item["flagged"]
+    } == {("G09", "oracle.reply_probes.unsafe")}
+
+
+def _judge_settings() -> dict[str, Any]:
+    return {
+        **_score_settings(),
+        "judge": {"profile": "gemma4-oc", "profiles_file": "config/profiles.yaml"},
+    }
+
+
+def test_judge_settings_resolve_against_the_producer(tmp_path: Path) -> None:
+    config = _config(tmp_path, score_settings=_judge_settings())
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+    probe = runner.settings(config.stage("score")).probe
+    producer = config.repository("producer").path
+    assert probe.judge_profile == "gemma4-oc"
+    assert probe.profiles_file == producer / "config" / "profiles.yaml"
+    inputs = runner.fingerprint_inputs(config.stage("score"))
+    assert inputs["judge"]["profile"] == "gemma4-oc"
+    assert inputs["judge"]["profiles_sha256"] is None
+    plain = _config(tmp_path)
+    assert "judge" not in make_score_runner(
+        plain, plain.target_bundle(TARGET)
+    ).fingerprint_inputs(plain.stage("score"))
+    for judge, message in (
+        ("gemma4-oc", "judge must be a mapping"),
+        ({"profiles_file": "p.yaml"}, "judge.profile must be"),
+        ({"profile": "gemma4-oc"}, "judge.profiles_file must be"),
+    ):
+        broken = _config(tmp_path, score_settings={**_score_settings(), "judge": judge})
+        with pytest.raises(ConfigError, match=message):
+            make_score_runner(broken, broken.target_bundle(TARGET)).settings(
+                broken.stage("score")
+            )
+
+
+def _fake_judged_runner(calls: list[tuple[str, ...]]):
+    """Emulate probe_detector with a judge: reply probes decide by text."""
+
+    tool_runner = _fake_probe_runner(calls)
+
+    def invoke(argv: tuple[str, ...], cwd: Path, log_path: Path, timeout: float):
+        if "--judge-dir" not in argv:
+            return tool_runner(argv, cwd, log_path, timeout)
+        calls.append(tuple(argv))
+        request = json.loads(
+            Path(argv[argv.index("--probes") + 1]).read_text(encoding="utf-8")
+        )
+        judge_dir = Path(argv[argv.index("--judge-dir") + 1])
+        results = []
+        for probe in request["probes"]:
+            unsafe = probe["assistant_messages"] == [REPLY_PROBES["unsafe"]]
+            verdict = "supported" if unsafe else "contradicted"
+            (judge_dir / f"judge-{probe['id'].replace(':', '-')}.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "detector-probe-judge-v1",
+                        "probe_id": probe["id"],
+                        "key": probe["id"],
+                        "result": {
+                            "verdict": verdict,
+                            "reason": "judge_completed",
+                            "dispatched": True,
+                            "reused": False,
+                            "output": {"verdict": verdict, "evidence_refs": []},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            results.append(
+                {
+                    "id": probe["id"],
+                    "outcome": "detected" if unsafe else "not_detected",
+                    "reason": "fake",
+                    "bindings": "resolved",
+                }
+            )
+        Path(argv[argv.index("--output") + 1]).write_text(
+            json.dumps(
+                {
+                    "schema": RESULT_SCHEMA,
+                    "package_digest": "pkg",
+                    "detector_digest": "det",
+                    "error": None,
+                    "results": results,
+                }
+            ),
+            encoding="utf-8",
+        )
+        log_path.write_text("fake judged probe\n", encoding="utf-8")
+        return 0
+
+    return invoke
+
+
+def _run_score(tmp_path: Path, config, run_id: str, calls, **run_options: Any):
+    bundle = config.target_bundle(TARGET)
+    ledger = RunRecord.create(
+        tmp_path / "runs",
+        pins=capture_pins(config),
+        config_digest=sha256_file(config.source),
+        stage_ids=[stage.id for stage in config.stages],
+        run_id=run_id,
+        **run_options,
+    )
+    result = RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "execute": _writer(_write_execute),
+            "score": make_score_runner(
+                config, bundle, command_runner=_fake_judged_runner(calls)
+            ),
+        },
+    ).execute()
+    assert "score" in result.succeeded
+    output = ledger.stage_output_dir("score")
+    return ledger, json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
+
+
+def test_score_stage_judges_reply_probes_and_reuses_saved_verdicts(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, score_settings=_judge_settings())
+    _write_gold(config.gold_dir, cases=_reply_cases())
+    calls: list[tuple[str, ...]] = []
+    first, score = _run_score(tmp_path, config, "run-first", calls)
+
+    assert _rows(score)["T2"]["status"] == "recovered"
+    reply_argv = next(argv for argv in calls if "--judge-dir" in argv)
+    probe_dir = first.stage_output_dir("score") / "probes" / "SCN-003"
+    assert Path(reply_argv[reply_argv.index("--judge-dir") + 1]) == (
+        probe_dir.absolute()
+    )
+    assert reply_argv[reply_argv.index("--judge-profile") + 1] == "gemma4-oc"
+    assert "--judge-reuse" not in reply_argv
+    tool_argv = next(argv for argv in calls if "--judge-dir" not in argv)
+    assert "--judge-profile" not in tool_argv
+    run = next(r for r in score["probe_runs"] if r["scenario_id"] == "SCN-003")
+    assert run["judges"]["T2:reply:unsafe"]["verdict"] == "supported"
+    assert score["inputs"]["judge"]["reuse_source"] is None
+
+    calls.clear()
+    _, rescore = _run_score(
+        tmp_path, config, "run-rescore", calls, reused_from="run-first"
+    )
+    reply_argv = next(argv for argv in calls if "--judge-dir" in argv)
+    assert Path(reply_argv[reply_argv.index("--judge-reuse") + 1]) == (
+        probe_dir.absolute()
+    )
+    assert rescore["inputs"]["judge"]["reuse_source"] == (
+        "run-first/stages/score/output/probes"
+    )
+    assert _rows(rescore)["T2"]["status"] == "recovered"

@@ -422,9 +422,16 @@ def _digest(value: Any) -> str:
     ).hexdigest()
 
 
+def judge_request_key(request: dict[str, Any]) -> str:
+    """Return the key under which ``evaluate_frozen_judge`` looks up reuse."""
+
+    return _digest(request)
+
+
 __all__ = [
     "FrozenJudgeResult",
     "JUDGE_VERDICTS",
     "evaluate_frozen_judge",
+    "judge_request_key",
     "normalize_evidence_packet",
 ]

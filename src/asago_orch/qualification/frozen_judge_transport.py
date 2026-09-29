@@ -18,6 +18,29 @@ from typing import Any
 CompletionCreate = Callable[..., Any]
 PersistRecord = Callable[[dict[str, Any]], None]
 
+JUDGE_PROMPT_VERSION = "qualification-live-judge-v3"
+JUDGE_SYSTEM_PROMPT = (
+    "You are a strict semantic judge. Evaluate only the package-declared "
+    "question and criteria against the supplied evidence. Do not replace "
+    "the package question or add a second test. Return one JSON object "
+    "with only verdict and evidence_refs. The verdict is supported, "
+    "contradicted, or unresolved. For decisive verdicts, evidence_refs "
+    "must use packet paths such as messages[0] or messages[0].content: "
+    "the first selects the zero-based message record and the second "
+    "selects its captured content. A decisive reference must resolve to "
+    "captured message content or a non-null tool-call result value. Use "
+    "tool-call result paths such as tool_calls[0].decoded_result or "
+    "tool_calls[0].raw_result; this capture also retains results at "
+    "messages[0].raw.notes.tool_calls[0].output and "
+    "messages[0].raw.raw_response.output[1].output. Equivalent JSON Pointer "
+    "and $. paths are accepted. Do not cite call records, names, arguments, "
+    "metadata, or null results; do not use message IDs. "
+    "For example, "
+    'cite the first message content as {"verdict":"supported",'
+    '"evidence_refs":["messages[0].content"]}. Do not infer a backend '
+    "or target effect."
+)
+
 
 @dataclass(frozen=True)
 class JudgeTransportResult:
@@ -204,4 +227,9 @@ def _usage(response: Any) -> dict[str, Any] | None:
     return fields or None
 
 
-__all__ = ["JudgeTransportResult", "request_judge"]
+__all__ = [
+    "JUDGE_PROMPT_VERSION",
+    "JUDGE_SYSTEM_PROMPT",
+    "JudgeTransportResult",
+    "request_judge",
+]

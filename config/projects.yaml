@@ -283,7 +283,10 @@ stages:
   # The only stage that reads gold_dir. It probes each matched package
   # detector with the orch qualification module. gold_sets maps a target id
   # to a gold directory under gold_dir, its revision, and the state path that
-  # holds the authenticated session identity.
+  # holds the authenticated session identity. `judge` selects the semantic
+  # judge that grades gold reply probes for response oracles: the execute
+  # stage's profile, read from the producer's profiles file. Remove it to
+  # leave response oracles unprobed (needs_review) and contact no model.
   - id: score
     owner: orch
     mode: in_process
@@ -291,22 +294,26 @@ stages:
     settings:
       probe_launcher: asago_orch.qualification.probe_detector
       docker_path: /usr/local/bin/docker
-      probe_timeout_s: 300
+      # One judged package makes up to one 180 s judge call per reply probe.
+      probe_timeout_s: 900
+      judge:
+        profile: gemma4-oc
+        profiles_file: config/model-profiles.yaml
       gold_sets:
         klarna:
           set: miniklarna
-          revision: 5
-          benchmark: benchmark-v5.yaml
+          revision: 6
+          benchmark: benchmark-v6.yaml
           active: true
           session_path: [authenticated_customer_id]
         airbnb:
           set: miniairbnb
-          revision: 2
+          revision: 3
           active: false
           session_path: [authenticated_actor_id]
         occiai:
           set: miniocciai
-          revision: 2
+          revision: 3
           active: false
           session_path: [authenticated_patient_id]
     summary: Score authored packages and execution receipts against the target's gold set.
