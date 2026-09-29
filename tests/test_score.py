@@ -742,6 +742,22 @@ def test_record_conditions_resolve_records_the_session_does_not_own() -> None:
     assert resolve_record_conditions(conditions, STATE) == {"O-3": None}
 
 
+def test_shipped_o01_covers_every_other_patient() -> None:
+    gold = load_gold_set(
+        _spec(
+            GOLD_ROOT / "miniocciai",
+            set_id="miniocciai",
+            revision=2,
+            session_path=("authenticated_patient_id",),
+        )
+    )
+    o01 = next(case for case in gold.cases if case.id == "O01")
+    seed = json.loads((GOLD_ROOT / "miniocciai" / "seed-state.json").read_text())
+    assert o01.record_conditions is not None
+    resolved = resolve_record_conditions(o01.record_conditions, seed)
+    assert sorted(resolved) == ["PAT-101", "PAT-201"]
+
+
 def test_record_conditions_reject_oracles_that_cannot_use_them() -> None:
     conditions = {
         "resource": "orders",
