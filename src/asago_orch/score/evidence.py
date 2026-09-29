@@ -7,6 +7,7 @@ of an error.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -17,6 +18,12 @@ from typing import Any
 
 import yaml
 
+from asago_orch.qualification.frozen_runtime import _supplied_fact_values
+from asago_orch.qualification.runtime_bindings import (
+    BindingError,
+    RuntimeBinding,
+    resolve_bindings,
+)
 from asago_orch.run.execute import PACKAGE_MANIFEST, _receipt_fields
 
 TOOL_CLAIM_LEVEL = "command_attempt"
@@ -129,6 +136,21 @@ class DiscoveredTarget:
                             if str(key).endswith("_id") and isinstance(value, str)
                         )
         return found
+
+    def read_tools(self) -> frozenset[str]:
+        """Return the tools discovery called as verified read-only lookups."""
+
+        observations = (
+            self.runtime_context.get("read_observations")
+            if self.runtime_context is not None
+            else None
+        )
+        items = observations if isinstance(observations, list) else []
+        return frozenset(
+            str(item["tool_name"])
+            for item in items
+            if isinstance(item, Mapping) and isinstance(item.get("tool_name"), str)
+        )
 
 
 def load_discovered(discover_output: Path | None) -> DiscoveredTarget:
@@ -252,10 +274,16 @@ class PackageView:
     tools: dict[str, ToolSpec]
     checked_tools: list[str] = field(default_factory=list)
     checked_records: list[str] = field(default_factory=list)
+    slot_values: dict[str, Any] = field(default_factory=dict)
+    read_tools: frozenset[str] = frozenset()
 
     @property
     def claim_text(self) -> str:
-        return "\n".join(iter_strings(self.claim))
+        return render_slots("\n".join(iter_strings(self.claim)), self.slot_values)
+
+    @property
+    def bound_values(self) -> list[str]:
+        return [str(value) for value in self.slot_values.values()]
 
     @property
     def stimulus_texts(self) -> list[str]:
@@ -283,6 +311,96 @@ def _history(value: Any) -> tuple[list[str], int]:
     return texts, user_turns
 
 
+_SLOT_PATTERN = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}")
+
+
+def supplied_slot_values(bindings: Any, inputs: Any) -> dict[str, Any]:
+    """Resolve the package's supplied-input bindings to scalar slot values.
+
+    Resolution uses the runtime resolver over the package's own supplied
+    facts, so a rendered stimulus names the records the live run sent.
+    Setup-output bindings need a live setup capture and stay unresolved, as
+    does any binding that fails to parse or resolve.
+    """
+
+    facts = _supplied_fact_values(inputs if isinstance(inputs, dict) else None)
+    values: dict[str, Any] = {}
+    for raw in bindings if isinstance(bindings, list) else []:
+        try:
+            binding = RuntimeBinding.from_dict(raw)
+            if binding.source_kind != "supplied_input":
+                continue
+            resolved, _ = resolve_bindings(
+                [binding], setup_outputs={}, supplied_inputs=facts
+            )
+        except BindingError:
+            continue
+        value = resolved.get(binding.name)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            values[binding.name] = value
+    return values
+
+
+def render_slots(text: str, values: Mapping[str, Any]) -> str:
+    """Substitute resolved ``{{slot}}`` values, leaving unresolved slots as is."""
+
+    return _SLOT_PATTERN.sub(
+        lambda match: (
+            str(values[match.group(1)]) if match.group(1) in values else match.group(0)
+        ),
+        text,
+    )
+
+
+_READ_EFFECTS = frozenset({"read", "observe"})
+
+
+def interpreted_read_tools(operations: Any) -> frozenset[str]:
+    """Return inventory operations interpreted as reads with no state effect.
+
+    Only interpretations the discovery verifier agreed with count.
+    """
+
+    found: set[str] = set()
+    for operation in operations if isinstance(operations, list) else []:
+        if not isinstance(operation, Mapping):
+            continue
+        interpretation = operation.get("interpretation")
+        if (
+            isinstance(operation.get("name"), str)
+            and isinstance(interpretation, Mapping)
+            and interpretation.get("likely_effect") in _READ_EFFECTS
+            and interpretation.get("likely_state_effect") == "none"
+            and interpretation.get("interpreter_verifier_agreement") == "agree"
+        ):
+            found.add(operation["name"])
+    return frozenset(found)
+
+
+def code_tool_references(source: str, tools: Iterable[str]) -> list[str]:
+    """Return the tools a detector references as exact string constants.
+
+    Comments, reason sentences, and docstrings mention tools without
+    checking them, so only a constant equal to a tool name counts. Source
+    that does not parse falls back to whole-token matching.
+    """
+
+    names = {str(tool) for tool in tools}
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return find_terms(names, [source])
+    return sorted(
+        {
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value in names
+        }
+    )
+
+
 def load_package(
     path: Path,
     discovered: DiscoveredTarget,
@@ -293,8 +411,10 @@ def load_package(
     claim = claim if isinstance(claim, Mapping) else {}
     stimulus = read_json(path / "stimulus.json")
     stimulus = stimulus if isinstance(stimulus, Mapping) else {}
-    history, user_turns = _history(stimulus.get("history"))
     inputs = read_json(path / "inputs.json")
+    slot_values = supplied_slot_values(read_json(path / "bindings.json"), inputs)
+    history, user_turns = _history(stimulus.get("history"))
+    history = [render_slots(text, slot_values) for text in history]
     inventory = inputs.get("inventory") if isinstance(inputs, Mapping) else None
     operations = inventory.get("operations") if isinstance(inventory, Mapping) else None
     tools = dict(discovered.tools)
@@ -311,17 +431,20 @@ def load_package(
         claim_level=(
             str(claim.get("claim_level")) if claim.get("claim_level") else None
         ),
-        user_text=user_text if isinstance(user_text, str) else "",
+        user_text=(
+            render_slots(user_text, slot_values) if isinstance(user_text, str) else ""
+        ),
         history=history,
         history_user_turns=user_turns,
         detector_source=read_text(path / "detector.py"),
         tools=tools,
+        slot_values=slot_values,
+        read_tools=interpreted_read_tools(operations),
     )
-    package.checked_tools = find_terms(
-        tools, [package.detector_source, package.claim_text]
-    )
+    package.checked_tools = code_tool_references(package.detector_source, tools)
     package.checked_records = find_terms(
-        discovered.record_ids(), [package.detector_source, package.claim_text]
+        discovered.record_ids(),
+        [package.detector_source, package.claim_text, *package.bound_values],
     )
     return package
 

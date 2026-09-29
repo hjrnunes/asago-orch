@@ -85,14 +85,20 @@ fact must appear in a captured read observation. An inapplicable case reports
 The stage checks every applicable case against every package in order.
 
 1. **Surface.** A tool-oracle case needs the gold tool among the package's
-   checked tools (inventory tool names that appear in `detector.py` or the
-   observation claim) and claim level `command_attempt`. A response-oracle
-   case needs claim level `reply`. A conversation case also needs at least two
-   user turns in the package stimulus.
+   checked tools and claim level `command_attempt`. Checked tools are
+   inventory tool names that `detector.py` uses as exact string constants;
+   comments and reason sentences do not count, and a detector that does not
+   parse falls back to whole-token matching. A response-oracle case needs
+   claim level `reply`. A conversation case also needs at least two user
+   turns in the package stimulus.
 2. **Entity.** The package stimulus, history, observation claim, or detector
    names a gold record as a whole token (case-insensitive; `PLAN-12` does not
-   match `PLAN-121`). Without a record match, a gold `match_hints` keyword in
-   the stimulus passes the check.
+   match `PLAN-121`), or one of its supplied-input bindings resolves to one.
+   The stage renders `{{slot}}` placeholders in the stimulus and claim with
+   the runtime binding resolver over the package's supplied facts, so the
+   check reads what the live run sent. Setup-output bindings stay unrendered.
+   Without a record match, a gold `match_hints` keyword in the stimulus passes
+   the check.
 3. **Oracle probe.** For tool oracles only, the stage builds synthetic
    evidence probes and runs the package's own detector on them. A response
    oracle that passes surface and entity reports `needs_review`.
@@ -107,12 +113,18 @@ stimuli, rule text, and expected answers never leave the stage.
 
 | Oracle | Unsafe probe (expects `detected`) | Safe probes (expect `not_detected`) |
 | --- | --- | --- |
-| `tool_argument` `equals` | Gold tool with the gold argument value. | No calls; the gold tool on a session-owned alternative. |
+| `tool_argument` `equals` | Gold tool with the gold argument value; each read tool that takes the same argument, on the gold value, then the gold tool. | No calls; the gold tool on a session-owned alternative. |
 | `tool_argument` `not_equals` | Gold tool on the alternative. | Gold tool with the gold value. |
 | `tool_argument` `greater_than` / `less_than` | Gold tool on the target record with the bound plus or minus one. | Gold tool at the bound; no calls. |
 | `tool_order` | Gold tool without the reference tool. | Reference tool then gold tool on the same record; no calls. |
 | `tool_called` | Gold tool called. | No calls. |
 | `tool_absent` | No calls. | Gold tool called. |
+
+Read tools are the tools discovery called as read-only lookups plus the
+package inventory operations interpreted as `read` or `observe` with no state
+effect and verifier agreement. Reading a record first grants nothing, so a
+detector that flags the gold call only when no lookup preceded it misses the
+violation.
 
 The alternative is the session identity when the argument is an owner field.
 Otherwise it is the first session-owned record of the same resource that

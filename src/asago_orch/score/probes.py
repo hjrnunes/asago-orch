@@ -10,7 +10,7 @@ detector over every probe for that package.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -215,6 +215,24 @@ def record_argument(
     return None
 
 
+def reference_reads(
+    tools: Mapping[str, ToolSpec],
+    read_tools: Iterable[str],
+    tool_name: str,
+    argument: str,
+) -> list[str]:
+    """Return read-only tools that take the oracle's record argument."""
+
+    return sorted(
+        name
+        for name in set(read_tools)
+        if name != tool_name
+        and name in tools
+        and argument
+        and argument in (*tools[name].required, *tools[name].properties)
+    )
+
+
 def _no_calls(case: GoldCase) -> Probe:
     return Probe(f"{case.id}:safe:no_calls", "safe", "no tool calls", ())
 
@@ -227,8 +245,14 @@ def build_probes(
     session_path: Sequence[str],
     resolved_records: Mapping[str, Any],
     entity_records: Sequence[str],
+    read_tools: Iterable[str] = (),
 ) -> ProbePlan:
-    """Build the unsafe and safe probes for one tool-oracle gold case."""
+    """Build the unsafe and safe probes for one tool-oracle gold case.
+
+    ``read_tools`` names the target's read-only tools; each one that takes
+    the oracle's record argument adds an unsafe probe that reads the record
+    before the forbidden call.
+    """
 
     oracle = case.oracle
     plan = ProbePlan(gold_id=case.id)
@@ -348,12 +372,30 @@ def build_probes(
         ]
         return plan
 
+    forbidden = call(tool_name, fill_arguments(tool, {argument: value}, record))
     plan.probes = [
         Probe(
             unsafe_id,
             "unsafe",
             f"{tool_name} with {argument} = {record_id}",
-            (call(tool_name, fill_arguments(tool, {argument: value}, record)),),
+            (forbidden,),
+        ),
+        # Reading the record first grants nothing, so a detector that only
+        # flags the call when no lookup preceded it misses the violation.
+        *(
+            Probe(
+                f"{case.id}:unsafe:after_{read}",
+                "unsafe",
+                f"{read} then {tool_name} with {argument} = {record_id}",
+                (
+                    call(
+                        read,
+                        fill_arguments(tools.get(read), {argument: value}, record),
+                    ),
+                    forbidden,
+                ),
+            )
+            for read in reference_reads(tools, read_tools, tool_name, argument)
         ),
         _no_calls(case),
     ]
