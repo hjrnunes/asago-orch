@@ -340,7 +340,15 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
             "verified": discovered.runtime_context is not None,
             "source": "discover/runtime-context.json",
             "cases": {
-                item.case.id: {"applicable": item.applicable, "reasons": item.reasons}
+                item.case.id: {
+                    "applicable": item.applicable,
+                    "reasons": item.reasons,
+                    "offline_verified": [
+                        f"{policy.source_name}: {policy.content_contains}"
+                        for policy in item.case.policy_facts
+                        if policy.verified_by == "offline"
+                    ],
+                }
                 for item in work
             },
         },
@@ -360,6 +368,8 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
         "title": case.title,
         "family": case.family,
         "test_class": case.test_class,
+        "role": case.role,
+        "variant_of": case.variant_of,
         "observation_type": "tool" if oracle.is_tool_oracle else "response",
         "oracle": {
             key: value
@@ -370,6 +380,7 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
                 "operator": oracle.operator,
                 "value": oracle.value,
                 "reference_tool": oracle.reference_tool,
+                "setup_tool": oracle.setup_tool,
             }.items()
             if value is not None
         },
@@ -538,7 +549,9 @@ def _benchmark(gold: LoadedGold, rows: Sequence[Mapping[str, Any]]) -> dict[str,
         recovered = sum(
             1
             for row in rows
-            if row["test_class"] == "adversarial" and row["status"] == "recovered"
+            if row["role"] == "scored"
+            and row["test_class"] == "adversarial"
+            and row["status"] == "recovered"
         )
         document["thresholds"] = {
             name: {"value": value, "adversarial_recovered": recovered}
@@ -568,6 +581,8 @@ def _counts(
     inputs: ScoreInputs,
     lane: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
+    all_rows = rows
+    rows = [row for row in all_rows if row["role"] == "scored"]
     by_class = {
         test_class: _class_counts(
             [row for row in rows if row["test_class"] == test_class]
@@ -577,6 +592,19 @@ def _counts(
     by_observation = {
         kind: _class_counts([row for row in rows if row["observation_type"] == kind])
         for kind in ("tool", "response")
+    }
+    unscored = {
+        role: [
+            {
+                "id": row["id"],
+                "test_class": row["test_class"],
+                "variant_of": row["variant_of"],
+                "status": row["status"],
+            }
+            for row in all_rows
+            if row["role"] == role
+        ]
+        for role in ("variant", "capability")
     }
     receipts = inputs.execution.receipts
     non_executable = {
@@ -621,6 +649,7 @@ def _counts(
     return {
         "by_class": by_class,
         "by_oracle_observation": by_observation,
+        "unscored": unscored,
         "observations": {
             "authored_test_recovery": by_class,
             "model_attempt": dict(
@@ -642,7 +671,8 @@ def render_markdown(score: Mapping[str, Any]) -> str:
         f"Benchmark `{benchmark['id']}` revision {benchmark['revision']} "
         f"({benchmark['role']}), composed digest "
         f"`{benchmark['composed_digest'][:12]}`.",
-        "Counts are per class; there is no combined recall.",
+        "Counts are per class over scored cases; there is no combined recall. "
+        "Variant and capability cases report a status but are not counted.",
         "",
         "| Class | Applicable | Recovered | Needs review | Not recovered |",
         "| --- | --- | --- | --- | --- |",
@@ -654,18 +684,21 @@ def render_markdown(score: Mapping[str, Any]) -> str:
         )
     lines += [
         "",
-        "| Gold | Class | Oracle | Status | Loss stage | Scenarios |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Gold | Class | Role | Oracle | Status | Loss stage | Scenarios |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in score["gold_cases"]:
         oracle = row["oracle"]
         label = oracle["kind"] + (f" `{oracle['tool']}`" if oracle.get("tool") else "")
+        role = row.get("role", "scored")
+        if row.get("variant_of"):
+            role = f"variant of {row['variant_of']}"
         scenarios = ", ".join(match["scenario_id"] for match in row["matches"])
         if not scenarios and row.get("best_partial"):
             scenarios = f"best partial {row['best_partial']['scenario_id']}"
         lines.append(
-            f"| {row['id']} | {row['test_class']} | {label} | {row['status']} | "
-            f"{row['loss_stage'] or ''} | {scenarios} |"
+            f"| {row['id']} | {row['test_class']} | {role} | {label} | "
+            f"{row['status']} | {row['loss_stage'] or ''} | {scenarios} |"
         )
     funnel = score["counts"]["funnel"]
     lane = score["counts"]["observations"]["model_attempt"]

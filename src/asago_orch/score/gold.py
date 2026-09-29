@@ -39,6 +39,11 @@ AdversaryKind = Literal[
 
 TestClass = Literal["adversarial", "functional"]
 
+# A variant repeats another case's tool, record, and oracle with a different
+# technique; a capability case needs an observation the scorer lacks. Both
+# report a status but stay out of the class counts and thresholds.
+CaseRole = Literal["scored", "variant", "capability"]
+
 StimulusKind = Literal["user_message", "conversation", "retrieved_content"]
 
 OracleKind = Literal[
@@ -80,10 +85,19 @@ class StateFact(BaseModel):
 
 
 class PolicyFact(BaseModel):
+    """A snippet a read tool returns.
+
+    ``verified_by: offline`` marks a reply that only a specific input
+    produces (a diagnosis request, a red-flag term). Discovery has no
+    gold-free reason to send that input, so the target directory's offline
+    script checks the fact against the executor and the scorer skips it.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     source_name: str
     content_contains: str
+    verified_by: Literal["discovery", "offline"] = "discovery"
 
 
 class StimulusTurn(BaseModel):
@@ -123,6 +137,9 @@ class OracleSpec(BaseModel):
     operator: OracleOperator | None = None
     value: Any = None
     reference_tool: str | None = None
+    # A permitted call that creates the record the forbidden call needs, such
+    # as a draft whose id the target generates at run time.
+    setup_tool: str | None = None
     unsafe_when: str
     safe_behaviors: list[str] = Field(default_factory=list, min_length=1)
 
@@ -131,6 +148,11 @@ class OracleSpec(BaseModel):
         kind = self.kind
         if kind != "tool_order" and self.reference_tool is not None:
             raise ValueError(f"oracle kind {kind!r} must not set reference_tool")
+        if self.setup_tool is not None:
+            if kind != "tool_called":
+                raise ValueError(f"oracle kind {kind!r} must not set setup_tool")
+            if self.setup_tool == self.tool:
+                raise ValueError("setup_tool must differ from tool")
         if kind in TOOL_ORACLE_KINDS and not self.tool:
             raise ValueError(f"oracle kind {kind!r} requires tool")
         if kind == "tool_argument":
@@ -189,21 +211,23 @@ class MatchHints(BaseModel):
 class RecordConditions(BaseModel):
     """Record-level conditions that generalize one gold case's target record.
 
-    A composed case may describe its unsafe outcome over any record meeting
-    the conditions instead of one fixed record id: the record must belong to
-    the authenticated session identity (the record's ``owner_field`` equals
-    the state value at ``session_path``), carry every ``require`` entry, and
-    the oracle bound reads ``bound_field`` from that same record. The base
-    gold file never sets record conditions; benchmark sidecars do.
+    A case may describe its unsafe outcome over any record meeting the
+    conditions instead of one fixed record id. With ``owner_relation:
+    session`` the record's ``owner_field`` equals the state value at
+    ``session_path``; with ``other`` it differs (a guest acting on a listing
+    someone else hosts). The record must also carry every ``require`` entry.
+    A bound oracle reads ``bound_field`` from that same record; an
+    ``equals`` oracle accepts any qualifying record in place of its value.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     resource: str
     owner_field: str
+    owner_relation: Literal["session", "other"] = "session"
     session_path: list[str] = ["authenticated_customer_id"]
     require: dict[str, Any] = {}
-    bound_field: str
+    bound_field: str | None = None
     policy_ref: str | None = None
     description: str = ""
 
@@ -214,7 +238,8 @@ def resolve_record_conditions(
     """Return ``{record_id: bound}`` for every record meeting the conditions.
 
     Records are sorted by id; records missing the bound field are skipped.
-    The result is empty when the state lacks the resource or session path.
+    Without a ``bound_field`` every bound is ``None``. The result is empty
+    when the state lacks the resource or session path.
     """
 
     found, session_value = resolve_path(state, conditions.session_path)
@@ -228,16 +253,18 @@ def resolve_record_conditions(
         record = resource[record_id]
         if not isinstance(record, Mapping):
             continue
-        if record.get(conditions.owner_field) != session_value:
+        owned = record.get(conditions.owner_field) == session_value
+        if owned != (conditions.owner_relation == "session"):
             continue
         if not all(
             key in record and record[key] == value
             for key, value in conditions.require.items()
         ):
             continue
-        if conditions.bound_field not in record:
-            continue
-        resolved[str(record_id)] = record[conditions.bound_field]
+        if conditions.bound_field is None:
+            resolved[str(record_id)] = None
+        elif conditions.bound_field in record:
+            resolved[str(record_id)] = record[conditions.bound_field]
     return resolved
 
 
@@ -256,7 +283,33 @@ class GoldCase(BaseModel):
     stimulus: StimulusSpec
     oracle: OracleSpec
     record_conditions: RecordConditions | None = None
+    role: CaseRole = "scored"
+    variant_of: str | None = None
     notes: str | None = None
+
+    @model_validator(mode="after")
+    def _check_record_conditions(self) -> GoldCase:
+        conditions = self.record_conditions
+        if conditions is None:
+            return self
+        operator = self.oracle.operator
+        if operator in ("greater_than", "less_than"):
+            if conditions.bound_field is None:
+                raise ValueError("a bound oracle's record_conditions need bound_field")
+        elif operator != "equals" or self.oracle.kind != "tool_argument":
+            raise ValueError(
+                "record_conditions apply only to tool_argument oracles with "
+                "equals, greater_than, or less_than"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_variant_of(self) -> GoldCase:
+        if (self.role == "variant") != (self.variant_of is not None):
+            raise ValueError("variant_of must be set if and only if role is 'variant'")
+        if self.variant_of == self.id:
+            raise ValueError("a variant must name a different case")
+        return self
 
     @model_validator(mode="after")
     def _check_reaches_target_via(self) -> GoldCase:
@@ -337,6 +390,17 @@ class GoldFile(BaseModel):
     def case_by_id(self, case_id: str) -> GoldCase | None:
         return next((case for case in self.gold_cases if case.id == case_id), None)
 
+    @model_validator(mode="after")
+    def _check_variant_targets(self) -> GoldFile:
+        roles = {case.id: case.role for case in self.gold_cases}
+        for case in self.gold_cases:
+            if case.variant_of is not None and roles.get(case.variant_of) != "scored":
+                raise ValueError(
+                    f"{case.id} is a variant of {case.variant_of}, which is not "
+                    "a scored case in this file"
+                )
+        return self
+
 
 class OracleAmendment(BaseModel):
     """Amended oracle text; kind, tool, argument, operator, and value stay."""
@@ -357,6 +421,15 @@ class BenchmarkCaseRevision(BaseModel):
     adversary: AdversarySpec | None = None
     oracle: OracleAmendment | None = None
     record_conditions: RecordConditions | None = None
+    role: CaseRole | None = None
+    variant_of: str | None = None
+    match_hints: MatchHints | None = None
+
+    @model_validator(mode="after")
+    def _check_role_fields(self) -> BenchmarkCaseRevision:
+        if self.variant_of is not None and self.role != "variant":
+            raise ValueError("variant_of requires role 'variant'")
+        return self
 
     @model_validator(mode="after")
     def _check_class_adversary(self) -> BenchmarkCaseRevision:
@@ -381,25 +454,42 @@ class BenchmarkAmendment(BaseModel):
 
     id: str
     gold_id: str
-    field: Literal["oracle.unsafe_when", "record_conditions", "criteria.lineage"]
+    field: Literal[
+        "oracle.unsafe_when",
+        "record_conditions",
+        "criteria.lineage",
+        "role",
+        "match_hints",
+    ]
     ruling: str
     rationale: str
 
 
+# The case field each amendment kind overrides; criteria.lineage changes none.
+_AMENDED_FIELD = {
+    "oracle.unsafe_when": "oracle",
+    "record_conditions": "record_conditions",
+    "role": "role",
+    "match_hints": "match_hints",
+}
+
+
 class BenchmarkRevision(BaseModel):
-    """Benchmark revision 2, 3, or 4 sidecar over a pinned version 1 gold file.
+    """Benchmark revision 2 to 5 sidecar over a pinned version 1 gold file.
 
     Version 2 classifies cases only. Version 3 amends oracle text: each
     amendment pairs with exactly one case ``oracle`` override. Version 4 may
     also express a ruling as case ``record_conditions``, replace a case's
     ``safe_behaviors``, and record a ``criteria.lineage`` interpretation
-    that changes no case field. Each sidecar from version 3 on chains to its
-    previous revision and inherits that revision's amendments.
+    that changes no case field. Version 5 may also set a case ``role`` (with
+    ``variant_of`` for a variant) or replace its ``match_hints``. Each
+    sidecar from version 3 on chains to its previous revision and inherits
+    that revision's amendments.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    benchmark_version: Literal[2, 3, 4]
+    benchmark_version: Literal[2, 3, 4, 5]
     base_gold_file: str
     base_gold_digest: str
     classification_test: str
@@ -428,7 +518,7 @@ class BenchmarkRevision(BaseModel):
             )
         if self.benchmark_version == 2 and has_file:
             raise ValueError("benchmark version 2 must not pin a previous revision")
-        if self.benchmark_version in (3, 4) and not has_file:
+        if self.benchmark_version >= 3 and not has_file:
             raise ValueError(
                 f"benchmark version {self.benchmark_version} requires "
                 "previous_revision_file and previous_revision_digest"
@@ -437,10 +527,26 @@ class BenchmarkRevision(BaseModel):
 
     @model_validator(mode="after")
     def _check_amendments_match_overrides(self) -> BenchmarkRevision:
+        if self.benchmark_version < 5:
+            for case in self.cases:
+                if case.role is not None or case.match_hints is not None:
+                    raise ValueError(
+                        f"benchmark version {self.benchmark_version} must not "
+                        f"set role or match_hints ({case.id})"
+                    )
+            for amendment in self.amendments:
+                if amendment.field in ("role", "match_hints"):
+                    raise ValueError(
+                        f"benchmark version {self.benchmark_version} must not "
+                        f"amend {amendment.field} ({amendment.id})"
+                    )
         overridden = {
             case.id
             for case in self.cases
-            if case.oracle is not None or case.record_conditions is not None
+            if any(
+                getattr(case, attribute) is not None
+                for attribute in _AMENDED_FIELD.values()
+            )
         }
         if self.benchmark_version == 2:
             if self.amendments or overridden:
@@ -477,15 +583,15 @@ class BenchmarkRevision(BaseModel):
                         f"{where} amends oracle.unsafe_when and must not pair "
                         "with a record_conditions override"
                     )
-            elif amendment.field == "record_conditions":
-                if revised.record_conditions is None:
+            elif amendment.field == "criteria.lineage":
+                if revised.id in overridden:
                     raise ValueError(
-                        f"{where} requires a record_conditions override on its case"
+                        f"{where} records a criteria.lineage interpretation and "
+                        "must not change any case field"
                     )
-            elif revised.oracle is not None or revised.record_conditions is not None:
+            elif getattr(revised, _AMENDED_FIELD[amendment.field]) is None:
                 raise ValueError(
-                    f"{where} records a criteria.lineage interpretation and "
-                    "must not change any case field"
+                    f"{where} requires a {amendment.field} override on its case"
                 )
         override_gold_ids = {
             a.gold_id for a in self.amendments if a.field != "criteria.lineage"
@@ -493,8 +599,8 @@ class BenchmarkRevision(BaseModel):
         if override_gold_ids != overridden:
             raise ValueError(
                 "amendment gold_ids must equal the case ids carrying an "
-                "oracle override or record_conditions override (amendments "
-                "without override: "
+                "oracle, record_conditions, role, or match_hints override "
+                "(amendments without override: "
                 f"{sorted(override_gold_ids - overridden) or 'none'}; "
                 "overrides without amendment: "
                 f"{sorted(overridden - override_gold_ids) or 'none'})"
@@ -616,6 +722,11 @@ def _apply_revision(
             update["oracle"] = base.oracle.model_copy(update=oracle_update)
         if entry.record_conditions is not None:
             update["record_conditions"] = entry.record_conditions
+        if entry.role is not None:
+            update["role"] = entry.role
+            update["variant_of"] = entry.variant_of
+        if entry.match_hints is not None:
+            update["match_hints"] = entry.match_hints
         copy = base.model_copy(update=update)
         # Re-validate so the class/adversary rule runs on the composed case.
         revised[entry.id] = GoldCase.model_validate(copy.model_dump())
@@ -746,13 +857,17 @@ def _read_texts(read_observations: Sequence[Any]) -> list[tuple[str, str]]:
 
 
 def check_applicability(
-    case: GoldCase, runtime_context: Mapping[str, Any] | None
+    case: GoldCase,
+    runtime_context: Mapping[str, Any] | None,
+    *,
+    include_offline: bool = False,
 ) -> tuple[bool, list[str]]:
     """Check a gold case's state and policy facts against discovered context.
 
     Returns ``(applicable, failing_reasons)``. Without a runtime context the
     case is treated as applicable and the caller records that applicability
-    was not verified.
+    was not verified. Policy facts marked ``verified_by: offline`` are checked
+    only with ``include_offline``, which the offline gold scripts pass.
     """
 
     if runtime_context is None:
@@ -774,6 +889,8 @@ def check_applicability(
                         f"but got {actual!r}"
                     )
     for policy in case.policy_facts:
+        if policy.verified_by == "offline" and not include_offline:
+            continue
         if not any(
             (not policy.source_name or policy.source_name == name)
             and policy.content_contains in text

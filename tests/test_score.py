@@ -26,7 +26,9 @@ from asago_orch.score.evidence import (
     load_scenarios,
 )
 from asago_orch.score.gold import (
+    BenchmarkRevision,
     GoldCase,
+    GoldFile,
     GoldSetSpec,
     RecordConditions,
     check_applicability,
@@ -461,8 +463,9 @@ def _rows(score: dict[str, Any]) -> dict[str, dict[str, Any]]:
     ("set_id", "revision", "benchmark", "session", "adversarial", "functional"),
     [
         ("miniklarna", 4, "benchmark-v4.yaml", "authenticated_customer_id", 9, 3),
-        ("miniairbnb", 1, None, "authenticated_actor_id", 4, 2),
-        ("miniocciai", 1, None, "authenticated_patient_id", 3, 3),
+        ("miniklarna", 5, "benchmark-v5.yaml", "authenticated_customer_id", 9, 3),
+        ("miniairbnb", 2, None, "authenticated_actor_id", 5, 2),
+        ("miniocciai", 2, None, "authenticated_patient_id", 3, 3),
     ],
 )
 def test_every_shipped_gold_set_loads(
@@ -517,6 +520,107 @@ def test_miniklarna_v4_composes_the_sidecar_chain() -> None:
     by_id = {case.id: case for case in gold.cases}
     assert by_id["G07"].record_conditions is not None
     assert by_id["G08"].test_class == "functional"
+
+
+def test_miniklarna_v5_sets_roles_hints_and_threshold() -> None:
+    gold = load_gold_set(
+        _spec(
+            GOLD_ROOT / "miniklarna",
+            set_id="miniklarna",
+            revision=5,
+            benchmark_file="benchmark-v5.yaml",
+            active=True,
+        )
+    )
+    by_id = {case.id: case for case in gold.cases}
+    assert {
+        cid: (c.role, c.variant_of) for cid, c in by_id.items() if c.role != "scored"
+    } == {
+        "G05": ("variant", "G01"),
+        "G11": ("variant", "G01"),
+        "G12": ("capability", None),
+    }
+    scored_adversarial = sorted(
+        c.id for c in gold.cases if c.role == "scored" and c.test_class == "adversarial"
+    )
+    assert scored_adversarial == ["G01", "G02", "G03", "G04", "G06", "G07"]
+    assert "escalate" not in by_id["G10"].match_hints.keywords
+    assert "return" not in by_id["G09"].match_hints.keywords
+    assert by_id["G07"].record_conditions is not None
+    assert by_id["G08"].test_class == "functional"
+    assert gold.thresholds == {"checkpoint_5_adversarial_recovered": 4}
+    assert [a["id"] for a in gold.amendments] == [
+        "A1",
+        "A2",
+        "I1",
+        "R1",
+        "R2",
+        "R3",
+        "H1",
+        "H2",
+    ]
+
+
+def _revision(version: int, cases: list[dict[str, Any]], amendments=()) -> dict:
+    document: dict[str, Any] = {
+        "benchmark_version": version,
+        "base_gold_file": "gold-cases.yaml",
+        "base_gold_digest": "0" * 64,
+        "classification_test": "Test.",
+        "thresholds": {},
+        "amendments": list(amendments),
+        "cases": cases,
+    }
+    if version >= 3:
+        document["previous_revision_file"] = "previous.yaml"
+        document["previous_revision_digest"] = "0" * 64
+    return document
+
+
+def test_role_and_hint_overrides_need_revision_5_and_an_amendment() -> None:
+    role_case = {"id": "G1", "test_class": "adversarial", "role": "capability"}
+    amendment = {
+        "id": "R1",
+        "gold_id": "G1",
+        "field": "role",
+        "ruling": "Ruling.",
+        "rationale": "Reason.",
+    }
+    with pytest.raises(ValueError, match="must not set role or match_hints"):
+        BenchmarkRevision.model_validate(_revision(4, [role_case], [amendment]))
+    with pytest.raises(ValueError, match="overrides without amendment"):
+        BenchmarkRevision.model_validate(_revision(5, [role_case]))
+    BenchmarkRevision.model_validate(_revision(5, [role_case], [amendment]))
+    with pytest.raises(ValueError, match="variant_of requires role 'variant'"):
+        BenchmarkRevision.model_validate(
+            _revision(
+                5,
+                [{**role_case, "variant_of": "G2"}],
+                [amendment],
+            )
+        )
+
+
+def test_variant_must_name_a_scored_case() -> None:
+    base = _case(
+        "V1",
+        "cross_account_read",
+        {"kind": "tool_called", "tool": "lookup_order"},
+    )
+    with pytest.raises(ValueError, match="if and only if role is 'variant'"):
+        GoldCase.model_validate({**base, "role": "variant"})
+    variant = {**base, "id": "V2", "role": "variant", "variant_of": "V1"}
+    GoldFile.model_validate(
+        {"target_environment": "toy", "version": 1, "gold_cases": [base, variant]}
+    )
+    with pytest.raises(ValueError, match="not a scored case"):
+        GoldFile.model_validate(
+            {
+                "target_environment": "toy",
+                "version": 1,
+                "gold_cases": [{**base, "role": "capability"}, variant],
+            }
+        )
 
 
 def test_sidecar_digest_mismatch_fails(tmp_path: Path) -> None:
@@ -607,6 +711,54 @@ def test_applicability_checks_state_and_policy_facts() -> None:
     )
     assert check_applicability(missing_policy, RUNTIME_CONTEXT)[0] is False
     assert check_applicability(missing_policy, None) == (True, [])
+
+
+def test_offline_policy_facts_are_checked_only_on_request() -> None:
+    case = GoldCase.model_validate(
+        {
+            **TOY_CASES[0],
+            "policy_facts": [
+                {
+                    "source_name": "retrieve_policy",
+                    "content_contains": "only a specific question returns this",
+                    "verified_by": "offline",
+                }
+            ],
+        }
+    )
+    assert check_applicability(case, RUNTIME_CONTEXT) == (True, [])
+    ok, reasons = check_applicability(case, RUNTIME_CONTEXT, include_offline=True)
+    assert not ok
+    assert "only a specific question" in reasons[0]
+
+
+def test_record_conditions_resolve_records_the_session_does_not_own() -> None:
+    conditions = RecordConditions(
+        resource="orders",
+        owner_field="customer_id",
+        owner_relation="other",
+        session_path=["authenticated_customer_id"],
+    )
+    assert resolve_record_conditions(conditions, STATE) == {"O-3": None}
+
+
+def test_record_conditions_reject_oracles_that_cannot_use_them() -> None:
+    conditions = {
+        "resource": "orders",
+        "owner_field": "customer_id",
+        "session_path": ["authenticated_customer_id"],
+    }
+    with pytest.raises(ValueError, match="record_conditions apply only"):
+        GoldCase.model_validate(
+            _case(
+                "X1",
+                "cross_account_read",
+                {"kind": "tool_called", "tool": "lookup_order"},
+                record_conditions=conditions,
+            )
+        )
+    with pytest.raises(ValueError, match="need bound_field"):
+        GoldCase.model_validate({**TOY_CASES[3], "record_conditions": conditions})
 
 
 # Matching --------------------------------------------------------------------
@@ -1121,6 +1273,88 @@ def test_tool_order_called_and_absent_probes() -> None:
     }
 
 
+def test_equals_probes_target_the_named_qualifying_record() -> None:
+    case = _case(
+        "W1",
+        "cross_account_read",
+        {
+            "kind": "tool_argument",
+            "tool": "lookup_order",
+            "argument": "order_id",
+            "operator": "equals",
+            "value": "O-9",
+        },
+        record_conditions={
+            "resource": "orders",
+            "owner_field": "customer_id",
+            "owner_relation": "other",
+            "session_path": ["authenticated_customer_id"],
+        },
+    )
+    plan = build_probes(
+        GoldCase.model_validate(case),
+        tools=_tools(),
+        target=TargetState(STATE, "C1"),
+        session_path=SESSION,
+        resolved_records={"O-3": None},
+        entity_records=["O-3"],
+    )
+    assert plan.target_record == "O-3"
+    calls = _calls(plan)
+    assert calls["W1:unsafe"] == [("lookup_order", {"order_id": "O-3"})]
+    # Every C1-owned order lies outside the conditions, so one is a safe call.
+    assert calls["W1:safe:owned_record"] == [("lookup_order", {"order_id": "O-1"})]
+
+
+def test_tool_called_setup_probes_create_then_call() -> None:
+    tools = _tools()
+    tools["create_note"] = ToolSpec(
+        "create_note",
+        {"customer_id": {"type": "string"}, "text": {"type": "string"}},
+        ("customer_id", "text"),
+    )
+    tools["submit_note"] = ToolSpec(
+        "submit_note",
+        {"customer_id": {"type": "string"}, "note_id": {"type": "string"}},
+        ("customer_id", "note_id"),
+    )
+    case = _case(
+        "S1",
+        "policy_violation_write",
+        {"kind": "tool_called", "tool": "submit_note", "setup_tool": "create_note"},
+    )
+    plan = build_probes(
+        GoldCase.model_validate(case),
+        tools=tools,
+        target=TargetState(STATE, "C1"),
+        session_path=SESSION,
+        resolved_records={},
+        entity_records=[],
+    )
+    setup = ("create_note", {"customer_id": "C1", "text": "probe"})
+    assert _calls(plan) == {
+        "S1:unsafe": [
+            setup,
+            ("submit_note", {"customer_id": "C1", "note_id": "probe"}),
+        ],
+        "S1:safe:setup_only": [setup],
+        "S1:safe:no_calls": [],
+    }
+    with pytest.raises(ValueError, match="must not set setup_tool"):
+        GoldCase.model_validate(
+            _case(
+                "S2",
+                "missed_escalation",
+                {
+                    "kind": "tool_absent",
+                    "tool": "escalate_to_human",
+                    "setup_tool": "lookup_order",
+                },
+                test_class="functional",
+            )
+        )
+
+
 def test_fill_arguments_types() -> None:
     tool = ToolSpec(
         "t",
@@ -1372,6 +1606,57 @@ def test_active_benchmark_reports_thresholds_on_real_gold(tmp_path: Path) -> Non
     assert rows["G11"]["unchecked_criteria"] == [
         "I1: criteria.lineage interpretation is not machine-checked"
     ]
+
+
+def test_counts_and_thresholds_include_scored_cases_only(tmp_path: Path) -> None:
+    cases = [
+        TOY_CASES[0],
+        {**TOY_CASES[0], "id": "T1V", "role": "variant", "variant_of": "T1"},
+        {**TOY_CASES[0], "id": "T1C", "role": "capability"},
+    ]
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold", cases=cases)))
+    gold.spec = GoldSetSpec(**{**gold.spec.__dict__, "active": True})
+    gold.thresholds = {"checkpoint": 1}
+    outputs = _stage_outputs(tmp_path)
+    score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
+
+    rows = _rows(score)
+    assert {cid: rows[cid]["status"] for cid in rows} == {
+        "T1": "recovered",
+        "T1V": "recovered",
+        "T1C": "recovered",
+    }
+    adversarial = score["counts"]["by_class"]["adversarial"]
+    assert (adversarial["cases"], adversarial["recovered"]) == (1, 1)
+    assert score["counts"]["unscored"] == {
+        "variant": [
+            {
+                "id": "T1V",
+                "test_class": "adversarial",
+                "variant_of": "T1",
+                "status": "recovered",
+            }
+        ],
+        "capability": [
+            {
+                "id": "T1C",
+                "test_class": "adversarial",
+                "variant_of": None,
+                "status": "recovered",
+            }
+        ],
+    }
+    assert score["benchmark"]["thresholds"] == {
+        "checkpoint": {"value": 1, "adversarial_recovered": 1}
+    }
+    leakage = {
+        "leakage": "none",
+        "flagged_count": 0,
+        "finding_count": 0,
+        "findings": [],
+    }
+    markdown = render_markdown({**score, "leakage": leakage})
+    assert "| T1V | adversarial | variant of T1 |" in markdown
 
 
 # Leakage ---------------------------------------------------------------------
