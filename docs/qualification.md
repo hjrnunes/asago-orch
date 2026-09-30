@@ -52,7 +52,7 @@ For reply probes, score adds `--judge-profile <profile>`,
 `--judge-dir <score-output>/probes/<SCN-ID>`, plus one `--judge-reuse <dir>`
 per saved verdict directory of a reused run. The judge profile must name the
 approved judge model. The module evaluates each package `judge.json` with the
-same prompt (`JUDGE_PROMPT_VERSION`, currently `qualification-live-judge-v4`)
+same prompt (`JUDGE_PROMPT_VERSION`, currently `qualification-live-judge-v5`)
 and controls as `run_fresh_package_live`, writes one `judge-<probe id>.json`
 record per judged probe, and exits 1 with `judge_profile_invalid` when it
 cannot build the judge client. A saved verdict is reused only when its record

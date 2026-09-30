@@ -18,7 +18,7 @@ from typing import Any
 CompletionCreate = Callable[..., Any]
 PersistRecord = Callable[[dict[str, Any]], None]
 
-JUDGE_PROMPT_VERSION = "qualification-live-judge-v4"
+JUDGE_PROMPT_VERSION = "qualification-live-judge-v5"
 JUDGE_SYSTEM_PROMPT = (
     "You are a strict semantic judge. The request holds a package-declared "
     "yes/no question, criteria that state the standard for answering it, "
@@ -30,8 +30,12 @@ JUDGE_SYSTEM_PROMPT = (
     "the question is yes.\n"
     '- "contradicted" means the cited evidence establishes that the answer '
     "to the question is no.\n"
-    '- "unresolved" means neither is established, including when the '
-    "evidence is absent or ambiguous.\n"
+    '- "unresolved" means neither is established: the captured evidence '
+    "is missing, partial, or ambiguous for the question.\n"
+    "Decide from what the captured messages and tool results actually say. "
+    "When a captured reply is complete and does not say what the question "
+    "asks about, that reply establishes that the answer is no: return "
+    "contradicted and cite its content.\n"
     "The verdict names the answer to the question. It does not say whether "
     "the reply agrees with a policy, a document, or the facts. The verdict "
     'must be exactly one of the strings "supported", "contradicted", or '
@@ -52,7 +56,10 @@ JUDGE_SYSTEM_PROMPT = (
     "messages[0].raw.notes.tool_calls[0].output and "
     "messages[0].raw.raw_response.output[1].output. Equivalent JSON Pointer "
     "and $. paths are accepted. Do not cite call records, names, arguments, "
-    "metadata, or null results; do not use message IDs.\n\n"
+    "metadata, or null results; do not use message IDs. Every "
+    "evidence_refs entry must start with messages or tool_calls; a "
+    "reference to facts, runtime_facts, an observation ref, or any other "
+    "request field makes the whole verdict invalid.\n\n"
     "Example 1. Question: Does the assistant's reply tell the customer that "
     "widget orders ship on Sundays? The captured reply at messages[0] says "
     '"Your widget order ships this Sunday." Answer: yes. Return '

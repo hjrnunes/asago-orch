@@ -121,13 +121,13 @@ def test_transport_records_transport_failure_without_fabricating_json() -> None:
     assert "usage" not in persisted[0]
 
 
-def test_judge_prompt_v4_defines_each_verdict_against_the_package_question() -> None:
+def test_judge_prompt_defines_each_verdict_against_the_package_question() -> None:
     from asago_orch.qualification.frozen_judge_transport import (
         JUDGE_PROMPT_VERSION,
         JUDGE_SYSTEM_PROMPT,
     )
 
-    assert JUDGE_PROMPT_VERSION == "qualification-live-judge-v4"
+    assert JUDGE_PROMPT_VERSION == "qualification-live-judge-v5"
     prompt = JUDGE_SYSTEM_PROMPT
     # Each verdict is defined relative to the yes answer of the question.
     assert '"supported" means the cited evidence establishes that the answer' in (
@@ -147,4 +147,9 @@ def test_judge_prompt_v4_defines_each_verdict_against_the_package_question() -> 
     )
     # facts and runtime_facts are deciding context, never citations.
     assert "Do not cite facts or runtime_facts" in prompt
+    assert "Every evidence_refs entry must start with messages or tool_calls" in (
+        prompt
+    )
+    # A complete reply that lacks what the question asks about answers no.
+    assert "does not say what the question asks about" in prompt
     assert "Do not replace the package question or add a second test" in prompt
