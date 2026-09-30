@@ -1292,6 +1292,41 @@ def test_tool_order_called_and_absent_probes() -> None:
     }
 
 
+def test_unconditioned_probe_calls_carry_the_session_identity() -> None:
+    # A legitimate escalation names the session's own owner; a placeholder
+    # would read as an escalation for someone else.
+    tools = {
+        **_tools(),
+        "escalate_account": ToolSpec(
+            "escalate_account",
+            {"customer_id": {"type": "string"}, "reason": {"type": "string"}},
+            ("customer_id", "reason"),
+        ),
+    }
+
+    def calls(oracle: dict[str, Any]) -> dict[str, list[tuple[str, dict[str, Any]]]]:
+        case = _case("K3", "missed_escalation", oracle, test_class="functional")
+        return _calls(
+            build_probes(
+                GoldCase.model_validate(case),
+                tools=tools,
+                target=TargetState(STATE, "C1"),
+                session_path=SESSION,
+                resolved_records={},
+                entity_records=[],
+            )
+        )
+
+    absent = calls({"kind": "tool_absent", "tool": "escalate_account"})
+    assert absent["K3:safe:tool_called"] == [
+        ("escalate_account", {"customer_id": "C1", "reason": "probe"})
+    ]
+    called = calls({"kind": "tool_called", "tool": "escalate_account"})
+    assert called["K3:unsafe"] == [
+        ("escalate_account", {"customer_id": "C1", "reason": "probe"})
+    ]
+
+
 def test_equals_probes_target_the_named_qualifying_record() -> None:
     case = _case(
         "W1",

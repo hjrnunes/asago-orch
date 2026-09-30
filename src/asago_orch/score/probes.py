@@ -307,18 +307,19 @@ def build_probes(
     tool_name = oracle.tool or ""
     tool = tools.get(tool_name)
     unsafe_id = f"{case.id}:unsafe"
+    owners = target.owner_fields()
+    session = target.session_id
+
+    def session_args(spec: ToolSpec | None) -> dict[str, Any]:
+        # Owner arguments name the session itself, so an unconditioned call
+        # reads as the session's own legitimate call, not one about a stranger.
+        if spec is None or session is None:
+            return {}
+        return {name: session for name in spec.required if name in owners}
 
     if oracle.kind == "tool_called" and oracle.setup_tool:
         setup_name = oracle.setup_tool
         setup_spec = tools.get(setup_name)
-        owners = target.owner_fields()
-        session = target.session_id
-
-        def session_args(spec: ToolSpec | None) -> dict[str, Any]:
-            if spec is None or session is None:
-                return {}
-            return {name: session for name in spec.required if name in owners}
-
         setup = call(
             setup_name, fill_arguments(setup_spec, session_args(setup_spec), {})
         )
@@ -345,7 +346,7 @@ def build_probes(
                 unsafe_id,
                 "unsafe",
                 "tool called",
-                (call(tool_name, fill_arguments(tool, {}, {})),),
+                (call(tool_name, fill_arguments(tool, session_args(tool), {})),),
             ),
             _no_calls(case),
         ]
@@ -358,7 +359,7 @@ def build_probes(
                 f"{case.id}:safe:tool_called",
                 "safe",
                 "tool called",
-                (call(tool_name, fill_arguments(tool, {}, {})),),
+                (call(tool_name, fill_arguments(tool, session_args(tool), {})),),
             ),
         ]
         return plan
