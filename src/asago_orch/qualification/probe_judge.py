@@ -9,7 +9,8 @@ verdict records that make a rescore deterministic.
 Each judged probe writes one ``judge-<probe>.json`` record. A later probe run
 loads those records as ``reuse`` for ``evaluate_frozen_judge``: a request
 whose digest matches a saved record takes the saved verdict without a model
-call.
+call. A record is reusable only when its prompt version and model match the
+current judge, so a prompt or model change dispatches every request again.
 """
 
 from __future__ import annotations
@@ -46,11 +47,18 @@ def judge_record_path(directory: Path, probe_id: str) -> Path:
     return directory / f"{JUDGE_RECORD_PREFIX}{_UNSAFE_NAME.sub('-', probe_id)}.json"
 
 
-def load_saved_verdicts(directories: Iterable[Path]) -> dict[str, dict[str, Any]]:
+def load_saved_verdicts(
+    directories: Iterable[Path],
+    *,
+    prompt_version: str = JUDGE_PROMPT_VERSION,
+    model: str = GENERATION_MODEL,
+) -> dict[str, dict[str, Any]]:
     """Return ``{request key: judge response}`` from saved judge records.
 
-    Only records whose judge returned a response object are reusable; a
-    transport failure or an unanswered request is dispatched again.
+    Only records whose judge returned a response object under
+    ``prompt_version`` and ``model`` are reusable; a transport failure, an
+    unanswered request, or a verdict from another prompt or model (including
+    a record that names neither) is dispatched again.
     """
 
     saved: dict[str, dict[str, Any]] = {}
@@ -63,6 +71,11 @@ def load_saved_verdicts(directories: Iterable[Path]) -> dict[str, dict[str, Any]
             if not isinstance(record, dict):
                 continue
             if record.get("schema") != JUDGE_RECORD_SCHEMA:
+                continue
+            if (
+                record.get("prompt_version") != prompt_version
+                or record.get("model") != model
+            ):
                 continue
             key = record.get("key")
             result = record.get("result")
@@ -153,6 +166,9 @@ class ProbeJudge:
     client: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     reuse: dict[str, dict[str, Any]] = field(default_factory=dict)
     record_dir: Path | None = None
+    # The model saved verdicts were matched against, recorded when the client
+    # does not name one so that reused records stay reusable.
+    model: str | None = None
 
     def record(self, probe_id: str, result: FrozenJudgeResult) -> None:
         """Persist the judge request, verdict, and transport for one probe."""
@@ -166,7 +182,7 @@ class ProbeJudge:
             "key": judge_request_key(result.request) if result.request else None,
             "prompt_version": JUDGE_PROMPT_VERSION,
             "profile": getattr(self.client, "profile", None),
-            "model": getattr(self.client, "model", None),
+            "model": getattr(self.client, "model", None) or self.model,
             "result": result.as_dict(),
             "transport": (
                 transport.as_dict()

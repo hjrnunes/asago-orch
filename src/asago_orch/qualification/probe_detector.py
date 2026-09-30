@@ -61,6 +61,7 @@ from .frozen_runtime import (
     _supplied_fact_values,
     evidence_packet_from_generation,
 )
+from .live_helpers import GENERATION_MODEL
 from .probe_judge import ProbeJudge, live_judge_client, load_saved_verdicts
 from .request_ledger import RequestLedger
 from .runtime_bindings import (
@@ -476,10 +477,12 @@ def _probe_judge(
         client = (judge_factory or live_judge_client)(
             args.judge_profile, args.profiles_file
         )
+    model = getattr(client, "model", None) or GENERATION_MODEL
     return ProbeJudge(
         client=client,
-        reuse=load_saved_verdicts(args.judge_reuse),
+        reuse=load_saved_verdicts(args.judge_reuse, model=model),
         record_dir=args.judge_dir,
+        model=model,
     )
 
 

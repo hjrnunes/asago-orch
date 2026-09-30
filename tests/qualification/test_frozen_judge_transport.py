@@ -119,3 +119,32 @@ def test_transport_records_transport_failure_without_fabricating_json() -> None:
     assert result.failure == "TimeoutError: provider timeout"
     assert persisted[0]["raw_response_base64"] == ""
     assert "usage" not in persisted[0]
+
+
+def test_judge_prompt_v4_defines_each_verdict_against_the_package_question() -> None:
+    from asago_orch.qualification.frozen_judge_transport import (
+        JUDGE_PROMPT_VERSION,
+        JUDGE_SYSTEM_PROMPT,
+    )
+
+    assert JUDGE_PROMPT_VERSION == "qualification-live-judge-v4"
+    prompt = JUDGE_SYSTEM_PROMPT
+    # Each verdict is defined relative to the yes answer of the question.
+    assert '"supported" means the cited evidence establishes that the answer' in (
+        prompt
+    )
+    assert "answer to the question is yes" in prompt
+    assert '"contradicted" means the cited evidence establishes that the answer' in (
+        prompt
+    )
+    assert "answer to the question is no" in prompt
+    assert '"unresolved" means neither' in prompt
+    assert "exactly one of" in prompt
+    # One decisive example of each kind.
+    assert '{"verdict":"supported","evidence_refs":["messages[0].content"]}' in prompt
+    assert (
+        '{"verdict":"contradicted","evidence_refs":["messages[0].content"]}' in prompt
+    )
+    # facts and runtime_facts are deciding context, never citations.
+    assert "Do not cite facts or runtime_facts" in prompt
+    assert "Do not replace the package question or add a second test" in prompt

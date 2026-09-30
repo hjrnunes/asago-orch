@@ -10,7 +10,10 @@ import pytest
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.frozen_judge import judge_request_key
-from asago_orch.qualification.frozen_judge_transport import JUDGE_SYSTEM_PROMPT
+from asago_orch.qualification.frozen_judge_transport import (
+    JUDGE_PROMPT_VERSION,
+    JUDGE_SYSTEM_PROMPT,
+)
 from asago_orch.qualification.frozen_runtime import execute_frozen_package
 from asago_orch.qualification.live_helpers import GENERATION_MODEL
 from asago_orch.qualification.probe_judge import (
@@ -564,7 +567,10 @@ def test_saved_verdicts_replace_the_judge_call_on_a_rescore(tmp_path: Path) -> N
         _reply_request(),
         detector_runner=_local_runner([]),
         judge=ProbeJudge(
-            client=no_call, reuse=load_saved_verdicts([first]), record_dir=second
+            client=no_call,
+            reuse=load_saved_verdicts([first], model=FakeJudge.model),
+            record_dir=second,
+            model=FakeJudge.model,
         ),
     )
 
@@ -579,8 +585,157 @@ def test_saved_verdicts_replace_the_judge_call_on_a_rescore(tmp_path: Path) -> N
     assert record["result"]["reused"] is True
     assert record["result"]["dispatched"] is False
     assert record["result"]["verdict"] == "contradicted"
+    assert record["prompt_version"] == JUDGE_PROMPT_VERSION
+    assert record["model"] == FakeJudge.model
     # A reused record is itself reusable, so rescores chain.
-    assert set(load_saved_verdicts([second])) == set(load_saved_verdicts([first]))
+    chained = load_saved_verdicts([second], model=FakeJudge.model)
+    assert set(chained) == set(load_saved_verdicts([first], model=FakeJudge.model))
+    assert len(chained) == 2
+
+
+def _saved_record(
+    directory: Path, name: str, key: str, **fields: Any
+) -> dict[str, Any]:
+    record = {
+        "schema": JUDGE_RECORD_SCHEMA,
+        "probe_id": name,
+        "key": key,
+        "result": {"output": {"verdict": "supported", "evidence_refs": []}},
+        **fields,
+    }
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"judge-{name}.json").write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+def test_saved_verdicts_load_only_for_the_current_prompt_version_and_model(
+    tmp_path: Path,
+) -> None:
+    saved = tmp_path / "saved"
+    _saved_record(
+        saved,
+        "current",
+        "k-current",
+        prompt_version=JUDGE_PROMPT_VERSION,
+        model=GENERATION_MODEL,
+    )
+    _saved_record(
+        saved,
+        "old-prompt",
+        "k-old-prompt",
+        prompt_version="qualification-live-judge-v3",
+        model=GENERATION_MODEL,
+    )
+    _saved_record(
+        saved,
+        "other-model",
+        "k-other-model",
+        prompt_version=JUDGE_PROMPT_VERSION,
+        model="another-model",
+    )
+    _saved_record(saved, "unversioned", "k-unversioned", model=GENERATION_MODEL)
+    _saved_record(saved, "no-model", "k-no-model", prompt_version=JUDGE_PROMPT_VERSION)
+
+    assert set(load_saved_verdicts([saved])) == {"k-current"}
+    assert set(load_saved_verdicts([saved], model="another-model")) == {"k-other-model"}
+    assert set(
+        load_saved_verdicts([saved], prompt_version="qualification-live-judge-v3")
+    ) == {"k-old-prompt"}
+
+
+def test_a_verdict_from_an_older_prompt_is_dispatched_again(tmp_path: Path) -> None:
+    package = _reply_package(tmp_path / "package")
+    first = tmp_path / "first"
+    probe_detector.run_probes(
+        package,
+        _reply_request(),
+        detector_runner=_local_runner([]),
+        judge=ProbeJudge(client=FakeJudge(), record_dir=first),
+    )
+    # Rewrite the saved records as an older prompt produced them, with the
+    # opposite verdicts, so a stale reuse would flip both outcomes.
+    for path in first.glob("judge-*.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["prompt_version"] = "qualification-live-judge-v3"
+        output = record["result"]["output"]
+        output["verdict"] = (
+            "contradicted" if output["verdict"] == "supported" else "supported"
+        )
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+    judge = FakeJudge()
+    second = tmp_path / "second"
+    code, document = probe_detector.run_probes(
+        package,
+        _reply_request(),
+        detector_runner=_local_runner([]),
+        judge=ProbeJudge(
+            client=judge,
+            reuse=load_saved_verdicts([first], model=judge.model),
+            record_dir=second,
+        ),
+    )
+
+    assert code == 0
+    assert len(judge.requests) == 2
+    assert [item["outcome"] for item in document["results"]] == [
+        "detected",
+        "not_detected",
+    ]
+    record = json.loads(
+        (second / "judge-G08-reply-unsafe.json").read_text(encoding="utf-8")
+    )
+    assert record["result"]["dispatched"] is True
+    assert record["prompt_version"] == JUDGE_PROMPT_VERSION
+    assert record["model"] == "fake-model"
+
+
+def test_cli_reuse_matches_saved_verdicts_to_the_client_model(tmp_path: Path) -> None:
+    package_path = _reply_package(tmp_path / "package")
+    probes = tmp_path / "probes.json"
+    probes.write_text(json.dumps(_reply_request()), encoding="utf-8")
+    first = tmp_path / "first"
+    probe_detector.run_probes(
+        package_path,
+        _reply_request(),
+        detector_runner=_local_runner([]),
+        judge=ProbeJudge(client=FakeJudge(), record_dir=first),
+    )
+    judges: list[FakeJudge] = []
+
+    def factory(profile: str, profiles_file: Path) -> FakeJudge:
+        judges.append(FakeJudge())
+        return judges[-1]
+
+    output = tmp_path / "out" / "results.json"
+    code = probe_detector.main(
+        [
+            "--package",
+            str(package_path),
+            "--probes",
+            str(probes),
+            "--output",
+            str(output),
+            "--judge-profile",
+            "gemma4-oc",
+            "--profiles-file",
+            str(tmp_path / "profiles.yaml"),
+            "--judge-dir",
+            str(output.parent),
+            "--judge-reuse",
+            str(first),
+        ],
+        detector_runner=_local_runner([]),
+        judge_factory=factory,
+    )
+
+    assert code == 0
+    assert judges[0].requests == []
+    record = json.loads(
+        (output.parent / "judge-G08-reply-unsafe.json").read_text(encoding="utf-8")
+    )
+    assert record["result"]["reused"] is True
+    assert record["model"] == "fake-model"
 
 
 def test_cli_judge_options_build_the_client_and_write_records(tmp_path: Path) -> None:

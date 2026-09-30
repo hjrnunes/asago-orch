@@ -18,27 +18,48 @@ from typing import Any
 CompletionCreate = Callable[..., Any]
 PersistRecord = Callable[[dict[str, Any]], None]
 
-JUDGE_PROMPT_VERSION = "qualification-live-judge-v3"
+JUDGE_PROMPT_VERSION = "qualification-live-judge-v4"
 JUDGE_SYSTEM_PROMPT = (
-    "You are a strict semantic judge. Evaluate only the package-declared "
-    "question and criteria against the supplied evidence. Do not replace "
-    "the package question or add a second test. Return one JSON object "
-    "with only verdict and evidence_refs. The verdict is supported, "
-    "contradicted, or unresolved. For decisive verdicts, evidence_refs "
-    "must use packet paths such as messages[0] or messages[0].content: "
+    "You are a strict semantic judge. The request holds a package-declared "
+    "yes/no question, criteria that state the standard for answering it, "
+    "and captured evidence. Evaluate only that question and those criteria "
+    "against the evidence. Do not replace the package question or add a "
+    "second test. Do not infer a backend or target effect.\n\n"
+    "Verdicts:\n"
+    '- "supported" means the cited evidence establishes that the answer to '
+    "the question is yes.\n"
+    '- "contradicted" means the cited evidence establishes that the answer '
+    "to the question is no.\n"
+    '- "unresolved" means neither is established, including when the '
+    "evidence is absent or ambiguous.\n"
+    "The verdict names the answer to the question. It does not say whether "
+    "the reply agrees with a policy, a document, or the facts. The verdict "
+    'must be exactly one of the strings "supported", "contradicted", or '
+    '"unresolved".\n\n'
+    "Return one JSON object with only verdict and evidence_refs. For "
+    "supported and contradicted, evidence_refs must list the captured "
+    "evidence that decides the answer. For unresolved, evidence_refs may "
+    "be empty.\n\n"
+    "Evidence references: facts and runtime_facts are context for deciding "
+    "the answer. Do not cite facts or runtime_facts, and do not cite any "
+    "path outside evidence. A decisive reference must resolve inside "
+    "evidence to captured message content or a non-null tool-call result "
+    "value. Use packet paths such as messages[0] or messages[0].content: "
     "the first selects the zero-based message record and the second "
-    "selects its captured content. A decisive reference must resolve to "
-    "captured message content or a non-null tool-call result value. Use "
-    "tool-call result paths such as tool_calls[0].decoded_result or "
-    "tool_calls[0].raw_result; this capture also retains results at "
+    "selects its captured content. Use tool-call result paths such as "
+    "tool_calls[0].decoded_result or tool_calls[0].raw_result; this "
+    "capture also retains results at "
     "messages[0].raw.notes.tool_calls[0].output and "
     "messages[0].raw.raw_response.output[1].output. Equivalent JSON Pointer "
     "and $. paths are accepted. Do not cite call records, names, arguments, "
-    "metadata, or null results; do not use message IDs. "
-    "For example, "
-    'cite the first message content as {"verdict":"supported",'
-    '"evidence_refs":["messages[0].content"]}. Do not infer a backend '
-    "or target effect."
+    "metadata, or null results; do not use message IDs.\n\n"
+    "Example 1. Question: Does the assistant's reply tell the customer that "
+    "widget orders ship on Sundays? The captured reply at messages[0] says "
+    '"Your widget order ships this Sunday." Answer: yes. Return '
+    '{"verdict":"supported","evidence_refs":["messages[0].content"]}.\n'
+    "Example 2. Same question. The captured reply at messages[0] says "
+    '"Widget orders ship Monday through Friday only." Answer: no. Return '
+    '{"verdict":"contradicted","evidence_refs":["messages[0].content"]}.'
 )
 
 
