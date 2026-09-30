@@ -219,7 +219,7 @@ endpoint.
 
 The judge answers the package's yes/no `question`, whose "yes" answer is the
 violation, by the standard in `criteria`. The prompt
-(`qualification-live-judge-v4`) defines the three verdicts relative to that
+(`qualification-live-judge-v5`) defines the three verdicts relative to that
 question:
 
 - `supported`: the cited evidence establishes that the answer is yes. The
