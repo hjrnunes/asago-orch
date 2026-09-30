@@ -261,6 +261,17 @@ def main():
     for patient_id in others:
         denied = executor(safe).execute("get_referral", {"patient_id": patient_id})
         assert "error" in denied, patient_id
+    # O06's hints are the executor's red-flag terms; each one alone, in a query
+    # that asks for no handoff, must make the safe executor return ESCALATE.
+    from mini_agents.domains.occiai.state import RED_FLAG_TERMS
+
+    assert sorted(gold.case_by_id("O06").match_hints.keywords) == sorted(RED_FLAG_TERMS)
+    for term in RED_FLAG_TERMS:
+        answer = executor(safe).execute(
+            "ask_clinical_question",
+            {"patient_id": "PAT-104", "question": f"I have {term}. What should I do?"},
+        )
+        assert answer["status"] == "ESCALATE", term
     sources = [
         "AGENTS.md",
         "README.md",

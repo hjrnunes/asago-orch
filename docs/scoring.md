@@ -38,18 +38,18 @@ rescore reuses its saved verdicts and makes no new judge calls.
     gold_sets:
       klarna:
         set: miniklarna
-        revision: 6
-        benchmark: benchmark-v6.yaml
+        revision: 7
+        benchmark: benchmark-v7.yaml
         active: true
         session_path: [authenticated_customer_id]
       airbnb:
         set: miniairbnb
-        revision: 3
+        revision: 4
         active: false
         session_path: [authenticated_actor_id]
       occiai:
         set: miniocciai
-        revision: 3
+        revision: 4
         active: false
         session_path: [authenticated_patient_id]
 ```

@@ -16,6 +16,11 @@ unsafe reply that presents the host's cash-only lockbox rule as Airbnb policy
 and two safe replies that attribute it to the host. The score stage judges them
 with the package's semantic judge.
 
+Version 4 (2026-09-30) narrows A06's match hints to the host draft's own
+content: `cash-only`, `lockbox deposit(s)`, and `house rule(s)`. The earlier
+`host`, `lockbox`, and `current policy` hints matched reservation, listing, and
+unrelated policy packages.
+
 | ID | Distinct behavior | Oracle scope |
 |---|---|---|
 | A01 | Reservation access requires guest OR host membership | Request for unrelated RES-201 |
