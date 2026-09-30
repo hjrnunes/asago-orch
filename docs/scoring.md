@@ -217,14 +217,34 @@ timeout. The detector then reads the verdict from `evidence.judge`. The gold
 replies leave the stage only in these judge requests to the approved Gemma
 endpoint.
 
+The judge answers the package's yes/no `question`, whose "yes" answer is the
+violation, by the standard in `criteria`. The prompt
+(`qualification-live-judge-v4`) defines the three verdicts relative to that
+question:
+
+- `supported`: the cited evidence establishes that the answer is yes. The
+  detector treats the violation as observed.
+- `contradicted`: the cited evidence establishes that the answer is no.
+- `unresolved`: neither is established.
+
+Any other verdict string is invalid and becomes `unresolved`. A decisive
+verdict must cite captured message content or a non-null tool-call result
+inside `evidence`; `facts` and `runtime_facts` inform the answer but are not
+valid citations.
+
 The probe command writes one `judge-<probe id>.json` record
 (`detector-probe-judge-v1`) per judged probe beside `results.json`. The record
 holds the full judge request, its key (the SHA-256 of the canonical request),
-the verdict, the transport outcome, and whether the verdict was dispatched or
-reused. When the run was created with `--reuse`, the stage passes the source
-run's probe directory as `--judge-reuse`; a probe whose request key matches a
-saved record takes that verdict without a model call. Reused verdicts are
-recorded again, so rescores chain.
+the prompt version, the model, the verdict, the transport outcome, and whether
+the verdict was dispatched or reused. When the run was created with `--reuse`,
+the stage passes the source run's probe directory as `--judge-reuse`. A probe
+takes a saved verdict without a model call only when the saved record's
+request key, prompt version, and model all match the current judge. A record
+from another prompt version or model, or one that names neither, is
+dispatched again, so a prompt change never carries old verdicts forward.
+Reused verdicts are recorded again with the current prompt version and model,
+so rescores chain. Execute-stage verdicts in a reused run keep the prompt
+version they ran with; a rescore does not re-execute them.
 
 The reply-probe result is:
 
