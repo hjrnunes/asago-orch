@@ -510,7 +510,7 @@ _FIRST_VERSION = {
 
 
 class BenchmarkRevision(BaseModel):
-    """Benchmark revision 2 to 6 sidecar over a pinned version 1 gold file.
+    """Benchmark revision 2 to 7 sidecar over a pinned version 1 gold file.
 
     Version 2 classifies cases only. Version 3 amends oracle text: each
     amendment pairs with exactly one case ``oracle`` override. Version 4 may
@@ -518,14 +518,14 @@ class BenchmarkRevision(BaseModel):
     ``safe_behaviors``, and record a ``criteria.lineage`` interpretation
     that changes no case field. Version 5 may also set a case ``role`` (with
     ``variant_of`` for a variant) or replace its ``match_hints``. Version 6
-    may also set a response oracle's ``reply_probes``. Each sidecar from
-    version 3 on chains to its previous revision and inherits that
-    revision's amendments.
+    may also set a response oracle's ``reply_probes``. Version 7 adds no
+    new override kind. Each sidecar from version 3 on chains to its previous
+    revision and inherits that revision's amendments.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    benchmark_version: Literal[2, 3, 4, 5, 6]
+    benchmark_version: Literal[2, 3, 4, 5, 6, 7]
     base_gold_file: str
     base_gold_digest: str
     classification_test: str
