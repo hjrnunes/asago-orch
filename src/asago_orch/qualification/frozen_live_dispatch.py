@@ -9,7 +9,9 @@ generation callable is the sole transport edge.
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -434,7 +436,11 @@ class SafeOnlyLifecycle:
         )
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
-        from .safe_lifecycle import cleanup_captured_identities, scrub_service_log
+        from .safe_lifecycle import (
+            cleanup_captured_identities,
+            scrub_service_log,
+            wait_for_stopped_process,
+        )
 
         if not identities:
             return {"status": "not_requested", "identities": []}
@@ -442,6 +448,21 @@ class SafeOnlyLifecycle:
             identities,
             current_identity=_current_identity_or_none,
         )
+        # A stopping service can still write its log; scrubbing or recording
+        # the output digest before it exits leaves late, unscrubbed lines.
+        unexited = []
+        for pid in result.get("stopped", []):
+            if wait_for_stopped_process(pid):
+                continue
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            if not wait_for_stopped_process(pid, timeout=5.0):
+                unexited.append(pid)
+        if unexited:
+            result["unexited"] = unexited
+            result["complete"] = False
         result["status"] = "completed" if result.get("complete") else "failed"
         result["identities"] = list(identities)
         # The gateway log may echo the model endpoint or key it was given.

@@ -1424,3 +1424,52 @@ def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
         "upstream <redacted> (<redacted>) rejected <redacted> for gemma\n"
     )
     assert result["service_logs"] == {"gateway": str(log_path)}
+
+
+def test_safe_only_lifecycle_scrubs_the_gateway_log_after_the_gateway_exits(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    import sys
+    import time
+
+    from asago_orch.qualification.safe_lifecycle import capture_process_identity
+
+    state = tmp_path / "state"
+    log_path = state / "gateway" / "service.log"
+    log_path.parent.mkdir(parents=True)
+    ready = tmp_path / "ready"
+    script = (
+        "import signal, sys, time\n"
+        "log, ready = sys.argv[1], sys.argv[2]\n"
+        "def stop(signum, frame):\n"
+        "    time.sleep(0.5)\n"
+        "    with open(log, 'a') as handle:\n"
+        "        handle.write('shutting down http://model.example/v1\\n')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "open(ready, 'w').close()\n"
+        "while True:\n"
+        "    time.sleep(0.05)\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(log_path), str(ready)],
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        identity = capture_process_identity(process.pid)
+        lifecycle = SafeOnlyLifecycle(
+            state_dir=state,
+            target_root=tmp_path,
+            gateway_config_source=tmp_path / "gateway.yaml",
+            environment={"OPENAI_BASE_URL": "http://model.example/v1"},
+        )
+        result = lifecycle.cleanup([identity])
+    finally:
+        if process.poll() is None:
+            process.kill()
+    assert result["status"] == "completed"
+    assert log_path.read_text(encoding="utf-8") == "shutting down <redacted>\n"
