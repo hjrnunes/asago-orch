@@ -299,3 +299,10 @@ def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
     for name in runtime_files:
         source = (ORCH_ROOT / "src" / "asago_orch" / "qualification" / name).read_text()
         assert not forbidden.search(source), name
+
+
+def test_loader_ignores_finder_metadata_files(tmp_path: Path) -> None:
+    root = _write_package(tmp_path / "package")
+    (root / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    package = load_artifact_package(root)
+    assert ".DS_Store" not in package.members

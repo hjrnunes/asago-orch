@@ -310,12 +310,24 @@ class RunRecord:
         return target
 
 
+# Finder writes these when someone browses a run; they are not stage output.
+OS_METADATA_NAMES = frozenset({".DS_Store"})
+
+
 def output_digest(directory: Path) -> dict[str, Any]:
-    """Hash every output file and a canonical JSON representation of the map."""
+    """Hash every output file and a canonical JSON representation of the map.
+
+    Operating-system metadata files are left out, so browsing a finished run
+    does not invalidate it as an input.
+    """
 
     files: dict[str, str] = {}
     if directory.is_dir():
-        for path in sorted(item for item in directory.rglob("*") if item.is_file()):
+        for path in sorted(
+            item
+            for item in directory.rglob("*")
+            if item.is_file() and item.name not in OS_METADATA_NAMES
+        ):
             relative = path.relative_to(directory).as_posix()
             files[relative] = sha256_file(path)
     tree_input = json.dumps(files, separators=(",", ":"), sort_keys=True).encode()
