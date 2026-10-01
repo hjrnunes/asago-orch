@@ -5156,8 +5156,8 @@
   },
   "metadata": {
     "model": "gemma-4-26b-a4b-it",
-    "bi_encoder_model": "https://qwen3-embedding-4b-model-serving.apps.rosa.u1q6z7t9c5c9x9t.262f.p3.openshiftapps.com/v1/embeddings",
-    "cross_encoder_model": "https://gte-reranker-modernbert-base-model-serving.apps.rosa.u1q6z7t9c5c9x9t.262f.p3.openshiftapps.com/v1/score",
+    "bi_encoder_model": "https://<private-model-serving-host>/v1/embeddings",
+    "cross_encoder_model": "https://<private-model-serving-host>/v1/score",
     "cross_encoder_type": "score",
     "use_cross_encoder": true,
     "colbert_model": null,

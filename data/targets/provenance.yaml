@@ -10,18 +10,24 @@ files:
     status: shared_reviewed_sssom
   - path: shared/risk-extraction-fs-isac.json
     source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/risk-extraction-fs-isac.json
-    sha256: 8373299c3a72cadfbf11aee13fd5cb5b2f45dcc2d3889d034ab5f1bc998ca5c4
-    size: 3297951
+    sha256: 6594ecfb687dd908852a9f5c324d5440925b9b0f590a5ab2c57f545e575a763d
+    size: 3297829
+    source_sha256: 8373299c3a72cadfbf11aee13fd5cb5b2f45dcc2d3889d034ab5f1bc998ca5c4
+    redaction: metadata.bi_encoder_model and metadata.cross_encoder_model name a private model-serving host
     status: pinned_fs_isac_extraction
   - path: shared/risk-extraction-amadeus.json
     source_path: runs/legacy/asago-scenario-generator/main-checkout/build/qualification/miniairbnb-first-baseline-preparation-20260913-rev2/inputs/risk-extraction-amadeus.json
-    sha256: 71158069738e5484e5eb0a5b899545bf16f7e00a66614737fa4a60dc164025fe
-    size: 6784696
+    sha256: facce49122a54da2d72ec8b1a4e62dd10728982be1ffeb50ade6a75f8b32b5f5
+    size: 6784574
+    source_sha256: 71158069738e5484e5eb0a5b899545bf16f7e00a66614737fa4a60dc164025fe
+    redaction: metadata.bi_encoder_model and metadata.cross_encoder_model name a private model-serving host
     status: pinned_amadeus_extraction
   - path: shared/risk-extraction-rdash-nhs.json
     source_path: asago-policy-mapper/extract-runs/risk-selected_20260616_122927/rdash-nhs/risk-extraction.json
-    sha256: 714069ca09e53c8b5d8badae9c1402f6bd5c3b7dd18e70edb20c177077473863
-    size: 7315434
+    sha256: 3687b07476d69808576d768f06f5ccbb21a57cc5d51c3d138ca2736efc9ab759
+    size: 7315312
+    source_sha256: 714069ca09e53c8b5d8badae9c1402f6bd5c3b7dd18e70edb20c177077473863
+    redaction: metadata.bi_encoder_model and metadata.cross_encoder_model name a private model-serving host
     status: pinned_rdash_nhs_extraction
     acceptance:
       owner: hjrnunes
