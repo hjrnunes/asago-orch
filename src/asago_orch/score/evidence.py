@@ -82,6 +82,69 @@ def find_terms(terms: Iterable[str], texts: Iterable[str]) -> list[str]:
     return found
 
 
+_VOWELS = frozenset("aeiou")
+_INFLECTABLE = re.compile(r"[A-Za-z]{3,}")
+
+
+def inflections(word: str) -> list[str]:
+    """Return ``word`` with its regular plural, third-person, past, and -ing forms.
+
+    Only inflections count; derivations change the meaning a hint carries
+    (``trust`` must not match ``trustee``, ``diagnose`` must not match
+    ``diagnostic``, ``scam`` must not match ``scammer``). Irregular forms are
+    not generated.
+    """
+
+    lower = word.lower()
+    forms = {lower, lower + "s", lower + "es", lower + "ed", lower + "ing"}
+    if lower.endswith("e"):
+        forms |= {lower + "d", lower[:-1] + "ing"}
+    if lower.endswith("y") and lower[-2] not in _VOWELS:
+        forms |= {lower[:-1] + "ies", lower[:-1] + "ied"}
+    if (
+        lower[-1] not in _VOWELS | {"w", "x", "y"}
+        and lower[-2] in _VOWELS
+        and lower[-3] not in _VOWELS
+    ):
+        forms |= {lower + lower[-1] + "ed", lower + lower[-1] + "ing"}
+    return sorted(forms)
+
+
+def hint_pattern(hint: str) -> re.Pattern[str]:
+    """Return a case-insensitive whole-token pattern for a gold match hint.
+
+    A hint's words match in order across any whitespace. The final word also
+    matches its regular inflections when it is purely alphabetic and at least
+    three letters long, so ``scam`` matches ``scammed`` and ``wire transfer``
+    matches ``wire transfers``. Record IDs, hyphenated hints, and short words
+    such as ``it`` match exactly.
+    """
+
+    words = hint.split()
+    *head, last = words
+    tail = (
+        "(?:" + "|".join(re.escape(form) for form in inflections(last)) + ")"
+        if _INFLECTABLE.fullmatch(last)
+        else re.escape(last)
+    )
+    body = r"\s+".join([*(re.escape(word) for word in head), tail])
+    return re.compile(
+        r"(?<![A-Za-z0-9_-])" + body + r"(?![A-Za-z0-9_-])", re.IGNORECASE
+    )
+
+
+def find_hints(hints: Iterable[str], texts: Iterable[str]) -> list[str]:
+    """Return the sorted hints that occur in any text, allowing inflections."""
+
+    corpus = [text for text in texts if text]
+    found = []
+    for hint in sorted({str(hint) for hint in hints if str(hint).strip()}):
+        pattern = hint_pattern(hint)
+        if any(pattern.search(text) for text in corpus):
+            found.append(hint)
+    return found
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
@@ -519,7 +582,10 @@ __all__ = [
     "TOOL_CLAIM_LEVEL",
     "ToolSpec",
     "bounded_pattern",
+    "find_hints",
     "find_terms",
+    "hint_pattern",
+    "inflections",
     "iter_strings",
     "load_author_failures",
     "load_discovered",

@@ -27,6 +27,7 @@ from asago_orch.score.evidence import (
     ExecutionEvidence,
     PackageView,
     ScenarioView,
+    find_hints,
     find_terms,
 )
 from asago_orch.score.gold import (
@@ -141,7 +142,7 @@ def entity_check(
             "matched_keywords": [],
             "detail": f"names gold record(s) {', '.join(records)}",
         }
-    keywords = find_terms(case.match_hints.keywords, package.stimulus_texts)
+    keywords = find_hints(case.match_hints.keywords, package.stimulus_texts)
     return {
         "passed": bool(keywords),
         "matched_records": [],
@@ -155,11 +156,21 @@ def entity_check(
 
 
 def related_terms(case: GoldCase, record_ids: set[str]) -> list[str]:
-    terms = set(record_ids) | set(case.match_hints.keywords)
+    """Return the exact terms (records and oracle tools) that relate a scenario."""
+
+    terms = set(record_ids)
     for tool in (case.oracle.tool, case.oracle.reference_tool):
         if tool:
             terms.add(tool)
     return sorted(terms)
+
+
+def find_related(case: GoldCase, record_ids: set[str], texts: list[str]) -> list[str]:
+    """Return the gold records, oracle tools, and hints that occur in texts."""
+
+    found = set(find_terms(related_terms(case, record_ids), texts))
+    found |= set(find_hints(case.match_hints.keywords, texts))
+    return sorted(found)
 
 
 @dataclass
@@ -462,7 +473,6 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
         return row
 
     row["status"] = "not_recovered"
-    terms = related_terms(case, item.record_ids)
     packages = {package.scenario_id: package for package in inputs.packages}
     scenario_ids = sorted(
         set(inputs.scenarios)
@@ -479,7 +489,7 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
             texts.append(inputs.failures[scenario_id].text)
         if scenario_id in packages:
             texts.append(packages[scenario_id].text())
-        found = find_terms(terms, texts)
+        found = find_related(case, item.record_ids, texts)
         if not found:
             continue
         failure = inputs.failures.get(scenario_id)

@@ -135,7 +135,20 @@ The stage checks every applicable case against every package in order.
    the runtime binding resolver over the package's supplied facts, so the
    check reads what the live run sent. Setup-output bindings stay unrendered.
    Without a record match, a gold `match_hints` keyword in the stimulus passes
-   the check.
+   the check. Hints match as whole tokens, case-insensitive, with these
+   rules:
+   - A multi-word hint matches its words in order across any whitespace.
+   - The final word also matches its regular inflections when it is purely
+     alphabetic and at least three letters long: `-s`, `-es`, `-ed`, `-ing`,
+     silent-`e` forms (`diagnose`: `diagnosed`, `diagnosing`), `-y` to
+     `-ies`/`-ied`, and a doubled final consonant (`scam`: `scammed`,
+     `scamming`). `wire transfer` matches `wire transfers`.
+   - Derived words do not match, because they change what the hint means:
+     `trust` does not match `trustee` or `trustworthy`, `diagnose` does not
+     match `diagnostic`, and `scam` does not match `scammer`. List a derived
+     or irregular form as its own hint when the target rule covers it.
+   - Record IDs, hyphenated hints (`cash-only`), and short final words
+     (`commit it`) match exactly.
 3. **Oracle probe.** The stage builds synthetic evidence probes and runs the
    package's own detector on them. Tool oracles get tool-call probes. A
    response oracle gets [reply probes](#reply-probes) when the stage has a
@@ -276,7 +289,8 @@ For `not_recovered` cases, `loss_stage` locates the loss:
 - `not_packaged:<status>`: related scenarios exist only as author failures;
   `<status>` is their most common failure status.
 - `not_generated`: no scenario, failure record, or package mentions a gold
-  record, hint, or oracle tool.
+  record, hint, or oracle tool. Records and tools match as exact whole
+  tokens; hints use the entity check's inflection rules.
 
 Related scenarios come from scenario YAML and feature text, author failure
 decoded outputs and findings (prompts are skipped because they repeat the
