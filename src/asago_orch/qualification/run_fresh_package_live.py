@@ -23,6 +23,7 @@ import argparse
 import base64
 import json
 import os
+import signal
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1083,8 +1084,17 @@ def _arguments() -> argparse.ArgumentParser:
     return parser
 
 
+def _exit_on_sigterm(signum: int, _frame: Any) -> None:
+    # The gateway and target run in their own sessions; unwinding through the
+    # dispatch ``finally`` is what stops them when the stage runner terminates
+    # this process group.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
 def main() -> int:
     old_umask = os.umask(0o077)
+    previous_sigterm = signal.signal(signal.SIGTERM, _exit_on_sigterm)
     try:
         return _run(_arguments().parse_args())
     except Exception as exc:
@@ -1094,6 +1104,7 @@ def main() -> int:
         )
         return 2
     finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
         os.umask(old_umask)
 
 

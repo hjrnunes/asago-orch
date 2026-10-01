@@ -1,0 +1,216 @@
+"""Tests for interrupted stages and abandoned stage records."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+
+from asago_orch.config import load_config
+from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
+from asago_orch.run.runner import is_reusable_stage
+
+SLEEPER = (
+    "import os, sys, time; from pathlib import Path; "
+    "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(120)"
+)
+
+
+def _sleeper_config(tmp_path: Path) -> tuple[Path, Path]:
+    root = tmp_path / "repo"
+    root.mkdir()
+    pid_file = tmp_path / "child.pid"
+    document = {
+        "version": 1,
+        "python_floor": ">=3.11",
+        "gold_dir": "data/gold",
+        "repositories": {
+            key: {"package": key, "path": str(root), "interpreter": sys.executable}
+            for key in ("producer", "consumer", "target", "orch")
+        },
+        "stages": [
+            {
+                "id": "generate",
+                "owner": "producer",
+                "mode": "subprocess",
+                "argv": [sys.executable, "-c", SLEEPER, str(pid_file)],
+            },
+            {
+                "id": "author",
+                "owner": "consumer",
+                "mode": "subprocess",
+                "reads": ["generate"],
+                "argv": [sys.executable, "-c", "pass"],
+            },
+        ],
+    }
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path, pid_file
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_for(predicate, timeout: float = 20.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_signal_terminates_the_stage_child_and_records_interruption(
+    tmp_path: Path, signum: int
+) -> None:
+    config_path, pid_file = _sleeper_config(tmp_path)
+    runs = tmp_path / "runs"
+    orch = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "asago_orch",
+            "run",
+            "--config",
+            str(config_path),
+            "--runs-dir",
+            str(runs),
+            "--run-id",
+            "interrupted",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        assert _wait_for(lambda: pid_file.is_file() and pid_file.read_text())
+        child = int(pid_file.read_text())
+        orch.send_signal(signum)
+        output, _ = orch.communicate(timeout=30)
+    finally:
+        if orch.poll() is None:
+            orch.kill()
+    assert orch.returncode == 128 + signum, output
+    assert _wait_for(lambda: not _alive(child), timeout=5)
+
+    stage = json.loads(
+        (runs / "interrupted" / "stages" / "generate" / "stage.json").read_text()
+    )
+    name = signal.Signals(signum).name
+    assert stage["status"] == "interrupted"
+    assert stage["failure"]["kind"] == "interrupted"
+    assert stage["failure"]["signal"] == name
+    assert stage["failure_signature"] == {"kind": "interrupted", "signal": name}
+    assert stage["ended_at"] is not None
+    run = json.loads((runs / "interrupted" / "run.json").read_text())
+    assert run["outcome"] == "interrupted"
+    assert run["stages"] == {"generate": "interrupted", "author": "not_attempted"}
+
+
+def _ledger(config, tmp_path: Path, run_id: str) -> RunRecord:
+    return RunRecord.create(
+        tmp_path / "runs",
+        pins=capture_pins(config),
+        config_digest=sha256_file(config.source),
+        stage_ids=[stage.id for stage in config.stages],
+        run_id=run_id,
+    )
+
+
+def _interrupting_stage(stage, ledger) -> None:
+    raise StageInterrupted(signal.SIGTERM)
+
+
+def _in_process_config(tmp_path: Path):
+    config_path, _ = _sleeper_config(tmp_path)
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    document["stages"][0] = {
+        "id": "generate",
+        "owner": "orch",
+        "mode": "in_process",
+    }
+    config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return load_config(config_path)
+
+
+def test_interrupted_stage_is_recorded_and_the_run_reraises(tmp_path: Path) -> None:
+    config = _in_process_config(tmp_path)
+    ledger = _ledger(config, tmp_path, "first")
+    runner = RunRunner(config, ledger, in_process={"generate": _interrupting_stage})
+
+    with pytest.raises(StageInterrupted):
+        runner.execute()
+
+    record = ledger.stage("generate")
+    assert record.status == "interrupted"
+    assert record.failure_signature == {"kind": "interrupted", "signal": "SIGTERM"}
+    assert ledger.outcome == "interrupted"
+    assert ledger.stage("author").status == "not_attempted"
+
+
+def test_interrupted_attempts_do_not_feed_the_loop_guard(tmp_path: Path) -> None:
+    config = _in_process_config(tmp_path)
+    for run_id in ("first", "second"):
+        ledger = _ledger(config, tmp_path, run_id)
+        with pytest.raises(StageInterrupted):
+            RunRunner(
+                config, ledger, in_process={"generate": _interrupting_stage}
+            ).execute()
+
+    third = _ledger(config, tmp_path, "third")
+    with pytest.raises(StageInterrupted):
+        RunRunner(config, third, in_process={"generate": _interrupting_stage}).execute()
+    assert third.stage("generate").status == "interrupted"
+
+
+def test_interrupted_stage_is_not_reusable() -> None:
+    assert not is_reusable_stage(
+        {
+            "status": "interrupted",
+            "failure": {"kind": "interrupted"},
+            "items": [{"id": "A", "exit_code": 0}],
+        }
+    )
+
+
+def test_interrupt_signals_raise_once_and_restore_handlers() -> None:
+    previous = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(StageInterrupted) as caught:
+        with interrupt_signals():
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(1)
+    assert caught.value.signal_name == "SIGTERM"
+    assert caught.value.exit_code == 128 + signal.SIGTERM
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
+def test_second_signal_during_cleanup_is_ignored() -> None:
+    cleaned = False
+    with pytest.raises(StageInterrupted):
+        with interrupt_signals():
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(1)
+            finally:
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.1)
+                cleaned = True
+    assert cleaned

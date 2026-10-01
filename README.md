@@ -155,7 +155,10 @@ Override the guard for one deliberate retry:
 
 `run` exits with `0` when every executed stage succeeded, `1` when a stage
 failed or was blocked, and `3` when at least one stage was `partial` and none
-failed or was blocked. Configuration and usage errors also exit nonzero
+failed or was blocked. When `run` receives SIGTERM or SIGINT, it stops the
+running stage's child process group, records the stage and run as
+`interrupted`, and exits with `128` plus the signal number (`143` for SIGTERM,
+`130` for SIGINT). Configuration and usage errors also exit nonzero
 (`argparse` uses `2`).
 
 ## Run records
@@ -171,7 +174,7 @@ runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt}}
 attempt fingerprint.
 
 A stage status is `not_attempted`, `running`, `succeeded`, `partial`,
-`failed`, `blocked`, or `reused`. Item-based stages (foreach stages and
+`failed`, `blocked`, `reused`, or `interrupted`. Item-based stages (foreach stages and
 `execute`) are `succeeded` when every item succeeds, `partial` when at least
 one item succeeds and at least one fails, and `failed` when every item fails.
 A stage with zero items keeps its earlier behavior: foreach fails with
@@ -181,6 +184,10 @@ a failed one. The runner continues after `partial`, and downstream stages read
 only the outputs that exist; it stops after `failed` or `blocked` unless you
 pass `--keep-going`. The run outcome is `failed` when a stage failed,
 `partial` when a stage was blocked or partial, and otherwise `succeeded`.
+A signal makes the running stage and the run `interrupted`; the stage records
+`failure.kind=interrupted`, the signal name, and the failure signature
+`{kind: interrupted, signal}`. Interrupted stages are not reusable and do not
+count toward the loop guard.
 
 Reuse copies a predecessor when its source status is `succeeded`, `partial`,
 or `reused`, or when it is `failed` with failure kind `item_failures` and at
@@ -199,7 +206,10 @@ failed attempt also records its failure kind and exit code; per-item stages
 record the failed item ids and exit codes. Before execution, it scans
 `runs/*/stages/*/stage.json`; two matching failed or partial attempts block
 the third attempt with `failure.kind=loop_guard`. Successful, blocked, reused,
-and not-attempted records do not count. Pass `--retry` only with a stated reason.
+interrupted, and not-attempted records do not count. Stages that take a model
+profile also fingerprint each resolved profile name and a SHA-256 of its
+profile entry without credential fields, so a changed profile entry starts a
+new attempt. Pass `--retry` only with a stated reason.
 
 ## Target bundles and gold isolation
 

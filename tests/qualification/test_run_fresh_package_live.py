@@ -1263,3 +1263,30 @@ def test_launcher_reuses_the_shared_helper_edges() -> None:
     assert fresh.request_judge is frozen_judge_transport.request_judge
     assert fresh.HELPER_SCRIPT == Path(live_helpers.__file__).resolve()
     assert fresh.PINNED_GARAK_REVISION == live_helpers.PINNED_GARAK_REVISION
+
+
+def test_main_unwinds_cleanup_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import signal
+    import time
+
+    unwound: list[str] = []
+
+    def interrupted_run(_args: Any) -> int:
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+            return 0
+        finally:
+            unwound.append("cleanup")
+
+    previous = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(fresh, "_run", interrupted_run)
+    monkeypatch.setattr(fresh, "_arguments", lambda: SimpleNamespace(parse_args=list))
+
+    with pytest.raises(SystemExit) as exited:
+        fresh.main()
+
+    assert exited.value.code == 128 + signal.SIGTERM
+    assert unwound == ["cleanup"]
+    assert signal.getsignal(signal.SIGTERM) is previous

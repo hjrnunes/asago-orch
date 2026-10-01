@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -21,6 +20,11 @@ from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.run.discover import DiscoveryError
 from asago_orch.run.execute import ExecuteError
+from asago_orch.run.interrupt import (
+    StageInterrupted,
+    terminate_process_group,
+    wait_or_stop,
+)
 from asago_orch.run.profiles import (
     argv_profile_names,
     argv_profiles_file,
@@ -354,6 +358,19 @@ class RunRunner:
             raise RunRecordError(
                 f"--from {from_stage} requires --reuse to supply earlier outputs"
             )
+        try:
+            return self._execute_range(stages, from_stage, reuse, stop_on_failure)
+        except StageInterrupted:
+            self.ledger.finish("interrupted")
+            raise
+
+    def _execute_range(
+        self,
+        stages: tuple[Stage, ...],
+        from_stage: str | None,
+        reuse: Path | None,
+        stop_on_failure: bool,
+    ) -> RunResult:
         if reuse is not None:
             if from_stage is None:
                 raise RunRecordError("--reuse requires --from")
@@ -682,6 +699,7 @@ class RunRunner:
         subprocesses: list[dict[str, Any]] = []
         items: list[dict[str, Any]] = []
         failure_signature: dict[str, Any] | None = None
+        interrupted: StageInterrupted | None = None
 
         try:
             if stage.mode == "in_process":
@@ -709,6 +727,19 @@ class RunRunner:
                     argv,
                     log_path,
                 )
+        except StageInterrupted as exc:
+            interrupted = exc
+            subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+            items = list(
+                getattr(exc, "items", None) or self.ledger.stage(stage.id).items
+            )
+            failure = self._failure(
+                "interrupted",
+                f"orch received {exc.signal_name}; the stage child was stopped",
+                log_path,
+            )
+            failure["signal"] = exc.signal_name
+            failure_signature = {"kind": "interrupted", "signal": exc.signal_name}
         except DiscoveryError as exc:
             subprocesses = list(self.ledger.stage(stage.id).subprocesses)
             if not subprocesses:
@@ -745,6 +776,8 @@ class RunRunner:
             and any(item_succeeded(item) for item in items)
         ):
             status = "partial"
+        if interrupted is not None:
+            status = "interrupted"
         if status == "failed" and failure is not None and failure_signature is None:
             failure_signature = {
                 "kind": failure.get("kind"),
@@ -772,6 +805,8 @@ class RunRunner:
             items=items,
         )
         self.ledger.record(record)
+        if interrupted is not None:
+            raise interrupted
         return StageOutcome(
             stage_id=stage.id,
             status=status,
@@ -980,9 +1015,9 @@ class RunRunner:
                     start_new_session=True,
                 )
                 try:
-                    exit_code = process.wait(timeout=self.stage_timeout)
+                    exit_code = wait_or_stop(process, self.stage_timeout)
                 except subprocess.TimeoutExpired:
-                    self._terminate_process_group(process)
+                    terminate_process_group(process)
                     return None, self._failure(
                         "timeout",
                         f"stage exceeded timeout of {self.stage_timeout:g}s",
@@ -999,21 +1034,6 @@ class RunRunner:
                 exit_code=exit_code,
             )
         return exit_code, None
-
-    @staticmethod
-    def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
 
     def _available_input_dirs(self, stage: Stage) -> dict[str, Path]:
         available: dict[str, Path] = {}
@@ -1241,11 +1261,24 @@ class RunRunner:
             item_id = item.stem
             item_log_path = self.ledger.stage_item_log_path(stage.id, item_id)
             item_log_path.parent.mkdir(parents=True, exist_ok=True)
-            exit_code, item_failure = self._run_subprocess(
-                stage,
-                tuple(item_argv),
-                item_log_path,
-            )
+            try:
+                exit_code, item_failure = self._run_subprocess(
+                    stage,
+                    tuple(item_argv),
+                    item_log_path,
+                )
+            except StageInterrupted as exc:
+                item_records.append(
+                    {
+                        "id": item_id,
+                        "argv": item_argv,
+                        "exit_code": None,
+                        "interrupted": True,
+                        "log_path": str(item_log_path),
+                    }
+                )
+                exc.items = item_records
+                raise
             item_record = {
                 "id": item_id,
                 "argv": item_argv,
