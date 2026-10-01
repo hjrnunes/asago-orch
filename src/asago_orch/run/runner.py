@@ -18,6 +18,7 @@ import yaml
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
+from asago_orch.pins import git_diff_sha256
 from asago_orch.run.discover import DiscoveryError
 from asago_orch.run.execute import ExecuteError
 from asago_orch.run.interrupt import (
@@ -39,6 +40,7 @@ from asago_orch.run.record import (
     read_run,
     sha256_file,
 )
+from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 
 StageFunction = Callable[[Stage, RunRecord], None]
 
@@ -68,23 +70,6 @@ def _tail(path: Path, limit: int = 20) -> list[str]:
     if not path.is_file():
         return []
     return path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
-
-
-def _git_diff_sha256(repository: Path) -> str | None:
-    """Hash the tracked worktree diff used by a dirty repository."""
-
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(repository), "diff", "HEAD"],
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
-        return None
-    return hashlib.sha256(completed.stdout).hexdigest()
 
 
 def _stage_output_path(ledger: RunRecord, stage_id: str) -> Path:
@@ -183,6 +168,32 @@ def is_reusable_stage(document: Mapping[str, Any]) -> bool:
     )
 
 
+def select_stage_range(
+    config: ProjectsConfig,
+    *,
+    from_stage: str | None = None,
+    to_stage: str | None = None,
+) -> tuple[Stage, ...]:
+    """Return the inclusive configured stage range."""
+
+    stages = config.stages
+    ids = [stage.id for stage in stages]
+    try:
+        start = ids.index(from_stage) if from_stage is not None else 0
+        end = ids.index(to_stage) if to_stage is not None else len(ids) - 1
+    except ValueError as exc:
+        unknown = (
+            from_stage if from_stage is not None and from_stage not in ids else to_stage
+        )
+        raise ConfigError(f"unknown stage '{unknown}'") from exc
+    if start > end:
+        raise ConfigError(
+            f"stage range is reversed: {from_stage or ids[0]} comes after "
+            f"{to_stage or ids[-1]}"
+        )
+    return stages[start : end + 1]
+
+
 @dataclass(frozen=True)
 class StageOutcome:
     """The in-memory result of planning or executing one stage."""
@@ -223,6 +234,7 @@ class RunRunner:
     retry: bool = False
     target_bundle: TargetBundle | None = None
     gold_guard: GoldGuard | None = None
+    coverage: StageCoverage | None = None
 
     def __post_init__(self) -> None:
         """Register the hub-owned discover and execute seams when configured."""
@@ -271,24 +283,7 @@ class RunRunner:
     ) -> tuple[Stage, ...]:
         """Return the inclusive configured stage range."""
 
-        stages = self.config.stages
-        ids = [stage.id for stage in stages]
-        try:
-            start = ids.index(from_stage) if from_stage is not None else 0
-            end = ids.index(to_stage) if to_stage is not None else len(ids) - 1
-        except ValueError as exc:
-            unknown = (
-                from_stage
-                if from_stage is not None and from_stage not in ids
-                else to_stage
-            )
-            raise ConfigError(f"unknown stage '{unknown}'") from exc
-        if start > end:
-            raise ConfigError(
-                f"stage range is reversed: {from_stage or ids[0]} comes after "
-                f"{to_stage or ids[-1]}"
-            )
-        return stages[start : end + 1]
+        return select_stage_range(self.config, from_stage=from_stage, to_stage=to_stage)
 
     def plan(
         self,
@@ -679,6 +674,7 @@ class RunRunner:
     ) -> StageOutcome:
         output_dir = self.ledger.stage_output_dir(stage.id)
         log_path = self.ledger.stage_log_path(stage.id)
+        coverage = self._coverage_document(stage)
         record = StageRecord(
             id=stage.id,
             owner=stage.owner,
@@ -691,6 +687,7 @@ class RunRunner:
             fingerprint=fingerprint,
             loop_guard_override=loop_guard_override,
             runner_pid=os.getpid(),
+            coverage=coverage,
         )
         self.ledger.record(record)
         started = time.monotonic()
@@ -804,6 +801,7 @@ class RunRunner:
             loop_guard_override=loop_guard_override,
             subprocesses=subprocesses,
             items=items,
+            coverage=coverage,
         )
         self.ledger.record(record)
         if interrupted is not None:
@@ -938,7 +936,7 @@ class RunRunner:
         if pin is not None and pin.dirty:
             repository = self.config.repositories.get(key)
             if repository is not None:
-                dirty_diff_sha256 = _git_diff_sha256(repository.path)
+                dirty_diff_sha256 = git_diff_sha256(repository.path)
         return {
             "commit": pin.commit if pin is not None else None,
             "dirty": pin.dirty if pin is not None else None,
@@ -994,6 +992,15 @@ class RunRunner:
         signature, run_ids = min(candidates, key=lambda item: item[1])
         return run_ids, signature
 
+    def _coverage_document(self, stage: Stage) -> dict[str, Any] | None:
+        """Return the stage's coverage record, or None when it is not measured."""
+
+        if self.coverage is None or not self.coverage.covers(stage.id):
+            return None
+        if self.ledger.persist:
+            (self.ledger.stage_dir(stage.id) / COVERAGE_DIRNAME).mkdir(exist_ok=True)
+        return self.coverage.document(stage.id, self._repository_state(stage.owner))
+
     def _run_subprocess(
         self,
         stage: Stage,
@@ -1005,10 +1012,17 @@ class RunRunner:
         environment["PATH"] = _with_interpreter_bin(
             argv[0], environment.get("PATH", "")
         )
+        launch = argv
+        if self.coverage is not None and self.coverage.covers(stage.id):
+            launch = self.coverage.argv(
+                stage.id,
+                argv,
+                self.ledger.stage_dir(stage.id) / COVERAGE_DIRNAME,
+            )
         try:
             with log_path.open("w", encoding="utf-8") as log:
                 process = subprocess.Popen(
-                    argv,
+                    launch,
                     cwd=self._cwd(stage),
                     env=environment,
                     stdout=log,

@@ -172,6 +172,35 @@ destination digest after copying, so current code and configuration may differ.
 Copied stages receive `reused` records with a source run reference. The hub
 never moves or edits the source outputs.
 
+## Stage coverage
+
+`run --coverage` is opt-in and changes nothing when absent. It wraps the
+selected subprocess stages owned by a component repository: the runner
+launches `<component python> stage_coverage/worker.py measure ... -- <console
+script> <args>`, so coverage.py measures the component's installed package in
+the component's own environment. The worker is stdlib plus coverage.py and
+imports no orch code. If the interpreter cannot import coverage.py, the worker
+appends a `--target` install under `.runtime/coverage/pyX.Y` to `sys.path`
+(append, so it never shadows a dependency of the measured package).
+
+orch evaluated three mechanisms and chose the worker:
+
+- `uv run --with coverage` re-syncs the component project, needs the network,
+  and can touch its environment and lock file.
+- `COVERAGE_PROCESS_START` with a `.pth` file needs a `.pth` file in the
+  component's site-packages (an environment change) and still needs coverage.py
+  importable there.
+- The worker needs no component change, handles both components the same way,
+  and keeps the capture decision in orch.
+
+The recorded `argv` stays the unwrapped command and the attempt fingerprint
+does not include coverage, so records and the loop guard treat covered and
+uncovered attempts alike. The `coverage` block in `stage.json` distinguishes
+them. `asago-orch coverage report` reads the records, groups data by component
+and code identity (commit plus tracked diff digest), and requires the
+component checkout to match that identity before it maps line numbers. See
+the README section "Stage coverage" for usage.
+
 ## Loop guard
 
 Before an executable stage attempt, the hub hashes canonical JSON containing:

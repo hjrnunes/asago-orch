@@ -48,6 +48,35 @@ def _git(repository: Path, *args: str) -> str | None:
     return completed.stdout.strip()
 
 
+def git_diff_sha256(repository: Path) -> str | None:
+    """Hash the tracked worktree diff used by a dirty repository."""
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repository), "diff", "HEAD"],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return hashlib.sha256(completed.stdout).hexdigest()
+
+
+def repository_state(repository: Path) -> dict[str, Any]:
+    """Return a checkout's commit, dirty flag, and dirty-diff digest."""
+
+    commit = _git(repository, "rev-parse", "HEAD") if repository.is_dir() else None
+    dirty = bool(_git(repository, "status", "--porcelain")) if commit else None
+    return {
+        "commit": commit,
+        "dirty": dirty,
+        "dirty_diff_sha256": git_diff_sha256(repository) if dirty else None,
+    }
+
+
 @dataclass(frozen=True)
 class RepositoryPin:
     """One repository's identity at capture time."""

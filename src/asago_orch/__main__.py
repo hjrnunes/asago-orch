@@ -13,6 +13,13 @@ from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, abandoned, read_run
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
+from asago_orch.run.runner import select_stage_range
+from asago_orch.stage_coverage.capture import default_tool_dir
+from asago_orch.stage_coverage.capture import prepare as prepare_coverage
+from asago_orch.stage_coverage.report import CoverageReportError
+from asago_orch.stage_coverage.report import build_report as build_coverage_report
+from asago_orch.stage_coverage.report import render_summary as render_coverage_summary
+from asago_orch.stage_coverage.report import write_report as write_coverage_report
 
 DEFAULT_RUNS_DIR = "runs"
 
@@ -171,6 +178,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--timeout", type=float, default=None, help="Per-stage timeout in seconds."
+    )
+    run.add_argument(
+        "--coverage",
+        action="store_true",
+        help=(
+            "Run the selected producer and consumer subprocess stages under "
+            "coverage.py and store the data in each stage's coverage/ directory."
+        ),
+    )
+
+    coverage = subparsers.add_parser(
+        "coverage", help="Report the coverage recorded by 'run --coverage'."
+    )
+    coverage_commands = coverage.add_subparsers(dest="coverage_command", required=True)
+    report = coverage_commands.add_parser(
+        "report",
+        help="Combine coverage data from runs into JSON and a text summary.",
+    )
+    _add_config_flag(report)
+    report.add_argument(
+        "runs",
+        nargs="+",
+        metavar="RUN",
+        help="Run id under --runs-dir, or a run directory.",
+    )
+    report.add_argument(
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
+    )
+    report.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory (default: .runtime/coverage-report).",
     )
 
     return parser
@@ -580,12 +620,32 @@ def command_run(args: argparse.Namespace) -> int:
             reused_from = read_run(reuse_path).get("run_id")
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             raise SystemExit(f"error: cannot read --reuse run: {exc}") from exc
+    stage_coverage = None
+    if args.coverage and not args.dry_run:
+        tool_dir = default_tool_dir(config)
+        try:
+            stage_coverage = prepare_coverage(
+                config,
+                [
+                    stage.id
+                    for stage in select_stage_range(
+                        config, from_stage=args.from_stage, to_stage=args.to_stage
+                    )
+                ],
+                tool_dir=tool_dir,
+            )
+        except ConfigError as exc:
+            raise SystemExit(f"error: {exc}") from exc
     run = _new_run(
         config,
         args,
         reused_from=reused_from,
         target_bundle=target_bundle,
     )
+    if stage_coverage is not None:
+        run.notes.append(
+            "stage coverage: " + ", ".join(sorted(stage_coverage.probes)),
+        )
     runner = RunRunner(
         config,
         run,
@@ -593,6 +653,7 @@ def command_run(args: argparse.Namespace) -> int:
         retry=args.retry,
         extra_argv=extra_argv,
         target_bundle=target_bundle,
+        coverage=stage_coverage,
         **({"stage_timeout": args.timeout} if args.timeout else {}),
     )
     try:
@@ -622,6 +683,28 @@ def command_run(args: argparse.Namespace) -> int:
         print(f"  {status:12s} {stage_id}{detail}")
     print(f"outcome: {result.ledger.outcome}")
     return run_exit_code(result)
+
+
+def command_coverage(args: argparse.Namespace) -> int:
+    config = _load(args)
+    run_dirs = []
+    for value in args.runs:
+        path = Path(value)
+        if not path.is_absolute() and (args.runs_dir / path).is_dir():
+            path = args.runs_dir / path
+        run_dirs.append(path)
+    out_dir = args.out or config.source.parent.parent / ".runtime" / "coverage-report"
+    try:
+        report = build_coverage_report(
+            config, run_dirs, tool_dir=default_tool_dir(config)
+        )
+    except (ConfigError, CoverageReportError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    json_path, text_path = write_coverage_report(report, out_dir)
+    print(render_coverage_summary(report), end="")
+    print(f"json:    {json_path}")
+    print(f"summary: {text_path}")
+    return 0
 
 
 def run_exit_code(result) -> int:
@@ -668,6 +751,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "pins": command_pins,
         "plan": command_plan,
         "run": command_run,
+        "coverage": command_coverage,
     }
     return handlers[args.command](args)
 
