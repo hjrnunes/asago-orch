@@ -15,6 +15,12 @@ model-profile data.
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway and target, and writes evidence under the item run directory.
+The gateway's output goes to `runtime_state/gateway/service.log` (mode 0600).
+After cleanup, the launcher replaces each credential and URL value from the
+gateway environment, and each URL's host, with `<redacted>`. Read this log
+first when `generation_capture/garak-protocol.json` reports
+`InternalServerError` or `incomplete` with `max_iterations_exceeded`.
+A SIGTERM to the launcher unwinds through the same cleanup.
 
 ## Command templates
 
