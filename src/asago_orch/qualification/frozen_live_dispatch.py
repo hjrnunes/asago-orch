@@ -9,6 +9,7 @@ generation callable is the sole transport edge.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -281,6 +282,22 @@ class SafeLifecycle(Protocol):
         """Stop only the captured identities that still match."""
 
 
+_SECRET_ENVIRONMENT = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|URL", re.IGNORECASE)
+
+
+def gateway_secret_values(environment: Mapping[str, str]) -> list[str]:
+    """Return credential and endpoint values, plus each endpoint's host."""
+
+    values: list[str] = []
+    for name, value in environment.items():
+        if not _SECRET_ENVIRONMENT.search(name) or not isinstance(value, str):
+            continue
+        values.append(value)
+        parsed = urlparse(value)
+        values.extend(item for item in (parsed.netloc, parsed.hostname) if item)
+    return values
+
+
 class SafeOnlyLifecycle:
     """Production lifecycle facade over the existing safe-only primitives."""
 
@@ -354,7 +371,11 @@ class SafeOnlyLifecycle:
             definition,
             state_dir=self.state_dir,
             environment=environment,
+            log_path=self._log_path(service) if service == "gateway" else None,
         )
+
+    def _log_path(self, service: str) -> Path:
+        return self.state_dir / service / "service.log"
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
         from .safe_lifecycle import verify_persisted_identity
@@ -413,7 +434,7 @@ class SafeOnlyLifecycle:
         )
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
-        from .safe_lifecycle import cleanup_captured_identities
+        from .safe_lifecycle import cleanup_captured_identities, scrub_service_log
 
         if not identities:
             return {"status": "not_requested", "identities": []}
@@ -423,6 +444,15 @@ class SafeOnlyLifecycle:
         )
         result["status"] = "completed" if result.get("complete") else "failed"
         result["identities"] = list(identities)
+        # The gateway log may echo the model endpoint or key it was given.
+        secrets = gateway_secret_values(self.environment)
+        logs = {
+            service: str(path)
+            for service in ("gateway",)
+            if scrub_service_log(path := self._log_path(service), secrets)
+        }
+        if logs:
+            result["service_logs"] = logs
         return result
 
 

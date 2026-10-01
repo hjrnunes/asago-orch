@@ -324,3 +324,52 @@ def test_stop_safe_service_refuses_a_reused_pid(tmp_path: Path) -> None:
     assert result["complete"] is False
     assert result["refused"] == [4321]
     assert signaled == []
+
+
+def test_start_safe_service_writes_a_private_log_when_asked(tmp_path: Path) -> None:
+    import stat
+    import subprocess
+
+    class FakeProcess:
+        pid = 4321
+
+    calls: list[dict[str, object]] = []
+
+    def fake_popen(command, **kwargs):
+        calls.append(kwargs)
+        kwargs["stdout"].write(b"gateway started\n")
+        return FakeProcess()
+
+    log_path = tmp_path / "gateway" / "service.log"
+    result = start_safe_service(
+        SafeService(name="gateway", port=8321, start=("ogx",), stop=("pid",)),
+        popen=fake_popen,
+        identity=lambda pid: {"pid": pid, "command": "ogx", "owner": "tester"},
+        state_dir=tmp_path,
+        port_probe=lambda _port: True,
+        log_path=log_path,
+    )
+
+    assert calls[0]["stderr"] == subprocess.STDOUT
+    assert log_path.read_bytes() == b"gateway started\n"
+    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
+    assert result["log_path"] == str(log_path)
+
+
+def test_scrub_service_log_replaces_secret_values(tmp_path: Path) -> None:
+    from asago_orch.qualification.safe_lifecycle import scrub_service_log
+
+    log_path = tmp_path / "service.log"
+    log_path.write_text(
+        "POST http://model.example/v1 failed key=sk-secret-value\n",
+        encoding="utf-8",
+    )
+
+    assert scrub_service_log(
+        log_path, ["http://model.example/v1", "sk-secret-value", "", "ab"]
+    )
+
+    assert log_path.read_text(encoding="utf-8") == (
+        "POST <redacted> failed key=<redacted>\n"
+    )
+    assert not scrub_service_log(tmp_path / "missing.log", ["sk-secret-value"])

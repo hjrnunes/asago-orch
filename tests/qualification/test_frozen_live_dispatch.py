@@ -10,6 +10,7 @@ import pytest
 from asago_orch.qualification import run_recipe
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.frozen_live_dispatch import (
+    SAFE_GATEWAY_PORT,
     SOCKET_READINESS_TIMEOUT,
     FrozenLiveDispatchStatus,
     RouteDerivationError,
@@ -1373,3 +1374,53 @@ def test_safe_only_lifecycle_admits_klarna_on_8888_only(
         lifecycle._service("gateway", 8889)
     with pytest.raises(ValueError, match="outside the live route allowlist"):
         lifecycle._service("unknown", 8888)
+
+
+def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from asago_orch.qualification import safe_lifecycle
+
+    state = tmp_path / "state"
+    lifecycle = SafeOnlyLifecycle(
+        state_dir=state,
+        target_root=tmp_path,
+        gateway_config_source=tmp_path / "gateway.yaml",
+        environment={
+            "OPENAI_BASE_URL": "http://model.example/v1",
+            "OPENAI_API_KEY": "sk-secret-value",
+            "MODEL_ID": "gemma",
+        },
+    )
+    started: list[dict[str, object]] = []
+
+    def fake_start(definition, **kwargs):
+        started.append(kwargs)
+        kwargs["log_path"].parent.mkdir(parents=True, exist_ok=True)
+        kwargs["log_path"].write_text(
+            "upstream http://model.example/v1 (model.example) rejected "
+            "sk-secret-value for gemma\n",
+            encoding="utf-8",
+        )
+        return {"pid": 1}
+
+    monkeypatch.setattr(
+        safe_lifecycle, "build_safe_gateway_config", lambda *a, **k: None
+    )
+    monkeypatch.setattr(safe_lifecycle, "start_safe_service", fake_start)
+    monkeypatch.setattr(
+        safe_lifecycle,
+        "cleanup_captured_identities",
+        lambda identities, **_: {"complete": True},
+    )
+
+    lifecycle.start("gateway", SAFE_GATEWAY_PORT)
+    result = lifecycle.cleanup([{"service": "gateway"}])
+
+    log_path = state / "gateway" / "service.log"
+    assert started[0]["log_path"] == log_path
+    assert log_path.read_text(encoding="utf-8") == (
+        "upstream <redacted> (<redacted>) rejected <redacted> for gemma\n"
+    )
+    assert result["service_logs"] == {"gateway": str(log_path)}
