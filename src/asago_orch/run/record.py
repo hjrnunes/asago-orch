@@ -27,9 +27,10 @@ STAGE_STATUSES = frozenset(
         "failed",
         "blocked",
         "reused",
+        "interrupted",
     }
 )
-RUN_OUTCOMES = frozenset({"running", "succeeded", "failed", "partial"})
+RUN_OUTCOMES = frozenset({"running", "succeeded", "failed", "partial", "interrupted"})
 
 _ID_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 

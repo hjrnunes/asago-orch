@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.run.interrupt import terminate_process_group, wait_or_stop
 from asago_orch.run.record import RunRecord, sha256_file
 
 CommandRunner = Callable[[Sequence[str], Path, Path, float], int]
@@ -82,9 +83,9 @@ def _run_command(
                 start_new_session=True,
             )
             try:
-                exit_code = process.wait(timeout=timeout)
+                exit_code = wait_or_stop(process, timeout)
             except subprocess.TimeoutExpired:
-                _terminate_process_group(process)
+                terminate_process_group(process)
                 log.write(f"command timed out after {timeout:g}s\n")
                 return -1
         except OSError as error:
@@ -101,23 +102,6 @@ def _path_with_interpreter_bin(interpreter: str, path: str) -> str:
     bin_dir = str(interpreter_path.parent)
     entries = [entry for entry in path.split(os.pathsep) if entry and entry != bin_dir]
     return os.pathsep.join([bin_dir, *entries])
-
-
-def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    import signal
-
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        process.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
 
 
 def _setting(

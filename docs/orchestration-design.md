@@ -114,7 +114,7 @@ log_path}` and continue after item failures; `execute` items add receipt
 fields and `executed`.
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
-`partial`, `failed`, `blocked`, or `reused`. An item-based stage (a foreach
+`partial`, `failed`, `blocked`, `reused`, or `interrupted`. An item-based stage (a foreach
 stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
 least one item succeeds and at least one fails, and `failed` when every item
 fails. A foreach item succeeds with exit code 0; an `execute` item succeeds
@@ -130,6 +130,20 @@ stage was blocked or partial (or the run was a dry run), and otherwise
 `succeeded`. `asago-orch run` exits `0` when every executed stage succeeded,
 `1` when a stage failed or was blocked, and `3` when at least one stage was
 partial and none failed or was blocked.
+
+`run` turns SIGTERM and SIGINT into an interruption. The launch site that is
+waiting on a stage child sends SIGTERM to the child's process group (children
+run in their own sessions, so a signal to the orch group misses them), waits
+up to 15 seconds, and then sends SIGKILL. The execute launcher converts its own
+SIGTERM into an exit that runs its service cleanup. The hub then records the
+stage as `interrupted` with `failure.kind=interrupted`, the signal name, and
+`failure_signature` `{kind: interrupted, signal}`, marks foreach items that
+were cut short with `interrupted: true`, sets the run `outcome` to
+`interrupted`, and exits with `128` plus the signal number. Later stages stay
+`not_attempted`. An interrupted stage is neither readable nor reusable and
+does not count toward the loop guard, because an operator stop says nothing
+about the stage input. A SIGKILL leaves the stage `running`; see abandoned
+records below.
 
 A run directory is never reused
 or edited to represent a new attempt. `runs/legacy/` is read-only historical
@@ -161,6 +175,13 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 - For an in-process stage that runs other repositories' code (`execute`), the
   same state for each of those repositories (producer and target) and the
   configured tool revisions.
+- For a stage that takes a model profile, each resolved profile name with a
+  SHA-256 of its profile entry. Subprocess stages take the last value of each
+  `--*-profile` flag (except `--target-profile`) and the `--profiles-file`
+  from their command template; `discover`, `execute`, and `score` report the
+  profiles they resolve. The digest omits fields whose names contain `key`,
+  `token`, `secret`, `password`, `auth`, or `cookie`, so the record carries no
+  credential, URL, or model name, and a key rotation does not reset the guard.
 
 The final `stage.json` stores this `fingerprint`. Failed and partial attempts
 also store `failure_signature` as `{kind, exit_code}`, using `null` when no

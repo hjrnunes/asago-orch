@@ -12,6 +12,7 @@ from asago_orch.config import ConfigError, ProjectsConfig, Tool, load_config
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
+from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 
 DEFAULT_RUNS_DIR = "runs"
 
@@ -127,7 +128,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             f"Exit codes: {EXIT_SUCCEEDED} when every executed stage succeeded; "
             f"{EXIT_FAILED} when a stage failed or was blocked; {EXIT_PARTIAL} "
-            "when at least one stage was partial and none failed or was blocked."
+            "when at least one stage was partial and none failed or was blocked; "
+            "128 plus the signal number when SIGTERM or SIGINT interrupted it."
         ),
     )
     _add_config_flag(run)
@@ -567,14 +569,22 @@ def command_run(args: argparse.Namespace) -> int:
         **({"stage_timeout": args.timeout} if args.timeout else {}),
     )
     try:
-        result = runner.execute(
-            from_stage=args.from_stage,
-            to_stage=args.to_stage,
-            reuse=reuse_path,
-            stop_on_failure=not args.keep_going,
-        )
+        with interrupt_signals():
+            result = runner.execute(
+                from_stage=args.from_stage,
+                to_stage=args.to_stage,
+                reuse=reuse_path,
+                stop_on_failure=not args.keep_going,
+            )
     except (ConfigError, RunRecordError) as exc:
         raise SystemExit(f"error: {exc}") from exc
+    except StageInterrupted as exc:
+        if run.outcome == "running":
+            run.finish("interrupted")
+        print(f"run:  {run.run_id}")
+        print(f"path: {run.path}")
+        print(f"outcome: {run.outcome} ({exc.signal_name})")
+        return exc.exit_code
 
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
