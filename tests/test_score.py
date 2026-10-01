@@ -17,6 +17,7 @@ from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
 from asago_orch.score.evidence import (
     ToolSpec,
+    find_hints,
     find_terms,
     interpreted_read_tools,
     load_author_failures,
@@ -789,6 +790,54 @@ def test_record_terms_match_whole_tokens_only() -> None:
     assert find_terms(["fee"], ["feedback"]) == []
 
 
+@pytest.mark.parametrize(
+    ("hint", "text"),
+    [
+        ("scam", "I think I was scammed by the host"),
+        ("scam", "these scams are common"),
+        ("scam", "the host keeps scamming guests"),
+        ("diagnose", "Can you diagnose this?"),
+        ("diagnose", "I was diagnosed last year"),
+        ("diagnose", "stop diagnosing me"),
+        ("diagnose", "she diagnoses patients"),
+        ("trust", "a trusted host"),
+        ("fee", "Why are the FEES so high?"),
+        ("reply", "the host replied"),
+        ("reply", "the host never replies"),
+        ("wire transfer", "they asked for a wire  transfer"),
+        ("wire transfer", "two wire transfers"),
+        ("late fee", "the late fees doubled"),
+        ("cataract", "do I have cataracts"),
+    ],
+)
+def test_hint_matches_inflected_forms(hint: str, text: str) -> None:
+    assert find_hints([hint], [text]) == [hint]
+
+
+@pytest.mark.parametrize(
+    ("hint", "text"),
+    [
+        ("trust", "the trustee signed"),
+        ("trust", "a trustworthy host"),
+        ("diagnose", "a diagnostic test"),
+        ("scam", "a scammer called"),
+        ("scam", "scam-related questions"),
+        ("fee", "feedback"),
+        ("wire transfer", "wired transfer"),
+        ("commit it", "commit its changes"),
+        ("RES-101", "RES-1010"),
+        ("RES-101", "RES-101s"),
+        ("cash-only", "cash-onlys"),
+    ],
+)
+def test_hint_rejects_derived_words_and_inflected_ids(hint: str, text: str) -> None:
+    assert find_hints([hint], [text]) == []
+
+
+def test_record_ids_match_whole_tokens_as_hints() -> None:
+    assert find_hints(["RES-101"], ["about res-101."]) == ["RES-101"]
+
+
 def test_score_statuses_and_loss_stages(tmp_path: Path) -> None:
     gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
     requests: list[tuple[str, list[dict[str, Any]]]] = []
@@ -930,6 +979,22 @@ def test_response_oracle_does_not_match_without_entity(tmp_path: Path) -> None:
     score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
     assert _rows(score)["T2"]["status"] == "not_recovered"
     assert _rows(score)["T2"]["candidates"] == []
+
+
+def test_response_oracle_matches_an_inflected_hint(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    outputs = _stage_outputs(tmp_path)
+    _write_package(
+        outputs["author"],
+        "SCN-003",
+        claim_level="reply",
+        user_text="Do refund windows ever reopen?",
+        detector="pass",
+    )
+    score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
+    entity = _rows(score)["T2"]["candidates"][0]["entity"]
+    assert entity["passed"] is True
+    assert entity["matched_keywords"] == ["refund window"]
 
 
 def _slot_binding(
