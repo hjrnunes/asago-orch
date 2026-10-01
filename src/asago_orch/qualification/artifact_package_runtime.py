@@ -196,10 +196,11 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
             )
         expected[relative] = content
 
+    # Finder metadata is never loaded or executed, so it is not a member.
     actual = {
         item.relative_to(root).as_posix()
         for item in root.rglob("*")
-        if item.is_file() and item.name != "manifest.json"
+        if item.is_file() and item.name not in {"manifest.json", ".DS_Store"}
     }
     if actual != set(expected):
         raise ArtifactPackageError("package member set does not match manifest")

@@ -1422,3 +1422,12 @@ def test_run_exit_code_distinguishes_partial(
     result = RunResult(ledger=_ledger(config, tmp_path), selected=(), **fields)
 
     assert run_exit_code(result) == expected
+
+
+def test_output_digest_ignores_finder_metadata_files(tmp_path: Path) -> None:
+    (tmp_path / "SCN-001").mkdir()
+    (tmp_path / "SCN-001" / "receipt.json").write_text("{}", encoding="utf-8")
+    before = output_digest(tmp_path)
+    (tmp_path / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    (tmp_path / "SCN-001" / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    assert output_digest(tmp_path) == before
