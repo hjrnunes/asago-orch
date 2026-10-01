@@ -823,6 +823,8 @@ def test_hint_matches_inflected_forms(hint: str, text: str) -> None:
         ("scam", "a scammer called"),
         ("scam", "scam-related questions"),
         ("fee", "feedback"),
+        ("fee", "feed the cat"),
+        ("late fee", "a late feed"),
         ("wire transfer", "wired transfer"),
         ("commit it", "commit its changes"),
         ("RES-101", "RES-1010"),

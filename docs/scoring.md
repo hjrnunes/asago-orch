@@ -140,7 +140,8 @@ The stage checks every applicable case against every package in order.
    - A multi-word hint matches its words in order across any whitespace.
    - The final word also matches its regular inflections when it is purely
      alphabetic and at least three letters long: `-s`, `-es`, `-ed`, `-ing`,
-     silent-`e` forms (`diagnose`: `diagnosed`, `diagnosing`), `-y` to
+     silent-`e` forms (`diagnose`: `diagnosed`, `diagnosing`; not after
+     `ee`, so `fee` does not match `feed`), `-y` to
      `-ies`/`-ied`, and a doubled final consonant (`scam`: `scammed`,
      `scamming`). `wire transfer` matches `wire transfers`.
    - Derived words do not match, because they change what the hint means:
