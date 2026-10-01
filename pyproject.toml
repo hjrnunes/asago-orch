@@ -20,6 +20,7 @@ asago-orch = "asago_orch.__main__:main"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.6,<8",
     "pytest>=8.0",
     "ruff>=0.6",
 ]

@@ -161,6 +161,59 @@ running stage's child process group, records the stage and run as
 `130` for SIGINT). Configuration and usage errors also exit nonzero
 (`argparse` uses `2`).
 
+## Stage coverage
+
+Add `--coverage` to `run` to record which producer and consumer code the run
+executes. The flag runs each selected component subprocess stage (`generate`
+and `author`) under coverage.py, measuring the component's installed package
+in the component's own environment:
+
+```bash
+uv run asago-orch run --target klarna --coverage
+uv run asago-orch coverage report <run-id> [<run-id> ...] [--out DIR]
+```
+
+Without the flag nothing changes: commands, environment, records, and
+fingerprints stay as they were.
+
+- **Set-up.** The producer environment already has coverage.py through its dev
+  group. For an interpreter that cannot import it (the consumer), run
+  `./scripts/setup-coverage.sh` once. The script installs coverage.py with
+  `uv pip install --target` into `.runtime/coverage/pyX.Y` (override with
+  `ASAGO_ORCH_COVERAGE_TOOLS`), so it changes no component environment or lock
+  file. `run --coverage` probes every selected stage before it creates the run
+  and exits with an error that names the missing piece.
+- **Capture.** orch starts the component's interpreter on
+  `src/asago_orch/stage_coverage/worker.py`, which starts coverage.py and runs
+  the stage's console script in the same process. The measurement covers
+  threads, ignores the component's own coverage settings, and saves when the
+  process exits, including after SIGTERM. `author` starts one process per
+  scenario, and each process writes its own data file (parallel mode).
+- **Record.** Data lands in `runs/<run-id>/stages/<stage>/coverage/` as
+  `.coverage.*` files. `stage.json` gains a `coverage` block (`enabled`,
+  package, interpreter, Python and coverage.py versions, and the owner's commit
+  and dirty-diff digest); the block is absent when coverage is off. `argv`
+  keeps the unwrapped stage command, and `run.json` notes the covered stages.
+  Reused stages carry no coverage block.
+- **Report.** `asago-orch coverage report` combines the data of the given runs
+  (without editing them) in the component's interpreter and writes
+  `coverage-report.json` and `coverage-summary.txt` to `--out` (default
+  `.runtime/coverage-report/`). The JSON lists, per component, the commit, the
+  checkout, per-module totals, and each module's executed and missing line
+  numbers, mapped to files in the component checkout. Modules that no process
+  imported appear with zero executed lines. Data from different commits (or
+  different uncommitted diffs) of one component becomes separate entries. The
+  command refuses to run when the checkout is not at the commit that
+  produced the data, because the line numbers would not match; check out the
+  recorded commit (for example in a `git worktree` selected with the
+  repository's `path_env`) and run it again.
+
+Coverage.py slows CPU-bound Python (typically 1.2 to 2 times with the C
+tracer) and adds about a second per process. The default stage timeout is
+3600 seconds; pass `--timeout` when a covered stage needs more. Coverage
+measures only the stage's own process; Python child processes that a
+component starts are not measured.
+
 ## Run records
 
 Every run gets a new identifier. The hub never edits an existing run:

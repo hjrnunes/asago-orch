@@ -76,6 +76,7 @@ class StageRecord:
     subprocesses: list[dict[str, Any]] = field(default_factory=list)
     items: list[dict[str, Any]] = field(default_factory=list)
     runner_pid: int | None = None
+    coverage: dict[str, Any] | None = None
 
     def to_document(self) -> dict[str, Any]:
         document = {
@@ -103,6 +104,10 @@ class StageRecord:
         # Only a running record names its process, for abandoned-record checks.
         if self.runner_pid is not None:
             document["runner_pid"] = self.runner_pid
+        # Present only when the stage ran under coverage, so records of
+        # ordinary runs keep their earlier shape.
+        if self.coverage is not None:
+            document["coverage"] = dict(self.coverage)
         return document
 
 
