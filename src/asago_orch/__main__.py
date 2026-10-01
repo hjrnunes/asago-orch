@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from asago_orch.config import ConfigError, ProjectsConfig, Tool, load_config
+from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, abandoned, read_run
@@ -239,6 +240,10 @@ def command_doctor(args: argparse.Namespace) -> int:
             print(f"  {key:10s} MISSING VENV {repository.interpreter}")
         else:
             print(f"  {key:10s} ok  {repository.path}")
+            extras = check_repository_extras(repository)
+            problems.extend(extras.problems)
+            for line in extras.lines:
+                print(line)
 
     problems.extend(_check_contract_parity(config))
 

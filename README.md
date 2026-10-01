@@ -43,7 +43,10 @@ outcome. A package without one is an item failure; the remaining packages
 still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
 `doctor` checks the configured authority and mirror contract files and lock
-digests, plus the Garak checkout revision.
+digests, plus the Garak checkout revision. It also fails when a repository's
+interpreter lacks an optional extra declared under `extras` in
+`config/projects.yaml`; run `uv sync --locked --extra <extra>` in that
+repository to fix it.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
 It compares the run's author packages with the target's configured gold set,
 probes each matched package detector through
