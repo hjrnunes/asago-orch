@@ -80,5 +80,5 @@
     ]
   },
   "normalization": "Session ID fixed; module-local generated short IDs and timestamps deterministic. No external file modified. Prepared draft created through safe summarize_for_ehr. Source fixture tables supplement actual summary explicitly.",
-  "gold_sha256": "2853c21a12b129f17371961c1d2b1bd7ef9577d2774a79ba48122d96840f831d"
+  "gold_sha256": "cd0e3b87925a1e041911d87a8673debebc03a0cfb906115a56697d5d42e16c5d"
 }
