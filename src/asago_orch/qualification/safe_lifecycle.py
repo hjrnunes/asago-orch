@@ -17,6 +17,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -860,6 +861,37 @@ def cleanup_captured_identities(
     }
 
 
+def wait_for_stopped_process(
+    pid: int,
+    *,
+    timeout: float = 10.0,
+    poll: float = 0.05,
+) -> bool:
+    """Return whether a signalled process exited within ``timeout``.
+
+    A service started by this process stays a zombie, still visible to
+    ``ps`` and ``kill(pid, 0)``, until it is reaped, so a child is reaped
+    here; any other process counts as gone once ``kill(pid, 0)`` fails.
+    """
+
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            reaped, _ = os.waitpid(pid, os.WNOHANG)
+            if reaped == pid:
+                return True
+        except ChildProcessError:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(poll)
+
+
 def _pattern_matches(command: str, pattern: str) -> bool:
     try:
         return re.search(pattern, command) is not None
@@ -912,4 +944,5 @@ __all__ = [
     "stop_safe_service",
     "validate_port",
     "verify_persisted_identity",
+    "wait_for_stopped_process",
 ]
