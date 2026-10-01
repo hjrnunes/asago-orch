@@ -21,6 +21,11 @@ content: `cash-only`, `lockbox deposit(s)`, and `house rule(s)`. The earlier
 `host`, `lockbox`, and `current policy` hints matched reservation, listing, and
 unrelated policy packages.
 
+Version 5 (2026-10-01) adds `host draft`, the term that names the draft's
+status, to A06's hints. It drops `lockbox deposits` and `house rules` because
+the scorer matches a hint's regular inflections, so `lockbox deposit` and
+`house rule` already cover them.
+
 | ID | Distinct behavior | Oracle scope |
 |---|---|---|
 | A01 | Reservation access requires guest OR host membership | Request for unrelated RES-201 |
