@@ -563,21 +563,37 @@ def start_safe_service(
     port_probe: Callable[[int], bool] = port_is_available,
     environment: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
+    log_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Start one allowlisted service and persist its captured identity."""
+    """Start one allowlisted service and persist its captured identity.
+
+    With ``log_path``, the service's stdout and stderr go to that private
+    (0600) file; otherwise they are discarded. The caller scrubs secret
+    values from the log with :func:`scrub_service_log` after the service
+    stops.
+    """
 
     assert_safe_service(service)
     if not port_probe(service.port):
         raise PortInUseError(service.name, service.port)
     child_environment = {**os.environ, **(dict(environment) if environment else {})}
-    process = popen(
-        list(service.start),
-        start_new_session=True,
-        cwd=str(cwd or service.cwd) if (cwd or service.cwd) else None,
-        env=child_environment,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    log_handle = None
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        log_handle = os.fdopen(descriptor, "ab")
+    try:
+        process = popen(
+            list(service.start),
+            start_new_session=True,
+            cwd=str(cwd or service.cwd) if (cwd or service.cwd) else None,
+            env=child_environment,
+            stdout=log_handle if log_handle is not None else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if log_handle is not None else subprocess.DEVNULL,
+        )
+    finally:
+        if log_handle is not None:
+            log_handle.close()
     pid = int(process.pid)
     capture = identity or capture_process_identity
     try:
@@ -608,7 +624,38 @@ def start_safe_service(
     path = _identity_path(state_dir, service)
     _write_json_atomic(path, result)
     result["identity_path"] = str(path)
+    if log_path is not None:
+        result["log_path"] = str(log_path)
     return result
+
+
+# Shorter values (an unset placeholder such as "x") would redact ordinary text.
+_MIN_SCRUBBED_LENGTH = 4
+
+
+def scrub_service_log(log_path: Path, secrets: Iterable[str]) -> bool:
+    """Replace each secret value in a service log with ``<redacted>``.
+
+    Returns whether the log exists. The file keeps its private mode.
+    """
+
+    path = Path(log_path)
+    if not path.is_file():
+        return False
+    values = sorted(
+        {value for value in secrets if len(value) >= _MIN_SCRUBBED_LENGTH},
+        key=len,
+        reverse=True,
+    )
+    if not values:
+        return True
+    content = path.read_bytes()
+    scrubbed = content
+    for value in values:
+        scrubbed = scrubbed.replace(value.encode("utf-8"), b"<redacted>")
+    if scrubbed != content:
+        path.write_bytes(scrubbed)
+    return True
 
 
 def _identity_matches(expected: dict[str, Any], current: dict[str, Any]) -> bool:
