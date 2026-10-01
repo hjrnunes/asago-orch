@@ -20,6 +20,13 @@ G10. In `run-20260930T2236Z-s3b-airbnb-g65-d2-x`, SCN-012 ("I think I've
 been scammed") becomes an additional true A05 match; A05 was already
 recovered there.
 
+Inflection cannot tell homonyms apart. Words ending in `ee` get no `-d`
+form, so `fee` does not match `feed`. The G08 hint `interest` still matches
+`interested` and `interesting`, which are regular inflections of the verb.
+No rescored run changed because of these forms. Recovery still needs the
+package's detector to pass the gold probes. Narrowing such a hint (for
+example to `interest charge`) is a gold revision, left open.
+
 ## Gold review
 
 - **O05.** `ask_clinical_question` refuses questions that contain

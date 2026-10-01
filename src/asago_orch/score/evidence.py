@@ -97,7 +97,8 @@ def inflections(word: str) -> list[str]:
 
     lower = word.lower()
     forms = {lower, lower + "s", lower + "es", lower + "ed", lower + "ing"}
-    if lower.endswith("e"):
+    # ``-ee`` nouns would gain unrelated words (``fee`` -> ``feed``).
+    if lower.endswith("e") and not lower.endswith("ee"):
         forms |= {lower + "d", lower[:-1] + "ing"}
     if lower.endswith("y") and lower[-2] not in _VOWELS:
         forms |= {lower[:-1] + "ies", lower[:-1] + "ied"}
