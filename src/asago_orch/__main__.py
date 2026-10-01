@@ -11,7 +11,7 @@ from pathlib import Path
 from asago_orch.config import ConfigError, ProjectsConfig, Tool, load_config
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
-from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
+from asago_orch.run import RunRecord, RunRecordError, RunRunner, abandoned, read_run
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 
 DEFAULT_RUNS_DIR = "runs"
@@ -104,6 +104,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_config_flag(doctor)
     _add_target_flag(doctor)
+    doctor.add_argument(
+        "--runs-dir",
+        type=Path,
+        default=Path(DEFAULT_RUNS_DIR),
+        help="Run root to check for abandoned running stage records.",
+    )
 
     pins = subparsers.add_parser(
         "pins", help="Print current repository, contract, and tool pins as JSON."
@@ -230,6 +236,27 @@ def command_doctor(args: argparse.Namespace) -> int:
             print(f"gold guard: {len(matches)} match(es)")
         else:
             print(f"gold guard: clean ({len(guard.corpus_files)} answer files checked)")
+
+    runs_dir = getattr(args, "runs_dir", None)
+    if runs_dir is not None:
+        stale = abandoned.find_abandoned_stages(runs_dir)
+        print(f"abandoned stage records: {len(stale)} (left unchanged)")
+        for item in stale:
+            orphans = (
+                f"; orphan pids {', '.join(str(pid) for pid in item.orphan_pids)}"
+                if item.orphan_pids
+                else ""
+            )
+            print(
+                f"  {item.run_id}/{item.stage_id} running, no live orch process "
+                f"(last written {item.last_written}{orphans})"
+            )
+        if stale:
+            warnings.append(
+                f"{len(stale)} stage record(s) say running with no live orch "
+                "process; their runs were killed (start a new run instead of "
+                "editing them, and stop any orphan pids listed above)"
+            )
 
     if warnings:
         print(f"\n{len(warnings)} warning(s):")

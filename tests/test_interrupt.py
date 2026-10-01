@@ -214,3 +214,102 @@ def test_second_signal_during_cleanup_is_ignored() -> None:
                 time.sleep(0.1)
                 cleaned = True
     assert cleaned
+
+
+def _stage_file(runs: Path, run_id: str, stage_id: str, **fields) -> Path:
+    path = runs / run_id / "stages" / stage_id / "stage.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"id": stage_id, **fields}), encoding="utf-8")
+    return path
+
+
+def test_abandoned_report_flags_running_records_without_a_live_process(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.run.abandoned import find_abandoned_stages
+
+    runs = tmp_path / "runs"
+    _stage_file(runs, "run-dead", "generate", status="running")
+    _stage_file(runs, "run-pid", "author", status="running", runner_pid=4242)
+    _stage_file(runs, "run-orch", "author", status="running")
+    _stage_file(runs, "run-orphan", "execute", status="running", runner_pid=7)
+    _stage_file(runs, "run-done", "generate", status="failed")
+    _stage_file(runs, "legacy", "generate", status="running")
+    processes = [
+        (4242, "/venv/bin/python -m asago_orch run --target klarna"),
+        (6161, "/venv/bin/asago-orch run --run-id run-orch --target klarna"),
+        (5151, "/venv/bin/python launcher --run-dir /x/runs/run-orphan/stages/e"),
+        (5252, "/venv/bin/python launcher --run-dir /x/runs/run-orphaned/stages/e"),
+    ]
+
+    abandoned = find_abandoned_stages(runs, processes=processes)
+
+    assert [(item.run_id, item.stage_id, item.orphan_pids) for item in abandoned] == [
+        ("run-dead", "generate", ()),
+        ("run-orphan", "execute", (5151,)),
+    ]
+    assert abandoned[0].path == runs / "run-dead" / "stages" / "generate" / (
+        "stage.json"
+    )
+
+
+def test_abandoned_report_ignores_a_reused_pid_running_another_command(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.run.abandoned import find_abandoned_stages
+
+    runs = tmp_path / "runs"
+    _stage_file(runs, "run-a", "generate", status="running", runner_pid=4242)
+
+    abandoned = find_abandoned_stages(runs, processes=[(4242, "/usr/bin/vim notes")])
+
+    assert [(item.run_id, item.stage_id) for item in abandoned] == [
+        ("run-a", "generate")
+    ]
+
+
+def test_running_stage_record_names_the_runner_pid(tmp_path: Path) -> None:
+    config = _in_process_config(tmp_path)
+    ledger = _ledger(config, tmp_path, "pid")
+    seen: list[dict] = []
+
+    def observe(stage, run) -> None:
+        path = run.stage_dir(stage.id) / "stage.json"
+        seen.append(json.loads(path.read_text(encoding="utf-8")))
+
+    RunRunner(config, ledger, in_process={"generate": observe}).execute(
+        to_stage="generate"
+    )
+
+    assert seen[0]["status"] == "running"
+    assert seen[0]["runner_pid"] == os.getpid()
+    final = json.loads(
+        (ledger.stage_dir("generate") / "stage.json").read_text(encoding="utf-8")
+    )
+    assert "runner_pid" not in final
+
+
+def test_doctor_reports_abandoned_records_without_changing_them(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from asago_orch import __main__ as cli
+    from asago_orch.run import abandoned
+
+    config_path, _ = _sleeper_config(tmp_path)
+    runs = tmp_path / "runs"
+    stage = _stage_file(runs, "run-dead", "generate", status="running")
+    before = (stage.read_bytes(), stage.stat().st_mtime_ns)
+    monkeypatch.setattr(abandoned, "list_processes", lambda: [])
+
+    args = cli.build_parser().parse_args(
+        ["doctor", "--config", str(config_path), "--runs-dir", str(runs)]
+    )
+    cli.command_doctor(args)
+
+    output = capsys.readouterr().out
+    warnings, _, problems = output.partition("problem(s):")
+    assert "abandoned stage records: 1 (left unchanged)" in output
+    assert "run-dead/generate running, no live orch process" in output
+    assert "running with no live orch process" in warnings
+    assert "no live orch process" not in problems
+    assert (stage.read_bytes(), stage.stat().st_mtime_ns) == before

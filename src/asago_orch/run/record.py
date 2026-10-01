@@ -75,9 +75,10 @@ class StageRecord:
     loop_guard_override: bool = False
     subprocesses: list[dict[str, Any]] = field(default_factory=list)
     items: list[dict[str, Any]] = field(default_factory=list)
+    runner_pid: int | None = None
 
     def to_document(self) -> dict[str, Any]:
-        return {
+        document = {
             "id": self.id,
             "owner": self.owner,
             "mode": self.mode,
@@ -99,6 +100,10 @@ class StageRecord:
             "subprocesses": list(self.subprocesses),
             "items": list(self.items),
         }
+        # Only a running record names its process, for abandoned-record checks.
+        if self.runner_pid is not None:
+            document["runner_pid"] = self.runner_pid
+        return document
 
 
 @dataclass

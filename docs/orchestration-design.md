@@ -142,8 +142,16 @@ were cut short with `interrupted: true`, sets the run `outcome` to
 `interrupted`, and exits with `128` plus the signal number. Later stages stay
 `not_attempted`. An interrupted stage is neither readable nor reusable and
 does not count toward the loop guard, because an operator stop says nothing
-about the stage input. A SIGKILL leaves the stage `running`; see abandoned
-records below.
+about the stage input.
+
+A SIGKILL or crash still leaves a stage `running`. While a stage runs, its
+record carries `runner_pid`, the orch process id; the terminal record drops
+it. `asago-orch doctor --runs-dir <runs>` lists every `running` record (outside
+`runs/legacy/`) whose run has no live orch process, meaning neither
+`runner_pid` nor an orch command line naming the run id is alive. It also lists
+orphan pids: other processes whose command line still names the run. The
+report is a warning, reads `ps` and the records only, and never edits a
+record.
 
 A run directory is never reused
 or edited to represent a new attempt. `runs/legacy/` is read-only historical
