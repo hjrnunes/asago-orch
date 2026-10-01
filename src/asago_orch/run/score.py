@@ -216,6 +216,15 @@ class ScoreRunner:
             }
         return inputs
 
+    def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
+        """Return the judge profile, when reply probes are judged."""
+
+        probe = self.settings(stage).probe
+        if not probe.judge_enabled:
+            return {}
+        assert probe.judge_profile is not None and probe.profiles_file is not None
+        return {"judge": (probe.judge_profile, probe.profiles_file)}
+
     def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         settings = self.settings(stage)
         work = (

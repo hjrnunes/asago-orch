@@ -126,6 +126,12 @@ class ExecuteRunner:
             ),
         }
 
+    def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
+        """Return the model profile the launcher resolves for target and judge."""
+
+        settings = self.settings(stage)
+        return {"profile": (settings.profile, settings.profiles_file)}
+
     def settings(self, stage: Stage) -> ExecuteSettings:
         """Resolve every configured path without checking tool presence."""
 

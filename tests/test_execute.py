@@ -610,3 +610,25 @@ def test_execute_with_every_package_failing_stays_failed(tmp_path: Path) -> None
     assert ledger.stage("execute").status == "failed"
     assert ledger.stage("execute").failure["failed_ids"] == ["SCN-001", "SCN-002"]
     assert ledger.outcome == "failed"
+
+
+def test_execute_fingerprint_follows_the_profile_entry(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    runner = _runner(config, ledger, (), [])
+    stage = config.stage("execute")
+    execute = runner.in_process["execute"]
+    name, path = execute.fingerprint_profiles(stage)["profile"]
+    assert name == stage.settings.get("profile", "gemma4-oc")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entry = {"base_url": "http://m.invalid", "model": "m", "api_key": "k"}
+    path.write_text(yaml.safe_dump({name: entry}), encoding="utf-8")
+    baseline = runner._stage_fingerprint(stage, [])
+
+    path.write_text(
+        yaml.safe_dump({name: entry, "unrelated": {"model": "x"}}), encoding="utf-8"
+    )
+    unrelated = runner._stage_fingerprint(stage, [])
+    path.write_text(yaml.safe_dump({name: {**entry, "timeout": 9}}), encoding="utf-8")
+
+    assert runner._stage_fingerprint(stage, []) not in {baseline, unrelated}
