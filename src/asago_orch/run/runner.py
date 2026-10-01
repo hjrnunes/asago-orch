@@ -690,6 +690,7 @@ class RunRunner:
             log_path=str(log_path),
             fingerprint=fingerprint,
             loop_guard_override=loop_guard_override,
+            runner_pid=os.getpid(),
         )
         self.ledger.record(record)
         started = time.monotonic()

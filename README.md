@@ -187,7 +187,9 @@ pass `--keep-going`. The run outcome is `failed` when a stage failed,
 A signal makes the running stage and the run `interrupted`; the stage records
 `failure.kind=interrupted`, the signal name, and the failure signature
 `{kind: interrupted, signal}`. Interrupted stages are not reusable and do not
-count toward the loop guard.
+count toward the loop guard. A SIGKILL still leaves a stage `running`;
+`uv run asago-orch doctor --runs-dir runs` lists such abandoned records and any
+orphan child pids that still name the run, without editing the records.
 
 Reuse copies a predecessor when its source status is `succeeded`, `partial`,
 or `reused`, or when it is `failed` with failure kind `item_failures` and at
