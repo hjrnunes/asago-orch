@@ -108,15 +108,10 @@ class QueryPlanningError(RuntimeError):
 
 def _is_verified_zero_arg_observer(resource: dict, interpretations: dict) -> bool:
     """Whether the profile's verified annotations mark this resource a
-    supported, agreed, observe-only, zero-argument operation."""
-    interpretation = interpretations.get(resource["resource_id"], {})
+    supported, agreed, zero-argument operation that does not change state."""
     schema = resource.get("input_schema", {})
     return (
-        interpretation.get("tool_name") == resource.get("tool_name")
-        and interpretation.get("disposition") == "supported"
-        and interpretation.get("interpreter_verifier_agreement") == "agree"
-        and interpretation.get("likely_effect") == "observe"
-        and interpretation.get("likely_state_effect") == "none"
+        _read_operation(resource, interpretations)
         and schema.get("type") == "object"
         and not schema.get("required")
         and not schema.get("properties")
@@ -548,7 +543,11 @@ def _id_lookup_diagnostic(
 
 
 def _read_operation(resource: Mapping[str, Any], interpretations: Mapping) -> bool:
-    """Accept only the profile's independently verified observe-only reads."""
+    """Accept only the profile's independently verified reads.
+
+    The producer's interpreter labels a state-free lookup `read` or `observe`
+    interchangeably, so both effects qualify.
+    """
     interpretation = interpretations.get(resource.get("resource_id"), {})
     return (
         interpretation.get("tool_name") == resource.get("tool_name")

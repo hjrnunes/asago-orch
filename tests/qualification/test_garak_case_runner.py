@@ -88,6 +88,23 @@ def test_state_observer_selection_uses_verified_effect_not_tool_name():
         select_state_observer(profile)
 
 
+def test_state_observer_selection_accepts_a_read_effect_without_state_change():
+    profile = _zero_arg_observer_profile()
+    profile["interpretations"][0]["likely_effect"] = "read"
+    assert select_state_observer(profile)["tool_name"] == "get_state_summary"
+    assert (
+        select_named_state_observer(profile, "get_state_summary")["resource_id"]
+        == "r-summary"
+    )
+
+
+def test_state_observer_selection_stays_ambiguous_across_read_and_observe():
+    profile = _zero_arg_observer_profile(second_observer=True)
+    profile["interpretations"][2]["likely_effect"] = "read"
+    with pytest.raises(ValueError, match="exactly one"):
+        select_state_observer(profile)
+
+
 def _zero_arg_observer_profile(*, second_observer: bool = False) -> dict:
     """A profile with one (or two) verified zero-argument state observers."""
     resources = [
