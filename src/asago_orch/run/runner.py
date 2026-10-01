@@ -21,6 +21,11 @@ from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.run.discover import DiscoveryError
 from asago_orch.run.execute import ExecuteError
+from asago_orch.run.profiles import (
+    argv_profile_names,
+    argv_profiles_file,
+    profile_fingerprint,
+)
 from asago_orch.run.record import (
     STAGE_FILENAME,
     RunRecord,
@@ -834,6 +839,10 @@ class RunRunner:
             except ConfigError as exc:
                 # The stage run reports the same error as a config failure.
                 document["extra_inputs"] = {"error": str(exc)}
+        # Stages without a model profile keep their earlier fingerprint form.
+        profiles = self._profile_fingerprint(stage)
+        if profiles:
+            document["profiles"] = profiles
         canonical = json.dumps(
             document,
             ensure_ascii=True,
@@ -841,6 +850,49 @@ class RunRunner:
             separators=(",", ":"),
         ).encode("utf-8")
         return hashlib.sha256(canonical).hexdigest()
+
+    def _profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
+        """Return value-free digests of the model profiles a stage resolves."""
+
+        if stage.mode == "in_process":
+            selector = getattr(
+                self.in_process.get(stage.id), "fingerprint_profiles", None
+            )
+            if not callable(selector):
+                return {}
+            try:
+                return profile_fingerprint(selector(stage))
+            except ConfigError as exc:
+                return {"error": str(exc)}
+
+        template = [
+            *stage.argv,
+            *(str(value) for value in self.extra_argv.get(stage.id, ())),
+        ]
+        names = argv_profile_names(template)
+        if not names:
+            return {}
+        configured_file = argv_profiles_file(template)
+        if configured_file is None:
+            return {
+                flag: {"name": name, "entry_sha256": None, "status": "no_file"}
+                for flag, name in sorted(names.items())
+            }
+        try:
+            resolved = Path(
+                stage.resolve_value(
+                    configured_file,
+                    self.config,
+                    target_bundle=self.target_bundle,
+                )
+            )
+        except ConfigError as exc:
+            return {"error": str(exc)}
+        if not resolved.is_absolute():
+            resolved = self._cwd(stage) / resolved
+        return profile_fingerprint(
+            {flag: (name, resolved) for flag, name in names.items()}
+        )
 
     def _repository_state(self, key: str) -> dict[str, Any]:
         """Return a repository's commit, dirty flag, and dirty-diff digest."""

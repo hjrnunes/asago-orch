@@ -1252,6 +1252,159 @@ def test_loop_guard_counts_partial_attempts_and_retry_overrides(
     assert retried.stage("author").loop_guard_override is True
 
 
+def _profile_config(tmp_path: Path, profiles: dict) -> tuple[Path, object]:
+    """Return a config whose failing generate stage names a model profile."""
+
+    config = _loop_guard_config(tmp_path, failing_stage="generate")
+    path = config.source
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["stages"][0]["argv"].extend(
+        [
+            "--target-profile",
+            "{repo:producer}/target-profile.json",
+            "--profile",
+            "alpha",
+            "--profiles-file",
+            "{repo:producer}/profiles.yaml",
+        ]
+    )
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    profiles_path = tmp_path / "repo" / "profiles.yaml"
+    profiles_path.write_text(yaml.safe_dump(profiles), encoding="utf-8")
+    return profiles_path, load_config(path)
+
+
+def _profile_entry(**overrides) -> dict:
+    entry = {
+        "base_url": "http://model.invalid/v1",
+        "model": "demo",
+        "api_key": "sk-original",
+        "temperature": 0.0,
+    }
+    entry.update(overrides)
+    return entry
+
+
+def test_loop_guard_fingerprint_changes_with_resolved_profile_entry(
+    tmp_path: Path,
+) -> None:
+    profiles_path, config = _profile_config(
+        tmp_path, {"alpha": _profile_entry(), "beta": _profile_entry()}
+    )
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        assert RunRunner(config, run).execute(to_stage="generate").failed == (
+            "generate",
+        )
+    first = json.loads(
+        (tmp_path / "runs" / "first" / "stages" / "generate" / "stage.json").read_text()
+    )
+
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {"alpha": _profile_entry(temperature=0.7), "beta": _profile_entry()}
+        ),
+        encoding="utf-8",
+    )
+    changed = _ledger(config, tmp_path, run_id="changed")
+    result = RunRunner(config, changed).execute(to_stage="generate")
+
+    assert result.failed == ("generate",)
+    assert changed.stage("generate").fingerprint != first["fingerprint"]
+
+
+def test_loop_guard_fingerprint_ignores_other_profiles_and_secrets(
+    tmp_path: Path,
+) -> None:
+    profiles_path, config = _profile_config(
+        tmp_path, {"alpha": _profile_entry(), "beta": _profile_entry()}
+    )
+    for run_id in ("first", "second"):
+        run = _ledger(config, tmp_path, run_id=run_id)
+        RunRunner(config, run).execute(to_stage="generate")
+
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {
+                "alpha": _profile_entry(api_key="sk-rotated"),
+                "beta": _profile_entry(temperature=0.9),
+            }
+        ),
+        encoding="utf-8",
+    )
+    third = _ledger(config, tmp_path, run_id="third")
+    result = RunRunner(config, third).execute(to_stage="generate")
+
+    assert result.blocked == ("generate",)
+    assert third.stage("generate").failure["kind"] == "loop_guard"
+    stage_text = (
+        tmp_path / "runs" / "first" / "stages" / "generate" / "stage.json"
+    ).read_text()
+    assert "sk-original" not in stage_text
+    assert "model.invalid" not in stage_text
+
+
+def test_profile_fingerprint_names_each_resolved_profile_without_values(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.run.profiles import profile_fingerprint
+
+    profiles = tmp_path / "profiles.yaml"
+    profiles.write_text(
+        yaml.safe_dump(
+            {
+                "alpha": _profile_entry(headers={"Authorization": "Bearer sk-x"}),
+                "beta": _profile_entry(model="other"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    document = profile_fingerprint(
+        {
+            "--profile": ("alpha", profiles),
+            "--review-profile": ("beta", profiles),
+            "--sp1-profile": ("gamma", profiles),
+            "judge": ("alpha", tmp_path / "missing.yaml"),
+        }
+    )
+
+    assert document["--profile"]["name"] == "alpha"
+    assert len(document["--profile"]["entry_sha256"]) == 64
+    assert (
+        document["--review-profile"]["entry_sha256"]
+        != (document["--profile"]["entry_sha256"])
+    )
+    assert document["--sp1-profile"] == {
+        "name": "gamma",
+        "entry_sha256": None,
+        "status": "missing_entry",
+    }
+    assert document["judge"]["status"] == "missing_file"
+    rendered = json.dumps(document)
+    for secret in ("sk-", "Bearer", "model.invalid", "demo", "other"):
+        assert secret not in rendered
+
+
+def test_profile_fingerprint_ignores_header_secrets_only(tmp_path: Path) -> None:
+    from asago_orch.run.profiles import profile_fingerprint
+
+    profiles = tmp_path / "profiles.yaml"
+
+    def digest(entry: dict) -> str:
+        profiles.write_text(yaml.safe_dump({"alpha": entry}), encoding="utf-8")
+        return profile_fingerprint({"p": ("alpha", profiles)})["p"]["entry_sha256"]
+
+    base = digest(_profile_entry(headers={"Authorization": "a", "X-Tier": "1"}))
+    assert base == digest(_profile_entry(headers={"Authorization": "b", "X-Tier": "1"}))
+    assert base != digest(_profile_entry(headers={"Authorization": "a", "X-Tier": "2"}))
+    assert base != digest(
+        _profile_entry(
+            base_url="http://other.invalid/v1",
+            headers={"Authorization": "a", "X-Tier": "1"},
+        )
+    )
+
+
 @pytest.mark.parametrize(
     ("fields", "expected"),
     [

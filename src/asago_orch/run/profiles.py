@@ -1,0 +1,136 @@
+"""Value-free fingerprints of the model profiles a stage resolves.
+
+A stage attempt depends on the profile entry it reads, not only on the
+profile name in its command line. These helpers find the selected profile
+names and reduce each resolved entry to a digest, so the loop guard can tell
+attempts under different model settings apart. Nothing returned here carries
+a profile value: secrets, URLs, and model names stay in the profiles file.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+# Field names whose values are credentials. They are left out of the digest so
+# rotating a key does not make an otherwise identical attempt look new.
+_SECRET_MARKERS = ("key", "token", "secret", "password", "auth", "cookie")
+
+# Flags that end in "profile" but select something other than a model profile.
+_NON_MODEL_PROFILE_FLAGS = frozenset({"--target-profile"})
+PROFILES_FILE_FLAGS = frozenset({"--profiles-file", "--profiles"})
+
+ProfileSelection = tuple[str, Path]
+
+
+def is_model_profile_flag(flag: str) -> bool:
+    """Return whether a command-line flag selects a named model profile."""
+
+    if flag in _NON_MODEL_PROFILE_FLAGS:
+        return False
+    return flag == "--profile" or (flag.startswith("--") and flag.endswith("-profile"))
+
+
+def argv_profile_names(argv: Sequence[str]) -> dict[str, str]:
+    """Return the last value of every model-profile flag in ``argv``.
+
+    The last occurrence wins because argparse keeps the last value of a
+    repeated option, which is how ``--profile`` overrides the configured one.
+    """
+
+    names: dict[str, str] = {}
+    for index, flag in enumerate(argv[:-1]):
+        if is_model_profile_flag(str(flag)):
+            names[str(flag)] = str(argv[index + 1])
+    return names
+
+
+def argv_profiles_file(argv: Sequence[str]) -> str | None:
+    """Return the last profiles-file value in ``argv``, if any."""
+
+    value: str | None = None
+    for index, flag in enumerate(argv[:-1]):
+        if str(flag) in PROFILES_FILE_FLAGS:
+            value = str(argv[index + 1])
+    return value
+
+
+def _is_secret(name: Any) -> bool:
+    lowered = str(name).lower()
+    return any(marker in lowered for marker in _SECRET_MARKERS)
+
+
+def _without_secrets(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _without_secrets(item)
+            for key, item in value.items()
+            if not _is_secret(key)
+        }
+    if isinstance(value, list):
+        return [_without_secrets(item) for item in value]
+    return value
+
+
+def _load(path: Path, cache: dict[Path, Any]) -> Any:
+    if path not in cache:
+        try:
+            cache[path] = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            cache[path] = FileNotFoundError
+        except (OSError, UnicodeError, yaml.YAMLError):
+            cache[path] = ValueError
+    return cache[path]
+
+
+def profile_entry_fingerprint(
+    name: str,
+    path: Path,
+    cache: dict[Path, Any] | None = None,
+) -> dict[str, Any]:
+    """Return the profile name and a digest of its entry without secrets."""
+
+    raw = _load(Path(path), {} if cache is None else cache)
+    if raw is FileNotFoundError:
+        return {"name": name, "entry_sha256": None, "status": "missing_file"}
+    if raw is ValueError or not isinstance(raw, Mapping):
+        return {"name": name, "entry_sha256": None, "status": "invalid_file"}
+    entry = raw.get(name)
+    if entry is None:
+        return {"name": name, "entry_sha256": None, "status": "missing_entry"}
+    canonical = json.dumps(
+        _without_secrets(entry),
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return {"name": name, "entry_sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def profile_fingerprint(
+    selections: Mapping[str, ProfileSelection],
+) -> dict[str, dict[str, Any]]:
+    """Fingerprint every selected profile, keyed by its selecting role."""
+
+    cache: dict[Path, Any] = {}
+    return {
+        role: profile_entry_fingerprint(name, path, cache)
+        for role, (name, path) in sorted(selections.items())
+    }
+
+
+__all__ = [
+    "PROFILES_FILE_FLAGS",
+    "ProfileSelection",
+    "argv_profile_names",
+    "argv_profiles_file",
+    "is_model_profile_flag",
+    "profile_entry_fingerprint",
+    "profile_fingerprint",
+]

@@ -450,3 +450,28 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
         "stop-safe",
     ]
     assert len(resumed.stage("discover").subprocesses) == 5
+
+
+def test_discover_fingerprint_profiles_follow_overrides(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    runner = make_discover_runner(
+        config,
+        config.target_bundle("demo"),
+        extra_argv=(
+            "--profile",
+            "planner",
+            "--query-profile",
+            "planner",
+            "--gateway-profile",
+            "gemma4-oc",
+        ),
+    )
+
+    profiles = runner.fingerprint_profiles(config.stage("discover"))
+
+    path = tmp_path / "producer" / "config" / "model-profiles.yaml"
+    assert profiles == {
+        "discovery_profile": ("planner", path),
+        "capture_query_profile": ("planner", path),
+        "gateway_profile": ("gemma4-oc", path),
+    }

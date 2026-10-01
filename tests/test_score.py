@@ -2512,8 +2512,17 @@ def test_judge_settings_resolve_against_the_producer(tmp_path: Path) -> None:
     assert probe.profiles_file == producer / "config" / "profiles.yaml"
     inputs = runner.fingerprint_inputs(config.stage("score"))
     assert inputs["judge"]["profile"] == "gemma4-oc"
+    assert runner.fingerprint_profiles(config.stage("score")) == {
+        "judge": ("gemma4-oc", producer / "config" / "profiles.yaml")
+    }
     assert inputs["judge"]["profiles_sha256"] is None
     plain = _config(tmp_path)
+    assert (
+        make_score_runner(plain, plain.target_bundle(TARGET)).fingerprint_profiles(
+            plain.stage("score")
+        )
+        == {}
+    )
     assert "judge" not in make_score_runner(
         plain, plain.target_bundle(TARGET)
     ).fingerprint_inputs(plain.stage("score"))

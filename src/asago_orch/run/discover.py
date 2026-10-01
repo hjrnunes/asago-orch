@@ -185,6 +185,21 @@ class DiscoverRunner:
             "profiles_sha256": sha256_file(path) if path.is_file() else None,
         }
 
+    def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
+        """Return the model profiles discovery and capture resolve."""
+
+        options = self._options(stage)
+        producer = self.config.repository("producer")
+        path = self._profiles_path(producer.path, options["profiles_file"])
+        return {
+            role: (str(options[role]), path)
+            for role in (
+                "discovery_profile",
+                "capture_query_profile",
+                "gateway_profile",
+            )
+        }
+
     def _commands(
         self,
         stage: Stage,
