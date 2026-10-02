@@ -167,9 +167,16 @@ def component(tmp_path: Path):
     return load_config(config_path), checkout, tmp_path
 
 
-def _run(config, tmp_path: Path, run_id: str, *, coverage: bool):
+def _run(
+    config,
+    tmp_path: Path,
+    run_id: str,
+    *,
+    coverage: bool,
+    runs_root: Path | None = None,
+):
     ledger = RunRecord.create(
-        tmp_path / "runs",
+        runs_root if runs_root is not None else tmp_path / "runs",
         pins=capture_pins(config),
         config_digest=sha256_file(config.source),
         stage_ids=[stage.id for stage in config.stages],
@@ -244,6 +251,21 @@ def test_run_with_coverage_records_data_and_reports_lines(component) -> None:
     assert render_summary(report) == summary
     # The report reads run records without changing them.
     assert len(list((run_dir / "stages/author/coverage").glob(".coverage.*"))) == 2
+
+
+def test_coverage_data_lands_in_the_run_when_the_runs_root_is_relative(
+    component, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # orch's default runs root is relative, while the stage child runs in the
+    # component checkout.
+    config, checkout, tmp_path = component
+    monkeypatch.chdir(tmp_path)
+    run_dir = _run(config, tmp_path, "relative", coverage=True, runs_root=Path("runs"))
+
+    stage_dir = tmp_path / run_dir / "stages"
+    assert len(list((stage_dir / "generate/coverage").glob(".coverage.*"))) == 1
+    assert len(list((stage_dir / "author/coverage").glob(".coverage.*"))) == 2
+    assert not (checkout / "runs").exists()
 
 
 def test_report_refuses_a_checkout_at_another_commit(component) -> None:

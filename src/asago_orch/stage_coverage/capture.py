@@ -75,7 +75,11 @@ class StageCoverage:
         argv: Sequence[str],
         data_dir: Path,
     ) -> tuple[str, ...]:
-        """Return the command that runs ``argv`` under the coverage worker."""
+        """Return the command that runs ``argv`` under the coverage worker.
+
+        ``data_dir`` is resolved here because the worker runs in the
+        component checkout, not in orch's working directory.
+        """
 
         probe = self.probes[stage_id]
         return (
@@ -85,7 +89,7 @@ class StageCoverage:
             "--package",
             probe.package,
             "--data-dir",
-            str(data_dir),
+            str(Path(data_dir).resolve()),
             "--tool-dir",
             str(self.tool_dir) if self.tool_dir is not None else "",
             "--",
