@@ -225,6 +225,7 @@ def test_start_safe_service_persists_captured_identity_without_environment(
         },
         state_dir=tmp_path,
         environment={"OPENAI_API_KEY": "test-value-not-persisted"},
+        port_probe=lambda _port: True,
     )
 
     identity_path = Path(result["identity_path"])
@@ -279,6 +280,7 @@ def test_start_safe_service_uses_one_identity_file_per_service(
             popen=fake_popen,
             identity=fake_identity,
             state_dir=tmp_path,
+            port_probe=lambda _port: True,
         )
 
     assert (tmp_path / "klarna" / "process-identity.json").is_file()
