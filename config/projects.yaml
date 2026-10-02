@@ -135,12 +135,12 @@ contracts:
   - id: target-profile
     authority:
       repository: producer
-      lock: data/contracts/stpa-execution/CONTRACT.lock
+      lock: data/contracts/target-profile/CONTRACT.lock
     mirror:
       repository: consumer
       lock: contracts/target-profile/CONTRACT.lock
     files:
-      - authority: data/contracts/stpa-execution/target-profile-v1/schema.json
+      - authority: data/contracts/target-profile/target-profile-v1/schema.json
         mirror: contracts/target-profile/target-profile-v1/schema.json
         lock: target-profile-v1/schema.json
 
