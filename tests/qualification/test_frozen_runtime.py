@@ -638,6 +638,7 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
 
 
 def test_default_detector_adapter_runs_exact_source_in_docker(tmp_path: Path) -> None:
+    from asago_orch.docker_path import resolve_docker_path
     from asago_orch.qualification.artifact_package_runtime import load_artifact_package
     from asago_orch.qualification.detector_runtime_adapter import execute_detector
 
@@ -656,6 +657,6 @@ def test_default_detector_adapter_runs_exact_source_in_docker(tmp_path: Path) ->
 
     assert execution.status == "completed"
     assert execution.result["outcome"] == "detected"
-    assert execution.docker_argv[0] == "/usr/local/bin/docker"
+    assert execution.docker_argv[0] == resolve_docker_path()
     assert "--network" in execution.docker_argv
     assert "none" in execution.docker_argv

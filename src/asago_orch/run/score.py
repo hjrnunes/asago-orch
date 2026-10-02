@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.docker_path import DockerNotFoundError, resolve_docker_path
 from asago_orch.pins import sha256_file
 from asago_orch.qualification.frozen_judge_transport import JUDGE_PROMPT_VERSION
 from asago_orch.run.discover import CommandRunner, _setting
@@ -48,7 +49,6 @@ from asago_orch.score.report import ScoreInputs, render_markdown, score_run
 SCORE_FILENAME = "score.json"
 SCORE_MARKDOWN = "score.md"
 DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
-DEFAULT_DOCKER_PATH = "/usr/local/bin/docker"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
 _PLAN_ITEM = "<SCN-ID>"
@@ -165,9 +165,15 @@ class ScoreRunner:
             raise ConfigError(
                 "score probe_launcher must be an importable qualification module"
             )
-        docker_path = _setting(options, ("docker_path",), DEFAULT_DOCKER_PATH)
-        if not isinstance(docker_path, str) or not docker_path:
+        docker_path = _setting(options, ("docker_path",), None)
+        if docker_path is not None and (
+            not isinstance(docker_path, str) or not docker_path
+        ):
             raise ConfigError("score docker_path must be a non-empty string")
+        try:
+            docker_path = resolve_docker_path(docker_path)
+        except DockerNotFoundError as exc:
+            raise ConfigError(f"score: {exc}") from exc
         timeout = _setting(options, ("probe_timeout_s",), DEFAULT_PROBE_TIMEOUT_S)
         if (
             isinstance(timeout, bool)
