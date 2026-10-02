@@ -348,7 +348,7 @@ def test_contract_paths_point_into_the_configured_repositories(
     assert scenario.mirror.lock.is_relative_to(config.repository("consumer").path)
     target_profile = config.contracts[1]
     assert target_profile.files[0].authority.parts[-3:] == (
-        "stpa-execution",
+        "target-profile",
         "target-profile-v1",
         "schema.json",
     )
