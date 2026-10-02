@@ -57,7 +57,7 @@ rescore reuses its saved verdicts and makes no new judge calls.
 | Setting | Meaning |
 | --- | --- |
 | `probe_launcher` | Importable orch qualification module invoked with `python -m`. |
-| `docker_path` | Docker binary the probe command uses for the detector sandbox. |
+| `docker_path` | Optional. Preferred Docker binary for the detector sandbox. When it is absent or not executable, score uses the first `docker` on `PATH`, then the known macOS install locations, and fails with a config error when none exists. |
 | `probe_timeout_s` | Timeout for one probe command invocation (one package), including its judge calls. |
 | `judge.profile` | Optional. Model profile for the reply-probe judge; it must name the approved judge model (`gemma-4-26b-a4b-it`). Omit `judge` to leave response oracles in review without model calls. |
 | `judge.profiles_file` | Profiles file, relative to the producer checkout, as in `execute`. |

@@ -30,6 +30,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from asago_orch.docker_path import resolve_docker_path
+
 from . import orch_root
 from .frozen_judge_transport import (
     JUDGE_PROMPT_VERSION,
@@ -384,7 +386,7 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
         target_python=args.target_python,
         garak_checkout=args.garak_checkout,
         garak_python=args.garak_python,
-        docker_path=Path(args.docker_path),
+        docker_path=Path(resolve_docker_path(args.docker_path)),
         gateway_port=gateway_port,
         target_port=target_port,
         gateway_port_explicit=args.gateway_port is not None,
@@ -1080,7 +1082,7 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--target-python", type=Path, required=True)
     parser.add_argument("--garak-checkout", type=Path, required=True)
     parser.add_argument("--garak-python", type=Path, required=True)
-    parser.add_argument("--docker-path", default="/usr/local/bin/docker")
+    parser.add_argument("--docker-path", default=None)
     return parser
 
 

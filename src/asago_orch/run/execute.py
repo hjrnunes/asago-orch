@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.docker_path import DockerNotFoundError, resolve_docker_path
 from asago_orch.run.discover import CommandRunner, _run_command, _setting
 from asago_orch.run.record import RunRecord, sha256_file
 
@@ -27,7 +28,6 @@ PACKAGE_MANIFEST = "manifest.json"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILE = "gemma4-oc"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
-DEFAULT_DOCKER_PATH = "/usr/local/bin/docker"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 _INPUT_STAGE = "author"
 _PLAN_ITEM = "<SCN-ID>"
@@ -155,9 +155,15 @@ class ExecuteRunner:
         profile = _setting(options, ("profile",), DEFAULT_PROFILE)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        docker_path = _setting(options, ("docker_path",), DEFAULT_DOCKER_PATH)
-        if not isinstance(docker_path, str) or not docker_path:
+        docker_path = _setting(options, ("docker_path",), None)
+        if docker_path is not None and (
+            not isinstance(docker_path, str) or not docker_path
+        ):
             raise ConfigError("execute docker_path must be a non-empty string")
+        try:
+            docker_path = resolve_docker_path(docker_path)
+        except DockerNotFoundError as exc:
+            raise ConfigError(f"execute: {exc}") from exc
         timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
         if (
             isinstance(timeout, bool)

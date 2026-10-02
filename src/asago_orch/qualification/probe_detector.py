@@ -19,7 +19,7 @@ Usage::
 
     python -m asago_orch.qualification.probe_detector --package <dir> \
         --probes <probes.json> --output <results.json> \
-        [--docker-path /usr/local/bin/docker] \
+        [--docker-path <docker>] \
         [--judge-profile gemma4-oc --profiles-file <profiles.yaml>] \
         [--judge-reuse <dir> ...] [--judge-dir <dir>]
 
@@ -46,7 +46,7 @@ from .artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
 )
-from .detector_runtime_adapter import DOCKER, execute_detector
+from .detector_runtime_adapter import execute_detector
 from .frozen_judge import (
     FrozenJudgeResult,
     evaluate_frozen_judge,
@@ -338,7 +338,7 @@ def _probe_packet(
     )
 
 
-def docker_detector_runner(docker_path: str = DOCKER) -> DetectorRunner:
+def docker_detector_runner(docker_path: str | None = None) -> DetectorRunner:
     def run(package: ArtifactPackage, evidence: dict[str, Any]) -> dict[str, Any]:
         execution = execute_detector(package, evidence, docker_path=docker_path)
         return {
@@ -498,7 +498,7 @@ def main(
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--probes", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--docker-path", default=DOCKER)
+    parser.add_argument("--docker-path", default=None)
     parser.add_argument(
         "--judge-profile",
         default=None,

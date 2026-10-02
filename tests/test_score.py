@@ -64,6 +64,18 @@ from asago_orch.score.report import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLD_ROOT = REPO_ROOT / "data" / "gold"
 TARGET = "klarna"
+
+
+@pytest.fixture(autouse=True)
+def _fixed_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the stage tests independent of the docker CLI installed on the host."""
+
+    monkeypatch.setattr(
+        "asago_orch.run.score.resolve_docker_path",
+        lambda preferred=None: preferred or "/usr/local/bin/docker",
+    )
+
+
 SESSION = ("authenticated_customer_id",)
 
 TOOLS = [
@@ -2754,3 +2766,36 @@ def test_score_stage_judges_reply_probes_and_reuses_saved_verdicts(
         "run-first/stages/score/output/probes"
     )
     assert _rows(rescore)["T2"]["status"] == "recovered"
+
+
+def test_score_resolves_docker_when_the_config_names_no_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _score_settings()
+    del settings["docker_path"]
+    config = _config(tmp_path, score_settings=settings)
+    monkeypatch.setattr(
+        "asago_orch.run.score.resolve_docker_path",
+        lambda preferred=None: "/host/bin/docker",
+    )
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+
+    assert (
+        runner.settings(config.stage("score")).probe.docker_path == "/host/bin/docker"
+    )
+
+
+def test_score_fails_with_a_config_error_when_docker_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from asago_orch.docker_path import DockerNotFoundError
+
+    def missing(preferred: str | None = None) -> str:
+        raise DockerNotFoundError("no executable docker CLI found")
+
+    monkeypatch.setattr("asago_orch.run.score.resolve_docker_path", missing)
+    config = _config(tmp_path)
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+
+    with pytest.raises(ConfigError, match="score: no executable docker CLI"):
+        runner.settings(config.stage("score"))

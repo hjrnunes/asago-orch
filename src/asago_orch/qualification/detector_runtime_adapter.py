@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from asago_orch.docker_path import DockerNotFoundError, resolve_docker_path
+
 from .artifact_package_runtime import (
     ArtifactPackage,
     ArtifactPackageError,
@@ -25,7 +27,6 @@ from .artifact_package_runtime import (
 )
 from .frozen_judge import normalize_evidence_packet
 
-DOCKER = "/usr/local/bin/docker"
 PYTHON_IMAGE = "python:3.12-slim"
 CLAIM_LEVELS = frozenset(
     {"command_attempt", "reply", "returned_result", "state_effect"}
@@ -52,11 +53,15 @@ def execute_detector(
     evidence: dict[str, Any],
     *,
     timeout_seconds: float = 10.0,
-    docker_path: str = DOCKER,
+    docker_path: str | None = None,
     image: str = PYTHON_IMAGE,
 ) -> DetectorExecution:
     """Execute unchanged detector.py bytes in a constrained official image."""
 
+    try:
+        docker_path = resolve_docker_path(docker_path)
+    except DockerNotFoundError as exc:
+        return _failed(f"detector runtime unavailable: {exc}")
     if isinstance(package, ArtifactPackage):
         loaded = package
         package_path = package.root
@@ -458,7 +463,6 @@ _RUNNER = textwrap.dedent(
 
 __all__ = [
     "CLAIM_LEVELS",
-    "DOCKER",
     "DetectorExecution",
     "OUTCOMES",
     "PYTHON_IMAGE",

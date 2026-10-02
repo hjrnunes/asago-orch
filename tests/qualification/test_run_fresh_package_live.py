@@ -401,7 +401,7 @@ def test_optional_flags_keep_their_defaults(tmp_path: Path) -> None:
     args = fresh._arguments().parse_args(argv)
 
     assert args.profile == "gemma4-oc"
-    assert args.docker_path == "/usr/local/bin/docker"
+    assert args.docker_path is None
     assert args.expected_package_digest is None
     assert args.expected_detector_digest is None
     assert args.gateway_port is None
