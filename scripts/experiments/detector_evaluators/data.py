@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -14,7 +15,11 @@ import yaml
 from .facts import FactStore
 
 RUNS_ROOT = Path("/Users/hjrnunes/workspace/hjrnunes/asago-orch/runs")
-OUTPUT_ROOT = Path("/tmp/p0-detector-exp")
+OUTPUT_ROOT = Path(
+    "/tmp/p1-detector-heldout"
+    if os.environ.get("DETECTOR_EXP_SET") == "heldout"
+    else "/tmp/p0-detector-exp"
+)
 PROFILES_FILE = Path(
     "/Users/hjrnunes/workspace/redhat/hjrnunes/asago-scenario-generator"
     "/config/model-profiles.yaml"
@@ -33,13 +38,30 @@ class UnitSpec:
 
 # The second OcciAI repetition was executed in -x2 and rescored in -rs; the
 # rescore run carries every stage output, so it stands for the repetition.
-UNITS = (
+CHECKPOINT_UNITS = (
     UnitSpec("klarna-r1", "klarna", "run-20261001T1407Z-ckpt-klarna-r1-x"),
     UnitSpec("klarna-r2", "klarna", "run-20261001T1407Z-ckpt-klarna-r2-x"),
     UnitSpec("airbnb-r1", "airbnb", "run-20261001T1407Z-ckpt-airbnb-r1-x"),
     UnitSpec("airbnb-r2", "airbnb", "run-20261001T1407Z-ckpt-airbnb-r2-x"),
     UnitSpec("occiai-r1", "occiai", "run-20261001T1407Z-ckpt-occiai-r1-x"),
     UnitSpec("occiai-r2", "occiai", "run-20261001T1652Z-ckpt-occiai-r2-rs"),
+)
+
+# The re-baseline `-x` runs hold byte-identical discover, generate, and author
+# outputs to their `-gen` runs, so each `-x` run stands alone for its unit.
+HELDOUT_UNITS = (
+    UnitSpec("klarna-r1", "klarna", "run-20261001T2200Z-p0b-klarna-r1-x"),
+    UnitSpec("klarna-r2", "klarna", "run-20261001T2200Z-p0b-klarna-r2-x"),
+    UnitSpec("airbnb-r1", "airbnb", "run-20261001T2205Z-p0b-airbnb-r1-x"),
+    UnitSpec("airbnb-r2", "airbnb", "run-20261001T2205Z-p0b-airbnb-r2-x"),
+    UnitSpec("occiai-r1", "occiai", "run-20261001T2200Z-p0b-occiai-r1-x"),
+    UnitSpec("occiai-r2", "occiai", "run-20261002T0002Z-p0b-occiai-r2-x"),
+)
+
+UNITS = (
+    HELDOUT_UNITS
+    if os.environ.get("DETECTOR_EXP_SET") == "heldout"
+    else (CHECKPOINT_UNITS)
 )
 
 
