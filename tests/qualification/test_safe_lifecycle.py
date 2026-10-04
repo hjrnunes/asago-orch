@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.safe_lifecycle import (
     SAFE_GATEWAY_PORT,
     SAFE_PORTS,
@@ -16,11 +17,13 @@ from asago_orch.qualification.safe_lifecycle import (
     assert_safe_service,
     build_safe_gateway_config,
     cleanup_captured_identities,
+    load_persisted_identity,
     probe_ports,
     render_safe_gateway_config,
     safe_service_definitions,
     start_safe_service,
     stop_safe_service,
+    verify_persisted_identity,
 )
 
 
@@ -375,3 +378,447 @@ def test_scrub_service_log_replaces_secret_values(tmp_path: Path) -> None:
         "POST <redacted> failed key=<redacted>\n"
     )
     assert not scrub_service_log(tmp_path / "missing.log", ["sk-secret-value"])
+
+
+class _Completed:
+    def __init__(self, stdout: str = "", returncode: int = 0) -> None:
+        self.stdout = stdout
+        self.returncode = returncode
+
+
+def test_listener_process_id_reads_the_first_numeric_lsof_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+    outputs = iter(["warning\n 4321 \n99\n", "none\n"])
+
+    def fake_run(argv: list[str], **kwargs: object) -> _Completed:
+        assert kwargs == {"capture_output": True, "text": True, "check": False}
+        calls.append(argv)
+        return _Completed(next(outputs))
+
+    monkeypatch.setattr(safe_lifecycle.subprocess, "run", fake_run)
+
+    assert safe_lifecycle.listener_process_id(8888) == 4321
+    assert safe_lifecycle.listener_process_id(8890) is None
+    assert calls[0] == ["lsof", "-nP", "-iTCP:8888", "-sTCP:LISTEN", "-t"]
+    with pytest.raises(ValueError, match="port must be an integer"):
+        safe_lifecycle.listener_process_id(0)
+
+
+def test_listener_process_id_is_none_without_lsof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing(*_args: object, **_kwargs: object) -> _Completed:
+        raise FileNotFoundError("lsof")
+
+    monkeypatch.setattr(safe_lifecycle.subprocess, "run", missing)
+
+    assert safe_lifecycle.listener_process_id(8888) is None
+
+
+def _fake_parent_table(
+    monkeypatch: pytest.MonkeyPatch, parents: dict[int, str]
+) -> list[int]:
+    lookups: list[int] = []
+
+    def fake_run(argv: list[str], **_kwargs: object) -> _Completed:
+        assert argv[:4] == ["ps", "-o", "ppid=", "-p"]
+        pid = int(argv[4])
+        lookups.append(pid)
+        if parents.get(pid) == "oserror":
+            raise OSError("ps failed")
+        return _Completed(parents.get(pid, ""))
+
+    monkeypatch.setattr(safe_lifecycle.subprocess, "run", fake_run)
+    return lookups
+
+
+def test_process_is_descendant_walks_parent_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups = _fake_parent_table(
+        monkeypatch,
+        {
+            30: " 20\n",
+            20: "10",
+            10: "1",
+            40: "41",
+            41: "40",
+            50: "garbage",
+            60: "oserror",
+        },
+    )
+
+    assert safe_lifecycle.process_is_descendant(30, 10) is True
+    assert lookups == [30, 20]
+    assert safe_lifecycle.process_is_descendant(30, 30) is True
+    assert safe_lifecycle.process_is_descendant(30, 1) is True
+    assert safe_lifecycle.process_is_descendant(30, 99) is False
+    assert safe_lifecycle.process_is_descendant(40, 99) is False
+    assert safe_lifecycle.process_is_descendant(50, 99) is False
+    assert safe_lifecycle.process_is_descendant(60, 99) is False
+    assert safe_lifecycle.process_is_descendant(1, 1) is True
+
+
+_KLARNA = SafeService(
+    name="klarna",
+    port=8888,
+    start=("python", "-m", "mini_agents", "--port", "8888"),
+    stop=("identity",),
+)
+_STORED_IDENTITY = {
+    "pid": 4321,
+    "command": "python -m mini_agents --port 8888",
+    "owner": "tester",
+}
+
+
+def _write_identity(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        value if isinstance(value, str) else json.dumps(value), encoding="utf-8"
+    )
+
+
+def _stored(**changes: object) -> dict[str, object]:
+    stored: dict[str, object] = {
+        "schema_version": "safe-service-process-identity-v1",
+        "service": "klarna",
+        "port": 8888,
+        "pid": 4321,
+        "identity": dict(_STORED_IDENTITY),
+    }
+    stored.update(changes)
+    return stored
+
+
+def test_load_persisted_identity_prefers_the_service_file(tmp_path: Path) -> None:
+    assert load_persisted_identity(tmp_path, _KLARNA) is None
+    assert load_persisted_identity(tmp_path) is None
+
+    _write_identity(tmp_path / "process-identity.json", _stored(pid=1))
+    assert load_persisted_identity(tmp_path) == _STORED_IDENTITY
+    assert load_persisted_identity(tmp_path, _KLARNA) == _STORED_IDENTITY
+
+    canonical = tmp_path / "klarna" / "process-identity.json"
+    _write_identity(canonical, _stored(identity={"pid": 7}))
+    assert load_persisted_identity(tmp_path, _KLARNA) == {"pid": 7}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{not json",
+        "[1, 2]",
+        _stored(service="airbnb"),
+        _stored(port=8890),
+        _stored(identity="not-a-record"),
+    ],
+)
+def test_load_persisted_identity_rejects_malformed_state(
+    tmp_path: Path, value: object
+) -> None:
+    _write_identity(tmp_path / "klarna" / "process-identity.json", value)
+
+    assert load_persisted_identity(tmp_path, _KLARNA) is None
+
+
+def test_verify_persisted_identity_reports_each_status(tmp_path: Path) -> None:
+    path = tmp_path / "klarna" / "process-identity.json"
+
+    def verify(current: dict[str, object] | None) -> dict[str, object]:
+        return verify_persisted_identity(
+            _KLARNA, state_dir=tmp_path, current_identity=lambda _pid: current
+        )
+
+    missing = verify(None)
+    assert missing == {
+        "service": "klarna",
+        "port": 8888,
+        "identity_path": str(path),
+        "status": "identity_unavailable",
+        "identity": None,
+        "current_identity": None,
+    }
+
+    for invalid in ("[]", _stored(pid="4321"), _stored(service="x"), _stored(port=1)):
+        _write_identity(path, invalid)
+        assert verify(_STORED_IDENTITY)["status"] == "identity_invalid"
+
+    _write_identity(path, _stored())
+    verified = verify(dict(_STORED_IDENTITY))
+    assert verified["status"] == "verified"
+    assert verified["identity"] == _STORED_IDENTITY
+    assert verified["current_identity"] == _STORED_IDENTITY
+    assert verify(None)["status"] == "identity_mismatch"
+    assert verify({**_STORED_IDENTITY, "owner": "x"})["status"] == "identity_mismatch"
+
+    _write_identity(path, _stored(identity=None))
+    assert verify(dict(_STORED_IDENTITY)) == {
+        "service": "klarna",
+        "port": 8888,
+        "identity_path": str(path),
+        "status": "identity_mismatch",
+        "identity": None,
+        "current_identity": _STORED_IDENTITY,
+    }
+
+
+def _stop(
+    tmp_path: Path,
+    *,
+    current: object = None,
+    stop: object = None,
+    wait: object = None,
+) -> dict[str, object]:
+    def current_identity(_pid: int) -> dict[str, object] | None:
+        if isinstance(current, Exception):
+            raise current
+        return current  # type: ignore[return-value]
+
+    return stop_safe_service(
+        _KLARNA,
+        state_dir=tmp_path,
+        current_identity=current_identity,
+        stop=stop,  # type: ignore[arg-type]
+        wait=wait,  # type: ignore[arg-type]
+    )
+
+
+def test_stop_safe_service_refuses_missing_or_malformed_identity(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "klarna" / "process-identity.json"
+    stop_record = tmp_path / "klarna" / "stop-result.json"
+    expected = {
+        "service": "klarna",
+        "identity_path": str(path),
+        "stopped": [],
+        "refused": ["missing_or_malformed_identity"],
+        "errors": [],
+        "complete": False,
+    }
+
+    assert _stop(tmp_path) == expected
+    recorded = json.loads(stop_record.read_text(encoding="utf-8"))
+    assert recorded.pop("schema_version") == "safe-service-stop-result-v1"
+    assert recorded.pop("recorded_at").endswith("Z")
+    assert recorded == expected
+
+    for invalid in ("7", _stored(pid=None), _stored(service="x"), _stored(port=1)):
+        _write_identity(path, invalid)
+        assert _stop(tmp_path) == expected
+
+
+def test_stop_safe_service_refuses_unverifiable_current_identity(
+    tmp_path: Path,
+) -> None:
+    _write_identity(tmp_path / "klarna" / "process-identity.json", _stored())
+
+    for current in (RuntimeError("gone"), None):
+        assert _stop(tmp_path, current=current)["refused"] == [4321]
+
+    _write_identity(tmp_path / "klarna" / "process-identity.json", _stored(identity=[]))
+    assert _stop(tmp_path, current=dict(_STORED_IDENTITY))["refused"] == [4321]
+
+
+def test_stop_safe_service_signals_waits_and_records_errors(tmp_path: Path) -> None:
+    _write_identity(tmp_path / "klarna" / "process-identity.json", _stored())
+    events: list[tuple[str, int]] = []
+
+    stopped = _stop(
+        tmp_path,
+        current=dict(_STORED_IDENTITY),
+        stop=lambda pid: events.append(("stop", pid)),
+        wait=lambda pid: events.append(("wait", pid)),
+    )
+    assert events == [("stop", 4321), ("wait", 4321)]
+    assert stopped["stopped"] == [4321]
+    assert stopped["complete"] is True
+
+    def time_out(_pid: int) -> None:
+        raise TimeoutError("still running")
+
+    failed = _stop(
+        tmp_path,
+        current=dict(_STORED_IDENTITY),
+        stop=lambda pid: events.append(("stop", pid)),
+        wait=time_out,
+    )
+    assert failed["errors"] == ["still running"]
+    assert failed["stopped"] == []
+    assert failed["complete"] is False
+
+
+def test_stop_safe_service_defaults_to_sigterm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_identity(tmp_path / "klarna" / "process-identity.json", _stored())
+    signals: list[tuple[int, int]] = []
+
+    def fake_kill(pid: int, signum: int) -> None:
+        signals.append((pid, signum))
+        raise ProcessLookupError("no such process")
+
+    monkeypatch.setattr(safe_lifecycle.os, "kill", fake_kill)
+
+    result = _stop(tmp_path, current=dict(_STORED_IDENTITY))
+
+    assert signals == [(4321, safe_lifecycle.signal.SIGTERM)]
+    assert result["errors"] == ["no such process"]
+
+
+def _gateway_config() -> dict[str, object]:
+    return {
+        "server": None,
+        "connectors": [
+            "not-a-connector",
+            {"connector_id": "klarna-safe", "url": "http://localhost:8888/sse"},
+            {"connector_id": "klarna-unsafe", "url": "http://localhost:8889/sse"},
+            {"connector_id": "airbnb-safe", "url": "http://localhost:8890/sse"},
+            {"connector_id": "occiai-safe", "url": None},
+            {"connector_id": 7, "url": "http://localhost:8892/sse"},
+            {"connector_id": "occiai-safe", "url": "http://localhost:8892/sse"},
+        ],
+    }
+
+
+def test_render_safe_gateway_values_keeps_only_safe_connectors() -> None:
+    config = _gateway_config()
+
+    rendered = safe_lifecycle._render_safe_gateway_config_values(
+        config, gateway_port=8321, target_ports=SAFE_TARGET_PORTS
+    )
+
+    assert yaml.safe_load(rendered) == {
+        "server": {"port": 8321},
+        "connectors": [
+            {"connector_id": "klarna-safe", "url": "http://127.0.0.1:8888/sse"},
+            {"connector_id": "airbnb-safe", "url": "http://127.0.0.1:8890/sse"},
+            {"connector_id": "occiai-safe", "url": "http://127.0.0.1:8892/sse"},
+        ],
+    }
+    assert config["server"] == {"port": 8321}
+
+
+@pytest.mark.parametrize(
+    ("config", "gateway_port", "target_ports", "message"),
+    [
+        (_gateway_config(), 8889, SAFE_TARGET_PORTS, "safe gateway cannot use port"),
+        (_gateway_config(), 8321, {"klarna": 8888}, "must contain every safe target"),
+        (
+            _gateway_config(),
+            8321,
+            {**SAFE_TARGET_PORTS, "klarna": 8891},
+            "cannot use an unsafe target port",
+        ),
+        (
+            _gateway_config(),
+            8321,
+            {**SAFE_TARGET_PORTS, "klarna": 8890},
+            "must use distinct ports",
+        ),
+        (
+            _gateway_config(),
+            8888,
+            SAFE_TARGET_PORTS,
+            "gateway and target services must use different ports",
+        ),
+        ({"connectors": {}}, 8321, SAFE_TARGET_PORTS, "has no connector list"),
+        (
+            {"connectors": [{"connector_id": "klarna-safe", "url": "x"}]},
+            8321,
+            SAFE_TARGET_PORTS,
+            "does not contain every safe connector",
+        ),
+        (
+            {**_gateway_config(), "extra": {"port": 8893}},
+            8321,
+            SAFE_TARGET_PORTS,
+            "contains a forbidden port",
+        ),
+    ],
+)
+def test_render_safe_gateway_values_rejects_unsafe_inputs(
+    config: dict[str, object],
+    gateway_port: int,
+    target_ports: dict[str, int],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        safe_lifecycle._render_safe_gateway_config_values(
+            config, gateway_port=gateway_port, target_ports=target_ports
+        )
+
+
+class _TrackedProcess:
+    def __init__(self, pid: int = 4321, terminate_error: Exception | None = None):
+        self.pid = pid
+        self.terminated = False
+        self.terminate_error = terminate_error
+
+    def terminate(self) -> None:
+        if self.terminate_error is not None:
+            raise self.terminate_error
+        self.terminated = True
+
+
+def test_start_safe_service_terminates_when_identity_capture_fails(
+    tmp_path: Path,
+) -> None:
+    process = _TrackedProcess()
+
+    def broken_capture(_pid: int) -> dict[str, object]:
+        raise RuntimeError("process disappeared")
+
+    with pytest.raises(RuntimeError, match="process disappeared"):
+        start_safe_service(
+            _KLARNA,
+            popen=lambda *_args, **_kwargs: process,
+            identity=broken_capture,
+            state_dir=tmp_path,
+            port_probe=lambda _port: True,
+        )
+    assert process.terminated is True
+
+    unkillable = _TrackedProcess(terminate_error=OSError("gone"))
+    with pytest.raises(RuntimeError, match="process disappeared"):
+        start_safe_service(
+            _KLARNA,
+            popen=lambda *_args, **_kwargs: unkillable,
+            identity=broken_capture,
+            state_dir=tmp_path,
+            port_probe=lambda _port: True,
+        )
+    assert not (tmp_path / "klarna" / "process-identity.json").exists()
+
+
+def test_start_safe_service_rejects_an_identity_for_another_pid(
+    tmp_path: Path,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_popen(command: list[str], **kwargs: object) -> _TrackedProcess:
+        calls.append(kwargs)
+        return _TrackedProcess()
+
+    service = SafeService(
+        name="klarna", port=8888, start=("klarna",), stop=("pid",), cwd="/target"
+    )
+    for captured in ({"pid": 1}, "not-a-record"):
+        with pytest.raises(
+            ValueError, match="^captured identity for klarna does not match pid$"
+        ):
+            start_safe_service(
+                service,
+                popen=fake_popen,
+                identity=lambda _pid, value=captured: value,
+                state_dir=tmp_path,
+                port_probe=lambda _port: True,
+                cwd=tmp_path / "override",
+            )
+
+    assert calls[0]["cwd"] == str(tmp_path / "override")
+    assert calls[0]["stdout"] == safe_lifecycle.subprocess.DEVNULL
+    assert calls[0]["stderr"] == safe_lifecycle.subprocess.DEVNULL

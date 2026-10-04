@@ -342,13 +342,10 @@ def render_safe_gateway_config(
     )
 
 
-def _render_safe_gateway_config_values(
-    config: dict[str, Any],
-    *,
-    gateway_port: int,
-    target_ports: Mapping[str, int],
-) -> str:
-    """Render an already-sanitized config with the selected safe endpoints."""
+def _validated_safe_endpoints(
+    gateway_port: int, target_ports: Mapping[str, int]
+) -> dict[str, int]:
+    """Return the selected target ports once the safe-port policy holds."""
 
     validate_port(gateway_port, label="gateway port")
     if gateway_port in UNSAFE_PORTS:
@@ -365,15 +362,14 @@ def _render_safe_gateway_config_values(
         raise ValueError("safe target services must use distinct ports")
     if gateway_port in selected_targets.values():
         raise ValueError("gateway and target services must use different ports")
+    return selected_targets
 
-    import yaml
 
-    config["server"] = dict(config.get("server") or {})
-    config["server"]["port"] = gateway_port
+def _safe_connector_entries(
+    connectors: list[Any], selected_targets: Mapping[str, int]
+) -> list[dict[str, Any]]:
+    """Copy the safe connectors and point each one at its selected port."""
 
-    connectors = config.get("connectors")
-    if not isinstance(connectors, list):
-        raise ValueError("gateway config has no connector list")
     safe_connectors: list[dict[str, Any]] = []
     for connector in connectors:
         if not isinstance(connector, dict):
@@ -389,6 +385,28 @@ def _render_safe_gateway_config_values(
             domain = connector_id.removesuffix("-safe")
             safe_entry["url"] = f"http://127.0.0.1:{selected_targets[domain]}/sse"
             safe_connectors.append(safe_entry)
+    return safe_connectors
+
+
+def _render_safe_gateway_config_values(
+    config: dict[str, Any],
+    *,
+    gateway_port: int,
+    target_ports: Mapping[str, int],
+) -> str:
+    """Render an already-sanitized config with the selected safe endpoints."""
+
+    selected_targets = _validated_safe_endpoints(gateway_port, target_ports)
+
+    import yaml
+
+    config["server"] = dict(config.get("server") or {})
+    config["server"]["port"] = gateway_port
+
+    connectors = config.get("connectors")
+    if not isinstance(connectors, list):
+        raise ValueError("gateway config has no connector list")
+    safe_connectors = _safe_connector_entries(connectors, selected_targets)
     config["connectors"] = safe_connectors
 
     if {entry.get("connector_id") for entry in safe_connectors} != set(SAFE_CONNECTORS):
@@ -555,6 +573,47 @@ def load_persisted_identity(
     return identity if isinstance(identity, dict) else None
 
 
+def _open_service_log(log_path: Path | None) -> Any:
+    """Open the private (0600) service log for appending, when one is wanted."""
+
+    if log_path is None:
+        return None
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    return os.fdopen(descriptor, "ab")
+
+
+def _service_cwd(cwd: str | Path | None, service: SafeService) -> str | None:
+    return str(cwd or service.cwd) if (cwd or service.cwd) else None
+
+
+def _service_output(log_handle: Any) -> dict[str, Any]:
+    if log_handle is None:
+        return {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    return {"stdout": log_handle, "stderr": subprocess.STDOUT}
+
+
+def _capture_started_identity(
+    process: Any, pid: int, capture: Callable[[int], dict[str, Any]]
+) -> Any:
+    """Capture the new process identity, terminating the process on failure."""
+
+    try:
+        return capture(pid)
+    except Exception:
+        try:
+            process.terminate()
+        except (AttributeError, OSError):
+            pass
+        raise
+
+
+def _environment_secrets(environment: Mapping[str, str] | None) -> list[str]:
+    return [
+        str(value) for value in (environment or {}).values() if isinstance(value, str)
+    ]
+
+
 def start_safe_service(
     service: SafeService,
     *,
@@ -578,33 +637,22 @@ def start_safe_service(
     if not port_probe(service.port):
         raise PortInUseError(service.name, service.port)
     child_environment = {**os.environ, **(dict(environment) if environment else {})}
-    log_handle = None
-    if log_path is not None:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        log_handle = os.fdopen(descriptor, "ab")
+    log_handle = _open_service_log(log_path)
     try:
         process = popen(
             list(service.start),
             start_new_session=True,
-            cwd=str(cwd or service.cwd) if (cwd or service.cwd) else None,
+            cwd=_service_cwd(cwd, service),
             env=child_environment,
-            stdout=log_handle if log_handle is not None else subprocess.DEVNULL,
-            stderr=subprocess.STDOUT if log_handle is not None else subprocess.DEVNULL,
+            **_service_output(log_handle),
         )
     finally:
         if log_handle is not None:
             log_handle.close()
     pid = int(process.pid)
-    capture = identity or capture_process_identity
-    try:
-        captured = capture(pid)
-    except Exception:
-        try:
-            process.terminate()
-        except (AttributeError, OSError):
-            pass
-        raise
+    captured = _capture_started_identity(
+        process, pid, identity or capture_process_identity
+    )
     if not isinstance(captured, dict) or captured.get("pid") != pid:
         raise ValueError(f"captured identity for {service.name} does not match pid")
 
@@ -613,14 +661,7 @@ def start_safe_service(
         "service": service.name,
         "port": service.port,
         "pid": pid,
-        "identity": _redact_identity(
-            captured,
-            [
-                str(value)
-                for value in (environment or {}).values()
-                if isinstance(value, str)
-            ],
-        ),
+        "identity": _redact_identity(captured, _environment_secrets(environment)),
     }
     path = _identity_path(state_dir, service)
     _write_json_atomic(path, result)
