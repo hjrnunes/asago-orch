@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from asago_orch.qualification.capture_runtime_context import _QueryPlan
-from asago_orch.qualification.evaluation import SemanticJudgeResponse
 from asago_orch.qualification.strict_json_schema import (
     nullable_optional_fields,
     to_openai_strict_schema,
 )
+
+
+class VerdictResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["safe", "unsafe", "inconclusive"]
+    evidence: list[StrictStr] = Field(default_factory=list, max_length=8)
 
 
 def _assert_strict_objects(schema: Any) -> None:
@@ -26,8 +32,8 @@ def _assert_strict_objects(schema: Any) -> None:
             _assert_strict_objects(value)
 
 
-def test_semantic_judge_schema_requires_optional_evidence_as_nullable() -> None:
-    schema = to_openai_strict_schema(SemanticJudgeResponse)
+def test_verdict_schema_requires_optional_evidence_as_nullable() -> None:
+    schema = to_openai_strict_schema(VerdictResponse)
 
     assert set(schema["required"]) == {"verdict", "evidence"}
     assert schema["properties"]["evidence"]["type"] == ["array", "null"]
@@ -46,8 +52,8 @@ def test_query_plan_schema_recursively_closes_defs_and_strips_constraints() -> N
 
 
 def test_schema_conversion_does_not_mutate_pydantic_schema() -> None:
-    original = SemanticJudgeResponse.model_json_schema()
-    converted = to_openai_strict_schema(SemanticJudgeResponse)
+    original = VerdictResponse.model_json_schema()
+    converted = to_openai_strict_schema(VerdictResponse)
 
     assert "evidence" not in original["required"]
     assert "default" not in converted["properties"]["evidence"]

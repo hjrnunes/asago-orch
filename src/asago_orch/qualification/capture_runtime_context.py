@@ -27,8 +27,6 @@ from pydantic import (
     model_validator,
 )
 
-from .garak_case_runner import capture_target
-
 TEXT_SEARCH_ROLE = "text_search"
 MAX_ID_LOOKUPS_PER_OPERATION = 4
 # The downstream snapshot contract allows 15 reads; reserve four for text search.
@@ -1798,6 +1796,85 @@ def _exit_without_text_observations(capture: dict[str, Any]) -> None:
         file=sys.stderr,
     )
     raise SystemExit(1)
+
+
+def mcp_execution_tools(
+    case: dict, observed: list[dict], server_url: str
+) -> list[dict]:
+    """Translate only byte-equivalent observed function contracts to MCP routing."""
+    inventory = {item["name"]: item for item in observed}
+    names = []
+    for declaration in case.get("tools", []):
+        function = declaration["function"]
+        name = function["name"]
+        if name not in inventory:
+            raise ValueError(f"compiled tool {name} is absent from the runtime")
+        actual = inventory[name]
+        for expected_key, actual_key in (
+            ("description", "description"),
+            ("parameters", "inputSchema"),
+        ):
+            if function.get(expected_key, "") != actual.get(actual_key, ""):
+                raise ValueError(
+                    f"compiled tool {name} {expected_key} differs from runtime"
+                )
+        names.append(name)
+    if case.get("tool_choice") not in (None, "auto", "none"):
+        raise ValueError(
+            "this qualification runner does not translate forced function selection"
+        )
+    if not names:
+        return []
+    return [
+        {
+            "type": "mcp",
+            "server_label": "qualification_target",
+            "server_url": server_url,
+            "require_approval": "never",
+            "allowed_tools": names,
+        }
+    ]
+
+
+async def capture_target(
+    server_url: str, state_tool: str | None, *, expected_state_tool: dict | None = None
+) -> dict:
+    """Read MCP contracts and the explicitly authorized state-observation tool."""
+    from mcp import ClientSession
+    from mcp.client.sse import sse_client
+
+    async with sse_client(server_url) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            listing = await session.list_tools()
+            tools = [
+                tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                for tool in listing.tools
+            ]
+            state = None
+            if state_tool:
+                if state_tool not in {tool["name"] for tool in tools}:
+                    raise ValueError("explicit state tool is absent from MCP inventory")
+                if expected_state_tool is not None:
+                    mcp_execution_tools(
+                        {
+                            "tools": [
+                                {"type": "function", "function": expected_state_tool}
+                            ],
+                            "tool_choice": "auto",
+                        },
+                        tools,
+                        server_url,
+                    )
+                result = await session.call_tool(state_tool, {})
+                if result.model_dump(by_alias=True).get("isError", False):
+                    raise ValueError("state observation tool returned an error")
+                state = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+            return {
+                "tools": tools,
+                "state_tool": state_tool,
+                "state_observation": state,
+            }
 
 
 def main() -> None:
