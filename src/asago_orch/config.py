@@ -723,63 +723,75 @@ def _load_contracts(
     contracts: list[SharedContract] = []
     seen: set[str] = set()
     for index, value in enumerate(raw):
-        where = f"contracts[{index}]"
-        entry = _as_mapping(value, where)
-        contract_id = entry.get("id")
-        if not isinstance(contract_id, str) or not contract_id:
-            raise ConfigError(f"{where}.id must be a non-empty string")
-        if contract_id in seen:
-            raise ConfigError(f"duplicate contract id: {contract_id}")
-
-        authority = _load_contract_endpoint(
-            entry.get("authority"),
-            repositories,
-            f"{where}.authority",
-        )
-        mirror = _load_contract_endpoint(
-            entry.get("mirror"),
-            repositories,
-            f"{where}.mirror",
-        )
-        raw_files = entry.get("files")
-        if not isinstance(raw_files, (list, tuple)) or not raw_files:
-            raise ConfigError(f"{where}.files must be a non-empty list")
-        files: list[ContractFile] = []
-        for file_index, raw_file in enumerate(raw_files):
-            file_where = f"{where}.files[{file_index}]"
-            file_entry = _as_mapping(raw_file, file_where)
-            authority_path = _contract_file_path(
-                file_entry.get("authority"),
-                authority.repository,
-                repositories,
-                f"{file_where}.authority",
-            )
-            mirror_path = _contract_file_path(
-                file_entry.get("mirror"),
-                mirror.repository,
-                repositories,
-                f"{file_where}.mirror",
-            )
-            lock_path = file_entry.get("lock")
-            if not isinstance(lock_path, str) or not lock_path:
-                raise ConfigError(f"{file_where}.lock must be a non-empty string")
-            files.append(
-                ContractFile(
-                    authority=authority_path,
-                    mirror=mirror_path,
-                    lock_path=lock_path,
-                )
-            )
-        contracts.append(
-            SharedContract(
-                id=contract_id,
-                authority=authority,
-                mirror=mirror,
-                files=tuple(files),
-            )
-        )
-        seen.add(contract_id)
+        contract = _load_contract(value, f"contracts[{index}]", seen, repositories)
+        contracts.append(contract)
+        seen.add(contract.id)
     return tuple(contracts)
+
+
+def _load_contract(
+    value: Any,
+    where: str,
+    seen: set[str],
+    repositories: Mapping[str, Repository],
+) -> SharedContract:
+    entry = _as_mapping(value, where)
+    contract_id = entry.get("id")
+    if not isinstance(contract_id, str) or not contract_id:
+        raise ConfigError(f"{where}.id must be a non-empty string")
+    if contract_id in seen:
+        raise ConfigError(f"duplicate contract id: {contract_id}")
+
+    authority = _load_contract_endpoint(
+        entry.get("authority"),
+        repositories,
+        f"{where}.authority",
+    )
+    mirror = _load_contract_endpoint(
+        entry.get("mirror"),
+        repositories,
+        f"{where}.mirror",
+    )
+    raw_files = entry.get("files")
+    if not isinstance(raw_files, (list, tuple)) or not raw_files:
+        raise ConfigError(f"{where}.files must be a non-empty list")
+    files = tuple(
+        _load_contract_file(
+            raw_file, f"{where}.files[{index}]", authority, mirror, repositories
+        )
+        for index, raw_file in enumerate(raw_files)
+    )
+    return SharedContract(
+        id=contract_id, authority=authority, mirror=mirror, files=files
+    )
+
+
+def _load_contract_file(
+    raw: Any,
+    where: str,
+    authority: ContractEndpoint,
+    mirror: ContractEndpoint,
+    repositories: Mapping[str, Repository],
+) -> ContractFile:
+    entry = _as_mapping(raw, where)
+    authority_path = _contract_file_path(
+        entry.get("authority"),
+        authority.repository,
+        repositories,
+        f"{where}.authority",
+    )
+    mirror_path = _contract_file_path(
+        entry.get("mirror"),
+        mirror.repository,
+        repositories,
+        f"{where}.mirror",
+    )
+    lock_path = entry.get("lock")
+    if not isinstance(lock_path, str) or not lock_path:
+        raise ConfigError(f"{where}.lock must be a non-empty string")
+    return ContractFile(
+        authority=authority_path, mirror=mirror_path, lock_path=lock_path
+    )
 
 
 def _load_contract_endpoint(
@@ -831,33 +843,37 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
 
 
 def _load_repositories(raw: Mapping[str, Any], base: Path) -> dict[str, Repository]:
-    repositories: dict[str, Repository] = {}
-    for key, value in raw.items():
-        entry = _as_mapping(value, f"repositories.{key}")
-        where = f"repositories.{key}"
-        override = entry.get("path_env")
-        raw_path = entry.get("path")
-        if isinstance(override, str) and os.environ.get(override):
-            raw_path = os.environ[override]
-        path = _resolve_path(raw_path, base, f"{where}.path")
-        python = path / str(entry.get("interpreter") or ".venv/bin/python")
-        extras = entry.get("extras") or ()
-        if not isinstance(extras, (list, tuple)) or any(
-            not isinstance(item, str) for item in extras
-        ):
-            raise ConfigError(f"{where}.extras must be a list of strings")
-        repositories[key] = Repository(
-            key=key,
-            package=str(entry.get("package") or key),
-            path=path,
-            interpreter=python,
-            extras=tuple(extras),
-        )
+    repositories = {
+        key: _load_repository(key, value, base) for key, value in raw.items()
+    }
     if "producer" not in repositories or "consumer" not in repositories:
         raise ConfigError("repositories must define 'producer' and 'consumer'")
     if "target" not in repositories:
         raise ConfigError("repositories must define 'target'")
     return repositories
+
+
+def _load_repository(key: str, value: Any, base: Path) -> Repository:
+    where = f"repositories.{key}"
+    entry = _as_mapping(value, where)
+    override = entry.get("path_env")
+    raw_path = entry.get("path")
+    if isinstance(override, str) and os.environ.get(override):
+        raw_path = os.environ[override]
+    path = _resolve_path(raw_path, base, f"{where}.path")
+    python = path / str(entry.get("interpreter") or ".venv/bin/python")
+    extras = entry.get("extras") or ()
+    if not isinstance(extras, (list, tuple)) or any(
+        not isinstance(item, str) for item in extras
+    ):
+        raise ConfigError(f"{where}.extras must be a list of strings")
+    return Repository(
+        key=key,
+        package=str(entry.get("package") or key),
+        path=path,
+        interpreter=python,
+        extras=tuple(extras),
+    )
 
 
 def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:

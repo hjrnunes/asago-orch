@@ -505,3 +505,110 @@ def test_rejects_a_contract_path_of_the_wrong_type(tmp_path: Path) -> None:
     body = MINIMAL + "\ncontract:\n  producer_lock: 7\n"
     with pytest.raises(ConfigError, match="must be a non-empty string"):
         load_config(_write(tmp_path, body))
+
+
+CONTRACT_ENTRY = """  - id: shared
+    authority:
+      repository: producer
+      lock: CONTRACT.lock
+    mirror:
+      repository: consumer
+      lock: CONTRACT.lock
+    files:
+      - authority: a.json
+        mirror: a.json
+        lock: a.json
+"""
+
+
+def test_loads_a_contract_pair(tmp_path: Path) -> None:
+    loaded = load_config(_write(tmp_path, MINIMAL + "contracts:\n" + CONTRACT_ENTRY))
+
+    (contract,) = loaded.contracts
+    assert contract.id == "shared"
+    assert contract.files[0].lock_path == "a.json"
+    assert contract.files[0].mirror == loaded.repository("consumer").path / "a.json"
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (MINIMAL + "contracts: 7\n", "contracts must be a list"),
+        (
+            MINIMAL + "contracts:\n" + CONTRACT_ENTRY.replace("shared", "''"),
+            r"contracts\[0\].id must be a non-empty string",
+        ),
+        (
+            MINIMAL + "contracts:\n" + CONTRACT_ENTRY * 2,
+            "duplicate contract id: shared",
+        ),
+        (
+            MINIMAL
+            + "contracts:\n"
+            + CONTRACT_ENTRY.replace("repository: consumer", "repository: ghost"),
+            "names unknown repository 'ghost'",
+        ),
+        (
+            MINIMAL
+            + "contracts:\n"
+            + CONTRACT_ENTRY.split("    files:")[0]
+            + "    files: []\n",
+            r"contracts\[0\].files must be a non-empty list",
+        ),
+        (
+            MINIMAL
+            + "contracts:\n"
+            + CONTRACT_ENTRY.replace("mirror: a.json", "mirror: 7"),
+            r"files\[0\].mirror must be a non-empty string",
+        ),
+        (
+            MINIMAL
+            + "contracts:\n"
+            + CONTRACT_ENTRY.replace("lock: a.json", "lock: ''"),
+            r"files\[0\].lock must be a non-empty string",
+        ),
+    ],
+)
+def test_rejects_a_malformed_contract(tmp_path: Path, body: str, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_config(_write(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            "    package: p\n",
+            "    package: p\n    extras: [1]\n",
+            r"repositories.producer.extras must be a list of strings",
+        ),
+        (
+            "  target:\n    package: t\n    path: ../t\n"
+            "    interpreter: .venv/bin/python\n",
+            "",
+            "repositories must define 'target'",
+        ),
+    ],
+)
+def test_rejects_a_malformed_repository_set(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_config(_write(tmp_path, MINIMAL.replace(old, new, 1)))
+
+
+def test_local_overlay_merges_into_the_default_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write(tmp_path, MINIMAL)
+    (config_path.parent / "projects.local.yaml").write_text(
+        'python_floor: ">=3.12"\nrepositories:\n  producer:\n    package: overlaid\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("asago_orch.config.default_config_path", lambda: config_path)
+
+    loaded = load_config()
+
+    assert loaded.python_floor == ">=3.12"
+    assert loaded.repository("producer").package == "overlaid"
+    assert loaded.repository("producer").path == (tmp_path.parent / "p").resolve()
