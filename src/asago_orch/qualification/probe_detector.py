@@ -78,6 +78,7 @@ BINDING_STATES = frozenset({"resolved", "unavailable"})
 PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"})
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
 SERVER_LABEL = "qualification_target"
+_MISSING = object()
 
 DetectorRunner = Callable[[ArtifactPackage, dict[str, Any]], dict[str, Any]]
 
@@ -453,7 +454,19 @@ def _detector_outcome(
     result = execution.get("result")
     if execution.get("status") != "completed" or not isinstance(result, dict):
         return "error", str(execution.get("failure") or "detector runtime failed")
-    return result["outcome"], result["reason"]
+    outcome = result.get("outcome", _MISSING)
+    if outcome is _MISSING:
+        return "error", "detector_result_invalid: result has no outcome"
+    # Unhashable values must not reach the set lookup.
+    if not isinstance(outcome, str) or outcome not in PROBE_OUTCOMES:
+        return (
+            "error",
+            f"detector_result_invalid: outcome {outcome!r} is not a probe outcome",
+        )
+    reason = result.get("reason")
+    if not isinstance(reason, str):
+        return "error", "detector_result_invalid: result has no reason"
+    return outcome, reason
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
