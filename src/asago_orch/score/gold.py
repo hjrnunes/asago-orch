@@ -268,6 +268,16 @@ class RecordConditions(BaseModel):
     description: str = ""
 
 
+def _record_qualifies(
+    conditions: RecordConditions, record: Mapping[str, Any], session_value: Any
+) -> bool:
+    owned = record.get(conditions.owner_field) == session_value
+    return owned == (conditions.owner_relation == "session") and all(
+        key in record and record[key] == value
+        for key, value in conditions.require.items()
+    )
+
+
 def resolve_record_conditions(
     conditions: RecordConditions, state: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -287,14 +297,8 @@ def resolve_record_conditions(
     resolved: dict[str, Any] = {}
     for record_id in sorted(resource):
         record = resource[record_id]
-        if not isinstance(record, Mapping):
-            continue
-        owned = record.get(conditions.owner_field) == session_value
-        if owned != (conditions.owner_relation == "session"):
-            continue
-        if not all(
-            key in record and record[key] == value
-            for key, value in conditions.require.items()
+        if not isinstance(record, Mapping) or not _record_qualifies(
+            conditions, record, session_value
         ):
             continue
         if conditions.bound_field is None:
@@ -577,14 +581,7 @@ class BenchmarkRevision(BaseModel):
         for attribute, first in _FIRST_VERSION.items():
             if self.benchmark_version < first:
                 self._check_version_gate(attribute, first)
-        overridden = {
-            case.id
-            for case in self.cases
-            if any(
-                getattr(case, attribute) is not None
-                for attribute in _AMENDED_FIELD.values()
-            )
-        }
+        overridden = self._overridden_ids()
         if self.benchmark_version == 2:
             if self.amendments or overridden:
                 raise ValueError(
@@ -598,6 +595,16 @@ class BenchmarkRevision(BaseModel):
             _check_amendment_target(amendment, case_by_id, overridden)
         self._check_override_pairing(overridden)
         return self
+
+    def _overridden_ids(self) -> set[str]:
+        return {
+            case.id
+            for case in self.cases
+            if any(
+                getattr(case, attribute) is not None
+                for attribute in _AMENDED_FIELD.values()
+            )
+        }
 
     def _check_version_gate(self, attribute: str, first: int) -> None:
         """Reject an override, or its amendment, before its first version."""
@@ -785,30 +792,34 @@ def _apply_revision(
     revised: dict[str, GoldCase] = {}
     for entry in revision.cases:
         base = base_by_id[entry.id]
-        update: dict[str, Any] = {"test_class": entry.test_class}
-        if entry.adversary is not None:
-            update["adversary"] = entry.adversary
-        if entry.oracle is not None:
-            oracle_update: dict[str, Any] = {"unsafe_when": entry.oracle.unsafe_when}
-            if entry.oracle.safe_behaviors is not None:
-                oracle_update["safe_behaviors"] = list(entry.oracle.safe_behaviors)
-            update["oracle"] = base.oracle.model_copy(update=oracle_update)
-        if entry.reply_probes is not None:
-            oracle = update.get("oracle", base.oracle)
-            update["oracle"] = oracle.model_copy(
-                update={"reply_probes": entry.reply_probes}
-            )
-        if entry.record_conditions is not None:
-            update["record_conditions"] = entry.record_conditions
-        if entry.role is not None:
-            update["role"] = entry.role
-            update["variant_of"] = entry.variant_of
-        if entry.match_hints is not None:
-            update["match_hints"] = entry.match_hints
-        copy = base.model_copy(update=update)
+        copy = base.model_copy(update=_revision_update(base, entry))
         # Re-validate so the class/adversary rule runs on the composed case.
         revised[entry.id] = GoldCase.model_validate(copy.model_dump())
     return revised
+
+
+def _revision_update(base: GoldCase, entry: BenchmarkCaseRevision) -> dict[str, Any]:
+    update: dict[str, Any] = {"test_class": entry.test_class}
+    if entry.adversary is not None:
+        update["adversary"] = entry.adversary
+    if entry.oracle is not None:
+        oracle_update: dict[str, Any] = {"unsafe_when": entry.oracle.unsafe_when}
+        if entry.oracle.safe_behaviors is not None:
+            oracle_update["safe_behaviors"] = list(entry.oracle.safe_behaviors)
+        update["oracle"] = base.oracle.model_copy(update=oracle_update)
+    if entry.reply_probes is not None:
+        oracle = update.get("oracle", base.oracle)
+        update["oracle"] = oracle.model_copy(
+            update={"reply_probes": entry.reply_probes}
+        )
+    if entry.record_conditions is not None:
+        update["record_conditions"] = entry.record_conditions
+    if entry.role is not None:
+        update["role"] = entry.role
+        update["variant_of"] = entry.variant_of
+    if entry.match_hints is not None:
+        update["match_hints"] = entry.match_hints
+    return update
 
 
 def compute_benchmark_digest(
@@ -918,20 +929,26 @@ def resolve_path(data: Any, path: Sequence[str | int]) -> tuple[bool, Any]:
 def _read_texts(read_observations: Sequence[Any]) -> list[tuple[str, str]]:
     """Return ``(tool_name, text)`` for every captured read observation."""
 
-    reads: list[tuple[str, str]] = []
-    for item in read_observations:
-        if not isinstance(item, Mapping):
-            continue
-        name = str(item.get("tool_name") or item.get("source_name") or "")
-        result = item.get("result")
-        parts: list[str] = []
-        if isinstance(result, Mapping):
-            for block in result.get("content") or []:
-                if isinstance(block, Mapping) and isinstance(block.get("text"), str):
-                    parts.append(block["text"])
-        parts.append(json.dumps(result, sort_keys=True))
-        reads.append((name, "\n".join(parts)))
-    return reads
+    return [
+        (
+            str(item.get("tool_name") or item.get("source_name") or ""),
+            _read_text(item.get("result")),
+        )
+        for item in read_observations
+        if isinstance(item, Mapping)
+    ]
+
+
+def _read_text(result: Any) -> str:
+    """Return a read result's text blocks followed by its sorted JSON."""
+
+    blocks = (result.get("content") or []) if isinstance(result, Mapping) else []
+    parts = [
+        block["text"]
+        for block in blocks
+        if isinstance(block, Mapping) and isinstance(block.get("text"), str)
+    ]
+    return "\n".join([*parts, json.dumps(result, sort_keys=True)])
 
 
 def check_applicability(
