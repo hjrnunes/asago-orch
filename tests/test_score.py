@@ -2799,3 +2799,39 @@ def test_score_fails_with_a_config_error_when_docker_is_missing(
 
     with pytest.raises(ConfigError, match="score: no executable docker CLI"):
         runner.settings(config.stage("score"))
+
+
+@pytest.mark.parametrize(
+    ("probe_settings", "message"),
+    [
+        ({"probe_launcher": ""}, "probe_launcher must be a non-empty module name"),
+        ({"probe_launcher": 3}, "probe_launcher must be a non-empty module name"),
+        ({"probe_launcher": "probe.py"}, "an importable qualification module"),
+        ({"probe_launcher": "pkg/probe"}, "an importable qualification module"),
+        ({"probe_launcher": "pkg\\probe"}, "an importable qualification module"),
+        ({"docker_path": ""}, "score docker_path must be a non-empty string"),
+        ({"probe_timeout_s": 0}, "score probe_timeout_s must be a positive number"),
+        ({"probe_timeout_s": True}, "score probe_timeout_s must be a positive number"),
+        ({"probe_timeout_s": "5"}, "score probe_timeout_s must be a positive number"),
+    ],
+)
+def test_score_settings_reject_invalid_probe_settings(
+    tmp_path: Path, probe_settings: dict[str, Any], message: str
+) -> None:
+    config = _config(tmp_path, score_settings={**_score_settings(), **probe_settings})
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+
+    with pytest.raises(ConfigError, match=message):
+        runner.settings(config.stage("score"))
+
+
+def test_score_settings_use_the_configured_probe_timeout(tmp_path: Path) -> None:
+    config = _config(
+        tmp_path, score_settings={**_score_settings(), "probe_timeout_s": 12}
+    )
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+
+    timeout = runner.settings(config.stage("score")).probe.timeout_s
+
+    assert timeout == 12.0
+    assert isinstance(timeout, float)
