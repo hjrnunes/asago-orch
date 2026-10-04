@@ -101,3 +101,34 @@ def test_null_stripping_handles_optional_values_inside_lists() -> None:
             }
         ]
     }
+
+
+class _Leaf(BaseModel):
+    note: str | None = None
+    name: str
+
+
+class _Containers(BaseModel):
+    by_key: dict[str, _Leaf] = Field(default_factory=dict)
+    maybe_leaves: list[_Leaf] | None = None
+    keyed_or_count: int | dict[str, _Leaf] = 0
+    label: int | str = 0
+    untyped: list = Field(default_factory=list)
+
+
+def test_null_stripping_follows_mappings_unions_and_untyped_containers() -> None:
+    value = {
+        "by_key": {"a": {"note": None, "name": "A"}},
+        "maybe_leaves": [{"note": None, "name": "B"}],
+        "keyed_or_count": {"c": {"note": None, "name": "C"}},
+        "label": "kept",
+        "untyped": [None, {"note": None}],
+    }
+
+    assert nullable_optional_fields(value, _Containers) == {
+        "by_key": {"a": {"name": "A"}},
+        "maybe_leaves": [{"name": "B"}],
+        "keyed_or_count": {"c": {"name": "C"}},
+        "label": "kept",
+        "untyped": [None, {"note": None}],
+    }

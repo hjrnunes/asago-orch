@@ -70,30 +70,45 @@ def _convert_schema(
     if not isinstance(schema, dict):
         return schema
 
-    converted: dict[str, Any] = {}
-    for key, value in schema.items():
-        if key in _UNSUPPORTED_KEYWORDS:
-            continue
-        converted[key] = value
-
+    converted: dict[str, Any] = {
+        key: value for key, value in schema.items() if key not in _UNSUPPORTED_KEYWORDS
+    }
     if converted.get("type") == "object":
-        properties = converted.get("properties")
-        if isinstance(properties, Mapping):
-            original_required = {
-                item for item in converted.get("required", ()) if isinstance(item, str)
-            }
-            converted["properties"] = {
-                str(name): _convert_schema(
-                    child,
-                    root=root,
-                    path=(*path, "properties", str(name)),
-                    nullable=name not in original_required,
-                )
-                for name, child in properties.items()
-            }
-            converted["required"] = list(converted["properties"])
-        converted["additionalProperties"] = False
+        _convert_object(converted, root=root, path=path)
+    _convert_definitions(converted, root=root, path=path)
+    _convert_children(converted, root=root, path=path)
+    _convert_alternatives(converted, root=root, path=path)
+    if nullable:
+        converted = _make_nullable(converted)
+    return converted
 
+
+def _convert_object(
+    converted: dict[str, Any], *, root: Mapping[str, Any], path: tuple[str, ...]
+) -> None:
+    """Require every property, making originally optional ones nullable."""
+
+    properties = converted.get("properties")
+    if isinstance(properties, Mapping):
+        original_required = {
+            item for item in converted.get("required", ()) if isinstance(item, str)
+        }
+        converted["properties"] = {
+            str(name): _convert_schema(
+                child,
+                root=root,
+                path=(*path, "properties", str(name)),
+                nullable=name not in original_required,
+            )
+            for name, child in properties.items()
+        }
+        converted["required"] = list(converted["properties"])
+    converted["additionalProperties"] = False
+
+
+def _convert_definitions(
+    converted: dict[str, Any], *, root: Mapping[str, Any], path: tuple[str, ...]
+) -> None:
     for key in ("$defs", "definitions"):
         definitions = converted.get(key)
         if isinstance(definitions, Mapping):
@@ -107,6 +122,10 @@ def _convert_schema(
                 for name, child in definitions.items()
             }
 
+
+def _convert_children(
+    converted: dict[str, Any], *, root: Mapping[str, Any], path: tuple[str, ...]
+) -> None:
     for key in ("items", "additionalProperties", "contains", "propertyNames"):
         child = converted.get(key)
         if isinstance(child, dict):
@@ -116,6 +135,12 @@ def _convert_schema(
                 path=(*path, key),
                 nullable=False,
             )
+
+
+def _convert_alternatives(
+    converted: dict[str, Any], *, root: Mapping[str, Any], path: tuple[str, ...]
+) -> None:
+    """Rename oneOf to anyOf and convert each alternative."""
 
     alternatives = converted.get("anyOf")
     if alternatives is None:
@@ -133,10 +158,6 @@ def _convert_schema(
                 )
                 for index, child in enumerate(alternatives)
             ]
-
-    if nullable:
-        converted = _make_nullable(converted)
-    return converted
 
 
 def _make_nullable(schema: dict[str, Any]) -> dict[str, Any]:
@@ -205,16 +226,21 @@ def _strip_for_annotation(value: Any, annotation: Any) -> Any:
             for key, item in value.items()
         }
     if origin in (Union, types.UnionType):
-        for candidate in args:
-            if candidate is type(None):
-                continue
-            model = _model_type(candidate)
-            if model is not None:
-                return _strip_for_model(value, model)
-            candidate_origin = get_origin(candidate)
-            if candidate_origin is not None:
-                return _strip_for_annotation(value, candidate)
-        return value
+        return _strip_for_union(value, args)
+    return value
+
+
+def _strip_for_union(value: Any, args: tuple[Any, ...]) -> Any:
+    """Strip by the first non-None member that is a model or a generic."""
+
+    for candidate in args:
+        if candidate is type(None):
+            continue
+        model = _model_type(candidate)
+        if model is not None:
+            return _strip_for_model(value, model)
+        if get_origin(candidate) is not None:
+            return _strip_for_annotation(value, candidate)
     return value
 
 
