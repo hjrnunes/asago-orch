@@ -157,88 +157,19 @@ def scan_leakage(
     the target bundle files the stages received.
     """
 
-    index: dict[str, list[tuple[str, str]]] = {}
-    for item in gold:
-        for shingle, _ in shingles(item.text):
-            entry = (item.gold_id, item.field)
-            bucket = index.setdefault(shingle, [])
-            if entry not in bucket:
-                bucket.append(entry)
-
-    suppressed: set[str] = set()
-
-    def suppress(text: str) -> None:
-        for shingle, _ in shingles(text):
-            if shingle in index:
-                suppressed.add(shingle)
-
-    for path in supplied:
-        for _, text in file_texts(Path(path)):
-            suppress(text)
-    if runtime_context is not None:
-        for _, text in _walk(runtime_context):
-            suppress(text)
-        suppress(json.dumps(runtime_context, sort_keys=True))
+    index = _shingle_index(gold)
+    suppressed = _suppressed(index, supplied, runtime_context)
     active = {
         shingle: owners
         for shingle, owners in index.items()
         if shingle not in suppressed
     }
-
-    field_sizes: dict[tuple[str, str], int] = {}
-    for item in gold:
-        key = (item.gold_id, item.field)
-        field_sizes[key] = field_sizes.get(key, 0) + len(set(dict(shingles(item.text))))
-
-    # One model output is repeated across raw responses, decoded outputs,
-    # later prompts, and call ledgers, so findings count distinct shingles
-    # and list every place each one occurs instead of counting occurrences.
-    matched: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
-    for stage_id, path in candidates:
-        display = str(path)
-        if run_root is not None:
-            try:
-                display = path.resolve().relative_to(run_root.resolve()).as_posix()
-            except ValueError:
-                pass
-        for json_path, text in file_texts(path):
-            for shingle, token_index in shingles(text):
-                owners = active.get(shingle)
-                if not owners:
-                    continue
-                location = {"stage": stage_id, "file": display, "json_path": json_path}
-                for owner in owners:
-                    entry = matched.setdefault(owner, {}).setdefault(
-                        shingle,
-                        {
-                            "shingle": shingle,
-                            "excerpt": _excerpt(text, token_index),
-                            "locations": [],
-                        },
-                    )
-                    if location not in entry["locations"]:
-                        entry["locations"].append(location)
-
-    findings = []
-    for gold_id, field in sorted(matched):
-        entries = matched[(gold_id, field)]
-        size = field_sizes.get((gold_id, field), 0)
-        coverage = round(len(entries) / size, 4) if size else 0.0
-        files = sorted(
-            {loc["file"] for entry in entries.values() for loc in entry["locations"]}
-        )
-        findings.append(
-            {
-                "gold_id": gold_id,
-                "gold_field": field,
-                "field_shingles": size,
-                "matched_shingles": len(entries),
-                "coverage": coverage,
-                "flagged": coverage >= FLAG_COVERAGE,
-                "files": files,
-                "shingles": [entries[key] for key in sorted(entries)],
-            }
-        )
+    field_sizes = _field_sizes(gold)
+    matched = _match_candidates(candidates, active, run_root)
+    findings = [
+        _finding(gold_id, field, matched[(gold_id, field)], field_sizes)
+        for gold_id, field in sorted(matched)
+    ]
     flagged = [item for item in findings if item["flagged"]]
     return {
         "leakage": "flagged" if flagged else "clean",
@@ -257,6 +188,119 @@ def scan_leakage(
             for gold_id in sorted({item["gold_id"] for item in flagged})
         },
         "findings": findings,
+    }
+
+
+def _shingle_index(gold: Sequence[GoldText]) -> dict[str, list[tuple[str, str]]]:
+    """Map each gold shingle to the gold fields it occurs in."""
+
+    index: dict[str, list[tuple[str, str]]] = {}
+    for item in gold:
+        for shingle, _ in shingles(item.text):
+            entry = (item.gold_id, item.field)
+            bucket = index.setdefault(shingle, [])
+            if entry not in bucket:
+                bucket.append(entry)
+    return index
+
+
+def _suppressed(
+    index: Mapping[str, Any],
+    supplied: Iterable[Path],
+    runtime_context: Mapping[str, Any] | None,
+) -> set[str]:
+    """Return gold shingles that the bundle or the runtime context also contain."""
+
+    suppressed: set[str] = set()
+
+    def suppress(text: str) -> None:
+        for shingle, _ in shingles(text):
+            if shingle in index:
+                suppressed.add(shingle)
+
+    for path in supplied:
+        for _, text in file_texts(Path(path)):
+            suppress(text)
+    if runtime_context is not None:
+        for _, text in _walk(runtime_context):
+            suppress(text)
+        suppress(json.dumps(runtime_context, sort_keys=True))
+    return suppressed
+
+
+def _field_sizes(gold: Sequence[GoldText]) -> dict[tuple[str, str], int]:
+    field_sizes: dict[tuple[str, str], int] = {}
+    for item in gold:
+        key = (item.gold_id, item.field)
+        field_sizes[key] = field_sizes.get(key, 0) + len(set(dict(shingles(item.text))))
+    return field_sizes
+
+
+def _display_path(path: Path, run_root: Path | None) -> str:
+    display = str(path)
+    if run_root is not None:
+        try:
+            display = path.resolve().relative_to(run_root.resolve()).as_posix()
+        except ValueError:
+            pass
+    return display
+
+
+def _match_candidates(
+    candidates: Iterable[tuple[str, Path]],
+    active: Mapping[str, list[tuple[str, str]]],
+    run_root: Path | None,
+) -> dict[tuple[str, str], dict[str, dict[str, Any]]]:
+    """Return, per gold field, each matched shingle and every place it occurs.
+
+    One model output is repeated across raw responses, decoded outputs,
+    later prompts, and call ledgers, so findings count distinct shingles
+    and list every place each one occurs instead of counting occurrences.
+    """
+
+    matched: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for stage_id, path in candidates:
+        display = _display_path(path, run_root)
+        for json_path, text in file_texts(path):
+            for shingle, token_index in shingles(text):
+                owners = active.get(shingle)
+                if not owners:
+                    continue
+                location = {"stage": stage_id, "file": display, "json_path": json_path}
+                for owner in owners:
+                    entry = matched.setdefault(owner, {}).setdefault(
+                        shingle,
+                        {
+                            "shingle": shingle,
+                            "excerpt": _excerpt(text, token_index),
+                            "locations": [],
+                        },
+                    )
+                    if location not in entry["locations"]:
+                        entry["locations"].append(location)
+    return matched
+
+
+def _finding(
+    gold_id: str,
+    field: str,
+    entries: Mapping[str, Mapping[str, Any]],
+    field_sizes: Mapping[tuple[str, str], int],
+) -> dict[str, Any]:
+    size = field_sizes.get((gold_id, field), 0)
+    coverage = round(len(entries) / size, 4) if size else 0.0
+    files = sorted(
+        {loc["file"] for entry in entries.values() for loc in entry["locations"]}
+    )
+    return {
+        "gold_id": gold_id,
+        "gold_field": field,
+        "field_shingles": size,
+        "matched_shingles": len(entries),
+        "coverage": coverage,
+        "flagged": coverage >= FLAG_COVERAGE,
+        "files": files,
+        "shingles": [entries[key] for key in sorted(entries)],
     }
 
 
