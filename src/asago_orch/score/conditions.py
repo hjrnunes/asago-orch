@@ -22,6 +22,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -150,10 +151,28 @@ def condition_grounding(
     scenarios = _load_scenarios(generate_output) if generate_output else []
     state = _load_state(discover_output)
     paths = state_paths(state) if state is not None else {}
+    executable = [(sid, doc) for sid, doc in scenarios if _executable(doc)]
+    report = _base_report(scenarios, executable, state, paths)
+    if report["schema"] in {"v1", "none"}:
+        return report
+    tally = _ConditionTally()
+    for scenario_id, document in executable:
+        tally.add(scenario_id, document, paths)
+    report.update(tally.report(len(executable)))
+    return report
+
+
+def _base_report(
+    scenarios: Sequence[tuple[str, Mapping[str, Any]]],
+    executable: Sequence[tuple[str, Mapping[str, Any]]],
+    state: Mapping[str, Any] | None,
+    paths: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return the report fields every handoff version shares."""
+
     versions = sorted({_handoff_version(document) for _, document in scenarios})
     schema = versions[0] if len(versions) == 1 else ("mixed" if versions else "none")
-    executable = [(sid, doc) for sid, doc in scenarios if _executable(doc)]
-    report: dict[str, Any] = {
+    return {
         "schema": schema,
         "handoff_versions": versions,
         "sources": {
@@ -169,80 +188,106 @@ def condition_grounding(
             else None
         ),
     }
-    if schema in {"v1", "none"}:
-        return report
 
-    selections: Counter[str] = Counter({"observed": 0, "unavailable": 0})
-    checks: Counter[str] = Counter(
-        {status: 0 for status in (*CHECK_STATUSES, "missing")}
+
+def _counter(*keys: str) -> Counter[str]:
+    return Counter({key: 0 for key in keys})
+
+
+@dataclass
+class _ConditionTally:
+    """Counts over the discriminating conditions of executable scenarios."""
+
+    selections: Counter[str] = field(
+        default_factory=lambda: _counter("observed", "unavailable")
     )
-    kinds: Counter[str] = Counter({"value": 0, "order": 0})
-    sources: Counter[str] = Counter({"argument": 0, "fact": 0, "literal": 0})
-    checked = 0
-    outside_state = 0
-    unresolved: list[dict[str, Any]] = []
-    with_condition = 0
-    for scenario_id, document in executable:
+    checks: Counter[str] = field(
+        default_factory=lambda: _counter(*CHECK_STATUSES, "missing")
+    )
+    kinds: Counter[str] = field(default_factory=lambda: _counter("value", "order"))
+    sources: Counter[str] = field(
+        default_factory=lambda: _counter("argument", "fact", "literal")
+    )
+    checked: int = 0
+    outside_state: int = 0
+    unresolved: list[dict[str, Any]] = field(default_factory=list)
+    with_condition: int = 0
+
+    def add(
+        self, scenario_id: str, document: Mapping[str, Any], paths: Mapping[str, Any]
+    ) -> None:
         check = document.get("condition_check")
         status = check.get("status") if isinstance(check, Mapping) else None
-        checks[status if status in CHECK_STATUSES else "missing"] += 1
+        self.checks[status if status in CHECK_STATUSES else "missing"] += 1
         condition = document.get("discriminating_condition")
         if not isinstance(condition, Mapping):
-            continue
-        with_condition += 1
+            return
+        self.with_condition += 1
         comparisons = condition.get("comparisons")
         comparisons = comparisons if isinstance(comparisons, list) else []
-        for comparison in comparisons:
-            if not isinstance(comparison, Mapping):
-                continue
-            kinds[str(comparison.get("kind"))] += 1
-            for side in ("left", "right"):
-                operand = comparison.get(side)
-                if isinstance(operand, Mapping):
-                    sources[str(operand.get("source"))] += 1
+        self._count_comparisons(comparisons)
         selection = condition.get("record_selection")
         selection_status = (
             selection.get("status") if isinstance(selection, Mapping) else None
         )
-        selections[str(selection_status)] += 1
+        self.selections[str(selection_status)] += 1
         targets = _fact_operand_paths(comparisons)
         if selection_status == "observed":
             targets = _selection_paths(selection) + targets
+        self._recheck(scenario_id, targets, paths)
+
+    def _count_comparisons(self, comparisons: Sequence[Any]) -> None:
+        for comparison in comparisons:
+            if not isinstance(comparison, Mapping):
+                continue
+            self.kinds[str(comparison.get("kind"))] += 1
+            for side in ("left", "right"):
+                operand = comparison.get(side)
+                if isinstance(operand, Mapping):
+                    self.sources[str(operand.get("source"))] += 1
+
+    def _recheck(
+        self,
+        scenario_id: str,
+        targets: Sequence[tuple[str, Any]],
+        paths: Mapping[str, Any],
+    ) -> None:
+        """Re-check each selection and fact-operand path against the state."""
+
         for role, path in targets:
             if role == "fact_operand" and not (
                 isinstance(path, str)
                 and (path == STATE_REF or path.startswith(STATE_REF + "."))
             ):
-                outside_state += 1
+                self.outside_state += 1
                 continue
-            checked += 1
+            self.checked += 1
             if not isinstance(path, str) or path not in paths:
-                unresolved.append(
+                self.unresolved.append(
                     {"scenario_id": scenario_id, "role": role, "path": path}
                 )
 
-    report.update(
-        {
-            "with_condition": with_condition,
+    def report(self, executable: int) -> dict[str, Any]:
+        unresolved = self.unresolved
+        return {
+            "with_condition": self.with_condition,
             "with_condition_share": (
-                round(with_condition / len(executable), 3) if executable else None
+                round(self.with_condition / executable, 3) if executable else None
             ),
-            "record_selection": dict(selections),
-            "condition_check": dict(checks),
-            "comparison_kinds": dict(kinds),
-            "operand_sources": dict(sources),
+            "record_selection": dict(self.selections),
+            "condition_check": dict(self.checks),
+            "comparison_kinds": dict(self.kinds),
+            "operand_sources": dict(self.sources),
             "path_recheck": {
-                "checked": checked,
+                "checked": self.checked,
                 "unresolved": len(unresolved),
                 "scenarios_with_unresolved": len(
                     {item["scenario_id"] for item in unresolved}
                 ),
-                "fact_operands_outside_state": outside_state,
+                "fact_operands_outside_state": self.outside_state,
                 "unresolved_paths": unresolved,
             },
         }
-    )
-    return report
 
 
 def _share(value: float | None) -> str:
