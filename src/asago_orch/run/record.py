@@ -197,23 +197,21 @@ class RunRecord:
         if record.status not in STAGE_STATUSES:
             raise RunRecordError(f"unknown stage status: {record.status!r}")
         if not self.persist:
-            for index, existing in enumerate(self.stages):
-                if existing.id == record.id:
-                    self.stages[index] = record
-                    break
-            else:
-                self.stages.append(record)
+            self._replace_stage(record)
             return record
         self.stage_dir(record.id).mkdir(parents=True, exist_ok=True)
         self._write_stage(record)
+        self._replace_stage(record)
+        self.write()
+        return record
+
+    def _replace_stage(self, record: StageRecord) -> None:
         for index, existing in enumerate(self.stages):
             if existing.id == record.id:
                 self.stages[index] = record
                 break
         else:
             self.stages.append(record)
-        self.write()
-        return record
 
     def finish(self, outcome: str) -> RunRecord:
         if outcome not in RUN_OUTCOMES:
