@@ -96,7 +96,30 @@ def check_repository_extras(
     if not repository.extras:
         return ExtrasCheck(problems=(), lines=())
 
-    key = repository.key
+    try:
+        results = _query_extras(repository, timeout, run)
+    except _ExtrasFailure as failure:
+        return _failed(repository.key, str(failure))
+
+    checked = [
+        _check_extra(repository, extra, results.get(extra))
+        for extra in repository.extras
+    ]
+    return ExtrasCheck(
+        problems=tuple(problem for problem, _ in checked if problem),
+        lines=tuple(line for _, line in checked),
+    )
+
+
+class _ExtrasFailure(Exception):
+    """The extras check could not produce a usable report."""
+
+
+def _query_extras(
+    repository: Repository, timeout: float, run: Runner
+) -> dict[str, dict]:
+    """Return the child's per-extra results, or raise ``_ExtrasFailure``."""
+
     where = f"in {repository.path}"
     try:
         completed = run(
@@ -114,51 +137,60 @@ def check_repository_extras(
             cwd=repository.path,
         )
     except subprocess.TimeoutExpired:
-        return _failed(key, f"extras check timed out after {timeout:g}s {where}")
+        raise _ExtrasFailure(
+            f"extras check timed out after {timeout:g}s {where}"
+        ) from None
     except OSError as exc:
-        return _failed(key, f"extras check could not start the interpreter: {exc}")
+        raise _ExtrasFailure(
+            f"extras check could not start the interpreter: {exc}"
+        ) from exc
 
     if completed.returncode != 0:
         detail = (completed.stderr or "").strip().splitlines()
         reason = detail[-1] if detail else f"exit code {completed.returncode}"
-        return _failed(key, f"extras check failed {where}: {reason}")
+        raise _ExtrasFailure(f"extras check failed {where}: {reason}")
     try:
         report = json.loads(completed.stdout)
         found = bool(report["package_found"])
         results = report["extras"]
     except (ValueError, KeyError, TypeError):
-        return _failed(key, f"extras check returned unreadable output {where}")
+        raise _ExtrasFailure(
+            f"extras check returned unreadable output {where}"
+        ) from None
 
     if not found:
-        return _failed(
-            key,
+        raise _ExtrasFailure(
             f"package {repository.package!r} is not installed in "
-            f"{repository.interpreter}; run 'uv sync --locked' in {repository.path}",
+            f"{repository.interpreter}; run 'uv sync --locked' in {repository.path}"
         )
+    return results
 
-    problems: list[str] = []
-    lines: list[str] = []
-    for extra in repository.extras:
-        result = results.get(extra)
-        if result is None:
-            problems.append(f"{key}: extras check returned no result for {extra!r}")
-            lines.append(f"  {key:10s} EXTRA CHECK FAILED {extra}")
-        elif not result["known"]:
-            problems.append(
-                f"{key}: extra {extra!r} is not declared by package "
-                f"{repository.package!r}; fix extras in the configuration"
-            )
-            lines.append(f"  {key:10s} UNKNOWN EXTRA {extra}")
-        elif result["missing"]:
-            missing = ", ".join(result["missing"])
-            problems.append(
-                f"{key}: extra {extra!r} is not installed (missing: {missing}); "
-                f"run '{_fix_command(extra)}' in {repository.path}"
-            )
-            lines.append(f"  {key:10s} MISSING EXTRA {extra}: {missing}")
-        else:
-            lines.append(f"  {key:10s} extra {extra} ok")
-    return ExtrasCheck(problems=tuple(problems), lines=tuple(lines))
+
+def _check_extra(
+    repository: Repository, extra: str, result: dict | None
+) -> tuple[str | None, str]:
+    """Return the problem, if any, and the doctor line for one extra."""
+
+    key = repository.key
+    if result is None:
+        return (
+            f"{key}: extras check returned no result for {extra!r}",
+            f"  {key:10s} EXTRA CHECK FAILED {extra}",
+        )
+    if not result["known"]:
+        return (
+            f"{key}: extra {extra!r} is not declared by package "
+            f"{repository.package!r}; fix extras in the configuration",
+            f"  {key:10s} UNKNOWN EXTRA {extra}",
+        )
+    if result["missing"]:
+        missing = ", ".join(result["missing"])
+        return (
+            f"{key}: extra {extra!r} is not installed (missing: {missing}); "
+            f"run '{_fix_command(extra)}' in {repository.path}",
+            f"  {key:10s} MISSING EXTRA {extra}: {missing}",
+        )
+    return None, f"  {key:10s} extra {extra} ok"
 
 
 def _failed(key: str, message: str) -> ExtrasCheck:

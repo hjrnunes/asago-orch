@@ -178,6 +178,28 @@ def test_unreadable_child_output_is_a_problem(tmp_path: Path, site: Path) -> Non
     assert "unreadable" in result.problems[0]
 
 
+def test_unstartable_interpreter_is_a_problem(tmp_path: Path, site: Path) -> None:
+    def refuse(command, **kwargs):
+        raise OSError("no such interpreter")
+
+    result = check_repository_extras(_repository(tmp_path, site), run=refuse)
+
+    assert result.problems == (
+        "producer: extras check could not start the interpreter: no such interpreter",
+    )
+
+
+def test_extra_without_a_child_result_is_a_problem(tmp_path: Path, site: Path) -> None:
+    def silent(command, **kwargs):
+        stdout = '{"package_found": true, "extras": {}}'
+        return subprocess.CompletedProcess(command, 0, stdout, "")
+
+    result = check_repository_extras(_repository(tmp_path, site), run=silent)
+
+    assert result.problems == ("producer: extras check returned no result for 'scan'",)
+    assert result.lines == ("  producer   EXTRA CHECK FAILED scan",)
+
+
 def _doctor_config(tmp_path: Path, site: Path) -> Path:
     checkout = tmp_path / "checkout"
     checkout.mkdir(exist_ok=True)
