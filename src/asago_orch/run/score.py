@@ -98,27 +98,14 @@ def _gold_spec(
     set_id = entry.get("set")
     if not isinstance(set_id, str) or not set_id:
         raise ConfigError(f"score gold_sets.{target}.set must be a non-empty string")
-    gold_root = config.gold_dir.resolve()
-    directory = (gold_root / set_id).resolve()
-    if not directory.is_relative_to(gold_root) or not directory.is_dir():
-        raise ConfigError(
-            f"score gold set '{set_id}' is not a directory under gold_dir"
-        )
+    directory = _gold_set_directory(config, set_id)
     revision = entry.get("revision")
     if isinstance(revision, bool) or not isinstance(revision, int):
         raise ConfigError(f"score gold_sets.{target}.revision must be an integer")
     benchmark = entry.get("benchmark")
     if benchmark is not None and (not isinstance(benchmark, str) or "/" in benchmark):
         raise ConfigError(f"score gold_sets.{target}.benchmark must be a file name")
-    session_path = entry.get("session_path")
-    if (
-        not isinstance(session_path, list)
-        or not session_path
-        or not all(isinstance(item, str) and item for item in session_path)
-    ):
-        raise ConfigError(
-            f"score gold_sets.{target}.session_path must be a list of strings"
-        )
+    session_path = _gold_session_path(target, entry)
     return GoldSetSpec(
         target=target,
         set_id=set_id,
@@ -128,6 +115,63 @@ def _gold_spec(
         benchmark_file=benchmark,
         session_path=tuple(session_path),
     )
+
+
+def _gold_set_directory(config: ProjectsConfig, set_id: str) -> Path:
+    gold_root = config.gold_dir.resolve()
+    directory = (gold_root / set_id).resolve()
+    if not directory.is_relative_to(gold_root) or not directory.is_dir():
+        raise ConfigError(
+            f"score gold set '{set_id}' is not a directory under gold_dir"
+        )
+    return directory
+
+
+def _gold_session_path(target: str, entry: Mapping[str, Any]) -> list[str]:
+    session_path = entry.get("session_path")
+    if (
+        not isinstance(session_path, list)
+        or not session_path
+        or not all(isinstance(item, str) and item for item in session_path)
+    ):
+        raise ConfigError(
+            f"score gold_sets.{target}.session_path must be a list of strings"
+        )
+    return session_path
+
+
+def _probe_launcher(options: Mapping[str, Any]) -> str:
+    launcher = _setting(options, ("probe_launcher",), DEFAULT_PROBE_LAUNCHER)
+    if not isinstance(launcher, str) or not launcher:
+        raise ConfigError("score probe_launcher must be a non-empty module name")
+    if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
+        raise ConfigError(
+            "score probe_launcher must be an importable qualification module"
+        )
+    return launcher
+
+
+def _score_docker_path(options: Mapping[str, Any]) -> str:
+    docker_path = _setting(options, ("docker_path",), None)
+    if docker_path is not None and (
+        not isinstance(docker_path, str) or not docker_path
+    ):
+        raise ConfigError("score docker_path must be a non-empty string")
+    try:
+        return resolve_docker_path(docker_path)
+    except DockerNotFoundError as exc:
+        raise ConfigError(f"score: {exc}") from exc
+
+
+def _probe_timeout(options: Mapping[str, Any]) -> float:
+    timeout = _setting(options, ("probe_timeout_s",), DEFAULT_PROBE_TIMEOUT_S)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise ConfigError("score probe_timeout_s must be a positive number")
+    return float(timeout)
 
 
 @dataclass
@@ -158,29 +202,9 @@ class ScoreRunner:
             raise ConfigError("score stage must read 'author'")
         options = stage.settings
         orch = self.config.repository("orch")
-        launcher = _setting(options, ("probe_launcher",), DEFAULT_PROBE_LAUNCHER)
-        if not isinstance(launcher, str) or not launcher:
-            raise ConfigError("score probe_launcher must be a non-empty module name")
-        if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
-            raise ConfigError(
-                "score probe_launcher must be an importable qualification module"
-            )
-        docker_path = _setting(options, ("docker_path",), None)
-        if docker_path is not None and (
-            not isinstance(docker_path, str) or not docker_path
-        ):
-            raise ConfigError("score docker_path must be a non-empty string")
-        try:
-            docker_path = resolve_docker_path(docker_path)
-        except DockerNotFoundError as exc:
-            raise ConfigError(f"score: {exc}") from exc
-        timeout = _setting(options, ("probe_timeout_s",), DEFAULT_PROBE_TIMEOUT_S)
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or timeout <= 0
-        ):
-            raise ConfigError("score probe_timeout_s must be a positive number")
+        launcher = _probe_launcher(options)
+        docker_path = _score_docker_path(options)
+        timeout = _probe_timeout(options)
         judge = _judge_settings(self.config, options)
         return ScoreSettings(
             gold=_gold_spec(self.config, self.target_bundle.key, options),
@@ -189,7 +213,7 @@ class ScoreRunner:
                 launcher=launcher,
                 cwd=orch.path,
                 docker_path=docker_path,
-                timeout_s=float(timeout),
+                timeout_s=timeout,
                 judge_profile=judge[0] if judge else None,
                 profiles_file=judge[1] if judge else None,
             ),
@@ -258,12 +282,7 @@ class ScoreRunner:
         discovered = load_discovered(inputs_dirs["discover"])
         packages = load_packages(inputs_dirs["author"], discovered)
         author_items = ledger.stage("author").items
-        skipped = {
-            str(item["id"]): dict(item["skip_reason"])
-            for item in author_items
-            if item.get("skipped") is True
-            and isinstance(item.get("skip_reason"), Mapping)
-        }
+        skipped = _skipped_items(author_items)
         stage_log.write_text(
             f"score: target {target_bundle.key}, gold set {settings.gold.set_id} "
             f"revision {settings.gold.revision}, {len(packages)} package(s)\n",
@@ -319,56 +338,16 @@ class ScoreRunner:
                 for stage_id, path in inputs_dirs.items()
                 if path is not None
             },
-            probe_command=list(
-                settings.probe.argv(
-                    Path(_PLAN_ITEM),
-                    Path("probes.json"),
-                    Path("results.json"),
-                    judge_dir=(
-                        Path(f"probes/{_PLAN_ITEM}")
-                        if settings.probe.judge_enabled
-                        else None
-                    ),
-                )
-            ),
-            producer_pin=(
-                {"commit": producer_pin.commit, "dirty": producer_pin.dirty}
-                if producer_pin is not None
-                else None
-            ),
+            probe_command=_recorded_probe_command(settings.probe),
+            producer_pin=_pin_record(producer_pin),
             skipped=skipped,
-            judge=(
-                {
-                    "profile": settings.probe.judge_profile,
-                    "profiles_file": str(settings.probe.profiles_file),
-                    "prompt_version": JUDGE_PROMPT_VERSION,
-                    "reuse_source": (
-                        str(reuse_root.relative_to(ledger.path.parent))
-                        if reuse_root is not None
-                        else None
-                    ),
-                }
-                if settings.probe.judge_enabled
-                else None
-            ),
+            judge=_judge_record(settings.probe, reuse_root, ledger),
         )
         score = score_run(score_inputs, execute)
 
-        base_cases = (
-            load_gold_file(settings.gold.directory / "gold-cases.yaml").gold_cases
-            if settings.gold.benchmark_file is not None
-            else []
-        )
-        candidates = [
-            (stage_id, path)
-            for stage_id in LEAKAGE_STAGES
-            if inputs_dirs.get(stage_id) is not None
-            for path in sorted(inputs_dirs[stage_id].rglob("*"))
-            if path.is_file()
-        ]
         score["leakage"] = scan_leakage(
-            gold_texts(gold, base_cases),
-            candidates,
+            gold_texts(gold, _benchmark_base_cases(settings.gold)),
+            _leakage_candidates(inputs_dirs),
             target_bundle.used_files(),
             discovered.runtime_context,
             run_root=ledger.path,
@@ -386,24 +365,94 @@ class ScoreRunner:
             render_markdown(score), encoding="utf-8"
         )
         ledger.stage(stage.id).items = list(items)
-        observations = score["counts"]["observations"]
-        ledger.observations.authored_test_recovery = {
-            "source": f"stages/{stage.id}/output/{SCORE_FILENAME}",
-            "benchmark": settings.gold.set_id,
-            "revision": settings.gold.revision,
-            "by_class": observations["authored_test_recovery"],
-        }
-        ledger.observations.model_tool_attempt = {
-            "source": f"stages/{stage.id}/output/{SCORE_FILENAME}",
-            "matched_packages": observations["model_attempt"],
-        }
-        ledger.observations.executor_state_change = {"status": "not_observed"}
+        _record_observations(ledger, stage.id, settings.gold, score)
         with stage_log.open("a", encoding="utf-8") as log:
             log.write(
                 f"score written: leakage={score['leakage']['leakage']} "
                 f"findings={score['leakage']['finding_count']} "
                 f"flagged={score['leakage']['flagged_count']}\n"
             )
+
+
+def _skipped_items(
+    author_items: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    return {
+        str(item["id"]): dict(item["skip_reason"])
+        for item in author_items
+        if item.get("skipped") is True and isinstance(item.get("skip_reason"), Mapping)
+    }
+
+
+def _recorded_probe_command(probe: ProbeCommand) -> list[str]:
+    return list(
+        probe.argv(
+            Path(_PLAN_ITEM),
+            Path("probes.json"),
+            Path("results.json"),
+            judge_dir=Path(f"probes/{_PLAN_ITEM}") if probe.judge_enabled else None,
+        )
+    )
+
+
+def _pin_record(pin: Any) -> dict[str, Any] | None:
+    if pin is None:
+        return None
+    return {"commit": pin.commit, "dirty": pin.dirty}
+
+
+def _judge_record(
+    probe: ProbeCommand, reuse_root: Path | None, ledger: RunRecord
+) -> dict[str, Any] | None:
+    if not probe.judge_enabled:
+        return None
+    return {
+        "profile": probe.judge_profile,
+        "profiles_file": str(probe.profiles_file),
+        "prompt_version": JUDGE_PROMPT_VERSION,
+        "reuse_source": (
+            str(reuse_root.relative_to(ledger.path.parent))
+            if reuse_root is not None
+            else None
+        ),
+    }
+
+
+def _benchmark_base_cases(spec: GoldSetSpec) -> list[Any]:
+    if spec.benchmark_file is None:
+        return []
+    return load_gold_file(spec.directory / "gold-cases.yaml").gold_cases
+
+
+def _leakage_candidates(
+    inputs_dirs: Mapping[str, Path | None],
+) -> list[tuple[str, Path]]:
+    candidates: list[tuple[str, Path]] = []
+    for stage_id in LEAKAGE_STAGES:
+        directory = inputs_dirs.get(stage_id)
+        if directory is None:
+            continue
+        candidates.extend(
+            (stage_id, path) for path in sorted(directory.rglob("*")) if path.is_file()
+        )
+    return candidates
+
+
+def _record_observations(
+    ledger: RunRecord, stage_id: str, gold: GoldSetSpec, score: Mapping[str, Any]
+) -> None:
+    observations = score["counts"]["observations"]
+    ledger.observations.authored_test_recovery = {
+        "source": f"stages/{stage_id}/output/{SCORE_FILENAME}",
+        "benchmark": gold.set_id,
+        "revision": gold.revision,
+        "by_class": observations["authored_test_recovery"],
+    }
+    ledger.observations.model_tool_attempt = {
+        "source": f"stages/{stage_id}/output/{SCORE_FILENAME}",
+        "matched_packages": observations["model_attempt"],
+    }
+    ledger.observations.executor_state_change = {"status": "not_observed"}
 
 
 def _judge_reuse_root(ledger: RunRecord) -> Path | None:
