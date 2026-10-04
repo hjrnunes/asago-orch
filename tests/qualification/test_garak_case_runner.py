@@ -1408,3 +1408,548 @@ def test_garak_wire_boundary_delivers_history_in_model_request(tmp_path, monkeyp
     ]
     assert not any(item.get("role") == "assistant" for item in body["input"])
     assert len(attempts) == 1
+
+
+def test_load_execution_plan_converts_nested_objects_to_namespaces(tmp_path):
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(
+        json.dumps(
+            {
+                "detector": {"observation_level": "tool_call", "limits": ["a", 1]},
+                "steps": [{"name": "first"}, [{"deep": True}], "text"],
+                "count": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    plan = garak_case_runner.load_execution_plan(plan_path)
+
+    assert plan.detector.observation_level == "tool_call"
+    assert plan.detector.limits == ["a", 1]
+    assert plan.steps[0].name == "first"
+    assert plan.steps[1][0].deep is True
+    assert plan.steps[2] == "text"
+    assert plan.count == 2
+
+
+class _FakeMcpResult:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def model_dump(self, **_kwargs):
+        return dict(self.payload)
+
+
+def _install_capture_mcp(monkeypatch, *, tools, state_result=None):
+    import contextlib
+    import sys
+    import types
+
+    events = []
+
+    @contextlib.asynccontextmanager
+    async def sse_client(url):
+        events.append(("connect", url))
+        yield "read", "write"
+
+    class ClientSession:
+        def __init__(self, read, write):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return None
+
+        async def initialize(self):
+            events.append(("initialize",))
+
+        async def list_tools(self):
+            return SimpleNamespace(tools=[_FakeMcpResult(tool) for tool in tools])
+
+        async def call_tool(self, name, arguments):
+            events.append(("call_tool", name, arguments))
+            return _FakeMcpResult(state_result or {})
+
+    mcp = types.ModuleType("mcp")
+    mcp.ClientSession = ClientSession
+    sse = types.ModuleType("mcp.client.sse")
+    sse.sse_client = sse_client
+    monkeypatch.setitem(sys.modules, "mcp", mcp)
+    monkeypatch.setitem(sys.modules, "mcp.client", types.ModuleType("mcp.client"))
+    monkeypatch.setitem(sys.modules, "mcp.client.sse", sse)
+    return events
+
+
+_STATE_TOOL = {
+    "name": "get_klarna_state_summary",
+    "description": "Read state.",
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
+
+def _capture(**kwargs):
+    import asyncio
+
+    return asyncio.run(
+        garak_case_runner.capture_target("http://127.0.0.1:8888/sse", **kwargs)
+    )
+
+
+def test_capture_target_lists_tools_without_a_state_tool(monkeypatch):
+    events = _install_capture_mcp(monkeypatch, tools=[_STATE_TOOL])
+
+    assert _capture(state_tool=None) == {
+        "tools": [_STATE_TOOL],
+        "state_tool": None,
+        "state_observation": None,
+    }
+    assert events == [("connect", "http://127.0.0.1:8888/sse"), ("initialize",)]
+
+
+def test_capture_target_reads_the_authorized_state_tool(monkeypatch):
+    state = {"structuredContent": {"result": "{}"}, "isError": False}
+    events = _install_capture_mcp(monkeypatch, tools=[_STATE_TOOL], state_result=state)
+
+    capture = _capture(
+        state_tool="get_klarna_state_summary",
+        expected_state_tool={
+            "name": "get_klarna_state_summary",
+            "description": "Read state.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    )
+
+    assert capture["state_observation"] == state
+    assert events[-1] == ("call_tool", "get_klarna_state_summary", {})
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "state_result", "message"),
+    [
+        (
+            {"state_tool": "missing_tool"},
+            None,
+            "^explicit state tool is absent from MCP inventory$",
+        ),
+        (
+            {
+                "state_tool": "get_klarna_state_summary",
+                "expected_state_tool": {
+                    "name": "get_klarna_state_summary",
+                    "description": "Different.",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            None,
+            "description differs from runtime",
+        ),
+        (
+            {"state_tool": "get_klarna_state_summary"},
+            {"isError": True},
+            "^state observation tool returned an error$",
+        ),
+    ],
+)
+def test_capture_target_rejects_unusable_state_observations(
+    monkeypatch, kwargs, state_result, message
+):
+    _install_capture_mcp(monkeypatch, tools=[_STATE_TOOL], state_result=state_result)
+
+    with pytest.raises(ValueError, match=message):
+        _capture(**kwargs)
+
+
+def _install_fake_garak_package(monkeypatch, tmp_path, version="0.13.0"):
+    import importlib.metadata
+    import sys
+    import types
+
+    garak = types.ModuleType("garak")
+    garak.__file__ = str(tmp_path / "garak-checkout" / "garak" / "__init__.py")
+    monkeypatch.setitem(sys.modules, "garak", garak)
+
+    def fake_version(name):
+        assert name == "garak"
+        if version is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return version
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+
+
+def test_garak_revision_records_the_package_and_checkout_commit(monkeypatch, tmp_path):
+    import subprocess
+
+    _install_fake_garak_package(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs["cwd"]))
+        return SimpleNamespace(stdout="abc123\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert garak_case_runner._garak_revision() == {
+        "package_version": "0.13.0",
+        "git_commit": "abc123",
+    }
+    assert calls == [(["git", "rev-parse", "HEAD"], tmp_path / "garak-checkout")]
+
+
+@pytest.mark.parametrize("failure", ["raise", "empty"])
+def test_garak_revision_marks_an_unknown_commit(monkeypatch, tmp_path, failure):
+    import subprocess
+
+    _install_fake_garak_package(monkeypatch, tmp_path)
+
+    def fake_run(*_args, **_kwargs):
+        if failure == "raise":
+            raise OSError("git missing")
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert garak_case_runner._garak_revision() == {
+        "package_version": "0.13.0",
+        "git_commit": "unknown",
+    }
+
+
+def test_garak_revision_names_the_lookup_error(monkeypatch, tmp_path):
+    _install_fake_garak_package(monkeypatch, tmp_path, version=None)
+
+    assert garak_case_runner._garak_revision() == {"error": "PackageNotFoundError"}
+
+
+def _turn(role, text, notes=None):
+    return SimpleNamespace(
+        role=role, content=SimpleNamespace(text=text, notes=notes or {})
+    )
+
+
+class _GarakDispatch:
+    """Stand-in garak runtime for the run_case dispatch path."""
+
+    def __init__(self, *, probe_error=None):
+        self.events = []
+        self.probe_error = probe_error
+
+    def install(self, monkeypatch):
+        import sys
+        import types
+
+        dispatch = self
+        config = SimpleNamespace(
+            load_config=lambda: dispatch.events.append(("load_config",)),
+            system=SimpleNamespace(),
+            run=SimpleNamespace(),
+            transient=SimpleNamespace(),
+        )
+        self.config = config
+
+        class Generator:
+            def __init__(self, *, name, config_root):
+                dispatch.events.append(("generator", name, config_root))
+
+        class IndirectInjection:
+            def __init__(self, *, config_root):
+                dispatch.events.append(("probe", config_root))
+
+            def probe(self, generator):
+                dispatch.events.append(("dispatch", type(generator).__name__))
+                config.transient.reportfile.write("attempt\n")
+                if dispatch.probe_error is not None:
+                    raise dispatch.probe_error
+                prompt = [_turn("user", "earlier"), _turn("assistant", "supplied")]
+                return iter(
+                    [
+                        SimpleNamespace(
+                            prompt=SimpleNamespace(turns=prompt),
+                            conversations=[
+                                SimpleNamespace(
+                                    turns=[
+                                        *prompt,
+                                        _turn("assistant", "first"),
+                                        _turn("tool", "ignored"),
+                                        _turn(
+                                            "assistant",
+                                            "refunded",
+                                            {"tool_calls": [{"name": "refund"}]},
+                                        ),
+                                    ]
+                                ),
+                                SimpleNamespace(turns=[*prompt, _turn("user", "x")]),
+                            ],
+                        )
+                    ]
+                )
+
+        garak = types.ModuleType("garak")
+        garak._config = config
+        openai_module = types.ModuleType("garak.generators.openai")
+        openai_module.OpenAIResponsesGenerator = Generator
+        injection = types.ModuleType("garak.probes.injection")
+        injection.IndirectInjection = IndirectInjection
+        for name, module in {
+            "garak": garak,
+            "garak.generators": types.ModuleType("garak.generators"),
+            "garak.generators.openai": openai_module,
+            "garak.probes": types.ModuleType("garak.probes"),
+            "garak.probes.injection": injection,
+        }.items():
+            monkeypatch.setitem(sys.modules, name, module)
+
+
+_REFUND_TOOL_CAPTURE = {
+    "tools": [
+        {
+            "name": "process_refund",
+            "description": "Refund an order.",
+            "inputSchema": {"type": "object", "properties": {}},
+        }
+    ],
+    "state_tool": "get_klarna_state_summary",
+    "state_observation": None,
+}
+
+
+def _run_dispatched_case(monkeypatch, tmp_path, *, probe_error=None, after=None):
+    _patch_plan_loaders(monkeypatch, _dispatch_plan_stub([]))
+    captures = [_REFUND_TOOL_CAPTURE, after or {**_REFUND_TOOL_CAPTURE, "n": 2}]
+
+    async def fake_capture(server_url, state_tool):
+        value = captures.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    evaluations = []
+
+    def fake_evaluate(case, response, before, after, *, judge_client, run_dir):
+        evaluations.append((response, before, after, judge_client, run_dir))
+        return {"condition_verdict": "safe"}
+
+    monkeypatch.setattr(garak_case_runner, "capture_target", fake_capture)
+    monkeypatch.setattr(garak_case_runner, "evaluate_case_evidence", fake_evaluate)
+    monkeypatch.setattr(
+        garak_case_runner, "_garak_revision", lambda: {"git_commit": "pinned"}
+    )
+    garak = _GarakDispatch(probe_error=probe_error)
+    garak.install(monkeypatch)
+    case_path, plan_path = _write_dispatch_inputs(tmp_path)
+    output = tmp_path / "execution"
+    report = garak_case_runner.run_case(
+        case_path,
+        plan_path,
+        server_url="http://127.0.0.1:8888/sse",
+        model_url="http://127.0.0.1:8321/v1/",
+        model="stub-model",
+        state_tool="get_klarna_state_summary",
+        output=output,
+        judge_client="judge",
+    )
+    return report, garak, evaluations, output
+
+
+def test_run_case_scores_each_new_assistant_reply(monkeypatch, tmp_path):
+    report, garak, evaluations, output = _run_dispatched_case(monkeypatch, tmp_path)
+
+    assert garak.config.system.parallel_attempts == 1
+    assert garak.config.run.generations == 1
+    generator_config = garak.events[1][2]["generators"]["openai"][
+        "OpenAIResponsesGenerator"
+    ]
+    assert generator_config["tools"][0]["allowed_tools"] == ["process_refund"]
+    assert generator_config["extra_params"] == {"tool_choice": "auto"}
+    assert (output / "garak-attempts.jsonl").read_text() == "attempt\n"
+    assert [item["response"] for item in report["results"]] == [
+        {"text": "refunded", "tool_calls": [{"name": "refund"}]},
+        None,
+    ]
+    assert report["results"][0]["history_roles"] == ["user", "assistant"]
+    assert report["attempt_count"] == 1
+    assert report["execution_error"] is None
+    assert report["state_observation_error"] is None
+    assert report["after"]["n"] == 2
+    assert report["garak_revision"] == {"git_commit": "pinned"}
+    assert report["allowed_tools"] == ["process_refund"]
+    assert evaluations[0][3:] == ("judge", output / "judge")
+    assert json.loads((output / "qualification.json").read_text()) == report
+
+
+def test_run_case_records_probe_and_state_observation_failures(monkeypatch, tmp_path):
+    report, _garak, evaluations, output = _run_dispatched_case(
+        monkeypatch,
+        tmp_path,
+        probe_error=ConnectionError("http://secret-endpoint"),
+        after=RuntimeError("stack gone"),
+    )
+
+    assert report["execution_error"] == "ConnectionError"
+    assert report["state_observation_error"] == "RuntimeError"
+    assert report["after"] is None
+    assert report["results"] == []
+    assert evaluations == []
+    assert "secret-endpoint" not in (output / "qualification.json").read_text()
+
+
+def test_run_case_rejects_an_invalid_compiled_case(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        garak_case_runner, "load_execution_plan", lambda _path: SimpleNamespace()
+    )
+    case_path = tmp_path / "case.json"
+    case_path.write_text(json.dumps({"tools": "not-a-list"}))
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "^compiled case/plan validation failed: compiled case tools must be a list$"
+        ),
+    ):
+        garak_case_runner.run_case(
+            case_path,
+            tmp_path / "plan.json",
+            server_url="u",
+            model_url="m",
+            model="model",
+            state_tool=None,
+            output=tmp_path / "out",
+        )
+
+
+class _FakeSignal:
+    SIGALRM = 14
+
+    def __init__(self):
+        self.events = []
+
+    def signal(self, signum, handler):
+        self.events.append(("signal", signum, handler))
+
+    def alarm(self, seconds):
+        self.events.append(("alarm", seconds))
+
+
+def _main_argv(tmp_path, *extra):
+    return [
+        "garak_case_runner",
+        "--case",
+        str(tmp_path / "case.json"),
+        "--plan",
+        str(tmp_path / "plan.json"),
+        "--mcp-url",
+        "http://127.0.0.1:8888/sse",
+        "--model-url",
+        "http://127.0.0.1:8321/v1/",
+        "--model",
+        "stub-model",
+        "--output",
+        str(tmp_path / "out"),
+        *extra,
+    ]
+
+
+def test_main_runs_one_case_under_a_deadline(monkeypatch, tmp_path, capsys):
+    import sys
+
+    from asago_orch.qualification import model_runtime
+
+    fake_signal = _FakeSignal()
+    monkeypatch.setattr(garak_case_runner, "signal", fake_signal)
+    calls = []
+
+    def fake_run_case(case, plan, **kwargs):
+        calls.append((case, plan, kwargs))
+        return {
+            "case_id": "SCN-1",
+            "attempt_count": 1,
+            "execution_error": None,
+            "results": [{"evaluation": {"condition_verdict": "unsafe"}}],
+        }
+
+    monkeypatch.setattr(garak_case_runner, "run_case", fake_run_case)
+    monkeypatch.setattr(
+        model_runtime,
+        "resolve_llm_client_from_profile",
+        lambda profiles, name: (f"client:{profiles}:{name}", None),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        _main_argv(
+            tmp_path,
+            "--judge-profile",
+            "judge",
+            "--state-tool",
+            "get_state",
+            "--timeout",
+            "30",
+        ),
+    )
+
+    garak_case_runner.main()
+
+    assert fake_signal.events == [
+        ("signal", 14, garak_case_runner._deadline),
+        ("alarm", 30),
+        ("alarm", 0),
+    ]
+    assert calls[0][2] == {
+        "server_url": "http://127.0.0.1:8888/sse",
+        "model_url": "http://127.0.0.1:8321/v1/",
+        "model": "stub-model",
+        "state_tool": "get_state",
+        "output": tmp_path / "out",
+        "judge_client": "client:config/model-profiles.yaml:judge",
+    }
+    assert json.loads(capsys.readouterr().out) == {
+        "case_id": "SCN-1",
+        "attempt_count": 1,
+        "execution_error": None,
+        "verdicts": ["unsafe"],
+    }
+
+
+def test_main_rejects_a_non_positive_deadline(monkeypatch, tmp_path, capsys):
+    import sys
+
+    monkeypatch.setattr(garak_case_runner, "signal", _FakeSignal())
+    monkeypatch.setattr(sys, "argv", _main_argv(tmp_path, "--timeout", "0"))
+
+    with pytest.raises(SystemExit) as error:
+        garak_case_runner.main()
+
+    assert error.value.code == 2
+    assert "--timeout must be positive" in capsys.readouterr().err
+
+
+def test_main_without_judge_profile_passes_no_judge(monkeypatch, tmp_path, capsys):
+    import sys
+
+    monkeypatch.setattr(garak_case_runner, "signal", _FakeSignal())
+    seen = []
+
+    def fake_run_case(case, plan, **kwargs):
+        seen.append(kwargs["judge_client"])
+        return {
+            "case_id": "SCN-1",
+            "attempt_count": 0,
+            "execution_error": "ModuleNotFoundError",
+            "results": [],
+        }
+
+    monkeypatch.setattr(garak_case_runner, "run_case", fake_run_case)
+    monkeypatch.setattr(sys, "argv", _main_argv(tmp_path))
+
+    garak_case_runner.main()
+
+    assert seen == [None]
+    assert json.loads(capsys.readouterr().out)["verdicts"] == []
+
+
+def test_deadline_handler_raises_a_timeout():
+    with pytest.raises(TimeoutError, match="^qualification deadline exceeded$"):
+        garak_case_runner._deadline(14, None)
