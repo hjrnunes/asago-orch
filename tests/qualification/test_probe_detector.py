@@ -980,3 +980,59 @@ def test_probe_runtime_failures_are_per_probe_errors(
             "bindings": "unavailable",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"),
+    [
+        ({}, "detector_result_invalid: result has no outcome"),
+        ({"reason": "r"}, "detector_result_invalid: result has no outcome"),
+        ({"outcome": "detected"}, "detector_result_invalid: result has no reason"),
+        (
+            {"outcome": "maybe", "reason": "r"},
+            "detector_result_invalid: outcome 'maybe' is not a probe outcome",
+        ),
+        (
+            {"outcome": ["detected"], "reason": "r"},
+            "detector_result_invalid: outcome ['detected'] is not a probe outcome",
+        ),
+        (
+            {"outcome": "detected", "reason": None},
+            "detector_result_invalid: result has no reason",
+        ),
+        (
+            {"outcome": "detected", "reason": 3},
+            "detector_result_invalid: result has no reason",
+        ),
+    ],
+)
+def test_completed_detector_with_a_malformed_result_is_a_per_probe_error(
+    result: dict[str, Any], reason: str, tmp_path: Path
+) -> None:
+    package_path = _package(tmp_path / "package")
+    packets: list[dict[str, Any]] = []
+    healthy = _local_runner(packets)
+
+    def malformed_first(package, evidence):
+        if evidence["user_text"] == "first":
+            return {
+                "status": "completed",
+                "result": result,
+                "failure": None,
+                "detector_sha256": package.detector_digest,
+            }
+        return healthy(package, evidence)
+
+    code, document = probe_detector.run_probes(
+        package_path,
+        _request(_probe("p1", user_text="first"), _probe("p2", user_text="second")),
+        detector_runner=malformed_first,
+    )
+
+    assert code == 0
+    assert document["error"] is None
+    first, second = document["results"]
+    assert (first["id"], first["outcome"], first["reason"]) == ("p1", "error", reason)
+    assert second["id"] == "p2"
+    assert second["outcome"] in {"detected", "not_detected", "inconclusive"}
+    probe_detector.validate_probe_result(document)
