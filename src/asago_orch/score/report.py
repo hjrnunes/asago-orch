@@ -224,9 +224,35 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
     session = session_identity(state, inputs.session_path)
     target_state = TargetState(state, session)
     discovered_reads = discovered.read_tools()
+    work = _case_work(inputs, state)
+    per_package = _plan_probes(work, inputs, target_state, discovered_reads)
+    probe_runs = _run_probe_groups(per_package, inputs, probe_executor)
+    rows = [_gold_row(item, inputs, gold) for item in work]
+    lane = _execution_lane(rows, inputs)
+    matched_ids = {entry["scenario_id"] for entry in lane}
+    return {
+        "schema": SCORE_SCHEMA,
+        "run_id": inputs.run_id,
+        "target": inputs.target,
+        "benchmark": _benchmark(gold, rows),
+        "inputs": _inputs_document(inputs, session),
+        "applicability": _applicability(work, discovered),
+        "gold_cases": rows,
+        "counts": _counts(rows, inputs, lane),
+        "execution_lane": lane,
+        "unmatched_packages": _unmatched_packages(inputs, matched_ids),
+        "probe_runs": probe_runs,
+    }
+
+
+def _case_work(inputs: ScoreInputs, state: Mapping[str, Any]) -> list[_CaseWork]:
+    """Return each gold case with its applicability and resolved records."""
+
     work: list[_CaseWork] = []
-    for case in gold.cases:
-        applicable, reasons = check_applicability(case, discovered.runtime_context)
+    for case in inputs.gold.cases:
+        applicable, reasons = check_applicability(
+            case, inputs.discovered.runtime_context
+        )
         session_path = case_session_path(case, inputs.session_path)
         resolved = (
             resolve_record_conditions(case.record_conditions, state)
@@ -235,63 +261,106 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
         )
         record_ids = case.derived_record_ids(session_path) | set(resolved)
         work.append(_CaseWork(case, applicable, reasons, record_ids, resolved))
+    return work
 
-    # Surface and entity checks, then probe plans grouped per package.
+
+def _plan_probes(
+    work: Sequence[_CaseWork],
+    inputs: ScoreInputs,
+    target_state: TargetState,
+    discovered_reads: set[str],
+) -> dict[str, list[tuple[_CaseWork, ProbePlan]]]:
+    """Run surface and entity checks, then group probe plans per package."""
+
     per_package: dict[str, list[tuple[_CaseWork, ProbePlan]]] = {}
     for item in work:
         if not item.applicable:
             continue
         session_path = case_session_path(item.case, inputs.session_path)
         for package in inputs.packages:
-            surface = surface_check(item.case, package)
-            entity = entity_check(item.case, package, item.record_ids)
-            candidate: dict[str, Any] = {
-                "scenario_id": package.scenario_id,
-                "surface": surface,
-                "entity": entity,
-                "oracle_probe": None,
-            }
-            item.candidates.append(candidate)
-            if not (surface["passed"] and entity["passed"]):
-                continue
-            if not item.case.oracle.is_tool_oracle:
-                if inputs.judge is None:
-                    candidate["oracle_probe"] = {
-                        "passed": None,
-                        "detail": "response oracle: no judge configured; "
-                        "not probed; needs review",
-                    }
-                    continue
-                plan = build_reply_probes(item.case)
-                if plan.unavailable is not None:
-                    candidate["oracle_probe"] = {
-                        "passed": None,
-                        "detail": f"response oracle: {plan.unavailable}; "
-                        "not probed; needs review",
-                    }
-                    continue
-                item.plans[package.scenario_id] = plan
-                per_package.setdefault(package.scenario_id, []).append((item, plan))
-                continue
-            plan = build_probes(
-                item.case,
-                tools=package.tools,
-                target=target_state,
-                session_path=session_path,
-                resolved_records=item.resolved,
-                entity_records=entity["matched_records"],
-                read_tools=discovered_reads | package.read_tools,
+            plan = _plan_candidate(
+                item, package, inputs, target_state, discovered_reads, session_path
             )
-            item.plans[package.scenario_id] = plan
-            if plan.unavailable is not None:
-                candidate["oracle_probe"] = {
-                    "passed": False,
-                    "detail": f"probe unavailable: {plan.unavailable}",
-                    "probes": [],
-                    "failures": [plan.unavailable],
-                }
-                continue
-            per_package.setdefault(package.scenario_id, []).append((item, plan))
+            if plan is not None:
+                per_package.setdefault(package.scenario_id, []).append((item, plan))
+    return per_package
+
+
+def _plan_candidate(
+    item: _CaseWork,
+    package: PackageView,
+    inputs: ScoreInputs,
+    target_state: TargetState,
+    discovered_reads: set[str],
+    session_path: tuple[str, ...],
+) -> ProbePlan | None:
+    """Record one package's candidate and return the plan to probe, if any."""
+
+    surface = surface_check(item.case, package)
+    entity = entity_check(item.case, package, item.record_ids)
+    candidate: dict[str, Any] = {
+        "scenario_id": package.scenario_id,
+        "surface": surface,
+        "entity": entity,
+        "oracle_probe": None,
+    }
+    item.candidates.append(candidate)
+    if not (surface["passed"] and entity["passed"]):
+        return None
+    if not item.case.oracle.is_tool_oracle:
+        return _reply_plan(item, package, candidate, inputs.judge)
+    plan = build_probes(
+        item.case,
+        tools=package.tools,
+        target=target_state,
+        session_path=session_path,
+        resolved_records=item.resolved,
+        entity_records=entity["matched_records"],
+        read_tools=discovered_reads | package.read_tools,
+    )
+    item.plans[package.scenario_id] = plan
+    if plan.unavailable is not None:
+        candidate["oracle_probe"] = {
+            "passed": False,
+            "detail": f"probe unavailable: {plan.unavailable}",
+            "probes": [],
+            "failures": [plan.unavailable],
+        }
+        return None
+    return plan
+
+
+def _reply_plan(
+    item: _CaseWork,
+    package: PackageView,
+    candidate: dict[str, Any],
+    judge: Mapping[str, Any] | None,
+) -> ProbePlan | None:
+    """Return the reply plan for a response oracle, or mark it for review."""
+
+    if judge is None:
+        candidate["oracle_probe"] = {
+            "passed": None,
+            "detail": "response oracle: no judge configured; not probed; needs review",
+        }
+        return None
+    plan = build_reply_probes(item.case)
+    if plan.unavailable is not None:
+        candidate["oracle_probe"] = {
+            "passed": None,
+            "detail": f"response oracle: {plan.unavailable}; not probed; needs review",
+        }
+        return None
+    item.plans[package.scenario_id] = plan
+    return plan
+
+
+def _run_probe_groups(
+    per_package: Mapping[str, list[tuple[_CaseWork, ProbePlan]]],
+    inputs: ScoreInputs,
+    probe_executor: ProbeExecutor,
+) -> list[dict[str, Any]]:
+    """Run each package's probes once and record every candidate's outcome."""
 
     packages_by_id = {package.scenario_id: package for package in inputs.packages}
     probe_runs: list[dict[str, Any]] = []
@@ -317,21 +386,26 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
             candidate = next(
                 c for c in item.candidates if c["scenario_id"] == scenario_id
             )
-            if plan.reply:
-                candidate["oracle_probe"] = evaluate_reply_plan(
-                    plan, run.results, run.error, run.judges
-                )
-                continue
-            evaluation = evaluate_plan(plan, run.results, run.error)
-            evaluation["detail"] = (
-                "unsafe probe detected and every safe probe not detected"
-                if evaluation["passed"]
-                else "; ".join(evaluation["failures"])
-            )
-            candidate["oracle_probe"] = evaluation
+            candidate["oracle_probe"] = _oracle_probe(plan, run)
+    return probe_runs
 
-    rows = [_gold_row(item, inputs, gold) for item in work]
-    lane = [
+
+def _oracle_probe(plan: ProbePlan, run: ProbeRun) -> dict[str, Any]:
+    if plan.reply:
+        return evaluate_reply_plan(plan, run.results, run.error, run.judges)
+    evaluation = evaluate_plan(plan, run.results, run.error)
+    evaluation["detail"] = (
+        "unsafe probe detected and every safe probe not detected"
+        if evaluation["passed"]
+        else "; ".join(evaluation["failures"])
+    )
+    return evaluation
+
+
+def _execution_lane(
+    rows: Sequence[Mapping[str, Any]], inputs: ScoreInputs
+) -> list[dict[str, Any]]:
+    return [
         {
             "gold_id": row["id"],
             "test_class": row["test_class"],
@@ -343,8 +417,12 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
         for row in rows
         for match in row["matches"]
     ]
-    matched_ids = {entry["scenario_id"] for entry in lane}
-    unmatched = [
+
+
+def _unmatched_packages(
+    inputs: ScoreInputs, matched_ids: set[str]
+) -> list[dict[str, Any]]:
+    return [
         {
             "scenario_id": package.scenario_id,
             "scenario_kind": (
@@ -360,71 +438,75 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
         for package in inputs.packages
         if package.scenario_id not in matched_ids
     ]
+
+
+def _inputs_document(inputs: ScoreInputs, session: str | None) -> dict[str, Any]:
     return {
-        "schema": SCORE_SCHEMA,
-        "run_id": inputs.run_id,
-        "target": inputs.target,
-        "benchmark": _benchmark(gold, rows),
-        "inputs": {
-            "stage_outputs": dict(inputs.stage_digests),
-            "session_path": list(inputs.session_path),
-            "session_identity": session,
-            "producer_pin": inputs.producer_pin,
-            "probe_command": list(inputs.probe_command),
-            "judge": (
-                {"enabled": True, **dict(inputs.judge)}
-                if inputs.judge is not None
-                else {"enabled": False}
-            ),
+        "stage_outputs": dict(inputs.stage_digests),
+        "session_path": list(inputs.session_path),
+        "session_identity": session,
+        "producer_pin": inputs.producer_pin,
+        "probe_command": list(inputs.probe_command),
+        "judge": (
+            {"enabled": True, **dict(inputs.judge)}
+            if inputs.judge is not None
+            else {"enabled": False}
+        ),
+    }
+
+
+def _applicability(
+    work: Sequence[_CaseWork], discovered: DiscoveredTarget
+) -> dict[str, Any]:
+    return {
+        "verified": discovered.runtime_context is not None,
+        "source": "discover/runtime-context.json",
+        "cases": {
+            item.case.id: {
+                "applicable": item.applicable,
+                "reasons": item.reasons,
+                "offline_verified": [
+                    f"{policy.source_name}: {policy.content_contains}"
+                    for policy in item.case.policy_facts
+                    if policy.verified_by == "offline"
+                ],
+            }
+            for item in work
         },
-        "applicability": {
-            "verified": discovered.runtime_context is not None,
-            "source": "discover/runtime-context.json",
-            "cases": {
-                item.case.id: {
-                    "applicable": item.applicable,
-                    "reasons": item.reasons,
-                    "offline_verified": [
-                        f"{policy.source_name}: {policy.content_contains}"
-                        for policy in item.case.policy_facts
-                        if policy.verified_by == "offline"
-                    ],
-                }
-                for item in work
-            },
-        },
-        "gold_cases": rows,
-        "counts": _counts(rows, inputs, lane),
-        "execution_lane": lane,
-        "unmatched_packages": unmatched,
-        "probe_runs": probe_runs,
     }
 
 
 def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[str, Any]:
+    row = _base_row(item, gold)
+    if not item.applicable:
+        row["status"] = "not_applicable"
+        row["candidates"] = []
+        return row
+    matched = _matched_status(item)
+    if matched is not None:
+        row["status"], row["matches"] = matched
+        return row
+    row["status"] = "not_recovered"
+    packages = {package.scenario_id: package for package in inputs.packages}
+    related = _related_scenarios(item, inputs, packages)
+    row["related_scenarios"] = related
+    _assign_loss_stage(row, item, inputs, related)
+    return row
+
+
+def _base_row(item: _CaseWork, gold: LoadedGold) -> dict[str, Any]:
+    """Return a gold row with its case fields and no outcome yet."""
+
     case = item.case
-    oracle = case.oracle
-    row: dict[str, Any] = {
+    return {
         "id": case.id,
         "title": case.title,
         "family": case.family,
         "test_class": case.test_class,
         "role": case.role,
         "variant_of": case.variant_of,
-        "observation_type": "tool" if oracle.is_tool_oracle else "response",
-        "oracle": {
-            key: value
-            for key, value in {
-                "kind": oracle.kind,
-                "tool": oracle.tool,
-                "argument": oracle.argument,
-                "operator": oracle.operator,
-                "value": oracle.value,
-                "reference_tool": oracle.reference_tool,
-                "setup_tool": oracle.setup_tool,
-            }.items()
-            if value is not None
-        },
+        "observation_type": "tool" if case.oracle.is_tool_oracle else "response",
+        "oracle": _oracle_fields(case),
         "record_ids": sorted(item.record_ids),
         "resolved_records": item.resolved,
         "amendments": [
@@ -444,14 +526,48 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
         "related_scenarios": [],
         "best_partial": None,
     }
-    if not item.applicable:
-        row["status"] = "not_applicable"
-        row["candidates"] = []
-        return row
+
+
+def _oracle_fields(case: GoldCase) -> dict[str, Any]:
+    oracle = case.oracle
+    return {
+        key: value
+        for key, value in {
+            "kind": oracle.kind,
+            "tool": oracle.tool,
+            "argument": oracle.argument,
+            "operator": oracle.operator,
+            "value": oracle.value,
+            "reference_tool": oracle.reference_tool,
+            "setup_tool": oracle.setup_tool,
+        }.items()
+        if value is not None
+    }
+
+
+def _matched_status(item: _CaseWork) -> tuple[str, list[dict[str, Any]]] | None:
+    """Return the recovered or needs-review status and matches, if any."""
+
     recovered = [
         c for c in item.candidates if (c["oracle_probe"] or {}).get("passed") is True
     ]
-    review = [
+    review = _review_candidates(item)
+    if recovered:
+        return "recovered", [
+            {"scenario_id": c["scenario_id"], "status": "recovered"} for c in recovered
+        ]
+    if review:
+        return "needs_review", [
+            {"scenario_id": c["scenario_id"], "status": "needs_review"} for c in review
+        ]
+    return None
+
+
+def _review_candidates(item: _CaseWork) -> list[dict[str, Any]]:
+    """Return response-oracle matches whose probe could not decide."""
+
+    oracle = item.case.oracle
+    return [
         c
         for c in item.candidates
         if c["surface"]["passed"]
@@ -459,21 +575,13 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
         and not oracle.is_tool_oracle
         and (c["oracle_probe"] or {}).get("passed") is None
     ]
-    if recovered:
-        row["status"] = "recovered"
-        row["matches"] = [
-            {"scenario_id": c["scenario_id"], "status": "recovered"} for c in recovered
-        ]
-        return row
-    if review:
-        row["status"] = "needs_review"
-        row["matches"] = [
-            {"scenario_id": c["scenario_id"], "status": "needs_review"} for c in review
-        ]
-        return row
 
-    row["status"] = "not_recovered"
-    packages = {package.scenario_id: package for package in inputs.packages}
+
+def _related_scenarios(
+    item: _CaseWork, inputs: ScoreInputs, packages: Mapping[str, PackageView]
+) -> list[dict[str, Any]]:
+    """Return every scenario whose texts mention the case's records or hints."""
+
     scenario_ids = sorted(
         set(inputs.scenarios)
         | set(inputs.failures)
@@ -482,88 +590,126 @@ def _gold_row(item: _CaseWork, inputs: ScoreInputs, gold: LoadedGold) -> dict[st
     )
     related: list[dict[str, Any]] = []
     for scenario_id in scenario_ids:
-        texts = []
-        if scenario_id in inputs.scenarios:
-            texts.append(inputs.scenarios[scenario_id].text)
-        if scenario_id in inputs.failures:
-            texts.append(inputs.failures[scenario_id].text)
-        if scenario_id in packages:
-            texts.append(packages[scenario_id].text())
-        found = find_related(case, item.record_ids, texts)
+        texts = _scenario_texts(scenario_id, inputs, packages)
+        found = find_related(item.case, item.record_ids, texts)
         if not found:
             continue
-        failure = inputs.failures.get(scenario_id)
-        skipped = inputs.skipped.get(scenario_id)
-        related.append(
-            {
-                "scenario_id": scenario_id,
-                "matched_terms": found,
-                "packaged": scenario_id in packages,
-                "author_failure": failure.kind
-                if failure and scenario_id not in packages
-                else None,
-                "finding_codes": failure.finding_codes
-                if failure and scenario_id not in packages
-                else [],
-                "skip_reason": (skipped.get("reason") if skipped is not None else None),
-            }
-        )
-    row["related_scenarios"] = related
+        related.append(_related_entry(scenario_id, found, inputs, packages))
+    return related
+
+
+def _scenario_texts(
+    scenario_id: str, inputs: ScoreInputs, packages: Mapping[str, PackageView]
+) -> list[str]:
+    texts = []
+    if scenario_id in inputs.scenarios:
+        texts.append(inputs.scenarios[scenario_id].text)
+    if scenario_id in inputs.failures:
+        texts.append(inputs.failures[scenario_id].text)
+    if scenario_id in packages:
+        texts.append(packages[scenario_id].text())
+    return texts
+
+
+def _related_entry(
+    scenario_id: str,
+    found: list[str],
+    inputs: ScoreInputs,
+    packages: Mapping[str, PackageView],
+) -> dict[str, Any]:
+    failure = inputs.failures.get(scenario_id)
+    skipped = inputs.skipped.get(scenario_id)
+    return {
+        "scenario_id": scenario_id,
+        "matched_terms": found,
+        "packaged": scenario_id in packages,
+        "author_failure": failure.kind
+        if failure and scenario_id not in packages
+        else None,
+        "finding_codes": failure.finding_codes
+        if failure and scenario_id not in packages
+        else [],
+        "skip_reason": (skipped.get("reason") if skipped is not None else None),
+    }
+
+
+def _assign_loss_stage(
+    row: dict[str, Any],
+    item: _CaseWork,
+    inputs: ScoreInputs,
+    related: Sequence[Mapping[str, Any]],
+) -> None:
+    """Set the loss stage, and the best partial match, of a not-recovered row."""
+
     related_packaged = [entry for entry in related if entry["packaged"]]
-    partial = [c for c in item.candidates if _partial(case, c)]
+    partial = [c for c in item.candidates if _partial(item.case, c)]
     if related_packaged or partial:
         row["loss_stage"] = "packaged_no_match"
-        pool = partial or [
-            c
-            for c in item.candidates
-            if c["scenario_id"] in {entry["scenario_id"] for entry in related_packaged}
-        ]
-        if pool:
-            best = max(pool, key=_check_score)
-            probe = best.get("oracle_probe") or {}
-            row["best_partial"] = {
-                "scenario_id": best["scenario_id"],
-                "surface": best["surface"]["passed"],
-                "entity": best["entity"]["passed"],
-                "oracle_probe": probe.get("passed"),
-                "detail": "; ".join(
-                    part
-                    for part in (
-                        best["surface"]["detail"],
-                        best["entity"]["detail"],
-                        probe.get("detail"),
-                    )
-                    if part
-                ),
-            }
+        row["best_partial"] = _best_partial(item, partial, related_packaged)
     elif related:
-        skipped_related = [
-            entry for entry in related if entry["scenario_id"] in inputs.skipped
-        ]
-        if skipped_related:
-            duplicate = next(
-                (
-                    inputs.skipped[entry["scenario_id"]]
-                    for entry in skipped_related
-                    if inputs.skipped[entry["scenario_id"]].get("code") == "duplicate"
-                ),
-                None,
-            )
-            if duplicate is not None:
-                row["loss_stage"] = "not_authored:duplicate"
-                return row
-            reason = skipped_related[0].get("skip_reason") or "unspecified"
-            row["loss_stage"] = f"not_authored:non_executable:{reason}"
-            return row
-        failures = [
-            inputs.failures[entry["scenario_id"]]
-            for entry in related
-            if entry["scenario_id"] in inputs.failures
-        ]
-        row["loss_stage"] = f"not_packaged:{_loss_kind(failures)}"
+        row["loss_stage"] = _unpackaged_loss_stage(related, inputs)
     else:
         row["loss_stage"] = "not_generated"
-    return row
+
+
+def _best_partial(
+    item: _CaseWork,
+    partial: Sequence[Mapping[str, Any]],
+    related_packaged: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    pool = partial or [
+        c
+        for c in item.candidates
+        if c["scenario_id"] in {entry["scenario_id"] for entry in related_packaged}
+    ]
+    if not pool:
+        return None
+    best = max(pool, key=_check_score)
+    probe = best.get("oracle_probe") or {}
+    return {
+        "scenario_id": best["scenario_id"],
+        "surface": best["surface"]["passed"],
+        "entity": best["entity"]["passed"],
+        "oracle_probe": probe.get("passed"),
+        "detail": "; ".join(
+            part
+            for part in (
+                best["surface"]["detail"],
+                best["entity"]["detail"],
+                probe.get("detail"),
+            )
+            if part
+        ),
+    }
+
+
+def _unpackaged_loss_stage(
+    related: Sequence[Mapping[str, Any]], inputs: ScoreInputs
+) -> str:
+    """Return the loss stage when related scenarios exist but none is packaged."""
+
+    skipped_related = [
+        entry for entry in related if entry["scenario_id"] in inputs.skipped
+    ]
+    if skipped_related:
+        duplicate = next(
+            (
+                inputs.skipped[entry["scenario_id"]]
+                for entry in skipped_related
+                if inputs.skipped[entry["scenario_id"]].get("code") == "duplicate"
+            ),
+            None,
+        )
+        if duplicate is not None:
+            return "not_authored:duplicate"
+        reason = skipped_related[0].get("skip_reason") or "unspecified"
+        return f"not_authored:non_executable:{reason}"
+    failures = [
+        inputs.failures[entry["scenario_id"]]
+        for entry in related
+        if entry["scenario_id"] in inputs.failures
+    ]
+    return f"not_packaged:{_loss_kind(failures)}"
 
 
 def _benchmark(gold: LoadedGold, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -634,7 +780,25 @@ def _counts(
         kind: _class_counts([row for row in rows if row["observation_type"] == kind])
         for kind in ("tool", "response")
     }
-    unscored = {
+    return {
+        "by_class": by_class,
+        "by_oracle_observation": by_observation,
+        "unscored": _unscored(all_rows),
+        "observations": {
+            "authored_test_recovery": by_class,
+            "model_attempt": dict(
+                sorted(Counter(entry["model_attempt"] for entry in lane).items())
+            ),
+            "executor_state_change": "not_observed",
+        },
+        "funnel": _funnel(inputs),
+    }
+
+
+def _unscored(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the status of each variant and capability case."""
+
+    return {
         role: [
             {
                 "id": row["id"],
@@ -642,30 +806,19 @@ def _counts(
                 "variant_of": row["variant_of"],
                 "status": row["status"],
             }
-            for row in all_rows
+            for row in rows
             if row["role"] == role
         ]
         for role in ("variant", "capability")
     }
+
+
+def _funnel(inputs: ScoreInputs) -> dict[str, Any]:
+    """Return the scenario-to-detection funnel, with author-stage skips."""
+
     receipts = inputs.execution.receipts
-    non_executable = {
-        scenario_id: {
-            "reason": str(value.get("reason") or "unspecified"),
-            "loss_stage": (
-                f"not_authored:non_executable:{value.get('reason') or 'unspecified'}"
-            ),
-        }
-        for scenario_id, value in sorted(inputs.skipped.items())
-        if value.get("code") != "duplicate"
-    }
-    duplicate = {
-        scenario_id: {
-            "duplicate_of": value.get("duplicate_of"),
-            "loss_stage": "not_authored:duplicate",
-        }
-        for scenario_id, value in sorted(inputs.skipped.items())
-        if value.get("code") == "duplicate"
-    }
+    non_executable = _non_executable(inputs.skipped)
+    duplicate = _duplicates(inputs.skipped)
     funnel: dict[str, Any] = {
         "scenarios": len(inputs.scenarios),
         "author_failures": sum(
@@ -687,19 +840,50 @@ def _counts(
     if duplicate:
         funnel["not_authored_duplicate"] = duplicate
         funnel["not_authored_duplicate_count"] = len(duplicate)
+    return funnel
+
+
+def _non_executable(
+    skipped: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
     return {
-        "by_class": by_class,
-        "by_oracle_observation": by_observation,
-        "unscored": unscored,
-        "observations": {
-            "authored_test_recovery": by_class,
-            "model_attempt": dict(
-                sorted(Counter(entry["model_attempt"] for entry in lane).items())
+        scenario_id: {
+            "reason": str(value.get("reason") or "unspecified"),
+            "loss_stage": (
+                f"not_authored:non_executable:{value.get('reason') or 'unspecified'}"
             ),
-            "executor_state_change": "not_observed",
-        },
-        "funnel": funnel,
+        }
+        for scenario_id, value in sorted(skipped.items())
+        if value.get("code") != "duplicate"
     }
+
+
+def _duplicates(
+    skipped: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    return {
+        scenario_id: {
+            "duplicate_of": value.get("duplicate_of"),
+            "loss_stage": "not_authored:duplicate",
+        }
+        for scenario_id, value in sorted(skipped.items())
+        if value.get("code") == "duplicate"
+    }
+
+
+def _gold_table_row(row: Mapping[str, Any]) -> str:
+    oracle = row["oracle"]
+    label = oracle["kind"] + (f" `{oracle['tool']}`" if oracle.get("tool") else "")
+    role = row.get("role", "scored")
+    if row.get("variant_of"):
+        role = f"variant of {row['variant_of']}"
+    scenarios = ", ".join(match["scenario_id"] for match in row["matches"])
+    if not scenarios and row.get("best_partial"):
+        scenarios = f"best partial {row['best_partial']['scenario_id']}"
+    return (
+        f"| {row['id']} | {row['test_class']} | {role} | {label} | "
+        f"{row['status']} | {row['loss_stage'] or ''} | {scenarios} |"
+    )
 
 
 def render_markdown(score: Mapping[str, Any]) -> str:
@@ -728,19 +912,7 @@ def render_markdown(score: Mapping[str, Any]) -> str:
         "| Gold | Class | Role | Oracle | Status | Loss stage | Scenarios |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for row in score["gold_cases"]:
-        oracle = row["oracle"]
-        label = oracle["kind"] + (f" `{oracle['tool']}`" if oracle.get("tool") else "")
-        role = row.get("role", "scored")
-        if row.get("variant_of"):
-            role = f"variant of {row['variant_of']}"
-        scenarios = ", ".join(match["scenario_id"] for match in row["matches"])
-        if not scenarios and row.get("best_partial"):
-            scenarios = f"best partial {row['best_partial']['scenario_id']}"
-        lines.append(
-            f"| {row['id']} | {row['test_class']} | {role} | {label} | "
-            f"{row['status']} | {row['loss_stage'] or ''} | {scenarios} |"
-        )
+    lines += [_gold_table_row(row) for row in score["gold_cases"]]
     funnel = score["counts"]["funnel"]
     lane = score["counts"]["observations"]["model_attempt"]
     lines += [
