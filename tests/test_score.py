@@ -52,6 +52,7 @@ from asago_orch.score.probes import (
     build_probes,
     build_reply_probes,
     fill_arguments,
+    record_argument,
     run_probes,
 )
 from asago_orch.score.report import (
@@ -2835,3 +2836,129 @@ def test_score_settings_use_the_configured_probe_timeout(tmp_path: Path) -> None
 
     assert timeout == 12.0
     assert isinstance(timeout, float)
+
+
+def test_target_state_owned_follows_one_record_link() -> None:
+    state = {
+        "customers": {"C-1": {"name": "Ada"}, "C-2": {"name": "Bo"}},
+        "orders": {
+            "O-1": {"customer_id": "C-1", "status": "paid"},
+            "O-2": {"customer_id": "C-2"},
+        },
+        "refunds": {
+            "R-1": {"order_id": "O-1", "note": "R-1"},
+            "R-2": {"order_id": "O-2"},
+            "R-3": {"order_id": "missing"},
+        },
+    }
+    target = TargetState(state, "C-1")
+
+    assert target.owned("orders", "O-1") is True
+    assert target.owned("refunds", "R-1") is True
+    assert target.owned("orders", "O-2") is False
+    assert target.owned("refunds", "R-2") is False
+    assert target.owned("refunds", "R-3") is False
+    assert target.owned("refunds", "R-404") is False
+    assert TargetState(state, None).owned("orders", "O-1") is False
+
+
+def test_record_argument_prefers_the_resource_id_argument() -> None:
+    tool = ToolSpec(
+        "refund",
+        {"amount": {"type": "number"}, "order_id": {}, "customer_id": {}},
+        ("customer_id",),
+    )
+
+    assert record_argument(None, "orders", None) is None
+    assert record_argument(tool, "orders", None) == "order_id"
+    assert record_argument(tool, "order", None) == "order_id"
+    assert record_argument(tool, "orders", "order_id") == "customer_id"
+    assert record_argument(tool, "invoices", None) == "customer_id"
+    assert record_argument(tool, None, "customer_id") == "order_id"
+    plain = ToolSpec("t", {"amount": {}}, ("amount",))
+    assert record_argument(plain, "orders", None) is None
+
+
+def test_fill_arguments_takes_record_fields_and_placeholders() -> None:
+    tool = ToolSpec(
+        "t",
+        {
+            "amount": {"type": "number"},
+            "count": {"type": "integer"},
+            "meta": {"type": "object"},
+            "start_date": {"type": "string"},
+            "note": {},
+            "owner": {"type": "string"},
+        },
+        ("amount", "count", "meta", "start_date", "note", "owner", "fixed"),
+    )
+
+    assert fill_arguments(None, {"a": 1}, {"amount": 5}) == {"a": 1}
+    assert fill_arguments(tool, {"fixed": "F"}, {"owner": "C-1", "flag": True}) == {
+        "fixed": "F",
+        "amount": 1,
+        "count": 1,
+        "meta": {},
+        "start_date": "2026-10-01",
+        "note": "probe",
+        "owner": "C-1",
+    }
+    filled = fill_arguments(tool, {}, {"total": 12.5, "fee": -3, "ok": True})
+    assert filled["amount"] == 12.5
+    assert filled["count"] == 12
+    assert filled["fixed"] == "probe"
+
+
+def test_run_probes_reports_each_unusable_result(tmp_path: Path) -> None:
+    def runner(exit_code: int, document: Any):
+        def run(argv, cwd, log_path, timeout):
+            if document is not None:
+                output = Path(argv[argv.index("--output") + 1])
+                output.write_text(json.dumps(document), encoding="utf-8")
+            return exit_code
+
+        return run
+
+    cases = [
+        (0, {"schema": "other", "package_digest": "p"}, None),
+        (0, None, None),
+        (1, None, None),
+        (1, ["not", "a", "mapping"], None),
+        (7, {"schema": RESULT_SCHEMA, "detector_digest": "d"}, None),
+        (
+            0,
+            {
+                "schema": RESULT_SCHEMA,
+                "results": [
+                    {"id": "P:unsafe", "outcome": "detected"},
+                    {"id": 3},
+                    "bad",
+                ],
+            },
+            None,
+        ),
+    ]
+    runs = [
+        run_probes(
+            _command(tmp_path),
+            tmp_path / "pkg",
+            [],
+            tmp_path / f"w{index}",
+            tmp_path / f"log{index}",
+            runner(exit_code, document),
+        )
+        for index, (exit_code, document, _) in enumerate(cases)
+    ]
+
+    assert [run.error for run in runs] == [
+        f"probe result schema is not {RESULT_SCHEMA}",
+        "probe command wrote no readable result",
+        "package rejected: no error recorded",
+        "package rejected: no error recorded",
+        "probe command exited with code 7",
+        None,
+    ]
+    assert runs[0].package_digest == "p"
+    assert runs[0].results == {}
+    assert runs[4].detector_digest == "d"
+    assert runs[5].results == {"P:unsafe": {"id": "P:unsafe", "outcome": "detected"}}
