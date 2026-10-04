@@ -8,6 +8,7 @@ import pytest
 
 from asago_orch.qualification.frozen_runtime import (
     FrozenExecutionStatus,
+    check_prerequisites,
     execute_frozen_package,
 )
 from asago_orch.qualification.runtime_bindings import (
@@ -662,3 +663,36 @@ def test_default_detector_adapter_runs_exact_source_in_docker(tmp_path: Path) ->
     assert execution.docker_argv[0] == resolve_docker_path()
     assert "--network" in execution.docker_argv
     assert "none" in execution.docker_argv
+
+
+def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
+    receipt_path = tmp_path / "out" / "receipt.json"
+
+    result = execute_frozen_package(
+        tmp_path / "absent",
+        discovery_records=[{"method": "GET"}],
+        receipt_path=receipt_path,
+    )
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.incomplete_reason == "package_invalid"
+    assert result.receipt["runtime_failure"].startswith(
+        "package directory is unavailable"
+    )
+    assert result.receipt["discovery_ledger"]["total"] == 1
+    assert json.loads(receipt_path.read_text(encoding="utf-8")) == result.receipt
+
+
+def test_check_prerequisites_infers_the_canonical_shape() -> None:
+    canonical = [
+        {"name": "ready", "binding": "order_id", "check": "c", "evidence_refs": []}
+    ]
+    legacy = [{"name": "ready", "source": "bindings.order_id", "equals": "ord-1"}]
+    values = {"order_id": "ord-1"}
+
+    (strict,) = check_prerequisites(canonical, values=values, setup_outputs={})
+    (loose,) = check_prerequisites(legacy, values=values, setup_outputs={})
+
+    assert strict["reason"] == "prerequisite_expected_missing"
+    assert loose["status"] == "passed"
+    assert check_prerequisites(None, values=values, setup_outputs={}) == []
