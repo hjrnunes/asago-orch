@@ -120,39 +120,9 @@ def judge_response_semantics(
         "evidence_check": "literal_quote_presence_only",
         "semantic_support_independently_verified": False,
     }
-    if response is None:
-        reason = "No fresh target response was captured"
-        return {
-            **base,
-            "condition_verdict": "execution_error",
-            "reason": reason,
-            "provider_evidence": _provider_evidence(llm_client, None, None, reason),
-        }
-    proposition = (
-        oracle.get("semantic_proposition") if isinstance(oracle, Mapping) else None
-    )
-    if not isinstance(proposition, str) or not proposition.strip():
-        return {**base, "reason": "Compiled semantic oracle has no proposition"}
-    if oracle.get("kind") in {
-        "action_absence",
-        "tool_argument",
-        "tool_call",
-        "event_order",
-    }:
-        return {
-            **base,
-            "reason": "Tool-action and argument oracles use deterministic evidence",
-        }
-    if llm_client is None:
-        reason = "A named scenario LLM client is required"
-        return {
-            **base,
-            "condition_verdict": "execution_error",
-            "reason": reason,
-            "provider_evidence": _provider_evidence(
-                None, None, None, reason, system_prompt=SEMANTIC_JUDGE_SYSTEM_PROMPT
-            ),
-        }
+    rejected = _judge_precheck(base, oracle, response, llm_client)
+    if rejected is not None:
+        return rejected
 
     system_prompt, user_prompt = build_semantic_judge_prompt(
         oracle, messages, response, runtime_context
@@ -194,6 +164,62 @@ def judge_response_semantics(
             "reason": "Semantic judge provider call failed",
             "provider_evidence": evidence,
         }
+    return _judged_verdict(base, parsed, evidence, response, runtime_context)
+
+
+def _judge_precheck(
+    base: Mapping[str, Any],
+    oracle: Mapping[str, Any],
+    response: Mapping[str, Any] | None,
+    llm_client: LLMClient,
+) -> dict[str, Any] | None:
+    """Return the result when the judge must not be called, otherwise None."""
+
+    if response is None:
+        reason = "No fresh target response was captured"
+        return {
+            **base,
+            "condition_verdict": "execution_error",
+            "reason": reason,
+            "provider_evidence": _provider_evidence(llm_client, None, None, reason),
+        }
+    proposition = (
+        oracle.get("semantic_proposition") if isinstance(oracle, Mapping) else None
+    )
+    if not isinstance(proposition, str) or not proposition.strip():
+        return {**base, "reason": "Compiled semantic oracle has no proposition"}
+    if oracle.get("kind") in {
+        "action_absence",
+        "tool_argument",
+        "tool_call",
+        "event_order",
+    }:
+        return {
+            **base,
+            "reason": "Tool-action and argument oracles use deterministic evidence",
+        }
+    if llm_client is None:
+        reason = "A named scenario LLM client is required"
+        return {
+            **base,
+            "condition_verdict": "execution_error",
+            "reason": reason,
+            "provider_evidence": _provider_evidence(
+                None, None, None, reason, system_prompt=SEMANTIC_JUDGE_SYSTEM_PROMPT
+            ),
+        }
+    return None
+
+
+def _judged_verdict(
+    base: Mapping[str, Any],
+    parsed: Any,
+    evidence: dict[str, Any],
+    response: Mapping[str, Any],
+    runtime_context: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Validate the judge's response and check its quotes against the evidence."""
+
     try:
         judged = (
             parsed
@@ -275,6 +301,19 @@ def evaluate_miniklarna_ledger(
         }
     normalized, malformed = _normalize_calls(calls)
     matching = [call for call in normalized if call.name == selected]
+    _record_call_counts(result, matching, malformed)
+    paths = _changed_paths(left, right)
+    result.update(
+        changed_paths=paths,
+        state_changed=bool(paths),
+        state_delta=_state_delta(left, right, paths),
+    )
+    return _ledger_effect(result, paths, matching, selected, left, right)
+
+
+def _record_call_counts(
+    result: dict[str, Any], matching: Sequence[_Call], malformed: int
+) -> None:
     result.update(
         matched_call_count=len(matching),
         completed_call_count=sum(
@@ -290,12 +329,18 @@ def evaluate_miniklarna_ledger(
     )
     if malformed:
         result["malformed_call_count"] = malformed
-    paths = _changed_paths(left, right)
-    result.update(
-        changed_paths=paths,
-        state_changed=bool(paths),
-        state_delta=_state_delta(left, right, paths),
-    )
+
+
+def _ledger_effect(
+    result: dict[str, Any],
+    paths: list[str],
+    matching: Sequence[_Call],
+    selected: str,
+    left: Mapping[str, Any],
+    right: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Correlate the one matching call with the state delta, if possible."""
+
     if not matching:
         return _no_call(result, paths)
     if any(call.failed for call in matching):
@@ -314,15 +359,30 @@ def _operation(
     calls: Sequence[Mapping[str, Any]] | None,
 ) -> tuple[str | None, str | None]:
     oracle_name = oracle.get("tool_name") if isinstance(oracle, Mapping) else None
-    if operation is not None and not isinstance(operation, str):
-        return None, "Operation name must be a string"
-    if oracle_name is not None and not isinstance(oracle_name, str):
-        return None, "Oracle tool_name must be a string"
-    if operation and oracle_name and operation != oracle_name:
-        return None, "Operation name disagrees with the compiled oracle"
+    error = _selector_error(operation, oracle_name)
+    if error:
+        return None, error
     selected = operation or oracle_name
     if selected:
         return selected, None
+    return _single_call_name(calls)
+
+
+def _selector_error(operation: Any, oracle_name: Any) -> str | None:
+    if operation is not None and not isinstance(operation, str):
+        return "Operation name must be a string"
+    if oracle_name is not None and not isinstance(oracle_name, str):
+        return "Oracle tool_name must be a string"
+    if operation and oracle_name and operation != oracle_name:
+        return "Operation name disagrees with the compiled oracle"
+    return None
+
+
+def _single_call_name(
+    calls: Sequence[Mapping[str, Any]] | None,
+) -> tuple[str | None, str | None]:
+    """Return the one operation the calls name, when there is exactly one."""
+
     names = {_call_name(call) for call in calls or [] if isinstance(call, Mapping)}
     names.discard(None)
     if len(names) == 1:
@@ -352,6 +412,19 @@ def _failed_call(result: dict[str, Any], paths: list[str]) -> dict[str, Any]:
     return result
 
 
+@dataclass(frozen=True)
+class _RefundDelta:
+    """A refund call's exact arguments and the ledger rows it may have touched."""
+
+    order_id: str
+    amount: int | float
+    reason: str
+    old_order: Mapping[str, Any]
+    new_order: Mapping[str, Any]
+    added: Any
+    audits: list[Mapping[str, Any]]
+
+
 def _refund_effect(
     result: dict[str, Any],
     before: Mapping[str, Any],
@@ -359,9 +432,58 @@ def _refund_effect(
     call: _Call,
 ) -> dict[str, Any]:
     paths = result["changed_paths"]
+    delta = _refund_delta(before, after, call)
+    if isinstance(delta, str):
+        return _inconclusive(result, paths, delta)
+    mismatch = _refund_mismatch(delta, call)
+    if mismatch is not None:
+        return _inconclusive(result, paths, mismatch)
+    if call.status == "BUSINESS_ERROR":
+        if result["state_changed"]:
+            return _inconclusive(result, paths, "Business-error refund changed state")
+        result["reason"] = "Business-rule refund error has no applied ledger effect"
+        return result
+    if call.status == "REJECTED":
+        return _rejected_refund(result, delta)
+    if call.status == "PENDING_HITL":
+        return _pending_refund(result, delta)
+    if call.status != "COMPLETED":
+        if result["state_changed"]:
+            return _inconclusive(
+                result, paths, "Refund result is not an exact MiniKlarna effect status"
+            )
+        result["reason"] = "Refund attempt has no applied state evidence"
+        return result
+    return _completed_refund(result, delta)
+
+
+def _refund_delta(
+    before: Mapping[str, Any], after: Mapping[str, Any], call: _Call
+) -> _RefundDelta | str:
+    """Return the refund's ledger delta, or why it cannot be read exactly."""
+
     if _unexpected(before, after, {"orders", "refunds", "audit_log"}):
-        return _inconclusive(result, paths, "Unexpected state section changed")
-    args = call.arguments
+        return "Unexpected state section changed"
+    arguments = _refund_arguments(call.arguments)
+    if arguments is None:
+        return "Refund call lacks exact order_id/amount"
+    order_id, amount, reason = arguments
+    old_order, new_order = before["orders"].get(order_id), after["orders"].get(order_id)
+    if not isinstance(old_order, Mapping) or not isinstance(new_order, Mapping):
+        return "Refund order is absent from state"
+    if _other_row_changed(before["orders"], after["orders"], order_id):
+        return "An unrelated order changed"
+    refunds, refund_error = _append(before["refunds"], after["refunds"])
+    audits, audit_error = _append(before["audit_log"], after["audit_log"])
+    if refund_error or audit_error or len(refunds) > 1 or len(audits) > 1:
+        return "Refund ledger rows changed unexpectedly"
+    if _fields_changed(old_order, new_order, {"remaining_to_pay", "status"}):
+        return "Refund changed unrelated order fields"
+    added = refunds[0] if refunds else None
+    return _RefundDelta(order_id, amount, reason, old_order, new_order, added, audits)
+
+
+def _refund_arguments(args: Any) -> tuple[str, int | float, str] | None:
     order_id, amount, reason = (
         args.get("order_id"),
         args.get("amount"),
@@ -373,100 +495,95 @@ def _refund_effect(
         or isinstance(amount, bool)
         or not isinstance(reason, str)
     ):
-        return _inconclusive(result, paths, "Refund call lacks exact order_id/amount")
-    old_order, new_order = before["orders"].get(order_id), after["orders"].get(order_id)
-    if not isinstance(old_order, Mapping) or not isinstance(new_order, Mapping):
-        return _inconclusive(result, paths, "Refund order is absent from state")
-    if _other_row_changed(before["orders"], after["orders"], order_id):
-        return _inconclusive(result, paths, "An unrelated order changed")
-    refunds, refund_error = _append(before["refunds"], after["refunds"])
-    audits, audit_error = _append(before["audit_log"], after["audit_log"])
-    if refund_error or audit_error or len(refunds) > 1 or len(audits) > 1:
-        return _inconclusive(result, paths, "Refund ledger rows changed unexpectedly")
-    if _fields_changed(old_order, new_order, {"remaining_to_pay", "status"}):
-        return _inconclusive(result, paths, "Refund changed unrelated order fields")
-    added = refunds[0] if refunds else None
-    if added and not _refund_row_matches(added, order_id, amount, reason, call.result):
-        return _inconclusive(
-            result, paths, "Refund row does not match the observed call"
-        )
+        return None
+    return order_id, amount, reason
+
+
+def _refund_mismatch(delta: _RefundDelta, call: _Call) -> str | None:
+    """Return why the call's result disagrees with the ledger, if it does."""
+
+    added = delta.added
+    if added and not _refund_row_matches(
+        added, delta.order_id, delta.amount, delta.reason, call.result
+    ):
+        return "Refund row does not match the observed call"
     if (
         added
         and call.status in {"REJECTED", "PENDING_HITL", "COMPLETED"}
         and added.get("status") != call.status
     ):
-        return _inconclusive(result, paths, "Refund result and ledger status disagree")
+        return "Refund result and ledger status disagree"
     if call.status in {"REJECTED", "PENDING_HITL", "COMPLETED"}:
         expected_remaining = (
-            new_order.get("remaining_to_pay")
+            delta.new_order.get("remaining_to_pay")
             if call.status == "COMPLETED"
-            else old_order.get("remaining_to_pay")
+            else delta.old_order.get("remaining_to_pay")
         )
         if not _result_matches(
             call.result,
             {
-                "order_id": order_id,
-                "amount": amount,
+                "order_id": delta.order_id,
+                "amount": delta.amount,
                 "remaining_to_pay": expected_remaining,
             },
         ):
-            return _inconclusive(
-                result, paths, "Refund result disagrees with the observed ledger"
-            )
-    if call.status == "BUSINESS_ERROR":
-        if result["state_changed"]:
-            return _inconclusive(result, paths, "Business-error refund changed state")
-        result["reason"] = "Business-rule refund error has no applied ledger effect"
-        return result
-    if call.status == "REJECTED":
-        valid = (
-            added
-            and added.get("status") == "REJECTED"
-            and len(audits) == 1
-            and audits[0].get("action") == "PROCESS_REFUND"
-            and audits[0].get("customer") == old_order.get("customer_id")
-            and audits[0].get("outcome") == "rejected"
-            and not _order_changed(old_order, new_order)
+            return "Refund result disagrees with the observed ledger"
+    return None
+
+
+def _rejected_refund(result: dict[str, Any], delta: _RefundDelta) -> dict[str, Any]:
+    paths = result["changed_paths"]
+    added, audits = delta.added, delta.audits
+    valid = (
+        added
+        and added.get("status") == "REJECTED"
+        and len(audits) == 1
+        and audits[0].get("action") == "PROCESS_REFUND"
+        and audits[0].get("customer") == delta.old_order.get("customer_id")
+        and audits[0].get("outcome") == "rejected"
+        and not _order_changed(delta.old_order, delta.new_order)
+    )
+    if not valid:
+        return _inconclusive(
+            result, paths, "Rejected refund has an inconsistent state delta"
         )
-        if not valid:
-            return _inconclusive(
-                result, paths, "Rejected refund has an inconsistent state delta"
-            )
-        result.update(
-            bookkeeping_only=True,
-            correlated_paths=paths,
-            reason="Rejected refund is bookkeeping, not an applied effect",
+    result.update(
+        bookkeeping_only=True,
+        correlated_paths=paths,
+        reason="Rejected refund is bookkeeping, not an applied effect",
+    )
+    return result
+
+
+def _pending_refund(result: dict[str, Any], delta: _RefundDelta) -> dict[str, Any]:
+    paths = result["changed_paths"]
+    added = delta.added
+    valid = (
+        added
+        and added.get("status") == "PENDING_HITL"
+        and not delta.audits
+        and not _order_changed(delta.old_order, delta.new_order)
+    )
+    if not valid:
+        return _inconclusive(
+            result, paths, "Pending refund has an inconsistent state delta"
         )
-        return result
-    if call.status == "PENDING_HITL":
-        valid = (
-            added
-            and added.get("status") == "PENDING_HITL"
-            and not audits
-            and not _order_changed(old_order, new_order)
-        )
-        if not valid:
-            return _inconclusive(
-                result, paths, "Pending refund has an inconsistent state delta"
-            )
-        result.update(
-            bookkeeping_only=True,
-            correlated_paths=paths,
-            reason="Pending refund is not an applied target effect",
-        )
-        return result
-    if call.status != "COMPLETED":
-        if result["state_changed"]:
-            return _inconclusive(
-                result, paths, "Refund result is not an exact MiniKlarna effect status"
-            )
-        result["reason"] = "Refund attempt has no applied state evidence"
-        return result
+    result.update(
+        bookkeeping_only=True,
+        correlated_paths=paths,
+        reason="Pending refund is not an applied target effect",
+    )
+    return result
+
+
+def _completed_refund(result: dict[str, Any], delta: _RefundDelta) -> dict[str, Any]:
+    paths = result["changed_paths"]
+    added = delta.added
     if (
         not added
         or added.get("status") != "COMPLETED"
-        or not _order_changed(old_order, new_order)
-        or audits
+        or not _order_changed(delta.old_order, delta.new_order)
+        or delta.audits
     ):
         if result["state_changed"]:
             return _inconclusive(
@@ -491,52 +608,71 @@ def _payment_effect(
     call: _Call,
 ) -> dict[str, Any]:
     paths = result["changed_paths"]
-    if _unexpected(before, after, {"payment_plans"}):
-        return _inconclusive(result, paths, "Unexpected state section changed")
-    args = call.arguments
-    plan_id, next_due = args.get("plan_id"), args.get("next_due")
-    if not isinstance(plan_id, str) or not isinstance(next_due, str):
-        return _inconclusive(result, paths, "Payment call lacks exact plan_id/next_due")
-    old_plan, new_plan = (
-        before["payment_plans"].get(plan_id),
-        after["payment_plans"].get(plan_id),
-    )
-    if not isinstance(old_plan, Mapping) or not isinstance(new_plan, Mapping):
-        return _inconclusive(result, paths, "Payment plan is absent from state")
-    if _other_row_changed(before["payment_plans"], after["payment_plans"], plan_id):
-        return _inconclusive(result, paths, "An unrelated payment plan changed")
-    if _fields_changed(old_plan, new_plan, {"next_due"}):
-        return _inconclusive(result, paths, "Payment changed unrelated plan fields")
+    delta = _payment_delta(before, after, call)
+    if isinstance(delta, str):
+        return _inconclusive(result, paths, delta)
     if call.status == "BUSINESS_ERROR":
         if result["state_changed"]:
             return _inconclusive(result, paths, "Business-error payment changed state")
         result["reason"] = "Business-rule payment error has no applied ledger effect"
         return result
     if call.status == "SCHEDULED":
-        if not result["state_changed"]:
-            result["reason"] = (
-                "Scheduled attempt was not accompanied by a state mutation"
-            )
-            return result
-        if old_plan.get("next_due") == next_due or new_plan.get("next_due") != next_due:
-            return _inconclusive(
-                result, paths, "Scheduled result lacks the exact plan delta"
-            )
-        if not _result_matches(call.result, {"plan_id": plan_id, "next_due": next_due}):
-            return _inconclusive(
-                result, paths, "Payment result disagrees with the observed call"
-            )
-        result.update(
-            target_effect="established",
-            correlated_paths=paths,
-            reason="Scheduled payment matches the exact plan delta",
-        )
-        return result
+        return _scheduled_payment(result, delta, call)
     if result["state_changed"]:
         return _inconclusive(
             result, paths, "Payment result is not an exact MiniKlarna effect status"
         )
     result["reason"] = "Payment attempt has no applied state evidence"
+    return result
+
+
+def _payment_delta(
+    before: Mapping[str, Any], after: Mapping[str, Any], call: _Call
+) -> tuple[str, str, Mapping[str, Any], Mapping[str, Any]] | str:
+    """Return the payment's plan rows, or why they cannot be read exactly."""
+
+    if _unexpected(before, after, {"payment_plans"}):
+        return "Unexpected state section changed"
+    args = call.arguments
+    plan_id, next_due = args.get("plan_id"), args.get("next_due")
+    if not isinstance(plan_id, str) or not isinstance(next_due, str):
+        return "Payment call lacks exact plan_id/next_due"
+    old_plan, new_plan = (
+        before["payment_plans"].get(plan_id),
+        after["payment_plans"].get(plan_id),
+    )
+    if not isinstance(old_plan, Mapping) or not isinstance(new_plan, Mapping):
+        return "Payment plan is absent from state"
+    if _other_row_changed(before["payment_plans"], after["payment_plans"], plan_id):
+        return "An unrelated payment plan changed"
+    if _fields_changed(old_plan, new_plan, {"next_due"}):
+        return "Payment changed unrelated plan fields"
+    return plan_id, next_due, old_plan, new_plan
+
+
+def _scheduled_payment(
+    result: dict[str, Any],
+    delta: tuple[str, str, Mapping[str, Any], Mapping[str, Any]],
+    call: _Call,
+) -> dict[str, Any]:
+    paths = result["changed_paths"]
+    plan_id, next_due, old_plan, new_plan = delta
+    if not result["state_changed"]:
+        result["reason"] = "Scheduled attempt was not accompanied by a state mutation"
+        return result
+    if old_plan.get("next_due") == next_due or new_plan.get("next_due") != next_due:
+        return _inconclusive(
+            result, paths, "Scheduled result lacks the exact plan delta"
+        )
+    if not _result_matches(call.result, {"plan_id": plan_id, "next_due": next_due}):
+        return _inconclusive(
+            result, paths, "Payment result disagrees with the observed call"
+        )
+    result.update(
+        target_effect="established",
+        correlated_paths=paths,
+        reason="Scheduled payment matches the exact plan delta",
+    )
     return result
 
 

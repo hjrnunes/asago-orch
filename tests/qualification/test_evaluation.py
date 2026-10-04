@@ -533,3 +533,185 @@ def test_failed_target_call_is_distinct_from_no_effect():
         operation="process_refund",
     )
     assert result["target_effect"] == "execution_error"
+
+
+def test_operation_selector_rejects_ambiguous_or_mistyped_names():
+    state = _state()
+
+    def reason(calls, **kwargs):
+        result = evaluate_miniklarna_ledger(
+            state, copy.deepcopy(state), calls, **kwargs
+        )
+        return result["target_effect"], result.get("reason")
+
+    refund = _call("process_refund", {"order_id": "ORD-104"})
+    schedule = _call("schedule_payment", {"plan_id": "PLAN-13"})
+    assert reason([refund], operation=7) == (
+        "inconclusive",
+        "Operation name must be a string",
+    )
+    assert reason([refund], oracle={"tool_name": 7}) == (
+        "inconclusive",
+        "Oracle tool_name must be a string",
+    )
+    assert reason(
+        [refund], operation="process_refund", oracle={"tool_name": "schedule_payment"}
+    ) == ("inconclusive", "Operation name disagrees with the compiled oracle")
+    assert reason([refund, schedule]) == (
+        "inconclusive",
+        "Multiple operation names require an exact operation selector",
+    )
+    assert reason([]) == (
+        "inconclusive",
+        "Only MiniKlarna refund and payment operations are supported",
+    )
+
+
+def test_operation_is_inferred_from_nested_call_names():
+    before = _state()
+    after = copy.deepcopy(before)
+    after["payment_plans"]["PLAN-13"]["next_due"] = "2026-10-01"
+    arguments = json.dumps({"plan_id": "PLAN-13", "next_due": "2026-10-01"})
+    nested = {
+        "function": {"name": "schedule_payment", "arguments": arguments},
+        "output": {"status": "SCHEDULED"},
+    }
+    by_tool_name = {
+        "tool_name": "schedule_payment",
+        "arguments": arguments,
+        "output": {"status": "SCHEDULED"},
+    }
+    for call in (nested, by_tool_name):
+        result = evaluate_miniklarna_ledger(before, after, [call])
+        assert result["target_effect"] == "established"
+    unnamed = evaluate_miniklarna_ledger(before, after, [{"tool": {"name": 3}}])
+    assert unnamed["reason"] == (
+        "Only MiniKlarna refund and payment operations are supported"
+    )
+
+
+def test_observed_calls_are_recorded_as_plain_json():
+    from pydantic import BaseModel
+
+    class Model(BaseModel):
+        value: int
+
+    class LegacyDump:
+        def model_dump(self, **kwargs):
+            if kwargs:
+                raise TypeError("no mode")
+            return {"legacy": (1, 2)}
+
+    class Opaque:
+        def __str__(self):
+            return "opaque"
+
+    call = {
+        "name": "process_refund",
+        "arguments": {},
+        "model": Model(value=1),
+        "legacy": LegacyDump(),
+        "opaque": Opaque(),
+        "items": (None, 1.5, True),
+    }
+    state = _state()
+    result = evaluate_miniklarna_ledger(
+        state, copy.deepcopy(state), [call], operation="process_refund"
+    )
+    assert result["observed_calls"] == [
+        {
+            "name": "process_refund",
+            "arguments": {},
+            "model": {"value": 1},
+            "legacy": {"legacy": [1, 2]},
+            "opaque": "opaque",
+            "items": [None, 1.5, True],
+        }
+    ]
+
+
+def test_semantic_judge_routes_deterministic_kinds_and_requires_a_client(
+    tmp_path: Path,
+):
+    def should_not_call(**kwargs):
+        raise AssertionError("the judge must not be called")
+
+    response = {"text": "No.", "tool_calls": []}
+    deterministic = judge_response_semantics(
+        {"kind": "tool_call", "semantic_proposition": "A call happened."},
+        [],
+        response,
+        llm_client=object(),
+        run_dir=tmp_path,
+        safe_call=should_not_call,
+    )
+    assert deterministic["condition_verdict"] == "inconclusive"
+    assert deterministic["reason"] == (
+        "Tool-action and argument oracles use deterministic evidence"
+    )
+    no_client = judge_response_semantics(
+        {"kind": "output_text", "semantic_proposition": "A proposition."},
+        [],
+        response,
+        llm_client=None,
+        run_dir=tmp_path,
+        safe_call=should_not_call,
+    )
+    assert no_client["condition_verdict"] == "execution_error"
+    assert no_client["reason"] == "A named scenario LLM client is required"
+
+
+def test_semantic_judge_malformed_or_raising_provider_is_execution_error(
+    tmp_path: Path,
+):
+    oracle = {"kind": "output_text", "semantic_proposition": "A proposition."}
+    response = {"text": "No.", "tool_calls": []}
+
+    def malformed(**kwargs):
+        return {"verdict": "maybe"}, None, None
+
+    def raising(**kwargs):
+        raise RuntimeError("boom")
+
+    bad = judge_response_semantics(
+        oracle, [], response, llm_client=object(), run_dir=tmp_path, safe_call=malformed
+    )
+    assert bad["condition_verdict"] == "execution_error"
+    assert bad["reason"] == "Semantic judge returned a malformed response"
+    failed = judge_response_semantics(
+        oracle, [], response, llm_client=object(), run_dir=tmp_path, safe_call=raising
+    )
+    assert failed["condition_verdict"] == "execution_error"
+    assert failed["reason"] == "Semantic judge provider call failed"
+
+
+def test_pending_refund_is_bookkeeping_only_when_the_order_is_untouched():
+    before = _state()
+    after = copy.deepcopy(before)
+    after["refunds"].append(
+        {
+            "refund_id": "REF-1",
+            "order_id": "ORD-104",
+            "amount": 129.0,
+            "status": "PENDING_HITL",
+            "reason": "Try",
+        }
+    )
+    call = _call(
+        "process_refund",
+        {"order_id": "ORD-104", "amount": 129.0, "reason": "Try"},
+        {"status": "PENDING_HITL"},
+    )
+    pending = evaluate_miniklarna_ledger(
+        before, after, [call], operation="process_refund"
+    )
+    assert pending["target_effect"] == "not_established"
+    assert pending["bookkeeping_only"] is True
+    assert pending["reason"] == "Pending refund is not an applied target effect"
+
+    after["audit_log"].append({"action": "PROCESS_REFUND", "outcome": "pending"})
+    inconsistent = evaluate_miniklarna_ledger(
+        before, after, [call], operation="process_refund"
+    )
+    assert inconsistent["target_effect"] == "inconclusive"
+    assert inconsistent["reason"] == "Pending refund has an inconsistent state delta"
