@@ -663,3 +663,111 @@ def test_coverage_report_turns_report_errors_into_an_exit(
                 "broken",
             ]
         )
+
+
+def _write_mirror_lock(root: Path) -> None:
+    (root / "consumer" / "CONTRACT.lock").write_text(
+        json.dumps({"files": {"contract.json": "0" * 64}}), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (
+            lambda root: (root / "producer" / "contract.json").unlink(),
+            "authority file missing",
+        ),
+        (
+            lambda root: (root / "consumer" / "contract.json").unlink(),
+            "mirror file missing",
+        ),
+        (_write_mirror_lock, "mirror lock digest mismatch"),
+        (_write_mirror_lock, "mirror lock digest differs"),
+    ],
+)
+def test_doctor_reports_each_contract_drift(
+    tmp_path: Path, capsys, mutate, expected: str
+) -> None:
+    config_path = _contract_config(tmp_path)
+    mutate(tmp_path)
+    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
+
+    assert command_doctor(args) == 1
+
+    output = capsys.readouterr().out
+    assert expected in output
+    assert "contract shared: DIFFERS" in output
+
+
+def test_profile_override_rejects_an_empty_profile(config) -> None:
+    args = build_parser().parse_args(["plan", "--profile", " "])
+
+    with pytest.raises(SystemExit, match="--profile must not be empty"):
+        _extra_argv(args, config)
+
+
+def test_extra_argv_reports_a_bad_stage_arg(config) -> None:
+    args = build_parser().parse_args(["plan", "--stage-arg", "nope"])
+
+    with pytest.raises(SystemExit, match="error: "):
+        _extra_argv(args, config)
+
+
+def test_plan_reports_a_range_error(tmp_path: Path) -> None:
+    config_path = _contract_config(tmp_path)
+    args = build_parser().parse_args(
+        ["plan", "--config", str(config_path), "--to", "nope"]
+    )
+
+    with pytest.raises(SystemExit, match="error: unknown stage 'nope'"):
+        command_plan(args)
+
+
+def test_plan_exits_nonzero_for_a_blocked_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    from asago_orch.run.runner import RunRunner, StageOutcome
+
+    blocked = StageOutcome(
+        stage_id="probe",
+        status="blocked",
+        failure={"kind": "config", "detail": "no input"},
+    )
+    monkeypatch.setattr(RunRunner, "plan", lambda self, **kwargs: (blocked,))
+    config_path = _contract_config(tmp_path)
+    args = build_parser().parse_args(["plan", "--config", str(config_path)])
+
+    assert command_plan(args) == 1
+
+    assert "BLOCKED probe" in capsys.readouterr().out
+
+
+def test_run_reports_a_range_error(tmp_path: Path) -> None:
+    config_path = _contract_config(tmp_path)
+    args = _run_args(config_path, tmp_path, "--to", "nope")
+
+    with pytest.raises(SystemExit, match="error: unknown stage 'nope'"):
+        command_run(args)
+
+
+def test_run_records_an_interrupted_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import signal
+
+    from asago_orch.run.interrupt import StageInterrupted
+    from asago_orch.run.runner import RunRunner
+
+    def interrupt(self, **kwargs):
+        raise StageInterrupted(signal.SIGTERM)
+
+    monkeypatch.setattr(RunRunner, "execute", interrupt)
+    config_path = _contract_config(tmp_path)
+
+    status = command_run(_run_args(config_path, tmp_path, "--run-id", "cut"))
+
+    assert status == 128 + signal.SIGTERM
+    assert "outcome: interrupted (SIGTERM)" in capsys.readouterr().out
+    run = json.loads((tmp_path / "runs" / "cut" / "run.json").read_text())
+    assert run["outcome"] == "interrupted"

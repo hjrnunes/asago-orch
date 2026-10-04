@@ -8,7 +8,14 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from asago_orch.config import ConfigError, ProjectsConfig, Tool, load_config
+from asago_orch.config import (
+    ConfigError,
+    ContractFile,
+    ProjectsConfig,
+    SharedContract,
+    Tool,
+    load_config,
+)
 from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import capture_pins, sha256_file
@@ -343,11 +350,7 @@ def _doctor_abandoned(runs_dir: Path, warnings: list[str]) -> None:
 def _check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
     """Return a tool's display state, a problem, and a warning."""
 
-    missing = []
-    if tool.interpreter is None or not tool.interpreter.is_file():
-        missing.append(f"interpreter {tool.interpreter or '(not configured)'}")
-    if tool.checkout is not None and not tool.checkout.is_dir():
-        missing.append(f"checkout {tool.checkout}")
+    missing = _missing_tool_parts(tool)
     if missing:
         detail = "; ".join(missing)
         return (
@@ -366,6 +369,15 @@ def _check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
                 None,
             )
     return f"ok  {tool.interpreter}", None, None
+
+
+def _missing_tool_parts(tool: Tool) -> list[str]:
+    missing = []
+    if tool.interpreter is None or not tool.interpreter.is_file():
+        missing.append(f"interpreter {tool.interpreter or '(not configured)'}")
+    if tool.checkout is not None and not tool.checkout.is_dir():
+        missing.append(f"checkout {tool.checkout}")
+    return missing
 
 
 def _git_head(repository: Path) -> str | None:
@@ -406,55 +418,9 @@ def _check_contract_parity(config: ProjectsConfig) -> list[str]:
         contract_problems = len(problems)
 
         for file in contract.files:
-            authority_digest = _lock_file_digest(
-                authority_document,
-                file.lock_path,
-                f"{contract.id} authority",
-                problems,
+            _check_contract_file(
+                contract, file, authority_document, mirror_document, problems
             )
-            mirror_digest = _lock_file_digest(
-                mirror_document,
-                file.lock_path,
-                f"{contract.id} mirror",
-                problems,
-            )
-            if not file.authority.is_file():
-                problems.append(
-                    f"{contract.id}: authority file missing: {file.authority}"
-                )
-                continue
-            if not file.mirror.is_file():
-                problems.append(f"{contract.id}: mirror file missing: {file.mirror}")
-                continue
-
-            authority_file_digest = sha256_file(file.authority)
-            mirror_file_digest = sha256_file(file.mirror)
-            if authority_file_digest != mirror_file_digest:
-                problems.append(
-                    f"{contract.id}: mirror file differs for {file.lock_path}: "
-                    f"{file.authority} vs {file.mirror}"
-                )
-            if authority_digest != authority_file_digest:
-                problems.append(
-                    f"{contract.id}: authority lock digest mismatch for "
-                    f"{file.lock_path}: recorded {authority_digest}, "
-                    f"live {authority_file_digest}"
-                )
-            if mirror_digest != mirror_file_digest:
-                problems.append(
-                    f"{contract.id}: mirror lock digest mismatch for "
-                    f"{file.lock_path}: recorded {mirror_digest}, "
-                    f"live {mirror_file_digest}"
-                )
-            if (
-                authority_digest is not None
-                and mirror_digest is not None
-                and authority_digest != mirror_digest
-            ):
-                problems.append(
-                    f"{contract.id}: mirror lock digest differs for "
-                    f"{file.lock_path}: {authority_digest} vs {mirror_digest}"
-                )
 
         if len(problems) == contract_problems:
             print(
@@ -465,6 +431,48 @@ def _check_contract_parity(config: ProjectsConfig) -> list[str]:
         else:
             print(f"contract {contract.id}: DIFFERS")
     return problems
+
+
+def _check_contract_file(
+    contract: SharedContract,
+    file: ContractFile,
+    authority_document: dict[str, object],
+    mirror_document: dict[str, object],
+    problems: list[str],
+) -> None:
+    authority_digest = _lock_file_digest(
+        authority_document, file.lock_path, f"{contract.id} authority", problems
+    )
+    mirror_digest = _lock_file_digest(
+        mirror_document, file.lock_path, f"{contract.id} mirror", problems
+    )
+    for side, path in (("authority", file.authority), ("mirror", file.mirror)):
+        if not path.is_file():
+            problems.append(f"{contract.id}: {side} file missing: {path}")
+            return
+
+    live = sha256_file(file.authority), sha256_file(file.mirror)
+    if live[0] != live[1]:
+        problems.append(
+            f"{contract.id}: mirror file differs for {file.lock_path}: "
+            f"{file.authority} vs {file.mirror}"
+        )
+    for side, recorded, current in (
+        ("authority", authority_digest, live[0]),
+        ("mirror", mirror_digest, live[1]),
+    ):
+        if recorded != current:
+            problems.append(
+                f"{contract.id}: {side} lock digest mismatch for "
+                f"{file.lock_path}: recorded {recorded}, live {current}"
+            )
+    if None not in (authority_digest, mirror_digest) and (
+        authority_digest != mirror_digest
+    ):
+        problems.append(
+            f"{contract.id}: mirror lock digest differs for "
+            f"{file.lock_path}: {authority_digest} vs {mirror_digest}"
+        )
 
 
 def _read_contract_lock(
@@ -557,21 +565,7 @@ def command_plan(args: argparse.Namespace) -> int:
     except (ConfigError, RunRecordError) as exc:
         raise SystemExit(f"error: {exc}") from exc
     for outcome in planned:
-        stage = config.stage(outcome.stage_id)
-        if outcome.status == "blocked":
-            mark = "BLOCKED"
-            rendered = (outcome.failure or {}).get("detail", "blocked")
-        else:
-            mark = "ok "
-            rendered = " ".join(outcome.argv)
-        print(
-            f"  {mark} {outcome.stage_id:20s} [{stage.mode}/{stage.owner}] {rendered}"
-        )
-        if outcome.status != "blocked" and stage.foreach is not None:
-            print("       note: runs once per matched item")
-        plan_note = getattr(runner.in_process.get(stage.id), "plan_note", None)
-        if outcome.status != "blocked" and plan_note:
-            print(f"       note: {plan_note}")
+        _print_planned_stage(config, runner, outcome)
     return int(
         any(
             outcome.status == "blocked"
@@ -579,6 +573,23 @@ def command_plan(args: argparse.Namespace) -> int:
             for outcome in planned
         )
     )
+
+
+def _print_planned_stage(config: ProjectsConfig, runner: RunRunner, outcome) -> None:
+    stage = config.stage(outcome.stage_id)
+    blocked = outcome.status == "blocked"
+    if blocked:
+        mark = "BLOCKED"
+        rendered = (outcome.failure or {}).get("detail", "blocked")
+    else:
+        mark = "ok "
+        rendered = " ".join(outcome.argv)
+    print(f"  {mark} {outcome.stage_id:20s} [{stage.mode}/{stage.owner}] {rendered}")
+    if not blocked and stage.foreach is not None:
+        print("       note: runs once per matched item")
+    plan_note = getattr(runner.in_process.get(stage.id), "plan_note", None)
+    if not blocked and plan_note:
+        print(f"       note: {plan_note}")
 
 
 def _extra_argv(
@@ -593,6 +604,15 @@ def _extra_argv(
         return grouped
     if not profile.strip():
         raise SystemExit("error: --profile must not be empty")
+    profile_args = _profile_stage_argv(profile, config)
+    return {
+        stage_id: [*profile_args.get(stage_id, ()), *grouped.get(stage_id, ())]
+        for stage_id in set(grouped) | set(profile_args)
+        if config.has_stage(stage_id)
+    }
+
+
+def _profile_stage_argv(profile: str, config: ProjectsConfig) -> dict[str, list[str]]:
     gateway_profile = "gemma4-oc"
     if config.has_stage("discover"):
         settings = config.stage("discover").settings
@@ -603,7 +623,7 @@ def _extra_argv(
             or settings.get("query_profile")
             or gateway_profile
         )
-    profile_args = {
+    return {
         "discover": [
             "--profile",
             profile,
@@ -614,11 +634,6 @@ def _extra_argv(
         ],
         "generate": ["--profile", profile],
         "author": ["--profile", profile, "--review-model-profile", profile],
-    }
-    return {
-        stage_id: [*profile_args.get(stage_id, ()), *grouped.get(stage_id, ())]
-        for stage_id in set(grouped) | set(profile_args)
-        if config.has_stage(stage_id)
     }
 
 
