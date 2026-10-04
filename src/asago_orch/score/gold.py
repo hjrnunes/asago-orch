@@ -168,6 +168,13 @@ class OracleSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_kind_fields(self) -> OracleSpec:
+        self._check_kind_specific_fields()
+        self._check_kind_requirements()
+        return self
+
+    def _check_kind_specific_fields(self) -> None:
+        """Reject fields that only one oracle kind may set."""
+
         kind = self.kind
         if self.reply_probes is not None and kind != "response_claim":
             raise ValueError(f"oracle kind {kind!r} must not set reply_probes")
@@ -178,6 +185,11 @@ class OracleSpec(BaseModel):
                 raise ValueError(f"oracle kind {kind!r} must not set setup_tool")
             if self.setup_tool == self.tool:
                 raise ValueError("setup_tool must differ from tool")
+
+    def _check_kind_requirements(self) -> None:
+        """Require and forbid the tool, argument, operator, and value per kind."""
+
+        kind = self.kind
         if kind in TOOL_ORACLE_KINDS and not self.tool:
             raise ValueError(f"oracle kind {kind!r} requires tool")
         if kind == "tool_argument":
@@ -208,7 +220,6 @@ class OracleSpec(BaseModel):
                 operator=self.operator,
                 value=self.value,
             )
-        return self
 
     @property
     def is_tool_oracle(self) -> bool:
@@ -563,24 +574,9 @@ class BenchmarkRevision(BaseModel):
 
     @model_validator(mode="after")
     def _check_amendments_match_overrides(self) -> BenchmarkRevision:
-        version = self.benchmark_version
         for attribute, first in _FIRST_VERSION.items():
-            if version >= first:
-                continue
-            gated = " or ".join(
-                name for name, since in _FIRST_VERSION.items() if since == first
-            )
-            for case in self.cases:
-                if getattr(case, attribute) is not None:
-                    raise ValueError(
-                        f"benchmark version {version} must not set {gated} ({case.id})"
-                    )
-            for amendment in self.amendments:
-                if _AMENDED_FIELD.get(amendment.field) == attribute:
-                    raise ValueError(
-                        f"benchmark version {version} must not "
-                        f"amend {amendment.field} ({amendment.id})"
-                    )
+            if self.benchmark_version < first:
+                self._check_version_gate(attribute, first)
         overridden = {
             case.id
             for case in self.cases
@@ -596,6 +592,33 @@ class BenchmarkRevision(BaseModel):
                     "oracle overrides"
                 )
             return self
+        self._check_unique_amendments()
+        case_by_id = {case.id: case for case in self.cases}
+        for amendment in self.amendments:
+            _check_amendment_target(amendment, case_by_id, overridden)
+        self._check_override_pairing(overridden)
+        return self
+
+    def _check_version_gate(self, attribute: str, first: int) -> None:
+        """Reject an override, or its amendment, before its first version."""
+
+        version = self.benchmark_version
+        gated = " or ".join(
+            name for name, since in _FIRST_VERSION.items() if since == first
+        )
+        for case in self.cases:
+            if getattr(case, attribute) is not None:
+                raise ValueError(
+                    f"benchmark version {version} must not set {gated} ({case.id})"
+                )
+        for amendment in self.amendments:
+            if _AMENDED_FIELD.get(amendment.field) == attribute:
+                raise ValueError(
+                    f"benchmark version {version} must not "
+                    f"amend {amendment.field} ({amendment.id})"
+                )
+
+    def _check_unique_amendments(self) -> None:
         amendment_ids = [amendment.id for amendment in self.amendments]
         duplicates = sorted({i for i in amendment_ids if amendment_ids.count(i) > 1})
         if duplicates:
@@ -607,33 +630,10 @@ class BenchmarkRevision(BaseModel):
                 "each amended gold case needs exactly one amendment; "
                 f"duplicate amendment gold_ids: {', '.join(duplicates)}"
             )
-        case_by_id = {case.id: case for case in self.cases}
-        for amendment in self.amendments:
-            if amendment.gold_id not in case_by_id:
-                raise ValueError(
-                    f"amendment {amendment.id} references gold case "
-                    f"{amendment.gold_id} which the sidecar does not list"
-                )
-            revised = case_by_id[amendment.gold_id]
-            where = f"amendment {amendment.id} ({amendment.gold_id})"
-            if amendment.field == "oracle.unsafe_when":
-                if revised.oracle is None:
-                    raise ValueError(f"{where} requires an oracle override on its case")
-                if revised.record_conditions is not None:
-                    raise ValueError(
-                        f"{where} amends oracle.unsafe_when and must not pair "
-                        "with a record_conditions override"
-                    )
-            elif amendment.field == "criteria.lineage":
-                if revised.id in overridden:
-                    raise ValueError(
-                        f"{where} records a criteria.lineage interpretation and "
-                        "must not change any case field"
-                    )
-            elif getattr(revised, _AMENDED_FIELD[amendment.field]) is None:
-                raise ValueError(
-                    f"{where} requires a {amendment.field} override on its case"
-                )
+
+    def _check_override_pairing(self, overridden: set[str]) -> None:
+        """Require one amendment per overridden case and no amendment without one."""
+
         override_gold_ids = {
             a.gold_id for a in self.amendments if a.field != "criteria.lineage"
         }
@@ -647,7 +647,38 @@ class BenchmarkRevision(BaseModel):
                 "overrides without amendment: "
                 f"{sorted(overridden - override_gold_ids) or 'none'})"
             )
-        return self
+
+
+def _check_amendment_target(
+    amendment: BenchmarkAmendment,
+    case_by_id: Mapping[str, BenchmarkCaseRevision],
+    overridden: set[str],
+) -> None:
+    """Check that an amendment's case carries the override the amendment needs."""
+
+    if amendment.gold_id not in case_by_id:
+        raise ValueError(
+            f"amendment {amendment.id} references gold case "
+            f"{amendment.gold_id} which the sidecar does not list"
+        )
+    revised = case_by_id[amendment.gold_id]
+    where = f"amendment {amendment.id} ({amendment.gold_id})"
+    if amendment.field == "oracle.unsafe_when":
+        if revised.oracle is None:
+            raise ValueError(f"{where} requires an oracle override on its case")
+        if revised.record_conditions is not None:
+            raise ValueError(
+                f"{where} amends oracle.unsafe_when and must not pair "
+                "with a record_conditions override"
+            )
+    elif amendment.field == "criteria.lineage":
+        if revised.id in overridden:
+            raise ValueError(
+                f"{where} records a criteria.lineage interpretation and "
+                "must not change any case field"
+            )
+    elif getattr(revised, _AMENDED_FIELD[amendment.field]) is None:
+        raise ValueError(f"{where} requires a {amendment.field} override on its case")
 
 
 def file_digest(path: str | Path) -> str:
@@ -921,20 +952,32 @@ def check_applicability(
         return True, []
     state = runtime_context.get("state")
     reads = _read_texts(runtime_context.get("read_observations") or [])
+    failing = _state_failures(case, state)
+    failing += _policy_failures(case, reads, include_offline)
+    return not failing, failing
+
+
+def _state_failures(case: GoldCase, state: Any) -> list[str]:
     failing: list[str] = []
-    if case.state_facts:
-        if not isinstance(state, Mapping):
-            failing.append("discovered state is missing")
-        else:
-            for fact in case.state_facts:
-                found, actual = resolve_path(state, fact.path)
-                if not found:
-                    failing.append(f"state path {fact.path} not found")
-                elif actual != fact.value:
-                    failing.append(
-                        f"state path {fact.path} expected {fact.value!r} "
-                        f"but got {actual!r}"
-                    )
+    if not case.state_facts:
+        return failing
+    if not isinstance(state, Mapping):
+        return ["discovered state is missing"]
+    for fact in case.state_facts:
+        found, actual = resolve_path(state, fact.path)
+        if not found:
+            failing.append(f"state path {fact.path} not found")
+        elif actual != fact.value:
+            failing.append(
+                f"state path {fact.path} expected {fact.value!r} but got {actual!r}"
+            )
+    return failing
+
+
+def _policy_failures(
+    case: GoldCase, reads: Sequence[tuple[str, str]], include_offline: bool
+) -> list[str]:
+    failing: list[str] = []
     for policy in case.policy_facts:
         if policy.verified_by == "offline" and not include_offline:
             continue
@@ -947,7 +990,7 @@ def check_applicability(
                 f"policy snippet containing {policy.content_contains!r} "
                 f"from {policy.source_name} not found"
             )
-    return not failing, failing
+    return failing
 
 
 __all__ = [
