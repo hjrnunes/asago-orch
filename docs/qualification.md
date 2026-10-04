@@ -114,11 +114,10 @@ The package contains these modules, excluding the package initializer:
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `detector_runtime_adapter`,
   `frozen_live_dispatch`, `frozen_runtime`, `safe_lifecycle`,
-  `stack_cleanup`, `runtime_bindings`, `prerequisite_runtime`, and
-  `live_helpers`.
-- Evidence and model handling: `evaluation`, `evidence_adapter`, `frozen_judge`,
-  `frozen_judge_transport`, `garak_case_runner`, `model_runtime`,
-  `request_ledger`, and `target_profile`.
+  `stack_cleanup`, `runtime_bindings`, and `live_helpers`.
+- Evidence and model handling: `evidence_adapter`, `frozen_judge`,
+  `frozen_judge_transport`, `model_runtime`, `request_ledger`, and
+  `target_profile`.
 
 The moved package does not import the producer's Python package. The only
 producer-owned runtime inputs are the target-scan executable and the explicit

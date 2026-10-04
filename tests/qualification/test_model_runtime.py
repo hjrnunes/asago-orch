@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
 from openai import RateLimitError
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from asago_orch.qualification import model_runtime
-from asago_orch.qualification.evaluation import SemanticJudgeResponse
+
+
+class VerdictResponse(BaseModel):
+    """Strict structured response with a defaulted list field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["safe", "unsafe", "inconclusive"]
+    evidence: list[StrictStr] = Field(default_factory=list, max_length=8)
 
 
 class _FakeCompletions:
@@ -112,7 +121,7 @@ def test_default_structured_request_preserves_gemma_schema_controls(
         max_completion_tokens=128,
     )
 
-    client.complete("system", "user", response_format=SemanticJudgeResponse)
+    client.complete("system", "user", response_format=VerdictResponse)
 
     assert completions.calls[0] == {
         "model": "gemma4-oc",
@@ -130,9 +139,9 @@ def test_default_structured_request_preserves_gemma_schema_controls(
         "response_format": {
             "type": "json_schema",
             "json_schema": {
-                "name": "SemanticJudgeResponse",
+                "name": "VerdictResponse",
                 "strict": True,
-                "schema": SemanticJudgeResponse.model_json_schema(),
+                "schema": VerdictResponse.model_json_schema(),
             },
         },
     }
@@ -158,13 +167,13 @@ def test_non_strict_structured_request_uses_original_schema(
     result = client.complete(
         "system",
         "user",
-        response_format=SemanticJudgeResponse,
+        response_format=VerdictResponse,
     )
 
     request_schema = completions.calls[0]["response_format"]["json_schema"]
     assert request_schema["strict"] is False
-    assert request_schema["schema"] == SemanticJudgeResponse.model_json_schema()
-    assert result.content == SemanticJudgeResponse(verdict="safe")
+    assert request_schema["schema"] == VerdictResponse.model_json_schema()
+    assert result.content == VerdictResponse(verdict="safe")
     assert result.request_controls["json_schema_strict"] is False
 
 
@@ -184,7 +193,7 @@ def test_non_strict_structured_request_still_rejects_invalid_content(
     )
 
     with pytest.raises(ValueError):
-        client.complete("system", "user", response_format=SemanticJudgeResponse)
+        client.complete("system", "user", response_format=VerdictResponse)
 
 
 def test_reasoning_profile_uses_top_level_controls_and_strict_schema(
@@ -216,7 +225,7 @@ def test_reasoning_profile_uses_top_level_controls_and_strict_schema(
     result = client.complete(
         "system",
         "user",
-        response_format=SemanticJudgeResponse,
+        response_format=VerdictResponse,
         temperature=0.0,
     )
 
@@ -228,7 +237,7 @@ def test_reasoning_profile_uses_top_level_controls_and_strict_schema(
     schema = request["response_format"]["json_schema"]["schema"]
     assert schema["required"] == ["verdict", "evidence"]
     assert schema["properties"]["evidence"]["type"] == ["array", "null"]
-    assert result.content == SemanticJudgeResponse(verdict="safe")
+    assert result.content == VerdictResponse(verdict="safe")
     assert result.request_controls["service_tier"] == "flex"
     assert result.request_controls["service_tier_fallback"] == "default"
     assert result.request_controls["service_tier_fallback_used"] is False
@@ -403,14 +412,14 @@ def test_openrouter_structured_request_embeds_the_schema_in_the_prompt(
     monkeypatch.setattr(model_runtime, "OpenAI", lambda **_: _FakeOpenAI(completions))
     client = model_runtime.LLMClient(base_url="https://openrouter.ai/api/v1", model="m")
 
-    result = client.complete("system", "user", response_format=SemanticJudgeResponse)
+    result = client.complete("system", "user", response_format=VerdictResponse)
 
     request = completions.calls[0]
     assert request["response_format"] == {"type": "json_object"}
     prompt = request["messages"][1]["content"]
     assert prompt.startswith("user\n\nReturn exactly one JSON object matching")
     assert result.user_prompt == prompt
-    assert result.request_controls["response_schema"] == "SemanticJudgeResponse"
+    assert result.request_controls["response_schema"] == "VerdictResponse"
 
 
 @pytest.mark.parametrize(
