@@ -152,53 +152,13 @@ class TargetBundle:
             raise ConfigError(f"invalid target id: {key!r}")
         bundle_root = (root / key).resolve()
         manifest = bundle_root / "target.yaml"
-        if not manifest.is_file():
-            raise ConfigError(f"target bundle '{key}' is missing: {manifest}")
-        try:
-            document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
-            raise ConfigError(f"target bundle '{key}' manifest is invalid") from exc
-        entry = _as_mapping(document, f"target bundle '{key}'")
-        if entry.get("schema_version") != "target-bundle-v1":
-            raise ConfigError(
-                f"target bundle '{key}' has unsupported schema_version: "
-                f"{entry.get('schema_version')!r}"
-            )
-        if entry.get("target") != key:
-            raise ConfigError(
-                f"target bundle '{key}' manifest target does not match its id"
-            )
+        entry = _read_target_manifest(manifest, key)
         raw_inputs = _as_mapping(entry.get("inputs"), f"target bundle '{key}'.inputs")
-        missing = [name for name in TARGET_INPUT_KEYS if name not in raw_inputs]
-        if missing:
-            raise ConfigError(
-                f"target bundle '{key}' is missing inputs: {', '.join(missing)}"
-            )
-        unknown = sorted(set(raw_inputs) - set(TARGET_INPUT_KEYS))
-        if unknown:
-            raise ConfigError(
-                f"target bundle '{key}' has unknown inputs: {', '.join(unknown)}"
-            )
-
-        inputs: dict[str, Path] = {}
-        for input_key in TARGET_INPUT_KEYS:
-            raw_path = raw_inputs[input_key]
-            if not isinstance(raw_path, str) or not raw_path:
-                raise ConfigError(
-                    f"target bundle '{key}'.inputs.{input_key} "
-                    "must be a non-empty string"
-                )
-            input_path = (root / raw_path).resolve()
-            if not input_path.is_relative_to(root.resolve()):
-                raise ConfigError(
-                    f"target bundle '{key}'.inputs.{input_key} escapes "
-                    f"the bundle root: {raw_path}"
-                )
-            if not input_path.is_file():
-                raise ConfigError(
-                    f"target bundle '{key}'.inputs.{input_key} is missing: {input_path}"
-                )
-            inputs[input_key] = input_path
+        _check_target_input_keys(raw_inputs, key)
+        inputs = {
+            input_key: _target_input_path(root, raw_inputs[input_key], key, input_key)
+            for input_key in TARGET_INPUT_KEYS
+        }
         discovery = _load_target_discovery(
             entry.get("discovery"),
             key=key,
@@ -508,6 +468,61 @@ class ProjectsConfig:
         return tuple(self.repository(key).require() for key in keys)
 
 
+def _read_target_manifest(manifest: Path, key: str) -> dict[str, Any]:
+    """Read one ``target.yaml`` and check its schema and target id."""
+
+    if not manifest.is_file():
+        raise ConfigError(f"target bundle '{key}' is missing: {manifest}")
+    try:
+        document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"target bundle '{key}' manifest is invalid") from exc
+    entry = _as_mapping(document, f"target bundle '{key}'")
+    if entry.get("schema_version") != "target-bundle-v1":
+        raise ConfigError(
+            f"target bundle '{key}' has unsupported schema_version: "
+            f"{entry.get('schema_version')!r}"
+        )
+    if entry.get("target") != key:
+        raise ConfigError(
+            f"target bundle '{key}' manifest target does not match its id"
+        )
+    return entry
+
+
+def _check_target_input_keys(raw_inputs: Mapping[str, Any], key: str) -> None:
+    missing = [name for name in TARGET_INPUT_KEYS if name not in raw_inputs]
+    if missing:
+        raise ConfigError(
+            f"target bundle '{key}' is missing inputs: {', '.join(missing)}"
+        )
+    unknown = sorted(set(raw_inputs) - set(TARGET_INPUT_KEYS))
+    if unknown:
+        raise ConfigError(
+            f"target bundle '{key}' has unknown inputs: {', '.join(unknown)}"
+        )
+
+
+def _target_input_path(root: Path, raw_path: Any, key: str, input_key: str) -> Path:
+    """Resolve one target input path inside the bundle root."""
+
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ConfigError(
+            f"target bundle '{key}'.inputs.{input_key} must be a non-empty string"
+        )
+    input_path = (root / raw_path).resolve()
+    if not input_path.is_relative_to(root.resolve()):
+        raise ConfigError(
+            f"target bundle '{key}'.inputs.{input_key} escapes "
+            f"the bundle root: {raw_path}"
+        )
+    if not input_path.is_file():
+        raise ConfigError(
+            f"target bundle '{key}'.inputs.{input_key} is missing: {input_path}"
+        )
+    return input_path
+
+
 def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} must be a mapping")
@@ -542,35 +557,9 @@ def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
     port = mcp.get("port", defaults["mcp_port"] or 8888)
     path = mcp.get("path", "/sse")
     query_source = capture.get("query_source", "use_case")
-    if not isinstance(target_id, str) or not target_id.strip():
-        raise ConfigError(
-            f"target bundle '{key}'.discovery.target_id must be a non-empty string"
-        )
-    if not isinstance(scope, str) or not scope.strip():
-        raise ConfigError(
-            "target bundle "
-            f"'{key}'.discovery.authorization_scope_id must be a non-empty string"
-        )
-    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
-        raise ConfigError(
-            f"target bundle '{key}'.discovery.mcp.port must be an integer in 1..65535"
-        )
-    expected_port = DEFAULT_SAFE_MCP_PORTS.get(key, 8888)
-    if port != expected_port:
-        raise ConfigError(
-            f"target bundle '{key}' discovery must use safe MCP port "
-            f"{expected_port}, not {port}"
-        )
-    if (
-        not isinstance(path, str)
-        or not path.startswith("/")
-        or "://" in path
-        or "?" in path
-        or "#" in path
-    ):
-        raise ConfigError(
-            f"target bundle '{key}'.discovery.mcp.path must be a local URL path"
-        )
+    _check_discovery_identity(target_id, scope, key)
+    _check_discovery_port(port, key)
+    _check_discovery_path(path, key)
     if query_source != "use_case":
         raise ConfigError(
             f"target bundle '{key}'.discovery.capture.query_source must be 'use_case'"
@@ -582,6 +571,44 @@ def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
         mcp_path=path,
         query_source=query_source,
     )
+
+
+def _check_discovery_identity(target_id: Any, scope: Any, key: str) -> None:
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.target_id must be a non-empty string"
+        )
+    if not isinstance(scope, str) or not scope.strip():
+        raise ConfigError(
+            "target bundle "
+            f"'{key}'.discovery.authorization_scope_id must be a non-empty string"
+        )
+
+
+def _check_discovery_port(port: Any, key: str) -> None:
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.mcp.port must be an integer in 1..65535"
+        )
+    expected_port = DEFAULT_SAFE_MCP_PORTS.get(key, 8888)
+    if port != expected_port:
+        raise ConfigError(
+            f"target bundle '{key}' discovery must use safe MCP port "
+            f"{expected_port}, not {port}"
+        )
+
+
+def _check_discovery_path(path: Any, key: str) -> None:
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or "://" in path
+        or "?" in path
+        or "#" in path
+    ):
+        raise ConfigError(
+            f"target bundle '{key}'.discovery.mcp.path must be a local URL path"
+        )
 
 
 def _resolve_path(raw: Any, base: Path, where: str) -> Path:
@@ -905,119 +932,159 @@ def _load_stages(raw: Any) -> tuple[Stage, ...]:
     stages: list[Stage] = []
     seen: set[str] = set()
     for index, value in enumerate(raw):
-        entry = _as_mapping(value, f"stages[{index}]")
-        where = f"stages[{index}]"
-        stage_id = entry.get("id")
-        if not isinstance(stage_id, str) or not stage_id:
-            raise ConfigError(f"{where}.id must be a non-empty string")
-        if stage_id in seen:
-            raise ConfigError(f"duplicate stage id: {stage_id}")
-        mode = entry.get("mode")
-        if mode not in STAGE_MODES:
-            known = ", ".join(sorted(STAGE_MODES))
-            raise ConfigError(f"{where}.mode must be one of {known}, got {mode!r}")
-        argv = entry.get("argv") or []
-        if not isinstance(argv, (list, tuple)) or any(
-            not isinstance(item, str) for item in argv
-        ):
-            raise ConfigError(f"{where}.argv must be a list of strings")
-        if mode == "subprocess" and not argv:
-            raise ConfigError(f"{where}.argv is required for mode '{mode}'")
-        raw_reads = entry.get("reads", [])
-        if not isinstance(raw_reads, (list, tuple)) or any(
-            not isinstance(item, str) or not item for item in raw_reads
-        ):
-            raise ConfigError(f"{where}.reads must be a list of stage ids")
-        reads = tuple(raw_reads)
-        if len(reads) != len(set(reads)):
-            raise ConfigError(f"{where}.reads must not contain duplicates")
-        unknown_reads = [read for read in reads if read not in seen]
-        if unknown_reads:
-            raise ConfigError(
-                f"{where}.reads must name earlier stages; unknown or later: "
-                + ", ".join(unknown_reads)
-            )
-        if stage_id != "score" and any("{gold}" in part for part in argv):
-            raise ConfigError(
-                f"{where}.gold placeholder is only allowed on the score stage"
-            )
-        for part in argv:
-            for match in _PLACEHOLDER.finditer(part):
-                if match.group(1) == "input" and match.group(2) not in reads:
-                    raise ConfigError(
-                        f"{where}.input placeholder must name a stage in reads"
-                    )
-                if (
-                    match.group(1) == "target"
-                    and match.group(2) not in TARGET_INPUT_KEYS
-                ):
-                    raise ConfigError(
-                        f"{where}.target placeholder must name a target input"
-                    )
-        raw_settings = entry.get("settings", {})
-        settings = _as_mapping(raw_settings, f"{where}.settings")
-        if stage_id != "score" and (
-            "gold_sets" in settings
-            or any("{gold}" in value for value in _setting_strings(settings))
-        ):
-            raise ConfigError(
-                f"{where}.settings may reference gold only on the score stage"
-            )
-        foreach = _load_foreach(entry.get("foreach"), where)
-        if foreach is not None and mode != "subprocess":
-            raise ConfigError(f"{where}.foreach requires subprocess mode")
-        if foreach is not None:
-            for match in _PLACEHOLDER.finditer(foreach.glob):
-                if match.group(1) == "input" and match.group(2) not in reads:
-                    raise ConfigError(
-                        f"{where}.foreach.glob input placeholder must name "
-                        "a stage in reads"
-                    )
-                if (
-                    match.group(1) == "target"
-                    and match.group(2) not in TARGET_INPUT_KEYS
-                ):
-                    raise ConfigError(
-                        f"{where}.foreach.glob target placeholder must name "
-                        "a target input"
-                    )
-        raw_target_inputs = entry.get("target_inputs", [])
-        if not isinstance(raw_target_inputs, (list, tuple)) or any(
-            not isinstance(item, str) or item not in TARGET_INPUT_KEYS
-            for item in raw_target_inputs
-        ):
-            raise ConfigError(
-                f"{where}.target_inputs must be a list of known target input keys"
-            )
-        target_inputs = tuple(dict.fromkeys(raw_target_inputs))
-        for part in argv:
-            for match in _PLACEHOLDER.finditer(part):
-                if match.group(1) in {"item", "item_stem"} and foreach is None:
-                    raise ConfigError(
-                        f"{where}.{match.group(1)} placeholder requires foreach"
-                    )
-        if foreach is not None:
-            for match in _PLACEHOLDER.finditer(foreach.glob):
-                if match.group(1) in {"item", "item_stem"}:
-                    raise ConfigError(
-                        f"{where}.foreach.glob cannot use item placeholders"
-                    )
-        stages.append(
-            Stage(
-                id=stage_id,
-                owner=str(entry.get("owner", "")),
-                mode=mode,
-                argv=tuple(argv),
-                reads=reads,
-                summary=str(entry.get("summary", "")),
-                interpreter=entry.get("interpreter"),
-                settings=settings,
-                target_inputs=target_inputs,
-                foreach=foreach,
-            )
-        )
-        seen.add(stage_id)
+        stage = _load_stage(value, f"stages[{index}]", seen)
+        stages.append(stage)
+        seen.add(stage.id)
     return tuple(stages)
+
+
+def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
+    """Validate one stage entry against the stages declared before it."""
+
+    entry = _as_mapping(value, where)
+    stage_id = _stage_id(entry, where, seen)
+    mode = _stage_mode(entry, where)
+    argv = _stage_argv(entry, where, mode)
+    reads = _stage_reads(entry, where, seen)
+    _check_argv_placeholders(stage_id, argv, reads, where)
+    settings = _stage_settings(entry, stage_id, where)
+    foreach = _stage_foreach(entry, mode, reads, where)
+    target_inputs = _stage_target_inputs(entry, where)
+    _check_item_placeholders(argv, foreach, where)
+    return Stage(
+        id=stage_id,
+        owner=str(entry.get("owner", "")),
+        mode=mode,
+        argv=tuple(argv),
+        reads=reads,
+        summary=str(entry.get("summary", "")),
+        interpreter=entry.get("interpreter"),
+        settings=settings,
+        target_inputs=target_inputs,
+        foreach=foreach,
+    )
+
+
+def _stage_id(entry: Mapping[str, Any], where: str, seen: set[str]) -> str:
+    stage_id = entry.get("id")
+    if not isinstance(stage_id, str) or not stage_id:
+        raise ConfigError(f"{where}.id must be a non-empty string")
+    if stage_id in seen:
+        raise ConfigError(f"duplicate stage id: {stage_id}")
+    return stage_id
+
+
+def _stage_mode(entry: Mapping[str, Any], where: str) -> str:
+    mode = entry.get("mode")
+    if mode not in STAGE_MODES:
+        known = ", ".join(sorted(STAGE_MODES))
+        raise ConfigError(f"{where}.mode must be one of {known}, got {mode!r}")
+    return mode
+
+
+def _stage_argv(entry: Mapping[str, Any], where: str, mode: str) -> Any:
+    argv = entry.get("argv") or []
+    if not isinstance(argv, (list, tuple)) or any(
+        not isinstance(item, str) for item in argv
+    ):
+        raise ConfigError(f"{where}.argv must be a list of strings")
+    if mode == "subprocess" and not argv:
+        raise ConfigError(f"{where}.argv is required for mode '{mode}'")
+    return argv
+
+
+def _stage_reads(
+    entry: Mapping[str, Any], where: str, seen: set[str]
+) -> tuple[str, ...]:
+    raw_reads = entry.get("reads", [])
+    if not isinstance(raw_reads, (list, tuple)) or any(
+        not isinstance(item, str) or not item for item in raw_reads
+    ):
+        raise ConfigError(f"{where}.reads must be a list of stage ids")
+    reads = tuple(raw_reads)
+    if len(reads) != len(set(reads)):
+        raise ConfigError(f"{where}.reads must not contain duplicates")
+    unknown_reads = [read for read in reads if read not in seen]
+    if unknown_reads:
+        raise ConfigError(
+            f"{where}.reads must name earlier stages; unknown or later: "
+            + ", ".join(unknown_reads)
+        )
+    return reads
+
+
+def _check_argv_placeholders(
+    stage_id: str, argv: Any, reads: tuple[str, ...], where: str
+) -> None:
+    if stage_id != "score" and any("{gold}" in part for part in argv):
+        raise ConfigError(
+            f"{where}.gold placeholder is only allowed on the score stage"
+        )
+    for part in argv:
+        _check_input_target_placeholders(part, reads, f"{where}.")
+
+
+def _check_input_target_placeholders(
+    template: str, reads: tuple[str, ...], prefix: str
+) -> None:
+    """Reject ``{input:...}`` outside reads and unknown ``{target:...}`` keys."""
+
+    for match in _PLACEHOLDER.finditer(template):
+        if match.group(1) == "input" and match.group(2) not in reads:
+            raise ConfigError(f"{prefix}input placeholder must name a stage in reads")
+        if match.group(1) == "target" and match.group(2) not in TARGET_INPUT_KEYS:
+            raise ConfigError(f"{prefix}target placeholder must name a target input")
+
+
+def _stage_settings(
+    entry: Mapping[str, Any], stage_id: str, where: str
+) -> dict[str, Any]:
+    raw_settings = entry.get("settings", {})
+    settings = _as_mapping(raw_settings, f"{where}.settings")
+    if stage_id != "score" and (
+        "gold_sets" in settings
+        or any("{gold}" in value for value in _setting_strings(settings))
+    ):
+        raise ConfigError(
+            f"{where}.settings may reference gold only on the score stage"
+        )
+    return settings
+
+
+def _stage_foreach(
+    entry: Mapping[str, Any], mode: str, reads: tuple[str, ...], where: str
+) -> Foreach | None:
+    foreach = _load_foreach(entry.get("foreach"), where)
+    if foreach is not None and mode != "subprocess":
+        raise ConfigError(f"{where}.foreach requires subprocess mode")
+    if foreach is not None:
+        _check_input_target_placeholders(foreach.glob, reads, f"{where}.foreach.glob ")
+    return foreach
+
+
+def _stage_target_inputs(entry: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    raw_target_inputs = entry.get("target_inputs", [])
+    if not isinstance(raw_target_inputs, (list, tuple)) or any(
+        not isinstance(item, str) or item not in TARGET_INPUT_KEYS
+        for item in raw_target_inputs
+    ):
+        raise ConfigError(
+            f"{where}.target_inputs must be a list of known target input keys"
+        )
+    return tuple(dict.fromkeys(raw_target_inputs))
+
+
+def _check_item_placeholders(argv: Any, foreach: Foreach | None, where: str) -> None:
+    for part in argv:
+        for match in _PLACEHOLDER.finditer(part):
+            if match.group(1) in {"item", "item_stem"} and foreach is None:
+                raise ConfigError(
+                    f"{where}.{match.group(1)} placeholder requires foreach"
+                )
+    if foreach is not None:
+        for match in _PLACEHOLDER.finditer(foreach.glob):
+            if match.group(1) in {"item", "item_stem"}:
+                raise ConfigError(f"{where}.foreach.glob cannot use item placeholders")
 
 
 def _load_foreach(raw: Any, where: str) -> Foreach | None:
