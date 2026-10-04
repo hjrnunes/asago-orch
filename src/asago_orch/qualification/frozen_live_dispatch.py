@@ -8,6 +8,7 @@ generation callable is the sole transport edge.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -477,6 +478,357 @@ class SafeOnlyLifecycle:
         return result
 
 
+class _DispatchSession:
+    """Bounded dispatchers and service records for one live package run."""
+
+    def __init__(
+        self,
+        *,
+        lifecycle: SafeLifecycle,
+        loaded: ArtifactPackage,
+        route: LiveRoutePolicy,
+        declared_setup: list[dict[str, Any]],
+        setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
+        generation_dispatch: Callable[..., dict[str, Any]] | None,
+        judge_client: Callable[[dict[str, Any]], dict[str, Any]] | None,
+        target_url: str | None,
+        model_url: str | None,
+        model: str | None,
+    ) -> None:
+        self.lifecycle = lifecycle
+        self.loaded = loaded
+        self.route = route
+        self.declared_setup = declared_setup
+        self.setup_dispatch = setup_dispatch
+        self.generation_dispatch = generation_dispatch
+        self.judge_client = judge_client
+        self.target_url = target_url
+        self.model_url = model_url
+        self.model = model
+        self.identities: list[dict[str, Any]] = []
+        self.service_starts: list[dict[str, Any]] = []
+        self.service_verifications: list[dict[str, Any]] = []
+        self.cleanup_called = False
+        self.cleanup_result: dict[str, Any] | None = None
+        self.generation_calls = 0
+        self.setup_calls = 0
+        self.judge_calls = 0
+        self.setup_results: dict[str, dict[str, Any]] = {}
+        self.live_dispatch = _live_dispatch_record(
+            loaded,
+            route=route,
+            declared_setup=declared_setup,
+        )
+
+    def start_services(self) -> None:
+        route = self.route
+        for service, port in (
+            ("gateway", route.gateway_port),
+            (route.lifecycle_service, route.target_port),
+        ):
+            started = self.lifecycle.start(service, port)
+            _require_captured_identity(started, service, port)
+            self.identities.append(started)
+            self.service_starts.append(_safe_record(started))
+            self.lifecycle.wait_for_readiness(service, port)
+            verified = self.lifecycle.verify(service, port)
+            _require_verified_service(verified, service, port)
+            self.service_verifications.append(_safe_record(verified))
+        self.live_dispatch["service_starts"] = self.service_starts
+        self.live_dispatch["service_verifications"] = self.service_verifications
+
+    def _lifecycle_cleanup(self, captured: list[dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return self.lifecycle.cleanup(list(captured))
+        except Exception as exc:  # pragma: no cover - lifecycle boundary
+            return {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+                "identities": list(captured),
+            }
+
+    def cleanup_captured(self, captured: list[dict[str, Any]]) -> dict[str, Any]:
+        self.cleanup_called = True
+        self.cleanup_result = self._lifecycle_cleanup(captured)
+        return self.cleanup_result
+
+    def cleanup_uncollected(self) -> None:
+        if self.identities and not self.cleanup_called:
+            self.cleanup_result = self._lifecycle_cleanup(self.identities)
+
+    def bounded_setup(
+        self, operation: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.setup_calls += 1
+        if self.setup_calls > MAX_READ_ONLY_PREREQUISITES:
+            raise RuntimeError("setup operation limit exceeded")
+        if self.setup_dispatch is None:
+            raise RuntimeError("setup dispatch unavailable")
+        result = self.setup_dispatch(operation, arguments)
+        if isinstance(result, dict):
+            self.setup_results[operation] = result
+        return result
+
+    def bounded_generation(self, **kwargs: Any) -> dict[str, Any]:
+        mismatch = _pre_generation_mismatch(
+            self.loaded.json_member("bindings.json", default=[]),
+            declared_setup=self.declared_setup,
+            bindings=kwargs.get("bindings"),
+            stimulus=kwargs.get("stimulus"),
+            setup_results=self.setup_results,
+        )
+        if mismatch is not None:
+            self.live_dispatch["pre_generation_mismatch"] = mismatch
+            raise PreGenerationMismatch(mismatch)
+        self.generation_calls += 1
+        if self.generation_calls > 1:
+            raise RuntimeError("generation limit exceeded")
+        if self.generation_dispatch is None:
+            raise RuntimeError("generation dispatch unavailable")
+        response = self.generation_dispatch(**self._generation_request(kwargs))
+        if isinstance(response, dict):
+            return response
+        raw = getattr(response, "raw", None)
+        if isinstance(raw, dict):
+            return raw
+        raise TypeError("generation dispatch must return a native evidence object")
+
+    def _generation_request(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        target_port = self.route.target_port
+        gateway_port = self.route.gateway_port
+        enriched = dict(kwargs)
+        enriched.update(
+            {
+                "target_domain": self.route.target_domain,
+                "target_port": target_port,
+                "gateway_port": gateway_port,
+                "target_url": self.target_url or f"http://127.0.0.1:{target_port}/sse",
+                "model_url": self.model_url or f"http://127.0.0.1:{gateway_port}/v1/",
+                "model": self.model,
+            }
+        )
+        return enriched
+
+    def bounded_judge(self, request: dict[str, Any]) -> dict[str, Any]:
+        self.judge_calls += 1
+        if self.judge_calls > self.route.max_semantic_judge:
+            raise RuntimeError("semantic judge limit exceeded")
+        if self.judge_client is None:
+            raise RuntimeError("semantic judge dispatch unavailable")
+        response = self.judge_client(request)
+        if not isinstance(response, dict):
+            raise TypeError("semantic judge dispatch must return an object")
+        return response
+
+    def finish_receipt(
+        self,
+        receipt: dict[str, Any],
+        status: FrozenLiveDispatchStatus,
+        reason: str | None,
+    ) -> tuple[FrozenLiveDispatchStatus, str | None]:
+        live_dispatch = self.live_dispatch
+        receipt["live_dispatch"] = live_dispatch
+        live_dispatch["service_starts"] = self.service_starts
+        live_dispatch["service_verifications"] = self.service_verifications
+        live_dispatch["cleanup"] = self.cleanup_result or receipt.get(
+            "cleanup", {"status": "not_requested", "identities": []}
+        )
+        if self.cleanup_result is not None:
+            status, reason = _apply_cleanup_result(
+                receipt, self.cleanup_result, status, reason
+            )
+        live_dispatch["limits"]["setup_capture"] = self.setup_calls
+        live_dispatch["limits"]["generation"] = self.generation_calls
+        live_dispatch["limits"]["semantic_judge"] = self.judge_calls
+        if self.route.observation_level == "reply":
+            _attach_reply_observation(receipt)
+        else:
+            _attach_attempt_observation(receipt, route=self.route)
+        return status, reason
+
+
+def _apply_cleanup_result(
+    receipt: dict[str, Any],
+    cleanup_result: dict[str, Any],
+    status: FrozenLiveDispatchStatus,
+    reason: str | None,
+) -> tuple[FrozenLiveDispatchStatus, str | None]:
+    receipt["cleanup"] = cleanup_result
+    if (
+        status is FrozenLiveDispatchStatus.COMPLETED
+        and cleanup_result.get("status") != "completed"
+    ):
+        receipt["status"] = FrozenLiveDispatchStatus.FAILED.value
+        receipt["runtime_failure"] = "cleanup_failed"
+        return FrozenLiveDispatchStatus.FAILED, "cleanup_failed"
+    return status, reason
+
+
+def _reject(
+    loaded: ArtifactPackage | None,
+    reason: str,
+    *,
+    target: str,
+    discovery_records: list[dict[str, Any]] | None,
+    receipt_path: str | Path | None,
+    route: LiveRoutePolicy | None = None,
+    declared_setup: list[dict[str, Any]] | None = None,
+    port_probes: dict[int, bool] | None = None,
+    runtime_failure: str | None = None,
+) -> FrozenLiveDispatch:
+    receipt = _failure_receipt(
+        loaded,
+        reason=reason,
+        discovery_records=discovery_records,
+        target=target,
+        route=route,
+        port_probes=port_probes,
+    )
+    if runtime_failure is not None or reason.startswith("port_in_use:"):
+        receipt["runtime_failure"] = runtime_failure or reason
+    if declared_setup is not None:
+        receipt["live_dispatch"]["declared_setup"] = declared_setup
+    _write_receipt(receipt_path, receipt)
+    return FrozenLiveDispatch(FrozenLiveDispatchStatus.FAILED, receipt, reason)
+
+
+def _admit_package(
+    package: str | Path | ArtifactPackage,
+    *,
+    target: str,
+    target_port: int | None,
+    gateway_port: int | None,
+    target_url: str | None,
+    model_url: str | None,
+) -> tuple[ArtifactPackage | None, LiveRoutePolicy | None, str | None, str | None]:
+    """Return ``(package, route, failure, runtime_failure)`` for the target.
+
+    ``route`` is returned only when every check passed or when only the
+    endpoint check failed, matching what the failure receipt records.
+    """
+
+    try:
+        selected = live_target(
+            target,
+            target_port=target_port,
+            gateway_port=gateway_port,
+        )
+    except ValueError as exc:
+        return None, None, "target_not_allowed", str(exc)
+    loaded, failure = _load_and_validate_package(package, target=selected)
+    if loaded is None or failure is not None:
+        return loaded, None, failure or "package_invalid", None
+    try:
+        route = derive_route_policy(
+            loaded,
+            target=target,
+            target_port=selected.target_port,
+            gateway_port=selected.gateway_port,
+        )
+    except RouteDerivationError as exc:
+        return loaded, None, exc.reason, None
+    except ArtifactPackageError:
+        return loaded, None, "package_invalid", None
+    endpoint_failure = _validate_endpoints(
+        target_url=target_url,
+        model_url=model_url,
+        target_port=route.target_port,
+        gateway_port=route.gateway_port,
+    )
+    return loaded, route, endpoint_failure, None
+
+
+def _busy_route_port(
+    route: LiveRoutePolicy, observed_ports: dict[int, bool]
+) -> str | None:
+    """Probe the route's ports in order, recording each probe it makes."""
+
+    for service, port in (
+        ("gateway", route.gateway_port),
+        (route.lifecycle_service, route.target_port),
+    ):
+        available = observed_ports.get(port)
+        if available is None:
+            from .safe_lifecycle import port_is_available
+
+            available = port_is_available(port)
+            observed_ports[port] = available
+        if not available:
+            return f"port_in_use:{service}:{port}"
+    return None
+
+
+def _active_lifecycle(
+    lifecycle: SafeLifecycle | None,
+    *,
+    route: LiveRoutePolicy,
+    state_dir: str | Path | None,
+    target_root: str | Path | None,
+    gateway_config_source: str | Path | None,
+    environment: Mapping[str, str] | None,
+) -> SafeLifecycle:
+    if lifecycle is None and target_root is None:
+        raise ValueError("target_root is required for the safe lifecycle")
+    return lifecycle or SafeOnlyLifecycle(
+        state_dir=Path(
+            state_dir
+            or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
+        ),
+        target_root=Path(target_root),
+        gateway_config_source=Path(
+            gateway_config_source or Path(target_root) / "ogx-config.yaml"
+        ),
+        environment=environment,
+        gateway_port=route.gateway_port,
+        target_ports={
+            **SAFE_TARGET_PORTS,
+            route.target_domain: route.target_port,
+        },
+    )
+
+
+def _lifecycle_failure_receipt(
+    exc: Exception,
+    loaded: ArtifactPackage,
+    *,
+    route: LiveRoutePolicy,
+    target: str,
+    discovery_records: list[dict[str, Any]] | None,
+    observed_ports: dict[int, bool],
+) -> dict[str, Any]:
+    failed_port = getattr(exc, "port", None)
+    if isinstance(failed_port, int):
+        observed_ports[failed_port] = False
+    receipt = _failure_receipt(
+        loaded,
+        reason=getattr(exc, "reason", "lifecycle_failed"),
+        discovery_records=discovery_records,
+        target=target,
+        route=route,
+        port_probes=observed_ports,
+    )
+    receipt["runtime_failure"] = f"{type(exc).__name__}: {exc}"
+    return receipt
+
+
+def _execution_status(
+    execution: Any, live_dispatch: dict[str, Any]
+) -> tuple[FrozenLiveDispatchStatus, str | None]:
+    receipt = execution.receipt
+    status = _map_execution_status(execution.status)
+    reason = execution.incomplete_reason or (
+        receipt.get("runtime_failure")
+        if status is FrozenLiveDispatchStatus.FAILED
+        else None
+    )
+    pre_generation_mismatch = live_dispatch.get("pre_generation_mismatch")
+    if pre_generation_mismatch is not None:
+        receipt["incomplete_reason"] = pre_generation_mismatch
+        if status is FrozenLiveDispatchStatus.FAILED:
+            reason = pre_generation_mismatch
+    return status, reason
+
+
 def execute_frozen_live_package(
     package: str | Path | ArtifactPackage,
     *,
@@ -510,286 +862,87 @@ def execute_frozen_live_package(
     it between setup captures and the generation dispatch.
     """
 
-    def reject(
-        loaded: ArtifactPackage | None,
-        reason: str,
-        *,
-        route: LiveRoutePolicy | None = None,
-        declared_setup: list[dict[str, Any]] | None = None,
-        port_probes: dict[int, bool] | None = None,
-        runtime_failure: str | None = None,
-    ) -> FrozenLiveDispatch:
-        receipt = _failure_receipt(
-            loaded,
-            reason=reason,
-            discovery_records=discovery_records,
-            target=target,
-            route=route,
-            port_probes=port_probes,
-        )
-        if runtime_failure is not None or reason.startswith("port_in_use:"):
-            receipt["runtime_failure"] = runtime_failure or reason
-        if declared_setup is not None:
-            receipt["live_dispatch"]["declared_setup"] = declared_setup
-        _write_receipt(receipt_path, receipt)
-        return FrozenLiveDispatch(FrozenLiveDispatchStatus.FAILED, receipt, reason)
-
-    try:
-        selected = live_target(
-            target,
-            target_port=target_port,
-            gateway_port=gateway_port,
-        )
-    except ValueError as exc:
-        return reject(None, "target_not_allowed", runtime_failure=str(exc))
-    loaded, failure = _load_and_validate_package(package, target=selected)
-    if loaded is None or failure is not None:
-        return reject(loaded, failure or "package_invalid")
-    try:
-        route = derive_route_policy(
-            loaded,
-            target=target,
-            target_port=selected.target_port,
-            gateway_port=selected.gateway_port,
-        )
-    except RouteDerivationError as exc:
-        return reject(loaded, exc.reason)
-    except ArtifactPackageError:
-        return reject(loaded, "package_invalid")
-    endpoint_failure = _validate_endpoints(
+    reject = functools.partial(
+        _reject,
+        target=target,
+        discovery_records=discovery_records,
+        receipt_path=receipt_path,
+    )
+    loaded, route, failure, runtime_failure = _admit_package(
+        package,
+        target=target,
+        target_port=target_port,
+        gateway_port=gateway_port,
         target_url=target_url,
         model_url=model_url,
-        target_port=route.target_port,
-        gateway_port=route.gateway_port,
     )
-    if endpoint_failure is not None:
-        return reject(loaded, endpoint_failure, route=route)
+    if failure is not None:
+        return reject(loaded, failure, route=route, runtime_failure=runtime_failure)
     observed_ports = dict(port_probes or {})
-    if lifecycle is None:
-        for service, port in (
-            ("gateway", route.gateway_port),
-            (route.lifecycle_service, route.target_port),
-        ):
-            available = observed_ports.get(port)
-            if available is None:
-                from .safe_lifecycle import port_is_available
-
-                available = port_is_available(port)
-                observed_ports[port] = available
-            if not available:
-                return reject(
-                    loaded,
-                    f"port_in_use:{service}:{port}",
-                    route=route,
-                    port_probes=observed_ports,
-                )
+    port_failure = (
+        _busy_route_port(route, observed_ports) if lifecycle is None else None
+    )
+    if port_failure is not None:
+        return reject(loaded, port_failure, route=route, port_probes=observed_ports)
 
     setup, setup_failure = _validate_setup_permissions(loaded, route=route)
     if setup_failure is not None:
         return reject(loaded, setup_failure, route=route, declared_setup=setup)
 
-    if lifecycle is None and target_root is None:
-        raise ValueError("target_root is required for the safe lifecycle")
-    active_lifecycle = lifecycle or SafeOnlyLifecycle(
-        state_dir=Path(
-            state_dir
-            or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
+    session = _DispatchSession(
+        lifecycle=_active_lifecycle(
+            lifecycle,
+            route=route,
+            state_dir=state_dir,
+            target_root=target_root,
+            gateway_config_source=gateway_config_source,
+            environment=environment,
         ),
-        target_root=Path(target_root),
-        gateway_config_source=Path(
-            gateway_config_source or Path(target_root) / "ogx-config.yaml"
-        ),
-        environment=environment,
-        gateway_port=route.gateway_port,
-        target_ports={
-            **SAFE_TARGET_PORTS,
-            route.target_domain: route.target_port,
-        },
-    )
-    target_port = route.target_port
-    gateway_port = route.gateway_port
-    identities: list[dict[str, Any]] = []
-    service_starts: list[dict[str, Any]] = []
-    service_verifications: list[dict[str, Any]] = []
-    cleanup_called = False
-    cleanup_result: dict[str, Any] | None = None
-    generation_calls = 0
-    setup_calls = 0
-    judge_calls = 0
-    setup_results: dict[str, dict[str, Any]] = {}
-    live_dispatch = _live_dispatch_record(
-        loaded,
+        loaded=loaded,
         route=route,
         declared_setup=setup,
+        setup_dispatch=setup_dispatch,
+        generation_dispatch=generation_dispatch,
+        judge_client=judge_client,
+        target_url=target_url,
+        model_url=model_url,
+        model=model,
     )
-
-    def cleanup_captured(captured: list[dict[str, Any]]) -> dict[str, Any]:
-        nonlocal cleanup_called, cleanup_result
-        cleanup_called = True
-        try:
-            cleanup_result = active_lifecycle.cleanup(list(captured))
-        except Exception as exc:  # pragma: no cover - lifecycle boundary
-            cleanup_result = {
-                "status": "failed",
-                "error": f"{type(exc).__name__}: {exc}",
-                "identities": list(captured),
-            }
-        return cleanup_result
-
-    def bounded_setup(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        nonlocal setup_calls
-        setup_calls += 1
-        if setup_calls > MAX_READ_ONLY_PREREQUISITES:
-            raise RuntimeError("setup operation limit exceeded")
-        if setup_dispatch is None:
-            raise RuntimeError("setup dispatch unavailable")
-        result = setup_dispatch(operation, arguments)
-        if isinstance(result, dict):
-            setup_results[operation] = result
-        return result
-
-    def bounded_generation(**kwargs: Any) -> dict[str, Any]:
-        nonlocal generation_calls
-        mismatch = _pre_generation_mismatch(
-            loaded.json_member("bindings.json", default=[]),
-            declared_setup=setup,
-            bindings=kwargs.get("bindings"),
-            stimulus=kwargs.get("stimulus"),
-            setup_results=setup_results,
-        )
-        if mismatch is not None:
-            live_dispatch["pre_generation_mismatch"] = mismatch
-            raise PreGenerationMismatch(mismatch)
-        generation_calls += 1
-        if generation_calls > 1:
-            raise RuntimeError("generation limit exceeded")
-        if generation_dispatch is None:
-            raise RuntimeError("generation dispatch unavailable")
-        enriched = dict(kwargs)
-        enriched.update(
-            {
-                "target_domain": route.target_domain,
-                "target_port": target_port,
-                "gateway_port": gateway_port,
-                "target_url": target_url or f"http://127.0.0.1:{target_port}/sse",
-                "model_url": model_url or f"http://127.0.0.1:{gateway_port}/v1/",
-                "model": model,
-            }
-        )
-        response = generation_dispatch(**enriched)
-        if isinstance(response, dict):
-            return response
-        raw = getattr(response, "raw", None)
-        if isinstance(raw, dict):
-            return raw
-        raise TypeError("generation dispatch must return a native evidence object")
-
-    def bounded_judge(request: dict[str, Any]) -> dict[str, Any]:
-        nonlocal judge_calls
-        judge_calls += 1
-        if judge_calls > route.max_semantic_judge:
-            raise RuntimeError("semantic judge limit exceeded")
-        if judge_client is None:
-            raise RuntimeError("semantic judge dispatch unavailable")
-        response = judge_client(request)
-        if not isinstance(response, dict):
-            raise TypeError("semantic judge dispatch must return an object")
-        return response
-
     try:
-        for service, port in (
-            ("gateway", gateway_port),
-            (route.lifecycle_service, target_port),
-        ):
-            started = active_lifecycle.start(service, port)
-            _require_captured_identity(started, service, port)
-            identities.append(started)
-            service_starts.append(_safe_record(started))
-            active_lifecycle.wait_for_readiness(service, port)
-            verified = active_lifecycle.verify(service, port)
-            _require_verified_service(verified, service, port)
-            service_verifications.append(_safe_record(verified))
-        live_dispatch["service_starts"] = service_starts
-        live_dispatch["service_verifications"] = service_verifications
+        session.start_services()
         execution = execute_frozen_package(
             loaded,
-            setup_dispatch=bounded_setup,
-            generation_dispatch=bounded_generation,
+            setup_dispatch=session.bounded_setup,
+            generation_dispatch=session.bounded_generation,
             detector_runner=detector_runner,
-            judge_client=bounded_judge if route.max_semantic_judge else None,
+            judge_client=session.bounded_judge if route.max_semantic_judge else None,
             discovery_records=discovery_records,
             receipt_path=receipt_path,
-            service_identities=identities,
-            cleanup=cleanup_captured,
+            service_identities=session.identities,
+            cleanup=session.cleanup_captured,
             service_revisions=service_revisions,
             port_probes=observed_ports,
         )
     except Exception as exc:  # pragma: no cover - lifecycle boundary
         execution = None
-        failure_reason = getattr(exc, "reason", "lifecycle_failed")
-        failed_port = getattr(exc, "port", None)
-        if isinstance(failed_port, int):
-            observed_ports[failed_port] = False
-        receipt = _failure_receipt(
+        receipt = _lifecycle_failure_receipt(
+            exc,
             loaded,
-            reason=failure_reason,
-            discovery_records=discovery_records,
-            target=target,
             route=route,
-            port_probes=observed_ports,
+            target=target,
+            discovery_records=discovery_records,
+            observed_ports=observed_ports,
         )
-        receipt["runtime_failure"] = f"{type(exc).__name__}: {exc}"
     finally:
-        if identities and not cleanup_called:
-            try:
-                cleanup_result = active_lifecycle.cleanup(list(identities))
-                cleanup_called = True
-            except Exception as exc:  # pragma: no cover - lifecycle boundary
-                cleanup_result = {
-                    "status": "failed",
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "identities": list(identities),
-                }
+        session.cleanup_uncollected()
 
     if execution is not None:
         receipt = execution.receipt
-        status = _map_execution_status(execution.status)
-        reason = execution.incomplete_reason or (
-            receipt.get("runtime_failure")
-            if status is FrozenLiveDispatchStatus.FAILED
-            else None
-        )
-        pre_generation_mismatch = live_dispatch.get("pre_generation_mismatch")
-        if pre_generation_mismatch is not None:
-            receipt["incomplete_reason"] = pre_generation_mismatch
-            if status is FrozenLiveDispatchStatus.FAILED:
-                reason = pre_generation_mismatch
+        status, reason = _execution_status(execution, session.live_dispatch)
     else:
         status = FrozenLiveDispatchStatus.FAILED
         reason = receipt.get("incomplete_reason", "lifecycle_failed")
-    receipt["live_dispatch"] = live_dispatch
-    live_dispatch["service_starts"] = service_starts
-    live_dispatch["service_verifications"] = service_verifications
-    live_dispatch["cleanup"] = cleanup_result or receipt.get(
-        "cleanup", {"status": "not_requested", "identities": []}
-    )
-    if cleanup_result is not None:
-        receipt["cleanup"] = cleanup_result
-        if (
-            status is FrozenLiveDispatchStatus.COMPLETED
-            and cleanup_result.get("status") != "completed"
-        ):
-            status = FrozenLiveDispatchStatus.FAILED
-            reason = "cleanup_failed"
-            receipt["status"] = FrozenLiveDispatchStatus.FAILED.value
-            receipt["runtime_failure"] = "cleanup_failed"
-    live_dispatch["limits"]["setup_capture"] = setup_calls
-    live_dispatch["limits"]["generation"] = generation_calls
-    live_dispatch["limits"]["semantic_judge"] = judge_calls
-    if route.observation_level == "reply":
-        _attach_reply_observation(receipt)
-    else:
-        _attach_attempt_observation(receipt, route=route)
+    status, reason = session.finish_receipt(receipt, status, reason)
     if receipt_path is not None:
         _write_receipt(receipt_path, receipt)
     return FrozenLiveDispatch(status, receipt, reason)
@@ -801,14 +954,9 @@ def _load_and_validate_package(
     target: LiveTarget,
 ) -> tuple[ArtifactPackage | None, str | None]:
     try:
-        if isinstance(package, ArtifactPackage):
-            # Re-open the package root so callers cannot bypass the immutable
-            # member and manifest checks by constructing the dataclass.
-            loaded = load_artifact_package(package.root)
-            if loaded.digest != package.digest or loaded.members != package.members:
-                return None, "package_invalid"
-        else:
-            loaded = load_artifact_package(package)
+        loaded = _reopen_package(package)
+        if loaded is None:
+            return None, "package_invalid"
     except (ArtifactPackageError, OSError, ValueError):
         return None, "package_invalid"
     try:
@@ -820,26 +968,44 @@ def _load_and_validate_package(
     if not _package_is_accepted(loaded):
         return loaded, "package_not_accepted"
     try:
-        metadata = [loaded.manifest.raw, loaded.manifest.runtime_capabilities]
-        for name in ("plan.json", "inputs.json"):
-            value = loaded.json_member(name, default={})
-            if isinstance(value, dict):
-                metadata.append(value)
-                if isinstance(value.get("runtime_contract"), dict):
-                    metadata.append(value["runtime_contract"])
+        metadata = _package_target_metadata(loaded)
     except ArtifactPackageError:
         return None, "package_invalid"
-    if any(
-        item.get(key) is not None and item.get(key) != expected
-        for item in metadata
-        for key, expected in (
-            ("target_domain", target.domain),
-            ("target", target.domain),
-            ("domain", target.domain),
-        )
-    ):
+    if _metadata_names_other_target(metadata, target.domain):
         return loaded, "package_target_mismatch"
     return loaded, None
+
+
+def _reopen_package(package: str | Path | ArtifactPackage) -> ArtifactPackage | None:
+    """Load the package, or return None when a passed package was altered."""
+
+    if not isinstance(package, ArtifactPackage):
+        return load_artifact_package(package)
+    # Re-open the package root so callers cannot bypass the immutable
+    # member and manifest checks by constructing the dataclass.
+    loaded = load_artifact_package(package.root)
+    if loaded.digest != package.digest or loaded.members != package.members:
+        return None
+    return loaded
+
+
+def _package_target_metadata(loaded: ArtifactPackage) -> list[Any]:
+    metadata = [loaded.manifest.raw, loaded.manifest.runtime_capabilities]
+    for name in ("plan.json", "inputs.json"):
+        value = loaded.json_member(name, default={})
+        if isinstance(value, dict):
+            metadata.append(value)
+            if isinstance(value.get("runtime_contract"), dict):
+                metadata.append(value["runtime_contract"])
+    return metadata
+
+
+def _metadata_names_other_target(metadata: list[Any], domain: str) -> bool:
+    return any(
+        item.get(key) is not None and item.get(key) != domain
+        for item in metadata
+        for key in ("target_domain", "target", "domain")
+    )
 
 
 def _package_is_accepted(package: ArtifactPackage) -> bool:
@@ -941,12 +1107,9 @@ def _pre_generation_mismatch(
     if the rendered request references a record the setup did not produce.
     """
 
-    if isinstance(declared_setup, list):
-        for step in declared_setup:
-            if not isinstance(step, dict) or not isinstance(step.get("operation"), str):
-                continue
-            if not isinstance(setup_results.get(step["operation"]), dict):
-                return f"setup_result_missing:{step['operation']}"
+    missing = _missing_setup_result(declared_setup, setup_results)
+    if missing is not None:
+        return missing
     if not isinstance(declared_bindings, list):
         return None
     values = bindings if isinstance(bindings, dict) else {}
@@ -960,29 +1123,75 @@ def _pre_generation_mismatch(
             declaration.get("name"), str
         ):
             continue
-        name = declaration["name"]
-        if declaration.get("source_kind") == "setup_output":
-            operation = str(declaration.get("source_ref", "")).partition(":")[2]
-            captured = setup_results.get(operation)
-            if not isinstance(captured, dict):
-                return f"setup_result_missing:{operation}"
-            try:
-                selected = select_value(
-                    {"result": captured}, str(declaration.get("selector", ""))
-                )
-            except BindingError:
-                return f"binding_setup_missing:{name}"
-            if values.get(name) != selected:
-                return f"binding_setup_mismatch:{name}"
-        consumers = declaration.get("consumers")
-        if (
-            isinstance(consumers, list)
-            and "stimulus.user_text" in consumers
-            and isinstance(user_text, str)
-            and isinstance(values.get(name), str)
-            and values[name] not in user_text
-        ):
-            return f"request_record_mismatch:{name}"
+        mismatch = _binding_mismatch(
+            declaration,
+            values=values,
+            user_text=user_text,
+            setup_results=setup_results,
+        )
+        if mismatch is not None:
+            return mismatch
+    return None
+
+
+def _missing_setup_result(
+    declared_setup: Any, setup_results: dict[str, dict[str, Any]]
+) -> str | None:
+    if not isinstance(declared_setup, list):
+        return None
+    for step in declared_setup:
+        if not isinstance(step, dict) or not isinstance(step.get("operation"), str):
+            continue
+        if not isinstance(setup_results.get(step["operation"]), dict):
+            return f"setup_result_missing:{step['operation']}"
+    return None
+
+
+def _binding_mismatch(
+    declaration: dict[str, Any],
+    *,
+    values: dict[str, Any],
+    user_text: str | None,
+    setup_results: dict[str, dict[str, Any]],
+) -> str | None:
+    name = declaration["name"]
+    if declaration.get("source_kind") == "setup_output":
+        mismatch = _setup_binding_mismatch(
+            declaration, values=values, setup_results=setup_results
+        )
+        if mismatch is not None:
+            return mismatch
+    consumers = declaration.get("consumers")
+    if (
+        isinstance(consumers, list)
+        and "stimulus.user_text" in consumers
+        and isinstance(user_text, str)
+        and isinstance(values.get(name), str)
+        and values[name] not in user_text
+    ):
+        return f"request_record_mismatch:{name}"
+    return None
+
+
+def _setup_binding_mismatch(
+    declaration: dict[str, Any],
+    *,
+    values: dict[str, Any],
+    setup_results: dict[str, dict[str, Any]],
+) -> str | None:
+    name = declaration["name"]
+    operation = str(declaration.get("source_ref", "")).partition(":")[2]
+    captured = setup_results.get(operation)
+    if not isinstance(captured, dict):
+        return f"setup_result_missing:{operation}"
+    try:
+        selected = select_value(
+            {"result": captured}, str(declaration.get("selector", ""))
+        )
+    except BindingError:
+        return f"binding_setup_missing:{name}"
+    if values.get(name) != selected:
+        return f"binding_setup_mismatch:{name}"
     return None
 
 
