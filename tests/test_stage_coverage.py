@@ -413,3 +413,170 @@ def test_worker_reports_a_tool_dir_that_cannot_import_coverage(
 
     assert caught.value.code == worker.EXIT_NO_COVERAGE
     assert "cannot import coverage from" in capsys.readouterr().err
+
+
+def _toy_checkout(tmp_path: Path) -> tuple[Path, Path]:
+    """Write a throwaway package; return the checkout and its package dir."""
+
+    checkout = tmp_path.resolve() / "checkout"
+    package = checkout / "src" / "toypkg"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (package / "used.py").write_text(
+        "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n",
+        encoding="utf-8",
+    )
+    (package / "unused.py").write_text("def never():\n    return 1\n", encoding="utf-8")
+    return checkout, package
+
+
+def _write_coverage_data(data_dir: Path, lines: dict[str, list[int]]) -> None:
+    from coverage import CoverageData
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    data = CoverageData(basename=str(data_dir / ".coverage"), suffix=True)
+    data.add_lines(lines)
+    data.write()
+
+
+def _report_request(
+    tmp_path: Path, checkout: Path, package: Path, data_dirs: list[Path], **extra
+) -> Path:
+    request = tmp_path / "request.json"
+    request.write_text(
+        json.dumps(
+            {
+                "tool_dir": None,
+                "source_dir": str(package),
+                "checkout": str(checkout),
+                "package": "toypkg",
+                "data_dirs": [str(path) for path in data_dirs],
+                **extra,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return request
+
+
+def test_report_writes_per_file_line_coverage_in_process(tmp_path: Path) -> None:
+    import argparse
+
+    import coverage
+
+    from asago_orch.stage_coverage import worker
+
+    # With no tool directory the worker uses the coverage already installed.
+    assert worker._load_coverage(None) is coverage
+    checkout, package = _toy_checkout(tmp_path)
+    elsewhere = tmp_path.resolve() / "other-worktree" / "src" / "toypkg"
+    _write_coverage_data(tmp_path / "data-a", {str(package / "used.py"): [1, 2, 5]})
+    _write_coverage_data(
+        tmp_path / "data-b",
+        {
+            # A copy in another worktree maps onto the checkout via an alias.
+            str(elsewhere / "__init__.py"): [1],
+            # Files outside the package are left out of the report.
+            str(tmp_path.resolve() / "outside.py"): [1],
+        },
+    )
+    request = _report_request(
+        tmp_path,
+        checkout,
+        package,
+        [tmp_path / "data-a", tmp_path / "data-b"],
+        aliases=[str(elsewhere)],
+    )
+    out = tmp_path / "report.json"
+
+    status = worker._report(argparse.Namespace(request=str(request), out=str(out)))
+
+    assert status == 0
+    document = json.loads(out.read_text(encoding="utf-8"))
+    assert document["coverage_version"] == coverage.__version__
+    assert document["data_files"] == 2
+    assert document["errors"] == []
+    files = {item["module"]: item for item in document["files"]}
+    assert files == {
+        "toypkg": {
+            "path": "src/toypkg/__init__.py",
+            "module": "toypkg",
+            "statements": 1,
+            "executed": 1,
+            "percent": 100.0,
+            "executed_lines": [1],
+            "missing_lines": [],
+        },
+        "toypkg.unused": {
+            "path": "src/toypkg/unused.py",
+            "module": "toypkg.unused",
+            "statements": 2,
+            "executed": 0,
+            "percent": 0.0,
+            "executed_lines": [],
+            "missing_lines": [1, 2],
+        },
+        "toypkg.used": {
+            "path": "src/toypkg/used.py",
+            "module": "toypkg.used",
+            "statements": 4,
+            "executed": 3,
+            "percent": 75.0,
+            "executed_lines": [1, 2, 5],
+            "missing_lines": [6],
+        },
+    }
+
+
+def test_report_lists_a_file_it_cannot_analyse_as_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argparse
+
+    import coverage
+
+    from asago_orch.stage_coverage import worker
+
+    checkout, package = _toy_checkout(tmp_path)
+    _write_coverage_data(tmp_path / "data", {str(package / "used.py"): [1, 2]})
+    analysis2 = coverage.Coverage.analysis2
+
+    def failing_analysis2(self, morf):
+        if str(morf).endswith("unused.py"):
+            raise OSError("unreadable")
+        return analysis2(self, morf)
+
+    monkeypatch.setattr(coverage.Coverage, "analysis2", failing_analysis2)
+    request = _report_request(tmp_path, checkout, package, [tmp_path / "data"])
+    out = tmp_path / "report.json"
+
+    assert worker._report(argparse.Namespace(request=str(request), out=str(out))) == 0
+
+    document = json.loads(out.read_text(encoding="utf-8"))
+    assert document["errors"] == [
+        {"path": str(package / "unused.py"), "error": "OSError: unreadable"}
+    ]
+    assert sorted(item["module"] for item in document["files"]) == [
+        "toypkg",
+        "toypkg.used",
+    ]
+
+
+def test_report_without_data_files_exits_with_no_data(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+
+    from asago_orch.stage_coverage import worker
+
+    checkout, package = _toy_checkout(tmp_path)
+    (tmp_path / "empty").mkdir()
+    request = _report_request(tmp_path, checkout, package, [tmp_path / "empty"])
+    out = tmp_path / "report.json"
+
+    with pytest.raises(SystemExit) as caught:
+        worker._report(argparse.Namespace(request=str(request), out=str(out)))
+
+    assert caught.value.code == worker.EXIT_NO_DATA
+    assert "no coverage data files" in capsys.readouterr().err
+    assert not out.exists()
