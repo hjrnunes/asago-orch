@@ -637,7 +637,9 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     assert cleaned == [{"pid": 123, "identity": "fixture"}]
 
 
+@pytest.mark.integration
 def test_default_detector_adapter_runs_exact_source_in_docker(tmp_path: Path) -> None:
+    """Run the detector in a real container; opt in with `-m integration`."""
     from asago_orch.docker_path import resolve_docker_path
     from asago_orch.qualification.artifact_package_runtime import load_artifact_package
     from asago_orch.qualification.detector_runtime_adapter import execute_detector

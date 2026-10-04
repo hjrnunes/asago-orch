@@ -656,6 +656,7 @@ def test_service_socket_readiness_precedes_frozen_generation(
         target="airbnb",
         lifecycle=lifecycle,
         generation_dispatch=generation_dispatch,
+        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED

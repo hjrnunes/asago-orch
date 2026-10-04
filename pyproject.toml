@@ -33,7 +33,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-m 'not integration'"
 markers = [
-    "integration: needs a real target environment (run with -m integration)",
+    "integration: needs Docker or a real target environment (run with -m integration)",
 ]
 
 [tool.ruff]
