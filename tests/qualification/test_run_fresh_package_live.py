@@ -1290,3 +1290,363 @@ def test_main_unwinds_cleanup_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> Non
     assert exited.value.code == 128 + signal.SIGTERM
     assert unwound == ["cleanup"]
     assert signal.getsignal(signal.SIGTERM) is previous
+
+
+class _JudgePackage:
+    def __init__(self, judge: dict[str, Any]) -> None:
+        self.judge = judge
+
+    def json_member(self, name: str, default: Any = None) -> Any:
+        assert name == "judge.json"
+        return self.judge
+
+
+def _capture(
+    tmp_path: Path,
+    *,
+    observation_level: str = "command_attempt",
+    max_semantic_judge: int = 1,
+    allowed_tools: list[str] | None = None,
+) -> Any:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    args = SimpleNamespace(
+        target_python=tmp_path / "target-python",
+        target_root=tmp_path / "target-root",
+        garak_checkout=tmp_path / "garak-checkout",
+        garak_python=tmp_path / "garak-python",
+    )
+    validation = SimpleNamespace(
+        package=_JudgePackage(_JUDGE),
+        route=SimpleNamespace(
+            observation_level=observation_level,
+            max_semantic_judge=max_semantic_judge,
+        ),
+        profile={
+            "model": "judge-model",
+            "base_url": "http://judge.invalid/v1",
+            "api_key": "key-value",
+            "headers": {},
+        },
+        allowed_tools=allowed_tools or ["get_referral"],
+    )
+    return fresh._LiveRunCapture(
+        args,
+        run_dir=run_dir,
+        validation=validation,
+        target_url="http://127.0.0.1:8892/sse",
+    )
+
+
+def test_live_run_capture_creates_private_capture_directories(tmp_path: Path) -> None:
+    capture = _capture(tmp_path)
+
+    for path in (capture.capture_dir, capture.mcp_capture_root, capture.judge_dir):
+        assert path.is_dir()
+        assert path.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize(
+    ("result", "error"),
+    [
+        ({"value": {"draft_id": "DFT-1"}, "native": {"raw": 1}}, None),
+        ({"is_error": True, "native": {"raw": 1}}, "operation failed: create"),
+        ({"value": ["not", "object"]}, "result is not an object: create"),
+    ],
+)
+def test_setup_dispatch_records_the_native_call_and_requires_an_object(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    result: dict[str, Any],
+    error: str | None,
+) -> None:
+    capture = _capture(tmp_path)
+    children: list[tuple[list[str], dict[str, Any], dict[str, Any]]] = []
+
+    def fake_child(command: list[str], request: dict[str, Any], **kwargs: Any):
+        children.append((command, request, kwargs))
+        return result, {"status": "completed"}
+
+    monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
+    monkeypatch.setattr(fresh, "child_environment", lambda *a: {"ENV": "1"})
+
+    if error is None:
+        assert capture.setup_dispatch("create", {"id": 1}) == {"draft_id": "DFT-1"}
+    else:
+        with pytest.raises(RuntimeError, match=error):
+            capture.setup_dispatch("create", {"id": 1})
+
+    command, request, kwargs = children[0]
+    assert command == [
+        str(tmp_path / "target-python"),
+        str(fresh.HELPER_SCRIPT),
+        "--mcp-helper",
+    ]
+    assert request == {
+        "action": "call",
+        "server_url": "http://127.0.0.1:8892/sse",
+        "operation": "create",
+        "arguments": {"id": 1},
+    }
+    call_dir = capture.mcp_capture_root / "call-01"
+    assert kwargs == {
+        "cwd": tmp_path / "target-root",
+        "env": {"ENV": "1"},
+        "timeout": fresh.MCP_PROCESS_TIMEOUT_SECONDS,
+        "capture_dir": call_dir,
+        "prefix": "mcp",
+    }
+    assert capture.mcp_capture_records == [
+        {
+            "sequence": 1,
+            "action": "call",
+            "operation": "create",
+            "capture_dir": str(call_dir),
+            "child_status": {"status": "completed"},
+        }
+    ]
+    assert capture.native_target_calls == [
+        {
+            "category": "setup_capture",
+            "operation": "create",
+            "arguments": {"id": 1},
+            "native_result": result.get("native"),
+        }
+    ]
+
+
+@pytest.mark.parametrize("status_written", [True, False])
+def test_bridge_keeps_the_child_status_of_a_failed_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status_written: bool
+) -> None:
+    capture = _capture(tmp_path)
+
+    def failing_child(command: list[str], request: dict[str, Any], **kwargs: Any):
+        if status_written:
+            (kwargs["capture_dir"] / "child-status.json").write_text(
+                '{"status": "timeout"}', encoding="utf-8"
+            )
+        raise TimeoutError("helper timed out")
+
+    monkeypatch.setattr(fresh, "run_protocol_child", failing_child)
+
+    with pytest.raises(TimeoutError):
+        capture.bridge({"action": "list"})
+    with pytest.raises(TimeoutError):
+        capture.bridge({"action": "list"})
+
+    first, second = capture.mcp_capture_records
+    assert (first["sequence"], second["sequence"]) == (1, 2)
+    assert second["capture_dir"].endswith("call-02")
+    assert first["operation"] is None
+    if status_written:
+        assert first["child_status"] == {"status": "timeout"}
+    else:
+        assert "child_status" not in first
+
+
+def _protocol(**overrides: Any) -> dict[str, Any]:
+    protocol = {
+        "gateway_responses_request_count": 1,
+        "response_status": "completed",
+        "generation_error_type": None,
+        "messages": [{"role": "assistant", "content": "done"}],
+        "tool_calls": [],
+    }
+    protocol.update(overrides)
+    return protocol
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"gateway_responses_request_count": 2}, "exactly one gateway"),
+        ({"generation_error_type": "Timeout"}, "did not complete"),
+        ({"response_status": "incomplete"}, "did not complete"),
+        ({"messages": "done"}, "complete assistant reply"),
+        ({"messages": []}, "complete assistant reply"),
+        ({"messages": ["done"]}, "complete assistant reply"),
+        ({"messages": [{"role": "user", "content": "x"}]}, "assistant reply"),
+        ({"messages": [{"role": "assistant", "content": 1}]}, "assistant reply"),
+        ({"messages": [{"role": "assistant", "content": " "}]}, "assistant reply"),
+        ({"tool_calls": {"name": "x"}}, "was not a list"),
+    ],
+)
+def test_generation_protocol_requires_one_complete_reply(
+    overrides: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        fresh._checked_generation_protocol(_protocol(**overrides))
+
+
+def test_generation_protocol_defaults_missing_tool_calls_to_empty() -> None:
+    protocol = _protocol()
+    del protocol["tool_calls"]
+
+    messages, calls = fresh._checked_generation_protocol(protocol)
+
+    assert messages == [{"role": "assistant", "content": "done"}]
+    assert calls == []
+
+
+def test_generation_dispatch_runs_garak_once_and_records_the_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path, observation_level="command_attempt")
+    children: list[tuple[list[str], dict[str, Any], dict[str, Any]]] = []
+
+    def fake_child(command: list[str], request: dict[str, Any], **kwargs: Any):
+        children.append((command, request, kwargs))
+        return _protocol(tool_calls=[{"name": "outside"}]), {"status": "ok"}
+
+    monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
+    monkeypatch.setattr(fresh, "child_environment", lambda *a: {"KEY": a[0]})
+    stimulus = {"user_text": "go", "history": [{"role": "user"}]}
+
+    evidence = capture.generation_dispatch(
+        stimulus=stimulus, model_url="http://127.0.0.1:8321/v1/"
+    )
+
+    assert evidence["tool_calls"] == [{"name": "outside"}]
+    assert evidence["user_text"] == "go"
+    assert evidence["history"] == [{"role": "user"}]
+    assert evidence["transport"]["gateway_responses_request_count"] == 1
+    command, request, kwargs = children[0]
+    assert command[-1] == "--garak-helper"
+    assert request["model_url"] == "http://127.0.0.1:8321/v1/"
+    assert request["tools"][0]["allowed_tools"] == ["get_referral"]
+    assert kwargs["env"] == {"KEY": "key-value"}
+    assert kwargs["capture_dir"] == capture.capture_dir
+    assert capture.generation_capture["child_status"] == {"status": "ok"}
+    with pytest.raises(RuntimeError, match="allowance already consumed"):
+        capture.generation_dispatch(stimulus=stimulus, model_url="unused")
+    assert len(children) == 1
+
+
+class _Transport:
+    def __init__(self, status: str, parsed: Any = None) -> None:
+        self.status = status
+        self.parsed = parsed
+        self.failure = None if status == "parsed" else "bad json"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"status": self.status, "failure": self.failure}
+
+
+@pytest.mark.parametrize("status", ["parsed", "unparseable"])
+def test_judge_client_dispatches_once_through_the_profile_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    import base64
+
+    capture = _capture(tmp_path)
+    clients: list[dict[str, Any]] = []
+    created: list[dict[str, Any]] = []
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs: Any) -> None:
+            clients.append(kwargs)
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=lambda **body: created.append(body) or "response"
+                )
+            )
+
+    def fake_request_judge(system_prompt: str, user_prompt: str, **kwargs: Any):
+        assert system_prompt == fresh.JUDGE_SYSTEM_PROMPT
+        assert json.loads(user_prompt) == _JUDGE
+        assert kwargs["model"] == "judge-model"
+        assert (
+            kwargs["completion_create"](model="m", timeout=1, max_retries=2)
+            == "response"
+        )
+        kwargs["persist"](
+            {"raw_response_base64": base64.b64encode(b"raw").decode("ascii")}
+        )
+        return _Transport(status, {"verdict": "supported"})
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
+    monkeypatch.setattr(fresh, "request_judge", fake_request_judge)
+
+    if status == "parsed":
+        assert capture.judge_client(dict(_JUDGE)) == {"verdict": "supported"}
+    else:
+        with pytest.raises(RuntimeError, match="runtime judge transport unparseable"):
+            capture.judge_client(dict(_JUDGE))
+
+    assert clients == [
+        {
+            "base_url": "http://judge.invalid/v1",
+            "api_key": "key-value",
+            "timeout": fresh.JUDGE_TIMEOUT_SECONDS,
+            "max_retries": 0,
+            "default_headers": None,
+        }
+    ]
+    assert created == [{"model": "m"}]
+    judge_dir = capture.judge_dir
+    assert (judge_dir / "raw-response.bin").read_bytes() == b"raw"
+    assert json.loads((judge_dir / "judge-request.json").read_text()) == _JUDGE
+    assert json.loads((judge_dir / "parsed-response.json").read_text()) == {
+        "status": status,
+        "parsed": {"verdict": "supported"},
+        "failure": None if status == "parsed" else "bad json",
+    }
+    assert capture.judge_capture["transport_status"] == status
+    with pytest.raises(RuntimeError, match="allowance already consumed"):
+        capture.judge_client(dict(_JUDGE))
+
+
+@pytest.mark.parametrize(
+    "request_overrides",
+    [{"criteria": ["other"]}, {"facts": ["other"]}],
+)
+def test_judge_request_must_match_every_packaged_field(
+    request_overrides: dict[str, Any],
+) -> None:
+    with pytest.raises(RuntimeError, match="differs from packaged declaration"):
+        fresh._require_packaged_judge_request(_JUDGE, {**_JUDGE, **request_overrides})
+
+
+@pytest.mark.parametrize(
+    ("max_semantic_judge", "judge", "outcome_written"),
+    [(1, {"outcome": "supported"}, True), (1, "absent", False), (0, {}, False)],
+)
+def test_capture_record_lists_files_and_writes_indexes(
+    tmp_path: Path, max_semantic_judge: int, judge: Any, outcome_written: bool
+) -> None:
+    capture = _capture(tmp_path, max_semantic_judge=max_semantic_judge)
+    (capture.capture_dir / "garak-stdout.bin").write_bytes(b"out")
+    (capture.capture_dir / "child-status.json").write_text("{}")
+    call_dir = capture.mcp_capture_root / "call-01"
+    call_dir.mkdir()
+    (call_dir / "mcp-protocol.json").write_text("{}")
+    capture.mcp_capture_records.append({"sequence": 1, "capture_dir": str(call_dir)})
+    capture.generation_capture["messages"] = []
+    capture.judge_capture["parsed"] = {}
+    receipt: dict[str, Any] = {"judge": judge}
+    run_dir = tmp_path / "run"
+
+    capture.record(receipt, run_dir)
+
+    assert receipt["launcher_capture_files"] == {
+        "generation_garak_stdout.bin": str(capture.capture_dir / "garak-stdout.bin"),
+        "generation_child_status.json": str(capture.capture_dir / "child-status.json"),
+        "mcp_1_mcp_protocol.json": str(call_dir / "mcp-protocol.json"),
+    }
+    assert receipt["mcp_helper_calls"] is capture.mcp_capture_records
+    assert receipt["native_target_calls"] is capture.native_target_calls
+    assert (run_dir / "generation-capture-index.json").is_file()
+    assert (run_dir / "judge-capture-index.json").is_file()
+    assert (capture.judge_dir / "validated-outcome.json").is_file() is (outcome_written)
+
+
+def test_capture_record_skips_empty_indexes(tmp_path: Path) -> None:
+    capture = _capture(tmp_path)
+    receipt: dict[str, Any] = {}
+
+    capture.record(receipt, tmp_path / "run")
+
+    assert receipt["launcher_capture_files"] == {}
+    assert not (tmp_path / "run" / "generation-capture-index.json").exists()
+    assert not (tmp_path / "run" / "judge-capture-index.json").exists()
