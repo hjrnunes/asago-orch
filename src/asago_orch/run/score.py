@@ -86,15 +86,20 @@ def _judge_settings(
     return profile, path
 
 
-def _gold_spec(
-    config: ProjectsConfig, target: str, options: Mapping[str, Any]
-) -> GoldSetSpec:
+def _gold_entry(target: str, options: Mapping[str, Any]) -> Mapping[str, Any]:
     sets = options.get("gold_sets")
     if not isinstance(sets, Mapping) or not sets:
         raise ConfigError("score settings require a gold_sets mapping")
     entry = sets.get(target)
     if not isinstance(entry, Mapping):
         raise ConfigError(f"score has no gold set for target '{target}'")
+    return entry
+
+
+def _gold_spec(
+    config: ProjectsConfig, target: str, options: Mapping[str, Any]
+) -> GoldSetSpec:
+    entry = _gold_entry(target, options)
     set_id = entry.get("set")
     if not isinstance(set_id, str) or not set_id:
         raise ConfigError(f"score gold_sets.{target}.set must be a non-empty string")
