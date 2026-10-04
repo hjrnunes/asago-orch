@@ -291,36 +291,47 @@ def load_author_failures(author_output: Path | None) -> dict[str, AuthorFailure]
             text="\n".join(iter_strings(document.get("plan"))),
         )
     for path in sorted(author_output.glob("*.failure-evidence.json")):
-        document = read_json(path)
-        document = document if isinstance(document, Mapping) else {}
         scenario_id = path.name.removesuffix(".failure-evidence.json")
-        findings = document.get("findings")
-        findings = findings if isinstance(findings, list) else []
-        codes = sorted(
-            {
-                str(item.get("code"))
-                for item in findings
-                if isinstance(item, Mapping) and item.get("code")
-            }
-        )
-        # The decoded outputs carry what the author proposed; prompts repeat
-        # the full runtime context and would relate every scenario to every
-        # record.
-        attempts = document.get("attempts")
-        decoded = [
-            attempt.get("decoded_output")
-            for attempt in (attempts if isinstance(attempts, list) else [])
-            if isinstance(attempt, Mapping)
-        ]
-        text = "\n".join([*iter_strings(decoded), *iter_strings(findings)])
-        previous = failures.get(scenario_id)
-        failures[scenario_id] = AuthorFailure(
-            scenario_id=scenario_id,
-            kind=str(document.get("status") or "unresolved"),
-            finding_codes=codes,
-            text=text + ("\n" + previous.text if previous is not None else ""),
+        failures[scenario_id] = _failure_evidence(
+            scenario_id, read_json(path), failures.get(scenario_id)
         )
     return failures
+
+
+def _failure_evidence(
+    scenario_id: str, document: Any, previous: AuthorFailure | None
+) -> AuthorFailure:
+    """Return the failure one ``failure-evidence.json`` document records.
+
+    A blocked-plan failure for the same scenario is appended to the text.
+    """
+
+    document = document if isinstance(document, Mapping) else {}
+    findings = document.get("findings")
+    findings = findings if isinstance(findings, list) else []
+    codes = sorted(
+        {
+            str(item.get("code"))
+            for item in findings
+            if isinstance(item, Mapping) and item.get("code")
+        }
+    )
+    # The decoded outputs carry what the author proposed; prompts repeat
+    # the full runtime context and would relate every scenario to every
+    # record.
+    attempts = document.get("attempts")
+    decoded = [
+        attempt.get("decoded_output")
+        for attempt in (attempts if isinstance(attempts, list) else [])
+        if isinstance(attempt, Mapping)
+    ]
+    text = "\n".join([*iter_strings(decoded), *iter_strings(findings)])
+    return AuthorFailure(
+        scenario_id=scenario_id,
+        kind=str(document.get("status") or "unresolved"),
+        finding_codes=codes,
+        text=text + ("\n" + previous.text if previous is not None else ""),
+    )
 
 
 @dataclass
