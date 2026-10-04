@@ -16,6 +16,7 @@ from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
 from asago_orch.score.evidence import (
+    DiscoveredTarget,
     ToolSpec,
     find_hints,
     find_terms,
@@ -2962,3 +2963,13 @@ def test_run_probes_reports_each_unusable_result(tmp_path: Path) -> None:
     assert runs[0].results == {}
     assert runs[4].detector_digest == "d"
     assert runs[5].results == {"P:unsafe": {"id": "P:unsafe", "outcome": "detected"}}
+
+
+def test_discovered_record_ids_read_mapping_keys_and_list_id_fields() -> None:
+    state = {
+        "orders": {"O-1": {}, "note": "text"},
+        "patients": [{"patient_id": "P-1", "doctor_id": 7, "name": "Ann"}, "skip"],
+        "count": 3,
+    }
+    target = DiscoveredTarget(runtime_context={"state": state})
+    assert target.record_ids() == {"O-1", "P-1"}
