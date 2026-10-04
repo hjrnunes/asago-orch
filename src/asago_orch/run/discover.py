@@ -291,96 +291,101 @@ class DiscoverRunner:
         primary_error: DiscoveryError | None = None
         try:
             commands = self._commands(stage, ledger)
-            start_code = self._invoke(
+            self._invoke_checked(
                 "target_start",
                 commands[0],
                 ledger,
                 subprocesses,
+                "safe target start",
             )
-            if start_code != 0:
-                raise DiscoveryError(
-                    "target_start",
-                    f"safe target start exited with code {start_code}",
-                    subprocesses=subprocesses,
-                )
             started = True
-
-            verify_code = self._invoke(
+            self._invoke_checked(
                 "target_start",
                 commands[1],
                 ledger,
                 subprocesses,
+                "safe target health verification",
             )
-            if verify_code != 0:
-                raise DiscoveryError(
-                    "target_start",
-                    f"safe target health verification exited with code {verify_code}",
-                    subprocesses=subprocesses,
-                )
-
-            discovery_code = self._invoke(
-                "discovery",
-                commands[2],
-                ledger,
-                subprocesses,
-            )
-            if discovery_code != 0:
-                raise DiscoveryError(
-                    "discovery",
-                    f"target discovery exited with code {discovery_code}",
-                    subprocesses=subprocesses,
-                )
-            self._require_file(
-                ledger.stage_output_dir(stage.id)
-                / _DISCOVERY_DIR
-                / "execution-target-profile.json",
-                "discovery",
-                subprocesses,
-            )
-
-            capture_code = self._invoke(
-                "capture",
-                commands[3],
-                ledger,
-                subprocesses,
-            )
-            if capture_code != 0:
-                raise DiscoveryError(
-                    "capture",
-                    self._capture_failure_detail(
-                        ledger.stage_output_dir(stage.id) / _CAPTURE_DIR,
-                        capture_code,
-                    ),
-                    subprocesses=subprocesses,
-                )
-            self._publish_capture(stage, ledger, subprocesses)
+            self._discover_and_capture(stage, ledger, commands, subprocesses)
         except DiscoveryError as error:
             primary_error = error
         finally:
             if started:
-                try:
-                    stop_code = self._invoke(
-                        "target_stop",
-                        commands[4],
-                        ledger,
-                        subprocesses,
-                    )
-                    if stop_code != 0 and primary_error is None:
-                        primary_error = DiscoveryError(
-                            "target_stop",
-                            f"safe target stop exited with code {stop_code}",
-                            subprocesses=subprocesses,
-                        )
-                except Exception as error:  # pragma: no cover - defensive boundary
-                    if primary_error is None:
-                        primary_error = DiscoveryError(
-                            "target_stop",
-                            f"{type(error).__name__}: {error}",
-                            subprocesses=subprocesses,
-                        )
+                primary_error = self._stop_target(
+                    commands[4], ledger, subprocesses, primary_error
+                )
             ledger.stage(stage.id).subprocesses = list(subprocesses)
         if primary_error is not None:
             raise primary_error
+
+    def _invoke_checked(
+        self,
+        kind: str,
+        argv: Sequence[str],
+        ledger: RunRecord,
+        subprocesses: list[dict[str, Any]],
+        description: str,
+    ) -> None:
+        code = self._invoke(kind, argv, ledger, subprocesses)
+        if code != 0:
+            raise DiscoveryError(
+                kind,
+                f"{description} exited with code {code}",
+                subprocesses=subprocesses,
+            )
+
+    def _discover_and_capture(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        commands: Sequence[Sequence[str]],
+        subprocesses: list[dict[str, Any]],
+    ) -> None:
+        self._invoke_checked(
+            "discovery", commands[2], ledger, subprocesses, "target discovery"
+        )
+        self._require_file(
+            ledger.stage_output_dir(stage.id)
+            / _DISCOVERY_DIR
+            / "execution-target-profile.json",
+            "discovery",
+            subprocesses,
+        )
+        capture_code = self._invoke("capture", commands[3], ledger, subprocesses)
+        if capture_code != 0:
+            raise DiscoveryError(
+                "capture",
+                self._capture_failure_detail(
+                    ledger.stage_output_dir(stage.id) / _CAPTURE_DIR,
+                    capture_code,
+                ),
+                subprocesses=subprocesses,
+            )
+        self._publish_capture(stage, ledger, subprocesses)
+
+    def _stop_target(
+        self,
+        argv: Sequence[str],
+        ledger: RunRecord,
+        subprocesses: list[dict[str, Any]],
+        primary_error: DiscoveryError | None,
+    ) -> DiscoveryError | None:
+        try:
+            stop_code = self._invoke("target_stop", argv, ledger, subprocesses)
+            if stop_code != 0 and primary_error is None:
+                return DiscoveryError(
+                    "target_stop",
+                    f"safe target stop exited with code {stop_code}",
+                    subprocesses=subprocesses,
+                )
+        except Exception as error:  # pragma: no cover - defensive boundary
+            if primary_error is None:
+                return DiscoveryError(
+                    "target_stop",
+                    f"{type(error).__name__}: {error}",
+                    subprocesses=subprocesses,
+                )
+        return primary_error
 
     def _invoke(
         self,
