@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -842,3 +843,140 @@ def test_live_judge_client_uses_the_execute_judge_prompt_and_controls(
     )
     with pytest.raises(ValueError, match="approved judge model"):
         live_judge_client("other", profiles, completion_factory=factory)
+
+
+def _bad_call(**fields: Any) -> dict[str, Any]:
+    return {"name": "a", "arguments": {}, "result": None, "status": None} | fields
+
+
+@pytest.mark.parametrize(
+    ("probe", "message"),
+    [
+        (_probe(" "), "probes[0].id must be a nonblank string"),
+        (_probe("x", user_text=3), "probes[0].user_text must be a string or null"),
+        (
+            _probe("x") | {"tool_calls": {}},
+            "probes[0].tool_calls must be a list",
+        ),
+        (_probe("x", {"name": "a"}), "probes[0].tool_calls[0] fields must be"),
+        (_probe("x", _bad_call(name=" ")), "probes[0].tool_calls[0].name must be"),
+        (
+            _probe("x", _bad_call(status=1)),
+            "probes[0].tool_calls[0].status must be a string or null",
+        ),
+        (
+            _probe("x", assistant_messages=[{"content": "a", "extra": 1}]),
+            "probes[0].assistant_messages must be strings",
+        ),
+    ],
+)
+def test_probe_request_errors_name_the_invalid_field(
+    probe: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(probe_detector.ProbeRequestError, match=re.escape(message)):
+        probe_detector.validate_probe_request(_request(probe))
+
+
+def _result_document(**fields: Any) -> dict[str, Any]:
+    entry = {"id": "p", "outcome": "detected", "reason": "", "bindings": "resolved"}
+    return {
+        "schema": "detector-probe-result-v1",
+        "package_digest": None,
+        "detector_digest": None,
+        "error": None,
+        "results": [entry],
+    } | fields
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        ([], "probe result fields are not closed"),
+        (_result_document(schema="v0"), "probe result schema is invalid"),
+        (
+            _result_document(package_digest=1),
+            "probe result package_digest must be a string or null",
+        ),
+        (_result_document(results={}), "probe results must be a list"),
+        (
+            _result_document(error="boom"),
+            "a top-level error requires empty results",
+        ),
+        (_result_document(results=["p"]), "probe result entry fields are not closed"),
+        (
+            _result_document(
+                results=[
+                    {"id": "p", "outcome": "detected", "reason": "", "bindings": "x"}
+                ]
+            ),
+            "probe result bindings state is invalid",
+        ),
+        (
+            _result_document(
+                results=[
+                    {
+                        "id": 1,
+                        "outcome": "detected",
+                        "reason": "",
+                        "bindings": "resolved",
+                    }
+                ]
+            ),
+            "probe result id and reason must be strings",
+        ),
+    ],
+)
+def test_result_schema_errors_name_the_invalid_field(
+    document: Any, message: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        probe_detector.validate_probe_result(document)
+    probe_detector.validate_probe_result(_result_document())
+    probe_detector.validate_probe_result(_result_document(error="boom", results=[]))
+
+
+def test_probe_runtime_failures_are_per_probe_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package_path = _package(tmp_path / "package")
+
+    def raising(package, evidence):
+        raise RuntimeError("docker unavailable")
+
+    def wrong_digest(package, evidence):
+        return {"status": "completed", "result": {}, "detector_sha256": "sha256:x"}
+
+    reasons = []
+    for runner in (raising, wrong_digest):
+        code, document = probe_detector.run_probes(
+            package_path, _request(_probe("p1")), detector_runner=runner
+        )
+        assert code == 0
+        assert document["results"][0]["outcome"] == "error"
+        reasons.append(document["results"][0]["reason"])
+    assert reasons == [
+        "detector_runtime_failed: RuntimeError: docker unavailable",
+        "detector_digest_mismatch",
+    ]
+
+    unavailable = probe_detector.BindingContext(
+        values={},
+        provenance={},
+        declarations=(),
+        state="unavailable",
+        error="binding_invalid: broken declaration",
+    )
+    monkeypatch.setattr(
+        probe_detector, "resolve_offline_bindings", lambda package: unavailable
+    )
+    code, document = probe_detector.run_probes(
+        package_path, _request(_probe("p1")), detector_runner=raising
+    )
+    assert document["results"] == [
+        {
+            "id": "p1",
+            "outcome": "error",
+            "reason": "binding_invalid: broken declaration",
+            "bindings": "unavailable",
+        }
+    ]

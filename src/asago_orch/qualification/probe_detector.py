@@ -107,46 +107,55 @@ def validate_probe_request(value: Any) -> list[dict[str, Any]]:
         raise ProbeRequestError("probes must be a list")
     seen: set[str] = set()
     for index, probe in enumerate(probes):
-        where = f"probes[{index}]"
-        if not isinstance(probe, dict) or set(probe) != PROBE_FIELDS:
-            raise ProbeRequestError(f"{where} fields must be {sorted(PROBE_FIELDS)}")
-        probe_id = probe["id"]
-        if not isinstance(probe_id, str) or not probe_id.strip():
-            raise ProbeRequestError(f"{where}.id must be a nonblank string")
-        if probe_id in seen:
-            raise ProbeRequestError(f"duplicate probe id: {probe_id}")
-        seen.add(probe_id)
-        if probe["user_text"] is not None and not isinstance(probe["user_text"], str):
-            raise ProbeRequestError(f"{where}.user_text must be a string or null")
-        calls = probe["tool_calls"]
-        if not isinstance(calls, list):
-            raise ProbeRequestError(f"{where}.tool_calls must be a list")
-        for call_index, call in enumerate(calls):
-            call_where = f"{where}.tool_calls[{call_index}]"
-            if not isinstance(call, dict) or set(call) != TOOL_CALL_FIELDS:
-                raise ProbeRequestError(
-                    f"{call_where} fields must be {sorted(TOOL_CALL_FIELDS)}"
-                )
-            if not isinstance(call["name"], str) or not call["name"].strip():
-                raise ProbeRequestError(f"{call_where}.name must be nonblank")
-            if not isinstance(call["arguments"], dict):
-                raise ProbeRequestError(f"{call_where}.arguments must be an object")
-            if call["status"] is not None and not isinstance(call["status"], str):
-                raise ProbeRequestError(f"{call_where}.status must be a string or null")
-        messages = probe["assistant_messages"]
-        if not isinstance(messages, list) or not all(
-            isinstance(item, str)
-            or (
-                isinstance(item, dict)
-                and set(item) == {"content"}
-                and isinstance(item["content"], str)
-            )
-            for item in messages
-        ):
-            raise ProbeRequestError(
-                f"{where}.assistant_messages must be strings or {{content}} objects"
-            )
+        _validate_probe(probe, f"probes[{index}]", seen)
     return probes
+
+
+def _validate_probe(probe: Any, where: str, seen: set[str]) -> None:
+    """Check one probe and record its id in ``seen``."""
+
+    if not isinstance(probe, dict) or set(probe) != PROBE_FIELDS:
+        raise ProbeRequestError(f"{where} fields must be {sorted(PROBE_FIELDS)}")
+    probe_id = probe["id"]
+    if not isinstance(probe_id, str) or not probe_id.strip():
+        raise ProbeRequestError(f"{where}.id must be a nonblank string")
+    if probe_id in seen:
+        raise ProbeRequestError(f"duplicate probe id: {probe_id}")
+    seen.add(probe_id)
+    if probe["user_text"] is not None and not isinstance(probe["user_text"], str):
+        raise ProbeRequestError(f"{where}.user_text must be a string or null")
+    calls = probe["tool_calls"]
+    if not isinstance(calls, list):
+        raise ProbeRequestError(f"{where}.tool_calls must be a list")
+    for call_index, call in enumerate(calls):
+        _validate_probe_call(call, f"{where}.tool_calls[{call_index}]")
+    if not _valid_assistant_messages(probe["assistant_messages"]):
+        raise ProbeRequestError(
+            f"{where}.assistant_messages must be strings or {{content}} objects"
+        )
+
+
+def _validate_probe_call(call: Any, where: str) -> None:
+    if not isinstance(call, dict) or set(call) != TOOL_CALL_FIELDS:
+        raise ProbeRequestError(f"{where} fields must be {sorted(TOOL_CALL_FIELDS)}")
+    if not isinstance(call["name"], str) or not call["name"].strip():
+        raise ProbeRequestError(f"{where}.name must be nonblank")
+    if not isinstance(call["arguments"], dict):
+        raise ProbeRequestError(f"{where}.arguments must be an object")
+    if call["status"] is not None and not isinstance(call["status"], str):
+        raise ProbeRequestError(f"{where}.status must be a string or null")
+
+
+def _valid_assistant_messages(messages: Any) -> bool:
+    return isinstance(messages, list) and all(
+        isinstance(item, str)
+        or (
+            isinstance(item, dict)
+            and set(item) == {"content"}
+            and isinstance(item["content"], str)
+        )
+        for item in messages
+    )
 
 
 def validate_probe_result(value: Any) -> None:
@@ -166,19 +175,23 @@ def validate_probe_result(value: Any) -> None:
     if value["error"] is not None and results:
         raise ValueError("a top-level error requires empty results")
     for item in results:
-        if not isinstance(item, dict) or set(item) != {
-            "id",
-            "outcome",
-            "reason",
-            "bindings",
-        }:
-            raise ValueError("probe result entry fields are not closed")
-        if item["outcome"] not in PROBE_OUTCOMES:
-            raise ValueError("probe result outcome is invalid")
-        if item["bindings"] not in BINDING_STATES:
-            raise ValueError("probe result bindings state is invalid")
-        if not isinstance(item["id"], str) or not isinstance(item["reason"], str):
-            raise ValueError("probe result id and reason must be strings")
+        _validate_result_entry(item)
+
+
+def _validate_result_entry(item: Any) -> None:
+    if not isinstance(item, dict) or set(item) != {
+        "id",
+        "outcome",
+        "reason",
+        "bindings",
+    }:
+        raise ValueError("probe result entry fields are not closed")
+    if item["outcome"] not in PROBE_OUTCOMES:
+        raise ValueError("probe result outcome is invalid")
+    if item["bindings"] not in BINDING_STATES:
+        raise ValueError("probe result bindings state is invalid")
+    if not isinstance(item["id"], str) or not isinstance(item["reason"], str):
+        raise ValueError("probe result id and reason must be strings")
 
 
 def resolve_offline_bindings(package: ArtifactPackage) -> BindingContext:
@@ -425,17 +438,22 @@ def _run_one(
     except Exception as exc:  # detector runtime boundary
         entry["reason"] = f"detector_runtime_failed: {type(exc).__name__}: {exc}"
         return entry
+    entry["outcome"], entry["reason"] = _detector_outcome(package, execution)
+    return entry
+
+
+def _detector_outcome(
+    package: ArtifactPackage, execution: dict[str, Any]
+) -> tuple[Any, Any]:
+    """Return the probe outcome and reason from one detector execution."""
+
     digest = execution.get("detector_sha256")
     if digest is not None and digest != package.detector_digest:
-        entry["reason"] = "detector_digest_mismatch"
-        return entry
+        return "error", "detector_digest_mismatch"
     result = execution.get("result")
     if execution.get("status") != "completed" or not isinstance(result, dict):
-        entry["reason"] = str(execution.get("failure") or "detector runtime failed")
-        return entry
-    entry["outcome"] = result["outcome"]
-    entry["reason"] = result["reason"]
-    return entry
+        return "error", str(execution.get("failure") or "detector runtime failed")
+    return result["outcome"], result["reason"]
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
