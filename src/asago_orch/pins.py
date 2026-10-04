@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig
+from asago_orch.config import ConfigError, ProjectsConfig, Repository, Tool
 
 PINS_SCHEMA_VERSION = 1
 
@@ -141,46 +141,16 @@ def capture_pins(
 ) -> ProjectPins:
     """Capture every configured repository, contract lock, and tool revision."""
 
-    repositories: dict[str, RepositoryPin] = {}
-    for key, repository in config.repositories.items():
-        present = repository.path.is_dir()
-        commit = _git(repository.path, "rev-parse", "HEAD") if present else None
-        repositories[key] = RepositoryPin(
-            key=key,
-            package=repository.package,
-            path=str(repository.path),
-            commit=commit,
-            branch=(
-                _git(repository.path, "rev-parse", "--abbrev-ref", "HEAD")
-                if present
-                else None
-            ),
-            dirty=(
-                bool(_git(repository.path, "status", "--porcelain"))
-                if present and commit
-                else None
-            ),
-        )
-
-    contract_locks = {}
-    for contract in config.contracts:
-        contract_locks[f"{contract.id}:authority"] = _digest_or_none(
-            contract.authority.lock
-        )
-        contract_locks[f"{contract.id}:mirror"] = _digest_or_none(contract.mirror.lock)
-    tools: dict[str, Mapping[str, Any]] = {}
-    for key, tool in config.tools.items():
-        tools[key] = {
-            "repository": tool.repository,
-            "revision": tool.revision,
-            "interpreter": str(tool.interpreter) if tool.interpreter else None,
-            "checkout": str(tool.checkout) if tool.checkout else None,
-            "checkout_commit": (
-                _git(tool.checkout, "rev-parse", "HEAD")
-                if tool.checkout is not None and tool.checkout.is_dir()
-                else None
-            ),
-        }
+    repositories = {
+        key: _repository_pin(key, repository)
+        for key, repository in config.repositories.items()
+    }
+    contract_locks = {
+        f"{contract.id}:{side}": _digest_or_none(getattr(contract, side).lock)
+        for contract in config.contracts
+        for side in ("authority", "mirror")
+    }
+    tools = {key: _tool_pin(tool) for key, tool in config.tools.items()}
 
     stamp = captured_at or (now or datetime.now(UTC)).isoformat()
     return ProjectPins(
@@ -191,6 +161,41 @@ def capture_pins(
         contract_locks=contract_locks,
         tools=tools,
     )
+
+
+def _repository_pin(key: str, repository: Repository) -> RepositoryPin:
+    present = repository.path.is_dir()
+    commit = _git(repository.path, "rev-parse", "HEAD") if present else None
+    return RepositoryPin(
+        key=key,
+        package=repository.package,
+        path=str(repository.path),
+        commit=commit,
+        branch=(
+            _git(repository.path, "rev-parse", "--abbrev-ref", "HEAD")
+            if present
+            else None
+        ),
+        dirty=(
+            bool(_git(repository.path, "status", "--porcelain"))
+            if present and commit
+            else None
+        ),
+    )
+
+
+def _tool_pin(tool: Tool) -> dict[str, Any]:
+    return {
+        "repository": tool.repository,
+        "revision": tool.revision,
+        "interpreter": str(tool.interpreter) if tool.interpreter else None,
+        "checkout": str(tool.checkout) if tool.checkout else None,
+        "checkout_commit": (
+            _git(tool.checkout, "rev-parse", "HEAD")
+            if tool.checkout is not None and tool.checkout.is_dir()
+            else None
+        ),
+    }
 
 
 def _digest_or_none(path: Path | None) -> str | None:
