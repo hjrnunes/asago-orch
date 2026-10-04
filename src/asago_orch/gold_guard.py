@@ -242,36 +242,57 @@ class GoldGuard:
         """
 
         path = Path(candidate).resolve()
-        if not path.is_file():
-            return ()
-        try:
-            raw = path.read_bytes()
-        except OSError:
+        raw = _read_candidate(path)
+        if raw is None:
             return ()
 
+        structured = _parse_structured(path, raw)
+        matches = [
+            *self._whole_file_matches(path, raw, structured),
+            *self._subtree_matches(path, structured, supplied),
+            *self._string_matches(path, raw, structured, supplied),
+        ]
+        return tuple(_deduplicate_matches(matches))
+
+    def _whole_file_matches(
+        self, path: Path, raw: bytes, structured: Any | None
+    ) -> list[GoldGuardMatch]:
         matches: list[GoldGuardMatch] = []
         raw_digest = hashlib.sha256(raw).hexdigest()
         corpus_path = self._corpus.raw_digests.get(raw_digest)
         if corpus_path is not None:
             matches.append(GoldGuardMatch(path, "raw_sha256", corpus_path))
-
-        structured = _parse_structured(path, raw)
         if structured is not None:
             canonical_digest = hashlib.sha256(_canonical_json(structured)).hexdigest()
             corpus_path = self._corpus.canonical_digests.get(canonical_digest)
             if corpus_path is not None:
                 matches.append(GoldGuardMatch(path, "canonical_json", corpus_path))
+        return matches
 
-            _, _, records = _subtree_records(structured)
-            for subtree, node in records:
-                if subtree[1] < _MIN_SUBTREE_BYTES:
-                    continue
-                corpus_path = self._corpus.subtree_digests.get(subtree)
-                if corpus_path is not None and not supplied.covers_subtree(node):
-                    matches.append(
-                        GoldGuardMatch(path, "embedded_subtree", corpus_path)
-                    )
-                    break
+    def _subtree_matches(
+        self, path: Path, structured: Any | None, supplied: SuppliedContent
+    ) -> list[GoldGuardMatch]:
+        """Return at most one embedded-subtree match not covered by supplied."""
+
+        if structured is None:
+            return []
+        _, _, records = _subtree_records(structured)
+        for subtree, node in records:
+            if subtree[1] < _MIN_SUBTREE_BYTES:
+                continue
+            corpus_path = self._corpus.subtree_digests.get(subtree)
+            if corpus_path is not None and not supplied.covers_subtree(node):
+                return [GoldGuardMatch(path, "embedded_subtree", corpus_path)]
+        return []
+
+    def _string_matches(
+        self,
+        path: Path,
+        raw: bytes,
+        structured: Any | None,
+        supplied: SuppliedContent,
+    ) -> list[GoldGuardMatch]:
+        """Return at most one long-string match not covered by supplied."""
 
         candidate_texts = [_normalized_whitespace(raw.decode("utf-8", "replace"))]
         if structured is not None:
@@ -285,10 +306,8 @@ class GoldGuard:
                 and any(normalized in text for text in candidate_texts)
                 and not supplied.covers_string(normalized)
             ):
-                matches.append(GoldGuardMatch(path, "long_string", corpus_path))
-                break
-
-        return tuple(_deduplicate_matches(matches))
+                return [GoldGuardMatch(path, "long_string", corpus_path)]
+        return []
 
     def scan(
         self,
@@ -347,6 +366,17 @@ class GoldGuard:
             subtree_digests=subtree_digests,
             strings=tuple(strings),
         )
+
+
+def _read_candidate(path: Path) -> bytes | None:
+    """Return a candidate's bytes, or None when it is not a readable file."""
+
+    if not path.is_file():
+        return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _deduplicate_matches(
