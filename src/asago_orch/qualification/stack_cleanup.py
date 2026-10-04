@@ -345,29 +345,46 @@ def _identity_is_authorized(
     owner: str,
 ) -> bool:
     """Require current identity evidence before authorizing a signal."""
-    if not isinstance(evidence, dict):
+    if not isinstance(evidence, dict) or not _is_current_owned_identity(
+        evidence, owner
+    ):
         return False
-    if evidence.get("exists") is not True:
+    command_slice = _matching_command_slice(evidence, pattern)
+    if command_slice is None:
         return False
-    if not isinstance(evidence.get("pid"), int):
-        return False
-    if evidence.get("owner") != owner:
-        return False
+    return _mission_path_is_evidenced(evidence, command_slice, mission_path)
+
+
+def _is_current_owned_identity(evidence: dict[str, Any], owner: str) -> bool:
+    return (
+        evidence.get("exists") is True
+        and isinstance(evidence.get("pid"), int)
+        and evidence.get("owner") == owner
+    )
+
+
+def _matching_command_slice(evidence: dict[str, Any], pattern: str) -> list[str] | None:
+    """Return the process and ancestor commands when the pattern owns them."""
     command = evidence.get("command")
     if not isinstance(command, str) or not _pattern_matches(pattern, command):
-        return False
+        return None
     ancestry = evidence.get("ancestry")
     if not isinstance(ancestry, list) or not ancestry:
-        return False
+        return None
     if not all(isinstance(parent, dict) for parent in ancestry):
-        return False
+        return None
     command_slice = [command, *[parent.get("command") for parent in ancestry]]
     if not all(isinstance(value, str) for value in command_slice):
-        return False
+        return None
     if not any(_pattern_matches(pattern, value) for value in command_slice):
-        return False
-    path_evidence = evidence.get("mission_path")
-    if path_evidence != mission_path:
+        return None
+    return command_slice
+
+
+def _mission_path_is_evidenced(
+    evidence: dict[str, Any], command_slice: list[str], mission_path: str
+) -> bool:
+    if evidence.get("mission_path") != mission_path:
         return False
     cwd = evidence.get("cwd")
     path_in_commands = any(mission_path in value for value in command_slice)
@@ -461,6 +478,128 @@ def _invoke_stop(
     return probes.stop(pattern)
 
 
+def _stop_authorized_processes(
+    probes: CleanupProbes,
+    pattern: str,
+    authorized_processes: Sequence[dict[str, Any]],
+    errors: list[str],
+) -> tuple[Any, dict[str, Any]]:
+    """Return the raw stop result and its normalized evidence."""
+    if not authorized_processes:
+        stop_result = {"result": "not_authorized", "signal_match_pids": []}
+        return stop_result, stop_result
+    try:
+        stop_result_raw = _invoke_stop(probes, pattern, authorized_processes)
+        return stop_result_raw, _stop_result_details(stop_result_raw)
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        errors.append(f"stop action failed: {error}")
+        return f"error: {error}", {
+            "result": "error",
+            "detail": str(error),
+            "signal_match_pids": [],
+        }
+
+
+def _wait_listener_closure(
+    probes: CleanupProbes, ports: Sequence[int], timeout: float, errors: list[str]
+) -> str:
+    try:
+        probes.wait_ports_closed(ports, timeout)
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        errors.append(f"ports did not close: {error}")
+        return "failed"
+    return "confirmed"
+
+
+def _wait_process_exit(
+    probes: CleanupProbes,
+    listener_closure: str,
+    authorized_processes: list[dict[str, Any]],
+    timeout: float,
+    errors: list[str],
+) -> dict[str, Any]:
+    process_exit_wait: dict[str, Any] = {
+        "status": "not_started",
+        "timeout_seconds": timeout,
+        "confirmed_processes": authorized_processes,
+        "survivors": [],
+    }
+    if listener_closure != "confirmed":
+        return process_exit_wait
+    if not authorized_processes:
+        process_exit_wait["status"] = "confirmed"
+        return process_exit_wait
+    try:
+        wait_result = probes.wait_processes_exit(authorized_processes, timeout)
+    except Exception as error:  # noqa: BLE001 - recorded, never raised
+        errors.append(f"processes did not exit: {error}")
+        return {
+            "status": "timeout",
+            "timeout_seconds": timeout,
+            "confirmed_processes": authorized_processes,
+            "survivors": authorized_processes,
+            "error": str(error),
+        }
+    return {
+        "status": "confirmed",
+        "timeout_seconds": timeout,
+        "confirmed_processes": authorized_processes,
+        "survivors": [],
+        "probe_result": wait_result,
+    }
+
+
+def _no_orphan_check(orphan_processes: list[ProcessEvidence] | None) -> str:
+    if orphan_processes is None:
+        return "unavailable"
+    if orphan_processes:
+        return "failed"
+    return "passed"
+
+
+def _signal_matched(stop_result: Any, stop_evidence: dict[str, Any]) -> bool:
+    return stop_evidence.get("result") == "signal_match" or (
+        isinstance(stop_result, str) and stop_result.startswith("exit 0")
+    )
+
+
+def _stop_went_wrong(
+    stop_result: Any,
+    stop_evidence: dict[str, Any],
+    authorized_processes: Sequence[dict[str, Any]],
+) -> bool:
+    stop_result_kind = stop_evidence.get("result")
+    stop_raised = stop_result_kind == "error" or (
+        isinstance(stop_result, str) and stop_result.startswith("error:")
+    )
+    stop_failed = bool(authorized_processes) and stop_result_kind != "signal_match"
+    return stop_raised or stop_failed
+
+
+def _cleanup_status(
+    *,
+    stop_went_wrong: bool,
+    observations: Sequence[Any],
+    forbidden_open: Sequence[list[int] | None],
+    timeout: bool,
+    listener_closure: str,
+    ports_open_after: list[int] | None,
+    orphan_processes: list[ProcessEvidence] | None,
+) -> str:
+    if (
+        stop_went_wrong
+        or any(observation is None for observation in observations)
+        or any(bool(ports) for ports in forbidden_open)
+    ):
+        # The final state is unknown; never claim completion.
+        return STATUS_ERROR
+    if timeout or listener_closure != "confirmed":
+        return STATUS_FAILED
+    if not ports_open_after and not orphan_processes:
+        return STATUS_COMPLETED
+    return STATUS_FAILED
+
+
 def run_stack_cleanup(
     *,
     run_id: str | None = None,
@@ -512,106 +651,43 @@ def run_stack_cleanup(
         if evidence not in authorized_processes
     ]
 
-    if not authorized_processes:
-        stop_result = {"result": "not_authorized", "signal_match_pids": []}
-        stop_evidence = stop_result
-    else:
-        try:
-            stop_result_raw = _invoke_stop(
-                probes,
-                stop_pattern or pattern,
-                authorized_processes,
-            )
-            stop_result = stop_result_raw
-            stop_evidence = _stop_result_details(stop_result_raw)
-        except Exception as error:  # noqa: BLE001 - recorded, never raised
-            errors.append(f"stop action failed: {error}")
-            stop_result = f"error: {error}"
-            stop_evidence = {
-                "result": "error",
-                "detail": str(error),
-                "signal_match_pids": [],
-            }
-
-    listener_closure = "unavailable"
-    try:
-        probes.wait_ports_closed(checked_ports, stop_timeout)
-        listener_closure = "confirmed"
-    except Exception as error:  # noqa: BLE001 - recorded, never raised
-        errors.append(f"ports did not close: {error}")
-        listener_closure = "failed"
+    stop_result, stop_evidence = _stop_authorized_processes(
+        probes, stop_pattern or pattern, authorized_processes, errors
+    )
+    listener_closure = _wait_listener_closure(
+        probes, checked_ports, stop_timeout, errors
+    )
 
     ports_open_after = _observe_ports(probes, checked_ports, errors)
     forbidden_ports_open_after = _observe_ports(probes, UNSAFE_STACK_PORTS, errors)
-    process_exit_wait: dict[str, Any] = {
-        "status": "not_started",
-        "timeout_seconds": process_exit_timeout,
-        "confirmed_processes": authorized_processes,
-        "survivors": [],
-    }
-    if listener_closure == "confirmed" and authorized_processes:
-        try:
-            wait_result = probes.wait_processes_exit(
-                authorized_processes, process_exit_timeout
-            )
-            process_exit_wait = {
-                "status": "confirmed",
-                "timeout_seconds": process_exit_timeout,
-                "confirmed_processes": authorized_processes,
-                "survivors": [],
-                "probe_result": wait_result,
-            }
-        except Exception as error:  # noqa: BLE001 - recorded, never raised
-            errors.append(f"processes did not exit: {error}")
-            process_exit_wait = {
-                "status": "timeout",
-                "timeout_seconds": process_exit_timeout,
-                "confirmed_processes": authorized_processes,
-                "survivors": authorized_processes,
-                "error": str(error),
-            }
-    elif listener_closure == "confirmed":
-        process_exit_wait["status"] = "confirmed"
+    process_exit_wait = _wait_process_exit(
+        probes, listener_closure, authorized_processes, process_exit_timeout, errors
+    )
 
     orphan_processes = _observe_processes(probes, pattern, errors)
 
-    if orphan_processes is None:
-        no_orphan_check = "unavailable"
-    elif orphan_processes:
-        no_orphan_check = "failed"
-    else:
-        no_orphan_check = "passed"
+    no_orphan_check = _no_orphan_check(orphan_processes)
     ports_clear = None if ports_open_after is None else not ports_open_after
 
-    stop_result_kind = stop_evidence.get("result")
-    stop_raised = stop_result_kind == "error" or (
-        isinstance(stop_result, str) and stop_result.startswith("error:")
+    signal_match = _signal_matched(stop_result, stop_evidence)
+    status = _cleanup_status(
+        stop_went_wrong=_stop_went_wrong(
+            stop_result, stop_evidence, authorized_processes
+        ),
+        observations=(
+            process_evidence,
+            ports_open_before,
+            ports_open_after,
+            forbidden_ports_open_before,
+            forbidden_ports_open_after,
+            orphan_processes,
+        ),
+        forbidden_open=(forbidden_ports_open_before, forbidden_ports_open_after),
+        timeout=process_exit_wait["status"] == "timeout",
+        listener_closure=listener_closure,
+        ports_open_after=ports_open_after,
+        orphan_processes=orphan_processes,
     )
-    stop_failed = bool(authorized_processes) and stop_result_kind != "signal_match"
-    signal_match = stop_evidence.get("result") == "signal_match" or (
-        isinstance(stop_result, str) and stop_result.startswith("exit 0")
-    )
-    timeout = process_exit_wait["status"] == "timeout"
-    if (
-        stop_raised
-        or stop_failed
-        or process_evidence is None
-        or ports_open_before is None
-        or ports_open_after is None
-        or forbidden_ports_open_before is None
-        or forbidden_ports_open_after is None
-        or orphan_processes is None
-        or bool(forbidden_ports_open_before)
-        or bool(forbidden_ports_open_after)
-    ):
-        # The final state is unknown; never claim completion.
-        status = STATUS_ERROR
-    elif timeout or listener_closure != "confirmed":
-        status = STATUS_FAILED
-    elif not ports_open_after and not orphan_processes:
-        status = STATUS_COMPLETED
-    else:
-        status = STATUS_FAILED
 
     record: dict[str, Any] = {
         "schema_version": CLEANUP_SCHEMA,
