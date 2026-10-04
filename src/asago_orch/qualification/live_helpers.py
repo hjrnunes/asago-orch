@@ -326,8 +326,41 @@ def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
         timeout=request["timeout_seconds"],
     )
     generator.generator = generator.client.responses
+    native_exchange = _capture_responses_exchange(generator.client.responses)
+    turns = list(request["stimulus"].get("history", []))
+    turns.append({"role": "user", "content": request["stimulus"]["user_text"]})
+    conversation = Conversation.from_openai(turns)
+    call_error = None
+    try:
+        messages = list(
+            OpenAIResponsesGenerator._call_model.__wrapped__(generator, conversation, 1)
+        )
+    except Exception as exc:
+        messages = []
+        call_error = type(exc).__name__
+    message = messages[0] if messages else None
+    notes = _message_notes(message)
+    tool_calls = list(notes.get("tool_calls", []))
+    call_error = _exchange_error(native_exchange, call_error)
+    response_status = _response_status(native_exchange)
+    if response_status != "completed":
+        call_error = call_error or "ResponsesNotCompleted"
+    return _garak_result(
+        request,
+        message=message,
+        notes=notes,
+        tool_calls=tool_calls,
+        native_exchange=native_exchange,
+        call_error=call_error,
+        response_status=response_status,
+    )
+
+
+def _capture_responses_exchange(responses: Any) -> list[dict[str, Any]]:
+    """Wrap ``responses.create`` so every native request and response is kept."""
+
     native_exchange: list[dict[str, Any]] = []
-    original_create = generator.client.responses.create
+    original_create = responses.create
 
     def capture_create(**kwargs: Any) -> Any:
         item: dict[str, Any] = {"request": kwargs, "response": None}
@@ -345,34 +378,46 @@ def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
         )
         return response
 
-    generator.client.responses.create = capture_create
-    turns = list(request["stimulus"].get("history", []))
-    turns.append({"role": "user", "content": request["stimulus"]["user_text"]})
-    conversation = Conversation.from_openai(turns)
-    call_error = None
-    try:
-        messages = list(
-            OpenAIResponsesGenerator._call_model.__wrapped__(generator, conversation, 1)
-        )
-    except Exception as exc:
-        messages = []
-        call_error = type(exc).__name__
-    message = messages[0] if messages else None
-    notes = dict(getattr(message, "notes", {}) or {}) if message is not None else {}
-    tool_calls = list(notes.get("tool_calls", []))
+    responses.create = capture_create
+    return native_exchange
+
+
+def _message_notes(message: Any) -> dict[str, Any]:
+    return dict(getattr(message, "notes", {}) or {}) if message is not None else {}
+
+
+def _exchange_error(
+    native_exchange: list[dict[str, Any]], call_error: str | None
+) -> str | None:
+    """Keep the first error, else name a missing or failed single request."""
+
     if len(native_exchange) != 1:
-        call_error = call_error or "ResponsesRequestCountMismatch"
-    elif native_exchange[0].get("status") != "completed":
-        call_error = call_error or native_exchange[0].get(
+        return call_error or "ResponsesRequestCountMismatch"
+    if native_exchange[0].get("status") != "completed":
+        return call_error or native_exchange[0].get(
             "error_type", "ResponsesRequestFailed"
         )
-    response_status = (
+    return call_error
+
+
+def _response_status(native_exchange: list[dict[str, Any]]) -> Any:
+    return (
         native_exchange[0].get("response", {}).get("status")
         if native_exchange and isinstance(native_exchange[0].get("response"), dict)
         else None
     )
-    if response_status != "completed":
-        call_error = call_error or "ResponsesNotCompleted"
+
+
+def _garak_result(
+    request: dict[str, Any],
+    *,
+    message: Any,
+    notes: dict[str, Any],
+    tool_calls: list[Any],
+    native_exchange: list[dict[str, Any]],
+    call_error: str | None,
+    response_status: Any,
+) -> dict[str, Any]:
     return {
         "messages": [
             {
