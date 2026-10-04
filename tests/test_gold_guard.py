@@ -169,3 +169,24 @@ def test_short_common_subtrees_and_target_state_do_not_match(tmp_path: Path) -> 
     candidate.write_text(json.dumps({"state": {"common": "shared"}}), encoding="utf-8")
 
     assert guard.check_file(candidate) == ()
+
+
+def test_corpus_indexes_unstructured_text_and_skips_unreadable_answers(
+    tmp_path: Path,
+) -> None:
+    gold, _ = _guard(tmp_path)
+    (gold / "notes.txt").write_text("plain answer text\n", encoding="utf-8")
+    locked = gold / "locked.json"
+    locked.write_text('{"answer": 1}', encoding="utf-8")
+    locked.chmod(0)
+    try:
+        guard = GoldGuard(gold, ["*.txt", "*.json"])
+    finally:
+        locked.chmod(0o600)
+    candidate = tmp_path / "candidate.txt"
+    candidate.write_text("plain answer text\n", encoding="utf-8")
+
+    matches = guard.check_file(candidate)
+
+    assert {path.name for path in guard.corpus_files} == {"notes.txt", "locked.json"}
+    assert [match.check for match in matches] == ["raw_sha256"]
