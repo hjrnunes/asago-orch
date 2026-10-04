@@ -16,6 +16,10 @@ import pytest
 
 from asago_orch.docker_path import DockerNotFoundError
 from asago_orch.qualification import detector_runtime_adapter as adapter
+from asago_orch.qualification.artifact_package_runtime import (
+    ArtifactPackage,
+    ArtifactPackageManifest,
+)
 
 _DETECTOR = b"def evaluate(evidence):\n    return evidence['detector_result']\n"
 _RESULT = {
@@ -283,3 +287,120 @@ def test_missing_docker_fails_before_any_container_starts(
     )
     assert execution.docker_argv == ()
     assert fake.calls == []
+
+
+_RICH_EVIDENCE = {
+    "detector_result": _RESULT,
+    "turns": [{"reply": "ok"}, {"reply": "done"}],
+    "a/b": {"c~d": 1},
+}
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        ("detected", "detector result must be an object"),
+        ({**_RESULT, "extra": 1}, "detector result fields are not closed"),
+        ({**_RESULT, "outcome": "maybe"}, "detector result outcome is invalid"),
+        ({**_RESULT, "reason": "  "}, "detector result reason must be nonblank"),
+        ({**_RESULT, "reason": 3}, "detector result reason must be nonblank"),
+        ({**_RESULT, "evidence_refs": "x"}, "evidence_refs must be nonblank strings"),
+        ({**_RESULT, "evidence_refs": [""]}, "evidence_refs must be nonblank strings"),
+        ({**_RESULT, "evidence_refs": []}, "require evidence_refs"),
+        ({**_RESULT, "evidence_refs": ["turns[5]"]}, "segment is missing: 5"),
+        ({**_RESULT, "evidence_refs": ["1bad"]}, "invalid evidence reference: 1bad"),
+        ({**_RESULT, "claim_level": "rumour"}, "claim level is invalid"),
+    ],
+)
+def test_validate_detector_result_rejects_malformed_results(
+    result: Any, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        adapter.validate_detector_result(result, _RICH_EVIDENCE)
+
+
+@pytest.mark.parametrize(
+    "refs",
+    [
+        ["detector_result"],
+        ["turns[1].reply"],
+        ["$.turns[0].reply"],
+        ["/turns/0/reply"],
+        ["/a~1b/c~0d"],
+    ],
+)
+def test_validate_detector_result_accepts_resolvable_references(
+    refs: list[str],
+) -> None:
+    result = {**_RESULT, "evidence_refs": refs}
+
+    assert adapter.validate_detector_result(result, _RICH_EVIDENCE) is result
+
+
+def test_inconclusive_result_needs_no_references() -> None:
+    result = {**_RESULT, "outcome": "inconclusive", "evidence_refs": []}
+
+    assert adapter.validate_detector_result(result, _RICH_EVIDENCE) is result
+
+
+def test_invalid_inputs_fail_before_any_container_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker_cli: str
+) -> None:
+    fake = FakeDocker()
+    monkeypatch.setattr(adapter.subprocess, "run", fake)
+    package = _package(tmp_path / "package")
+
+    missing = adapter.execute_detector(
+        tmp_path / "absent", _EVIDENCE, docker_path=docker_cli
+    )
+    not_object = adapter.execute_detector(package, ["x"], docker_path=docker_cli)
+
+    assert missing.status == "failed"
+    assert missing.failure is not None
+    assert missing.failure.startswith("package directory is unavailable")
+    assert not_object.failure == "evidence packet must be an object"
+    assert not_object.package_digest is not None
+    assert fake.calls == []
+
+
+def test_docker_os_error_reports_runtime_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker_cli: str
+) -> None:
+    fake = FakeDocker(raises=OSError("exec format error"))
+
+    execution = _execute(tmp_path, monkeypatch, docker_cli, fake)
+
+    assert execution.status == "failed"
+    assert execution.failure == "detector runtime unavailable: exec format error"
+    assert execution.package_digest == execution.package_digest_after
+    (run,) = fake.commands("run")
+    name = run[run.index("--name") + 1]
+    assert fake.commands("rm").count([docker_cli, "rm", "--force", name]) == 2
+
+
+def test_package_change_during_execution_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker_cli: str
+) -> None:
+    package = _package(tmp_path / "package")
+    loaded = adapter.load_artifact_package(package)
+    real_load = adapter.load_artifact_package
+
+    def changed_after_run(path: Path) -> ArtifactPackage:
+        after = real_load(path)
+        return ArtifactPackage(
+            after.root,
+            ArtifactPackageManifest(
+                {**after.manifest.raw, "manifest_digest": "0" * 64}
+            ),
+            after.members,
+        )
+
+    monkeypatch.setattr(adapter.subprocess, "run", FakeDocker())
+    monkeypatch.setattr(adapter, "load_artifact_package", changed_after_run)
+
+    execution = adapter.execute_detector(loaded, _EVIDENCE, docker_path=docker_cli)
+
+    assert execution.status == "failed"
+    assert execution.failure == "package or detector digest changed during execution"
+    assert execution.package_digest == loaded.digest
+    assert execution.package_digest_after == "0" * 64
