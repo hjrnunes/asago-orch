@@ -62,15 +62,49 @@ def execute_detector(
         docker_path = resolve_docker_path(docker_path)
     except DockerNotFoundError as exc:
         return _failed(f"detector runtime unavailable: {exc}")
+    prepared = _prepare_detector_input(package, evidence)
+    if isinstance(prepared, DetectorExecution):
+        return prepared
+    container = f"asago-producer-detector-{uuid.uuid4().hex[:12]}"
+    ran = _run_detector_container(
+        prepared, docker_path, image, container, timeout_seconds
+    )
+    if isinstance(ran, DetectorExecution):
+        return ran
+    process, argv = ran
+    return _detector_outcome(process, argv, prepared)
+
+
+@dataclass(frozen=True)
+class _DetectorInput:
+    loaded: ArtifactPackage
+    package_path: Path
+    evidence: dict[str, Any]
+    detector: bytes
+    evidence_bytes: bytes
+
+
+def _load_detector_package(
+    package: str | Path | ArtifactPackage,
+) -> tuple[ArtifactPackage, Path] | DetectorExecution:
     if isinstance(package, ArtifactPackage):
-        loaded = package
-        package_path = package.root
-    else:
-        try:
-            package_path = Path(package).expanduser().resolve()
-            loaded = load_artifact_package(package_path)
-        except (ArtifactPackageError, OSError, ValueError) as exc:
-            return _failed(str(exc))
+        return package, package.root
+    try:
+        package_path = Path(package).expanduser().resolve()
+        return load_artifact_package(package_path), package_path
+    except (ArtifactPackageError, OSError, ValueError) as exc:
+        return _failed(str(exc))
+
+
+def _prepare_detector_input(
+    package: str | Path | ArtifactPackage, evidence: Any
+) -> _DetectorInput | DetectorExecution:
+    """Load the package and validate the detector and evidence before Docker."""
+
+    loaded_package = _load_detector_package(package)
+    if isinstance(loaded_package, DetectorExecution):
+        return loaded_package
+    loaded, package_path = loaded_package
     if not isinstance(evidence, dict):
         return _failed("evidence packet must be an object", package=loaded)
     try:
@@ -92,15 +126,26 @@ def execute_detector(
         ).encode()
     except (UnicodeDecodeError, TypeError, ValueError) as exc:
         return _failed(str(exc), package=loaded)
+    return _DetectorInput(loaded, package_path, evidence, detector, evidence_bytes)
 
-    container = f"asago-producer-detector-{uuid.uuid4().hex[:12]}"
+
+def _run_detector_container(
+    prepared: _DetectorInput,
+    docker_path: str,
+    image: str,
+    container: str,
+    timeout_seconds: float,
+) -> tuple[subprocess.CompletedProcess[bytes], tuple[str, ...]] | DetectorExecution:
+    """Run the detector container once; return the process or a runtime failure."""
+
+    loaded, package_path = prepared.loaded, prepared.package_path
     with tempfile.TemporaryDirectory(prefix="asago-producer-detector-") as temporary:
         root = Path(temporary)
         input_path = root / "evidence.json"
         detector_path = root / "detector.py"
         runner_path = root / "runner.py"
-        input_path.write_bytes(evidence_bytes)
-        detector_path.write_bytes(detector)
+        input_path.write_bytes(prepared.evidence_bytes)
+        detector_path.write_bytes(prepared.detector)
         runner_path.write_text(_RUNNER, encoding="utf-8")
         argv = tuple(
             _docker_argv(
@@ -150,56 +195,39 @@ def execute_detector(
             )
         finally:
             _remove_container(docker_path, container)
+    return process, argv
 
+
+def _detector_outcome(
+    process: subprocess.CompletedProcess[bytes],
+    argv: tuple[str, ...],
+    prepared: _DetectorInput,
+) -> DetectorExecution:
+    """Turn a finished container run into the execution record."""
+
+    loaded, package_path = prepared.loaded, prepared.package_path
     stdout, stderr = _bounded(process.stdout), _bounded(process.stderr)
-    if process.returncode != 0:
+
+    def failed(failure: str, after: ArtifactPackage | None = None) -> DetectorExecution:
         return _finished(
-            "failed",
-            _runtime_error(stdout, stderr, process.returncode),
-            loaded,
-            package_path,
-            argv,
-            stdout,
-            stderr,
+            "failed", failure, loaded, package_path, argv, stdout, stderr, after
         )
+
+    if process.returncode != 0:
+        return failed(_runtime_error(stdout, stderr, process.returncode))
     try:
         message = json.loads(stdout.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        return _finished(
-            "failed",
-            f"detector protocol error: {exc}",
-            loaded,
-            package_path,
-            argv,
-            stdout,
-            stderr,
-        )
+        return failed(f"detector protocol error: {exc}")
     if not isinstance(message, dict) or message.get("status") != "ok":
-        return _finished(
-            "failed",
-            _runtime_error(stdout, stderr, process.returncode),
-            loaded,
-            package_path,
-            argv,
-            stdout,
-            stderr,
-        )
+        return failed(_runtime_error(stdout, stderr, process.returncode))
     try:
-        result = validate_detector_result(message.get("result"), evidence)
+        result = validate_detector_result(message.get("result"), prepared.evidence)
     except ValueError as exc:
-        return _finished("failed", str(exc), loaded, package_path, argv, stdout, stderr)
+        return failed(str(exc))
     after = load_artifact_package(package_path)
     if after.digest != loaded.digest or after.detector_digest != loaded.detector_digest:
-        return _finished(
-            "failed",
-            "package or detector digest changed during execution",
-            loaded,
-            package_path,
-            argv,
-            stdout,
-            stderr,
-            after,
-        )
+        return failed("package or detector digest changed during execution", after)
     return DetectorExecution(
         "completed",
         result,
