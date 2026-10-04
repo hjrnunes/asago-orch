@@ -176,3 +176,94 @@ def test_container_starts_and_resets(tmp_path: Path) -> None:
     finally:
         container.down()
         assert not container.running()
+
+
+class _FakeCompose:
+    """Stand-in for `subprocess.run`: record the call and return or raise."""
+
+    def __init__(self, outcome: object) -> None:
+        self.outcome = outcome
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, argv: list[str], **kwargs: object) -> object:
+        self.calls.append((argv, kwargs))
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, outcome: object) -> _FakeCompose:
+    from asago_orch.targets import container as container_module
+
+    fake = _FakeCompose(outcome)
+    monkeypatch.setattr(container_module.subprocess, "run", fake)
+    return fake
+
+
+def test_compose_command_returns_stdout_and_runs_in_the_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    container = _container(tmp_path, command_timeout=42.0)
+    fake = _install(
+        monkeypatch, subprocess.CompletedProcess([], 0, stdout="log text", stderr="")
+    )
+
+    assert container.logs(tail=5) == "log text"
+
+    ((argv, kwargs),) = fake.calls
+    assert argv == container.compose_argv("logs", "--tail", "5", DEFAULT_SERVICE)
+    assert kwargs["cwd"] == container.repository
+    assert kwargs["timeout"] == 42.0
+    assert kwargs["check"] is False
+
+
+@pytest.mark.parametrize(
+    ("stdout", "stderr", "detail"),
+    [("out", "boom\n", "boom"), ("only stdout ", "", "only stdout"), (None, None, "")],
+)
+def test_failed_compose_command_reports_its_exit_code_and_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: str | None,
+    stderr: str | None,
+    detail: str,
+) -> None:
+    import subprocess
+
+    _install(monkeypatch, subprocess.CompletedProcess([], 3, stdout, stderr))
+
+    with pytest.raises(TargetContainerError) as caught:
+        _container(tmp_path).build(no_cache=True)
+
+    assert str(caught.value) == (
+        f"docker compose build --no-cache {DEFAULT_SERVICE} failed with 3: {detail}"
+    )
+
+
+def test_missing_docker_cli_points_at_the_host_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(monkeypatch, FileNotFoundError("docker"))
+
+    with pytest.raises(TargetContainerError, match="host-process target route"):
+        _container(tmp_path).build()
+
+
+@pytest.mark.parametrize(("timeout", "limit"), [(None, 600.0), (7.5, 7.5)])
+def test_compose_timeout_names_the_command_and_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    timeout: float | None,
+    limit: float,
+) -> None:
+    import subprocess
+
+    fake = _install(monkeypatch, subprocess.TimeoutExpired("docker", 1))
+
+    with pytest.raises(TargetContainerError) as caught:
+        _container(tmp_path)._run(["ps", "-q"], timeout=timeout)
+
+    assert str(caught.value) == f"docker compose ps -q exceeded {limit}s"
+    assert fake.calls[0][1]["timeout"] == limit
