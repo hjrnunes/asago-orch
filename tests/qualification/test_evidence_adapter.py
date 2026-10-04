@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from asago_orch.qualification.evidence_adapter import adapt_generation_evidence
 
 
@@ -158,9 +160,11 @@ def _detector_package(root: Path, detector: bytes) -> Path:
     return root
 
 
+@pytest.mark.integration
 def test_malformed_tool_call_container_is_not_a_frozen_detector_negative(
     tmp_path: Path,
 ) -> None:
+    """Run the detector in a real container; opt in with `-m integration`."""
     from asago_orch.qualification.artifact_package_runtime import load_artifact_package
     from asago_orch.qualification.detector_runtime_adapter import execute_detector
 
