@@ -183,6 +183,67 @@ def _module_name(path: Path, source_dir: Path) -> str:
     return ".".join(parts)
 
 
+def _write_alias_rcfile(
+    scratch: Path, source_dir: Path, package: str, extra_aliases: list[str]
+) -> Path:
+    # Data from another worktree or an installed copy of the same package
+    # is mapped onto the checkout so every file has one name.
+    aliases = [str(source_dir), f"*/site-packages/{package}"]
+    aliases += [str(Path(item)) for item in extra_aliases]
+    rcfile = scratch / "coveragerc"
+    rcfile.write_text(
+        "[run]\n"
+        f"data_file = {scratch / '.coverage'}\n"
+        "[paths]\n"
+        "source =\n" + "".join(f"    {alias}\n" for alias in aliases),
+        encoding="utf-8",
+    )
+    return rcfile
+
+
+def _candidate_files(data, source_dir: Path) -> list[Path]:
+    measured = {
+        Path(name).resolve()
+        for name in data.measured_files()
+        if Path(name).resolve().is_relative_to(source_dir)
+    }
+    # A module no process imported is absent from the data; list it so it
+    # appears with zero coverage.
+    return sorted(measured | set(_package_files(source_dir)))
+
+
+def _analyse_files(
+    analysis, candidates: list[Path], checkout: Path, source_dir: Path
+) -> tuple[list[dict], list[dict]]:
+    files = []
+    errors = []
+    for path in candidates:
+        try:
+            _, statements, _, missing, _ = analysis.analysis2(str(path))
+        except Exception as exc:  # noqa: BLE001 - one bad file must not hide the rest
+            errors.append({"path": str(path), "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        files.append(_file_entry(path, statements, missing, checkout, source_dir))
+    return files, errors
+
+
+def _file_entry(
+    path: Path, statements, missing, checkout: Path, source_dir: Path
+) -> dict:
+    missing_set = set(missing)
+    executed = [line for line in statements if line not in missing_set]
+    total = len(statements)
+    return {
+        "path": path.relative_to(checkout).as_posix(),
+        "module": _module_name(path, source_dir),
+        "statements": total,
+        "executed": len(executed),
+        "percent": round(100.0 * len(executed) / total, 2) if total else 100.0,
+        "executed_lines": executed,
+        "missing_lines": sorted(missing_set),
+    }
+
+
 def _report(args: argparse.Namespace) -> int:
     request = json.loads(Path(args.request).read_text(encoding="utf-8"))
     coverage = _load_coverage(request.get("tool_dir"))
@@ -192,17 +253,8 @@ def _report(args: argparse.Namespace) -> int:
     data_dirs = [str(Path(item).resolve()) for item in request["data_dirs"]]
 
     with tempfile.TemporaryDirectory(prefix="asago-orch-coverage-") as scratch:
-        # Data from another worktree or an installed copy of the same package
-        # is mapped onto the checkout so every file has one name.
-        aliases = [str(source_dir), f"*/site-packages/{package}"]
-        aliases += [str(Path(item)) for item in request.get("aliases", [])]
-        rcfile = Path(scratch) / "coveragerc"
-        rcfile.write_text(
-            "[run]\n"
-            f"data_file = {Path(scratch) / '.coverage'}\n"
-            "[paths]\n"
-            "source =\n" + "".join(f"    {alias}\n" for alias in aliases),
-            encoding="utf-8",
+        rcfile = _write_alias_rcfile(
+            Path(scratch), source_dir, package, request.get("aliases", [])
         )
         data_files = sorted(
             {name for item in data_dirs for name in glob.glob(f"{item}/.coverage.*")}
@@ -212,43 +264,12 @@ def _report(args: argparse.Namespace) -> int:
         analysis = coverage.Coverage(config_file=str(rcfile), messages=False)
         # keep=True leaves the run records untouched.
         analysis.combine(data_paths=data_dirs, strict=True, keep=True)
-        data = analysis.get_data()
-
-        measured = {
-            Path(name).resolve()
-            for name in data.measured_files()
-            if Path(name).resolve().is_relative_to(source_dir)
-        }
-        # A module no process imported is absent from the data; list it so it
-        # appears with zero coverage.
-        candidates = sorted(measured | set(_package_files(source_dir)))
-
-        files = []
-        errors = []
-        for path in candidates:
-            try:
-                _, statements, _, missing, _ = analysis.analysis2(str(path))
-            except Exception as exc:  # noqa: BLE001 - one bad file must not hide the rest
-                errors.append(
-                    {"path": str(path), "error": f"{type(exc).__name__}: {exc}"}
-                )
-                continue
-            missing_set = set(missing)
-            executed = [line for line in statements if line not in missing_set]
-            total = len(statements)
-            files.append(
-                {
-                    "path": path.relative_to(checkout).as_posix(),
-                    "module": _module_name(path, source_dir),
-                    "statements": total,
-                    "executed": len(executed),
-                    "percent": round(100.0 * len(executed) / total, 2)
-                    if total
-                    else 100.0,
-                    "executed_lines": executed,
-                    "missing_lines": sorted(missing_set),
-                }
-            )
+        files, errors = _analyse_files(
+            analysis,
+            _candidate_files(analysis.get_data(), source_dir),
+            checkout,
+            source_dir,
+        )
 
     document = {
         "python": ".".join(str(part) for part in sys.version_info[:3]),
