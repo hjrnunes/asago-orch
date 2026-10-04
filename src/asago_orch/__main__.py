@@ -588,16 +588,7 @@ def _extra_argv(
             "--gateway-profile",
             gateway_profile,
         ],
-        "generate": [
-            "--profile",
-            profile,
-            "--sp1-profile",
-            profile,
-            "--sp2-profile",
-            profile,
-            "--sp3-profile",
-            profile,
-        ],
+        "generate": ["--profile", profile],
         "author": ["--profile", profile, "--review-model-profile", profile],
     }
     return {
