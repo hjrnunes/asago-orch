@@ -211,7 +211,7 @@ stages:
     reads: [discover]
     argv:
       - "{bin:producer}/asago-scenario-generator"
-      - "run"
+      - "generate"
       - "--output-dir"
       - "{output_dir}"
       - "--target-profile"
@@ -220,8 +220,6 @@ stages:
       - "{input:discover}/runtime-context.json"
       - "--observation-contract"
       - "{repo:producer}/data/contracts/observation-contract-v1.yaml"
-      - "--basis"
-      - "target_profile"
       # `@` makes the producer read the file; a bare path is taken as text.
       - "--use-case"
       - "@{target:use_case}"
@@ -246,7 +244,7 @@ stages:
       pair_suffix: ".feature"
     argv:
       - "{bin:consumer}/asago-artifact-generator"
-      - "author"
+      - "generate"
       - "{item}"
       - "--output-dir"
       - "{output_dir}"

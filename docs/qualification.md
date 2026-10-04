@@ -84,8 +84,7 @@ The shipped configuration keeps `gemma4-oc` for all roles. Pass
 discovery interpreter and planner, producer generation, and consumer
 authoring. The execute-stage target model, runtime judge, semantic judge, and
 target gateway stay on their configured Gemma profiles. The override expands
-to the producer's `--profile`, `--sp1-profile`, `--sp2-profile`, and
-`--sp3-profile`, and the consumer's `--profile` and
+to the producer's `--profile` and the consumer's `--profile` and
 `--review-model-profile`.
 
 The orch model runtime accepts these optional profile fields:

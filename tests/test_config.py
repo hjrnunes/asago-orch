@@ -55,6 +55,18 @@ def test_every_declared_repository_exists_on_this_machine(
         )
 
 
+def test_model_stages_invoke_each_component_generate_command(
+    config: ProjectsConfig,
+) -> None:
+    generate = config.stage("generate").argv
+    author = config.stage("author").argv
+
+    assert generate[1] == "generate"
+    assert author[1] == "generate"
+    # The producer derives the environment basis from the target profile.
+    assert "--basis" not in generate
+
+
 def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     ids = [stage.id for stage in config.stages]
     assert len(ids) == len(set(ids))

@@ -1363,7 +1363,7 @@ def test_profile_fingerprint_names_each_resolved_profile_without_values(
         {
             "--profile": ("alpha", profiles),
             "--review-profile": ("beta", profiles),
-            "--sp1-profile": ("gamma", profiles),
+            "--review-model-profile": ("gamma", profiles),
             "judge": ("alpha", tmp_path / "missing.yaml"),
         }
     )
@@ -1374,7 +1374,7 @@ def test_profile_fingerprint_names_each_resolved_profile_without_values(
         document["--review-profile"]["entry_sha256"]
         != (document["--profile"]["entry_sha256"])
     )
-    assert document["--sp1-profile"] == {
+    assert document["--review-model-profile"] == {
         "name": "gamma",
         "entry_sha256": None,
         "status": "missing_entry",
