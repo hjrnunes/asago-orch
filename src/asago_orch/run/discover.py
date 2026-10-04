@@ -563,31 +563,10 @@ class DiscoverRunner:
         }
         overrides = _parse_stage_options(self.extra_argv)
         for flag, value in overrides.items():
-            if flag == "--profile":
-                options["discovery_profile"] = value
-            elif flag == "--query-profile":
-                options["capture_query_profile"] = value
-                if not gateway_profile_explicit:
-                    options["gateway_profile"] = value
-            elif flag in {"--gateway-profile", "--target-model-profile"}:
-                options["gateway_profile"] = value
-            elif flag in {"--profiles-file", "--profiles"}:
-                options["profiles_file"] = value
-            elif flag == "--mode":
-                options["discovery_mode"] = value
-            elif flag == "--interpretation-batch-size":
-                try:
-                    options["interpretation_batch_size"] = int(value)
-                except ValueError as error:
-                    raise ConfigError(
-                        "--interpretation-batch-size must be an integer"
-                    ) from error
-        if not options["discovery_profile"]:
-            raise ConfigError("discover discovery_profile must not be empty")
-        if not options["capture_query_profile"]:
-            raise ConfigError("discover capture_query_profile must not be empty")
-        if not options["gateway_profile"]:
-            raise ConfigError("discover gateway_profile must not be empty")
+            _apply_option_override(options, flag, value, gateway_profile_explicit)
+        for name in ("discovery_profile", "capture_query_profile", "gateway_profile"):
+            if not options[name]:
+                raise ConfigError(f"discover {name} must not be empty")
         return options
 
     @staticmethod
@@ -649,6 +628,32 @@ def make_discover_runner(
         command_runner=command_runner,
         timeout=timeout,
     )
+
+
+def _apply_option_override(
+    options: dict[str, Any], flag: str, value: Any, gateway_profile_explicit: bool
+) -> None:
+    """Apply one ``--flag value`` stage override to the discover options."""
+
+    if flag == "--profile":
+        options["discovery_profile"] = value
+    elif flag == "--query-profile":
+        options["capture_query_profile"] = value
+        if not gateway_profile_explicit:
+            options["gateway_profile"] = value
+    elif flag in {"--gateway-profile", "--target-model-profile"}:
+        options["gateway_profile"] = value
+    elif flag in {"--profiles-file", "--profiles"}:
+        options["profiles_file"] = value
+    elif flag == "--mode":
+        options["discovery_mode"] = value
+    elif flag == "--interpretation-batch-size":
+        try:
+            options["interpretation_batch_size"] = int(value)
+        except ValueError as error:
+            raise ConfigError(
+                "--interpretation-batch-size must be an integer"
+            ) from error
 
 
 __all__ = [

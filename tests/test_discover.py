@@ -475,3 +475,88 @@ def test_discover_fingerprint_profiles_follow_overrides(tmp_path: Path) -> None:
         "capture_query_profile": ("planner", path),
         "gateway_profile": ("gemma4-oc", path),
     }
+
+
+def _scanner_and_capture(
+    config, tmp_path: Path, extra_argv: tuple[str, ...]
+) -> tuple[tuple[str, ...], tuple[str, ...], list[str]]:
+    runner = make_discover_runner(
+        config, config.target_bundle("demo"), extra_argv=extra_argv
+    )
+    commands = runner.plan_commands(config.stage("discover"), _run(config, tmp_path))
+    scanner = next(command for command in commands if "asago-target-scan" in command[0])
+    capture = next(
+        command
+        for command in commands
+        if any("capture_runtime_context" in part for part in command)
+    )
+    lifecycle = [
+        command[command.index("--profile") + 1]
+        for command in commands
+        if any("run_recipe" in part for part in command)
+    ]
+    return scanner, capture, lifecycle
+
+
+def test_discover_overrides_reach_the_scanner_and_capture(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    profiles = tmp_path / "alt-profiles.yaml"
+
+    scanner, capture, lifecycle = _scanner_and_capture(
+        config,
+        tmp_path,
+        (
+            "--mode",
+            "full",
+            "--interpretation-batch-size",
+            "3",
+            "--profiles",
+            str(profiles),
+            "--query-profile",
+            "planner",
+        ),
+    )
+
+    assert scanner[scanner.index("--mode") + 1] == "full"
+    assert scanner[scanner.index("--interpretation-batch-size") + 1] == "3"
+    assert scanner[scanner.index("--profiles-file") + 1] == str(profiles)
+    assert capture[capture.index("--query-profile") + 1] == "planner"
+    # Without an explicit gateway setting the query profile also drives it.
+    assert lifecycle == ["planner", "planner", "planner"]
+
+
+def test_discover_target_model_profile_override_selects_the_gateway(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    config.stage("discover").settings["gateway_profile"] = "gemma4-oc"
+
+    _, capture, lifecycle = _scanner_and_capture(
+        config,
+        tmp_path,
+        ("--query-profile", "planner", "--target-model-profile", "luna"),
+    )
+
+    assert capture[capture.index("--query-profile") + 1] == "planner"
+    assert lifecycle == ["luna", "luna", "luna"]
+
+
+@pytest.mark.parametrize(
+    ("extra_argv", "message"),
+    [
+        (
+            ("--interpretation-batch-size", "many"),
+            "--interpretation-batch-size must be an integer",
+        ),
+        (("--profile", ""), "discover discovery_profile must not be empty"),
+        (("--query-profile", ""), "discover capture_query_profile must not be empty"),
+        (("--gateway-profile", ""), "discover gateway_profile must not be empty"),
+    ],
+)
+def test_discover_rejects_invalid_overrides(
+    tmp_path: Path, extra_argv: tuple[str, ...], message: str
+) -> None:
+    config = _config(tmp_path)
+
+    with pytest.raises(ConfigError, match=message):
+        _scanner_and_capture(config, tmp_path, extra_argv)
