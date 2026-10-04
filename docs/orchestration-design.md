@@ -58,9 +58,9 @@ with Garak installed editable under `config/garak-constraints.txt`. The Garak
 child process imports only `garak` and `openai`; the orch qualification package
 uses the orch environment's locked `openai` dependency for model calls.
 
-Target adapters are present in `src/asago_orch/targets/`. They provide the
-container and host-process lifecycle plus ledger access. The `execute` stage
-does not use them because the producer launcher manages its own services.
+The `qualification` package starts and stops the safe targets through
+`safe_lifecycle` and `run_recipe`. The `execute` stage launcher manages its own
+services.
 
 The qualification package under `src/asago_orch/qualification/` owns the
 runtime implementation used by these stages. It includes safe lifecycle and
