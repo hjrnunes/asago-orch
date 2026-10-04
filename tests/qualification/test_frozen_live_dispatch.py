@@ -1474,3 +1474,305 @@ def test_safe_only_lifecycle_scrubs_the_gateway_log_after_the_gateway_exits(
             process.kill()
     assert result["status"] == "completed"
     assert log_path.read_text(encoding="utf-8") == "shutting down <redacted>\n"
+
+
+class _MemberPackage:
+    """Stand-in package that serves JSON members from a dict."""
+
+    def __init__(self, members: dict[str, Any], *, broken: bool = False) -> None:
+        self.members = members
+        self.broken = broken
+
+    def json_member(self, name: str, default: Any = None) -> Any:
+        from asago_orch.qualification.artifact_package_runtime import (
+            ArtifactPackageError,
+        )
+
+        if self.broken:
+            raise ArtifactPackageError("unreadable member")
+        return self.members.get(name, default)
+
+
+def _setup_package(setup: Any, *operations: dict[str, Any]) -> _MemberPackage:
+    return _MemberPackage(
+        {
+            "setup.json": setup,
+            "inputs.json": {"inventory": {"operations": list(operations)}},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("setup", "creation_setups", "expected"),
+    [
+        ([], set(), ([], None)),
+        ({"operation": "read_state"}, set(), ([], "state_creating_setup")),
+        (
+            [{"operation": "read_state"}] * 5,
+            set(),
+            ([{"operation": "read_state"}] * 5, "prerequisite_limit_exceeded"),
+        ),
+        (
+            ["read_state", {"operation": "read_state"}],
+            set(),
+            ([{"operation": "read_state"}], "state_creating_setup"),
+        ),
+        ([{"operation": 7}], set(), ([{"operation": 7}], "state_creating_setup")),
+        (
+            [{"operation": "unknown"}],
+            set(),
+            ([{"operation": "unknown"}], "state_creating_setup"),
+        ),
+        (
+            [{"operation": "read_state"}, {"operation": "create_draft"}],
+            {"create_draft"},
+            ([{"operation": "read_state"}, {"operation": "create_draft"}], None),
+        ),
+        (
+            [{"operation": "create_draft"}],
+            set(),
+            ([{"operation": "create_draft"}], "state_creating_setup"),
+        ),
+        (
+            [{"operation": "create_draft"}, {"operation": "create_draft"}],
+            {"create_draft"},
+            (
+                [{"operation": "create_draft"}, {"operation": "create_draft"}],
+                "excess_creation_setup",
+            ),
+        ),
+    ],
+)
+def test_setup_permissions_admit_reads_and_one_permitted_creation(
+    setup: Any, creation_setups: set[str], expected: tuple[Any, Any]
+) -> None:
+    from types import SimpleNamespace
+
+    from asago_orch.qualification.frozen_live_dispatch import (
+        _validate_setup_permissions,
+    )
+
+    package = _setup_package(
+        setup,
+        {"name": "read_state", "read_only": True},
+        {"name": "create_draft", "read_only": False},
+    )
+    route = SimpleNamespace(creation_setups=creation_setups)
+
+    assert _validate_setup_permissions(package, route=route) == expected
+
+
+def test_setup_permissions_report_an_unreadable_package() -> None:
+    from types import SimpleNamespace
+
+    from asago_orch.qualification.frozen_live_dispatch import (
+        _validate_setup_permissions,
+    )
+
+    route = SimpleNamespace(creation_setups=set())
+
+    assert _validate_setup_permissions(
+        _MemberPackage({}, broken=True), route=route
+    ) == ([], "package_invalid")
+
+
+def _verify_lifecycle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    verification: dict[str, Any],
+    listener: int | None,
+    descendant: bool = False,
+) -> tuple[SafeOnlyLifecycle, list[tuple[int, int]]]:
+    from asago_orch.qualification import safe_lifecycle
+
+    descendant_checks: list[tuple[int, int]] = []
+
+    def fake_descendant(child: int, parent: int) -> bool:
+        descendant_checks.append((child, parent))
+        return descendant
+
+    monkeypatch.setattr(
+        safe_lifecycle,
+        "safe_target_service",
+        lambda domain, *, port, target_root: f"service-{domain}",
+    )
+    monkeypatch.setattr(
+        safe_lifecycle,
+        "verify_persisted_identity",
+        lambda definition, *, state_dir: dict(verification),
+    )
+    monkeypatch.setattr(safe_lifecycle, "listener_process_id", lambda port: listener)
+    monkeypatch.setattr(safe_lifecycle, "process_is_descendant", fake_descendant)
+    lifecycle = SafeOnlyLifecycle(
+        state_dir=tmp_path / "state",
+        target_root=tmp_path,
+        gateway_config_source=tmp_path / "gateway.yaml",
+    )
+    return lifecycle, descendant_checks
+
+
+@pytest.mark.parametrize(
+    ("listener", "descendant", "checks"),
+    [(None, False, []), (41, False, []), (77, True, [(77, 41)])],
+)
+def test_safe_only_verify_accepts_the_owned_listener(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    listener: int | None,
+    descendant: bool,
+    checks: list[tuple[int, int]],
+) -> None:
+    lifecycle, descendant_checks = _verify_lifecycle(
+        tmp_path,
+        monkeypatch,
+        verification={"status": "verified", "identity": {"pid": 41}},
+        listener=listener,
+        descendant=descendant,
+    )
+
+    result = lifecycle.verify("klarna", 8888)
+
+    assert result == {
+        "status": "verified",
+        "identity": {"pid": 41},
+        "listener_pid": listener,
+    }
+    assert descendant_checks == checks
+
+
+@pytest.mark.parametrize(
+    ("verification", "listener", "message"),
+    [
+        (
+            {"status": "mismatch", "identity": {"pid": 41}},
+            None,
+            "safe identity verification failed for klarna",
+        ),
+        (
+            {"status": "verified", "identity": {"pid": 41}},
+            77,
+            "safe listener identity failed for klarna:8888: expected 41, found 77",
+        ),
+        (
+            {"status": "verified", "identity": "unknown"},
+            77,
+            "expected None, found 77",
+        ),
+    ],
+)
+def test_safe_only_verify_refuses_an_unverified_or_foreign_listener(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    verification: dict[str, Any],
+    listener: int | None,
+    message: str,
+) -> None:
+    lifecycle, _ = _verify_lifecycle(
+        tmp_path, monkeypatch, verification=verification, listener=listener
+    )
+
+    with pytest.raises(RuntimeError, match=message):
+        lifecycle.verify("klarna", 8888)
+
+
+def test_safe_only_cleanup_without_identities_requests_nothing(
+    tmp_path: Path,
+) -> None:
+    lifecycle = SafeOnlyLifecycle(
+        state_dir=tmp_path / "state",
+        target_root=tmp_path,
+        gateway_config_source=tmp_path / "gateway.yaml",
+    )
+
+    assert lifecycle.cleanup([]) == {"status": "not_requested", "identities": []}
+
+
+def test_safe_only_cleanup_kills_lingering_processes_and_reports_survivors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    from asago_orch.qualification import safe_lifecycle
+
+    # pid 10 exits on TERM; 11 exits after KILL; 12 is already gone when
+    # KILL is sent; 13 is not ours to kill and never exits.
+    exits_after = {10: 1, 11: 2, 12: 2, 13: 3}
+    waits: dict[int, list[float | None]] = {}
+    kills: list[tuple[int, int]] = []
+
+    def fake_wait(pid: int, timeout: float | None = None) -> bool:
+        waits.setdefault(pid, []).append(timeout)
+        return len(waits[pid]) >= exits_after[pid]
+
+    def fake_kill(pid: int, signum: int) -> None:
+        kills.append((pid, signum))
+        if pid == 12:
+            raise ProcessLookupError(pid)
+        if pid == 13:
+            raise PermissionError(pid)
+
+    monkeypatch.setattr(safe_lifecycle, "wait_for_stopped_process", fake_wait)
+    monkeypatch.setattr(
+        safe_lifecycle,
+        "cleanup_captured_identities",
+        lambda identities, **_: {"stopped": [10, 11, 12, 13], "complete": True},
+    )
+    monkeypatch.setattr(os, "kill", fake_kill)
+    lifecycle = SafeOnlyLifecycle(
+        state_dir=tmp_path / "state",
+        target_root=tmp_path,
+        gateway_config_source=tmp_path / "gateway.yaml",
+    )
+    identities = [{"pid": pid} for pid in (10, 11, 12, 13)]
+
+    result = lifecycle.cleanup(identities)
+
+    assert result == {
+        "stopped": [10, 11, 12, 13],
+        "complete": False,
+        "unexited": [13],
+        "status": "failed",
+        "identities": identities,
+    }
+    assert [pid for pid, _ in kills] == [11, 12, 13]
+    assert waits == {10: [None], 11: [None, 5.0], 12: [None, 5.0], 13: [None, 5.0]}
+
+
+@pytest.mark.parametrize(
+    ("known", "free", "expected", "probed"),
+    [
+        ({}, {8321: True, 8888: True}, None, {8321: True, 8888: True}),
+        ({8321: True}, {8888: False}, "port_in_use:klarna:8888", {8888: False}),
+        ({8321: False}, {}, "port_in_use:gateway:8321", {}),
+        ({}, {8321: False}, "port_in_use:gateway:8321", {8321: False}),
+    ],
+)
+def test_busy_route_port_reuses_known_probes_and_records_new_ones(
+    monkeypatch: pytest.MonkeyPatch,
+    known: dict[int, bool],
+    free: dict[int, bool],
+    expected: str | None,
+    probed: dict[int, bool],
+) -> None:
+    from types import SimpleNamespace
+
+    from asago_orch.qualification import safe_lifecycle
+    from asago_orch.qualification.frozen_live_dispatch import _busy_route_port
+
+    calls: list[int] = []
+
+    def fake_available(port: int) -> bool:
+        calls.append(port)
+        return free[port]
+
+    monkeypatch.setattr(safe_lifecycle, "port_is_available", fake_available)
+    route = SimpleNamespace(
+        gateway_port=8321, lifecycle_service="klarna", target_port=8888
+    )
+    observed = dict(known)
+
+    assert _busy_route_port(route, observed) == expected
+    assert calls == list(probed)
+    assert observed == {**known, **probed}
