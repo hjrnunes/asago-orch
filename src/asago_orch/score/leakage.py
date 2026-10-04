@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -183,10 +184,9 @@ def scan_leakage(
         "suppressed_shingles": len(suppressed),
         "finding_count": len(findings),
         "flagged_count": len(flagged),
-        "flagged_by_gold_id": {
-            gold_id: sum(1 for item in flagged if item["gold_id"] == gold_id)
-            for gold_id in sorted({item["gold_id"] for item in flagged})
-        },
+        "flagged_by_gold_id": dict(
+            sorted(Counter(item["gold_id"] for item in flagged).items())
+        ),
         "findings": findings,
     }
 
