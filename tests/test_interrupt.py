@@ -313,3 +313,43 @@ def test_doctor_reports_abandoned_records_without_changing_them(
     assert "running with no live orch process" in warnings
     assert "no live orch process" not in problems
     assert (stage.read_bytes(), stage.stat().st_mtime_ns) == before
+
+
+def test_list_processes_parses_ps_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    from asago_orch.run import abandoned
+
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        calls.append(argv)
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout="  12 /bin/sh -c run  \nheader line\n 7 python  x.py\n\n  9\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(abandoned.subprocess, "run", fake_run)
+
+    assert abandoned.list_processes() == [
+        (12, "/bin/sh -c run"),
+        (7, "python  x.py"),
+        (9, ""),
+    ]
+    assert calls == [["ps", "-axo", "pid=,command="]]
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("no ps"), subprocess.TimeoutExpired("ps", 30)]
+)
+def test_list_processes_is_empty_when_ps_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    from asago_orch.run import abandoned
+
+    def fake_run(argv: list[str], **kwargs: object) -> object:
+        raise error
+
+    monkeypatch.setattr(abandoned.subprocess, "run", fake_run)
+
+    assert abandoned.list_processes() == []
