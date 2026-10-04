@@ -6,6 +6,7 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -23,7 +24,16 @@ from asago_orch.run import (
     output_digest,
     read_run,
 )
-from asago_orch.run.runner import _with_interpreter_bin, is_reusable_stage
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.runner import (
+    _duplicate_skip_reason,
+    _non_executable_reason,
+    _StageAttempt,
+    _value_reaches_gold,
+    _with_interpreter_bin,
+    is_reusable_stage,
+    select_stage_range,
+)
 
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
@@ -356,6 +366,29 @@ def test_stage_records_use_only_current_status_vocabulary(tmp_path: Path) -> Non
                 id="generate", owner="producer", mode="subprocess", status="manual"
             )
         )
+
+
+def test_unpersisted_run_keeps_records_in_memory_only(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    run = RunRecord.create(
+        tmp_path / "runs",
+        pins=capture_pins(config),
+        stage_ids=["generate"],
+        run_id="plan",
+        persist=False,
+    )
+    replaced = StageRecord(
+        id="generate", owner="producer", mode="subprocess", status="succeeded"
+    )
+    appended = StageRecord(
+        id="extra", owner="producer", mode="subprocess", status="succeeded"
+    )
+
+    assert run.record(replaced) is replaced
+    run.record(appended)
+
+    assert run.stages == [replaced, appended]
+    assert not (tmp_path / "runs").exists()
 
 
 def test_run_json_records_config_digest_and_pins(tmp_path: Path) -> None:
@@ -1431,3 +1464,142 @@ def test_output_digest_ignores_finder_metadata_files(tmp_path: Path) -> None:
     (tmp_path / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
     (tmp_path / "SCN-001" / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
     assert output_digest(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    ("from_stage", "to_stage", "expected"),
+    [
+        (None, None, ["generate", "author", "execute"]),
+        ("author", "execute", ["author", "execute"]),
+        (None, "generate", ["generate"]),
+    ],
+)
+def test_select_stage_range_is_inclusive(
+    tmp_path: Path, from_stage, to_stage, expected: list[str]
+) -> None:
+    _, config = _load_foreach_fake(tmp_path)
+
+    selected = select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
+
+    assert [stage.id for stage in selected] == expected
+
+
+@pytest.mark.parametrize(
+    ("from_stage", "to_stage", "message"),
+    [
+        ("nope", None, "unknown stage 'nope'"),
+        (None, "nope", "unknown stage 'nope'"),
+        ("nope", "also", "unknown stage 'nope'"),
+        ("execute", "author", "stage range is reversed: execute comes after author"),
+        ("execute", None, None),
+        (None, "generate", None),
+    ],
+)
+def test_select_stage_range_rejects_unknown_and_reversed_ranges(
+    tmp_path: Path, from_stage, to_stage, message
+) -> None:
+    _, config = _load_foreach_fake(tmp_path)
+
+    if message is None:
+        assert select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
+        return
+    with pytest.raises(ConfigError, match=message):
+        select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
+
+
+@pytest.mark.parametrize(
+    ("attempt", "expected"),
+    [
+        ({}, "succeeded"),
+        ({"exit_code": 0}, "succeeded"),
+        ({"exit_code": 2}, "failed"),
+        ({"failure": {"kind": "exception"}}, "failed"),
+        ({"failure": {"kind": "gold_leak"}}, "blocked"),
+        ({"failure": {"kind": "missing_runner"}, "exit_code": 0}, "blocked"),
+        ({"failure": {"kind": "item_failures"}, "items": [{"exit_code": 1}]}, "failed"),
+        (
+            {
+                "failure": {"kind": "item_failures"},
+                "items": [{"exit_code": 1}, {"exit_code": 0}],
+            },
+            "partial",
+        ),
+        (
+            {"failure": {"kind": "gold_leak"}, "interrupted": StageInterrupted(2)},
+            "interrupted",
+        ),
+    ],
+)
+def test_stage_attempt_status(attempt: dict, expected: str) -> None:
+    assert _StageAttempt(**attempt).status() == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "reaches"),
+    [
+        ("--gold={gold}/answers", True),
+        ("/work/repo/data/gold/answer.yaml", True),
+        ("data/gold/answer.yaml", True),
+        ("../repo/data/gold", True),
+        ("data/other.txt", False),
+        ("/elsewhere/notes.txt", False),
+        ("plain-value", False),
+    ],
+)
+def test_value_reaches_gold(tmp_path: Path, value: str, reaches: bool) -> None:
+    repo = tmp_path / "repo"
+    gold = repo / "data" / "gold"
+    gold.mkdir(parents=True)
+    value = value.replace("/work/repo", str(repo))
+
+    assert _value_reaches_gold(value, gold, (repo, repo / "config")) is reaches
+
+
+_ANALYTICAL = "observation: {assessment: {disposition: analytical_only%s}}\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (None, None),
+        ("{not yaml", None),
+        ("- a list\n", None),
+        ("observation: 1\n", None),
+        ("observation: {assessment: {disposition: executable}}\n", None),
+        (_ANALYTICAL % "", "unspecified"),
+        (_ANALYTICAL % ", reason: ' why '", "why"),
+        (_ANALYTICAL % ", reason: ' '", "unspecified"),
+    ],
+)
+def test_non_executable_reason_reads_the_producer_assessment(
+    tmp_path: Path, text: str | None, expected: str | None
+) -> None:
+    item = tmp_path / "SCN-1.yaml"
+    if text is not None:
+        item.write_text(text, encoding="utf-8")
+
+    assert _non_executable_reason(SimpleNamespace(id="author"), item) == expected
+    assert _non_executable_reason(SimpleNamespace(id="execute"), item) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("deduplication: {status: unique}\n", None),
+        ("deduplication: {status: duplicate, duplicate_of: ' '}\n", None),
+        ("deduplication: {status: duplicate, duplicate_of: 7}\n", None),
+        ("deduplication: {status: duplicate, duplicate_of: ' A '}\n", ("A", {})),
+        (
+            "deduplication: {status: duplicate, duplicate_of: A, key: {uca: 1}}\n",
+            ("A", {"uca": 1}),
+        ),
+    ],
+)
+def test_duplicate_skip_reason_reads_the_producer_deduplication(
+    tmp_path: Path, text: str, expected: tuple | None
+) -> None:
+    item = tmp_path / "SCN-1.yaml"
+    item.write_text(text, encoding="utf-8")
+
+    assert _duplicate_skip_reason(SimpleNamespace(id="author"), item) == expected
+    assert _duplicate_skip_reason(SimpleNamespace(id="execute"), item) is None

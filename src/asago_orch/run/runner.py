@@ -95,22 +95,27 @@ def item_succeeded(item: Mapping[str, Any]) -> bool:
     return item.get("exit_code") == 0
 
 
-def _non_executable_reason(stage: Stage, item: Path) -> str | None:
-    """Read the producer assessment used to skip an authoring item."""
+def _author_section(stage: Stage, item: Path, *path: str) -> Mapping[str, Any] | None:
+    """Return the mapping at ``path`` in an authoring item's producer YAML."""
 
     if stage.id != "author":
         return None
     try:
-        payload = yaml.safe_load(item.read_text(encoding="utf-8"))
+        node = yaml.safe_load(item.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError):
         return None
-    if not isinstance(payload, Mapping):
-        return None
-    observation = payload.get("observation")
-    if not isinstance(observation, Mapping):
-        return None
-    assessment = observation.get("assessment")
-    if not isinstance(assessment, Mapping):
+    for key in path:
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(key)
+    return node if isinstance(node, Mapping) else None
+
+
+def _non_executable_reason(stage: Stage, item: Path) -> str | None:
+    """Read the producer assessment used to skip an authoring item."""
+
+    assessment = _author_section(stage, item, "observation", "assessment")
+    if assessment is None:
         return None
     if assessment.get("disposition") != "analytical_only":
         return None
@@ -125,16 +130,8 @@ def _duplicate_skip_reason(
 ) -> tuple[str, dict[str, Any]] | None:
     """Read producer deduplication metadata used to skip authoring."""
 
-    if stage.id != "author":
-        return None
-    try:
-        payload = yaml.safe_load(item.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError):
-        return None
-    if not isinstance(payload, Mapping):
-        return None
-    deduplication = payload.get("deduplication")
-    if not isinstance(deduplication, Mapping):
+    deduplication = _author_section(stage, item, "deduplication")
+    if deduplication is None:
         return None
     if deduplication.get("status") != "duplicate":
         return None
@@ -178,14 +175,11 @@ def select_stage_range(
 
     stages = config.stages
     ids = [stage.id for stage in stages]
-    try:
-        start = ids.index(from_stage) if from_stage is not None else 0
-        end = ids.index(to_stage) if to_stage is not None else len(ids) - 1
-    except ValueError as exc:
-        unknown = (
-            from_stage if from_stage is not None and from_stage not in ids else to_stage
-        )
-        raise ConfigError(f"unknown stage '{unknown}'") from exc
+    for name in (from_stage, to_stage):
+        if name is not None and name not in ids:
+            raise ConfigError(f"unknown stage '{name}'")
+    start = ids.index(from_stage) if from_stage is not None else 0
+    end = ids.index(to_stage) if to_stage is not None else len(ids) - 1
     if start > end:
         raise ConfigError(
             f"stage range is reversed: {from_stage or ids[0]} comes after "
@@ -276,23 +270,16 @@ class _StageAttempt:
     interrupted: StageInterrupted | None = None
 
     def status(self) -> str:
-        failure = self.failure
-        if failure is None and self.exit_code in (None, 0):
-            status = "succeeded"
-        else:
-            status = "failed"
-        kind = failure.get("kind") if failure is not None else None
-        if kind in {"gold_leak", "missing_runner"}:
-            status = "blocked"
-        if (
-            status == "failed"
-            and kind == "item_failures"
-            and any(item_succeeded(item) for item in self.items)
-        ):
-            status = "partial"
         if self.interrupted is not None:
-            status = "interrupted"
-        return status
+            return "interrupted"
+        kind = (self.failure or {}).get("kind")
+        if kind in {"gold_leak", "missing_runner"}:
+            return "blocked"
+        if self.failure is None and self.exit_code in (None, 0):
+            return "succeeded"
+        if kind == "item_failures" and any(item_succeeded(item) for item in self.items):
+            return "partial"
+        return "failed"
 
 
 def _blocked_kind(exc: ConfigError | RunRecordError) -> str:
@@ -337,6 +324,24 @@ def _reusable_source_stage(stage_id: str, source_stage_dir: Path) -> dict[str, A
             f"{status!r} without a successful item"
         )
     return source_stage
+
+
+def _verified_source_output(
+    stage_id: str, source_stage_dir: Path, source_stage: Mapping[str, Any]
+) -> tuple[Path, dict[str, Any]]:
+    """Return a source stage's output directory and its recorded digest."""
+
+    expected = source_stage.get("output_digest")
+    source_output = source_stage_dir / "output"
+    if not source_output.is_dir():
+        raise RunRecordError(
+            f"cannot reuse stage '{stage_id}': source output is missing"
+        )
+    if not isinstance(expected, dict) or expected != output_digest(source_output):
+        raise RunRecordError(
+            f"cannot reuse stage '{stage_id}': output digest verification failed"
+        )
+    return source_output, expected
 
 
 def _replace_tree(source: Path, destination: Path) -> None:
@@ -443,6 +448,10 @@ def _value_reaches_gold(value: str, gold: Path, bases: Sequence[Path]) -> bool:
     }
     if any(relative and relative in value for relative in relative_forms):
         return True
+    return _resolves_into_gold(value, gold, bases)
+
+
+def _resolves_into_gold(value: str, gold: Path, bases: Sequence[Path]) -> bool:
     try:
         candidate = Path(value)
         if candidate.is_absolute():
@@ -763,17 +772,9 @@ class RunRunner:
 
         source_stage_dir = source_root / "stages" / stage.id
         source_stage = _reusable_source_stage(stage.id, source_stage_dir)
-        expected = source_stage.get("output_digest")
-        source_output = source_stage_dir / "output"
-        if not source_output.is_dir():
-            raise RunRecordError(
-                f"cannot reuse stage '{stage.id}': source output is missing"
-            )
-        actual = output_digest(source_output)
-        if not isinstance(expected, dict) or expected != actual:
-            raise RunRecordError(
-                f"cannot reuse stage '{stage.id}': output digest verification failed"
-            )
+        source_output, expected = _verified_source_output(
+            stage.id, source_stage_dir, source_stage
+        )
 
         destination_output = _stage_output_path(self.ledger, stage.id)
         _replace_tree(source_output, destination_output)
@@ -789,9 +790,7 @@ class RunRunner:
         source_items_dir = source_stage_dir / "items"
         destination_items_dir = destination_output.parent / "items"
         if source_items_dir.is_dir():
-            if destination_items_dir.exists():
-                shutil.rmtree(destination_items_dir)
-            shutil.copytree(source_items_dir, destination_items_dir)
+            _replace_tree(source_items_dir, destination_items_dir)
         reused_items = _reused_items(source_stage, destination_items_dir)
 
         destination_inputs = self._input_records(stage, input_dirs)
@@ -933,19 +932,7 @@ class RunRunner:
         attempt = _StageAttempt()
         try:
             if stage.mode == "in_process":
-                function = self.in_process.get(stage.id)
-                if function is None:
-                    attempt.failure = self._failure(
-                        "missing_runner",
-                        self._missing_runner_detail(stage),
-                        log_path,
-                    )
-                else:
-                    function(stage, self.ledger)
-                    attempt.subprocesses = list(
-                        self.ledger.stage(stage.id).subprocesses
-                    )
-                    attempt.items = list(self.ledger.stage(stage.id).items)
+                self._attempt_in_process(stage, attempt, log_path)
             elif stage.foreach is not None:
                 attempt.failure, attempt.items, attempt.failure_signature = (
                     self._run_foreach(stage, argv, inputs, log_path)
@@ -957,22 +944,7 @@ class RunRunner:
                     log_path,
                 )
         except StageInterrupted as exc:
-            attempt.interrupted = exc
-            attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
-            attempt.items = list(
-                getattr(exc, "items", None) or self.ledger.stage(stage.id).items
-            )
-            failure = self._failure(
-                "interrupted",
-                f"orch received {exc.signal_name}; the stage child was stopped",
-                log_path,
-            )
-            failure["signal"] = exc.signal_name
-            attempt.failure = failure
-            attempt.failure_signature = {
-                "kind": "interrupted",
-                "signal": exc.signal_name,
-            }
+            self._attempt_interrupted(stage, attempt, exc, log_path)
         except DiscoveryError as exc:
             subprocesses = list(self.ledger.stage(stage.id).subprocesses)
             attempt.subprocesses = subprocesses or list(exc.subprocesses)
@@ -995,6 +967,45 @@ class RunRunner:
             )
         return attempt
 
+    def _attempt_in_process(
+        self, stage: Stage, attempt: _StageAttempt, log_path: Path
+    ) -> None:
+        function = self.in_process.get(stage.id)
+        if function is None:
+            attempt.failure = self._failure(
+                "missing_runner",
+                self._missing_runner_detail(stage),
+                log_path,
+            )
+            return
+        function(stage, self.ledger)
+        attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+        attempt.items = list(self.ledger.stage(stage.id).items)
+
+    def _attempt_interrupted(
+        self,
+        stage: Stage,
+        attempt: _StageAttempt,
+        exc: StageInterrupted,
+        log_path: Path,
+    ) -> None:
+        attempt.interrupted = exc
+        attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
+        attempt.items = list(
+            getattr(exc, "items", None) or self.ledger.stage(stage.id).items
+        )
+        failure = self._failure(
+            "interrupted",
+            f"orch received {exc.signal_name}; the stage child was stopped",
+            log_path,
+        )
+        failure["signal"] = exc.signal_name
+        attempt.failure = failure
+        attempt.failure_signature = {
+            "kind": "interrupted",
+            "signal": exc.signal_name,
+        }
+
     def _stage_fingerprint(
         self,
         stage: Stage,
@@ -1005,10 +1016,7 @@ class RunRunner:
         read_digests, bundle_digests = _input_digests(inputs)
         document = {
             "stage_id": stage.id,
-            "argv_template": [
-                *stage.argv,
-                *(str(value) for value in self.extra_argv.get(stage.id, ())),
-            ],
+            "argv_template": self._argv_template(stage),
             "stage_settings": stage.settings,
             "foreach": (
                 stage.foreach.to_document() if stage.foreach is not None else None
@@ -1058,24 +1066,28 @@ class RunRunner:
                 document["extra_inputs"] = {"error": str(exc)}
         return document
 
+    def _argv_template(self, stage: Stage) -> list[str]:
+        return [
+            *stage.argv,
+            *(str(value) for value in self.extra_argv.get(stage.id, ())),
+        ]
+
+    def _in_process_profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
+        selector = getattr(self.in_process.get(stage.id), "fingerprint_profiles", None)
+        if not callable(selector):
+            return {}
+        try:
+            return profile_fingerprint(selector(stage))
+        except ConfigError as exc:
+            return {"error": str(exc)}
+
     def _profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
         """Return value-free digests of the model profiles a stage resolves."""
 
         if stage.mode == "in_process":
-            selector = getattr(
-                self.in_process.get(stage.id), "fingerprint_profiles", None
-            )
-            if not callable(selector):
-                return {}
-            try:
-                return profile_fingerprint(selector(stage))
-            except ConfigError as exc:
-                return {"error": str(exc)}
+            return self._in_process_profile_fingerprint(stage)
 
-        template = [
-            *stage.argv,
-            *(str(value) for value in self.extra_argv.get(stage.id, ())),
-        ]
+        template = self._argv_template(stage)
         names = argv_profile_names(template)
         if not names:
             return {}
@@ -1123,6 +1135,22 @@ class RunRunner:
     ) -> tuple[tuple[str, ...], dict[str, Any]] | None:
         """Return two matching prior failures, if the guard should block."""
 
+        grouped = self._failure_groups(stage, fingerprint)
+        candidates = [
+            (signature, tuple(run_ids))
+            for signature, run_ids in grouped.values()
+            if len(run_ids) >= 2
+        ]
+        if not candidates:
+            return None
+        signature, run_ids = min(candidates, key=lambda item: item[1])
+        return run_ids, signature
+
+    def _failure_groups(
+        self, stage: Stage, fingerprint: str
+    ) -> dict[str, tuple[dict[str, Any], list[str]]]:
+        """Group earlier runs' failed attempts of this stage by failure signature."""
+
         runs_dir = self.ledger.path.parent
         grouped: dict[str, tuple[dict[str, Any], list[str]]] = {}
         for stage_path in sorted(runs_dir.glob("*/stages/*/stage.json")):
@@ -1143,16 +1171,7 @@ class RunRunner:
             if key not in grouped:
                 grouped[key] = (signature, [])
             grouped[key][1].append(run_id)
-
-        candidates = [
-            (signature, tuple(run_ids))
-            for signature, run_ids in grouped.values()
-            if len(run_ids) >= 2
-        ]
-        if not candidates:
-            return None
-        signature, run_ids = min(candidates, key=lambda item: item[1])
-        return run_ids, signature
+        return grouped
 
     def _earlier_stage_document(
         self, runs_dir: Path, stage_path: Path
@@ -1351,6 +1370,39 @@ class RunRunner:
             (Path(path).resolve() for path in glob(pattern) if Path(path).is_file()),
             key=lambda path: str(path),
         )
+        unrunnable = self._foreach_input_failure(
+            stage, matched, pattern, stage_log_path
+        )
+        if unrunnable is not None:
+            return unrunnable
+
+        output_dir = self.ledger.stage_output_dir(stage.id)
+        stage_log_path.write_text(
+            "foreach template: " + json.dumps(list(argv_template)) + "\n",
+            encoding="utf-8",
+        )
+        item_records, failures = self._run_foreach_items(
+            stage, matched, output_dir, input_dirs, stage_log_path
+        )
+
+        if not failures:
+            stage_log_path.write_text(
+                f"foreach completed {len(item_records)} item(s)\n",
+                encoding="utf-8",
+            )
+            return None, item_records, None
+
+        return self._foreach_failure(stage, failures, item_records, stage_log_path)
+
+    def _foreach_input_failure(
+        self,
+        stage: Stage,
+        matched: Sequence[Path],
+        pattern: str,
+        stage_log_path: Path,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]] | None:
+        """Record and return the failure for an empty or incomplete item set."""
+
         if not matched:
             detail = (
                 f"stage '{stage.id}' foreach matched no items for pattern: {pattern}"
@@ -1376,14 +1428,18 @@ class RunRunner:
                 [],
                 {"kind": "incomplete_handoff", "missing_stems": missing},
             )
+        return None
 
+    def _run_foreach_items(
+        self,
+        stage: Stage,
+        matched: Sequence[Path],
+        output_dir: Path,
+        input_dirs: Mapping[str, Path],
+        stage_log_path: Path,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         item_records: list[dict[str, Any]] = []
         failures: list[dict[str, Any]] = []
-        output_dir = self.ledger.stage_output_dir(stage.id)
-        stage_log_path.write_text(
-            "foreach template: " + json.dumps(list(argv_template)) + "\n",
-            encoding="utf-8",
-        )
         for item in matched:
             skipped = _foreach_skip(stage, item)
             if skipped is not None:
@@ -1398,15 +1454,7 @@ class RunRunner:
             item_records.append(item_record)
             if item_failed:
                 failures.append(item_record)
-
-        if not failures:
-            stage_log_path.write_text(
-                f"foreach completed {len(item_records)} item(s)\n",
-                encoding="utf-8",
-            )
-            return None, item_records, None
-
-        return self._foreach_failure(stage, failures, item_records, stage_log_path)
+        return item_records, failures
 
     def _run_foreach_item(
         self,
