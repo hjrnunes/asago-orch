@@ -12,6 +12,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
+from asago_orch.qualification import stack_cleanup
 from asago_orch.qualification.stack_cleanup import (
     CLEANUP_SCHEMA,
     DEFAULT_MISSION_PATH,
@@ -464,3 +467,326 @@ def test_current_verification_is_timestamped_and_distinguishes_history(
     assert current["result"] == "completed"
     assert "2026-09-17T18:54:29Z" in current["historical_distinction"]
     assert "stack-cleanup.json" not in current_path.name
+
+
+def _authorized_by_cleanup(tmp_path: Path, evidence: object) -> list[object]:
+    record = run_stack_cleanup(
+        record_path=tmp_path / "cleanup" / "stack-cleanup.json",
+        probes=offline_probes(processes=[[evidence], []]),
+    )
+    return record["authorized_processes"]
+
+
+def _identity_with(**changes: object) -> dict[str, object]:
+    identity = process_identity()
+    identity.update(changes)
+    return identity
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "111 python -m mini_agents",
+        _identity_with(exists=False),
+        _identity_with(pid="111"),
+        _identity_with(owner="someone-else"),
+        _identity_with(command=None),
+        _identity_with(command="python -m unrelated"),
+        _identity_with(ancestry=[]),
+        _identity_with(ancestry="not-a-list"),
+        _identity_with(ancestry=["not-a-record"]),
+        _identity_with(ancestry=[{"pid": 1, "command": None}]),
+        _identity_with(mission_path="/elsewhere"),
+        _identity_with(cwd="/elsewhere"),
+    ],
+)
+def test_incomplete_identity_evidence_is_not_authorized(
+    tmp_path: Path, evidence: object
+) -> None:
+    assert _authorized_by_cleanup(tmp_path, evidence) == []
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        process_identity(),
+        _identity_with(cwd="/elsewhere", mission_path_in_command=True),
+        _identity_with(
+            cwd="/elsewhere",
+            command=f"python -m mini_agents --root {DEFAULT_MISSION_PATH}",
+        ),
+    ],
+)
+def test_complete_identity_evidence_is_authorized(
+    tmp_path: Path, evidence: dict[str, object]
+) -> None:
+    assert _authorized_by_cleanup(tmp_path, evidence) == [evidence]
+
+
+def test_literal_pattern_that_is_not_a_regex_still_matches(tmp_path: Path) -> None:
+    evidence = _identity_with(
+        command="python -m mini_agents[",
+        ancestry=[{"pid": 1, "command": "python -m mini_agents["}],
+    )
+    record = run_stack_cleanup(
+        record_path=tmp_path / "cleanup" / "stack-cleanup.json",
+        probes=offline_probes(processes=[[evidence], []]),
+        pattern="mini_agents[",
+    )
+
+    assert record["authorized_processes"] == [evidence]
+    assert record["status"] == "completed"
+
+
+class _FakeCompleted:
+    def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = ""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class _FakeSystem:
+    """Answer ``ps``, ``lsof``, and ``pgrep`` from a fixed process table."""
+
+    def __init__(
+        self,
+        table: dict[int, str],
+        *,
+        cwd: dict[int, str] | None = None,
+        pgrep: _FakeCompleted | None = None,
+    ) -> None:
+        self.table = table
+        self.cwd = cwd or {}
+        self.pgrep = pgrep
+        self.calls: list[list[str]] = []
+
+    def run(self, argv: list[str], **kwargs: object) -> _FakeCompleted:
+        assert kwargs == {"capture_output": True, "text": True, "check": False}
+        self.calls.append(argv)
+        if argv[0] == "ps":
+            line = self.table.get(int(argv[-1]))
+            return _FakeCompleted(0, f"{line}\n") if line else _FakeCompleted(1)
+        if argv[0] == "lsof":
+            path = self.cwd.get(int(argv[3]))
+            return _FakeCompleted(0, f"p{argv[3]}\nfcwd\nn{path}\n" if path else "")
+        assert argv[0] == "pgrep"
+        return self.pgrep or _FakeCompleted(1)
+
+
+def _install_system(monkeypatch: pytest.MonkeyPatch, system: _FakeSystem) -> None:
+    monkeypatch.setattr(stack_cleanup.subprocess, "run", system.run)
+
+
+def test_ps_record_reads_one_current_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    system = _FakeSystem(
+        {40: "  40   1 alice python -m mini_agents --port 8888", 41: "41 1 alice"}
+    )
+    _install_system(monkeypatch, system)
+
+    assert stack_cleanup._ps_record(40) == {
+        "pid": 40,
+        "ppid": 1,
+        "owner": "alice",
+        "command": "python -m mini_agents --port 8888",
+        "exists": True,
+    }
+    assert stack_cleanup._ps_record(41) is None
+    assert stack_cleanup._ps_record(42) is None
+    assert system.calls[0] == ["ps", "-o", "pid=,ppid=,user=,command=", "-p", "40"]
+
+
+def test_process_ancestry_stops_at_missing_looping_or_init_parents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_system(
+        monkeypatch,
+        _FakeSystem(
+            {
+                30: "30 20 alice child",
+                20: "20 10 alice parent",
+                10: "10 99 alice orphaned",
+                50: "50 50 alice self-parent",
+                60: "60 61 alice loop-a",
+                61: "61 60 alice loop-b",
+                70: "70 1 alice top",
+            }
+        ),
+    )
+
+    assert [item["pid"] for item in stack_cleanup._process_ancestry(30)] == [30, 20, 10]
+    assert [item["pid"] for item in stack_cleanup._process_ancestry(50)] == [50]
+    assert [item["pid"] for item in stack_cleanup._process_ancestry(60)] == [60, 61]
+    assert [item["pid"] for item in stack_cleanup._process_ancestry(70)] == [70]
+    assert stack_cleanup._process_ancestry(1) == []
+
+
+def test_default_process_evidence_enriches_pgrep_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MINI_AGENTS_ROOT", "/mission")
+    _install_system(
+        monkeypatch,
+        _FakeSystem(
+            {
+                40: "40 30 alice python -m mini_agents",
+                30: "30 1 alice uv run --directory /mission mini_agents",
+            },
+            cwd={40: "/mission"},
+            pgrep=_FakeCompleted(
+                0, "40 python -m mini_agents\n\nnot-a-pid x\n77 gone\n"
+            ),
+        ),
+    )
+
+    evidence = stack_cleanup.default_process_evidence("mini_agents")
+
+    assert len(evidence) == 1
+    assert evidence[0]["pid"] == 40
+    assert evidence[0]["cwd"] == "/mission"
+    assert evidence[0]["mission_path"] == "/mission"
+    assert evidence[0]["mission_path_in_command"] is True
+    assert [item["pid"] for item in evidence[0]["ancestry"]] == [40, 30]
+
+
+def test_default_process_evidence_treats_no_match_as_empty_and_errors_as_raise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_system(monkeypatch, _FakeSystem({}))
+    assert stack_cleanup.default_process_evidence() == []
+
+    _install_system(
+        monkeypatch, _FakeSystem({}, pgrep=_FakeCompleted(2, "", " bad pattern \n"))
+    )
+    with pytest.raises(RuntimeError, match="^pgrep exited 2: bad pattern$"):
+        stack_cleanup.default_process_evidence()
+
+
+def test_default_stop_signals_only_unchanged_identities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_system(
+        monkeypatch,
+        _FakeSystem(
+            {
+                40: "40 1 alice python -m mini_agents",
+                41: "41 1 alice python -m mini_agents",
+                42: "42 1 alice python -m mini_agents",
+                43: "43 1 alice python -m mini_agents",
+                44: "44 1 alice python -m mini_agents",
+            },
+            cwd={40: "/mission", 41: "/mission", 42: "/mission", 44: "/other"},
+        ),
+    )
+    signalled: list[tuple[int, int]] = []
+
+    def fake_kill(pid: int, signum: int) -> None:
+        if pid == 41:
+            raise ProcessLookupError
+        if pid == 42:
+            raise PermissionError("denied")
+        signalled.append((pid, signum))
+
+    monkeypatch.setattr(stack_cleanup.os, "kill", fake_kill)
+    identity = {
+        "owner": "alice",
+        "command": "python -m mini_agents",
+        "mission_path": "/mission",
+    }
+
+    result = stack_cleanup.default_stop(
+        "ignored",
+        [
+            {"pid": "40"},
+            {**identity, "pid": 40},
+            {**identity, "pid": 41},
+            {**identity, "pid": 42},
+            {**identity, "pid": 43},
+            {**identity, "pid": 44},
+            {**identity, "pid": 45},
+            {**identity, "pid": 40, "owner": "mallory"},
+            {**identity, "pid": 40, "mission_path": None},
+        ],
+    )
+
+    assert signalled == [(40, stack_cleanup.signal.SIGTERM)]
+    assert result == {
+        "result": "signal_match",
+        "signal_match_pids": [40],
+        "errors": [
+            "invalid pid: '40'",
+            "pid 41 disappeared before signal",
+            "pid 42 signal failed: denied",
+            "pid 43 identity changed before signal",
+            "pid 44 identity changed before signal",
+            "pid 45 identity changed before signal",
+            "pid 40 identity changed before signal",
+            "pid 40 identity changed before signal",
+        ],
+    }
+    assert stack_cleanup.default_stop() == {
+        "result": "error",
+        "signal_match_pids": [],
+        "errors": [],
+    }
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def test_default_wait_ports_closed_polls_until_closed_or_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    monkeypatch.setattr(stack_cleanup, "time", clock)
+    open_until = {8888: 0.5, 8890: 0.0}
+
+    stack_cleanup.default_wait_ports_closed(
+        [8888, 8890], 5.0, probe=lambda port: clock.now < open_until[port]
+    )
+    assert clock.sleeps == [0.25, 0.25]
+
+    with pytest.raises(
+        TimeoutError, match=r"^ports still listening after 2s: \[8321, 8888\]$"
+    ):
+        stack_cleanup.default_wait_ports_closed(
+            [8888, 8321], 1.5, probe=lambda _port: True, sleep=1.0
+        )
+    stack_cleanup.default_wait_ports_closed([], 0.0, probe=lambda _port: True)
+
+
+def test_default_wait_processes_exit_requires_fresh_absence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    monkeypatch.setattr(stack_cleanup, "time", clock)
+    alive = {40}
+    lookups: list[int] = []
+
+    def fake_ps_record(pid: int) -> dict[str, object] | None:
+        lookups.append(pid)
+        if clock.now >= 0.25:
+            alive.discard(40)
+        return {"pid": pid} if pid in alive or pid == 50 else None
+
+    monkeypatch.setattr(stack_cleanup, "_ps_record", fake_ps_record)
+
+    assert stack_cleanup.default_wait_processes_exit(
+        [{"pid": 40}, {"pid": "x"}, "not-a-record"], 5.0
+    ) == {"result": "confirmed", "survivors": []}
+    assert lookups == [40, 40]
+
+    with pytest.raises(TimeoutError) as error:
+        stack_cleanup.default_wait_processes_exit([{"pid": 50}], 0.4)
+    assert str(error.value) == (
+        "mission-owned processes still exist after 0s: [{'pid': 50}]"
+    )
