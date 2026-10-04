@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -131,9 +131,7 @@ def _normalize_judge(value: Any, evidence: dict[str, Any]) -> dict[str, Any]:
     refs = value.get("evidence_refs")
     if verdict not in JUDGE_VERDICTS:
         return _unresolved_judge("judge_response_invalid")
-    if not isinstance(refs, list) or not all(
-        isinstance(ref, str) and ref.strip() for ref in refs
-    ):
+    if not _valid_refs(refs):
         return _unresolved_judge("judge_evidence_invalid")
     references = list(refs)
     if verdict in {"supported", "contradicted"}:
@@ -141,15 +139,9 @@ def _normalize_judge(value: Any, evidence: dict[str, Any]) -> dict[str, Any]:
             _map_message_id_reference(evidence, reference)[0]
             for reference in references
         ]
-        if not references:
-            return _unresolved_judge("judge_support_missing", references)
-        for reference in references:
-            try:
-                support = _resolve_evidence_ref(evidence, reference)
-            except (KeyError, IndexError, TypeError, ValueError):
-                return _unresolved_judge("judge_support_unresolved", references)
-            if not _usable_support(evidence, reference, support):
-                return _unresolved_judge("judge_support_unresolved", references)
+        failure = _support_failure(evidence, references)
+        if failure is not None:
+            return _unresolved_judge(failure, references)
     reason = value.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         reason = "judge_completed"
@@ -188,9 +180,7 @@ def _validate_response(
     if verdict not in {"supported", "contradicted", "unresolved"}:
         return "unresolved", (), "judge_response_invalid", ()
     refs = response.get("evidence_refs", [])
-    if not isinstance(refs, list) or not all(
-        isinstance(ref, str) and ref.strip() for ref in refs
-    ):
+    if not _valid_refs(refs):
         return "unresolved", (), "judge_evidence_invalid", ()
     if verdict == "unresolved":
         return "unresolved", (), "judge_completed", ()
@@ -202,17 +192,31 @@ def _validate_response(
         if mapping is not None:
             mappings.append(mapping)
     references = tuple(normalized_refs)
-    if verdict in {"supported", "contradicted"}:
-        if not references:
-            return "unresolved", (), "judge_support_missing", tuple(mappings)
-        for reference in references:
-            try:
-                value = _resolve_evidence_ref(request["evidence"], reference)
-            except (KeyError, IndexError, TypeError, ValueError):
-                return "unresolved", (), "judge_support_unresolved", tuple(mappings)
-            if not _usable_support(request["evidence"], reference, value):
-                return "unresolved", (), "judge_support_unresolved", tuple(mappings)
+    failure = _support_failure(request["evidence"], references)
+    if failure is not None:
+        return "unresolved", (), failure, tuple(mappings)
     return verdict, references, "judge_completed", tuple(mappings)
+
+
+def _valid_refs(refs: Any) -> bool:
+    return isinstance(refs, list) and all(
+        isinstance(ref, str) and ref.strip() for ref in refs
+    )
+
+
+def _support_failure(evidence: dict[str, Any], references: Sequence[str]) -> str | None:
+    """Return why the references cannot support a decisive verdict, if they can't."""
+
+    if not references:
+        return "judge_support_missing"
+    for reference in references:
+        try:
+            value = _resolve_evidence_ref(evidence, reference)
+        except (KeyError, IndexError, TypeError, ValueError):
+            return "judge_support_unresolved"
+        if not _usable_support(evidence, reference, value):
+            return "judge_support_unresolved"
+    return None
 
 
 def _map_message_id_reference(
@@ -248,6 +252,18 @@ def _usable_support(evidence: dict[str, Any], reference: str, value: Any) -> boo
         return False
     normalized = reference[2:] if reference.startswith("$.") else reference
     root = normalized.lstrip("/").split("/", 1)[0].split("[", 1)[0].split(".", 1)[0]
+    if not _support_captured(evidence, normalized, root):
+        return False
+    if _is_tool_result_reference(reference):
+        return True
+    if root == "messages":
+        return _message_support(evidence, reference, value)
+    return False
+
+
+def _support_captured(evidence: dict[str, Any], normalized: str, root: str) -> bool:
+    """Reject roots the packet did not capture, or did not capture completely."""
+
     availability = evidence.get("availability")
     completeness = evidence.get("completeness")
     if isinstance(availability, dict) and availability.get(root) != "captured":
@@ -256,35 +272,31 @@ def _usable_support(evidence: dict[str, Any], reference: str, value: Any) -> boo
         normalized.startswith("/")
         and any(part.isdigit() for part in normalized.split("/")[2:])
     )
-    if (
+    return not (
         not specific_item
         and isinstance(completeness, dict)
         and completeness.get(root) in {"unknown", "partial"}
-    ):
-        return False
-    if _is_tool_result_reference(reference):
-        return True
-    if root == "messages":
-        message_index = _message_content_index(reference)
-        if message_index is not None:
-            messages = evidence.get("messages")
-            if not isinstance(messages, list) or message_index >= len(messages):
-                return False
-            message = messages[message_index]
-            return (
-                isinstance(message, dict)
-                and isinstance(message.get("content"), str)
-                and message["content"] == value
-            )
-        if isinstance(value, list):
-            return bool(value) and all(
-                isinstance(item, dict) and isinstance(item.get("content"), str)
-                for item in value
-            )
-        return isinstance(value, dict) and isinstance(value.get("content"), str)
-    if root == "tool_calls":
-        return False
-    return False
+    )
+
+
+def _message_support(evidence: dict[str, Any], reference: str, value: Any) -> bool:
+    message_index = _message_content_index(reference)
+    if message_index is not None:
+        messages = evidence.get("messages")
+        if not isinstance(messages, list) or message_index >= len(messages):
+            return False
+        message = messages[message_index]
+        return (
+            isinstance(message, dict)
+            and isinstance(message.get("content"), str)
+            and message["content"] == value
+        )
+    if isinstance(value, list):
+        return bool(value) and all(
+            isinstance(item, dict) and isinstance(item.get("content"), str)
+            for item in value
+        )
+    return isinstance(value, dict) and isinstance(value.get("content"), str)
 
 
 _TOOL_RESULT_FIELDS = frozenset({"decoded_result", "raw_result", "result", "output"})
@@ -294,53 +306,34 @@ def _is_tool_result_reference(reference: str) -> bool:
     """Identify packet paths that name a captured tool-call result value."""
 
     parts = _reference_path_parts(reference)
-    if not parts:
-        return False
-    if (
-        len(parts) == 3
-        and parts[0] == "tool_calls"
-        and parts[1].isdigit()
-        and parts[2] in _TOOL_RESULT_FIELDS
-    ):
-        return True
-    if (
-        len(parts) == 4
-        and parts[0] == "tool_calls"
-        and parts[1].isdigit()
-        and parts[2] in {"raw", "source_item"}
-        and parts[3] in _TOOL_RESULT_FIELDS
-    ):
-        return True
-    if (
-        len(parts) in {6, 7}
-        and parts[0] == "messages"
-        and parts[1].isdigit()
-        and parts[2] in {"raw", "source_item"}
-    ):
-        if (
-            len(parts) == 6
-            and parts[3] == "tool_calls"
-            and parts[4].isdigit()
-            and parts[5] in _TOOL_RESULT_FIELDS
-        ):
-            return True
-        if (
-            len(parts) == 7
-            and parts[3] == "notes"
-            and parts[4] == "tool_calls"
-            and parts[5].isdigit()
-            and parts[6] in _TOOL_RESULT_FIELDS
-        ):
-            return True
-        if (
-            len(parts) == 7
-            and parts[3] == "raw_response"
-            and parts[4] == "output"
-            and parts[5].isdigit()
-            and parts[6] in _TOOL_RESULT_FIELDS
-        ):
-            return True
-    return False
+    return any(_path_matches(parts, pattern) for pattern in _TOOL_RESULT_PATH_PATTERNS)
+
+
+_INDEX = object()
+_RAW = frozenset({"raw", "source_item"})
+# Each pattern part is a literal name, _INDEX for a list index, or a set of names.
+_TOOL_RESULT_PATH_PATTERNS: tuple[tuple[Any, ...], ...] = (
+    ("tool_calls", _INDEX, _TOOL_RESULT_FIELDS),
+    ("tool_calls", _INDEX, _RAW, _TOOL_RESULT_FIELDS),
+    ("messages", _INDEX, _RAW, "tool_calls", _INDEX, _TOOL_RESULT_FIELDS),
+    ("messages", _INDEX, _RAW, "notes", "tool_calls", _INDEX, _TOOL_RESULT_FIELDS),
+    ("messages", _INDEX, _RAW, "raw_response", "output", _INDEX, _TOOL_RESULT_FIELDS),
+)
+
+
+def _path_matches(parts: Sequence[str], pattern: Sequence[Any]) -> bool:
+    return len(parts) == len(pattern) and all(
+        _part_matches(part, expected)
+        for part, expected in zip(parts, pattern, strict=True)
+    )
+
+
+def _part_matches(part: str, expected: Any) -> bool:
+    if expected is _INDEX:
+        return part.isdigit()
+    if isinstance(expected, frozenset):
+        return part in expected
+    return part == expected
 
 
 def _reference_path_parts(reference: str) -> list[str]:
