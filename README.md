@@ -14,7 +14,8 @@ uv run asago-orch doctor --target airbnb
 
 The hub owns pipeline order, stage selection, subprocess invocation, in-process
 boundaries, run records, output reuse, and the execution and scoring seams.
-Target adapters live under `src/asago_orch/targets/`. The
+Target start and stop live in `asago_orch.qualification` (`safe_lifecycle`
+and `run_recipe`). The
 `asago-scenario-generator` produces scenario meaning, the
 `asago-artifact-generator` authors target-free artifacts, and `mini-agents`
 provides the local evaluation targets. The orch-owned
