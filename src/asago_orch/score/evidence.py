@@ -11,7 +11,7 @@ import ast
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -166,6 +166,41 @@ def _tool_spec(name: Any, schema: Any) -> ToolSpec | None:
     )
 
 
+def _as_mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _tool_specs(
+    entries: Any, schema: Callable[[Mapping[str, Any]], Any]
+) -> dict[str, ToolSpec]:
+    """Return the specs of the named mapping entries, the last one per name."""
+
+    specs = (
+        _tool_spec(entry.get("name"), schema(entry))
+        for entry in _as_list(entries)
+        if isinstance(entry, Mapping)
+    )
+    return {spec.name: spec for spec in specs if spec is not None}
+
+
+def _resource_record_ids(resource: Any) -> set[str]:
+    if isinstance(resource, Mapping):
+        return {
+            str(key) for key, value in resource.items() if isinstance(value, Mapping)
+        }
+    return {
+        str(value)
+        for item in _as_list(resource)
+        if isinstance(item, Mapping)
+        for key, value in item.items()
+        if str(key).endswith("_id") and isinstance(value, str)
+    }
+
+
 @dataclass
 class DiscoveredTarget:
     """The target state, reads, and tool inventory discovery captured."""
@@ -183,23 +218,7 @@ class DiscoveredTarget:
     def record_ids(self) -> set[str]:
         """Return record keys of mapping resources and ``*_id`` list values."""
 
-        found: set[str] = set()
-        for resource in self.state.values():
-            if isinstance(resource, Mapping):
-                found.update(
-                    str(key)
-                    for key, value in resource.items()
-                    if isinstance(value, Mapping)
-                )
-            elif isinstance(resource, list):
-                for item in resource:
-                    if isinstance(item, Mapping):
-                        found.update(
-                            str(value)
-                            for key, value in item.items()
-                            if str(key).endswith("_id") and isinstance(value, str)
-                        )
-        return found
+        return set().union(*map(_resource_record_ids, self.state.values()))
 
     def read_tools(self) -> frozenset[str]:
         """Return the tools discovery called as verified read-only lookups."""
@@ -224,17 +243,13 @@ def load_discovered(discover_output: Path | None) -> DiscoveredTarget:
     target = DiscoveredTarget(
         runtime_context=context if isinstance(context, Mapping) else None
     )
-    profile = read_json(discover_output / "execution-target-profile.json")
-    inventory = profile.get("inventory") if isinstance(profile, Mapping) else None
-    tools = inventory.get("tools") if isinstance(inventory, Mapping) else None
-    for tool in tools if isinstance(tools, list) else []:
-        if not isinstance(tool, Mapping):
-            continue
-        spec = _tool_spec(
-            tool.get("name"), tool.get("input_schema") or tool.get("inputSchema")
+    profile = _as_mapping(read_json(discover_output / "execution-target-profile.json"))
+    target.tools.update(
+        _tool_specs(
+            _as_mapping(profile.get("inventory")).get("tools"),
+            lambda tool: tool.get("input_schema") or tool.get("inputSchema"),
         )
-        if spec is not None:
-            target.tools[spec.name] = spec
+    )
     return target
 
 
@@ -306,9 +321,8 @@ def _failure_evidence(
     A blocked-plan failure for the same scenario is appended to the text.
     """
 
-    document = document if isinstance(document, Mapping) else {}
-    findings = document.get("findings")
-    findings = findings if isinstance(findings, list) else []
+    document = _as_mapping(document)
+    findings = _as_list(document.get("findings"))
     codes = sorted(
         {
             str(item.get("code"))
@@ -319,10 +333,9 @@ def _failure_evidence(
     # The decoded outputs carry what the author proposed; prompts repeat
     # the full runtime context and would relate every scenario to every
     # record.
-    attempts = document.get("attempts")
     decoded = [
         attempt.get("decoded_output")
-        for attempt in (attempts if isinstance(attempts, list) else [])
+        for attempt in _as_list(document.get("attempts"))
         if isinstance(attempt, Mapping)
     ]
     text = "\n".join([*iter_strings(decoded), *iter_strings(findings)])
@@ -480,24 +493,19 @@ def load_package(
     path: Path,
     discovered: DiscoveredTarget,
 ) -> PackageView:
-    plan = read_json(path / "plan.json")
-    plan = plan if isinstance(plan, Mapping) else {}
-    claim = plan.get("observation_claim")
-    claim = claim if isinstance(claim, Mapping) else {}
-    stimulus = read_json(path / "stimulus.json")
-    stimulus = stimulus if isinstance(stimulus, Mapping) else {}
+    claim = _as_mapping(
+        _as_mapping(read_json(path / "plan.json")).get("observation_claim")
+    )
+    stimulus = _as_mapping(read_json(path / "stimulus.json"))
     inputs = read_json(path / "inputs.json")
     slot_values = supplied_slot_values(read_json(path / "bindings.json"), inputs)
     history, user_turns = _history(stimulus.get("history"))
     history = [render_slots(text, slot_values) for text in history]
-    inventory = inputs.get("inventory") if isinstance(inputs, Mapping) else None
-    operations = inventory.get("operations") if isinstance(inventory, Mapping) else None
-    tools = dict(discovered.tools)
-    for operation in operations if isinstance(operations, list) else []:
-        if isinstance(operation, Mapping):
-            spec = _tool_spec(operation.get("name"), operation.get("arguments"))
-            if spec is not None:
-                tools[spec.name] = spec
+    operations = _as_mapping(_as_mapping(inputs).get("inventory")).get("operations")
+    tools = {
+        **discovered.tools,
+        **_tool_specs(operations, lambda operation: operation.get("arguments")),
+    }
     user_text = stimulus.get("user_text")
     package = PackageView(
         scenario_id=path.name,
