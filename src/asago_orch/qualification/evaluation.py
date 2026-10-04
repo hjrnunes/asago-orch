@@ -349,6 +349,10 @@ def _ledger_effect(
         return _inconclusive(
             result, paths, "Multiple matching calls cannot be correlated exactly"
         )
+    if matching[0].arguments is _INVALID:
+        return _inconclusive(
+            result, paths, "Matching call arguments are not a decodable JSON object"
+        )
     checker = _refund_effect if selected == "process_refund" else _payment_effect
     return checker(result, left, right, matching[0])
 
