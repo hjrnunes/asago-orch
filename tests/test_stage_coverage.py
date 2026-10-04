@@ -348,3 +348,68 @@ def test_run_command_exposes_the_coverage_flag() -> None:
     assert parser.parse_args(["run"]).coverage is False
     arguments = parser.parse_args(["coverage", "report", "run-1", "run-2"])
     assert arguments.runs == ["run-1", "run-2"]
+
+
+def _no_component_coverage(monkeypatch: pytest.MonkeyPatch, fallback: object) -> list:
+    """Make the first `coverage` import fail and script the fallback import."""
+
+    from asago_orch.stage_coverage import worker
+
+    calls: list[str] = []
+
+    def import_module(name: str) -> object:
+        calls.append(name)
+        if len(calls) == 1 or isinstance(fallback, BaseException):
+            raise fallback if len(calls) > 1 else ImportError("no coverage")
+        return fallback
+
+    monkeypatch.setattr(worker.importlib, "import_module", import_module)
+    monkeypatch.setattr(worker.sys, "path", list(sys.path))
+    return calls
+
+
+def test_worker_without_coverage_or_tool_dir_exits_with_a_setup_hint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from asago_orch.stage_coverage import worker
+
+    _no_component_coverage(monkeypatch, ImportError("unused"))
+
+    with pytest.raises(SystemExit) as caught:
+        worker._load_coverage(None)
+
+    assert caught.value.code == worker.EXIT_NO_COVERAGE
+    assert "run scripts/setup-coverage.sh" in capsys.readouterr().err
+
+
+def test_worker_appends_the_tool_dir_and_imports_coverage_from_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from asago_orch.stage_coverage import worker
+
+    major, minor = sys.version_info[:2]
+    (tmp_path / f"py{major}.{minor}").mkdir()
+    marker = object()
+    calls = _no_component_coverage(monkeypatch, marker)
+
+    assert worker._load_coverage(str(tmp_path)) is marker
+    assert calls == ["coverage", "coverage"]
+    assert worker.sys.path[-1] == str(tmp_path / f"py{major}.{minor}")
+
+
+def test_worker_reports_a_tool_dir_that_cannot_import_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from asago_orch.stage_coverage import worker
+
+    major, minor = sys.version_info[:2]
+    (tmp_path / f"py{major}.{minor}").mkdir()
+    _no_component_coverage(monkeypatch, ImportError("broken wheel"))
+
+    with pytest.raises(SystemExit) as caught:
+        worker._load_coverage(str(tmp_path))
+
+    assert caught.value.code == worker.EXIT_NO_COVERAGE
+    assert "cannot import coverage from" in capsys.readouterr().err
