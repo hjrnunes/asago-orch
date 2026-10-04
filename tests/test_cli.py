@@ -383,3 +383,283 @@ def test_doctor_tool_check_reports_missing_runtime_and_wrong_revision(
     assert state.startswith("REVISION")
     assert "expected " + "0" * 40 in problem
     assert warning is None
+
+
+GOLD_TEXT = "\n".join(
+    f"line {index} of the gold answer about refunds and approvals"
+    for index in range(30)
+)
+
+
+def _bundle_config(tmp_path: Path, *, leak: bool = False, tools: bool = False) -> Path:
+    """Write a contract config with one target bundle, a gold set, and a tool."""
+
+    config_path = _contract_config(tmp_path)
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    bundle = tmp_path / "data" / "targets" / "demo"
+    bundle.mkdir(parents=True)
+    names = {
+        "use_case": "use-case.txt",
+        "risk_extraction": "risk-extraction.json",
+        "sssom": "sssom.tsv",
+        "qualification_facts": "qualification-facts.yaml",
+        "runtime_contract": "runtime-contract.json",
+    }
+    for name in names.values():
+        (bundle / name).write_text(name, encoding="utf-8")
+    if leak:
+        (bundle / "use-case.txt").write_text(GOLD_TEXT, encoding="utf-8")
+    (bundle / "target.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "target-bundle-v1",
+                "target": "demo",
+                "inputs": {key: f"demo/{name}" for key, name in names.items()},
+            }
+        ),
+        encoding="utf-8",
+    )
+    gold = tmp_path / "data" / "gold" / "demo"
+    gold.mkdir(parents=True)
+    (gold / "gold-cases.yaml").write_text(GOLD_TEXT, encoding="utf-8")
+    document["gold_dir"] = "data/gold"
+    document["gold_guard"] = {"answers": ["*/gold-cases.yaml"]}
+    document["target_bundles"] = {"root": "data/targets"}
+    if tools:
+        document["tools"] = {
+            "garak": {
+                "repository": "https://example.invalid/garak.git",
+                "revision": "0" * 40,
+                "checkout": str(tmp_path / "absent-checkout"),
+                "checkout_env": "ASAGO_ORCH_TEST_UNSET_CHECKOUT",
+                "interpreter": str(tmp_path / "absent" / "python"),
+                "interpreter_env": "ASAGO_ORCH_TEST_UNSET_PYTHON",
+            }
+        }
+    config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return config_path
+
+
+def _doctor(config_path: Path, tmp_path: Path, *extra: str) -> int:
+    args = build_parser().parse_args(
+        [
+            "doctor",
+            "--config",
+            str(config_path),
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            *extra,
+        ]
+    )
+    return command_doctor(args)
+
+
+def test_doctor_checks_the_selected_target_bundle(tmp_path: Path, capsys) -> None:
+    config_path = _bundle_config(tmp_path)
+
+    assert _doctor(config_path, tmp_path, "--target", "demo") == 0
+
+    output = capsys.readouterr().out
+    assert "target bundle: demo (6 files)" in output
+    assert "gold guard: clean (1 answer files checked)" in output
+
+
+def test_doctor_reports_an_unknown_target(tmp_path: Path, capsys) -> None:
+    config_path = _bundle_config(tmp_path)
+
+    assert _doctor(config_path, tmp_path, "--target", "nope") == 1
+
+    output = capsys.readouterr().out
+    assert "target bundle 'nope' is missing" in output
+    assert "target bundle:" not in output
+
+
+def test_doctor_scans_every_bundle_for_gold_text(tmp_path: Path, capsys) -> None:
+    config_path = _bundle_config(tmp_path, leak=True)
+
+    assert _doctor(config_path, tmp_path) == 1
+
+    output = capsys.readouterr().out
+    assert "target bundle: all (6 files)" in output
+    assert "gold guard: 2 match(es)" in output
+    assert "gold guard raw_sha256 match" in output
+    assert "use-case.txt matches corpus file demo/gold-cases.yaml" in output
+
+
+def test_doctor_warns_about_missing_tools_and_abandoned_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    from asago_orch.run import abandoned
+
+    monkeypatch.setattr(abandoned, "list_processes", lambda: [])
+    config_path = _bundle_config(tmp_path, tools=True)
+    stage = tmp_path / "runs" / "run-dead" / "stages" / "generate" / "stage.json"
+    stage.parent.mkdir(parents=True)
+    stage.write_text(json.dumps({"id": "generate", "status": "running"}))
+
+    assert _doctor(config_path, tmp_path) == 0
+
+    output = capsys.readouterr().out
+    assert "tool garak      000000000000… MISSING" in output
+    assert "abandoned stage records: 1 (left unchanged)" in output
+    assert "run-dead/generate running, no live orch process" in output
+    assert "2 warning(s):" in output
+    assert "setup-garak.sh" in output
+    assert "1 stage record(s) say running with no live orch process" in output
+    assert output.rstrip().endswith("environment ok")
+
+
+def _run_args(config_path: Path, tmp_path: Path, *extra: str):
+    return build_parser().parse_args(
+        [
+            "run",
+            "--config",
+            str(config_path),
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            *extra,
+        ]
+    )
+
+
+def test_run_reuses_a_source_run_named_by_id(tmp_path: Path, capsys) -> None:
+    config_path = _contract_config(tmp_path)
+    assert command_run(_run_args(config_path, tmp_path, "--run-id", "src")) == 0
+
+    args = _run_args(
+        config_path,
+        tmp_path,
+        "--run-id",
+        "resumed",
+        "--from",
+        "probe",
+        "--reuse",
+        "src",
+    )
+    assert command_run(args) == 0
+
+    run = json.loads((tmp_path / "runs" / "resumed" / "run.json").read_text())
+    assert run["reused_from"] == "src"
+    assert "outcome: succeeded" in capsys.readouterr().out
+
+
+def test_run_rejects_an_unreadable_reuse_source(tmp_path: Path) -> None:
+    config_path = _contract_config(tmp_path)
+    args = _run_args(config_path, tmp_path, "--from", "probe", "--reuse", "nope")
+
+    with pytest.raises(SystemExit, match="cannot read --reuse run"):
+        command_run(args)
+
+
+def test_run_coverage_reports_a_stage_range_error(tmp_path: Path) -> None:
+    config_path = _contract_config(tmp_path)
+    args = _run_args(config_path, tmp_path, "--coverage", "--to", "nope")
+
+    with pytest.raises(SystemExit, match="error: unknown stage 'nope'"):
+        command_run(args)
+
+
+def test_run_records_the_covered_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import asago_orch.__main__ as cli
+
+    prepared: list[list[str]] = []
+
+    class Coverage:
+        probes = {"probe": object()}
+
+        def covers(self, stage_id: str) -> bool:
+            return False
+
+    def prepare(config, stage_ids, *, tool_dir):
+        prepared.append(list(stage_ids))
+        return Coverage()
+
+    monkeypatch.setattr(cli, "prepare_coverage", prepare)
+    config_path = _contract_config(tmp_path)
+
+    assert (
+        command_run(_run_args(config_path, tmp_path, "--run-id", "cov", "--coverage"))
+        == 0
+    )
+
+    run = json.loads((tmp_path / "runs" / "cov" / "run.json").read_text())
+    assert prepared == [["probe"]]
+    assert "stage coverage: probe" in run["notes"]
+
+
+def _fake_coverage_report(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
+    import asago_orch.__main__ as cli
+
+    calls: list[list[Path]] = []
+
+    def build(config, run_dirs, *, tool_dir):
+        calls.append(list(run_dirs))
+        if any(path.name == "broken" for path in run_dirs):
+            raise cli.CoverageReportError("cannot combine broken")
+        return {"runs": [str(path) for path in run_dirs]}
+
+    def write(report, out_dir):
+        return out_dir / "coverage.json", out_dir / "summary.txt"
+
+    monkeypatch.setattr(cli, "build_coverage_report", build)
+    monkeypatch.setattr(cli, "write_coverage_report", write)
+    monkeypatch.setattr(cli, "render_coverage_summary", lambda report: "summary\n")
+    return calls
+
+
+def test_coverage_report_resolves_run_ids_under_the_runs_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    from asago_orch.__main__ import main
+
+    calls = _fake_coverage_report(monkeypatch)
+    config_path = _contract_config(tmp_path)
+    runs = tmp_path / "runs"
+    (runs / "run-1").mkdir(parents=True)
+
+    status = main(
+        [
+            "coverage",
+            "report",
+            "--config",
+            str(config_path),
+            "--runs-dir",
+            str(runs),
+            "run-1",
+            "not-a-run",
+            str(tmp_path / "elsewhere"),
+        ]
+    )
+
+    assert status == 0
+    assert calls == [[runs / "run-1", Path("not-a-run"), tmp_path / "elsewhere"]]
+    default_out = tmp_path / ".runtime" / "coverage-report"
+    assert capsys.readouterr().out == (
+        "summary\n"
+        f"json:    {default_out / 'coverage.json'}\n"
+        f"summary: {default_out / 'summary.txt'}\n"
+    )
+
+
+def test_coverage_report_turns_report_errors_into_an_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from asago_orch.__main__ import main
+
+    _fake_coverage_report(monkeypatch)
+    config_path = _contract_config(tmp_path)
+
+    with pytest.raises(SystemExit, match="error: cannot combine broken"):
+        main(
+            [
+                "coverage",
+                "report",
+                "--config",
+                str(config_path),
+                "--out",
+                str(tmp_path / "out"),
+                "broken",
+            ]
+        )

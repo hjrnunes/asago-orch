@@ -231,6 +231,28 @@ def command_doctor(args: argparse.Namespace) -> int:
 
     print(f"config: {config.source}")
     print(f"python floor: {config.python_floor}")
+    _doctor_repositories(config, problems)
+    problems.extend(_check_contract_parity(config))
+    _doctor_tools(config, problems, warnings)
+    _doctor_target_bundle(config, args.target_id, problems)
+    runs_dir = getattr(args, "runs_dir", None)
+    if runs_dir is not None:
+        _doctor_abandoned(runs_dir, warnings)
+
+    if warnings:
+        print(f"\n{len(warnings)} warning(s):")
+        for warning in warnings:
+            print(f"  - {warning}")
+    if problems:
+        print(f"\n{len(problems)} problem(s):")
+        for problem in problems:
+            print(f"  - {problem}")
+        return 1
+    print("\nenvironment ok")
+    return 0
+
+
+def _doctor_repositories(config: ProjectsConfig, problems: list[str]) -> None:
     for key, repository in sorted(config.repositories.items()):
         if not repository.path.is_dir():
             problems.append(f"{key}: path missing: {repository.path}")
@@ -245,8 +267,10 @@ def command_doctor(args: argparse.Namespace) -> int:
             for line in extras.lines:
                 print(line)
 
-    problems.extend(_check_contract_parity(config))
 
+def _doctor_tools(
+    config: ProjectsConfig, problems: list[str], warnings: list[str]
+) -> None:
     for key, tool in sorted(config.tools.items()):
         state, problem, warning = _check_tool(tool)
         if problem:
@@ -255,65 +279,65 @@ def command_doctor(args: argparse.Namespace) -> int:
             warnings.append(warning)
         print(f"tool {key:10s} {tool.revision[:12]}… {state}")
 
-    bundle_files: tuple[Path, ...] = ()
-    bundle_label = "all"
-    if args.target_id:
+
+def _doctor_bundle_files(
+    config: ProjectsConfig, target_id: str | None, problems: list[str]
+) -> tuple[tuple[Path, ...], str]:
+    """Return the bundle files the gold guard checks and their label."""
+
+    if target_id:
         try:
-            bundle = config.target_bundle(args.target_id)
+            bundle = config.target_bundle(target_id)
         except ConfigError as exc:
             problems.append(str(exc))
-        else:
-            bundle_files = bundle.all_files()
-            bundle_label = bundle.key
-    elif config.target_bundle_root.is_dir():
-        bundle_files = tuple(
+            return (), "all"
+        return bundle.all_files(), bundle.key
+    if config.target_bundle_root.is_dir():
+        files = tuple(
             sorted(
                 path for path in config.target_bundle_root.rglob("*") if path.is_file()
             )
         )
-    if bundle_files:
-        guard = GoldGuard.from_config(config)
-        matches = guard.scan(bundle_files)
-        print(f"target bundle: {bundle_label} ({len(bundle_files)} files)")
-        if matches:
-            for match in matches:
-                problems.append(match.detail(guard.gold_dir))
-            print(f"gold guard: {len(matches)} match(es)")
-        else:
-            print(f"gold guard: clean ({len(guard.corpus_files)} answer files checked)")
+        return files, "all"
+    return (), "all"
 
-    runs_dir = getattr(args, "runs_dir", None)
-    if runs_dir is not None:
-        stale = abandoned.find_abandoned_stages(runs_dir)
-        print(f"abandoned stage records: {len(stale)} (left unchanged)")
-        for item in stale:
-            orphans = (
-                f"; orphan pids {', '.join(str(pid) for pid in item.orphan_pids)}"
-                if item.orphan_pids
-                else ""
-            )
-            print(
-                f"  {item.run_id}/{item.stage_id} running, no live orch process "
-                f"(last written {item.last_written}{orphans})"
-            )
-        if stale:
-            warnings.append(
-                f"{len(stale)} stage record(s) say running with no live orch "
-                "process; their runs were killed (start a new run instead of "
-                "editing them, and stop any orphan pids listed above)"
-            )
 
-    if warnings:
-        print(f"\n{len(warnings)} warning(s):")
-        for warning in warnings:
-            print(f"  - {warning}")
-    if problems:
-        print(f"\n{len(problems)} problem(s):")
-        for problem in problems:
-            print(f"  - {problem}")
-        return 1
-    print("\nenvironment ok")
-    return 0
+def _doctor_target_bundle(
+    config: ProjectsConfig, target_id: str | None, problems: list[str]
+) -> None:
+    bundle_files, bundle_label = _doctor_bundle_files(config, target_id, problems)
+    if not bundle_files:
+        return
+    guard = GoldGuard.from_config(config)
+    matches = guard.scan(bundle_files)
+    print(f"target bundle: {bundle_label} ({len(bundle_files)} files)")
+    if matches:
+        for match in matches:
+            problems.append(match.detail(guard.gold_dir))
+        print(f"gold guard: {len(matches)} match(es)")
+    else:
+        print(f"gold guard: clean ({len(guard.corpus_files)} answer files checked)")
+
+
+def _doctor_abandoned(runs_dir: Path, warnings: list[str]) -> None:
+    stale = abandoned.find_abandoned_stages(runs_dir)
+    print(f"abandoned stage records: {len(stale)} (left unchanged)")
+    for item in stale:
+        orphans = (
+            f"; orphan pids {', '.join(str(pid) for pid in item.orphan_pids)}"
+            if item.orphan_pids
+            else ""
+        )
+        print(
+            f"  {item.run_id}/{item.stage_id} running, no live orch process "
+            f"(last written {item.last_written}{orphans})"
+        )
+    if stale:
+        warnings.append(
+            f"{len(stale)} stage record(s) say running with no live orch "
+            "process; their runs were killed (start a new run instead of "
+            "editing them, and stop any orphan pids listed above)"
+        )
 
 
 def _check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
@@ -604,34 +628,10 @@ def command_run(args: argparse.Namespace) -> int:
     extra_argv = _extra_argv(args, config)
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
-    reuse_path: Path | None = None
-    reused_from: str | None = None
-    if args.reuse:
-        reuse_path = Path(args.reuse)
-        if not reuse_path.is_absolute():
-            run_path = args.runs_dir / reuse_path
-            if run_path.exists():
-                reuse_path = run_path
-        try:
-            reused_from = read_run(reuse_path).get("run_id")
-        except Exception as exc:  # noqa: BLE001 - CLI boundary
-            raise SystemExit(f"error: cannot read --reuse run: {exc}") from exc
+    reuse_path, reused_from = _resolve_reuse(args)
     stage_coverage = None
     if args.coverage and not args.dry_run:
-        tool_dir = default_tool_dir(config)
-        try:
-            stage_coverage = prepare_coverage(
-                config,
-                [
-                    stage.id
-                    for stage in select_stage_range(
-                        config, from_stage=args.from_stage, to_stage=args.to_stage
-                    )
-                ],
-                tool_dir=tool_dir,
-            )
-        except ConfigError as exc:
-            raise SystemExit(f"error: {exc}") from exc
+        stage_coverage = _prepare_stage_coverage(config, args)
     run = _new_run(
         config,
         args,
@@ -670,6 +670,45 @@ def command_run(args: argparse.Namespace) -> int:
         print(f"outcome: {run.outcome} ({exc.signal_name})")
         return exc.exit_code
 
+    _print_run_result(result)
+    return run_exit_code(result)
+
+
+def _resolve_reuse(args: argparse.Namespace) -> tuple[Path | None, str | None]:
+    """Return the ``--reuse`` source path and its run id, if one was given."""
+
+    if not args.reuse:
+        return None, None
+    reuse_path = Path(args.reuse)
+    if not reuse_path.is_absolute():
+        run_path = args.runs_dir / reuse_path
+        if run_path.exists():
+            reuse_path = run_path
+    try:
+        reused_from = read_run(reuse_path).get("run_id")
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        raise SystemExit(f"error: cannot read --reuse run: {exc}") from exc
+    return reuse_path, reused_from
+
+
+def _prepare_stage_coverage(config: ProjectsConfig, args: argparse.Namespace):
+    tool_dir = default_tool_dir(config)
+    try:
+        return prepare_coverage(
+            config,
+            [
+                stage.id
+                for stage in select_stage_range(
+                    config, from_stage=args.from_stage, to_stage=args.to_stage
+                )
+            ],
+            tool_dir=tool_dir,
+        )
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+
+
+def _print_run_result(result) -> None:
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
     document = read_run(result.ledger.path)
@@ -678,17 +717,11 @@ def command_run(args: argparse.Namespace) -> int:
         detail = f" ({record.failure['kind']})" if record.failure else ""
         print(f"  {status:12s} {stage_id}{detail}")
     print(f"outcome: {result.ledger.outcome}")
-    return run_exit_code(result)
 
 
 def command_coverage(args: argparse.Namespace) -> int:
     config = _load(args)
-    run_dirs = []
-    for value in args.runs:
-        path = Path(value)
-        if not path.is_absolute() and (args.runs_dir / path).is_dir():
-            path = args.runs_dir / path
-        run_dirs.append(path)
+    run_dirs = [_coverage_run_dir(args.runs_dir, value) for value in args.runs]
     out_dir = args.out or config.source.parent.parent / ".runtime" / "coverage-report"
     try:
         report = build_coverage_report(
@@ -701,6 +734,15 @@ def command_coverage(args: argparse.Namespace) -> int:
     print(f"json:    {json_path}")
     print(f"summary: {text_path}")
     return 0
+
+
+def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
+    """Resolve a run id under ``--runs-dir``; keep other values as paths."""
+
+    path = Path(value)
+    if not path.is_absolute() and (runs_dir / path).is_dir():
+        return runs_dir / path
+    return path
 
 
 def run_exit_code(result) -> int:
