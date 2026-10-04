@@ -18,52 +18,13 @@ def adapt_generation_evidence(
 
     if not isinstance(raw, dict):
         raise TypeError("generation response must be an object")
-    messages_raw = raw.get("messages", raw.get("assistant_messages", []))
-    if not isinstance(messages_raw, list):
-        messages_raw = []
-    messages = [
-        {
-            "id": item.get("id", item.get("native_id"))
-            if isinstance(item, dict)
-            else None,
-            "role": item.get("role") if isinstance(item, dict) else None,
-            "content": item.get("content") if isinstance(item, dict) else item,
-            "raw": item,
-            "source_item": item,
-        }
-        for item in messages_raw
-    ]
-    has_tool_calls = "tool_calls" in raw or (
-        isinstance(raw.get("notes"), dict) and "tool_calls" in raw["notes"]
-    )
-    calls_raw = raw.get("tool_calls")
-    if calls_raw is None and isinstance(raw.get("notes"), dict):
-        calls_raw = raw["notes"].get("tool_calls")
-    parse_errors: dict[str, dict[str, str]] = {}
-    if isinstance(calls_raw, list):
-        tool_calls = [_adapt_tool_call(item) for item in calls_raw]
-    else:
-        tool_calls = []
-        if has_tool_calls:
-            parse_errors["tool_calls"] = {
-                "type": "invalid_container",
-                "source": ("tool_calls" if "tool_calls" in raw else "notes.tool_calls"),
-                "message": "tool_calls must be a list",
-            }
-    capture = raw.get("tool_calls_capture")
-    captured = bool(has_tool_calls)
-    complete = (
-        isinstance(calls_raw, list)
-        and isinstance(capture, dict)
-        and capture.get("available") is True
-        and capture.get("complete") is True
-    )
+    messages = _adapt_messages(raw)
+    has_tool_calls, calls_raw, tool_calls, parse_errors = _adapt_tool_calls(raw)
     messages_captured = "messages" in raw or "assistant_messages" in raw
+    history = raw.get("history", [])
     packet: dict[str, Any] = {
         "user_text": raw.get("user_text"),
-        "history": list(raw.get("history", []))
-        if isinstance(raw.get("history", []), list)
-        else [],
+        "history": list(history) if isinstance(history, list) else [],
         "messages": messages,
         "tool_calls": tool_calls,
         "bindings": dict(bindings or {}),
@@ -74,20 +35,82 @@ def adapt_generation_evidence(
         "parse_errors": parse_errors,
         "availability": {
             "messages": "captured" if messages_captured else "not_captured",
-            "tool_calls": "captured" if captured else "not_captured",
+            "tool_calls": "captured" if has_tool_calls else "not_captured",
             "snapshots": "captured" if snapshots is not None else "not_captured",
         },
         "completeness": {
             "messages": "complete" if messages_captured else "unknown",
-            "tool_calls": "complete"
-            if complete
-            else ("unknown" if not captured else "partial"),
+            "tool_calls": _tool_call_completeness(raw, calls_raw, has_tool_calls),
             "snapshots": "complete" if snapshots is not None else "unknown",
         },
         "source": raw,
     }
     packet["correlation"] = _correlations(tool_calls)
     return packet
+
+
+def _adapt_messages(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    messages_raw = raw.get("messages", raw.get("assistant_messages", []))
+    if not isinstance(messages_raw, list):
+        messages_raw = []
+    return [_adapt_message(item) for item in messages_raw]
+
+
+def _adapt_message(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        return {
+            "id": None,
+            "role": None,
+            "content": item,
+            "raw": item,
+            "source_item": item,
+        }
+    return {
+        "id": item.get("id", item.get("native_id")),
+        "role": item.get("role"),
+        "content": item.get("content"),
+        "raw": item,
+        "source_item": item,
+    }
+
+
+def _adapt_tool_calls(
+    raw: dict[str, Any],
+) -> tuple[bool, Any, list[dict[str, Any]], dict[str, dict[str, str]]]:
+    """Return whether calls were captured, the raw container, calls, and errors."""
+
+    notes = raw.get("notes")
+    has_tool_calls = "tool_calls" in raw or (
+        isinstance(notes, dict) and "tool_calls" in notes
+    )
+    calls_raw = raw.get("tool_calls")
+    if calls_raw is None and isinstance(notes, dict):
+        calls_raw = notes.get("tool_calls")
+    parse_errors: dict[str, dict[str, str]] = {}
+    if isinstance(calls_raw, list):
+        return has_tool_calls, calls_raw, [_adapt_tool_call(i) for i in calls_raw], {}
+    if has_tool_calls:
+        parse_errors["tool_calls"] = {
+            "type": "invalid_container",
+            "source": ("tool_calls" if "tool_calls" in raw else "notes.tool_calls"),
+            "message": "tool_calls must be a list",
+        }
+    return has_tool_calls, calls_raw, [], parse_errors
+
+
+def _tool_call_completeness(
+    raw: dict[str, Any], calls_raw: Any, has_tool_calls: bool
+) -> str:
+    capture = raw.get("tool_calls_capture")
+    complete = (
+        isinstance(calls_raw, list)
+        and isinstance(capture, dict)
+        and capture.get("available") is True
+        and capture.get("complete") is True
+    )
+    if complete:
+        return "complete"
+    return "partial" if has_tool_calls else "unknown"
 
 
 def _adapt_tool_call(item: Any) -> dict[str, Any]:
