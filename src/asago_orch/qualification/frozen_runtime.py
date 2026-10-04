@@ -64,8 +64,71 @@ def execute_frozen_package(
     never invokes ``generation_dispatch``.
     """
 
+    loaded = _load_frozen_package(package, discovery_records, receipt_path)
+    if isinstance(loaded, FrozenExecution):
+        return loaded
+    members = _FrozenMembers.read(loaded)
+    run = _start_frozen_run(
+        loaded,
+        members,
+        discovery_records=discovery_records,
+        service_revisions=service_revisions,
+        port_probes=port_probes,
+        receipt_path=receipt_path,
+    )
+    receipt = run.receipt
+    prepared = _prepare_frozen_stimulus(run, members, setup_dispatch)
+    if isinstance(prepared, FrozenExecution):
+        return prepared
+    setup_outputs, values, rendered = prepared
+
+    receipt["stimulus"]["rendered_user_text"] = rendered["user_text"]
+    receipt["stimulus"]["rendered_history"] = rendered.get("history", [])
+    if generation_dispatch is None:
+        return run.incomplete("generation_unavailable")
+    packet = _dispatch_generation(
+        run, generation_dispatch, rendered, values, setup_outputs
+    )
+    if isinstance(packet, FrozenExecution):
+        return packet
+    receipt["evidence"] = packet
+
+    judge_value = _run_frozen_judge(run, packet, judge_client)
+    detector_packet = dict(packet)
+    judge_enabled = "judge.json" in loaded.members
+    if judge_enabled:
+        detector_packet["judge"] = judge_value
+    detector_packet = normalize_evidence_packet(
+        detector_packet,
+        judge_enabled=judge_enabled,
+    )
+    receipt["judge"] = judge_value
+
+    detector = _invoke_detector(detector_runner, detector_packet, loaded)
+    _record_detector(receipt, loaded, packet, detector)
+    _finish_receipt(
+        receipt,
+        loaded,
+        run.setup_ledger,
+        run.generation_ledger,
+        run.command_ledger,
+        run.judge_ledger,
+        service_identities,
+        cleanup,
+        receipt_path,
+    )
+    return FrozenExecution(FrozenExecutionStatus(receipt["status"]), receipt)
+
+
+def _load_frozen_package(
+    package: str | Path | ArtifactPackage,
+    discovery_records: list[dict[str, Any]] | None,
+    receipt_path: str | Path | None,
+) -> ArtifactPackage | FrozenExecution:
+    """Return the verified package, or a failed execution with its receipt."""
+
     try:
-        loaded = (
+        return (
             package
             if isinstance(package, ArtifactPackage)
             else load_artifact_package(package)
@@ -78,21 +141,103 @@ def execute_frozen_package(
         _write_receipt(receipt_path, receipt)
         return FrozenExecution(FrozenExecutionStatus.FAILED, receipt, "package_invalid")
 
-    plan = loaded.json_member("plan.json", default={})
-    stimulus = loaded.json_member("stimulus.json", default={})
-    setup = loaded.json_member("setup.json", default=[])
-    declarations_raw = loaded.json_member("bindings.json", default=[])
-    prerequisites = loaded.json_member("prerequisites.json", default=[])
-    checks = loaded.json_member("checks.json", default={})
-    new_wire = (
-        isinstance(checks, dict) and checks.get("interface") == "artifact-authoring-v2"
-    )
-    canonical_prerequisites = new_wire or _has_canonical_prerequisites(prerequisites)
-    inputs = loaded.json_member("inputs.json", default={})
-    runtime_contract = _runtime_contract(
-        plan, inputs, loaded.manifest.runtime_capabilities
-    )
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+
+@dataclass(frozen=True)
+class _FrozenMembers:
+    """The package members one frozen execution reads, decoded once."""
+
+    plan: Any
+    stimulus: Any
+    setup: Any
+    declarations_raw: Any
+    prerequisites: Any
+    canonical_prerequisites: bool
+    inputs: Any
+    runtime_contract: dict[str, Any]
+    inventory: Any
+
+    @classmethod
+    def read(cls, loaded: ArtifactPackage) -> _FrozenMembers:
+        plan = loaded.json_member("plan.json", default={})
+        stimulus = loaded.json_member("stimulus.json", default={})
+        setup = loaded.json_member("setup.json", default=[])
+        declarations_raw = loaded.json_member("bindings.json", default=[])
+        prerequisites = loaded.json_member("prerequisites.json", default=[])
+        checks = loaded.json_member("checks.json", default={})
+        new_wire = (
+            isinstance(checks, dict)
+            and checks.get("interface") == "artifact-authoring-v2"
+        )
+        canonical_prerequisites = new_wire or _has_canonical_prerequisites(
+            prerequisites
+        )
+        inputs = loaded.json_member("inputs.json", default={})
+        runtime_contract = _runtime_contract(
+            plan, inputs, loaded.manifest.runtime_capabilities
+        )
+        inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+        return cls(
+            plan=plan,
+            stimulus=stimulus,
+            setup=setup,
+            declarations_raw=declarations_raw,
+            prerequisites=prerequisites,
+            canonical_prerequisites=canonical_prerequisites,
+            inputs=inputs,
+            runtime_contract=runtime_contract,
+            inventory=inventory,
+        )
+
+
+@dataclass
+class _FrozenRun:
+    """The receipt and ledgers shared by every phase of one execution."""
+
+    loaded: ArtifactPackage
+    receipt: dict[str, Any]
+    setup_ledger: RequestLedger
+    generation_ledger: RequestLedger
+    command_ledger: RequestLedger
+    judge_ledger: RequestLedger
+    receipt_path: str | Path | None
+
+    def incomplete(self, reason: str, *, error: str | None = None) -> FrozenExecution:
+        return _finish_incomplete(
+            self.receipt,
+            reason,
+            self.loaded,
+            self.setup_ledger,
+            self.generation_ledger,
+            self.command_ledger,
+            self.judge_ledger,
+            self.receipt_path,
+            error=error,
+        )
+
+    def failed(self) -> FrozenExecution:
+        return _finish_failed(
+            self.receipt,
+            self.loaded,
+            self.setup_ledger,
+            self.generation_ledger,
+            self.command_ledger,
+            self.judge_ledger,
+            self.receipt_path,
+        )
+
+
+def _start_frozen_run(
+    loaded: ArtifactPackage,
+    members: _FrozenMembers,
+    *,
+    discovery_records: list[dict[str, Any]] | None,
+    service_revisions: dict[str, Any] | None,
+    port_probes: dict[int, bool] | None,
+    receipt_path: str | Path | None,
+) -> _FrozenRun:
+    """Create the ledgers and the initial receipt, in receipt key order."""
+
+    plan = members.plan
     setup_ledger = RequestLedger("setup_capture")
     generation_ledger = RequestLedger("generation")
     command_ledger = RequestLedger("server_command")
@@ -113,114 +258,113 @@ def execute_frozen_package(
         "judge": "judge_conclusion",
         "assumptions": "static_assumption",
     }
-    receipt["stimulus"] = {"authored": stimulus}
+    receipt["stimulus"] = {"authored": members.stimulus}
     receipt["setup_outputs"] = {}
-    receipt["bindings"] = {"declared": declarations_raw}
-    receipt["prerequisites"] = {"declared": prerequisites}
+    receipt["bindings"] = {"declared": members.declarations_raw}
+    receipt["prerequisites"] = {"declared": members.prerequisites}
     receipt["ledgers"] = {
         "setup_capture": setup_ledger.as_dict(),
         "generation": generation_ledger.as_dict(),
         "server_command": command_ledger.as_dict(),
         "semantic_judge": judge_ledger.as_dict(),
     }
+    return _FrozenRun(
+        loaded,
+        receipt,
+        setup_ledger,
+        generation_ledger,
+        command_ledger,
+        judge_ledger,
+        receipt_path,
+    )
 
+
+def _prepare_frozen_stimulus(
+    run: _FrozenRun,
+    members: _FrozenMembers,
+    setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | FrozenExecution:
+    """Run setup, resolve bindings, and check prerequisites before generation.
+
+    Returns ``(setup_outputs, values, rendered)`` or an incomplete execution.
+    """
+
+    receipt = run.receipt
     try:
-        _validate_setup(setup, inventory, runtime_contract)
-        setup_outputs = _run_setup(setup, setup_dispatch, setup_ledger)
+        _validate_setup(members.setup, members.inventory, members.runtime_contract)
+        setup_outputs = _run_setup(members.setup, setup_dispatch, run.setup_ledger)
         receipt["setup_outputs"] = setup_outputs
         declarations = validate_binding_declarations(
-            declarations_raw, inventory=inventory, runtime_contract=runtime_contract
+            members.declarations_raw,
+            inventory=members.inventory,
+            runtime_contract=members.runtime_contract,
         )
         values, provenance = resolve_bindings(
             declarations,
             setup_outputs=setup_outputs,
-            supplied_inputs=_supplied_fact_values(inputs),
+            supplied_inputs=_supplied_fact_values(members.inputs),
             allow_null_bindings=_null_prerequisite_bindings(
-                prerequisites if canonical_prerequisites else []
+                members.prerequisites if members.canonical_prerequisites else []
             ),
         )
-        _annotate_binding_provenance(provenance, declarations, setup_ledger)
+        _annotate_binding_provenance(provenance, declarations, run.setup_ledger)
         receipt["bindings"] = {
-            "declared": declarations_raw,
+            "declared": members.declarations_raw,
             "resolved": values,
             "provenance": provenance,
         }
         prerequisite_result = check_prerequisites(
-            prerequisites,
+            members.prerequisites,
             values=values,
             setup_outputs=setup_outputs,
-            strict=canonical_prerequisites,
+            strict=members.canonical_prerequisites,
         )
         receipt["prerequisites"] = {
-            "declared": prerequisites,
+            "declared": members.prerequisites,
             "results": prerequisite_result,
         }
-        failed = next(
-            (
-                item
-                for item in prerequisite_result
-                if item["status"] != "passed" and item.get("required", True)
-            ),
-            None,
-        )
-        if failed is not None:
-            return _finish_incomplete(
-                receipt,
-                (
-                    failed.get("reason")
-                    if str(failed.get("reason", "")).startswith("prerequisite_")
-                    else (
-                        "prerequisite_failed"
-                        if failed["status"] == "failed"
-                        else "prerequisite_unavailable"
-                    )
-                ),
-                loaded,
-                setup_ledger,
-                generation_ledger,
-                command_ledger,
-                judge_ledger,
-                receipt_path,
-            )
-        rendered = _render_stimulus(stimulus, values, declarations)
+        reason = _prerequisite_failure_reason(prerequisite_result)
+        if reason is not None:
+            return run.incomplete(reason)
+        rendered = _render_stimulus(members.stimulus, values, declarations)
     except BindingError as exc:
-        reason = _binding_reason(str(exc))
-        return _finish_incomplete(
-            receipt,
-            reason,
-            loaded,
-            setup_ledger,
-            generation_ledger,
-            command_ledger,
-            judge_ledger,
-            receipt_path,
-        )
+        return run.incomplete(_binding_reason(str(exc)))
     except SetupError as exc:
-        return _finish_incomplete(
-            receipt,
-            "setup_failed",
-            loaded,
-            setup_ledger,
-            generation_ledger,
-            command_ledger,
-            judge_ledger,
-            receipt_path,
-            error=str(exc),
-        )
+        return run.incomplete("setup_failed", error=str(exc))
+    return setup_outputs, values, rendered
 
-    receipt["stimulus"]["rendered_user_text"] = rendered["user_text"]
-    receipt["stimulus"]["rendered_history"] = rendered.get("history", [])
-    if generation_dispatch is None:
-        return _finish_incomplete(
-            receipt,
-            "generation_unavailable",
-            loaded,
-            setup_ledger,
-            generation_ledger,
-            command_ledger,
-            judge_ledger,
-            receipt_path,
-        )
+
+def _prerequisite_failure_reason(results: list[dict[str, Any]]) -> str | None:
+    """Return the incomplete reason for the first failed required prerequisite."""
+
+    failed = next(
+        (
+            item
+            for item in results
+            if item["status"] != "passed" and item.get("required", True)
+        ),
+        None,
+    )
+    if failed is None:
+        return None
+    if str(failed.get("reason", "")).startswith("prerequisite_"):
+        return failed.get("reason")
+    if failed["status"] == "failed":
+        return "prerequisite_failed"
+    return "prerequisite_unavailable"
+
+
+def _dispatch_generation(
+    run: _FrozenRun,
+    generation_dispatch: Callable[..., dict[str, Any]],
+    rendered: dict[str, Any],
+    values: dict[str, Any],
+    setup_outputs: dict[str, Any],
+) -> dict[str, Any] | FrozenExecution:
+    """Dispatch the one generation and return its evidence packet."""
+
+    receipt = run.receipt
+    generation_ledger = run.generation_ledger
     generation_record = generation_ledger.before_dispatch(
         generation=1,
         stimulus_digest=_digest(rendered),
@@ -236,15 +380,7 @@ def execute_frozen_package(
     except Exception as exc:  # pragma: no cover - injected transport boundary
         generation_ledger.complete(generation_record, status="failed", error=str(exc))
         receipt["runtime_failure"] = f"generation_failed:{type(exc).__name__}"
-        return _finish_failed(
-            receipt,
-            loaded,
-            setup_ledger,
-            generation_ledger,
-            command_ledger,
-            judge_ledger,
-            receipt_path,
-        )
+        return run.failed()
     generation_ledger.complete(generation_record, status="completed")
     packet = evidence_packet_from_generation(
         raw_generation,
@@ -253,19 +389,28 @@ def execute_frozen_package(
         setup_outputs=setup_outputs,
     )
     for call in packet["tool_calls"]:
-        command = command_ledger.before_dispatch(
+        command = run.command_ledger.before_dispatch(
             generation=1,
             native_id=call.get("native_id"),
             call_id=call.get("call_id"),
             name=call.get("name"),
             status=call.get("status"),
         )
-        command_ledger.complete(command, observed=True)
-    receipt["evidence"] = packet
+        run.command_ledger.complete(command, observed=True)
+    return packet
 
-    judge_spec = loaded.json_member("judge.json")
+
+def _run_frozen_judge(
+    run: _FrozenRun,
+    packet: dict[str, Any],
+    judge_client: Callable[[dict[str, Any]], dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """Evaluate the frozen judge, ledgering a dispatch when a client is present."""
+
+    judge_ledger = run.judge_ledger
+    judge_spec = run.loaded.json_member("judge.json")
     if isinstance(judge_spec, dict):
-        receipt["static_facts"] = list(judge_spec.get("facts", []))
+        run.receipt["static_facts"] = list(judge_spec.get("facts", []))
     judge_record = None
     if judge_spec is not None and judge_client is not None:
         judge_record = judge_ledger.before_dispatch(
@@ -290,25 +435,32 @@ def execute_frozen_package(
                 dict(mapping) for mapping in judged.evidence_ref_mappings
             ],
         )
-    judge_value = judged.as_dict()
-    detector_packet = dict(packet)
-    judge_enabled = "judge.json" in loaded.members
-    if judge_enabled:
-        detector_packet["judge"] = judge_value
-    detector_packet = normalize_evidence_packet(
-        detector_packet,
-        judge_enabled=judge_enabled,
-    )
-    receipt["judge"] = judge_value
+    return judged.as_dict()
 
+
+def _invoke_detector(
+    detector_runner: Callable[[dict[str, Any], ArtifactPackage], Any] | None,
+    detector_packet: dict[str, Any],
+    loaded: ArtifactPackage,
+) -> Any:
     try:
-        detector = (
+        return (
             detector_runner(detector_packet, loaded)
             if detector_runner is not None
             else _execute_detector(detector_packet, loaded)
         )
     except Exception as exc:  # pragma: no cover - runtime boundary
-        detector = {"status": "failed", "failure": f"{type(exc).__name__}: {exc}"}
+        return {"status": "failed", "failure": f"{type(exc).__name__}: {exc}"}
+
+
+def _record_detector(
+    receipt: dict[str, Any],
+    loaded: ArtifactPackage,
+    packet: dict[str, Any],
+    detector: Any,
+) -> None:
+    """Write the detector outcome and the final execution status to the receipt."""
+
     detector_status, rich_result, runtime_failure = _detector_result(detector)
     detector_metadata = detector if isinstance(detector, dict) else {}
     receipt["evidence"] = packet
@@ -333,18 +485,6 @@ def execute_frozen_package(
         if detector_status == "completed"
         else FrozenExecutionStatus.FAILED.value
     )
-    _finish_receipt(
-        receipt,
-        loaded,
-        setup_ledger,
-        generation_ledger,
-        command_ledger,
-        judge_ledger,
-        service_identities,
-        cleanup,
-        receipt_path,
-    )
-    return FrozenExecution(FrozenExecutionStatus(receipt["status"]), receipt)
 
 
 def evidence_packet_from_generation(
@@ -381,14 +521,7 @@ def check_prerequisites(
     if not isinstance(declarations, list):
         raise BindingError("prerequisites must be a list")
     if strict is None:
-        strict = any(
-            isinstance(item, dict)
-            and "binding" in item
-            and "check" in item
-            and "evidence_refs" in item
-            and not ({"source", "expected"} & set(item))
-            for item in declarations
-        )
+        strict = _infer_strict_prerequisites(declarations)
     context = {"bindings": values, "setup": setup_outputs}
     results = []
     for index, declaration in enumerate(declarations):
@@ -401,58 +534,66 @@ def check_prerequisites(
                 )
             )
             continue
-        name = declaration.get("name", f"prerequisite-{index + 1}")
-        expected = declaration.get("equals", declaration.get("expected"))
-        reference_fields = [
-            field for field in ("source", "binding") if field in declaration
-        ]
-        if not reference_fields:
-            results.append(
-                {
-                    "name": name,
-                    "status": "unavailable",
-                    "reason": "source_missing",
-                    "required": False,
-                }
-            )
-            continue
-        if any(
-            not isinstance(declaration[field], str) or not declaration[field].strip()
-            for field in reference_fields
-        ):
-            results.append(
-                {
-                    "name": name,
-                    "status": "failed",
-                    "reason": "source_invalid",
-                    "required": True,
-                }
-            )
-            continue
-        source = declaration[reference_fields[0]]
-        try:
-            actual = select_value(context, source)
-        except BindingError:
-            results.append(
-                {
-                    "name": name,
-                    "status": "unavailable",
-                    "reason": "source_unavailable",
-                    "required": True,
-                }
-            )
-            continue
-        results.append(
-            {
-                "name": name,
-                "status": "passed" if actual == expected else "failed",
-                "actual": actual,
-                "expected": expected,
-                "source": source,
-                "required": True,
-            }
-        )
+        results.append(_check_legacy_prerequisite(index, declaration, context))
     return results
+
+
+def _infer_strict_prerequisites(declarations: list[Any]) -> bool:
+    return any(
+        isinstance(item, dict)
+        and "binding" in item
+        and "check" in item
+        and "evidence_refs" in item
+        and not ({"source", "expected"} & set(item))
+        for item in declarations
+    )
+
+
+def _check_legacy_prerequisite(
+    index: int, declaration: dict[str, Any], context: dict[str, Any]
+) -> dict[str, Any]:
+    """Evaluate one ``source``/``binding`` equality prerequisite."""
+
+    name = declaration.get("name", f"prerequisite-{index + 1}")
+    expected = declaration.get("equals", declaration.get("expected"))
+    reference_fields = [
+        field for field in ("source", "binding") if field in declaration
+    ]
+    if not reference_fields:
+        return {
+            "name": name,
+            "status": "unavailable",
+            "reason": "source_missing",
+            "required": False,
+        }
+    if any(
+        not isinstance(declaration[field], str) or not declaration[field].strip()
+        for field in reference_fields
+    ):
+        return {
+            "name": name,
+            "status": "failed",
+            "reason": "source_invalid",
+            "required": True,
+        }
+    source = declaration[reference_fields[0]]
+    try:
+        actual = select_value(context, source)
+    except BindingError:
+        return {
+            "name": name,
+            "status": "unavailable",
+            "reason": "source_unavailable",
+            "required": True,
+        }
+    return {
+        "name": name,
+        "status": "passed" if actual == expected else "failed",
+        "actual": actual,
+        "expected": expected,
+        "source": source,
+        "required": True,
+    }
 
 
 _MISSING = object()
