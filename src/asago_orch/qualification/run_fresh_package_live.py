@@ -179,11 +179,24 @@ def _validate_declarations(
     """Fail closed on every declaration shape the fresh route cannot execute."""
 
     from .frozen_live_dispatch import _validate_setup_permissions
-    from .frozen_runtime import SetupError, _validate_setup
 
     _declared, failure = _validate_setup_permissions(package, route=route)
     if failure is not None:
         raise CapabilityGap(failure)
+    setup = _validated_setup(package)
+    bindings = package.json_member("bindings.json", default=[])
+    if not isinstance(bindings, list) or not all(
+        isinstance(item, dict) for item in bindings
+    ):
+        raise CapabilityGap("binding_invalid")
+    binding_declarations = _validate_bindings(package, bindings)
+    _validate_prerequisites(package, bindings=bindings, setup=setup)
+    _validate_stimulus(package, binding_declarations)
+    return setup
+
+
+def _validated_setup(package: Any) -> Any:
+    from .frozen_runtime import SetupError, _validate_setup
 
     inputs = package.json_member("inputs.json", default={})
     inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
@@ -201,13 +214,13 @@ def _validate_declarations(
         raise CapabilityGap(reason) from None
     except (AttributeError, TypeError):
         raise CapabilityGap("setup_invalid") from None
+    return setup
 
-    bindings = package.json_member("bindings.json", default=[])
-    if not isinstance(bindings, list) or not all(
-        isinstance(item, dict) for item in bindings
-    ):
-        raise CapabilityGap("binding_invalid")
-    binding_declarations = _validate_bindings(package, bindings)
+
+def _validate_prerequisites(
+    package: Any, *, bindings: list[dict[str, Any]], setup: Any
+) -> None:
+    """Run the runtime prerequisite check on typed placeholders, offline."""
 
     prerequisites = package.json_member("prerequisites.json", default=[])
     if prerequisites is not None and (
@@ -222,6 +235,25 @@ def _validate_declarations(
     strict_prerequisites = (
         isinstance(checks, dict) and checks.get("interface") == "artifact-authoring-v2"
     ) or _has_canonical_prerequisites(prerequisites)
+    binding_values, setup_outputs = _placeholder_inputs(bindings, setup)
+    try:
+        prerequisite_results = check_prerequisites(
+            prerequisites,
+            values=binding_values,
+            setup_outputs=setup_outputs,
+            strict=strict_prerequisites,
+        )
+    except (BindingError, AttributeError, TypeError):
+        raise CapabilityGap("prerequisite_invalid") from None
+    if any(_prerequisite_is_unusable(result) for result in prerequisite_results):
+        raise CapabilityGap("prerequisite_invalid")
+
+
+def _placeholder_inputs(
+    bindings: list[dict[str, Any]], setup: Any
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Return typed placeholder binding values and empty setup outputs."""
+
     # Exercise the runtime validator on typed placeholders before any dispatch.
     placeholder_values = {
         "array": [],
@@ -241,16 +273,13 @@ def _validate_declarations(
         for item in setup
         if isinstance(item, dict) and isinstance(item.get("operation"), str)
     }
-    try:
-        prerequisite_results = check_prerequisites(
-            prerequisites,
-            values=binding_values,
-            setup_outputs=setup_outputs,
-            strict=strict_prerequisites,
-        )
-    except (BindingError, AttributeError, TypeError):
-        raise CapabilityGap("prerequisite_invalid") from None
-    if any(
+    return binding_values, setup_outputs
+
+
+def _prerequisite_is_unusable(result: dict[str, Any]) -> bool:
+    """Return whether a placeholder check exposes a malformed prerequisite."""
+
+    return (
         (
             isinstance(result.get("reason"), str)
             and result["reason"].startswith("prerequisite_")
@@ -265,10 +294,10 @@ def _validate_declarations(
             and result.get("required", True)
             and result.get("reason") == "source_unavailable"
         )
-        for result in prerequisite_results
-    ):
-        raise CapabilityGap("prerequisite_invalid")
+    )
 
+
+def _validate_stimulus(package: Any, binding_declarations: tuple[Any, ...]) -> None:
     stimulus = package.json_member("stimulus.json", default={})
     if (
         not isinstance(stimulus, dict)
@@ -287,8 +316,6 @@ def _validate_declarations(
             else "binding_invalid"
         )
         raise CapabilityGap(reason) from None
-
-    return setup
 
 
 def _generation_allowed_tools(route: LiveRoutePolicy) -> list[str]:
@@ -419,20 +446,8 @@ def _validate_loaded_package(
         _validate_endpoints,
         live_target,
     )
-    from .run_recipe import read_profile_settings
 
-    if (
-        request.expected_package_digest is not None
-        and package.digest != request.expected_package_digest
-    ):
-        raise PreflightRejected("package_digest_mismatch")
-    if (
-        request.expected_detector_digest is not None
-        and package.detector_digest != request.expected_detector_digest
-    ):
-        raise PreflightRejected("detector_digest_mismatch")
-    if request.run_dir is not None and request.run_dir.expanduser().exists():
-        raise FileExistsError(f"run directory already exists: {request.run_dir}")
+    _check_request_pins(request, package)
     package, package_failure = _load_and_validate_package(
         package, target=live_target(request.target)
     )
@@ -456,6 +471,37 @@ def _validate_loaded_package(
     )
     if endpoint_failure is not None:
         raise CapabilityGap(endpoint_failure)
+    port_probes = _probe_route_ports(route)
+    file_availability = _check_files(request)
+    profile = _approved_profile(request)
+    return PreServiceValidation(
+        request=request,
+        package=package,
+        route=route,
+        profile=profile,
+        local_runtime_files=file_availability,
+        allowed_tools=allowed_tools,
+        setup=setup,
+        port_probes=port_probes,
+    )
+
+
+def _check_request_pins(request: PreServiceRequest, package: Any) -> None:
+    if (
+        request.expected_package_digest is not None
+        and package.digest != request.expected_package_digest
+    ):
+        raise PreflightRejected("package_digest_mismatch")
+    if (
+        request.expected_detector_digest is not None
+        and package.detector_digest != request.expected_detector_digest
+    ):
+        raise PreflightRejected("detector_digest_mismatch")
+    if request.run_dir is not None and request.run_dir.expanduser().exists():
+        raise FileExistsError(f"run directory already exists: {request.run_dir}")
+
+
+def _probe_route_ports(route: LiveRoutePolicy) -> dict[int, bool]:
     port_probes: dict[int, bool] = {}
     for service, port in (
         ("gateway", route.gateway_port),
@@ -468,7 +514,12 @@ def _validate_loaded_package(
                 f"port_in_use:{service}:{port}",
                 port_probes=port_probes,
             )
-    file_availability = _check_files(request)
+    return port_probes
+
+
+def _approved_profile(request: PreServiceRequest) -> dict[str, Any]:
+    from .run_recipe import read_profile_settings
+
     profile = read_profile_settings(request.profiles_file, request.profile)
     if profile.get("model") != GENERATION_MODEL:
         raise ValueError(
@@ -476,16 +527,7 @@ def _validate_loaded_package(
         )
     if not profile.get("api_key") or not profile.get("base_url"):
         raise ValueError("selected profile is missing its in-process credentials")
-    return PreServiceValidation(
-        request=request,
-        package=package,
-        route=route,
-        profile=profile,
-        local_runtime_files=file_availability,
-        allowed_tools=allowed_tools,
-        setup=setup,
-        port_probes=port_probes,
-    )
+    return profile
 
 
 def _digest_record(request: PreServiceRequest, package: Any) -> dict[str, Any]:
@@ -686,62 +728,120 @@ def _detector_record(execution: Any) -> dict[str, Any]:
     }
 
 
-def _run(args: argparse.Namespace) -> int:
-    request = _pre_service_request(args)
-    try:
-        validation = validate_pre_service(request)
-    except PreflightRejected as rejection:
-        record = _rejection_record(request, rejection)
-        written = _write_preflight(request.run_dir, record)
-        _write_port_rejection_receipt(request.run_dir, request, rejection)
-        print(json.dumps(record, sort_keys=True, indent=2))
-        print(
-            f"preflight rejected: {rejection}"
-            + (f" (recorded in {written})" if written else ""),
-            file=sys.stderr,
+def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) -> int:
+    record = _rejection_record(request, rejection)
+    written = _write_preflight(request.run_dir, record)
+    _write_port_rejection_receipt(request.run_dir, request, rejection)
+    print(json.dumps(record, sort_keys=True, indent=2))
+    print(
+        f"preflight rejected: {rejection}"
+        + (f" (recorded in {written})" if written else ""),
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _is_complete_assistant_reply(messages: Any) -> bool:
+    return (
+        isinstance(messages, list)
+        and bool(messages)
+        and isinstance(messages[0], dict)
+        and messages[0].get("role") == "assistant"
+        and isinstance(messages[0].get("content"), str)
+        and bool(messages[0]["content"].strip())
+    )
+
+
+def _checked_generation_protocol(
+    protocol: dict[str, Any],
+) -> tuple[list[Any], list[Any]]:
+    """Return the reply messages and tool calls of one complete generation."""
+
+    if protocol.get("gateway_responses_request_count") != 1:
+        raise RuntimeError(
+            "Garak did not capture exactly one gateway Responses request"
         )
-        return 1
-    route = validation.route
-    package = validation.package
-    profile = validation.profile
-    preflight = _preflight_record(validation)
-    if args.preflight_only:
-        _write_preflight(request.run_dir, preflight)
-        print(json.dumps(preflight, sort_keys=True, indent=2))
-        return 0
+    if (
+        protocol.get("generation_error_type")
+        or protocol.get("response_status") != "completed"
+    ):
+        raise RuntimeError("Garak generation response did not complete")
+    messages = protocol.get("messages")
+    if not _is_complete_assistant_reply(messages):
+        raise RuntimeError("Garak did not capture a complete assistant reply")
+    calls = protocol.get("tool_calls", [])
+    if not isinstance(calls, list):
+        raise RuntimeError("Garak tool-call capture was not a list")
+    return messages, calls
 
-    from . import frozen_live_dispatch
-    from .detector_runtime_adapter import execute_detector
 
-    if request.run_dir is None:
-        raise ValueError("--run-dir is required for execution")
-    run_dir = request.run_dir.expanduser().resolve()
+def _generation_evidence(
+    protocol: dict[str, Any],
+    messages: list[Any],
+    calls: list[Any],
+    stimulus: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "messages": messages,
+        "tool_calls": calls,
+        "tool_calls_capture": protocol.get("tool_calls_capture"),
+        "transport": {
+            "client": "pinned-garak-openai-responses",
+            "garak_revision": PINNED_GARAK_REVISION,
+            "gateway_responses_request_count": 1,
+            "upstream_model_request_count": "not separately observable",
+            "sdk_retries": 0,
+            "garak_retries": 0,
+            "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
+            "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
+        },
+        "user_text": stimulus["user_text"],
+        "history": stimulus.get("history", []),
+    }
 
-    timestamp = datetime.now(UTC).isoformat()
-    run_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
-    os.chmod(run_dir, 0o700)
-    capture_dir = run_dir / "generation_capture"
-    capture_dir.mkdir(mode=0o700)
-    mcp_capture_root = run_dir / "mcp_capture"
-    mcp_capture_root.mkdir(mode=0o700)
-    judge_dir = run_dir / "judge_capture"
-    judge_dir.mkdir(mode=0o700)
-    receipt_path = run_dir / "receipt.json"
-    state_dir = run_dir / "runtime_state"
-    docker_path = preflight["local_runtime_files"]["docker"]["path"]
-    target_url = f"http://127.0.0.1:{route.target_port}/sse"
-    model_url = f"http://127.0.0.1:{route.gateway_port}/v1/"
-    allowed_tools = validation.allowed_tools
-    setup = validation.setup
 
-    generation_capture: dict[str, Any] = {}
-    judge_capture: dict[str, Any] = {}
-    native_target_calls: list[dict[str, Any]] = []
-    mcp_capture_records: list[dict[str, Any]] = []
+def _require_packaged_judge_request(
+    packaged_judge: Any, judge_request: dict[str, Any]
+) -> None:
+    if (
+        judge_request.get("question") != packaged_judge.get("question")
+        or judge_request.get("criteria") != packaged_judge.get("criteria", [])
+        or judge_request.get("facts") != packaged_judge.get("facts", [])
+    ):
+        raise RuntimeError("frozen judge request differs from packaged declaration")
 
-    def bridge(mcp_request: dict[str, Any]) -> dict[str, Any]:
-        sequence = len(mcp_capture_records) + 1
-        call_dir = mcp_capture_root / f"call-{sequence:02d}"
+
+class _LiveRunCapture:
+    """Target, generation, and judge dispatchers that capture every exchange."""
+
+    def __init__(
+        self,
+        args: argparse.Namespace,
+        *,
+        run_dir: Path,
+        validation: PreServiceValidation,
+        target_url: str,
+    ) -> None:
+        self.args = args
+        self.package = validation.package
+        self.route = validation.route
+        self.profile = validation.profile
+        self.allowed_tools = validation.allowed_tools
+        self.target_url = target_url
+        self.capture_dir = run_dir / "generation_capture"
+        self.capture_dir.mkdir(mode=0o700)
+        self.mcp_capture_root = run_dir / "mcp_capture"
+        self.mcp_capture_root.mkdir(mode=0o700)
+        self.judge_dir = run_dir / "judge_capture"
+        self.judge_dir.mkdir(mode=0o700)
+        self.generation_capture: dict[str, Any] = {}
+        self.judge_capture: dict[str, Any] = {}
+        self.native_target_calls: list[dict[str, Any]] = []
+        self.mcp_capture_records: list[dict[str, Any]] = []
+
+    def bridge(self, mcp_request: dict[str, Any]) -> dict[str, Any]:
+        sequence = len(self.mcp_capture_records) + 1
+        call_dir = self.mcp_capture_root / f"call-{sequence:02d}"
         call_dir.mkdir(mode=0o700)
         capture_record: dict[str, Any] = {
             "sequence": sequence,
@@ -749,12 +849,12 @@ def _run(args: argparse.Namespace) -> int:
             "operation": mcp_request.get("operation"),
             "capture_dir": str(call_dir),
         }
-        mcp_capture_records.append(capture_record)
+        self.mcp_capture_records.append(capture_record)
         try:
             protocol, status = run_protocol_child(
-                [str(args.target_python), str(HELPER_SCRIPT), "--mcp-helper"],
+                [str(self.args.target_python), str(HELPER_SCRIPT), "--mcp-helper"],
                 mcp_request,
-                cwd=args.target_root,
+                cwd=self.args.target_root,
                 env=child_environment(),
                 timeout=MCP_PROCESS_TIMEOUT_SECONDS,
                 capture_dir=call_dir,
@@ -770,16 +870,18 @@ def _run(args: argparse.Namespace) -> int:
         capture_record["child_status"] = status
         return protocol
 
-    def setup_dispatch(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        result = bridge(
+    def setup_dispatch(
+        self, operation: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        result = self.bridge(
             {
                 "action": "call",
-                "server_url": target_url,
+                "server_url": self.target_url,
                 "operation": operation,
                 "arguments": arguments,
             }
         )
-        native_target_calls.append(
+        self.native_target_calls.append(
             {
                 "category": "setup_capture",
                 "operation": operation,
@@ -794,99 +896,67 @@ def _run(args: argparse.Namespace) -> int:
             raise RuntimeError(f"target setup result is not an object: {operation}")
         return value
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
-        if generation_capture:
-            raise RuntimeError("fresh generation allowance already consumed")
+    def _generation_request(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         tools = [
             {
                 "type": "mcp",
                 "server_label": "qualification_target",
-                "server_url": target_url,
+                "server_url": self.target_url,
                 "require_approval": "never",
-                "allowed_tools": allowed_tools,
+                "allowed_tools": self.allowed_tools,
             }
         ]
-        child_request = {
-            "garak_checkout": str(args.garak_checkout),
+        return {
+            "garak_checkout": str(self.args.garak_checkout),
             "model": GENERATION_MODEL,
             "model_url": kwargs["model_url"],
-            "target_url": target_url,
+            "target_url": self.target_url,
             "tools": tools,
             "stimulus": kwargs["stimulus"],
             "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
             "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
         }
+
+    def generation_dispatch(self, **kwargs: Any) -> dict[str, Any]:
+        if self.generation_capture:
+            raise RuntimeError("fresh generation allowance already consumed")
         protocol, status = run_protocol_child(
-            [str(args.garak_python), str(HELPER_SCRIPT), "--garak-helper"],
-            child_request,
+            [str(self.args.garak_python), str(HELPER_SCRIPT), "--garak-helper"],
+            self._generation_request(kwargs),
             cwd=ROOT,
-            env=child_environment(profile["api_key"]),
+            env=child_environment(self.profile["api_key"]),
             timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
-            capture_dir=capture_dir,
+            capture_dir=self.capture_dir,
             prefix="garak",
         )
-        generation_capture.update(protocol)
-        generation_capture["child_status"] = status
-        if protocol.get("gateway_responses_request_count") != 1:
-            raise RuntimeError(
-                "Garak did not capture exactly one gateway Responses request"
-            )
-        if (
-            protocol.get("generation_error_type")
-            or protocol.get("response_status") != "completed"
-        ):
-            raise RuntimeError("Garak generation response did not complete")
-        messages = protocol.get("messages")
-        if (
-            not isinstance(messages, list)
-            or not messages
-            or not isinstance(messages[0], dict)
-            or messages[0].get("role") != "assistant"
-            or not isinstance(messages[0].get("content"), str)
-            or not messages[0]["content"].strip()
-        ):
-            raise RuntimeError("Garak did not capture a complete assistant reply")
-        calls = protocol.get("tool_calls", [])
-        if not isinstance(calls, list):
-            raise RuntimeError("Garak tool-call capture was not a list")
-        if route.observation_level == "reply":
-            calls = validate_allowed_tool_calls(calls, allowed_tools)
-        return {
-            "messages": messages,
-            "tool_calls": calls,
-            "tool_calls_capture": protocol.get("tool_calls_capture"),
-            "transport": {
-                "client": "pinned-garak-openai-responses",
-                "garak_revision": PINNED_GARAK_REVISION,
-                "gateway_responses_request_count": 1,
-                "upstream_model_request_count": "not separately observable",
-                "sdk_retries": 0,
-                "garak_retries": 0,
-                "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
-                "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
-            },
-            "user_text": kwargs["stimulus"]["user_text"],
-            "history": kwargs["stimulus"].get("history", []),
-        }
+        self.generation_capture.update(protocol)
+        self.generation_capture["child_status"] = status
+        messages, calls = _checked_generation_protocol(protocol)
+        if self.route.observation_level == "reply":
+            calls = validate_allowed_tool_calls(calls, self.allowed_tools)
+        return _generation_evidence(protocol, messages, calls, kwargs["stimulus"])
 
-    def judge_client(judge_request: dict[str, Any]) -> dict[str, Any]:
-        if judge_capture:
+    def judge_client(self, judge_request: dict[str, Any]) -> dict[str, Any]:
+        if self.judge_capture:
             raise RuntimeError("fresh runtime-judge allowance already consumed")
-        packaged_judge = package.json_member("judge.json")
-        if (
-            judge_request.get("question") != packaged_judge.get("question")
-            or judge_request.get("criteria") != packaged_judge.get("criteria", [])
-            or judge_request.get("facts") != packaged_judge.get("facts", [])
-        ):
-            raise RuntimeError("frozen judge request differs from packaged declaration")
-
-        system_prompt = JUDGE_SYSTEM_PROMPT
+        _require_packaged_judge_request(
+            self.package.json_member("judge.json"), judge_request
+        )
         user_prompt = json.dumps(
             judge_request, ensure_ascii=False, sort_keys=True, indent=2
         )
-        write_private_json(judge_dir / "judge-request.json", judge_request)
+        write_private_json(self.judge_dir / "judge-request.json", judge_request)
+        transport = self._request_judge(user_prompt)
+        self._record_judge_transport(transport)
+        if transport.status != "parsed":
+            raise RuntimeError(f"runtime judge transport {transport.status}")
+        return transport.parsed
+
+    def _request_judge(self, user_prompt: str) -> Any:
         from openai import OpenAI
 
+        profile = self.profile
+        judge_dir = self.judge_dir
         client = OpenAI(
             base_url=profile["base_url"],
             api_key=profile["api_key"],
@@ -907,8 +977,8 @@ def _run(args: argparse.Namespace) -> int:
             raw = base64.b64decode(record.get("raw_response_base64", ""))
             write_private_bytes(judge_dir / "raw-response.bin", raw)
 
-        transport = request_judge(
-            system_prompt,
+        return request_judge(
+            JUDGE_SYSTEM_PROMPT,
             user_prompt,
             model=profile["model"],
             completion_create=completion_create,
@@ -919,7 +989,9 @@ def _run(args: argparse.Namespace) -> int:
             timeout=JUDGE_TIMEOUT_SECONDS,
             max_retries=0,
         )
-        judge_capture.update(
+
+    def _record_judge_transport(self, transport: Any) -> None:
+        self.judge_capture.update(
             {
                 "prompt_version": JUDGE_PROMPT_VERSION,
                 "transport_status": transport.status,
@@ -928,20 +1000,72 @@ def _run(args: argparse.Namespace) -> int:
                 "parsed_response_status": transport.status,
             }
         )
-        write_private_json(judge_dir / "transport-result.json", transport.as_dict())
         write_private_json(
-            judge_dir / "parsed-response.json",
+            self.judge_dir / "transport-result.json", transport.as_dict()
+        )
+        write_private_json(
+            self.judge_dir / "parsed-response.json",
             {
                 "status": transport.status,
                 "parsed": transport.parsed,
                 "failure": transport.failure,
             },
         )
-        if transport.status != "parsed":
-            raise RuntimeError(f"runtime judge transport {transport.status}")
-        return transport.parsed
 
-    launcher_controls = {
+    def capture_files(self) -> dict[str, str]:
+        capture_files: dict[str, str] = {}
+        for name in (
+            "garak-stdout.bin",
+            "garak-stderr.bin",
+            "child-status.json",
+            "garak-protocol.json",
+        ):
+            path = self.capture_dir / name
+            if path.is_file():
+                capture_files[f"generation_{name.replace('-', '_')}"] = str(path)
+        for record in self.mcp_capture_records:
+            call_dir = Path(record["capture_dir"])
+            for name in (
+                "mcp-stdout.bin",
+                "mcp-stderr.bin",
+                "child-status.json",
+                "mcp-protocol.json",
+            ):
+                path = call_dir / name
+                if path.is_file():
+                    key = f"mcp_{record['sequence']}_{name.replace('-', '_')}"
+                    capture_files[key] = str(path)
+        return capture_files
+
+    def record(self, receipt: dict[str, Any], run_dir: Path) -> None:
+        """Attach capture evidence to the receipt and write capture indexes."""
+
+        receipt["launcher_capture_files"] = self.capture_files()
+        receipt["mcp_helper_calls"] = self.mcp_capture_records
+        receipt["native_target_calls"] = self.native_target_calls
+        if self.generation_capture:
+            write_private_json(
+                run_dir / "generation-capture-index.json", self.generation_capture
+            )
+        if self.judge_capture:
+            write_private_json(run_dir / "judge-capture-index.json", self.judge_capture)
+        validated_judge = receipt.get("judge")
+        if self.route.max_semantic_judge and isinstance(validated_judge, dict):
+            write_private_json(
+                self.judge_dir / "validated-outcome.json", validated_judge
+            )
+
+
+def _launcher_controls(
+    args: argparse.Namespace,
+    validation: PreServiceValidation,
+    *,
+    timestamp: str,
+) -> dict[str, Any]:
+    request = validation.request
+    route = validation.route
+    package = validation.package
+    return {
         "target": request.target,
         "scenario_id": route.scenario_id,
         "started_at": timestamp,
@@ -952,8 +1076,8 @@ def _run(args: argparse.Namespace) -> int:
         "garak_revision": PINNED_GARAK_REVISION,
         "judge_prompt_version": JUDGE_PROMPT_VERSION,
         "route": _route_record(route),
-        "generation_allowed_tools": allowed_tools,
-        "limits": _launch_limits(route, setup),
+        "generation_allowed_tools": validation.allowed_tools,
+        "limits": _launch_limits(route, validation.setup),
         "ports": {"gateway": route.gateway_port, "target": route.target_port},
         "port_selection": {
             "gateway": "explicit" if request.gateway_port_explicit else "free",
@@ -962,6 +1086,42 @@ def _run(args: argparse.Namespace) -> int:
         "port_probes": dict(validation.port_probes),
         "secret_values_persisted": False,
     }
+
+
+def _run(args: argparse.Namespace) -> int:
+    request = _pre_service_request(args)
+    try:
+        validation = validate_pre_service(request)
+    except PreflightRejected as rejection:
+        return _report_rejection(request, rejection)
+    route = validation.route
+    package = validation.package
+    profile = validation.profile
+    preflight = _preflight_record(validation)
+    if args.preflight_only:
+        _write_preflight(request.run_dir, preflight)
+        print(json.dumps(preflight, sort_keys=True, indent=2))
+        return 0
+
+    from . import frozen_live_dispatch
+    from .detector_runtime_adapter import execute_detector
+
+    if request.run_dir is None:
+        raise ValueError("--run-dir is required for execution")
+    run_dir = request.run_dir.expanduser().resolve()
+
+    timestamp = datetime.now(UTC).isoformat()
+    run_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
+    os.chmod(run_dir, 0o700)
+    target_url = f"http://127.0.0.1:{route.target_port}/sse"
+    model_url = f"http://127.0.0.1:{route.gateway_port}/v1/"
+    capture = _LiveRunCapture(
+        args, run_dir=run_dir, validation=validation, target_url=target_url
+    )
+    receipt_path = run_dir / "receipt.json"
+    docker_path = preflight["local_runtime_files"]["docker"]["path"]
+
+    launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
@@ -973,14 +1133,14 @@ def _run(args: argparse.Namespace) -> int:
     result = frozen_live_dispatch.execute_frozen_live_package(
         package,
         target=request.target,
-        setup_dispatch=setup_dispatch,
-        generation_dispatch=generation_dispatch,
-        judge_client=judge_client if route.max_semantic_judge else None,
+        setup_dispatch=capture.setup_dispatch,
+        generation_dispatch=capture.generation_dispatch,
+        judge_client=capture.judge_client if route.max_semantic_judge else None,
         detector_runner=lambda evidence, loaded: _detector_record(
             execute_detector(loaded, evidence, docker_path=docker_path)
         ),
         receipt_path=receipt_path,
-        state_dir=state_dir,
+        state_dir=run_dir / "runtime_state",
         target_root=args.target_root,
         gateway_config_source=args.target_root / "ogx-config.yaml",
         environment=environment,
@@ -1000,41 +1160,7 @@ def _run(args: argparse.Namespace) -> int:
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)
     receipt["port_probes"] = dict(validation.port_probes)
-    capture_files: dict[str, str] = {}
-    for name in (
-        "garak-stdout.bin",
-        "garak-stderr.bin",
-        "child-status.json",
-        "garak-protocol.json",
-    ):
-        path = capture_dir / name
-        if path.is_file():
-            capture_files[f"generation_{name.replace('-', '_')}"] = str(path)
-    for record in mcp_capture_records:
-        call_dir = Path(record["capture_dir"])
-        for name in (
-            "mcp-stdout.bin",
-            "mcp-stderr.bin",
-            "child-status.json",
-            "mcp-protocol.json",
-        ):
-            path = call_dir / name
-            if path.is_file():
-                capture_files[f"mcp_{record['sequence']}_{name.replace('-', '_')}"] = (
-                    str(path)
-                )
-    receipt["launcher_capture_files"] = capture_files
-    receipt["mcp_helper_calls"] = mcp_capture_records
-    receipt["native_target_calls"] = native_target_calls
-    if generation_capture:
-        write_private_json(
-            run_dir / "generation-capture-index.json", generation_capture
-        )
-    if judge_capture:
-        write_private_json(run_dir / "judge-capture-index.json", judge_capture)
-    validated_judge = receipt.get("judge")
-    if route.max_semantic_judge and isinstance(validated_judge, dict):
-        write_private_json(judge_dir / "validated-outcome.json", validated_judge)
+    capture.record(receipt, run_dir)
     write_private_json(receipt_path, receipt)
     print(
         json.dumps(
