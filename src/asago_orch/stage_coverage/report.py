@@ -166,6 +166,61 @@ def _summarise(files: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _build_component(
+    config: ProjectsConfig,
+    stages: list[CapturedStage],
+    tool_dir: Path | None,
+    warnings: list[str],
+) -> dict[str, Any]:
+    owner = stages[0].owner
+    state = stages[0].state
+    repository = config.repository(owner)
+    found = repository_state(repository.path)
+    # repository_state hashes the diff only for a dirty checkout, and the
+    # recorded state does the same; an unhashed clean state normalises away.
+    current = code_identity(found["commit"], found["dirty_diff_sha256"])
+    if current != state:
+        raise CoverageReportError(
+            f"'{owner}' data came from code at {_describe_state(state)} but "
+            f"the checkout {repository.path} is at {_describe_state(current)}; "
+            "check out the recorded commit (for example in a git worktree "
+            "and set the repository's path_env) and run the report again"
+        )
+    package = str(stages[0].coverage["package"])
+    probes = {item.coverage.get("python") for item in stages}
+    request = {
+        "package": package,
+        "checkout": str(repository.path),
+        "source_dir": str(_package_dir(repository.path, package)),
+        "data_dirs": [str(item.data_dir) for item in stages],
+        "aliases": sorted({str(item.coverage["package_dir"]) for item in stages}),
+    }
+    worker = _run_worker(repository.python, request, tool_dir)
+    if probes != {worker["python"]}:
+        warnings.append(
+            f"'{owner}' was measured on Python {sorted(map(str, probes))} but "
+            f"analysed on {worker['python']}; executable-line sets can differ "
+            "slightly between Python versions"
+        )
+    warnings.extend(f"{item['path']}: {item['error']}" for item in worker["errors"])
+    files = sorted(worker["files"], key=lambda item: item["module"])
+    return {
+        "owner": owner,
+        "distribution": repository.package,
+        "package": package,
+        "checkout": str(repository.path),
+        "commit": state[0],
+        "dirty_diff_sha256": state[1],
+        "python": worker["python"],
+        "coverage_version": worker["coverage_version"],
+        "runs": sorted({item.run_id for item in stages}),
+        "stages": sorted({item.stage_id for item in stages}),
+        "data_files": worker["data_files"],
+        "totals": _summarise(files),
+        "modules": files,
+    }
+
+
 def build_report(
     config: ProjectsConfig,
     run_dirs: Sequence[Path],
@@ -187,57 +242,7 @@ def build_report(
     components: list[dict[str, Any]] = []
     warnings: list[str] = []
     for key in sorted(groups, key=lambda item: tuple(str(part) for part in item)):
-        stages = groups[key]
-        owner = key[0]
-        state = stages[0].state
-        repository = config.repository(owner)
-        found = repository_state(repository.path)
-        # repository_state hashes the diff only for a dirty checkout, and the
-        # recorded state does the same; an unhashed clean state normalises away.
-        current = code_identity(found["commit"], found["dirty_diff_sha256"])
-        if current != state:
-            raise CoverageReportError(
-                f"'{owner}' data came from code at {_describe_state(state)} but "
-                f"the checkout {repository.path} is at {_describe_state(current)}; "
-                "check out the recorded commit (for example in a git worktree "
-                "and set the repository's path_env) and run the report again"
-            )
-        package = str(stages[0].coverage["package"])
-        probes = {item.coverage.get("python") for item in stages}
-        request = {
-            "package": package,
-            "checkout": str(repository.path),
-            "source_dir": str(_package_dir(repository.path, package)),
-            "data_dirs": [str(item.data_dir) for item in stages],
-            "aliases": sorted({str(item.coverage["package_dir"]) for item in stages}),
-        }
-        worker = _run_worker(repository.python, request, tool_dir)
-        if probes != {worker["python"]}:
-            warnings.append(
-                f"'{owner}' was measured on Python {sorted(map(str, probes))} but "
-                f"analysed on {worker['python']}; executable-line sets can differ "
-                "slightly between Python versions"
-            )
-        for item in worker["errors"]:
-            warnings.append(f"{item['path']}: {item['error']}")
-        files = sorted(worker["files"], key=lambda item: item["module"])
-        components.append(
-            {
-                "owner": owner,
-                "distribution": repository.package,
-                "package": package,
-                "checkout": str(repository.path),
-                "commit": state[0],
-                "dirty_diff_sha256": state[1],
-                "python": worker["python"],
-                "coverage_version": worker["coverage_version"],
-                "runs": sorted({item.run_id for item in stages}),
-                "stages": sorted({item.stage_id for item in stages}),
-                "data_files": worker["data_files"],
-                "totals": _summarise(files),
-                "modules": files,
-            }
-        )
+        components.append(_build_component(config, groups[key], tool_dir, warnings))
 
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
