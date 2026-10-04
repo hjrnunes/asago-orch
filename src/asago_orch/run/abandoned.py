@@ -100,30 +100,43 @@ def find_abandoned_stages(
         run_id = path.relative_to(runs_dir).parts[0]
         if run_id == "legacy":
             continue
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
+        document = _running_document(path)
+        if document is None or _orch_is_live(
+            run_id, document.get("runner_pid"), snapshot
+        ):
             continue
-        if not isinstance(document, dict) or document.get("status") != "running":
-            continue
-        if _orch_is_live(run_id, document.get("runner_pid"), snapshot):
-            continue
-        orphans = tuple(
-            pid
-            for pid, command in snapshot
-            if _mentions(command, run_id) and not _ORCH_COMMAND.search(command)
-        )
-        written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
-        abandoned.append(
-            AbandonedStage(
-                run_id=run_id,
-                stage_id=str(document.get("id") or path.parent.name),
-                path=path,
-                last_written=written.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                orphan_pids=orphans,
-            )
-        )
+        abandoned.append(_abandoned_stage(run_id, document, path, snapshot))
     return abandoned
+
+
+def _abandoned_stage(
+    run_id: str, document: dict, path: Path, snapshot: list[Process]
+) -> AbandonedStage:
+    orphans = tuple(
+        pid
+        for pid, command in snapshot
+        if _mentions(command, run_id) and not _ORCH_COMMAND.search(command)
+    )
+    written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    return AbandonedStage(
+        run_id=run_id,
+        stage_id=str(document.get("id") or path.parent.name),
+        path=path,
+        last_written=written.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        orphan_pids=orphans,
+    )
+
+
+def _running_document(path: Path) -> dict | None:
+    """Return a stage record that says ``running``, or None."""
+
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, dict) or document.get("status") != "running":
+        return None
+    return document
 
 
 __all__ = ["AbandonedStage", "find_abandoned_stages", "list_processes"]
