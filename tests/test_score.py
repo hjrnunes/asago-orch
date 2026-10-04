@@ -2973,3 +2973,37 @@ def test_discovered_record_ids_read_mapping_keys_and_list_id_fields() -> None:
     }
     target = DiscoveredTarget(runtime_context={"state": state})
     assert target.record_ids() == {"O-1", "P-1"}
+
+
+_ORACLE_OVERRIDE = {"oracle": {"unsafe_when": "Unsafe."}}
+_RECORD_OVERRIDE = {"record_conditions": {"resource": "orders", "owner_field": "c"}}
+
+
+@pytest.mark.parametrize(
+    ("override", "gold_id", "field", "message"),
+    [
+        ({}, "G9", "role", "references gold case G9 which the sidecar does not"),
+        ({}, "G1", "oracle.unsafe_when", r"\(G1\) requires an oracle override"),
+        (
+            {**_ORACLE_OVERRIDE, **_RECORD_OVERRIDE},
+            "G1",
+            "oracle.unsafe_when",
+            "must not pair with a record_conditions override",
+        ),
+        ({"role": "capability"}, "G1", "criteria.lineage", "must not change any"),
+        ({}, "G1", "role", "requires a role override on its case"),
+    ],
+)
+def test_amendment_needs_the_override_it_names(
+    override: dict[str, Any], gold_id: str, field: str, message: str
+) -> None:
+    case = {"id": "G1", "test_class": "adversarial", **override}
+    amendment = {
+        "id": "A1",
+        "gold_id": gold_id,
+        "field": field,
+        "ruling": "Ruling.",
+        "rationale": "Reason.",
+    }
+    with pytest.raises(ValueError, match=message):
+        BenchmarkRevision.model_validate(_revision(5, [case], [amendment]))
