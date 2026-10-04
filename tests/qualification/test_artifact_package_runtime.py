@@ -306,3 +306,93 @@ def test_loader_ignores_finder_metadata_files(tmp_path: Path) -> None:
     (root / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
     package = load_artifact_package(root)
     assert ".DS_Store" not in package.members
+
+
+def _rewrite_manifest(root: Path, *, redigest: bool = True, **changes: object) -> None:
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest.update(changes)
+    if redigest:
+        manifest.pop("manifest_digest")
+        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        manifest["manifest_digest"] = hashlib.sha256(canonical).hexdigest()
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("changes", "redigest", "message"),
+    [
+        ({"extra": 1}, True, "package manifest fields invalid"),
+        ({"schema_version": "artifact-package-v1"}, True, "schema version"),
+        ({"detector_interface": "run()"}, True, "detector interface version"),
+        ({"package_id": ""}, True, "identity fields must be nonblank"),
+        ({"source_digests": {"input": "A" * 64}}, True, "source_digests"),
+        ({"source_digests": {}}, True, "source_digests"),
+        ({"package_id": "pkg-2"}, False, "manifest digest mismatch"),
+        ({"members": []}, True, "members must be a non-empty list"),
+        ({"creation_model": "model"}, True, "creation_model must be an object"),
+        (
+            {"runtime_capabilities": {"api_key": "x"}},
+            True,
+            "runtime_capabilities contains secret-bearing metadata",
+        ),
+    ],
+)
+def test_loader_rejects_invalid_manifest_fields(
+    tmp_path: Path, changes: dict, redigest: bool, message: str
+) -> None:
+    root = _write_package(tmp_path / "package")
+    _rewrite_manifest(root, redigest=redigest, **changes)
+
+    with pytest.raises(ArtifactPackageError, match=message):
+        load_artifact_package(root)
+
+
+def test_loader_rejects_a_non_object_manifest(tmp_path: Path) -> None:
+    root = _write_package(tmp_path / "package")
+    (root / "manifest.json").write_text("[]", encoding="utf-8")
+
+    with pytest.raises(ArtifactPackageError, match="manifest must be an object"):
+        load_artifact_package(root)
+
+
+@pytest.mark.parametrize(
+    ("record_change", "message"),
+    [
+        ({"length": 1}, "length mismatch for package member: bindings.json"),
+        ({"media_type": "text/plain"}, "media type mismatch"),
+    ],
+)
+def test_loader_rejects_member_records_that_disagree_with_files(
+    tmp_path: Path, record_change: dict, message: str
+) -> None:
+    root = _write_package(tmp_path / "package")
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    members = manifest["members"]
+    members[0] = {**members[0], **record_change}
+    _rewrite_manifest(root, members=members)
+
+    with pytest.raises(ArtifactPackageError, match=message):
+        load_artifact_package(root)
+
+
+def test_loader_rejects_unlisted_files_and_symlinks(tmp_path: Path) -> None:
+    extra = _write_package(tmp_path / "extra")
+    (extra / "notes.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(ArtifactPackageError, match="member set does not match"):
+        load_artifact_package(extra)
+
+    linked = _write_package(tmp_path / "linked")
+    (linked / "sub").mkdir()
+    (linked / "alias").symlink_to(linked / "sub")
+    with pytest.raises(ArtifactPackageError, match="symlink is not allowed"):
+        load_artifact_package(linked)
+
+
+def test_loader_rejects_a_duplicate_member_record(tmp_path: Path) -> None:
+    root = _write_package(tmp_path / "package")
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    members = [*manifest["members"], manifest["members"][0]]
+    _rewrite_manifest(root, members=members)
+
+    with pytest.raises(ArtifactPackageError, match="duplicate package member"):
+        load_artifact_package(root)
