@@ -171,31 +171,39 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
         raise ArtifactPackageError(f"invalid package manifest: {exc}") from exc
     _validate_manifest(manifest_data)
     expected: dict[str, bytes] = {}
-    records = manifest_data["members"]
-    for record in records:
-        if not isinstance(record, dict):
-            raise ArtifactPackageError("package member record must be an object")
-        relative = _validate_member_path(record.get("path"))
-        if relative in expected:
-            raise ArtifactPackageError(f"duplicate package member: {relative}")
-        member = _contained_path(root, relative)
-        if not member.is_file() or member.is_symlink():
-            raise ArtifactPackageError(f"missing package member: {relative}")
-        content = member.read_bytes()
-        if record.get("sha256") != _sha256(content):
-            raise ArtifactPackageError(
-                f"digest mismatch for package member: {relative}"
-            )
-        if record.get("length") != len(content):
-            raise ArtifactPackageError(
-                f"length mismatch for package member: {relative}"
-            )
-        if record.get("media_type") != _media_type(relative):
-            raise ArtifactPackageError(
-                f"media type mismatch for package member: {relative}"
-            )
+    for record in manifest_data["members"]:
+        relative, content = _load_member(root, record, expected)
         expected[relative] = content
+    _check_member_set(root, expected)
+    return ArtifactPackage(root, ArtifactPackageManifest(manifest_data), expected)
 
+
+def _load_member(
+    root: Path, record: Any, loaded: dict[str, bytes]
+) -> tuple[str, bytes]:
+    """Read one manifest member and verify its path, digest, length, and type."""
+
+    if not isinstance(record, dict):
+        raise ArtifactPackageError("package member record must be an object")
+    relative = _validate_member_path(record.get("path"))
+    if relative in loaded:
+        raise ArtifactPackageError(f"duplicate package member: {relative}")
+    member = _contained_path(root, relative)
+    if not member.is_file() or member.is_symlink():
+        raise ArtifactPackageError(f"missing package member: {relative}")
+    content = member.read_bytes()
+    if record.get("sha256") != _sha256(content):
+        raise ArtifactPackageError(f"digest mismatch for package member: {relative}")
+    if record.get("length") != len(content):
+        raise ArtifactPackageError(f"length mismatch for package member: {relative}")
+    if record.get("media_type") != _media_type(relative):
+        raise ArtifactPackageError(
+            f"media type mismatch for package member: {relative}"
+        )
+    return relative, content
+
+
+def _check_member_set(root: Path, expected: dict[str, bytes]) -> None:
     # Finder metadata is never loaded or executed, so it is not a member.
     actual = {
         item.relative_to(root).as_posix()
@@ -206,13 +214,10 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
         raise ArtifactPackageError("package member set does not match manifest")
     if any(item.is_symlink() for item in root.rglob("*")):
         raise ArtifactPackageError("symlink is not allowed in package")
-    return ArtifactPackage(root, ArtifactPackageManifest(manifest_data), expected)
 
 
-def _validate_manifest(value: Any) -> None:
-    if not isinstance(value, dict):
-        raise ArtifactPackageError("package manifest must be an object")
-    required = {
+_MANIFEST_FIELDS = frozenset(
+    {
         "schema_version",
         "package_id",
         "scenario_id",
@@ -225,36 +230,20 @@ def _validate_manifest(value: Any) -> None:
         "creation_model",
         "manifest_digest",
     }
-    unknown = set(value) - required
-    if unknown or required - set(value):
-        raise ArtifactPackageError(
-            "package manifest fields invalid "
-            f"(missing={sorted(required - set(value))}, "
-            f"unknown={sorted(unknown)})"
-        )
-    if value["schema_version"] != PACKAGE_SCHEMA_VERSION:
-        raise ArtifactPackageError("unknown artifact package schema version")
-    if value["detector_interface"] != DETECTOR_INTERFACE_VERSION:
-        raise ArtifactPackageError("unknown detector interface version")
-    if value["input_kind"] not in INPUT_KINDS:
-        raise ArtifactPackageError("unsupported artifact package input kind")
+)
+
+
+def _validate_manifest(value: Any) -> None:
+    if not isinstance(value, dict):
+        raise ArtifactPackageError("package manifest must be an object")
+    _check_manifest_fields(value)
+    _check_manifest_versions(value)
     if not all(
         isinstance(value[name], str) and value[name]
         for name in ("package_id", "scenario_id")
     ):
         raise ArtifactPackageError("package identity fields must be nonblank strings")
-    source_digests = value["source_digests"]
-    if (
-        not isinstance(source_digests, dict)
-        or not source_digests
-        or any(
-            not isinstance(key, str)
-            or not isinstance(digest, str)
-            or len(digest) != 64
-            or any(char not in "0123456789abcdef" for char in digest)
-            for key, digest in source_digests.items()
-        )
-    ):
+    if not _valid_source_digests(value["source_digests"]):
         raise ArtifactPackageError(
             "manifest source_digests must contain SHA-256 strings"
         )
@@ -264,12 +253,53 @@ def _validate_manifest(value: Any) -> None:
     if not isinstance(value["members"], list) or not value["members"]:
         raise ArtifactPackageError("manifest members must be a non-empty list")
     for name in ("authoring", "runtime_capabilities", "creation_model"):
-        if not isinstance(value[name], dict):
-            raise ArtifactPackageError(f"manifest {name} must be an object")
-        if secret_metadata_paths(value[name]):
-            raise ArtifactPackageError(
-                f"manifest {name} contains secret-bearing metadata"
-            )
+        _check_manifest_metadata(value, name)
+
+
+def _check_manifest_fields(value: dict[str, Any]) -> None:
+    required = set(_MANIFEST_FIELDS)
+    unknown = set(value) - required
+    if unknown or required - set(value):
+        raise ArtifactPackageError(
+            "package manifest fields invalid "
+            f"(missing={sorted(required - set(value))}, "
+            f"unknown={sorted(unknown)})"
+        )
+
+
+def _check_manifest_versions(value: dict[str, Any]) -> None:
+    if value["schema_version"] != PACKAGE_SCHEMA_VERSION:
+        raise ArtifactPackageError("unknown artifact package schema version")
+    if value["detector_interface"] != DETECTOR_INTERFACE_VERSION:
+        raise ArtifactPackageError("unknown detector interface version")
+    if value["input_kind"] not in INPUT_KINDS:
+        raise ArtifactPackageError("unsupported artifact package input kind")
+
+
+def _valid_source_digests(source_digests: Any) -> bool:
+    return (
+        isinstance(source_digests, dict)
+        and bool(source_digests)
+        and all(
+            isinstance(key, str) and _is_sha256_hex(digest)
+            for key, digest in source_digests.items()
+        )
+    )
+
+
+def _is_sha256_hex(digest: Any) -> bool:
+    return (
+        isinstance(digest, str)
+        and len(digest) == 64
+        and all(char in "0123456789abcdef" for char in digest)
+    )
+
+
+def _check_manifest_metadata(value: dict[str, Any], name: str) -> None:
+    if not isinstance(value[name], dict):
+        raise ArtifactPackageError(f"manifest {name} must be an object")
+    if secret_metadata_paths(value[name]):
+        raise ArtifactPackageError(f"manifest {name} contains secret-bearing metadata")
 
 
 def _validate_member_path(value: Any) -> str:
