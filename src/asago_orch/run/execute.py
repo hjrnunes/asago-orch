@@ -144,26 +144,12 @@ class ExecuteRunner:
         orch = self.config.repository("orch")
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
-        garak = self.config.tools.get("garak")
-        if garak is None:
-            raise ConfigError("execute requires tools.garak in the configuration")
-        if garak.checkout is None or garak.interpreter is None:
-            raise ConfigError(
-                "execute requires tools.garak.checkout and tools.garak.interpreter"
-            )
+        garak = _garak_tool(self.config)
         options = stage.settings
         profile = _setting(options, ("profile",), DEFAULT_PROFILE)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        docker_path = _setting(options, ("docker_path",), None)
-        if docker_path is not None and (
-            not isinstance(docker_path, str) or not docker_path
-        ):
-            raise ConfigError("execute docker_path must be a non-empty string")
-        try:
-            docker_path = resolve_docker_path(docker_path)
-        except DockerNotFoundError as exc:
-            raise ConfigError(f"execute: {exc}") from exc
+        docker_path = _execute_docker_path(options)
         timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
         if (
             isinstance(timeout, bool)
@@ -171,15 +157,7 @@ class ExecuteRunner:
             or timeout <= 0
         ):
             raise ConfigError("execute item_timeout_s must be a positive number")
-        launcher = _setting(options, ("launcher",), DEFAULT_LAUNCHER)
-        if not isinstance(launcher, str) or not launcher:
-            raise ConfigError("execute launcher must be a non-empty module name")
-        if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
-            if not Path(launcher).expanduser().is_absolute():
-                raise ConfigError(
-                    "execute launcher must be an importable qualification module "
-                    "or an absolute script path"
-                )
+        launcher = _execute_launcher(options)
         return ExecuteSettings(
             orch_python=orch.interpreter,
             orch_root=orch.path,
@@ -350,6 +328,42 @@ class ExecuteRunner:
         }
         record.update(_item_outcome(run_dir, exit_code))
         return record
+
+
+def _garak_tool(config: ProjectsConfig) -> Any:
+    garak = config.tools.get("garak")
+    if garak is None:
+        raise ConfigError("execute requires tools.garak in the configuration")
+    if garak.checkout is None or garak.interpreter is None:
+        raise ConfigError(
+            "execute requires tools.garak.checkout and tools.garak.interpreter"
+        )
+    return garak
+
+
+def _execute_docker_path(options: Mapping[str, Any]) -> str:
+    docker_path = _setting(options, ("docker_path",), None)
+    if docker_path is not None and (
+        not isinstance(docker_path, str) or not docker_path
+    ):
+        raise ConfigError("execute docker_path must be a non-empty string")
+    try:
+        return resolve_docker_path(docker_path)
+    except DockerNotFoundError as exc:
+        raise ConfigError(f"execute: {exc}") from exc
+
+
+def _execute_launcher(options: Mapping[str, Any]) -> str:
+    launcher = _setting(options, ("launcher",), DEFAULT_LAUNCHER)
+    if not isinstance(launcher, str) or not launcher:
+        raise ConfigError("execute launcher must be a non-empty module name")
+    if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
+        if not Path(launcher).expanduser().is_absolute():
+            raise ConfigError(
+                "execute launcher must be an importable qualification module "
+                "or an absolute script path"
+            )
+    return launcher
 
 
 def _author_output(ledger: RunRecord) -> Path:

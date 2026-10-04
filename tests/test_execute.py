@@ -698,3 +698,76 @@ def test_execute_fingerprint_does_not_depend_on_the_resolved_docker_path(
     )
 
     assert runner.fingerprint_inputs(stage) == before
+
+
+def _settings_with(**overrides: Any) -> dict[str, Any]:
+    settings: dict[str, Any] = {
+        "launcher": "asago_orch.qualification.run_fresh_package_live",
+        "profile": "gemma4-oc",
+        "profiles_file": "config/model-profiles.yaml",
+        "docker_path": "/usr/local/bin/docker",
+        "item_timeout_s": 30,
+    }
+    settings.update(overrides)
+    return settings
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"profile": ""}, "execute profile must be a non-empty string"),
+        ({"docker_path": ""}, "execute docker_path must be a non-empty string"),
+        ({"docker_path": 3}, "execute docker_path must be a non-empty string"),
+        ({"item_timeout_s": 0}, "execute item_timeout_s must be a positive number"),
+        ({"item_timeout_s": True}, "execute item_timeout_s must be a positive number"),
+        ({"launcher": ""}, "execute launcher must be a non-empty module name"),
+        ({"launcher": "scripts/run.py"}, "an importable qualification module"),
+        ({"launcher": "a\\b"}, "an importable qualification module"),
+    ],
+)
+def test_execute_settings_reject_invalid_stage_settings(
+    tmp_path: Path, overrides: dict[str, Any], message: str
+) -> None:
+    from asago_orch.config import ConfigError
+
+    config = _config(tmp_path, settings=_settings_with(**overrides))
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    with pytest.raises(ConfigError, match=message):
+        runner.settings(config.stage("execute"))
+
+
+def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> None:
+    script = str(tmp_path / "launch.py")
+    config = _config(tmp_path, settings=_settings_with(launcher=script))
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    settings = runner.settings(config.stage("execute"))
+
+    assert settings.launcher == script
+    assert runner.item_argv(settings, "pkg", "out")[1] == script
+
+
+@pytest.mark.parametrize(
+    ("garak", "message"),
+    [
+        (None, "execute requires tools.garak in the configuration"),
+        ("no-checkout", "tools.garak.checkout and tools.garak.interpreter"),
+    ],
+)
+def test_execute_settings_require_a_complete_garak_tool(
+    tmp_path: Path, garak: str | None, message: str
+) -> None:
+    from asago_orch.config import ConfigError
+
+    config = _config(tmp_path)
+    tools = dict(config.tools)
+    if garak is None:
+        tools.pop("garak")
+    else:
+        tools["garak"] = dataclasses.replace(tools["garak"], checkout=None)
+    config = dataclasses.replace(config, tools=tools)
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    with pytest.raises(ConfigError, match=message):
+        runner.settings(config.stage("execute"))
