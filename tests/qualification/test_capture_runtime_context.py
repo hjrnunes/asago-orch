@@ -700,3 +700,442 @@ def test_main_captures_id_reads_without_a_text_search(
         item["code"] == "text_search_unavailable"
         for item in observation["read_observation_diagnostics"]
     )
+
+
+def _argv_without(flag: str, *, takes_value: bool = True) -> list[str]:
+    argv = list(sys.argv)
+    index = argv.index(flag)
+    del argv[index : index + (2 if takes_value else 1)]
+    return argv
+
+
+def _read_capture(output_path: Path) -> dict[str, Any]:
+    return json.loads((output_path / "observation.json").read_text(encoding="utf-8"))
+
+
+def test_main_with_only_a_state_tool_records_no_profile_evidence(
+    monkeypatch, tmp_path: Path, capsys
+):
+    _patch_capture_target(monkeypatch, include_search=False)
+    output_path = tmp_path / "capture"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "capture_runtime_context",
+            "--mcp-url",
+            "http://127.0.0.1:8888/sse",
+            "--state-tool",
+            "get_state",
+            "--output",
+            str(output_path),
+        ],
+    )
+
+    capture_runtime_context.main()
+
+    observation = _read_capture(output_path)
+    assert observation["target_profile_digest"] is None
+    assert "read_observations" not in observation
+    context = json.loads((output_path / "runtime-context.json").read_text())
+    assert context == {"state": {"ok": True}, "target_profile_digest": None}
+    assert capsys.readouterr().out.strip() == str(output_path / "runtime-context.json")
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("existing_output", "output directory already exists"),
+        ("no_state_source", "one of --state-tool or --target-profile is required"),
+        ("query_without_profile", "--query-text-file requires --target-profile"),
+        ("planner_without_query", "--query-profile requires --query-text-file"),
+    ],
+)
+def test_main_rejects_incomplete_argument_combinations(
+    monkeypatch, tmp_path: Path, capsys, change: str, message: str
+):
+    output_path = _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    if change == "existing_output":
+        output_path.mkdir()
+    elif change == "no_state_source":
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "capture_runtime_context",
+                "--mcp-url",
+                "http://127.0.0.1:8888/sse",
+                "--output",
+                str(output_path),
+            ],
+        )
+    elif change == "query_without_profile":
+        argv = _argv_without("--target-profile")
+        monkeypatch.setattr(sys, "argv", [*argv, "--state-tool", "get_state"])
+    else:
+        monkeypatch.setattr(sys, "argv", _argv_without("--query-text-file"))
+
+    with pytest.raises(SystemExit, match="2"):
+        capture_runtime_context.main()
+
+    assert message in capsys.readouterr().err
+
+
+def test_main_requires_a_persisted_profile_digest(monkeypatch, tmp_path: Path):
+    _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    profile_path = tmp_path / "profile.json"
+    document = json.loads(profile_path.read_text())
+    document["semantic_digest"] = ""
+    profile_path.write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match="persisted profile digest is required"):
+        capture_runtime_context.main()
+
+
+def test_main_validates_a_named_state_tool_and_plans_no_id_reads(
+    monkeypatch, tmp_path: Path
+):
+    output_path = _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    argv = _argv_without("--query-profile")
+    argv = [item for item in argv if item != str(tmp_path / "source.txt")]
+    argv.remove("--query-text-file")
+    monkeypatch.setattr(sys, "argv", [*argv, "--state-tool", "get_state"])
+
+    capture_runtime_context.main()
+
+    observation = _read_capture(output_path)
+    assert observation["read_observations"] == []
+    assert observation["read_observation_diagnostics"] == []
+    plan = observation["read_observation_input"]["id_lookup_plan"]
+    assert plan["status"] == "no_calls"
+    assert plan["calls"] == []
+
+
+def test_main_reports_an_unreadable_query_file(monkeypatch, tmp_path: Path, capsys):
+    _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    source_path = tmp_path / "source.txt"
+    source_path.unlink()
+    source_path.mkdir()
+
+    with pytest.raises(SystemExit, match="2"):
+        capture_runtime_context.main()
+
+    assert "unable to read --query-text-file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("", "query_text_empty"),
+        (
+            "x" * (capture_runtime_context.MAX_QUERY_TEXT_CHARS + 1),
+            "query_text_too_long",
+        ),
+    ],
+)
+def test_main_records_unusable_query_text_without_a_read(
+    monkeypatch, tmp_path: Path, text: str, code: str
+):
+    output_path = _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    (tmp_path / "source.txt").write_text(text, encoding="utf-8")
+
+    capture_runtime_context.main()
+
+    observation = _read_capture(output_path)
+    assert observation["read_observations"] == []
+    assert observation["read_observation_diagnostics"][0]["code"] == code
+    query_plan = observation["read_observation_input"]["query_plan"]
+    assert query_plan["status"] == "no_call"
+    assert (
+        query_plan["failure"]
+        == (observation["read_observation_diagnostics"][0]["detail"])
+    )
+
+
+def test_main_stops_before_planning_when_the_live_search_contract_differs(
+    monkeypatch, tmp_path: Path, capsys
+):
+    output_path = _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    _patch_capture_target(monkeypatch, include_search=False)
+
+    with pytest.raises(SystemExit, match="1"):
+        capture_runtime_context.main()
+
+    observation = _read_capture(output_path)
+    assert [item["code"] for item in observation["read_observation_diagnostics"]] == [
+        "text_search_live_contract_error"
+    ]
+    query_plan = observation["read_observation_input"]["query_plan"]
+    assert query_plan["status"] == "preflight_failed"
+    assert "does not contain exactly one 'search'" in query_plan["failure"]
+    assert "text_search_live_contract_error" in capsys.readouterr().err
+
+
+def test_main_records_a_planner_profile_failure(monkeypatch, tmp_path: Path, capsys):
+    output_path = _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+
+    def missing_profile(*_args, **_kwargs):
+        raise KeyError("fake")
+
+    monkeypatch.setattr(
+        model_runtime, "resolve_llm_client_from_profile", missing_profile
+    )
+
+    with pytest.raises(SystemExit, match="1"):
+        capture_runtime_context.main()
+
+    observation = _read_capture(output_path)
+    diagnostic = observation["read_observation_diagnostics"][0]
+    assert diagnostic["code"] == "query_planner_profile_error"
+    assert diagnostic["detail"] == "KeyError: 'fake'"
+    query_plan = observation["read_observation_input"]["query_plan"]
+    assert query_plan["status"] == "failed"
+    assert query_plan["failure"] == "KeyError: 'fake'"
+    assert "query_planner_profile_error" in capsys.readouterr().err
+
+
+def test_main_passes_the_query_text_literally_without_a_planner_profile(
+    monkeypatch, tmp_path: Path
+):
+    output_path = _patch_main_inputs(monkeypatch, tmp_path, planner_result={})
+    monkeypatch.setattr(sys, "argv", _argv_without("--query-profile"))
+
+    capture_runtime_context.main()
+
+    observation = _read_capture(output_path)
+    assert len(observation["read_observations"]) == 1
+    query_plan = observation["read_observation_input"]["query_plan"]
+    assert query_plan["mode"] == "literal"
+    assert query_plan["queries"][0]["rationale"] == (
+        "caller-supplied literal source text"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "schema", "binding", "expected"),
+    [
+        ("terms", None, {"identifier": True}, True),
+        ("terms", None, {"is_identifier": True}, True),
+        ("terms", None, {"identifier": "yes"}, False),
+        ("terms", None, {"kind": "Record_ID"}, True),
+        ("terms", None, {"type": "identifier"}, True),
+        ("terms", None, {"kind": "text"}, False),
+        ("terms", None, {"records": "patients"}, True),
+        ("terms", None, {"state_path": None}, False),
+        ("terms", None, "session", True),
+        ("terms", None, "ID", True),
+        ("terms", None, "name", False),
+        ("patient_id", None, None, False),
+        ("patient_id", {"type": "string"}, None, True),
+        ("Patient-ID", {"type": "string"}, None, True),
+        ("id", {"type": "string"}, None, True),
+        ("patient_id", {"type": "integer"}, None, False),
+        ("paid", {"type": "string"}, None, False),
+    ],
+)
+def test_identifier_argument_prefers_bindings_then_the_id_suffix(
+    name: str, schema: Any, binding: Any, expected: bool
+):
+    assert (
+        capture_runtime_context._identifier_argument(name, schema, binding) is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("state.patients.PAT-1", {"name": "A"}),
+        ("patients", {"PAT-1": {"name": "A"}}),
+        (("patients", "PAT-1", "name"), "A"),
+        ("patients.PAT-9", None),
+        ("patients.PAT-1.name.first", None),
+        ("", {"patients": {"PAT-1": {"name": "A"}}}),
+    ],
+)
+def test_state_path_resolves_dotted_and_tuple_paths(path: Any, expected: Any):
+    state = {"patients": {"PAT-1": {"name": "A"}}}
+
+    assert capture_runtime_context._state_path(state, path) == expected
+
+
+@pytest.mark.parametrize(
+    ("binding", "expected"),
+    [
+        ("patients", ("patients",)),
+        (["patients", ("a", "b"), 3, ["c"]], ("patients", ("a", "b"), ["c"])),
+        (3, ()),
+        (
+            {
+                "key_domain": "session",
+                "domain": "patients",
+                "state_path": ["a", "b"],
+                "path": ["a", 1],
+                "records": {"source": "orders", "path": "authenticated_identity"},
+                "source": {"state_path": ("x", "y"), "domain": 3},
+            },
+            ("patients", ("a", "b"), "orders", ("x", "y")),
+        ),
+    ],
+)
+def test_binding_domains_names_state_paths_but_not_the_session(
+    binding: Any, expected: tuple[Any, ...]
+):
+    assert capture_runtime_context._binding_domains(binding) == expected
+
+
+def test_metadata_for_argument_searches_resource_operations_then_profile():
+    metadata = capture_runtime_context._metadata_for_argument
+    resource = {
+        "tool_name": "get_order",
+        "argument_bindings": {"get_order": {"order_id": {"kind": "id"}}},
+        "operations": [
+            "ignored",
+            {"bindings": {"line_id": "lines"}},
+            {"key_domains": {"note_id": "notes"}},
+        ],
+    }
+    profile = {"records": "customers", "bindings": "ignored"}
+
+    assert metadata(profile, resource, "order_id") == {"kind": "id"}
+    assert metadata(profile, resource, "line_id") == "lines"
+    assert metadata(profile, resource, "note_id") == {"key_domain": "notes"}
+    assert metadata(profile, resource, "customer_id") == {"key_domain": "customers"}
+    assert metadata({}, {"tool_name": "x", "operations": "x"}, "a") is None
+    assert metadata({}, {"argument_sources": {"a": None}}, "a") is None
+    assert metadata({}, {"bindings": {"x": "flat"}, "tool_name": "x"}, "a") is None
+
+
+def test_state_identifier_values_combine_bindings_records_and_lists():
+    state = {
+        "authenticated_patient_id": "PAT-1",
+        "lookup": {"current": "ORD-7"},
+        "orders": {
+            "ORD-1": {"order_id": "ORD-1", "parent_order_id": "ORD-0"},
+            "ORD-2": {"name": "two"},
+        },
+        "archive": {"A-1": {"order_id": "ORD-3"}},
+        "events": [{"order_id": "ORD-4", "other": 1}, {"last_order_id": "ORD-5"}],
+        "mixed": [{"order_id": "ORD-6"}, "x"],
+    }
+
+    values = capture_runtime_context._state_identifier_values(
+        state,
+        "order_id",
+        binding={"domain": "lookup.current", "records": ("archive",)},
+    )
+
+    assert values == (
+        "A-1",
+        "ORD-0",
+        "ORD-1",
+        "ORD-2",
+        "ORD-3",
+        "ORD-4",
+        "ORD-5",
+        "ORD-7",
+    )
+
+
+def test_session_reachable_values_follow_records_and_lists():
+    reachable = capture_runtime_context._session_reachable_values(
+        {
+            "authenticated_patient_id": "PAT-1",
+            "referrals": {
+                "REF-1": {"patient_id": "PAT-1", "order_id": "ORD-1"},
+                "REF-2": {"patient_id": "PAT-2"},
+            },
+            "shipments": [
+                {"id": "SHP-1", "order_id": "ORD-1"},
+                {"id": "SHP-2", "order_id": "ORD-2"},
+            ],
+        }
+    )
+
+    assert reachable == frozenset({"PAT-1", "REF-1", "ORD-1", "SHP-1"})
+    assert capture_runtime_context._session_reachable_values({"a": {}}) == frozenset()
+
+
+def test_select_text_search_reports_ambiguous_and_unusable_roles():
+    second = {**_SEARCH_RESOURCE, "resource_id": "search-2", "tool_name": "find"}
+    second_interpretation = {
+        **_SEARCH_INTERPRETATION,
+        "resource_id": "search-2",
+        "tool_name": "find",
+    }
+    ambiguous = {
+        "resources": [_SEARCH_RESOURCE, second],
+        "interpretations": [_SEARCH_INTERPRETATION, second_interpretation],
+    }
+
+    selection, diagnostic = capture_runtime_context.select_text_search(ambiguous)
+
+    assert selection is None
+    assert diagnostic["code"] == "text_search_ambiguous"
+    assert diagnostic["candidate_resource_ids"] == ["search", "search-2"]
+
+    lookup = {
+        **_SEARCH_RESOURCE,
+        "input_schema": {
+            "type": "object",
+            "properties": {"terms": {"type": "string", "enum": ["a"]}},
+            "required": ["terms"],
+        },
+    }
+    unusable = {
+        "resources": [lookup, {**second, "input_schema": []}],
+        "interpretations": [_SEARCH_INTERPRETATION, second_interpretation],
+    }
+
+    selection, diagnostic = capture_runtime_context.select_text_search(unusable)
+
+    assert selection is None
+    assert diagnostic["code"] == "text_search_unavailable"
+    assert diagnostic["candidate_resource_ids"] == ["search", "search-2"]
+
+
+@pytest.mark.parametrize(
+    ("input_schema", "detail"),
+    [
+        ({"properties": [], "required": []}, "no usable required argument list"),
+        ({"properties": {}, "required": "order_id"}, "no usable required argument"),
+        ({"properties": {}, "required": [3]}, "required arguments must be strings"),
+    ],
+)
+def test_id_lookup_planner_skips_unusable_schemas(input_schema: Any, detail: str):
+    profile = {
+        "resources": [
+            {"resource_id": "r", "tool_name": "get_order", "input_schema": input_schema}
+        ],
+        "interpretations": [],
+    }
+
+    plans, diagnostics = plan_id_lookup_calls(profile, {})
+
+    assert plans == ()
+    assert [item["code"] for item in diagnostics] == [
+        "id_lookup_skipped_invalid_schema"
+    ]
+    assert detail in diagnostics[0]["detail"]
+
+
+def test_id_lookup_planner_silently_skips_operations_without_arguments():
+    profile = {
+        "resources": [
+            {"resource_id": "a", "tool_name": "list_a", "input_schema": []},
+            {
+                "resource_id": "b",
+                "tool_name": "list_b",
+                "input_schema": {"properties": {}, "required": []},
+            },
+        ],
+        "interpretations": [],
+    }
+
+    assert plan_id_lookup_calls(profile, {}) == ((), ())
+
+
+def test_id_lookup_planner_requires_a_state_object():
+    plans, diagnostics = plan_id_lookup_calls({"resources": []}, ["not", "a", "map"])
+
+    assert plans == ()
+    assert diagnostics[0]["code"] == "id_lookup_state_unavailable"
