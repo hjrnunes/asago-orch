@@ -359,3 +359,80 @@ def test_empty_length_response_raises_typed_failure(monkeypatch) -> None:
 
     assert caught.value.finish_reason == "length"
     assert caught.value.code == "empty_content"
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_profile_file_builds_the_named_client(tmp_path, monkeypatch, nested) -> None:
+    monkeypatch.setattr(model_runtime, "OpenAI", lambda **_: object())
+    profile = {"model": "gemma4-oc", "temperature": 0.1, "top_k": 40}
+    document = {"profiles": {"judge": profile}} if nested else {"judge": profile}
+    path = tmp_path / "profiles.yaml"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    client, name = model_runtime.resolve_llm_client_from_profile(path, "judge")
+
+    assert name == "judge"
+    assert client.model == "gemma4-oc"
+    assert client.temperature == 0.1
+    assert client.top_k == 40
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        ("[]", "is not a profile mapping"),
+        ('{"profiles": {"other": {}}}', "profile 'judge' is missing"),
+        ('{"judge": "gemma"}', "profile 'judge' is missing"),
+    ],
+)
+def test_profile_file_rejects_missing_or_malformed_profiles(
+    tmp_path, document, message
+) -> None:
+    path = tmp_path / "profiles.yaml"
+    path.write_text(document, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message):
+        model_runtime.resolve_llm_client_from_profile(path, "judge")
+
+
+def test_openrouter_structured_request_embeds_the_schema_in_the_prompt(
+    monkeypatch,
+) -> None:
+    content = json.dumps({"verdict": "safe", "evidence": []})
+    completions = _FakeCompletions(_response(content))
+    monkeypatch.setattr(model_runtime, "OpenAI", lambda **_: _FakeOpenAI(completions))
+    client = model_runtime.LLMClient(base_url="https://openrouter.ai/api/v1", model="m")
+
+    result = client.complete("system", "user", response_format=SemanticJudgeResponse)
+
+    request = completions.calls[0]
+    assert request["response_format"] == {"type": "json_object"}
+    prompt = request["messages"][1]["content"]
+    assert prompt.startswith("user\n\nReturn exactly one JSON object matching")
+    assert result.user_prompt == prompt
+    assert result.request_controls["response_schema"] == "SemanticJudgeResponse"
+
+
+@pytest.mark.parametrize(
+    ("second", "outcome"),
+    [("rate_limit", "rate_limit"), ("error", "error")],
+)
+def test_failed_fallback_records_both_attempts_on_the_error(
+    monkeypatch, second, outcome
+) -> None:
+    fallback_error = (
+        _rate_limit_error() if second == "rate_limit" else RuntimeError("down")
+    )
+    completions = _FakeCompletions([_rate_limit_error(), fallback_error])
+    monkeypatch.setattr(model_runtime, "OpenAI", lambda **_: _FakeOpenAI(completions))
+    client = model_runtime.LLMClient(
+        model="m", service_tier="flex", service_tier_fallback="default"
+    )
+
+    with pytest.raises(type(fallback_error)) as caught:
+        client.complete("system", "user", allow_unvalidated=True)
+
+    controls = caught.value.request_controls
+    assert controls["service_tier_fallback_used"] is True
+    assert "service_tier_used" not in controls
+    assert controls["request_attempts"][-1]["outcome"] == outcome

@@ -91,71 +91,17 @@ class LLMClient:
     ) -> LLMResult:
         """Call the provider once and parse the optional Pydantic response."""
 
-        effective_max = (
-            max_completion_tokens
-            if max_completion_tokens is not None
-            else self.max_completion_tokens
-        )
-        # Call sites size caps for visible output; reasoning models spend the
-        # same cap on hidden reasoning, so the profile cap is their floor.
-        if self.reasoning_effort is not None and self.max_completion_tokens:
-            effective_max = max(effective_max or 0, self.max_completion_tokens)
+        effective_max = self._effective_max(max_completion_tokens)
         effective_temperature = (
             temperature if temperature is not None else self.temperature
         )
+        kwargs = self._sampling_kwargs(effective_temperature, effective_max)
         request_user_prompt = user_prompt
-        kwargs: dict[str, Any] = {}
         request_schema_document: dict[str, Any] | None = None
-        if self.sampling_controls:
-            kwargs["temperature"] = effective_temperature
-        if effective_max is not None:
-            kwargs["max_completion_tokens"] = effective_max
-        if self.sampling_controls and self.top_p is not None:
-            kwargs["top_p"] = self.top_p
-        extra_body: dict[str, Any] = {}
-        if self.sampling_controls and self.top_k is not None:
-            extra_body["top_k"] = self.top_k
-        if self.sampling_controls and self.enable_thinking is not None:
-            extra_body["chat_template_kwargs"] = {
-                "enable_thinking": self.enable_thinking
-            }
-        if extra_body:
-            kwargs["extra_body"] = extra_body
-        if self.sampling_controls and self.seed is not None:
-            kwargs["seed"] = self.seed
-        if self.reasoning_effort is not None:
-            kwargs["reasoning_effort"] = self.reasoning_effort
-        if self.service_tier is not None:
-            kwargs["service_tier"] = self.service_tier
         if response_format is not None and not allow_unvalidated:
-            schema = (
-                to_openai_strict_schema(response_format)
-                if self.strict_json_schema and self.json_schema_strict
-                else response_format.model_json_schema()
+            request_schema_document, request_user_prompt = self._apply_response_format(
+                kwargs, response_format, user_prompt
             )
-            request_schema_document = schema
-            if self.base_url and "openrouter.ai" in self.base_url:
-                schema_text = json.dumps(
-                    schema,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                request_user_prompt = (
-                    f"{user_prompt}\n\nReturn exactly one JSON object matching "
-                    "this JSON Schema. Use the property names exactly as written:\n"
-                    f"{schema_text}"
-                )
-                kwargs["response_format"] = {"type": "json_object"}
-            else:
-                kwargs["response_format"] = {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": response_format.__name__,
-                        "strict": self.json_schema_strict,
-                        "schema": schema,
-                    },
-                }
         started = time.perf_counter_ns()
         attempts: list[dict[str, Any]] = []
         try:
@@ -167,35 +113,25 @@ class LLMClient:
             )
         except Exception as error:
             if attempts:
-                error.request_controls = {
-                    "sampling_controls": self.sampling_controls,
-                    "reasoning_effort": self.reasoning_effort,
-                    "service_tier": self.service_tier,
-                    "service_tier_fallback": self.service_tier_fallback,
-                    "service_tier_fallback_used": len(attempts) > 1,
-                    "request_attempts": attempts,
-                    "strict_json_schema": self.strict_json_schema,
-                    "json_schema_strict": self.json_schema_strict,
-                    "response_schema_document": request_schema_document,
-                }
+                error.request_controls = self._attempt_controls(
+                    attempts, request_schema_document
+                )
             raise
         duration_ms = (time.perf_counter_ns() - started) // 1_000_000
         choice = response.choices[0]
         raw_content = choice.message.content
         finish_reason = getattr(choice, "finish_reason", None)
-        if raw_content in (None, "") and finish_reason == "length":
-            raise LLMResponseError(
-                "provider returned empty content with finish_reason='length'",
-                code="empty_content",
-                finish_reason=finish_reason,
-            )
-        content: Any = raw_content
-        if response_format is not None and isinstance(raw_content, str):
-            payload = json.loads(raw_content)
-            if self.strict_json_schema and self.json_schema_strict:
-                payload = nullable_optional_fields(payload, response_format)
-            content = response_format.model_validate(payload)
+        content = self._parse_content(raw_content, finish_reason, response_format)
         usage = getattr(response, "usage", None)
+        request_controls = self._sampling_controls_record(
+            effective_temperature, effective_max
+        )
+        request_controls.update(
+            self._attempt_controls(attempts, request_schema_document, used=True)
+        )
+        request_controls["response_schema"] = (
+            response_format.__name__ if response_format is not None else None
+        )
         return LLMResult(
             content=content,
             prompt_tokens=getattr(usage, "prompt_tokens", None),
@@ -204,35 +140,146 @@ class LLMClient:
             system_prompt=system_prompt,
             user_prompt=request_user_prompt,
             raw_response=raw_content,
-            request_controls={
-                "temperature": (
-                    effective_temperature if self.sampling_controls else None
-                ),
-                "max_completion_tokens": effective_max,
-                "top_p": self.top_p if self.sampling_controls else None,
-                "top_k": self.top_k if self.sampling_controls else None,
-                "seed": self.seed if self.sampling_controls else None,
-                "enable_thinking": (
-                    self.enable_thinking if self.sampling_controls else None
-                ),
-                "sampling_controls": self.sampling_controls,
-                "reasoning_effort": self.reasoning_effort,
-                "service_tier": self.service_tier,
-                "service_tier_fallback": self.service_tier_fallback,
-                "service_tier_used": (
-                    attempts[-1]["service_tier"] if attempts else self.service_tier
-                ),
-                "service_tier_fallback_used": len(attempts) > 1,
-                "request_attempts": attempts,
-                "strict_json_schema": self.strict_json_schema,
-                "json_schema_strict": self.json_schema_strict,
-                "response_schema_document": request_schema_document,
-                "response_schema": (
-                    response_format.__name__ if response_format is not None else None
-                ),
-            },
+            request_controls=request_controls,
             finish_reason=finish_reason,
         )
+
+    def _effective_max(self, max_completion_tokens: int | None) -> int | None:
+        effective_max = (
+            max_completion_tokens
+            if max_completion_tokens is not None
+            else self.max_completion_tokens
+        )
+        # Call sites size caps for visible output; reasoning models spend the
+        # same cap on hidden reasoning, so the profile cap is their floor.
+        if self.reasoning_effort is not None and self.max_completion_tokens:
+            effective_max = max(effective_max or 0, self.max_completion_tokens)
+        return effective_max
+
+    def _sampling_kwargs(
+        self, effective_temperature: Any, effective_max: int | None
+    ) -> dict[str, Any]:
+        """Return provider request controls in their stable request order."""
+
+        sampling = self.sampling_controls
+        kwargs: dict[str, Any] = {}
+        if sampling:
+            kwargs["temperature"] = effective_temperature
+        if effective_max is not None:
+            kwargs["max_completion_tokens"] = effective_max
+        if sampling and self.top_p is not None:
+            kwargs["top_p"] = self.top_p
+        extra_body: dict[str, Any] = {}
+        if sampling and self.top_k is not None:
+            extra_body["top_k"] = self.top_k
+        if sampling and self.enable_thinking is not None:
+            extra_body["chat_template_kwargs"] = {
+                "enable_thinking": self.enable_thinking
+            }
+        if extra_body:
+            kwargs["extra_body"] = extra_body
+        if sampling and self.seed is not None:
+            kwargs["seed"] = self.seed
+        if self.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        if self.service_tier is not None:
+            kwargs["service_tier"] = self.service_tier
+        return kwargs
+
+    def _apply_response_format(
+        self,
+        kwargs: dict[str, Any],
+        response_format: type[BaseModel],
+        user_prompt: str,
+    ) -> tuple[dict[str, Any], str]:
+        """Add the structured-output request; return the schema and user prompt."""
+
+        schema = (
+            to_openai_strict_schema(response_format)
+            if self.strict_json_schema and self.json_schema_strict
+            else response_format.model_json_schema()
+        )
+        if self.base_url and "openrouter.ai" in self.base_url:
+            schema_text = json.dumps(
+                schema,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            request_user_prompt = (
+                f"{user_prompt}\n\nReturn exactly one JSON object matching "
+                "this JSON Schema. Use the property names exactly as written:\n"
+                f"{schema_text}"
+            )
+            kwargs["response_format"] = {"type": "json_object"}
+            return schema, request_user_prompt
+        kwargs["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": response_format.__name__,
+                "strict": self.json_schema_strict,
+                "schema": schema,
+            },
+        }
+        return schema, user_prompt
+
+    def _attempt_controls(
+        self,
+        attempts: list[dict[str, Any]],
+        schema_document: dict[str, Any] | None,
+        *,
+        used: bool = False,
+    ) -> dict[str, Any]:
+        """Return tier and schema controls; ``used`` adds the tier that answered."""
+
+        controls: dict[str, Any] = {
+            "sampling_controls": self.sampling_controls,
+            "reasoning_effort": self.reasoning_effort,
+            "service_tier": self.service_tier,
+            "service_tier_fallback": self.service_tier_fallback,
+        }
+        if used:
+            controls["service_tier_used"] = (
+                attempts[-1]["service_tier"] if attempts else self.service_tier
+            )
+        controls["service_tier_fallback_used"] = len(attempts) > 1
+        controls["request_attempts"] = attempts
+        controls["strict_json_schema"] = self.strict_json_schema
+        controls["json_schema_strict"] = self.json_schema_strict
+        controls["response_schema_document"] = schema_document
+        return controls
+
+    def _sampling_controls_record(
+        self, effective_temperature: Any, effective_max: int | None
+    ) -> dict[str, Any]:
+        sampling = self.sampling_controls
+        return {
+            "temperature": effective_temperature if sampling else None,
+            "max_completion_tokens": effective_max,
+            "top_p": self.top_p if sampling else None,
+            "top_k": self.top_k if sampling else None,
+            "seed": self.seed if sampling else None,
+            "enable_thinking": self.enable_thinking if sampling else None,
+        }
+
+    def _parse_content(
+        self,
+        raw_content: Any,
+        finish_reason: str | None,
+        response_format: type[BaseModel] | None,
+    ) -> Any:
+        if raw_content in (None, "") and finish_reason == "length":
+            raise LLMResponseError(
+                "provider returned empty content with finish_reason='length'",
+                code="empty_content",
+                finish_reason=finish_reason,
+            )
+        if response_format is None or not isinstance(raw_content, str):
+            return raw_content
+        payload = json.loads(raw_content)
+        if self.strict_json_schema and self.json_schema_strict:
+            payload = nullable_optional_fields(payload, response_format)
+        return response_format.model_validate(payload)
 
     def _create_with_service_tier_fallback(
         self,
