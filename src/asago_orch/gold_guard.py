@@ -326,13 +326,20 @@ class GoldGuard:
             matches.extend(self.check_file(candidate, supplied))
         return tuple(_deduplicate_matches(matches))
 
-    def _build_corpus(self) -> _Corpus:
-        paths: set[Path] = set()
-        for pattern in self.answer_globs:
-            paths.update(
-                path.resolve() for path in self.gold_dir.glob(pattern) if path.is_file()
+    def _answer_files(self) -> tuple[Path, ...]:
+        return tuple(
+            sorted(
+                {
+                    path.resolve()
+                    for pattern in self.answer_globs
+                    for path in self.gold_dir.glob(pattern)
+                    if path.is_file()
+                }
             )
-        files = tuple(sorted(paths))
+        )
+
+    def _build_corpus(self) -> _Corpus:
+        files = self._answer_files()
         raw_digests: dict[str, Path] = {}
         canonical_digests: dict[str, Path] = {}
         subtree_digests: dict[tuple[str, int], Path] = {}
