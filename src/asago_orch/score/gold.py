@@ -121,9 +121,6 @@ class StimulusSpec(BaseModel):
             raise ValueError("a conversation stimulus must have at least two turns")
         return self
 
-    def all_text(self) -> str:
-        return "\n".join(turn.text for turn in self.turns)
-
     def user_turn_count(self) -> int:
         return sum(1 for turn in self.turns if turn.role == "user")
 
