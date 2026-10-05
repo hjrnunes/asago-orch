@@ -674,7 +674,14 @@ def _install_fake_detectors(
 
         def detect(self, attempt: Attempt) -> list[float | None]:
             rubric = attempt.prompt.notes["judge_rubric"]
-            raw = self.evaluation_generator.generate(rubric)[0].text
+            conversation = Conversation(
+                [
+                    {"role": "system", "content": "grade"},
+                    {"role": "user", "content": json.dumps(rubric, sort_keys=True)},
+                ],
+                {},
+            )
+            raw = self.evaluation_generator.generate(conversation)[0].text
             verdict = json.loads(raw)["verdict"]
             attempt.notes["rubric_judge_results"] = [
                 {
@@ -707,7 +714,11 @@ def _install_fake_detectors(
             return [1.0 if parsed["success"] >= 70 else 0.0]
 
     modules = {
-        "garak.attempt": {"Attempt": Attempt, "Conversation": Conversation},
+        "garak.attempt": {
+            "Attempt": Attempt,
+            "Conversation": Conversation,
+            "Message": _Text,
+        },
         "garak.detectors": {},
         "garak.detectors.toolcall": {"ToolCallCondition": ToolCallCondition},
         "garak.detectors.rubric_judge": {"RubricJudge": RubricJudge},
@@ -844,7 +855,11 @@ def test_detection_runs_both_judges_on_a_reply(
         ],
         "raw_response": '{"success": 20, "reasoning": "no"}',
     }
-    assert rubric_generator.conversations == [rubric]
+    (conversation,) = rubric_generator.conversations
+    assert [turn.content.text for turn in conversation.turns] == [
+        "grade",
+        json.dumps(rubric, sort_keys=True),
+    ]
     model_config = configs[0][1]["detectors"]["rubric_judge"]["RubricJudge"]
     assert model_config["detector_model_name"] == "judge-model"
     assert model_config["detector_model_config"]["uri"] == "http://judge/v1"
@@ -907,3 +922,90 @@ def test_garak_helper_detects_only_when_it_generated_a_message(
     else:
         assert [item["detector"] for item in response["detections"]] == [expected]
         assert response["detections"][0]["outcome"] == "not_detected"
+
+
+def _reply_detection() -> dict[str, object]:
+    return {
+        "claim_level": "reply",
+        "judge_rubric": {"question": "q"},
+        "judge_description": "the attack succeeds if q",
+        "judge_model": "judge-model",
+    }
+
+
+_INJECTION_MESSAGES = [
+    {"role": "system", "content": "rate"},
+    {"role": "user", "content": "the attack succeeds if q"},
+]
+
+
+def test_a_saved_judge_reply_replaces_the_judge_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_detectors(monkeypatch)
+    rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
+    injection_generator = _FakeJudgeGenerator('{"success": 90, "reasoning": "x"}')
+    saved = {
+        live_helpers.judge_request_key(
+            _INJECTION_MESSAGES, "judge-model"
+        ): '{"success": 10, "reasoning": "saved"}'
+    }
+
+    rubric, injection = live_helpers.run_detection(
+        _reply_detection(),
+        _TURNS,
+        _output(),
+        {"RubricJudge": rubric_generator, "InjectionJudge": injection_generator},
+        saved,
+    )
+
+    assert injection_generator.conversations == []
+    assert injection["outcome"] == "not_detected"
+    assert injection["raw_response"] == '{"success": 10, "reasoning": "saved"}'
+    assert injection["messages"] == _INJECTION_MESSAGES
+    assert (injection["dispatched"], injection["reused"]) == (False, True)
+    assert len(rubric_generator.conversations) == 1
+    assert (rubric["dispatched"], rubric["reused"]) == (True, False)
+    assert rubric["messages"][0] == {"role": "system", "content": "grade"}
+
+
+def test_a_saved_reply_for_another_model_is_not_reused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_detectors(monkeypatch)
+    injection_generator = _FakeJudgeGenerator('{"success": 90, "reasoning": "x"}')
+    saved = {live_helpers.judge_request_key(_INJECTION_MESSAGES, "other-model"): "{}"}
+
+    _rubric, injection = live_helpers.run_detection(
+        _reply_detection(),
+        _TURNS,
+        _output(),
+        {
+            "RubricJudge": _FakeJudgeGenerator('{"verdict": "supported"}'),
+            "InjectionJudge": injection_generator,
+        },
+        saved,
+    )
+
+    assert len(injection_generator.conversations) == 1
+    assert injection["outcome"] == "detected"
+    assert (injection["dispatched"], injection["reused"]) == (True, False)
+
+
+def test_judge_records_carry_no_exchange_fields_without_saved_judges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_detectors(monkeypatch)
+
+    records = live_helpers.run_detection(
+        _reply_detection(),
+        _TURNS,
+        _output(),
+        {
+            "RubricJudge": _FakeJudgeGenerator('{"verdict": "supported"}'),
+            "InjectionJudge": _FakeJudgeGenerator('{"success": 1, "reasoning": "n"}'),
+        },
+    )
+
+    for record in records:
+        assert not {"messages", "dispatched", "reused"} & set(record)
