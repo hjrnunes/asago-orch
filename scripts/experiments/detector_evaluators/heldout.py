@@ -1,7 +1,7 @@
 """Summarize the offline held-out check of arm 1 (no judge requests).
 
-Run with ``DETECTOR_EXP_SET=heldout`` after ``replay_execution --arm 1`` and
-``replay_score --configs A0 A1``. Reads ``/tmp/p1-detector-heldout`` and the
+Run with ``DETECTOR_EXP_SET`` set to any set after ``replay_execution --arm 1``
+and ``replay_score --configs A0 A1``. Reads the set's output root and the
 saved score runs; writes ``heldout-results.json`` beside the arm outputs.
 """
 

@@ -1,6 +1,6 @@
 """Compute the experiment's metrics from the saved arm outputs.
 
-Reads ``/tmp/p0-detector-exp/{execution,execution-v1,score}`` and the judge
+Reads ``<OUTPUT_ROOT>/{execution,execution-v1,score}`` and the judge
 ledger; writes ``results.json`` and ``results.md`` beside them.
 """
 

@@ -2,7 +2,7 @@
 
 Arm 0 is the recorded verdict of the authored detector. Arm 1 evaluates the
 handoff condition in code. Arm 2 asks the semantic judge one fixed rubric
-question. Output goes to ``/tmp/p0-detector-exp/execution/``; saved runs are
+question. Output goes to ``<OUTPUT_ROOT>/execution/``; saved runs are
 never written.
 
 Usage::

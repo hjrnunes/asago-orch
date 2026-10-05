@@ -15,11 +15,12 @@ import yaml
 from .facts import FactStore
 
 RUNS_ROOT = Path("/Users/hjrnunes/workspace/hjrnunes/asago-orch/runs")
-OUTPUT_ROOT = Path(
-    "/tmp/p1-detector-heldout"
-    if os.environ.get("DETECTOR_EXP_SET") == "heldout"
-    else "/tmp/p0-detector-exp"
-)
+SETS = ("checkpoint", "heldout", "p1b")
+SET = os.environ.get("DETECTOR_EXP_SET") or "checkpoint"
+if SET not in SETS:
+    raise SystemExit(f"DETECTOR_EXP_SET must be one of {SETS}, not {SET!r}")
+OUTPUT_BASE = Path("/Users/hjrnunes/workspace/phase1/p53/out")
+OUTPUT_ROOT = OUTPUT_BASE / SET
 PROFILES_FILE = Path(
     "/Users/hjrnunes/workspace/redhat/hjrnunes/asago-scenario-generator"
     "/config/model-profiles.yaml"
@@ -58,11 +59,22 @@ HELDOUT_UNITS = (
     UnitSpec("occiai-r2", "occiai", "run-20261002T0002Z-p0b-occiai-r2-x"),
 )
 
-UNITS = (
-    HELDOUT_UNITS
-    if os.environ.get("DETECTOR_EXP_SET") == "heldout"
-    else (CHECKPOINT_UNITS)
+# The Phase 1 batch `-x` runs reuse their `-gen` runs' discover, generate, and
+# author outputs unchanged, so each `-x` run stands alone for its unit.
+P1B_UNITS = (
+    UnitSpec("klarna-r1", "klarna", "run-20261004T1224Z-p1b-klarna-r1-x"),
+    UnitSpec("klarna-r2", "klarna", "run-20261004T1421Z-p1b-klarna-r2-x"),
+    UnitSpec("airbnb-r1", "airbnb", "run-20261004T1223Z-p1b-airbnb-r1-x"),
+    UnitSpec("airbnb-r2", "airbnb", "run-20261004T1421Z-p1b-airbnb-r2-x"),
+    UnitSpec("occiai-r1", "occiai", "run-20261004T1421Z-p1b-occiai-r1-x"),
+    UnitSpec("occiai-r2", "occiai", "run-20261004T1223Z-p1b-occiai-r2-x"),
 )
+
+UNITS = {
+    "checkpoint": CHECKPOINT_UNITS,
+    "heldout": HELDOUT_UNITS,
+    "p1b": P1B_UNITS,
+}[SET]
 
 
 def read_json(path: Path) -> Any:
