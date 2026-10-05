@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.docker_path import DockerNotFoundError, resolve_docker_path
 from asago_orch.run.interrupt import terminate_process_group, wait_or_stop
 from asago_orch.run.record import RunRecord, sha256_file
 
@@ -117,20 +116,6 @@ def _setting(
         if name in settings:
             return settings[name]
     return default
-
-
-def _stage_docker_path(options: Mapping[str, Any], stage: str) -> str:
-    """Resolve a stage's ``docker_path`` option to the Docker CLI it runs."""
-
-    docker_path = _setting(options, ("docker_path",), None)
-    if docker_path is not None and (
-        not isinstance(docker_path, str) or not docker_path
-    ):
-        raise ConfigError(f"{stage} docker_path must be a non-empty string")
-    try:
-        return resolve_docker_path(docker_path)
-    except DockerNotFoundError as exc:
-        raise ConfigError(f"{stage}: {exc}") from exc
 
 
 def _parse_stage_options(values: Sequence[str]) -> dict[str, str]:
