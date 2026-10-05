@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 import yaml
+from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
-from asago_orch.pins import capture_pins, sha256_file
-from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run import RunRunner
 from asago_orch.run.discover import make_discover_runner
 
 
@@ -105,13 +105,7 @@ def _config(tmp_path: Path, *, port: int = 8888):
 
 
 def _run(config, tmp_path: Path, *, run_id: str = "run"):
-    return RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id=run_id,
-    )
+    return create_run_record(config, tmp_path / "runs", run_id)
 
 
 def _argument(argv: tuple[str, ...], flag: str) -> Path:

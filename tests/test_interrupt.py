@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from run_record_builder import create_run_record
 
 from asago_orch import __main__ as cli
 from asago_orch.config import load_config
-from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner, abandoned
 from asago_orch.run.abandoned import find_abandoned_stages
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
@@ -128,13 +128,7 @@ def test_signal_terminates_the_stage_child_and_records_interruption(
 
 
 def _ledger(config, tmp_path: Path, run_id: str) -> RunRecord:
-    return RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id=run_id,
-    )
+    return create_run_record(config, tmp_path / "runs", run_id)
 
 
 def _interrupting_stage(stage, ledger) -> None:

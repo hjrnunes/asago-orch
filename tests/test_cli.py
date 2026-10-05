@@ -39,7 +39,7 @@ def config():
     return load_config(REPO_ROOT / "config" / "projects.yaml")
 
 
-def _contract_config(tmp_path: Path, *, lock_digest: str | None = None) -> Path:
+def _contract_config(tmp_path: Path) -> Path:
     producer = tmp_path / "producer"
     consumer = tmp_path / "consumer"
     target = tmp_path / "target"
@@ -50,9 +50,8 @@ def _contract_config(tmp_path: Path, *, lock_digest: str | None = None) -> Path:
     authority.write_text('{"contract": "shared"}\n', encoding="utf-8")
     mirror.write_text(authority.read_text(encoding="utf-8"), encoding="utf-8")
     digest = hashlib.sha256(authority.read_bytes()).hexdigest()
-    recorded = lock_digest or digest
     (producer / "CONTRACT.lock").write_text(
-        json.dumps({"files": {"contract.json": recorded}}),
+        json.dumps({"files": {"contract.json": digest}}),
         encoding="utf-8",
     )
     (consumer / "CONTRACT.lock").write_text(
@@ -225,30 +224,6 @@ def test_doctor_accepts_matching_contract_files_and_locks(
     assert command_doctor(args) == 0
 
     assert "contract shared: ok" in capsys.readouterr().out
-
-
-def test_doctor_rejects_a_drifted_mirror_file(tmp_path: Path, capsys) -> None:
-    config_path = _contract_config(tmp_path)
-    (tmp_path / "consumer" / "contract.json").write_text(
-        '{"contract": "drifted"}\n',
-        encoding="utf-8",
-    )
-    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
-
-    assert command_doctor(args) == 1
-
-    output = capsys.readouterr().out
-    assert "mirror file differs" in output
-
-
-def test_doctor_rejects_a_contract_lock_digest_mismatch(tmp_path: Path, capsys) -> None:
-    config_path = _contract_config(tmp_path, lock_digest="0" * 64)
-    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
-
-    assert command_doctor(args) == 1
-
-    output = capsys.readouterr().out
-    assert "authority lock digest mismatch" in output
 
 
 def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> None:
@@ -680,6 +655,18 @@ def _write_mirror_lock(root: Path) -> None:
         ),
         (_write_mirror_lock, "mirror lock digest mismatch"),
         (_write_mirror_lock, "mirror lock digest differs"),
+        (
+            lambda root: (root / "consumer" / "contract.json").write_text(
+                '{"contract": "drifted"}\n', encoding="utf-8"
+            ),
+            "mirror file differs",
+        ),
+        (
+            lambda root: (root / "producer" / "CONTRACT.lock").write_text(
+                json.dumps({"files": {"contract.json": "0" * 64}}), encoding="utf-8"
+            ),
+            "authority lock digest mismatch",
+        ),
     ],
 )
 def test_doctor_reports_each_contract_drift(

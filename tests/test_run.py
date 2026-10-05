@@ -7,9 +7,11 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
+from run_record_builder import create_run_record
 
 from asago_orch.__main__ import run_exit_code
 from asago_orch.config import ConfigError, load_config
@@ -315,13 +317,7 @@ def _load_foreach_fake(
 
 
 def _ledger(config, tmp_path: Path, *, run_id: str | None = None) -> RunRecord:
-    return RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id=run_id,
-    )
+    return create_run_record(config, tmp_path / "runs", run_id)
 
 
 def _loop_guard_config(
@@ -658,48 +654,34 @@ def test_loop_guard_retry_records_override_and_executes_stage(
     assert (retry_run.stage_output_dir("author") / "attempted.txt").exists()
 
 
-def test_loop_guard_fingerprint_changes_with_stage_argument(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("config_options", "stage"),
+    [
+        pytest.param({"failing_stage": "generate"}, "generate", id="stage-argument"),
+        pytest.param({"input_changes": True}, "author", id="input-digest"),
+    ],
+)
+def test_loop_guard_fingerprint_changes(
+    tmp_path: Path, config_options: dict[str, Any], stage: str
 ) -> None:
-    config = _loop_guard_config(tmp_path, failing_stage="generate")
+    config = _loop_guard_config(tmp_path, **config_options)
     first_fingerprint = None
     for run_id in ("first", "second"):
         run = _ledger(config, tmp_path, run_id=run_id)
-        RunRunner(config, run).execute(to_stage="generate")
+        RunRunner(config, run).execute(to_stage=stage)
         if first_fingerprint is None:
-            first_fingerprint = run.stage("generate").fingerprint
+            first_fingerprint = run.stage(stage).fingerprint
 
     changed = _ledger(config, tmp_path, run_id="changed")
     result = RunRunner(
         config,
         changed,
         extra_argv={"generate": ["changed"]},
-    ).execute(to_stage="generate")
+    ).execute(to_stage=stage)
 
-    assert result.failed == ("generate",)
-    assert changed.stage("generate").failure["kind"] == "exit_code"
-    assert changed.stage("generate").fingerprint != first_fingerprint
-
-
-def test_loop_guard_fingerprint_changes_with_input_digest(tmp_path: Path) -> None:
-    config = _loop_guard_config(tmp_path, input_changes=True)
-    first_fingerprint = None
-    for run_id in ("first", "second"):
-        run = _ledger(config, tmp_path, run_id=run_id)
-        RunRunner(config, run).execute(to_stage="author")
-        if first_fingerprint is None:
-            first_fingerprint = run.stage("author").fingerprint
-
-    changed = _ledger(config, tmp_path, run_id="changed")
-    result = RunRunner(
-        config,
-        changed,
-        extra_argv={"generate": ["changed"]},
-    ).execute(to_stage="author")
-
-    assert result.failed == ("author",)
-    assert changed.stage("author").failure["kind"] == "exit_code"
-    assert changed.stage("author").fingerprint != first_fingerprint
+    assert result.failed == (stage,)
+    assert changed.stage(stage).failure["kind"] == "exit_code"
+    assert changed.stage(stage).fingerprint != first_fingerprint
 
 
 def test_target_bundle_is_recorded_and_changes_stage_fingerprint(

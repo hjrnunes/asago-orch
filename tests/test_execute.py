@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
+from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.docker_path import DockerNotFoundError
@@ -112,13 +113,7 @@ def _config(
 
 
 def _ledger(config, tmp_path: Path, run_id: str = "run") -> RunRecord:
-    return RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id=run_id,
-    )
+    return create_run_record(config, tmp_path / "runs", run_id)
 
 
 def _author(packages: tuple[str, ...], *, extra: dict[str, str] | None = None):
