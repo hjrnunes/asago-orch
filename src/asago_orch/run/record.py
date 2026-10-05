@@ -253,14 +253,6 @@ class RunRecord:
         safe_id = _ID_SAFE.sub("-", item_id)
         return self.stage_dir(stage_id) / "items" / f"{safe_id}.log"
 
-    def observation_dir(self) -> Path:
-        """Where separate observation artifacts are stored."""
-
-        directory = self.path / "observations"
-        if self.persist:
-            directory.mkdir(parents=True, exist_ok=True)
-        return directory
-
     def to_document(self) -> dict[str, Any]:
         return {
             "schema_version": RUN_SCHEMA_VERSION,
