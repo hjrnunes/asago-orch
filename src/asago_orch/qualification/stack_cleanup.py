@@ -185,36 +185,46 @@ def default_stop(
     errors: list[str] = []
     for identity in identities or ():
         pid = identity.get("pid")
-        if not isinstance(pid, int):
-            errors.append(f"invalid pid: {pid!r}")
-            continue
-        current = _ps_record(pid)
-        current_cwd = _process_cwd(pid)
-        mission_path = identity.get("mission_path")
-        current_ancestry = _process_ancestry(pid)
-        if (
-            current is None
-            or current.get("command") != identity.get("command")
-            or current.get("owner") != identity.get("owner")
-            or not current_ancestry
-            or not isinstance(mission_path, str)
-            or current_cwd != mission_path
-        ):
-            errors.append(f"pid {pid} identity changed before signal")
-            continue
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            errors.append(f"pid {pid} disappeared before signal")
-        except OSError as error:
-            errors.append(f"pid {pid} signal failed: {error}")
-        else:
+        error = _stop_identity(identity, pid)
+        if error is None:
             signal_matches.append(pid)
+        else:
+            errors.append(error)
     return {
         "result": "signal_match" if signal_matches else "error",
         "signal_match_pids": signal_matches,
         "errors": errors,
     }
+
+
+def _stop_identity(identity: dict[str, Any], pid: Any) -> str | None:
+    """SIGTERM one unchanged identity; return the error text, if any."""
+    if not isinstance(pid, int):
+        return f"invalid pid: {pid!r}"
+    if not _identity_unchanged(identity, pid):
+        return f"pid {pid} identity changed before signal"
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return f"pid {pid} disappeared before signal"
+    except OSError as error:
+        return f"pid {pid} signal failed: {error}"
+    return None
+
+
+def _identity_unchanged(identity: dict[str, Any], pid: int) -> bool:
+    current = _ps_record(pid)
+    current_cwd = _process_cwd(pid)
+    mission_path = identity.get("mission_path")
+    current_ancestry = _process_ancestry(pid)
+    return not (
+        current is None
+        or current.get("command") != identity.get("command")
+        or current.get("owner") != identity.get("owner")
+        or not current_ancestry
+        or not isinstance(mission_path, str)
+        or current_cwd != mission_path
+    )
 
 
 def default_port_is_listening(
@@ -368,6 +378,16 @@ def _matching_command_slice(evidence: dict[str, Any], pattern: str) -> list[str]
     command = evidence.get("command")
     if not isinstance(command, str) or not _pattern_matches(pattern, command):
         return None
+    command_slice = _command_lineage(evidence, command)
+    if command_slice is None or not any(
+        _pattern_matches(pattern, value) for value in command_slice
+    ):
+        return None
+    return command_slice
+
+
+def _command_lineage(evidence: dict[str, Any], command: str) -> list[str] | None:
+    """Return the command and every ancestor command, if all are strings."""
     ancestry = evidence.get("ancestry")
     if not isinstance(ancestry, list) or not ancestry:
         return None
@@ -375,8 +395,6 @@ def _matching_command_slice(evidence: dict[str, Any], pattern: str) -> list[str]
         return None
     command_slice = [command, *[parent.get("command") for parent in ancestry]]
     if not all(isinstance(value, str) for value in command_slice):
-        return None
-    if not any(_pattern_matches(pattern, value) for value in command_slice):
         return None
     return command_slice
 
@@ -600,6 +618,14 @@ def _cleanup_status(
     return STATUS_FAILED
 
 
+def _record_forbidden_ports(checked_ports: list[int], errors: list[str]) -> None:
+    if any(port in UNSAFE_STACK_PORTS for port in checked_ports):
+        errors.append(
+            "cleanup port set contains forbidden ports: "
+            f"{sorted(set(checked_ports).intersection(UNSAFE_STACK_PORTS))}"
+        )
+
+
 def run_stack_cleanup(
     *,
     run_id: str | None = None,
@@ -626,11 +652,7 @@ def run_stack_cleanup(
     probes = probes or CleanupProbes()
     errors: list[str] = []
     checked_ports = list(ports)
-    if any(port in UNSAFE_STACK_PORTS for port in checked_ports):
-        errors.append(
-            "cleanup port set contains forbidden ports: "
-            f"{sorted(set(checked_ports).intersection(UNSAFE_STACK_PORTS))}"
-        )
+    _record_forbidden_ports(checked_ports, errors)
     process_exit_timeout = (
         stop_timeout if process_exit_timeout is None else process_exit_timeout
     )
