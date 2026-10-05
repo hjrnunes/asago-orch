@@ -19,9 +19,7 @@ PACKAGE_SCHEMA_VERSION = "artifact-package-v3"
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
 CONTRACT_ROOT = orch_root() / "contracts" / "artifact-package"
-# The consumer authors the v3 contract; until orch mirrors it, the vendored
-# lock still names the v2 domain. Packages themselves must be v3.
-CONTRACT_DIGEST_DOMAINS = frozenset({"artifact-package-v2", PACKAGE_SCHEMA_VERSION})
+CONTRACT_DIGEST_DOMAINS = frozenset({PACKAGE_SCHEMA_VERSION})
 ALLOWED_MEMBER_NAMES = frozenset(
     {
         "plan.json",
