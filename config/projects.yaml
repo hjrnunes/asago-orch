@@ -186,12 +186,6 @@ contracts:
       - authority: contracts/artifact-package/artifact-package-v3/schema.json
         mirror: contracts/artifact-package/artifact-package-v3/schema.json
         lock: artifact-package-v3/schema.json
-      - authority: contracts/artifact-package/artifact-result-v1/schema.json
-        mirror: contracts/artifact-package/artifact-result-v1/schema.json
-        lock: artifact-result-v1/schema.json
-      - authority: contracts/artifact-package/judge-normalization-v1/cases.json
-        mirror: contracts/artifact-package/judge-normalization-v1/cases.json
-        lock: judge-normalization-v1/cases.json
 
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
