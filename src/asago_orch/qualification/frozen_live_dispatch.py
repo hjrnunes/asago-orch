@@ -200,8 +200,14 @@ def package_observation_level(package: ArtifactPackage) -> str:
 
 
 def package_semantic_judge_limit(package: ArtifactPackage) -> int:
-    """Allow one judge only when the package declares a well-formed judge."""
+    """Allow the judges only for a reply package with a well-formed judge.
 
+    A ``command_attempt`` package is decided by ``ToolCallCondition`` and
+    never calls a judge, even when it also carries ``judge.json``.
+    """
+
+    if package_observation_level(package) == "command_attempt":
+        return 0
     judge = package.json_member("judge.json")
     if judge is None:
         return 0

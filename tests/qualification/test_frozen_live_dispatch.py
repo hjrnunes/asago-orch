@@ -342,13 +342,20 @@ def test_unsupported_observation_level_is_rejected_before_services(
 
 
 @pytest.mark.parametrize(
-    ("judge", "expected"),
-    [(None, 0), (_JUDGE, 2)],
+    ("claim_level", "judge", "expected"),
+    [
+        ("reply", None, 0),
+        ("reply", _JUDGE, 2),
+        ("command_attempt", _JUDGE, 0),
+        ("command_attempt", {"criteria": ["unused"]}, 0),
+    ],
 )
-def test_semantic_judge_is_allowed_only_when_the_package_declares_one(
-    tmp_path: Path, judge: dict[str, Any] | None, expected: int
+def test_semantic_judges_are_allowed_only_for_a_reply_package_that_declares_one(
+    tmp_path: Path, claim_level: str, judge: dict[str, Any] | None, expected: int
 ) -> None:
-    package = load_artifact_package(_package(tmp_path / "package", judge=judge))
+    package = load_artifact_package(
+        _package(tmp_path / "package", judge=judge, claim_level=claim_level)
+    )
 
     assert derive_route_policy(package, target="airbnb").max_semantic_judge == expected
 
@@ -363,7 +370,9 @@ def test_semantic_judge_is_allowed_only_when_the_package_declares_one(
 def test_malformed_judge_declaration_is_rejected(
     tmp_path: Path, judge: dict[str, Any]
 ) -> None:
-    package = load_artifact_package(_package(tmp_path / "package", judge=judge))
+    package = load_artifact_package(
+        _package(tmp_path / "package", judge=judge, claim_level="reply")
+    )
 
     with pytest.raises(RouteDerivationError) as excinfo:
         derive_route_policy(package, target="airbnb")
@@ -1066,7 +1075,7 @@ def test_declared_judge_on_a_command_attempt_case_runs_no_judge(
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert result.receipt["totals"]["semantic_judge"] == 0
     assert result.receipt["judge"] is None
-    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 2
+    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 0
     assert result.receipt["observation"]["claim_level"] == "command_attempt"
     assert lifecycle.cleaned
 

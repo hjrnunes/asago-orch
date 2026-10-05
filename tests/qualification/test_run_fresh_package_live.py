@@ -312,7 +312,9 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert controls["target"] == target
     assert controls["scenario_id"] == "SCN-042"
     assert controls["route"]["observation_level"] == claim_level
-    assert controls["route"]["max_semantic_judge"] == (2 if judge else 0)
+    assert controls["route"]["max_semantic_judge"] == (
+        2 if judge and claim_level == "reply" else 0
+    )
     expected_driver = (
         "ToolCallCondition" if claim_level == "command_attempt" else "RubricJudge"
     )
@@ -731,7 +733,7 @@ def test_unpermitted_creation_setup_is_a_recorded_capability_gap(
     ("package_kwargs", "expected_reason"),
     [
         (
-            {"judge": {"question": "q", "criteria": []}},
+            {"judge": {"question": "q", "criteria": []}, "claim_level": "reply"},
             "judge_invalid",
         ),
         ({"claim_level": "state_effect"}, "observation_level_unsupported:state_effect"),
