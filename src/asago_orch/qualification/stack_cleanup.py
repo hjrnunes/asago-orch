@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .safe_lifecycle import SAFE_PORTS, UNSAFE_PORTS
+from .safe_lifecycle import SAFE_PORTS, UNSAFE_PORTS, _process_cwd
 
 CLEANUP_SCHEMA = "stack-cleanup-record-v1"
 CLEANUP_RECORD_FILENAME = "stack-cleanup.json"
@@ -112,20 +112,6 @@ def _process_ancestry(pid: int) -> list[dict[str, Any]]:
             break
         current = parent
     return ancestry
-
-
-def _process_cwd(pid: int) -> str | None:
-    """Read a process's current working directory without trusting its PID."""
-    result = subprocess.run(
-        ["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    for line in result.stdout.splitlines():
-        if line.startswith("n"):
-            return line[1:]
-    return None
 
 
 def default_process_evidence(

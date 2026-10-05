@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from asago_orch.pins import ProjectPins
+from asago_orch.pins import ProjectPins, sha256_file
 
 RUN_SCHEMA_VERSION = 1
 RUN_FILENAME = "run.json"
@@ -330,14 +330,6 @@ def output_digest(directory: Path) -> dict[str, Any]:
         "files": files,
         "tree_sha256": hashlib.sha256(tree_input).hexdigest(),
     }
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(65536), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def read_run(path: Path) -> dict[str, Any]:
