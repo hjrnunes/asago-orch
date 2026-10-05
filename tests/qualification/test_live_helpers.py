@@ -1009,3 +1009,34 @@ def test_judge_records_carry_no_exchange_fields_without_saved_judges(
     )
 
     assert not {"messages", "dispatched", "reused"} & set(record)
+
+
+def test_without_retries_disables_sdk_retries_and_unwraps_backoff() -> None:
+    class Client:
+        def with_options(self, **options: object) -> dict[str, object]:
+            return options
+
+    def unwrapped(self: object, prompt: str) -> tuple[object, str]:
+        return self, prompt
+
+    class Generator:
+        client = Client()
+
+        def _call_model(self, prompt: str) -> None:
+            raise AssertionError("backoff wrapper called")
+
+        _call_model.__wrapped__ = unwrapped  # type: ignore[attr-defined]
+
+    generator = Generator()
+
+    assert live_helpers.without_retries(generator) is generator
+    assert generator.client == {"max_retries": 0}
+    assert generator._call_model("p") == (generator, "p")
+
+
+def test_without_retries_leaves_a_generator_without_retry_hooks_alone() -> None:
+    client = object()
+    generator = types.SimpleNamespace(client=client)
+
+    assert live_helpers.without_retries(generator) is generator
+    assert vars(generator) == {"client": client}
