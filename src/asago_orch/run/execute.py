@@ -96,6 +96,7 @@ class ExecuteSettings:
     target_python: Path
     garak_checkout: Path
     garak_python: Path
+    garak_revision: str
     docker_path: str
     item_timeout_s: float
 
@@ -181,6 +182,7 @@ class ExecuteRunner:
             target_python=target_repository.interpreter,
             garak_checkout=garak.checkout,
             garak_python=garak.interpreter,
+            garak_revision=garak.revision,
             docker_path=docker_path,
             item_timeout_s=float(timeout),
         )
@@ -219,6 +221,8 @@ class ExecuteRunner:
             str(settings.garak_checkout),
             "--garak-python",
             str(settings.garak_python),
+            "--garak-revision",
+            settings.garak_revision,
             "--docker-path",
             settings.docker_path,
         )
@@ -342,6 +346,8 @@ def _garak_tool(config: ProjectsConfig) -> Any:
         raise ConfigError(
             "execute requires tools.garak.checkout and tools.garak.interpreter"
         )
+    if not garak.revision:
+        raise ConfigError("execute requires tools.garak.revision")
     return garak
 
 

@@ -240,6 +240,8 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
             str(garak.checkout),
             "--garak-python",
             str(garak.interpreter),
+            "--garak-revision",
+            "0" * 40,
             "--docker-path",
             "/usr/local/bin/docker",
         )
@@ -737,6 +739,7 @@ def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> 
     [
         (None, "execute requires tools.garak in the configuration"),
         ("no-checkout", "tools.garak.checkout and tools.garak.interpreter"),
+        ("no-revision", "execute requires tools.garak.revision"),
     ],
 )
 def test_execute_settings_require_a_complete_garak_tool(
@@ -746,8 +749,10 @@ def test_execute_settings_require_a_complete_garak_tool(
     tools = dict(config.tools)
     if garak is None:
         tools.pop("garak")
-    else:
+    elif garak == "no-checkout":
         tools["garak"] = dataclasses.replace(tools["garak"], checkout=None)
+    else:
+        tools["garak"] = dataclasses.replace(tools["garak"], revision="")
     config = dataclasses.replace(config, tools=tools)
     runner = make_execute_runner(config, config.target_bundle(TARGET))
 

@@ -437,9 +437,13 @@ class _GarakScenario:
             monkeypatch.setitem(sys.modules, name, module)
 
 
+_PIN = "1" * 40
+
+
 def _garak_request(tmp_path) -> dict[str, object]:
     return {
         "garak_checkout": str(tmp_path / "garak"),
+        "garak_revision": _PIN,
         "model": "gemma",
         "model_url": "http://gateway/v1",
         "tools": [{"type": "mcp"}],
@@ -457,9 +461,7 @@ def _run_garak_helper(
 ) -> tuple[dict[str, object], _GarakScenario]:
     scenario = _GarakScenario(kind)
     scenario.install(monkeypatch)
-    monkeypatch.setattr(
-        live_helpers, "git_revision", lambda _path: live_helpers.PINNED_GARAK_REVISION
-    )
+    monkeypatch.setattr(live_helpers, "git_revision", lambda _path: _PIN)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     return live_helpers.garak_helper(_garak_request(tmp_path)), scenario
 
@@ -490,7 +492,7 @@ def test_garak_helper_captures_one_completed_generation(
         "tool_calls": [{"n": 1}],
         "tool_calls_capture": {"available": True, "complete": True},
         "native_exchange": [native],
-        "garak_revision": live_helpers.PINNED_GARAK_REVISION,
+        "garak_revision": _PIN,
         "gateway_responses_request_count": 1,
         "generation_error_type": None,
         "response_status": "completed",
