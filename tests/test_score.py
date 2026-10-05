@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 import yaml
+from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.docker_path import DockerNotFoundError
-from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
 from asago_orch.score.evidence import (
@@ -2030,13 +2030,7 @@ def _writer(builder):
 def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     config = _config(tmp_path)
     bundle = config.target_bundle(TARGET)
-    ledger = RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id="run-score",
-    )
+    ledger = create_run_record(config, tmp_path / "runs", "run-score")
     calls: list[tuple[str, ...]] = []
     result = RunRunner(
         config,
@@ -2097,13 +2091,7 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
 def test_score_stage_records_a_rejected_probe_request(tmp_path: Path) -> None:
     config = _config(tmp_path)
     bundle = config.target_bundle(TARGET)
-    ledger = RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id="run-reject",
-    )
+    ledger = create_run_record(config, tmp_path / "runs", "run-reject")
     result = RunRunner(
         config,
         ledger,
@@ -2701,14 +2689,7 @@ def _fake_judged_runner(calls: list[tuple[str, ...]]):
 
 def _run_score(tmp_path: Path, config, run_id: str, calls, **run_options: Any):
     bundle = config.target_bundle(TARGET)
-    ledger = RunRecord.create(
-        tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id=run_id,
-        **run_options,
-    )
+    ledger = create_run_record(config, tmp_path / "runs", run_id, **run_options)
     result = RunRunner(
         config,
         ledger,

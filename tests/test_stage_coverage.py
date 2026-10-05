@@ -15,11 +15,11 @@ import coverage
 import pytest
 import yaml
 from coverage import CoverageData
+from run_record_builder import create_run_record
 
 from asago_orch.__main__ import build_parser
 from asago_orch.config import ConfigError, load_config
-from asago_orch.pins import capture_pins, sha256_file
-from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run import RunRunner
 from asago_orch.stage_coverage import worker
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, prepare
 from asago_orch.stage_coverage.report import (
@@ -179,12 +179,8 @@ def _run(
     coverage: bool,
     runs_root: Path | None = None,
 ):
-    ledger = RunRecord.create(
-        runs_root if runs_root is not None else tmp_path / "runs",
-        pins=capture_pins(config),
-        config_digest=sha256_file(config.source),
-        stage_ids=[stage.id for stage in config.stages],
-        run_id=run_id,
+    ledger = create_run_record(
+        config, runs_root if runs_root is not None else tmp_path / "runs", run_id
     )
     runner = RunRunner(
         config,
