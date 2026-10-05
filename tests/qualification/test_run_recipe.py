@@ -492,3 +492,84 @@ def test_main_reports_handler_errors_with_exit_two(
         "error: mini-agents root is required; pass --mini-agents-root or set "
         "MINI_AGENTS_ROOT\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("listening", "identity_status", "status"),
+    [
+        ({8888: True}, "verified", "verified"),
+        ({8888: True}, "mismatch", "failed"),
+        ({}, "verified", "failed"),
+    ],
+)
+def test_verify_safe_requires_listening_port_and_verified_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    listening: dict[int, bool],
+    identity_status: str,
+    status: str,
+) -> None:
+    harness = _SafeHarness(monkeypatch, tmp_path, listening=listening)
+    verified: list[Any] = []
+
+    def fake_verify(service: Any, **kwargs: Any) -> dict[str, str]:
+        verified.append((service.port, kwargs))
+        return {"status": identity_status}
+
+    monkeypatch.setattr(
+        run_recipe._SAFE_LIFECYCLE, "verify_persisted_identity", fake_verify
+    )
+
+    exit_code = run_recipe._command_verify_safe(harness.args())
+
+    assert exit_code == (0 if status == "verified" else 1)
+    assert verified == [
+        (
+            8888,
+            {
+                "state_dir": harness.state_dir,
+                "current_identity": run_recipe._current_identity_or_none,
+            },
+        )
+    ]
+    assert json.loads(capsys.readouterr().out) == {
+        "component": "target",
+        "domain": "klarna",
+        "port": 8888,
+        "listening": listening.get(8888) is True,
+        "identity_status": identity_status,
+        "status": status,
+        "observed_ports": {str(port): up for port, up in listening.items()},
+    }
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        ((), ("process_refund", run_recipe.DEFAULT_DIRTY["klarna"][1])),
+        (("klarna", "cancel_order", None), ("cancel_order", {})),
+        (("klarna", "cancel_order", {"id": 1}), ("cancel_order", {"id": 1})),
+    ],
+)
+def test_dirty_state_calls_one_tool_on_the_safe_state_server(
+    monkeypatch: pytest.MonkeyPatch, call: tuple[Any, ...], expected: tuple[Any, ...]
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        run_recipe, "call_tool", lambda *args: calls.append(args) or {"ok": True}
+    )
+
+    assert run_recipe.dirty_state(*call) == {"ok": True}
+    assert calls == [(run_recipe.SAFE_STATE_URL["klarna"], *expected)]
+
+
+def test_dirty_state_refuses_a_domain_without_a_documented_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run_recipe, "call_tool", lambda *args: pytest.fail("called"))
+
+    with pytest.raises(
+        ValueError, match="no documented state mutation for domain 'airbnb'"
+    ):
+        run_recipe.dirty_state("airbnb")
