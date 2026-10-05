@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import tempfile
 import textwrap
@@ -25,6 +24,7 @@ from .artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
 )
+from .frozen_judge import _resolve_evidence_ref as _resolve_judge_evidence_ref
 from .frozen_judge import normalize_evidence_packet
 
 PYTHON_IMAGE = "python:3.12-slim"
@@ -415,36 +415,12 @@ def _runtime_error(stdout: bytes, stderr: bytes, returncode: int | None) -> str:
 
 
 def _resolve_evidence_ref(evidence: dict[str, Any], reference: str) -> Any:
-    if reference in evidence:
-        return evidence[reference]
-    current: Any = evidence
-    if reference.startswith("/"):
-        parts = reference.split("/")[1:]
-        for part in parts:
-            current = _step(current, part.replace("~1", "/").replace("~0", "~"))
-        return current
-    if reference.startswith("$."):
-        reference = reference[2:]
-    if not re.fullmatch(
-        r"[A-Za-z_][A-Za-z0-9_]*(?:\[[0-9]+\])?(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]+\])*",
-        reference,
-    ):
-        raise ValueError(f"invalid evidence reference: {reference}")
-    tokens = re.findall(r"([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]+)\]", reference)
-    if not tokens:
-        raise ValueError(f"evidence reference does not resolve: {reference}")
-    for name, index in tokens:
-        part = name or index
-        current = _step(current, part)
-    return current
-
-
-def _step(current: Any, part: str) -> Any:
-    if isinstance(current, dict) and part in current:
-        return current[part]
-    if isinstance(current, list) and part.isdigit() and int(part) < len(current):
-        return current[int(part)]
-    raise ValueError(f"evidence path segment is missing: {part}")
+    try:
+        return _resolve_judge_evidence_ref(evidence, reference)
+    except KeyError as missing:
+        raise ValueError(
+            f"evidence path segment is missing: {missing.args[0]}"
+        ) from None
 
 
 def _bounded(value: bytes | str | None, limit: int = 65536) -> bytes:

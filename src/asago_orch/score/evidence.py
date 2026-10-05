@@ -11,13 +11,14 @@ import ast
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from asago_orch.config import iter_strings
 from asago_orch.qualification.frozen_runtime import _supplied_fact_values
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
@@ -42,19 +43,6 @@ def read_text(path: Path) -> str:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-
-
-def iter_strings(value: Any) -> Iterator[str]:
-    """Yield every string value in a JSON-like document."""
-
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for child in value.values():
-            yield from iter_strings(child)
-    elif isinstance(value, (list, tuple)):
-        for child in value:
-            yield from iter_strings(child)
 
 
 def bounded_pattern(term: str) -> re.Pattern[str]:
