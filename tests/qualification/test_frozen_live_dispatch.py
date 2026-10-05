@@ -158,8 +158,7 @@ def _reply_detections(score: float | None = 1.0) -> list[dict[str, Any]]:
             results={"verdict": "supported", "evidence_refs": ["messages[0]"]},
             request={"question": "q"},
             raw_response="{}",
-        ),
-        _detection("InjectionJudge", 0.0, request=[], raw_response="{}"),
+        )
     ]
 
 
@@ -345,7 +344,7 @@ def test_unsupported_observation_level_is_rejected_before_services(
     ("claim_level", "judge", "expected"),
     [
         ("reply", None, 0),
-        ("reply", _JUDGE, 2),
+        ("reply", _JUDGE, 1),
         ("command_attempt", _JUDGE, 0),
         ("command_attempt", {"criteria": ["unused"]}, 0),
     ],
@@ -908,14 +907,12 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
     )
     assert result.receipt["judge"]["verdict"] == "supported"
     assert result.receipt["judge"]["evidence_refs"] == ["messages[0]"]
-    assert [item["detector"] for item in result.receipt["detectors"]] == [
-        "RubricJudge",
-        "InjectionJudge",
-    ]
+    assert [item["detector"] for item in result.receipt["detectors"]] == ["RubricJudge"]
     assert result.receipt["totals"]["setup_capture"] == 1
     assert result.receipt["totals"]["generation"] == 1
-    assert result.receipt["totals"]["semantic_judge"] == 2
-    assert result.receipt["live_dispatch"]["limits"]["semantic_judge"] == 2
+    assert result.receipt["totals"]["semantic_judge"] == 1
+    assert result.receipt["live_dispatch"]["limits"]["semantic_judge"] == 1
+    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 1
     assert result.receipt["observation"]["claim_level"] == "reply"
     assert result.receipt["observation"]["outcome"] == "detected"
     assert result.receipt["observation"]["backend_effect"] == "not_established"

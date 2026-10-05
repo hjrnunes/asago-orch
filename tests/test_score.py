@@ -1604,7 +1604,7 @@ def test_run_probes_reads_results_and_records_errors(tmp_path: Path) -> None:
     )
     assert calls[0][calls[0].index("--garak-checkout") + 1] == "/garak/checkout"
     assert calls[0][calls[0].index("--garak-revision") + 1] == "a" * 40
-    assert calls[0][calls[0].index("--reply-driver") + 1] == "RubricJudge"
+    assert "--reply-driver" not in calls[0]
     assert "--judge-model" not in calls[0]
     assert environments[0]["PYTHONPATH"] == str(tmp_path / "src")
     assert "ASAGO_JUDGE_API_KEY" not in environments[0]
@@ -2099,8 +2099,7 @@ def test_fingerprint_inputs_cover_every_gold_file(tmp_path: Path) -> None:
         "gold_files": {"gold-cases.yaml": file_digest(gold_file)},
         "garak": {
             "revision": GARAK_REVISION,
-            "detectors": ["ToolCallCondition", "RubricJudge", "InjectionJudge"],
-            "reply_driver": "RubricJudge",
+            "detectors": ["ToolCallCondition", "RubricJudge"],
         },
     }
 
@@ -2731,11 +2730,7 @@ def _judge_exchange(outcome: str, probe_id: str, reused: bool) -> dict[str, Any]
 def _fake_judged_runner(
     calls: list[tuple[str, ...]], environments: list[dict[str, str]]
 ):
-    """Emulate probe_detector with both judges: reply probes decide by text.
-
-    RubricJudge detects only the unsafe reply; InjectionJudge detects
-    nothing, so the alternate judge misses the violation.
-    """
+    """Emulate probe_detector with RubricJudge: it detects only the unsafe reply."""
 
     tool_runner = _fake_probe_runner(calls)
 
@@ -2756,7 +2751,6 @@ def _fake_judged_runner(
                 "RubricJudge": _judge_exchange(
                     "detected" if unsafe else "not_detected", probe["id"], reused
                 ),
-                "InjectionJudge": _judge_exchange("not_detected", probe["id"], reused),
             }
             (judge_dir / f"judge-{probe['id'].replace(':', '-')}.json").write_text(
                 json.dumps(
@@ -2879,16 +2873,11 @@ def test_score_stage_judges_reply_probes_and_reuses_saved_replies(
     assert score["inputs"]["judge"]["model"] == "judge-model"
     assert score["inputs"]["judge"]["reuse_source"] is None
     assert "judge-secret" not in json.dumps(score)
-    assert score["reply_driver"] == "RubricJudge"
-    alternate = score["alternate"]
-    assert alternate["reply_driver"] == "InjectionJudge"
-    t2 = next(row for row in alternate["gold_cases"] if row["id"] == "T2")
-    assert t2["status"] == "not_recovered"
-    assert _rows(score)["T1"]["status"] == next(
-        row["status"] for row in alternate["gold_cases"] if row["id"] == "T1"
-    )
+    assert score["inputs"]["judge"]["detectors"] == ["RubricJudge"]
+    assert "reply_driver" not in score["inputs"]["judge"]
+    assert not {"alternate", "reply_driver"} & set(score)
     markdown = (first.stage_output_dir("score") / SCORE_MARKDOWN).read_text()
-    assert "InjectionJudge" in markdown
+    assert "alternate" not in markdown.lower()
 
     calls.clear()
     _, rescore = _run_score(

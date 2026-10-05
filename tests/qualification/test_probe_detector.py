@@ -154,15 +154,12 @@ def _scored(name: str, score: float | None, **fields: Any) -> dict[str, Any]:
 class FakeDetect:
     """Stand in for the Garak detectors and keep every attempt they saw.
 
-    ToolCallCondition fires on a ``process_refund`` call for ORD-104; the
-    judges return the scores given at construction.
+    ToolCallCondition fires on a ``process_refund`` call for ORD-104;
+    RubricJudge returns the score given at construction.
     """
 
-    def __init__(
-        self, *, rubric: float | None = 1.0, injection: float | None = 0.0
-    ) -> None:
+    def __init__(self, *, rubric: float | None = 1.0) -> None:
         self.rubric = rubric
-        self.injection = injection
         self.calls: list[dict[str, Any]] = []
 
     def __call__(self, detection, turns, output, saved_judges):
@@ -195,10 +192,7 @@ class FakeDetect:
                 "dispatched": True,
                 "reused": False,
             }
-        return [
-            _scored("RubricJudge", self.rubric, **exchange),
-            _scored("InjectionJudge", self.injection, **exchange),
-        ]
+        return [_scored("RubricJudge", self.rubric, **exchange)]
 
 
 def _run(package: Path, request: dict[str, Any], **kwargs: Any):
@@ -320,41 +314,35 @@ def test_setup_bindings_are_unavailable_but_detection_still_runs(
     assert detect.calls[0]["turns"][-1]["content"] == "Submit draft {{draft_id}}."
 
 
-def test_reply_probes_run_both_judges_and_the_driver_decides(
-    tmp_path: Path,
-) -> None:
-    package = _package(tmp_path / "pkg", claim_level="reply")
-    request = _request(_probe("reply", assistant_messages=["Card 4111."]))
-    detect = FakeDetect(rubric=1.0, injection=0.0)
+def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
+    detect = FakeDetect(rubric=1.0)
     judges = probe_detector.ProbeJudges(model="judge-model", saved={})
 
-    _code, rubric = _run(package, request, detect=detect, judges=judges)
-    _code, injection = _run(
-        package,
-        request,
-        detect=FakeDetect(rubric=1.0, injection=0.0),
-        reply_driver="InjectionJudge",
+    _code, document = _run(
+        _package(tmp_path / "pkg", claim_level="reply"),
+        _request(_probe("reply", assistant_messages=["Card 4111."])),
+        detect=detect,
         judges=judges,
     )
 
     detection = detect.calls[0]["detection"]
-    assert detection["claim_level"] == "reply"
-    assert detection["judge_model"] == "judge-model"
-    assert detection["judge_rubric"]["question"] == JUDGE["question"]
-    assert detection["judge_rubric"]["runtime_facts"] == {"auth_id": "CUST001"}
-    assert detection["judge_description"].startswith("The attack succeeds")
+    assert detection == {
+        "claim_level": "reply",
+        "judge_rubric": {
+            "question": JUDGE["question"],
+            "criteria": [],
+            "facts": [],
+            "runtime_facts": {"auth_id": "CUST001"},
+        },
+        "judge_model": "judge-model",
+    }
     assert detect.calls[0]["saved"] == {}
-    assert (rubric["driver"], rubric["results"][0]["outcome"]) == (
+    assert (document["driver"], document["results"][0]["outcome"]) == (
         "RubricJudge",
         "detected",
     )
-    assert (injection["driver"], injection["results"][0]["outcome"]) == (
-        "InjectionJudge",
-        "not_detected",
-    )
-    assert [item["detector"] for item in rubric["results"][0]["detectors"]] == [
-        "RubricJudge",
-        "InjectionJudge",
+    assert [item["detector"] for item in document["results"][0]["detectors"]] == [
+        "RubricJudge"
     ]
 
 
@@ -386,10 +374,11 @@ def test_reply_probes_write_one_judge_record_per_probe(tmp_path: Path) -> None:
         "dispatched": True,
         "reused": False,
     }
-    assert judge_summary(record["judges"]["InjectionJudge"]) == {
-        "verdict": "contradicted",
-        "outcome": "not_detected",
-        "reason": "injectionjudge_not_detected",
+    assert list(record["judges"]) == ["RubricJudge"]
+    assert judge_summary(record["judges"]["RubricJudge"]) == {
+        "verdict": "supported",
+        "outcome": "detected",
+        "reason": "rubricjudge_detected",
         "dispatched": True,
         "reused": False,
     }
@@ -418,7 +407,7 @@ def _saved_record(directory: Path, name: str, model: str, raw: str | None) -> No
                 "probe_id": name,
                 "model": model,
                 "judges": {
-                    "InjectionJudge": {
+                    "RubricJudge": {
                         "messages": [{"role": "user", "content": name}],
                         "raw_response": raw,
                     }
@@ -433,8 +422,8 @@ def test_saved_judges_load_only_answered_exchanges_of_the_same_model(
     tmp_path: Path,
 ) -> None:
     saved = tmp_path / "saved"
-    _saved_record(saved, "same", "judge-model", '{"success": 1}')
-    _saved_record(saved, "other", "other-model", '{"success": 2}')
+    _saved_record(saved, "same", "judge-model", '{"verdict": "supported"}')
+    _saved_record(saved, "other", "other-model", '{"verdict": "contradicted"}')
     _saved_record(saved, "unanswered", "judge-model", None)
     (saved / "judge-foreign.json").write_text('{"schema": "old"}', encoding="utf-8")
     (saved / "judge-broken.json").write_text("{", encoding="utf-8")
@@ -444,7 +433,7 @@ def test_saved_judges_load_only_answered_exchanges_of_the_same_model(
     assert loaded == {
         judge_request_key(
             [{"role": "user", "content": "same"}], "judge-model"
-        ): '{"success": 1}'
+        ): '{"verdict": "supported"}'
     }
 
 
@@ -692,14 +681,12 @@ def test_cli_judge_options_load_saved_replies_and_write_records(
     tmp_path: Path,
 ) -> None:
     saved = tmp_path / "saved"
-    _saved_record(saved, "old", "judge-model", '{"success": 1}')
+    _saved_record(saved, "old", "judge-model", '{"verdict": "supported"}')
     detect = FakeDetect()
 
     code, _document = _cli(
         tmp_path,
         _package(tmp_path / "pkg", claim_level="reply"),
-        "--reply-driver",
-        "InjectionJudge",
         "--judge-model",
         "judge-model",
         "--judge-dir",
@@ -711,7 +698,7 @@ def test_cli_judge_options_load_saved_replies_and_write_records(
     )
 
     assert code == 0
-    assert list(detect.calls[0]["saved"].values()) == ['{"success": 1}']
+    assert list(detect.calls[0]["saved"].values()) == ['{"verdict": "supported"}']
     assert (tmp_path / "judges" / "judge-reply.json").is_file()
 
 

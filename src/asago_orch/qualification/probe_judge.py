@@ -1,15 +1,17 @@
 """Judge exchange records for reply probes.
 
 The score stage probes reply packages with gold assistant replies, and the
-Garak ``RubricJudge`` and ``InjectionJudge`` judge each probe. The probe
-command writes one ``judge-<probe>.json`` record per judged probe, next to
-its ``results.json``, holding each judge's messages, request, raw reply, and
-outcome.
+Garak ``RubricJudge`` judges each probe. The probe command writes one
+``judge-<probe>.json`` record per judged probe, next to its ``results.json``,
+holding the judge's messages, request, raw reply, and outcome under
+``judges.RubricJudge``.
 
 A later probe run loads those records as saved replies: a judge request
 whose messages and model equal a saved exchange takes the saved raw reply
 without a model call, so a rescore of the same packages makes no judge call.
 A change of judge model, rubric, or reply dispatches the request again.
+Records that also hold other judges' exchanges stay loadable; only an
+exchange whose messages match a request is ever reused.
 
 This module runs in the Garak interpreter, so it imports only the standard
 library and ``live_helpers``.
@@ -27,7 +29,7 @@ from .live_helpers import judge_request_key
 
 JUDGE_RECORD_SCHEMA = "garak-probe-judge-v1"
 JUDGE_RECORD_PREFIX = "judge-"
-JUDGE_DETECTORS = ("RubricJudge", "InjectionJudge")
+JUDGE_DETECTORS = ("RubricJudge",)
 _EXCHANGE_FIELDS = (
     "score",
     "outcome",

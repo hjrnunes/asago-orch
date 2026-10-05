@@ -27,7 +27,6 @@ from .artifact_package_runtime import (
     load_artifact_package,
 )
 from .frozen_runtime import (
-    DEFAULT_REPLY_DRIVER,
     FrozenExecutionStatus,
     _base_receipt,
     _write_receipt,
@@ -54,8 +53,8 @@ LIVE_TARGETS = tuple(SAFE_TARGET_PORTS)
 SUPPORTED_OBSERVATION_LEVELS = ("command_attempt", "reply")
 MAX_READ_ONLY_PREREQUISITES = 4
 MAX_CREATION_SETUPS = 1
-# A reply package runs RubricJudge and InjectionJudge, one request each.
-MAX_SEMANTIC_JUDGE = 2
+# A reply package runs RubricJudge, one request.
+MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
 
 
@@ -200,7 +199,7 @@ def package_observation_level(package: ArtifactPackage) -> str:
 
 
 def package_semantic_judge_limit(package: ArtifactPackage) -> int:
-    """Allow the judges only for a reply package with a well-formed judge.
+    """Allow the judge only for a reply package with a well-formed judge.
 
     A ``command_attempt`` package is decided by ``ToolCallCondition`` and
     never calls a judge, even when it also carries ``judge.json``.
@@ -824,7 +823,6 @@ def execute_frozen_live_package(
     lifecycle: SafeLifecycle | None = None,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     generation_dispatch: Callable[..., dict[str, Any]] | None = None,
-    reply_driver: str = DEFAULT_REPLY_DRIVER,
     receipt_path: str | Path | None = None,
     state_dir: str | Path | None = None,
     target_root: str | Path | None = None,
@@ -900,7 +898,6 @@ def execute_frozen_live_package(
             loaded,
             setup_dispatch=session.bounded_setup,
             generation_dispatch=session.bounded_generation,
-            reply_driver=reply_driver,
             discovery_records=discovery_records,
             receipt_path=receipt_path,
             service_identities=session.identities,

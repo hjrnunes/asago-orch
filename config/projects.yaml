@@ -297,8 +297,7 @@ stages:
   # (`<SCN-ID>/manifest.json`). The launcher starts and stops the gateway and
   # target itself. The model profiles file remains in the producer checkout.
   # Garak's detectors run in the generation process: ToolCallCondition decides
-  # command_attempt packages, and `reply_driver` (RubricJudge or
-  # InjectionJudge) decides reply packages; both judges run on every reply.
+  # command_attempt packages, and RubricJudge decides reply packages.
   - id: execute
     owner: orch
     mode: in_process
@@ -307,15 +306,13 @@ stages:
       launcher: asago_orch.qualification.run_fresh_package_live
       profile: gemma4-oc
       profiles_file: config/model-profiles.yaml
-      reply_driver: RubricJudge
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
 
   # The only stage that reads gold_dir. It probes each matched package's
   # Garak detectors with the orch qualification module, run by the pinned
   # Garak interpreter (tools.garak): ToolCallCondition for command_attempt
-  # packages, and both judges for reply packages, with execute's
-  # `reply_driver` deciding recovery and the other judge reported beside it.
+  # packages, and RubricJudge for reply packages.
   # gold_sets maps a target id to a gold directory under gold_dir, its
   # revision, and the state path that holds the authenticated session
   # identity. `judge` selects the judge profile that grades gold reply probes

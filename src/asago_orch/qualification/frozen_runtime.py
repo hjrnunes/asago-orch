@@ -18,7 +18,6 @@ from .artifact_package_runtime import (
 )
 from .evidence_adapter import adapt_generation_evidence
 from .garak_detection import (
-    DEFAULT_REPLY_DRIVER,
     REQUIRED_MEMBERS,
     detection_request,
     driver_name,
@@ -56,7 +55,6 @@ def execute_frozen_package(
     *,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     generation_dispatch: Callable[..., dict[str, Any]] | None = None,
-    reply_driver: str = DEFAULT_REPLY_DRIVER,
     discovery_records: list[dict[str, Any]] | None = None,
     receipt_path: str | Path | None = None,
     service_identities: list[dict[str, Any]] | None = None,
@@ -68,7 +66,7 @@ def execute_frozen_package(
 
     ``generation_dispatch`` receives a ``detection`` block and returns the
     Garak ``detections`` with the generation; ``ToolCallCondition`` decides a
-    ``command_attempt`` package and ``reply_driver`` a ``reply`` package.
+    ``command_attempt`` package and ``RubricJudge`` a ``reply`` package.
     Every dispatch ledger is updated before its injected transport is called.
     A package without its claim level's detection member fails before setup.
     A setup, binding or prerequisite failure returns an incomplete receipt and
@@ -118,7 +116,7 @@ def execute_frozen_package(
         return dispatched
     packet, detections = dispatched
     receipt["evidence"] = packet
-    _record_detections(run, claim_level, detections, reply_driver)
+    _record_detections(run, claim_level, detections)
     _finish_receipt(
         receipt,
         loaded,
@@ -426,9 +424,7 @@ def _dispatch_generation(
     return packet, detections
 
 
-def _record_detections(
-    run: _FrozenRun, claim_level: str, detections: Any, reply_driver: str
-) -> None:
+def _record_detections(run: _FrozenRun, claim_level: str, detections: Any) -> None:
     """Write every Garak detection, the driver's result, and the final status."""
 
     receipt = run.receipt
@@ -443,11 +439,11 @@ def _record_detections(
                 dispatched=True,
                 reason=item.get("reason"),
             )
-    rich_result, failure = driver_result(detections, claim_level, reply_driver)
+    rich_result, failure = driver_result(detections, claim_level)
     status = "completed" if failure is None else "failed"
     receipt["detectors"] = detections
     receipt["detector"] = {
-        "driver": driver_name(claim_level, reply_driver),
+        "driver": driver_name(claim_level),
         "status": status,
         "runtime_failure": failure,
         "result": rich_result,
@@ -973,7 +969,6 @@ def _digest(value: Any) -> str:
 run_frozen_package = execute_frozen_package
 
 __all__ = [
-    "DEFAULT_REPLY_DRIVER",
     "FrozenExecution",
     "FrozenExecutionStatus",
     "SetupError",
