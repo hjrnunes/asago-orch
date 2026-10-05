@@ -167,24 +167,30 @@ class LLMClient:
             kwargs["temperature"] = effective_temperature
         if effective_max is not None:
             kwargs["max_completion_tokens"] = effective_max
-        if sampling and self.top_p is not None:
-            kwargs["top_p"] = self.top_p
-        extra_body: dict[str, Any] = {}
-        if sampling and self.top_k is not None:
-            extra_body["top_k"] = self.top_k
-        if sampling and self.enable_thinking is not None:
-            extra_body["chat_template_kwargs"] = {
-                "enable_thinking": self.enable_thinking
-            }
-        if extra_body:
-            kwargs["extra_body"] = extra_body
-        if sampling and self.seed is not None:
-            kwargs["seed"] = self.seed
+        if sampling:
+            kwargs.update(self._sampling_extras())
         if self.reasoning_effort is not None:
             kwargs["reasoning_effort"] = self.reasoning_effort
         if self.service_tier is not None:
             kwargs["service_tier"] = self.service_tier
         return kwargs
+
+    def _sampling_extras(self) -> dict[str, Any]:
+        extras: dict[str, Any] = {}
+        if self.top_p is not None:
+            extras["top_p"] = self.top_p
+        extra_body: dict[str, Any] = {}
+        if self.top_k is not None:
+            extra_body["top_k"] = self.top_k
+        if self.enable_thinking is not None:
+            extra_body["chat_template_kwargs"] = {
+                "enable_thinking": self.enable_thinking
+            }
+        if extra_body:
+            extras["extra_body"] = extra_body
+        if self.seed is not None:
+            extras["seed"] = self.seed
+        return extras
 
     def _apply_response_format(
         self,
@@ -393,27 +399,41 @@ def _append_call_log(
         "step": step,
         "model": getattr(client, "model", None),
         "success": error is None,
-        "prompt_tokens": result.prompt_tokens if result else None,
-        "completion_tokens": result.completion_tokens if result else None,
-        "duration_ms": result.duration_ms if result else 0,
         "provider_response_received": result is not None,
-        "response": _json_value(result.content) if result else None,
-        "raw_response": _json_value(result.raw_response) if result else None,
-        "finish_reason": (
-            result.finish_reason if result else getattr(error, "finish_reason", None)
-        ),
-        "system_prompt": result.system_prompt if result else "",
-        "user_prompt": result.user_prompt if result else "",
         "error": f"{type(error).__name__}: {error}" if error else None,
         "error_code": getattr(error, "code", None) if error else None,
-        "request_controls": (
-            dict(result.request_controls)
-            if result
-            else dict(getattr(error, "request_controls", {}))
-        ),
+        **(_result_log_fields(result) if result else _no_result_log_fields(error)),
     }
     with (run_dir / "calls.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _result_log_fields(result: LLMResult) -> dict[str, Any]:
+    return {
+        "prompt_tokens": result.prompt_tokens,
+        "completion_tokens": result.completion_tokens,
+        "duration_ms": result.duration_ms,
+        "response": _json_value(result.content),
+        "raw_response": _json_value(result.raw_response),
+        "finish_reason": result.finish_reason,
+        "system_prompt": result.system_prompt,
+        "user_prompt": result.user_prompt,
+        "request_controls": dict(result.request_controls),
+    }
+
+
+def _no_result_log_fields(error: BaseException | None) -> dict[str, Any]:
+    return {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "duration_ms": 0,
+        "response": None,
+        "raw_response": None,
+        "finish_reason": getattr(error, "finish_reason", None),
+        "system_prompt": "",
+        "user_prompt": "",
+        "request_controls": dict(getattr(error, "request_controls", {})),
+    }
 
 
 def safe_llm_call(
