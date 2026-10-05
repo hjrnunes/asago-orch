@@ -1,4 +1,4 @@
-"""Fold reply-judge arm records (``RJ``, ``IJ``, ``V5R``) back into outcomes.
+"""Fold reply-judge arm records (``RJ``, ``RJR``, ``IJ``, ``V5R``) back into outcomes.
 
 A reply case takes its arm record's outcome as the package verdict: the judge
 verdict passes straight through (supported -> detected, contradicted ->
@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-JUDGE_ARMS = ("RJ", "IJ", "V5R")
+JUDGE_ARMS = ("RJ", "IJ", "V5R", "RJR")
 CaseKey = tuple[str, str, str]
 OUTCOME_VERDICTS = {"detected": "supported", "not_detected": "contradicted"}
 

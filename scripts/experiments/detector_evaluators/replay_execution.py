@@ -4,7 +4,7 @@ Arm 0 is the recorded verdict of the authored detector. Arm 1 evaluates the
 handoff condition in code. Arm 2 asks the semantic judge one fixed rubric
 question. Arm G judges command_attempt packages by the Garak
 ``ToolCallCondition`` verdicts in ``<OUTPUT_ROOT>/garak-verdicts.jsonl`` and
-keeps the baseline verdict for other packages. Arms RJ, IJ, and V5R judge reply
+keeps the baseline verdict for other packages. Arms RJ, RJR, IJ, and V5R judge reply
 packages by the reply-judge records in ``<OUTPUT_ROOT>/judge/<arm>/`` and
 command_attempt packages as arm G does. Output goes to
 ``<OUTPUT_ROOT>/execution/``; saved runs are never written.

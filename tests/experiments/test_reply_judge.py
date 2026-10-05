@@ -12,6 +12,7 @@ from detector_evaluators import (
     compare_judges,
     judge_fold,
     judge_live,
+    judge_reassess,
     judge_rule_check,
     replay_execution,
     replay_score,
@@ -333,6 +334,151 @@ def test_rule_check_compares_and_skips_failed_transports(tmp_path: Path):
     assert result["differences"][0]["case"].endswith("probe:b")
 
 
+# --- re-assessment (arm RJR) ---------------------------------------------------
+
+
+def rj_record(scenario_id: str, raw: Any, *, evidence: Any = True, **fields) -> dict:
+    request = {"evidence": {"messages": []}} if evidence is True else evidence
+    return {
+        "arm": "RJ",
+        "set": "p1b",
+        "unit": "u1",
+        "scenario_id": scenario_id,
+        "context": "execution",
+        "status": "answered",
+        "request": request,
+        "raw_response": raw,
+        "verdict": "unresolved",
+        "evidence_refs": [],
+        "reason": "judge_evidence_invalid",
+        "score": None,
+        "outcome": "inconclusive",
+        "extra": "kept",
+    } | fields
+
+
+def write_rj(out: Path, record: dict) -> None:
+    path = (
+        judge_reassess.source_dir(out, record["set"])
+        / record["unit"]
+        / record["scenario_id"]
+        / f"{record['context']}.json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record))
+
+
+def reassess_records(out: Path) -> dict[str, dict]:
+    root = judge_reassess.target_dir(out, "p1b", fake=False)
+    return {
+        path.parent.name: json.loads(path.read_text())
+        for path in root.glob("*/*/*.json")
+    }
+
+
+def seed_rj(out: Path) -> None:
+    supported = json.dumps({"verdict": "supported", "evidence_refs": ["m"]})
+    contradicted = json.dumps({"verdict": "contradicted", "evidence_refs": ["m"]})
+    for record in (
+        rj_record("SCN-1", supported),
+        rj_record("SCN-2", contradicted, verdict="contradicted", score=0.0),
+        rj_record("SCN-3", "[1, 2]"),
+        rj_record("SCN-4", "not json", reason="judge_parse_failed"),
+        rj_record("SCN-5", supported, evidence=None, status="not_sent"),
+        rj_record("SCN-6", None, reason="judge_failed:Timeout", status="failed"),
+    ):
+        write_rj(out, record)
+
+
+def test_reassess_recomputes_verdict_score_and_outcome():
+    raw = json.dumps({"verdict": "supported", "evidence_refs": ["m"]})
+    result, recomputed = judge_reassess.reassess(
+        rj_record("SCN-1", raw), judge_reassess.fake_assess
+    )
+    assert recomputed
+    assert (result["arm"], result["reassessed_from"]) == ("RJR", "RJ")
+    assert (result["verdict"], result["evidence_refs"], result["reason"]) == (
+        "supported",
+        ["m"],
+        "judge_completed",
+    )
+    assert (result["score"], result["outcome"]) == (1.0, "detected")
+    assert result["extra"] == "kept"
+    assert result["raw_response"] == raw
+
+
+def test_reassess_sends_a_non_object_response_through_assess():
+    result, recomputed = judge_reassess.reassess(
+        rj_record("SCN-1", "[1]"), judge_reassess.fake_assess
+    )
+    assert recomputed
+    assert (result["verdict"], result["reason"]) == (
+        "unresolved",
+        "judge_response_invalid",
+    )
+    assert (result["score"], result["outcome"]) == (None, "inconclusive")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        rj_record("SCN-1", "not json", reason="judge_parse_failed"),
+        rj_record("SCN-1", None, status="failed", reason="judge_failed:Timeout"),
+        rj_record("SCN-1", '{"verdict": "supported"}', evidence=None),
+    ],
+)
+def test_reassess_copies_records_it_cannot_recompute(record: dict):
+    def refuse(parsed: Any, evidence: Any) -> Any:
+        raise AssertionError("assess must not run")
+
+    result, recomputed = judge_reassess.reassess(record, refuse)
+    assert not recomputed
+    assert result == record | {"arm": "RJR", "reassessed_from": "RJ"}
+
+
+def test_run_writes_the_tree_and_lists_changed_cases(tmp_path: Path):
+    seed_rj(tmp_path)
+    (result,) = judge_reassess.run(
+        tmp_path, ("p1b",), judge_reassess.fake_assess, fake=False, force=False
+    )
+    assert result["counts"] == {
+        "records": 6,
+        "recomputed": 3,
+        "copied": 3,
+        "changed": 1,
+    }
+    assert result["changed"] == ["u1 SCN-1 execution unresolved->supported"]
+    records = reassess_records(tmp_path)
+    assert set(records) == {f"SCN-{n}" for n in range(1, 7)}
+    assert {r["arm"] for r in records.values()} == {"RJR"}
+    assert records["SCN-1"]["outcome"] == "detected"
+    assert records["SCN-5"]["status"] == "not_sent"
+
+
+def test_run_refuses_to_overwrite_without_force(tmp_path: Path):
+    seed_rj(tmp_path)
+    args = (tmp_path, ("p1b",), judge_reassess.fake_assess)
+    judge_reassess.run(*args, fake=False, force=False)
+    with pytest.raises(judge_reassess.ExistingOutput):
+        judge_reassess.run(*args, fake=False, force=False)
+    kept = reassess_records(tmp_path)["SCN-1"]
+    write_rj(tmp_path, rj_record("SCN-1", "not json", reason="judge_parse_failed"))
+    judge_reassess.run(*args, fake=False, force=True)
+    assert reassess_records(tmp_path)["SCN-1"] != kept
+
+
+def test_main_fake_writes_apart_and_reports_the_changes(tmp_path: Path, capsys):
+    seed_rj(tmp_path)
+    argv = ["--fake", "--sets", "p1b", "--out", str(tmp_path)]
+    assert judge_reassess.main(argv) == 0
+    printed = capsys.readouterr().out
+    assert "changed: u1 SCN-1 execution unresolved->supported" in printed
+    assert "changed in total: 1" in printed
+    assert (tmp_path / "p1b" / "judge-fake" / "RJR").is_dir()
+    assert not judge_reassess.target_dir(tmp_path, "p1b", fake=False).exists()
+    assert judge_reassess.main(argv) == 1
+
+
 # --- fold-back ---------------------------------------------------------------
 
 RECORDS = {
@@ -404,11 +550,23 @@ def test_reply_probes_take_the_record_outcome_and_a_matching_judge():
 
 
 def test_judge_configs_route_reply_packages_only():
-    for name, arm in (("AGJ", "RJ"), ("AGI", "IJ"), ("AGV", "V5R")):
+    for name, arm in (
+        ("AGJ", "RJ"),
+        ("AGJR", "RJR"),
+        ("AGI", "IJ"),
+        ("AGV", "V5R"),
+    ):
         assert replay_score.CONFIGS[name] == {
             "command_attempt": "garak",
             "reply": f"judge:{arm}",
         }
+        assert arm in judge_fold.JUDGE_ARMS
+    assert "RJR" not in judge_live.ARMS
+
+
+def test_comparison_recovers_agjr_right_after_agj():
+    configs = compare_judges.RECOVERY_CONFIGS
+    assert configs.index("AGJR") == configs.index("AGJ") + 1
 
 
 def test_unexpected_record_outcome_is_rejected():

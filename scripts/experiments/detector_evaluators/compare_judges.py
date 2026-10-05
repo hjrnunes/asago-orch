@@ -1,12 +1,12 @@
 """Compare the reply-judge arms with saved v5 and arm 0, and recovery, per set.
 
 Run after the judge arms (``judge_live``) and ``replay_score --configs A0 AG
-AGJ AGI AGV`` for the same ``DETECTOR_EXP_SET``. Prints, for reply packages
+AGJ AGJR AGI AGV`` for the same ``DETECTOR_EXP_SET``. Prints, for reply packages
 (context ``execution``) and reply probes:
 
 - each arm's exact agreement and confusion against the saved v5 verdict passed
   straight through, and against arm 0 (the authored detector);
-- recovery of the scored gold cases under A0, AG, AGJ, AGI, and AGV, per unit.
+- recovery of the scored gold cases under A0, AG, AGJ, AGJR, AGI, and AGV, per unit.
 
 An arm without records is reported as missing. Writes
 ``judge-comparison.json`` beside the arm outputs.
@@ -25,7 +25,7 @@ from .analyze import agreement
 from .compare_garak import _recovered
 from .data import OUTPUT_ROOT, SET, UNITS
 
-RECOVERY_CONFIGS = ("A0", "AG", "AGJ", "AGI", "AGV")
+RECOVERY_CONFIGS = ("A0", "AG", "AGJ", "AGJR", "AGI", "AGV")
 VERDICT_OUTCOMES = {"supported": "detected", "contradicted": "not_detected"}
 
 

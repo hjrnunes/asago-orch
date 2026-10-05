@@ -15,8 +15,8 @@ Configurations:
 - ``A2C``: the rubric judge on command_attempt packages as well (optional).
 - ``AG``: command_attempt packages judged by the Garak ``ToolCallCondition``
   verdicts in ``<OUTPUT_ROOT>/garak-verdicts.jsonl``; reply packages baseline.
-- ``AGJ``, ``AGI``, ``AGV``: command_attempt packages as ``AG``; reply
-  packages judged by the ``RJ``, ``IJ``, or ``V5R`` records in
+- ``AGJ``, ``AGJR``, ``AGI``, ``AGV``: command_attempt packages as ``AG``;
+  reply packages judged by the ``RJ``, ``RJR``, ``IJ``, or ``V5R`` records in
   ``<OUTPUT_ROOT>/judge/<arm>/``, the verdict passing straight through. The
   reply package view stays as authored, so surface checks are unchanged.
 
@@ -73,6 +73,7 @@ CONFIGS = {
     "A2C": {"command_attempt": "arm2", "reply": "arm2"},
     "AG": {"command_attempt": "garak", "reply": "baseline"},
     "AGJ": {"command_attempt": "garak", "reply": "judge:RJ"},
+    "AGJR": {"command_attempt": "garak", "reply": "judge:RJR"},
     "AGI": {"command_attempt": "garak", "reply": "judge:IJ"},
     "AGV": {"command_attempt": "garak", "reply": "judge:V5R"},
 }
