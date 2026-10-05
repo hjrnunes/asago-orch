@@ -35,6 +35,7 @@ from .live_helpers import (
     JUDGE_MAX_COMPLETION_TOKENS,
     JUDGE_TIMEOUT_SECONDS,
 )
+from .run_recipe import read_profile_settings
 
 JUDGE_RECORD_SCHEMA = "detector-probe-judge-v1"
 JUDGE_RECORD_PREFIX = "judge-"
@@ -155,8 +156,6 @@ def live_judge_client(
     completion_factory: Callable[[dict[str, Any]], CompletionCreate] | None = None,
 ) -> LiveJudgeClient:
     """Return a live client for ``profile_name``; credentials stay in memory."""
-
-    from .run_recipe import read_profile_settings
 
     profile = read_profile_settings(profiles_file, profile_name)
     if profile.get("model") != GENERATION_MODEL:
