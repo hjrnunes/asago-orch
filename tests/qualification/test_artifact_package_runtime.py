@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from artifact_package_builder import write_artifact_package
 
 from asago_orch.qualification import artifact_package_runtime
 from asago_orch.qualification.artifact_package_runtime import (
@@ -40,37 +41,12 @@ def _write_package(
         ),
         "inputs.json": b'{"runtime_contract":{},"inventory":{}}\n',
     }
-    records = [
-        {
-            "path": name,
-            "media_type": "text/x-python"
-            if name.endswith(".py")
-            else "application/json",
-            "length": len(content),
-            "sha256": hashlib.sha256(content).hexdigest(),
-        }
-        for name, content in sorted(members.items())
-    ]
-    manifest = {
-        "schema_version": "artifact-package-v2",
-        "package_id": "pkg-1",
-        "scenario_id": "scenario-1",
-        "input_kind": "scenario-handoff-v1",
-        "source_digests": {"input": "a" * 64},
-        "members": records,
-        "authoring": authoring or {"attempts": 2, "max_retries": 0},
-        "detector_interface": "evaluate(evidence: dict) -> dict",
-        "runtime_capabilities": {},
-        "creation_model": {"model": "configured-private-authoring"},
-    }
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-    manifest["manifest_digest"] = hashlib.sha256(canonical).hexdigest()
-    root.mkdir()
-    for name, content in members.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    write_artifact_package(
+        root,
+        members,
+        authoring=authoring or {"attempts": 2, "max_retries": 0},
+        creation_model={"model": "configured-private-authoring"},
+    )
     if tamper:
         (root / "detector.py").write_bytes(b"changed")
     return root

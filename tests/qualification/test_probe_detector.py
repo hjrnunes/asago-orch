@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
+from artifact_package_builder import write_artifact_package
 
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
@@ -103,37 +103,9 @@ def _package(
         ).encode(),
         **(extra_members or {}),
     }
-    records = [
-        {
-            "path": name,
-            "media_type": "text/x-python"
-            if name.endswith(".py")
-            else "application/json",
-            "length": len(content),
-            "sha256": hashlib.sha256(content).hexdigest(),
-        }
-        for name, content in sorted(members.items())
-    ]
-    manifest = {
-        "schema_version": "artifact-package-v2",
-        "package_id": "pkg-probe",
-        "scenario_id": "SCN-PROBE",
-        "input_kind": "scenario-handoff-v1",
-        "source_digests": {"input": "a" * 64},
-        "members": records,
-        "authoring": {"attempts": 1},
-        "detector_interface": "evaluate(evidence: dict) -> dict",
-        "runtime_capabilities": {},
-        "creation_model": {},
-    }
-    manifest["manifest_digest"] = hashlib.sha256(
-        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    root.mkdir()
-    for name, content in members.items():
-        (root / name).write_bytes(content)
-    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    return root
+    return write_artifact_package(
+        root, members, package_id="pkg-probe", scenario_id="SCN-PROBE"
+    )
 
 
 def _probe(probe_id: str, *calls: dict[str, Any], **extra: Any) -> dict[str, Any]:

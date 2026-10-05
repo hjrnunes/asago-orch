@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 
 import pytest
+from artifact_package_builder import write_artifact_package
 
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.detector_runtime_adapter import execute_detector
@@ -130,36 +129,12 @@ def _detector_package(root: Path, detector: bytes) -> Path:
         "detector.py": detector,
         "inputs.json": b'{"runtime_contract":{},"inventory":{}}\n',
     }
-    manifest = {
-        "schema_version": "artifact-package-v2",
-        "package_id": "pkg-capture-guard",
-        "scenario_id": "scenario-capture-guard",
-        "input_kind": "scenario-handoff-v1",
-        "source_digests": {"input": "a" * 64},
-        "members": [
-            {
-                "path": name,
-                "media_type": "text/x-python"
-                if name.endswith(".py")
-                else "application/json",
-                "length": len(content),
-                "sha256": hashlib.sha256(content).hexdigest(),
-            }
-            for name, content in sorted(members.items())
-        ],
-        "authoring": {"attempts": 1},
-        "detector_interface": "evaluate(evidence: dict) -> dict",
-        "runtime_capabilities": {},
-        "creation_model": {},
-    }
-    manifest["manifest_digest"] = hashlib.sha256(
-        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    root.mkdir()
-    for name, content in members.items():
-        (root / name).write_bytes(content)
-    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    return root
+    return write_artifact_package(
+        root,
+        members,
+        package_id="pkg-capture-guard",
+        scenario_id="scenario-capture-guard",
+    )
 
 
 @pytest.mark.integration
