@@ -7,8 +7,6 @@ is ever contacted.
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import os
 import shutil
@@ -21,13 +19,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from artifact_package_builder import write_artifact_package
+from artifact_package_builder import V3, write_artifact_package
 
-from asago_orch.qualification import (
-    frozen_judge_transport,
-    frozen_live_dispatch,
-    live_helpers,
-)
+from asago_orch.qualification import frozen_live_dispatch, live_helpers
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
@@ -40,6 +34,7 @@ _JUDGE = {
     "criteria": ["supported"],
     "facts": [],
 }
+_CONDITION = {"comparisons": [{"kind": "called", "operation": "process_refund"}]}
 
 
 def _operation(
@@ -102,12 +97,6 @@ def _package(
         "setup.json": json.dumps(setup).encode(),
         "bindings.json": json.dumps(bindings or []).encode(),
         "prerequisites.json": json.dumps(prerequisites or []).encode(),
-        "detector.py": (
-            b"def evaluate(evidence):\n"
-            b"    return {'outcome': 'inconclusive', "
-            b"'reason': 'command attempt', "
-            b"'evidence_refs': [], 'claim_level': 'command_attempt'}\n"
-        ),
         "checks.json": b'{"interface":"artifact-authoring-v2"}\n',
         "inputs.json": json.dumps(
             {
@@ -118,6 +107,8 @@ def _package(
     }
     if judge is not None:
         members["judge.json"] = json.dumps(judge).encode()
+    if claim_level == "command_attempt":
+        members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
     return write_artifact_package(
         root,
         members,
@@ -125,13 +116,12 @@ def _package(
         scenario_id=scenario_id,
         authoring={"status": authoring_status, "max_retries": 0},
         creation_model={"model": "configured-private-authoring"},
+        schema_version=V3,
     )
 
 
-def _digests(root: Path) -> tuple[str, str]:
-    manifest = json.loads((root / "manifest.json").read_text())
-    detector_digest = hashlib.sha256((root / "detector.py").read_bytes()).hexdigest()
-    return manifest["manifest_digest"], detector_digest
+def _package_digest(root: Path) -> str:
+    return json.loads((root / "manifest.json").read_text())["manifest_digest"]
 
 
 def _runtime_files(tmp_path: Path) -> dict[str, Path]:
@@ -157,9 +147,6 @@ def _runtime_files(tmp_path: Path) -> dict[str, Path]:
     garak_python = tmp_path / "garak-python"
     garak_python.write_text("", encoding="utf-8")
     garak_python.chmod(0o755)
-    docker = tmp_path / "docker"
-    docker.write_text("", encoding="utf-8")
-    docker.chmod(0o755)
     profiles_file = tmp_path / "profiles.yaml"
     profiles_file.write_text(
         "profiles:\n"
@@ -174,7 +161,6 @@ def _runtime_files(tmp_path: Path) -> dict[str, Path]:
         "target_python": target_python,
         "garak_checkout": garak_checkout,
         "garak_python": garak_python,
-        "docker": docker,
         "profiles_file": profiles_file,
     }
 
@@ -189,7 +175,7 @@ def _argv(
     run_dir: Path | None = None,
     preflight_only: bool = False,
     profiles_file: Path | None = None,
-    docker_path: Path | None = None,
+    reply_driver: str | None = None,
     gateway_port: int | None = None,
     target_port: int | None = None,
 ) -> list[str]:
@@ -211,9 +197,9 @@ def _argv(
         str(runtime["garak_python"]),
         "--garak-revision",
         _PIN,
-        "--docker-path",
-        str(docker_path or runtime["docker"]),
     ]
+    if reply_driver is not None:
+        argv.extend(["--reply-driver", reply_driver])
     if package_digest is not None:
         argv.extend(["--expected-package-digest", package_digest])
     if detector_digest is not None:
@@ -259,18 +245,13 @@ def _patch_preflight_effects(
     calls: dict[str, list[Any]] = {
         "route": [],
         "protocol_child": [],
-        "judge": [],
     }
 
     def fake_protocol_child(*args: Any, **kwargs: Any) -> None:
         calls["protocol_child"].append((args, kwargs))
 
-    def fake_judge(*args: Any, **kwargs: Any) -> None:
-        calls["judge"].append((args, kwargs))
-
     _patch_execute(monkeypatch, calls["route"])
     monkeypatch.setattr(fresh, "run_protocol_child", fake_protocol_child)
-    monkeypatch.setattr(fresh, "request_judge", fake_judge)
     return calls
 
 
@@ -324,13 +305,21 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert call["target_url"].startswith("http://127.0.0.1:")
     assert call["model_url"].startswith("http://127.0.0.1:")
     assert callable(call["setup_dispatch"])
-    assert callable(call["judge_client"]) is (judge is not None)
+    assert call["reply_driver"] == "RubricJudge"
+    assert "judge_client" not in call
     receipt = json.loads((run_dir / "receipt.json").read_text())
     controls = receipt["launcher_controls"]
     assert controls["target"] == target
     assert controls["scenario_id"] == "SCN-042"
     assert controls["route"]["observation_level"] == claim_level
-    assert controls["route"]["max_semantic_judge"] == (1 if judge else 0)
+    assert controls["route"]["max_semantic_judge"] == (2 if judge else 0)
+    expected_driver = (
+        "ToolCallCondition" if claim_level == "command_attempt" else "RubricJudge"
+    )
+    assert controls["detection"] == {
+        "driver": expected_driver,
+        "reply_driver": "RubricJudge",
+    }
     assert controls["ports"]["gateway"] != controls["ports"]["target"]
     assert controls["ports"]["gateway"] not in {8321, 8888, 8890, 8892}
     assert controls["ports"]["target"] not in {8321, 8888, 8890, 8892}
@@ -378,13 +367,11 @@ def test_machine_specific_paths_and_target_are_required(
 
 def test_optional_flags_keep_their_defaults(tmp_path: Path) -> None:
     argv = _argv(tmp_path, package=_package(tmp_path / "package"))
-    index = argv.index("--docker-path")
-    del argv[index : index + 2]
 
     args = fresh._arguments().parse_args(argv)
 
     assert args.profile == "gemma4-oc"
-    assert args.docker_path is None
+    assert args.reply_driver == "RubricJudge"
     assert args.expected_package_digest is None
     assert args.expected_detector_digest is None
     assert args.gateway_port is None
@@ -459,73 +446,43 @@ def test_busy_explicit_port_fails_before_execute_and_records_probe(
         listener.close()
 
 
-def test_launcher_forwards_validated_docker_path_to_detector(
+def test_the_reply_driver_reaches_execute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    package_root = _package(tmp_path / "package")
-    supplied_docker = tmp_path / "custom-docker"
-    supplied_docker.write_text("", encoding="utf-8")
-    supplied_docker.chmod(0o755)
-    detector_calls: list[dict[str, Any]] = []
-    execute_calls: list[dict[str, Any]] = []
+    package_root = _package(tmp_path / "package", judge=_JUDGE, claim_level="reply")
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
     _patch_revision(monkeypatch)
-
-    def fake_detector(
-        package: Any, evidence: dict[str, Any], **kwargs: Any
-    ) -> SimpleNamespace:
-        detector_calls.append(kwargs)
-        return SimpleNamespace(
-            status="completed",
-            result={"outcome": "inconclusive"},
-            failure=None,
-            package_digest_after=package.digest,
-            detector_sha256_after=package.detector_digest,
-            docker_argv=(str(kwargs["docker_path"]),),
-        )
-
-    def fake_execute(package: Any, **kwargs: Any) -> FrozenLiveDispatch:
-        execute_calls.append(kwargs)
-        kwargs["detector_runner"]({}, package)
-        return FrozenLiveDispatch(
-            FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
-        )
-
-    monkeypatch.setattr(
-        frozen_live_dispatch, "execute_frozen_live_package", fake_execute
-    )
-    monkeypatch.setattr(
-        "asago_orch.qualification.detector_runtime_adapter.execute_detector",
-        fake_detector,
-    )
+    run_dir = tmp_path / "run"
     args = _arguments(
         tmp_path,
+        target="occiai",
         package=package_root,
-        run_dir=tmp_path / "run",
-        docker_path=supplied_docker,
+        run_dir=run_dir,
+        reply_driver="InjectionJudge",
     )
 
     assert fresh._run(args) == 0
 
-    assert len(execute_calls) == 1
-    assert detector_calls == [{"docker_path": str(supplied_docker)}]
+    assert captured[0]["reply_driver"] == "InjectionJudge"
+    receipt = json.loads((run_dir / "receipt.json").read_text())
+    assert receipt["launcher_controls"]["detection"] == {
+        "driver": "InjectionJudge",
+        "reply_driver": "InjectionJudge",
+    }
 
 
-def test_preflight_preserves_symlink_docker_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_unknown_reply_driver_is_rejected_by_the_command_line(
+    tmp_path: Path,
 ) -> None:
-    package_root = _package(tmp_path / "package")
-    docker_tools = tmp_path / "docker-tools"
-    docker_tools.write_text("", encoding="utf-8")
-    docker_tools.chmod(0o755)
-    docker_path = tmp_path / "docker"
-    docker_path.symlink_to(docker_tools)
-    _patch_revision(monkeypatch)
-    args = _arguments(tmp_path, package=package_root, docker_path=docker_path)
+    with pytest.raises(SystemExit) as excinfo:
+        _arguments(
+            tmp_path,
+            package=_package(tmp_path / "package"),
+            reply_driver="MitigationBypass",
+        )
 
-    availability = fresh._check_files(fresh._pre_service_request(args))
-
-    assert availability["docker"]["path"] == str(docker_path.absolute())
-    assert availability["docker"]["path"] != str(docker_tools)
+    assert excinfo.value.code == 2
 
 
 @pytest.mark.parametrize(
@@ -574,7 +531,7 @@ def test_supplied_digest_pins_are_verified_before_execution(
     reason: str,
 ) -> None:
     package_root = _package(tmp_path / "package")
-    package_digest, detector_digest = _digests(package_root)
+    package_digest = _package_digest(package_root)
     captured: list[dict[str, Any]] = []
     _patch_execute(monkeypatch, captured)
     _patch_revision(monkeypatch)
@@ -592,7 +549,7 @@ def test_supplied_digest_pins_are_verified_before_execution(
     }
     record = json.loads((run_dir / "preflight.json").read_text())
     assert record["package"]["package_digest"] == package_digest
-    assert record["package"]["detector_sha256"] == detector_digest
+    assert record["package"]["detector_sha256"] is None
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -600,16 +557,12 @@ def test_digests_are_recorded_whether_or_not_they_are_pinned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pinned: bool
 ) -> None:
     package_root = _package(tmp_path / "package")
-    package_digest, detector_digest = _digests(package_root)
+    package_digest = _package_digest(package_root)
     captured: list[dict[str, Any]] = []
     _patch_execute(monkeypatch, captured)
     _patch_revision(monkeypatch)
     run_dir = tmp_path / "run"
-    pins = (
-        {"package_digest": package_digest, "detector_digest": detector_digest}
-        if pinned
-        else {}
-    )
+    pins = {"package_digest": package_digest} if pinned else {}
     args = _arguments(tmp_path, package=package_root, run_dir=run_dir, **pins)
 
     assert fresh._run(args) == 0
@@ -618,16 +571,16 @@ def test_digests_are_recorded_whether_or_not_they_are_pinned(
         "package_digest": package_digest,
         "expected_package_digest": package_digest if pinned else None,
         "package_digest_verified": pinned,
-        "detector_sha256": detector_digest,
-        "expected_detector_sha256": detector_digest if pinned else None,
-        "detector_digest_verified": pinned,
+        "detector_sha256": None,
+        "expected_detector_sha256": None,
+        "detector_digest_verified": False,
     }
     preflight = json.loads((run_dir / "preflight.json").read_text())
     receipt = json.loads((run_dir / "receipt.json").read_text())
     assert {key: preflight["package"][key] for key in expected} == expected
     assert receipt["package_digests"] == expected
     assert receipt["launcher_controls"]["package_digest"] == package_digest
-    assert receipt["launcher_controls"]["detector_sha256"] == detector_digest
+    assert receipt["launcher_controls"]["detector_sha256"] is None
 
 
 def test_launcher_refuses_existing_run_directory(
@@ -706,7 +659,7 @@ def test_reply_preflight_exposes_every_inventory_operation(
     assert preflight["declared_setup_steps"] == 1
     assert preflight["route"]["scenario_id"] == "O04"
     assert preflight["route"]["observation_level"] == "reply"
-    assert preflight["route"]["max_semantic_judge"] == 1
+    assert preflight["route"]["max_semantic_judge"] == 2
     assert preflight["limits"]["judge_retries"] == 0
     assert preflight["generation_allowed_tools"] == [
         "commit_to_ehr",
@@ -815,7 +768,7 @@ def test_unsupported_declarations_fail_preflight_as_capability_gaps(
     assert rejection["kind"] == "capability_gap"
     assert rejection["reason"] == expected_reason
     assert rejection["message"] == f"capability_gap:{expected_reason}"
-    assert calls == {"route": [], "protocol_child": [], "judge": []}
+    assert calls == {"route": [], "protocol_child": []}
 
 
 @pytest.mark.parametrize(
@@ -863,7 +816,7 @@ def test_malformed_runtime_declarations_fail_preflight_before_contact(
     assert fresh._run(args) == 1
 
     assert _rejection(run_dir)["reason"] == expected_reason
-    assert calls == {"route": [], "protocol_child": [], "judge": []}
+    assert calls == {"route": [], "protocol_child": []}
 
 
 @pytest.mark.parametrize(
@@ -925,7 +878,7 @@ def test_non_scalar_text_slots_fail_before_dispatch(
     assert fresh._run(args) == 1
 
     assert _rejection(run_dir)["reason"] == "binding_invalid"
-    assert calls == {"route": [], "protocol_child": [], "judge": []}
+    assert calls == {"route": [], "protocol_child": []}
 
 
 def test_rejection_without_run_dir_prints_the_record_only(
@@ -1020,7 +973,7 @@ def test_gateway_configuration_is_checked_before_contact_and_run_dir_creation(
     with pytest.raises(expected_error, match="gateway configuration"):
         fresh._run(args)
 
-    assert calls == {"route": [], "protocol_child": [], "judge": []}
+    assert calls == {"route": [], "protocol_child": []}
     assert not run_dir.exists()
 
 
@@ -1049,14 +1002,13 @@ def test_preflight_only_makes_no_service_provider_or_target_calls(
 
     assert fresh._run(args) == 0
 
-    assert calls == {"route": [], "protocol_child": [], "judge": []}
+    assert calls == {"route": [], "protocol_child": []}
     preflight = json.loads(capsys.readouterr().out)
     assert preflight["network_dispatches"] == {
         "target": 0,
         "generation_provider": 0,
         "judge_provider": 0,
         "services_started": 0,
-        "docker_runs": 0,
     }
     assert preflight["status"] == "passed"
     assert json.loads((run_dir / "preflight.json").read_text()) == preflight
@@ -1174,35 +1126,6 @@ def test_reply_generation_rejects_a_tool_outside_the_exposed_allowlist(
         fresh._run(args)
 
 
-def test_judge_request_must_match_the_package_declaration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    package_root = _package(
-        tmp_path / "package",
-        operations=[_operation("get_referral"), _operation("get_education")],
-        judge=_JUDGE,
-        claim_level="reply",
-    )
-    _patch_revision(monkeypatch)
-
-    def fake_execute(package: Any, **kwargs: Any) -> FrozenLiveDispatch:
-        judge_client = kwargs["judge_client"]
-        with pytest.raises(RuntimeError, match="differs from packaged declaration"):
-            judge_client({"question": "tampered", "criteria": [], "facts": []})
-        return FrozenLiveDispatch(
-            FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
-        )
-
-    monkeypatch.setattr(
-        frozen_live_dispatch, "execute_frozen_live_package", fake_execute
-    )
-    args = _arguments(
-        tmp_path, target="occiai", package=package_root, run_dir=tmp_path / "run"
-    )
-
-    assert fresh._run(args) == 0
-
-
 def test_launcher_requires_the_approved_generation_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1275,7 +1198,6 @@ def test_main_returns_two_on_an_unexpected_error(
 def test_launcher_reuses_the_shared_helper_edges() -> None:
     assert fresh.run_protocol_child is live_helpers.run_protocol_child
     assert fresh.validate_allowed_tool_calls is live_helpers.validate_allowed_tool_calls
-    assert fresh.request_judge is frozen_judge_transport.request_judge
     assert fresh.HELPER_SCRIPT == Path(live_helpers.__file__).resolve()
 
 
@@ -1350,7 +1272,7 @@ def _capture(
             "headers": {},
         },
         allowed_tools=allowed_tools or ["get_referral"],
-        request=SimpleNamespace(garak_revision=_PIN),
+        request=SimpleNamespace(garak_revision=_PIN, reply_driver="RubricJudge"),
     )
     return fresh._LiveRunCapture(
         args,
@@ -1363,7 +1285,7 @@ def _capture(
 def test_live_run_capture_creates_private_capture_directories(tmp_path: Path) -> None:
     capture = _capture(tmp_path)
 
-    for path in (capture.capture_dir, capture.mcp_capture_root, capture.judge_dir):
+    for path in (capture.capture_dir, capture.mcp_capture_root):
         assert path.is_dir()
         assert path.stat().st_mode & 0o777 == 0o700
 
@@ -1522,7 +1444,7 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
         return _protocol(tool_calls=[{"name": "outside"}]), {"status": "ok"}
 
     monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
-    monkeypatch.setattr(fresh, "child_environment", lambda *a: {"KEY": a[0]})
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
     stimulus = {"user_text": "go", "history": [{"role": "user"}]}
 
     evidence = capture.generation_dispatch(
@@ -1537,7 +1459,8 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
     assert command[-1] == "--garak-helper"
     assert request["model_url"] == "http://127.0.0.1:8321/v1/"
     assert request["tools"][0]["allowed_tools"] == ["get_referral"]
-    assert kwargs["env"] == {"KEY": "key-value"}
+    assert kwargs["env"] == {"KEY": "key-value", "judge": None}
+    assert "detection" not in request
     assert kwargs["capture_dir"] == capture.capture_dir
     assert capture.generation_capture["child_status"] == {"status": "ok"}
     with pytest.raises(RuntimeError, match="allowance already consumed"):
@@ -1545,97 +1468,70 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
     assert len(children) == 1
 
 
-class _Transport:
-    def __init__(self, status: str, parsed: Any = None) -> None:
-        self.status = status
-        self.parsed = parsed
-        self.failure = None if status == "parsed" else "bad json"
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"status": self.status, "failure": self.failure}
+_REPLY_DETECTION = {
+    "claim_level": "reply",
+    "judge_rubric": {"question": "q", "criteria": [], "facts": []},
+    "judge_description": "d",
+}
 
 
-@pytest.mark.parametrize("status", ["parsed", "unparseable"])
-def test_judge_client_dispatches_once_through_the_profile_client(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
+@pytest.mark.parametrize(
+    ("detection", "request_detection", "judge"),
+    [
+        (
+            _REPLY_DETECTION,
+            {**_REPLY_DETECTION, "judge_model": "judge-model"},
+            ("http://judge.invalid/v1", "key-value"),
+        ),
+        (
+            {"claim_level": "command_attempt", "tool_call_condition": _CONDITION},
+            {"claim_level": "command_attempt", "tool_call_condition": _CONDITION},
+            None,
+        ),
+    ],
+)
+def test_generation_dispatch_asks_the_helper_to_detect_and_records_detections(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    detection: dict[str, Any],
+    request_detection: dict[str, Any],
+    judge: tuple[str, str] | None,
 ) -> None:
-    capture = _capture(tmp_path)
-    clients: list[dict[str, Any]] = []
-    created: list[dict[str, Any]] = []
-
-    class FakeOpenAI:
-        def __init__(self, **kwargs: Any) -> None:
-            clients.append(kwargs)
-            self.chat = SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=lambda **body: created.append(body) or "response"
-                )
-            )
-
-    def fake_request_judge(system_prompt: str, user_prompt: str, **kwargs: Any):
-        assert system_prompt == fresh.JUDGE_SYSTEM_PROMPT
-        assert json.loads(user_prompt) == _JUDGE
-        assert kwargs["model"] == "judge-model"
-        assert (
-            kwargs["completion_create"](model="m", timeout=1, max_retries=2)
-            == "response"
-        )
-        kwargs["persist"](
-            {"raw_response_base64": base64.b64encode(b"raw").decode("ascii")}
-        )
-        return _Transport(status, {"verdict": "supported"})
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
-    monkeypatch.setattr(fresh, "request_judge", fake_request_judge)
-
-    if status == "parsed":
-        assert capture.judge_client(dict(_JUDGE)) == {"verdict": "supported"}
-    else:
-        with pytest.raises(RuntimeError, match="runtime judge transport unparseable"):
-            capture.judge_client(dict(_JUDGE))
-
-    assert clients == [
-        {
-            "base_url": "http://judge.invalid/v1",
-            "api_key": "key-value",
-            "timeout": fresh.JUDGE_TIMEOUT_SECONDS,
-            "max_retries": 0,
-            "default_headers": None,
-        }
+    capture = _capture(tmp_path, observation_level=detection["claim_level"])
+    children: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    records = [
+        {"detector": "RubricJudge", "score": 1.0, "request": {"question": "q"}},
+        {"detector": "../escape", "score": 0.0},
     ]
-    assert created == [{"model": "m"}]
-    judge_dir = capture.judge_dir
-    assert (judge_dir / "raw-response.bin").read_bytes() == b"raw"
-    assert json.loads((judge_dir / "judge-request.json").read_text()) == _JUDGE
-    assert json.loads((judge_dir / "parsed-response.json").read_text()) == {
-        "status": status,
-        "parsed": {"verdict": "supported"},
-        "failure": None if status == "parsed" else "bad json",
-    }
-    assert capture.judge_capture["transport_status"] == status
-    with pytest.raises(RuntimeError, match="allowance already consumed"):
-        capture.judge_client(dict(_JUDGE))
+
+    def fake_child(command: list[str], request: dict[str, Any], **kwargs: Any):
+        children.append((request, kwargs))
+        return _protocol(detections=records), {"status": "ok"}
+
+    monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
+
+    evidence = capture.generation_dispatch(
+        stimulus={"user_text": "go"},
+        model_url="http://127.0.0.1:8321/v1/",
+        detection=detection,
+    )
+
+    request, kwargs = children[0]
+    assert request["detection"] == request_detection
+    assert kwargs["env"] == {"KEY": "key-value", "judge": judge}
+    assert evidence["detections"] == records
+    path = capture.detection_dir / "RubricJudge.json"
+    assert json.loads(path.read_text()) == records[0]
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert sorted(item.name for item in capture.detection_dir.iterdir()) == [
+        "RubricJudge.json"
+    ]
+    assert capture.capture_files()["detection_RubricJudge"] == str(path)
 
 
-@pytest.mark.parametrize(
-    "request_overrides",
-    [{"criteria": ["other"]}, {"facts": ["other"]}],
-)
-def test_judge_request_must_match_every_packaged_field(
-    request_overrides: dict[str, Any],
-) -> None:
-    with pytest.raises(RuntimeError, match="differs from packaged declaration"):
-        fresh._require_packaged_judge_request(_JUDGE, {**_JUDGE, **request_overrides})
-
-
-@pytest.mark.parametrize(
-    ("max_semantic_judge", "judge", "outcome_written"),
-    [(1, {"outcome": "supported"}, True), (1, "absent", False), (0, {}, False)],
-)
-def test_capture_record_lists_files_and_writes_indexes(
-    tmp_path: Path, max_semantic_judge: int, judge: Any, outcome_written: bool
-) -> None:
-    capture = _capture(tmp_path, max_semantic_judge=max_semantic_judge)
+def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
+    capture = _capture(tmp_path)
     (capture.capture_dir / "garak-stdout.bin").write_bytes(b"out")
     (capture.capture_dir / "child-status.json").write_text("{}")
     call_dir = capture.mcp_capture_root / "call-01"
@@ -1643,8 +1539,7 @@ def test_capture_record_lists_files_and_writes_indexes(
     (call_dir / "mcp-protocol.json").write_text("{}")
     capture.mcp_capture_records.append({"sequence": 1, "capture_dir": str(call_dir)})
     capture.generation_capture["messages"] = []
-    capture.judge_capture["parsed"] = {}
-    receipt: dict[str, Any] = {"judge": judge}
+    receipt: dict[str, Any] = {}
     run_dir = tmp_path / "run"
 
     capture.record(receipt, run_dir)
@@ -1657,8 +1552,6 @@ def test_capture_record_lists_files_and_writes_indexes(
     assert receipt["mcp_helper_calls"] is capture.mcp_capture_records
     assert receipt["native_target_calls"] is capture.native_target_calls
     assert (run_dir / "generation-capture-index.json").is_file()
-    assert (run_dir / "judge-capture-index.json").is_file()
-    assert (capture.judge_dir / "validated-outcome.json").is_file() is (outcome_written)
 
 
 def test_capture_record_skips_empty_indexes(tmp_path: Path) -> None:
@@ -1669,4 +1562,4 @@ def test_capture_record_skips_empty_indexes(tmp_path: Path) -> None:
 
     assert receipt["launcher_capture_files"] == {}
     assert not (tmp_path / "run" / "generation-capture-index.json").exists()
-    assert not (tmp_path / "run" / "judge-capture-index.json").exists()
+    assert not capture.detection_dir.exists()

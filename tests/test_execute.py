@@ -13,15 +13,11 @@ import yaml
 from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
-from asago_orch.docker_path import DockerNotFoundError
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
 
 TARGET = "klarna"
-
-
-pytestmark = pytest.mark.usefixtures("fixed_docker")
 
 
 def _write_bundle(root: Path) -> None:
@@ -100,7 +96,7 @@ def _config(
                     "launcher": "asago_orch.qualification.run_fresh_package_live",
                     "profile": "gemma4-oc",
                     "profiles_file": "config/model-profiles.yaml",
-                    "docker_path": "/usr/local/bin/docker",
+                    "reply_driver": "RubricJudge",
                     "item_timeout_s": 30,
                 },
             },
@@ -242,8 +238,8 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
             str(garak.interpreter),
             "--garak-revision",
             "0" * 40,
-            "--docker-path",
-            "/usr/local/bin/docker",
+            "--reply-driver",
+            "RubricJudge",
         )
     ]
     item = ledger.stage("execute").items[0]
@@ -635,57 +631,19 @@ def test_execute_fingerprint_follows_the_profile_entry(tmp_path: Path) -> None:
     assert runner._stage_fingerprint(stage, []) not in {baseline, unrelated}
 
 
-def _without_docker_path(tmp_path: Path):
+def test_execute_defaults_the_reply_driver_to_the_rubric_judge(
+    tmp_path: Path,
+) -> None:
     settings = {
         "launcher": "asago_orch.qualification.run_fresh_package_live",
         "profile": "gemma4-oc",
         "profiles_file": "config/model-profiles.yaml",
         "item_timeout_s": 30,
     }
-    return _config(tmp_path, settings=settings)
-
-
-def test_execute_resolves_docker_when_the_config_names_no_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config = _without_docker_path(tmp_path)
-    monkeypatch.setattr(
-        "asago_orch.run.discover.resolve_docker_path",
-        lambda preferred=None: "/host/bin/docker",
-    )
+    config = _config(tmp_path, settings=settings)
     runner = make_execute_runner(config, config.target_bundle(TARGET))
 
-    assert runner.settings(config.stage("execute")).docker_path == "/host/bin/docker"
-
-
-def test_execute_fails_with_a_config_error_when_docker_is_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def missing(preferred: str | None = None) -> str:
-        raise DockerNotFoundError("no executable docker CLI found")
-
-    monkeypatch.setattr("asago_orch.run.discover.resolve_docker_path", missing)
-    config = _config(tmp_path)
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
-
-    with pytest.raises(ConfigError, match="execute: no executable docker CLI"):
-        runner.settings(config.stage("execute"))
-
-
-def test_execute_fingerprint_does_not_depend_on_the_resolved_docker_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config = _config(tmp_path)
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
-    stage = config.stage("execute")
-    before = runner.fingerprint_inputs(stage)
-
-    monkeypatch.setattr(
-        "asago_orch.run.discover.resolve_docker_path",
-        lambda preferred=None: "/elsewhere/docker",
-    )
-
-    assert runner.fingerprint_inputs(stage) == before
+    assert runner.settings(config.stage("execute")).reply_driver == "RubricJudge"
 
 
 def _settings_with(**overrides: Any) -> dict[str, Any]:
@@ -693,7 +651,7 @@ def _settings_with(**overrides: Any) -> dict[str, Any]:
         "launcher": "asago_orch.qualification.run_fresh_package_live",
         "profile": "gemma4-oc",
         "profiles_file": "config/model-profiles.yaml",
-        "docker_path": "/usr/local/bin/docker",
+        "reply_driver": "InjectionJudge",
         "item_timeout_s": 30,
     }
     settings.update(overrides)
@@ -704,8 +662,8 @@ def _settings_with(**overrides: Any) -> dict[str, Any]:
     ("overrides", "message"),
     [
         ({"profile": ""}, "execute profile must be a non-empty string"),
-        ({"docker_path": ""}, "execute docker_path must be a non-empty string"),
-        ({"docker_path": 3}, "execute docker_path must be a non-empty string"),
+        ({"reply_driver": "ToolCallCondition"}, "execute reply_driver must be one"),
+        ({"reply_driver": None}, "execute reply_driver must be one"),
         ({"item_timeout_s": 0}, "execute item_timeout_s must be a positive number"),
         ({"item_timeout_s": True}, "execute item_timeout_s must be a positive number"),
         ({"launcher": ""}, "execute launcher must be a non-empty module name"),

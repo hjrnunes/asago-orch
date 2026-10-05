@@ -1,9 +1,9 @@
 """Bounded live dispatch for one verified frozen artifact package.
 
 This module owns the downstream boundary only. Package verification, frozen
-execution, evidence adaptation, detector execution, receipt writing, and
-identity-checked cleanup remain in their existing modules. The injected
-generation callable is the sole transport edge.
+execution, evidence adaptation, receipt writing, and identity-checked cleanup
+remain in their existing modules. The injected generation callable is the sole
+transport edge; it also runs the Garak detectors on the attempt it generates.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from .artifact_package_runtime import (
     load_artifact_package,
 )
 from .frozen_runtime import (
+    DEFAULT_REPLY_DRIVER,
     FrozenExecutionStatus,
     _base_receipt,
     _write_receipt,
@@ -53,7 +54,8 @@ LIVE_TARGETS = tuple(SAFE_TARGET_PORTS)
 SUPPORTED_OBSERVATION_LEVELS = ("command_attempt", "reply")
 MAX_READ_ONLY_PREREQUISITES = 4
 MAX_CREATION_SETUPS = 1
-MAX_SEMANTIC_JUDGE = 1
+# A reply package runs RubricJudge and InjectionJudge, one request each.
+MAX_SEMANTIC_JUDGE = 2
 SOCKET_READINESS_TIMEOUT = 90.0
 
 
@@ -486,7 +488,6 @@ class _DispatchSession:
         declared_setup: list[dict[str, Any]],
         setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
         generation_dispatch: Callable[..., dict[str, Any]] | None,
-        judge_client: Callable[[dict[str, Any]], dict[str, Any]] | None,
         target_url: str | None,
         model_url: str | None,
         model: str | None,
@@ -497,7 +498,6 @@ class _DispatchSession:
         self.declared_setup = declared_setup
         self.setup_dispatch = setup_dispatch
         self.generation_dispatch = generation_dispatch
-        self.judge_client = judge_client
         self.target_url = target_url
         self.model_url = model_url
         self.model = model
@@ -508,7 +508,6 @@ class _DispatchSession:
         self.cleanup_result: dict[str, Any] | None = None
         self.generation_calls = 0
         self.setup_calls = 0
-        self.judge_calls = 0
         self.setup_results: dict[str, dict[str, Any]] = {}
         self.live_dispatch = _live_dispatch_record(
             loaded,
@@ -605,17 +604,6 @@ class _DispatchSession:
         )
         return enriched
 
-    def bounded_judge(self, request: dict[str, Any]) -> dict[str, Any]:
-        self.judge_calls += 1
-        if self.judge_calls > self.route.max_semantic_judge:
-            raise RuntimeError("semantic judge limit exceeded")
-        if self.judge_client is None:
-            raise RuntimeError("semantic judge dispatch unavailable")
-        response = self.judge_client(request)
-        if not isinstance(response, dict):
-            raise TypeError("semantic judge dispatch must return an object")
-        return response
-
     def finish_receipt(
         self,
         receipt: dict[str, Any],
@@ -635,7 +623,7 @@ class _DispatchSession:
             )
         live_dispatch["limits"]["setup_capture"] = self.setup_calls
         live_dispatch["limits"]["generation"] = self.generation_calls
-        live_dispatch["limits"]["semantic_judge"] = self.judge_calls
+        live_dispatch["limits"]["semantic_judge"] = _judge_requests(receipt)
         if self.route.observation_level == "reply":
             _attach_reply_observation(receipt)
         else:
@@ -830,8 +818,7 @@ def execute_frozen_live_package(
     lifecycle: SafeLifecycle | None = None,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     generation_dispatch: Callable[..., dict[str, Any]] | None = None,
-    detector_runner: Callable[[dict[str, Any], ArtifactPackage], Any] | None = None,
-    judge_client: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    reply_driver: str = DEFAULT_REPLY_DRIVER,
     receipt_path: str | Path | None = None,
     state_dir: str | Path | None = None,
     target_root: str | Path | None = None,
@@ -897,7 +884,6 @@ def execute_frozen_live_package(
         declared_setup=setup,
         setup_dispatch=setup_dispatch,
         generation_dispatch=generation_dispatch,
-        judge_client=judge_client,
         target_url=target_url,
         model_url=model_url,
         model=model,
@@ -908,8 +894,7 @@ def execute_frozen_live_package(
             loaded,
             setup_dispatch=session.bounded_setup,
             generation_dispatch=session.bounded_generation,
-            detector_runner=detector_runner,
-            judge_client=session.bounded_judge if route.max_semantic_judge else None,
+            reply_driver=reply_driver,
             discovery_records=discovery_records,
             receipt_path=receipt_path,
             service_identities=session.identities,
@@ -952,10 +937,6 @@ def _load_and_validate_package(
         if loaded is None:
             return None, "package_invalid"
     except (ArtifactPackageError, OSError, ValueError):
-        return None, "package_invalid"
-    try:
-        _detector_digest = loaded.detector_digest
-    except ArtifactPackageError:
         return None, "package_invalid"
     if target.domain not in SAFE_TARGET_PORTS:
         return loaded, "target_not_allowed"
@@ -1414,7 +1395,7 @@ def _attach_attempt_observation(
 
     The observation preserves every actual call to any non-read-only
     inventory operation, including wrong-record calls, and never claims an
-    effect or an outcome: the packaged detector alone decides the case result.
+    effect or an outcome: the driving Garak detector alone decides the case result.
     """
 
     attempts = _command_attempts(receipt, route)
@@ -1496,6 +1477,17 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
         "target_effect": "not_established",
         "vulnerability_confirmed": False,
     }
+
+
+def _judge_requests(receipt: dict[str, Any]) -> int:
+    detections = receipt.get("detectors")
+    if not isinstance(detections, list):
+        return 0
+    return sum(
+        1
+        for item in detections
+        if isinstance(item, dict) and item.get("request") is not None
+    )
 
 
 def _map_execution_status(status: FrozenExecutionStatus) -> FrozenLiveDispatchStatus:
