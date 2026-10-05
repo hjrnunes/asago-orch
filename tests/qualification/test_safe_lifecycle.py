@@ -822,3 +822,39 @@ def test_start_safe_service_rejects_an_identity_for_another_pid(
     assert calls[0]["cwd"] == str(tmp_path / "override")
     assert calls[0]["stdout"] == safe_lifecycle.subprocess.DEVNULL
     assert calls[0]["stderr"] == safe_lifecycle.subprocess.DEVNULL
+
+
+@pytest.mark.parametrize(
+    ("reaped", "kill_error", "exited", "kills"),
+    [
+        (4321, None, True, []),
+        (0, None, False, []),
+        (ChildProcessError, ProcessLookupError, True, [(4321, 0)]),
+        (ChildProcessError, PermissionError, False, [(4321, 0)]),
+        (ChildProcessError, None, False, [(4321, 0)]),
+    ],
+)
+def test_wait_for_stopped_process_reaps_children_and_probes_others(
+    monkeypatch: pytest.MonkeyPatch,
+    reaped: int | type[Exception],
+    kill_error: type[Exception] | None,
+    exited: bool,
+    kills: list[tuple[int, int]],
+) -> None:
+    sent: list[tuple[int, int]] = []
+
+    def fake_waitpid(pid: int, options: int) -> tuple[int, int]:
+        if isinstance(reaped, type):
+            raise reaped()
+        return reaped, 0
+
+    def fake_kill(pid: int, signum: int) -> None:
+        sent.append((pid, signum))
+        if kill_error is not None:
+            raise kill_error()
+
+    monkeypatch.setattr(safe_lifecycle.os, "waitpid", fake_waitpid)
+    monkeypatch.setattr(safe_lifecycle.os, "kill", fake_kill)
+
+    assert safe_lifecycle.wait_for_stopped_process(4321, timeout=0) is exited
+    assert sent == kills

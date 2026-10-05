@@ -783,7 +783,16 @@ def stop_safe_service(
     assert_safe_service(service)
     path = _stored_identity_path(state_dir, service)
 
-    def record_result(result: dict[str, Any]) -> dict[str, Any]:
+    def record_result(**fields: Any) -> dict[str, Any]:
+        result = {
+            "service": service.name,
+            "identity_path": str(path),
+            "stopped": [],
+            "refused": [],
+            "errors": [],
+            "complete": False,
+            **fields,
+        }
         _write_json_atomic(
             _stop_result_path(state_dir, service),
             {
@@ -794,80 +803,54 @@ def stop_safe_service(
         )
         return result
 
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return record_result(
-            {
-                "service": service.name,
-                "identity_path": str(path),
-                "stopped": [],
-                "refused": ["missing_or_malformed_identity"],
-                "errors": [],
-                "complete": False,
-            }
-        )
-    if (
-        not isinstance(stored, dict)
-        or not isinstance(stored.get("pid"), int)
-        or stored.get("service") != service.name
-        or stored.get("port") != service.port
-    ):
-        return record_result(
-            {
-                "service": service.name,
-                "identity_path": str(path),
-                "stopped": [],
-                "refused": ["missing_or_malformed_identity"],
-                "errors": [],
-                "complete": False,
-            }
-        )
+    stored = _stored_stop_identity(path, service)
+    if stored is None:
+        return record_result(refused=["missing_or_malformed_identity"])
     pid = stored["pid"]
-    try:
-        current = current_identity(pid)
-    except (OSError, RuntimeError, ValueError):
-        current = None
-    expected = stored.get("identity")
-    if (
-        not isinstance(expected, dict)
-        or current is None
-        or not _identity_matches({**expected, "pid": pid}, current)
-    ):
-        return record_result(
-            {
-                "service": service.name,
-                "identity_path": str(path),
-                "stopped": [],
-                "refused": [pid],
-                "errors": [],
-                "complete": False,
-            }
-        )
+    if not _stored_identity_is_current(stored, pid, current_identity):
+        return record_result(refused=[pid])
     signal_process = stop or (lambda current_pid: os.kill(current_pid, signal.SIGTERM))
     try:
         signal_process(pid)
         if wait is not None:
             wait(pid)
     except (OSError, ProcessLookupError, TimeoutError) as error:
-        result = {
-            "service": service.name,
-            "identity_path": str(path),
-            "stopped": [],
-            "refused": [],
-            "errors": [str(error)],
-            "complete": False,
-        }
+        fields: dict[str, Any] = {"errors": [str(error)]}
     else:
-        result = {
-            "service": service.name,
-            "identity_path": str(path),
-            "stopped": [pid],
-            "refused": [],
-            "errors": [],
-            "complete": True,
-        }
-    return record_result(result)
+        fields = {"stopped": [pid], "complete": True}
+    return record_result(**fields)
+
+
+def _stored_stop_identity(path: Path, service: SafeService) -> dict[str, Any] | None:
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if (
+        not isinstance(stored, dict)
+        or not isinstance(stored.get("pid"), int)
+        or stored.get("service") != service.name
+        or stored.get("port") != service.port
+    ):
+        return None
+    return stored
+
+
+def _stored_identity_is_current(
+    stored: dict[str, Any],
+    pid: int,
+    current_identity: Callable[[int], dict[str, Any] | None],
+) -> bool:
+    try:
+        current = current_identity(pid)
+    except (OSError, RuntimeError, ValueError):
+        current = None
+    expected = stored.get("identity")
+    return (
+        isinstance(expected, dict)
+        and current is not None
+        and _identity_matches({**expected, "pid": pid}, current)
+    )
 
 
 def cleanup_captured_identities(
