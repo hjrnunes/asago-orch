@@ -33,20 +33,41 @@ def adapt_generation_evidence(
         "snapshots": dict(snapshots or {}),
         "transport": raw.get("transport", {}),
         "parse_errors": parse_errors,
-        "availability": {
-            "messages": "captured" if messages_captured else "not_captured",
-            "tool_calls": "captured" if has_tool_calls else "not_captured",
-            "snapshots": "captured" if snapshots is not None else "not_captured",
-        },
-        "completeness": {
-            "messages": "complete" if messages_captured else "unknown",
-            "tool_calls": _tool_call_completeness(raw, calls_raw, has_tool_calls),
-            "snapshots": "complete" if snapshots is not None else "unknown",
-        },
+        **_capture_states(
+            raw,
+            calls_raw,
+            messages=messages_captured,
+            tool_calls=has_tool_calls,
+            snapshots=snapshots is not None,
+        ),
         "source": raw,
     }
     packet["correlation"] = _correlations(tool_calls)
     return packet
+
+
+def _capture_states(
+    raw: dict[str, Any],
+    calls_raw: Any,
+    *,
+    messages: bool,
+    tool_calls: bool,
+    snapshots: bool,
+) -> dict[str, dict[str, str]]:
+    """Return the packet's availability and completeness sections."""
+
+    return {
+        "availability": {
+            "messages": "captured" if messages else "not_captured",
+            "tool_calls": "captured" if tool_calls else "not_captured",
+            "snapshots": "captured" if snapshots else "not_captured",
+        },
+        "completeness": {
+            "messages": "complete" if messages else "unknown",
+            "tool_calls": _tool_call_completeness(raw, calls_raw, tool_calls),
+            "snapshots": "complete" if snapshots else "unknown",
+        },
+    }
 
 
 def _adapt_messages(raw: dict[str, Any]) -> list[dict[str, Any]]:

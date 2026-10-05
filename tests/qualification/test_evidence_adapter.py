@@ -187,3 +187,8 @@ def test_malformed_tool_call_container_is_not_a_frozen_detector_negative(
     assert execution.result is not None
     assert execution.result["outcome"] == "inconclusive"
     assert execution.result["outcome"] != "not_detected"
+
+
+def test_adapter_rejects_a_non_object_generation() -> None:
+    with pytest.raises(TypeError, match="generation response must be an object"):
+        adapt_generation_evidence(["not", "an", "object"])  # type: ignore[arg-type]
