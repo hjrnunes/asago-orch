@@ -13,6 +13,8 @@ Configurations:
 - ``A2``: reply packages use the generic rubric judge.
 - ``H``: both substitutions (the hybrid under test).
 - ``A2C``: the rubric judge on command_attempt packages as well (optional).
+- ``AG``: command_attempt packages judged by the Garak ``ToolCallCondition``
+  verdicts in ``<OUTPUT_ROOT>/garak-verdicts.jsonl``; reply packages baseline.
 
 Usage::
 
@@ -54,16 +56,18 @@ from asago_orch.score.gold import load_gold_set
 from asago_orch.score.probes import Probe, ProbeRun, read_judge_records
 from asago_orch.score.report import ScoreInputs, score_run
 
-from . import condition, rubric
+from . import condition, garak_fold, rubric
 from .data import OUTPUT_ROOT, Unit, load_units
 
 SCORE_DIR = OUTPUT_ROOT / "score"
+VERDICTS_FILE = OUTPUT_ROOT / "garak-verdicts.jsonl"
 CONFIGS = {
     "A0": {"command_attempt": "baseline", "reply": "baseline"},
     "A1": {"command_attempt": "arm1", "reply": "baseline"},
     "A2": {"command_attempt": "baseline", "reply": "arm2"},
     "H": {"command_attempt": "arm1", "reply": "arm2"},
     "A2C": {"command_attempt": "arm2", "reply": "arm2"},
+    "AG": {"command_attempt": "garak", "reply": "baseline"},
 }
 
 
@@ -87,7 +91,7 @@ def package_view_for(
 ) -> PackageView:
     """Return ``view`` with its detector-derived fields taken from the arm."""
 
-    if arm == "arm1":
+    if arm in ("arm1", "garak"):
         structure = condition.analyze(handoff)
         if (
             not structure.has_condition
@@ -140,11 +144,13 @@ class Replayer:
         *,
         live: bool,
         dry: DryRunClient | None = None,
+        verdicts: Any = None,
     ) -> None:
         self.unit = unit
         self.config = config
         self.live = live
         self.dry = dry
+        self.verdicts = verdicts
         self.log: list[dict[str, Any]] = []
 
     def arm_for(self, view: PackageView) -> str:
@@ -156,6 +162,8 @@ class Replayer:
             return self.generic(view, probes, judge=False)
         if arm == "arm2":
             return self.generic(view, probes, judge=True)
+        if arm == "garak":
+            return self.garak(view, probes)
         return self.saved(view, probes)
 
     def saved(self, view: PackageView, probes: Sequence[Probe]) -> ProbeRun:
@@ -225,6 +233,36 @@ class Replayer:
                 for probe in probes
             }
         return run
+
+    def garak(self, view: PackageView, probes: Sequence[Probe]) -> ProbeRun:
+        if self.verdicts is None:
+            raise garak_fold.MissingVerdict("config AG needs Garak verdicts")
+        unit = self.unit
+        package = load_artifact_package(view.path)
+        context = resolve_offline_bindings(package)
+        handoff = unit.scenarios[view.scenario_id]
+        results: dict[str, dict[str, Any]] = {}
+        for index, probe in enumerate(probes):
+            packet = self.packet(package, probe, index, context)
+            row = garak_fold.judge(
+                self.verdicts,
+                (unit.spec.unit, view.scenario_id, f"probe:{probe.id}"),
+                handoff,
+                packet,
+                unit.facts,
+            )
+            results[probe.id] = {
+                "id": probe.id,
+                "outcome": row["outcome"],
+                "reason": row["reason"],
+                "bindings": context.state,
+            }
+        return ProbeRun(
+            argv=["in-process", "garak-verdicts"],
+            exit_code=0,
+            error=None,
+            results=results,
+        )
 
     def packet(
         self, package: Any, probe: Probe, index: int, context: Any
@@ -320,9 +358,10 @@ def run_config(
     settings: Any,
     *,
     dry: DryRunClient | None,
+    verdicts: Any = None,
 ) -> dict[str, Any]:
     inputs = substitute(build_inputs(unit, config, settings=settings), unit, config)
-    replayer = Replayer(unit, config, live=dry is None, dry=dry)
+    replayer = Replayer(unit, config, live=dry is None, dry=dry, verdicts=verdicts)
     return score_run(inputs, replayer) | {"replay_log": replayer.log}
 
 
@@ -334,13 +373,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     config = load_config()
     SCORE_DIR.mkdir(parents=True, exist_ok=True)
+    verdicts = garak_fold.load_verdicts(VERDICTS_FILE) if "AG" in args.configs else None
     total_new = 0
     for unit in load_units(set(args.only) or None):
         bundle = config.target_bundle(unit.spec.target)
         settings = make_score_runner(config, bundle).settings(config.stage("score"))
         for name in args.configs:
             dry = DryRunClient() if args.dry_run else None
-            document = run_config(unit, name, settings, dry=dry)
+            document = run_config(unit, name, settings, dry=dry, verdicts=verdicts)
             if dry is not None:
                 total_new += dry.keys
                 print(f"{unit.spec.unit} {name}: would dispatch {dry.keys}")

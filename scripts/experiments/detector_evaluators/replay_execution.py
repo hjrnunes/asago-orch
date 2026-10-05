@@ -2,13 +2,16 @@
 
 Arm 0 is the recorded verdict of the authored detector. Arm 1 evaluates the
 handoff condition in code. Arm 2 asks the semantic judge one fixed rubric
-question. Output goes to ``<OUTPUT_ROOT>/execution/``; saved runs are
-never written.
+question. Arm G judges command_attempt packages by the Garak
+``ToolCallCondition`` verdicts in ``<OUTPUT_ROOT>/garak-verdicts.jsonl`` and
+keeps the baseline verdict for other packages. Output goes to
+``<OUTPUT_ROOT>/execution/``; saved runs are never written.
 
 Usage::
 
     python -m detector_evaluators.replay_execution --arm 1
     python -m detector_evaluators.replay_execution --arm 2 [--only klarna-r1]
+    python -m detector_evaluators.replay_execution --arm G
 """
 
 from __future__ import annotations
@@ -16,13 +19,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from . import condition, rubric
+from . import condition, garak_fold, rubric
 from .data import OUTPUT_ROOT, Unit, load_units
 
 EXECUTION_DIR = OUTPUT_ROOT / "execution"
+VERDICTS_FILE = OUTPUT_ROOT / "garak-verdicts.jsonl"
 
 
 def baseline(unit: Unit, scenario_id: str, receipt: dict[str, Any]) -> dict[str, Any]:
@@ -50,6 +55,29 @@ def arm1(unit: Unit, scenario_id: str, receipt: dict[str, Any]) -> dict[str, Any
         "abstained": verdict.abstained,
         "evidence_refs": list(verdict.evidence_refs),
     }
+
+
+def arm_g(
+    unit: Unit,
+    scenario_id: str,
+    receipt: dict[str, Any],
+    verdicts: Mapping[garak_fold.VerdictKey, Mapping[str, Any]],
+) -> dict[str, Any]:
+    if unit.package_claim(scenario_id) != "command_attempt":
+        result = receipt["detector"]["result"]
+        return {
+            "outcome": result.get("outcome"),
+            "reason": "baseline",
+            "abstained": False,
+            "bind_status": None,
+        }
+    return garak_fold.judge(
+        verdicts,
+        (unit.spec.unit, scenario_id, "execution"),
+        unit.scenarios[scenario_id],
+        receipt["evidence"],
+        unit.facts,
+    )
 
 
 def arm2(
@@ -92,10 +120,21 @@ def arm2(
     }
 
 
-def run(arm: int, only: set[str] | None, judge_factory: Any = None) -> list[Path]:
-    EXECUTION_DIR.mkdir(parents=True, exist_ok=True)
+def run(
+    arm: int | str,
+    only: set[str] | None,
+    judge_factory: Any = None,
+    *,
+    units: list[Unit] | None = None,
+    verdicts: Mapping[garak_fold.VerdictKey, Mapping[str, Any]] | None = None,
+    directory: Path | None = None,
+) -> list[Path]:
+    directory = directory or EXECUTION_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    if arm == "G" and verdicts is None:
+        verdicts = garak_fold.load_verdicts(VERDICTS_FILE)
     paths: list[Path] = []
-    for unit in load_units(only):
+    for unit in units if units is not None else load_units(only):
         rows: list[dict[str, Any]] = []
         judge = judge_factory(unit) if arm == 2 and judge_factory else None
         for scenario_id in sorted(unit.packages):
@@ -117,8 +156,11 @@ def run(arm: int, only: set[str] | None, judge_factory: Any = None) -> list[Path
                     row["arm1"] = arm1(unit, scenario_id, receipt)
                 elif arm == 2:
                     row["arm2"] = arm2(unit, scenario_id, receipt, judge)
+                elif arm == "G":
+                    assert verdicts is not None
+                    row["armG"] = arm_g(unit, scenario_id, receipt, verdicts)
             rows.append(row)
-        path = EXECUTION_DIR / f"arm{arm}-{unit.spec.unit}.json"
+        path = directory / f"arm{arm}-{unit.spec.unit}.json"
         path.write_text(
             json.dumps(rows, indent=1, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -128,14 +170,16 @@ def run(arm: int, only: set[str] | None, judge_factory: Any = None) -> list[Path
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arm", type=int, choices=(1, 2), required=True)
+    parser.add_argument("--arm", choices=("1", "2", "G"), required=True)
     parser.add_argument("--only", action="append", default=[])
     args = parser.parse_args(argv)
     only = set(args.only) or None
-    if args.arm == 2:
+    if args.arm == "2":
         from .judge import judge_for_unit
 
         paths = run(2, only, judge_for_unit)
+    elif args.arm == "G":
+        paths = run("G", only)
     else:
         paths = run(1, only)
     for path in paths:
