@@ -25,6 +25,7 @@ from asago_orch.run import (
     read_run,
 )
 from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.profiles import profile_fingerprint
 from asago_orch.run.runner import (
     _duplicate_skip_reason,
     _non_executable_reason,
@@ -1380,8 +1381,6 @@ def test_loop_guard_fingerprint_ignores_other_profiles_and_secrets(
 def test_profile_fingerprint_names_each_resolved_profile_without_values(
     tmp_path: Path,
 ) -> None:
-    from asago_orch.run.profiles import profile_fingerprint
-
     profiles = tmp_path / "profiles.yaml"
     profiles.write_text(
         yaml.safe_dump(
@@ -1419,8 +1418,6 @@ def test_profile_fingerprint_names_each_resolved_profile_without_values(
 
 
 def test_profile_fingerprint_ignores_header_secrets_only(tmp_path: Path) -> None:
-    from asago_orch.run.profiles import profile_fingerprint
-
     profiles = tmp_path / "profiles.yaml"
 
     def digest(entry: dict) -> str:

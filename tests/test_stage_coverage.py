@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
@@ -10,13 +11,16 @@ import sys
 import time
 from pathlib import Path
 
+import coverage
 import pytest
 import yaml
+from coverage import CoverageData
 
 from asago_orch.__main__ import build_parser
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
+from asago_orch.stage_coverage import worker
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, prepare
 from asago_orch.stage_coverage.report import (
     CoverageReportError,
@@ -353,8 +357,6 @@ def test_run_command_exposes_the_coverage_flag() -> None:
 def _no_component_coverage(monkeypatch: pytest.MonkeyPatch, fallback: object) -> list:
     """Make the first `coverage` import fail and script the fallback import."""
 
-    from asago_orch.stage_coverage import worker
-
     calls: list[str] = []
 
     def import_module(name: str) -> object:
@@ -371,8 +373,6 @@ def _no_component_coverage(monkeypatch: pytest.MonkeyPatch, fallback: object) ->
 def test_worker_without_coverage_or_tool_dir_exits_with_a_setup_hint(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from asago_orch.stage_coverage import worker
-
     _no_component_coverage(monkeypatch, ImportError("unused"))
 
     with pytest.raises(SystemExit) as caught:
@@ -385,8 +385,6 @@ def test_worker_without_coverage_or_tool_dir_exits_with_a_setup_hint(
 def test_worker_appends_the_tool_dir_and_imports_coverage_from_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from asago_orch.stage_coverage import worker
-
     major, minor = sys.version_info[:2]
     (tmp_path / f"py{major}.{minor}").mkdir()
     marker = object()
@@ -402,8 +400,6 @@ def test_worker_reports_a_tool_dir_that_cannot_import_coverage(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from asago_orch.stage_coverage import worker
-
     major, minor = sys.version_info[:2]
     (tmp_path / f"py{major}.{minor}").mkdir()
     _no_component_coverage(monkeypatch, ImportError("broken wheel"))
@@ -431,8 +427,6 @@ def _toy_checkout(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _write_coverage_data(data_dir: Path, lines: dict[str, list[int]]) -> None:
-    from coverage import CoverageData
-
     data_dir.mkdir(parents=True, exist_ok=True)
     data = CoverageData(basename=str(data_dir / ".coverage"), suffix=True)
     data.add_lines(lines)
@@ -460,12 +454,6 @@ def _report_request(
 
 
 def test_report_writes_per_file_line_coverage_in_process(tmp_path: Path) -> None:
-    import argparse
-
-    import coverage
-
-    from asago_orch.stage_coverage import worker
-
     # With no tool directory the worker uses the coverage already installed.
     assert worker._load_coverage(None) is coverage
     checkout, package = _toy_checkout(tmp_path)
@@ -531,12 +519,6 @@ def test_report_writes_per_file_line_coverage_in_process(tmp_path: Path) -> None
 def test_report_lists_a_file_it_cannot_analyse_as_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import argparse
-
-    import coverage
-
-    from asago_orch.stage_coverage import worker
-
     checkout, package = _toy_checkout(tmp_path)
     _write_coverage_data(tmp_path / "data", {str(package / "used.py"): [1, 2]})
     analysis2 = coverage.Coverage.analysis2
@@ -565,10 +547,6 @@ def test_report_lists_a_file_it_cannot_analyse_as_an_error(
 def test_report_without_data_files_exits_with_no_data(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import argparse
-
-    from asago_orch.stage_coverage import worker
-
     checkout, package = _toy_checkout(tmp_path)
     (tmp_path / "empty").mkdir()
     request = _report_request(tmp_path, checkout, package, [tmp_path / "empty"])

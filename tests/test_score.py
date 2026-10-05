@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from asago_orch.config import ConfigError, load_config
+from asago_orch.docker_path import DockerNotFoundError
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
@@ -2783,8 +2784,6 @@ def test_score_resolves_docker_when_the_config_names_no_path(
 def test_score_fails_with_a_config_error_when_docker_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from asago_orch.docker_path import DockerNotFoundError
-
     def missing(preferred: str | None = None) -> str:
         raise DockerNotFoundError("no executable docker CLI found")
 

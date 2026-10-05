@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from asago_orch.qualification import artifact_package_runtime
 from asago_orch.qualification.artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
@@ -108,8 +109,6 @@ def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
 def test_contract_check_rejects_a_broken_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock: dict | None, message: str
 ) -> None:
-    from asago_orch.qualification import artifact_package_runtime
-
     monkeypatch.setattr(artifact_package_runtime, "CONTRACT_ROOT", tmp_path)
     (tmp_path / "schema.json").write_text("{}", encoding="utf-8")
     if lock is not None:

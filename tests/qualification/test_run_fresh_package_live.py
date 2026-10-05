@@ -7,11 +7,15 @@ is ever contacted.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import shutil
+import signal
 import socket
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1299,10 +1303,6 @@ def test_launcher_reuses_the_shared_helper_edges() -> None:
 
 
 def test_main_unwinds_cleanup_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
-    import os
-    import signal
-    import time
-
     unwound: list[str] = []
 
     def interrupted_run(_args: Any) -> int:
@@ -1570,8 +1570,6 @@ class _Transport:
 def test_judge_client_dispatches_once_through_the_profile_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
 ) -> None:
-    import base64
-
     capture = _capture(tmp_path)
     clients: list[dict[str, Any]] = []
     created: list[dict[str, Any]] = []

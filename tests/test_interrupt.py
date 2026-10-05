@@ -13,9 +13,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from asago_orch import __main__ as cli
 from asago_orch.config import load_config
 from asago_orch.pins import capture_pins, sha256_file
-from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run import RunRecord, RunRunner, abandoned
+from asago_orch.run.abandoned import find_abandoned_stages
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 from asago_orch.run.runner import is_reusable_stage
 
@@ -226,8 +228,6 @@ def _stage_file(runs: Path, run_id: str, stage_id: str, **fields) -> Path:
 def test_abandoned_report_flags_running_records_without_a_live_process(
     tmp_path: Path,
 ) -> None:
-    from asago_orch.run.abandoned import find_abandoned_stages
-
     runs = tmp_path / "runs"
     _stage_file(runs, "run-dead", "generate", status="running")
     _stage_file(runs, "run-pid", "author", status="running", runner_pid=4242)
@@ -256,8 +256,6 @@ def test_abandoned_report_flags_running_records_without_a_live_process(
 def test_abandoned_report_ignores_a_reused_pid_running_another_command(
     tmp_path: Path,
 ) -> None:
-    from asago_orch.run.abandoned import find_abandoned_stages
-
     runs = tmp_path / "runs"
     _stage_file(runs, "run-a", "generate", status="running", runner_pid=4242)
 
@@ -292,9 +290,6 @@ def test_running_stage_record_names_the_runner_pid(tmp_path: Path) -> None:
 def test_doctor_reports_abandoned_records_without_changing_them(
     tmp_path: Path, capsys, monkeypatch
 ) -> None:
-    from asago_orch import __main__ as cli
-    from asago_orch.run import abandoned
-
     config_path, _ = _sleeper_config(tmp_path)
     runs = tmp_path / "runs"
     stage = _stage_file(runs, "run-dead", "generate", status="running")
@@ -316,8 +311,6 @@ def test_doctor_reports_abandoned_records_without_changing_them(
 
 
 def test_list_processes_parses_ps_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    from asago_orch.run import abandoned
-
     calls: list[list[str]] = []
 
     def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
@@ -345,8 +338,6 @@ def test_list_processes_parses_ps_output(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_list_processes_is_empty_when_ps_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, error: BaseException
 ) -> None:
-    from asago_orch.run import abandoned
-
     def fake_run(argv: list[str], **kwargs: object) -> object:
         raise error
 

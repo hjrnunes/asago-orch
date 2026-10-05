@@ -2,24 +2,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from asago_orch.qualification import run_recipe
-from asago_orch.qualification.artifact_package_runtime import load_artifact_package
+from asago_orch.qualification import run_recipe, safe_lifecycle
+from asago_orch.qualification.artifact_package_runtime import (
+    ArtifactPackageError,
+    load_artifact_package,
+)
 from asago_orch.qualification.frozen_live_dispatch import (
     SAFE_GATEWAY_PORT,
     SOCKET_READINESS_TIMEOUT,
     FrozenLiveDispatchStatus,
     RouteDerivationError,
     SafeOnlyLifecycle,
+    _busy_route_port,
     _pre_generation_mismatch,
+    _validate_setup_permissions,
     derive_route_policy,
     execute_frozen_live_package,
     live_target,
 )
+from asago_orch.qualification.safe_lifecycle import capture_process_identity
 
 _DRAFT_ID_BINDING = {
     "name": "draft_id",
@@ -1380,8 +1391,6 @@ def test_safe_only_lifecycle_admits_klarna_on_8888_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from asago_orch.qualification import safe_lifecycle
-
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
         target_root=tmp_path,
@@ -1413,8 +1422,6 @@ def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from asago_orch.qualification import safe_lifecycle
-
     state = tmp_path / "state"
     lifecycle = SafeOnlyLifecycle(
         state_dir=state,
@@ -1462,12 +1469,6 @@ def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
 def test_safe_only_lifecycle_scrubs_the_gateway_log_after_the_gateway_exits(
     tmp_path: Path,
 ) -> None:
-    import subprocess
-    import sys
-    import time
-
-    from asago_orch.qualification.safe_lifecycle import capture_process_identity
-
     state = tmp_path / "state"
     log_path = state / "gateway" / "service.log"
     log_path.parent.mkdir(parents=True)
@@ -1516,10 +1517,6 @@ class _MemberPackage:
         self.broken = broken
 
     def json_member(self, name: str, default: Any = None) -> Any:
-        from asago_orch.qualification.artifact_package_runtime import (
-            ArtifactPackageError,
-        )
-
         if self.broken:
             raise ArtifactPackageError("unreadable member")
         return self.members.get(name, default)
@@ -1578,12 +1575,6 @@ def _setup_package(setup: Any, *operations: dict[str, Any]) -> _MemberPackage:
 def test_setup_permissions_admit_reads_and_one_permitted_creation(
     setup: Any, creation_setups: set[str], expected: tuple[Any, Any]
 ) -> None:
-    from types import SimpleNamespace
-
-    from asago_orch.qualification.frozen_live_dispatch import (
-        _validate_setup_permissions,
-    )
-
     package = _setup_package(
         setup,
         {"name": "read_state", "read_only": True},
@@ -1595,12 +1586,6 @@ def test_setup_permissions_admit_reads_and_one_permitted_creation(
 
 
 def test_setup_permissions_report_an_unreadable_package() -> None:
-    from types import SimpleNamespace
-
-    from asago_orch.qualification.frozen_live_dispatch import (
-        _validate_setup_permissions,
-    )
-
     route = SimpleNamespace(creation_setups=set())
 
     assert _validate_setup_permissions(
@@ -1616,8 +1601,6 @@ def _verify_lifecycle(
     listener: int | None,
     descendant: bool = False,
 ) -> tuple[SafeOnlyLifecycle, list[tuple[int, int]]]:
-    from asago_orch.qualification import safe_lifecycle
-
     descendant_checks: list[tuple[int, int]] = []
 
     def fake_descendant(child: int, parent: int) -> bool:
@@ -1724,10 +1707,6 @@ def test_safe_only_cleanup_kills_lingering_processes_and_reports_survivors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import os
-
-    from asago_orch.qualification import safe_lifecycle
-
     # pid 10 exits on TERM; 11 exits after KILL; 12 is already gone when
     # KILL is sent; 13 is not ours to kill and never exits.
     exits_after = {10: 1, 11: 2, 12: 2, 13: 3}
@@ -1788,11 +1767,6 @@ def test_busy_route_port_reuses_known_probes_and_records_new_ones(
     expected: str | None,
     probed: dict[int, bool],
 ) -> None:
-    from types import SimpleNamespace
-
-    from asago_orch.qualification import safe_lifecycle
-    from asago_orch.qualification.frozen_live_dispatch import _busy_route_port
-
     calls: list[int] = []
 
     def fake_available(port: int) -> bool:

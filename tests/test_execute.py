@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 import yaml
 
-from asago_orch.config import load_config
+from asago_orch.config import ConfigError, load_config
+from asago_orch.docker_path import DockerNotFoundError
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
@@ -663,9 +664,6 @@ def test_execute_resolves_docker_when_the_config_names_no_path(
 def test_execute_fails_with_a_config_error_when_docker_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from asago_orch.config import ConfigError
-    from asago_orch.docker_path import DockerNotFoundError
-
     def missing(preferred: str | None = None) -> str:
         raise DockerNotFoundError("no executable docker CLI found")
 
@@ -721,8 +719,6 @@ def _settings_with(**overrides: Any) -> dict[str, Any]:
 def test_execute_settings_reject_invalid_stage_settings(
     tmp_path: Path, overrides: dict[str, Any], message: str
 ) -> None:
-    from asago_orch.config import ConfigError
-
     config = _config(tmp_path, settings=_settings_with(**overrides))
     runner = make_execute_runner(config, config.target_bundle(TARGET))
 
@@ -751,8 +747,6 @@ def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> 
 def test_execute_settings_require_a_complete_garak_tool(
     tmp_path: Path, garak: str | None, message: str
 ) -> None:
-    from asago_orch.config import ConfigError
-
     config = _config(tmp_path)
     tools = dict(config.tools)
     if garak is None:
