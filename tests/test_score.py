@@ -1608,6 +1608,7 @@ def test_run_probes_reads_results_and_records_errors(tmp_path: Path) -> None:
     assert "--judge-model" not in calls[0]
     assert environments[0]["PYTHONPATH"] == str(tmp_path / "src")
     assert "ASAGO_JUDGE_API_KEY" not in environments[0]
+    assert environments[0]["GARAK_LOG_FILE"] == str(tmp_path / "w0" / "garak.log")
     request = json.loads((tmp_path / "w0" / "probes.json").read_text(encoding="utf-8"))
     assert set(request) == {"schema", "probes"}
 

@@ -31,6 +31,9 @@ JUDGE_TIMEOUT_SECONDS = 180.0
 MCP_PROCESS_TIMEOUT_SECONDS = 45.0
 JUDGE_BASE_URL_ENV = "ASAGO_JUDGE_BASE_URL"
 JUDGE_API_KEY_ENV = "ASAGO_JUDGE_API_KEY"
+# Garak logs at DEBUG on import, by default into one shared file in its data
+# directory; this variable redirects that log.
+GARAK_LOG_FILE_ENV = "GARAK_LOG_FILE"
 DETECTION_OUTCOMES = {1.0: "detected", 0.0: "not_detected", None: "inconclusive"}
 
 
@@ -193,12 +196,17 @@ def run_protocol_child(
 
 
 def child_environment(
-    api_key: str | None = None, *, judge: tuple[str, str] | None = None
+    api_key: str | None = None,
+    *,
+    judge: tuple[str, str] | None = None,
+    garak_log: Path | None = None,
 ) -> dict[str, str]:
     """Return the parent environment without inherited API credentials.
 
     ``judge`` is the judge ``(base_url, api_key)``; the Garak helper reads it
     from the environment so neither value enters a request or a capture.
+    ``garak_log`` is the file that receives Garak's log, which records the
+    full target request bodies.
     """
 
     secret_names = {"openai_api_key", "api_key", "authorization"}
@@ -213,6 +221,8 @@ def child_environment(
         environment["OPENAI_API_KEY"] = api_key
     if judge is not None:
         environment[JUDGE_BASE_URL_ENV], environment[JUDGE_API_KEY_ENV] = judge
+    if garak_log is not None:
+        environment[GARAK_LOG_FILE_ENV] = str(garak_log)
     return environment
 
 
