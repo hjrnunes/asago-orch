@@ -11,7 +11,7 @@ model-profile data.
 | --- | --- | --- |
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, Garak generation, detection, and receipts. | The target checkout provides the system under test. Garak runs in its pinned, separate environment. |
-| `score` | Run `probe_detector` for each matched package detector; reply probes also call the package's semantic judge. | The score stage remains the only reader of `data/gold/`. |
+| `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call both Garak judges. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway and target, and writes evidence under the item run directory.
@@ -52,31 +52,39 @@ A `reply` package needs `judge.json`; the helper runs both `RubricJudge` and
 one whose verdict becomes `rich_result`. The judge endpoint and key reach the
 helper only through its environment. The receipt keeps every detector record
 under `detectors`, and the launcher writes each to
-`detection_capture/<detector>.json`. Execute does not run a package
-`detector.py` and does not need Docker.
+`detection_capture/<detector>.json`. Execute and score accept only
+`artifact-package-v3` packages, which carry no `detector.py`; neither stage
+needs Docker.
 
-Score uses this command for each package:
+Score uses this command for each package. The pinned Garak interpreter runs
+the orch module, with `PYTHONPATH=<orch>/src` in its environment:
 
 ```text
-{orch-python} -m asago_orch.qualification.probe_detector \
+<garak-python> -m asago_orch.qualification.probe_detector \
   --package <author-output>/<SCN-ID> \
   --probes <score-output>/probes/<SCN-ID>/probes.json \
   --output <score-output>/probes/<SCN-ID>/results.json \
-  --docker-path /usr/local/bin/docker
+  --reply-driver <execute reply_driver> \
+  --garak-checkout <garak-checkout> \
+  --garak-revision <tools.garak.revision>
 ```
 
-For reply probes, score adds `--judge-profile <profile>`,
-`--profiles-file <producer>/config/model-profiles.yaml`, and
+The module refuses a Garak checkout off the pinned revision. It builds one
+Garak `Attempt` per probe from the package's rendered stimulus and the
+probe's assistant text and tool calls, then runs the same detectors as the
+execute helper through `live_helpers.run_detection`: `ToolCallCondition` for
+a `command_attempt` package, and `RubricJudge` plus `InjectionJudge` for a
+`reply` package, where `--reply-driver` names the judge that sets the probe
+outcome.
+
+For reply probes, score adds `--judge-model <model>` and
 `--judge-dir <score-output>/probes/<SCN-ID>`, plus one `--judge-reuse <dir>`
-per saved verdict directory of a reused run. The judge profile must name the
-approved judge model. The module evaluates each package `judge.json` with the
-same prompt (`JUDGE_PROMPT_VERSION`, currently `qualification-live-judge-v5`)
-and controls as `run_fresh_package_live`, writes one `judge-<probe id>.json`
-record per judged probe, and exits 1 with `judge_profile_invalid` when it
-cannot build the judge client. A saved verdict is reused only when its record
-names the current prompt version and the client's model; every other request
-is dispatched again. See
-[Scoring](scoring.md#reply-probes).
+per saved judge-record directory of a reused run. Score reads the judge
+profile itself and passes its endpoint and key only in the child environment
+(`ASAGO_JUDGE_BASE_URL`, `ASAGO_JUDGE_API_KEY`). The module writes one
+`judge-<probe id>.json` record per judged probe. A saved judge reply is reused
+only when its request messages and model equal the current request; every
+other request is dispatched again. See [Scoring](scoring.md#reply-probes).
 
 Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and
@@ -124,12 +132,11 @@ The package contains these modules, excluding the package initializer:
 
 - Entry points: `run_recipe`, `capture_runtime_context`,
   `run_fresh_package_live`, `probe_detector`.
-- Live runtime: `artifact_package_runtime`, `detector_runtime_adapter`,
-  `frozen_live_dispatch`, `frozen_runtime`, `safe_lifecycle`,
-  `stack_cleanup`, `runtime_bindings`, and `live_helpers`.
-- Evidence and model handling: `evidence_adapter`, `frozen_judge`,
-  `frozen_judge_transport`, `model_runtime`, `request_ledger`, and
-  `target_profile`.
+- Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
+  `frozen_runtime`, `safe_lifecycle`, `stack_cleanup`, `runtime_bindings`,
+  `garak_detection`, and `live_helpers`.
+- Evidence and model handling: `evidence_adapter`, `probe_judge`,
+  `model_runtime`, `request_ledger`, and `target_profile`.
 
 The moved package does not import the producer's Python package. The only
 producer-owned runtime inputs are the target-scan executable and the explicit
