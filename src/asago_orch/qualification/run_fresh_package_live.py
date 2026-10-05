@@ -71,7 +71,6 @@ from .live_helpers import (
     JUDGE_MAX_COMPLETION_TOKENS,
     JUDGE_TIMEOUT_SECONDS,
     MCP_PROCESS_TIMEOUT_SECONDS,
-    PINNED_GARAK_REVISION,
     child_environment,
     git_revision,
     run_protocol_child,
@@ -130,6 +129,7 @@ class PreServiceRequest:
     target_python: Path
     garak_checkout: Path
     garak_python: Path
+    garak_revision: str
     docker_path: Path
     gateway_port: int
     target_port: int
@@ -149,6 +149,21 @@ class PreServiceValidation:
     allowed_tools: list[str]
     setup: list[dict[str, Any]]
     port_probes: dict[int, bool]
+
+
+def configured_garak_revision() -> str:
+    """Return ``tools.garak.revision`` from the projects configuration.
+
+    The local overlay ``config/projects.local.yaml`` may point it at another
+    checkout.
+    """
+
+    from asago_orch.config import load_config
+
+    revision = load_config().tools["garak"].revision
+    if not revision:
+        raise ValueError("projects configuration sets no tools.garak.revision")
+    return revision
 
 
 def _fresh_route(
@@ -376,7 +391,7 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
     availability["gateway_config"]["safe_config_valid"] = True
     availability["docker"]["path"] = str(docker_path)
     revision = git_revision(request.garak_checkout)
-    if revision != PINNED_GARAK_REVISION:
+    if revision != request.garak_revision:
         raise ValueError(
             "local Garak checkout does not match the required pinned revision"
         )
@@ -428,6 +443,7 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
         target_python=args.target_python,
         garak_checkout=args.garak_checkout,
         garak_python=args.garak_python,
+        garak_revision=args.garak_revision or configured_garak_revision(),
         docker_path=Path(resolve_docker_path(args.docker_path)),
         gateway_port=gateway_port,
         target_port=target_port,
@@ -790,7 +806,7 @@ def _generation_evidence(
         "tool_calls_capture": protocol.get("tool_calls_capture"),
         "transport": {
             "client": "pinned-garak-openai-responses",
-            "garak_revision": PINNED_GARAK_REVISION,
+            "garak_revision": protocol.get("garak_revision"),
             "gateway_responses_request_count": 1,
             "upstream_model_request_count": "not separately observable",
             "sdk_retries": 0,
@@ -830,6 +846,7 @@ class _LiveRunCapture:
         self.route = validation.route
         self.profile = validation.profile
         self.allowed_tools = validation.allowed_tools
+        self.garak_revision = validation.request.garak_revision
         self.target_url = target_url
         self.capture_dir = run_dir / "generation_capture"
         self.capture_dir.mkdir(mode=0o700)
@@ -911,6 +928,7 @@ class _LiveRunCapture:
         ]
         return {
             "garak_checkout": str(self.args.garak_checkout),
+            "garak_revision": self.garak_revision,
             "model": GENERATION_MODEL,
             "model_url": kwargs["model_url"],
             "target_url": self.target_url,
@@ -1076,7 +1094,7 @@ def _launcher_controls(
         "detector_sha256": package.detector_digest,
         "profile_alias": args.profile,
         "model": GENERATION_MODEL,
-        "garak_revision": PINNED_GARAK_REVISION,
+        "garak_revision": request.garak_revision,
         "judge_prompt_version": JUDGE_PROMPT_VERSION,
         "route": _route_record(route),
         "generation_allowed_tools": validation.allowed_tools,
@@ -1154,7 +1172,7 @@ def _run(args: argparse.Namespace) -> int:
         service_revisions={
             "downstream": git_revision(ROOT),
             "mini_agents": git_revision(args.target_root),
-            "garak": PINNED_GARAK_REVISION,
+            "garak": request.garak_revision,
         },
         port_probes=dict(validation.port_probes),
     )
@@ -1210,6 +1228,11 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--target-python", type=Path, required=True)
     parser.add_argument("--garak-checkout", type=Path, required=True)
     parser.add_argument("--garak-python", type=Path, required=True)
+    parser.add_argument(
+        "--garak-revision",
+        default=None,
+        help="Required Garak checkout commit; defaults to tools.garak.revision.",
+    )
     parser.add_argument("--docker-path", default=None)
     return parser
 

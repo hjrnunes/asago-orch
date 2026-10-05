@@ -21,7 +21,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-PINNED_GARAK_REVISION = "06aba1a2c9b142d561eeeff08dfaffcbe77487c3"
 GENERATION_MODEL = "gemma-4-26b-a4b-it"
 GENERATION_MAX_OUTPUT_TOKENS = 4096
 GENERATION_TIMEOUT_SECONDS = 180.0
@@ -294,7 +293,7 @@ def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
     """Run one pinned-Garak Responses generation and capture its native exchange."""
 
     checkout = Path(request["garak_checkout"])
-    if git_revision(checkout) != PINNED_GARAK_REVISION:
+    if git_revision(checkout) != request["garak_revision"]:
         raise ValueError("pinned Garak revision mismatch")
     import openai
     from garak import _config
@@ -441,7 +440,7 @@ def _garak_result(
             ),
         },
         "native_exchange": native_exchange,
-        "garak_revision": PINNED_GARAK_REVISION,
+        "garak_revision": request["garak_revision"],
         "gateway_responses_request_count": len(native_exchange),
         "generation_error_type": call_error,
         "response_status": response_status,
