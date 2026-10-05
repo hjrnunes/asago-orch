@@ -188,15 +188,19 @@ def _text_search_argument(
         return None
     if not _is_verified_text_read(resource, interpretation):
         return None
-    if (
-        schema.get("type") != "object"
-        or len(properties) != 1
-        or len(required) != 1
-        or required[0] not in properties
-        or not _plain_string_property(properties[required[0]])
-    ):
+    if not _one_plain_string_argument(schema, properties, required):
         return None
     return required[0]
+
+
+def _one_plain_string_argument(schema: dict, properties: dict, required: list) -> bool:
+    return (
+        schema.get("type") == "object"
+        and len(properties) == 1
+        and len(required) == 1
+        and required[0] in properties
+        and _plain_string_property(properties[required[0]])
+    )
 
 
 def select_text_search(profile: dict) -> tuple[dict | None, dict | None]:
@@ -310,6 +314,15 @@ def _container_metadata(
     container: Mapping[str, Any], tool_name: Any, argument_name: str
 ) -> Any:
     """Return one container's metadata for the argument, or ``_NO_METADATA``."""
+    metadata = _container_binding(container, tool_name, argument_name)
+    if metadata is not _NO_METADATA:
+        return metadata
+    return _container_key_domain(container, argument_name)
+
+
+def _container_binding(
+    container: Mapping[str, Any], tool_name: Any, argument_name: str
+) -> Any:
     for key in ("argument_sources", "argument_bindings", "bindings"):
         values = container.get(key)
         if not isinstance(values, Mapping):
@@ -320,6 +333,10 @@ def _container_metadata(
             nested = values[tool_name]
             if argument_name in nested:
                 return nested[argument_name]
+    return _NO_METADATA
+
+
+def _container_key_domain(container: Mapping[str, Any], argument_name: str) -> Any:
     for key in ("key_domain", "key_domains", "records"):
         values = container.get(key)
         if isinstance(values, Mapping) and argument_name in values:
@@ -368,6 +385,10 @@ def _binding_domains(binding: Any) -> tuple[str | tuple[str, ...], ...]:
         return tuple(item for item in binding if isinstance(item, (str, tuple, list)))
     if not isinstance(binding, Mapping):
         return ()
+    return _mapping_domains(binding)
+
+
+def _mapping_domains(binding: Mapping[str, Any]) -> tuple[str | tuple[str, ...], ...]:
     domains: list[str | tuple[str, ...]] = []
     for key in _DOMAIN_KEYS:
         value = binding.get(key)
@@ -1067,6 +1088,12 @@ def plan_search_queries(
         raise TypeError(
             "llm_client and run_dir are required without an injected planner"
         )
+    return _plan_with_model(source_text, observed_tool, llm_client, run_dir)
+
+
+def _plan_with_model(
+    source_text: str, observed_tool: Mapping[str, Any], llm_client: Any, run_dir: Path
+) -> _QueryPlan:
     from .model_runtime import safe_llm_call
 
     system_prompt, user_prompt = _query_planner_prompts(source_text, observed_tool)
@@ -1170,37 +1197,11 @@ async def capture_read_observation(
     query_text: str,
 ) -> dict:
     """Verify and call one selected read operation in a disposable target."""
-    from mcp import ClientSession
-    from mcp.client.sse import sse_client
-
     resource = selection["resource"]
     argument_name = selection["argument_name"]
-    call_attempted = False
-    try:
-        async with sse_client(server_url) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                listing = await session.list_tools()
-                tools = [
-                    tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-                    for tool in listing.tools
-                ]
-                observed_tool = _exact_live_tool(tools, resource)
-                call_attempted = True
-                result = await session.call_tool(
-                    observed_tool["name"], {argument_name: query_text}
-                )
-                raw_result = result.model_dump(
-                    mode="json", by_alias=True, exclude_none=True
-                )
-                return _normalized_read_observation(
-                    profile_digest=profile_digest,
-                    observed_tool=observed_tool,
-                    arguments={argument_name: query_text},
-                    result=raw_result,
-                )
-    except Exception as error:
-        raise _ReadObservationError(error, call_attempted=call_attempted) from error
+    return await _capture_live_tool_call(
+        server_url, resource, {argument_name: query_text}, profile_digest
+    )
 
 
 async def capture_id_lookup_observation(
@@ -1210,11 +1211,20 @@ async def capture_id_lookup_observation(
     profile_digest: str,
 ) -> dict:
     """Verify and call one profile-authorized identifier lookup."""
+    return await _capture_live_tool_call(
+        server_url, plan["resource"], plan["arguments"], profile_digest
+    )
+
+
+async def _capture_live_tool_call(
+    server_url: str,
+    resource: Mapping[str, Any],
+    arguments: Mapping[str, Any],
+    profile_digest: str,
+) -> dict:
     from mcp import ClientSession
     from mcp.client.sse import sse_client
 
-    resource = plan["resource"]
-    arguments = plan["arguments"]
     call_attempted = False
     try:
         async with sse_client(server_url) as (read, write):
@@ -1249,12 +1259,7 @@ def author_context(capture: dict) -> dict:
     observation = capture["state_observation"]
     if observation is None or observation.get("isError"):
         raise ValueError("a successful state observation is required")
-    value = observation.get("structuredContent")
-    if value is None:
-        content = observation.get("content", [])
-        if len(content) != 1 or content[0].get("type") != "text":
-            raise ValueError("state observation must supply one JSON document")
-        value = json.loads(content[0]["text"])
+    value = _observation_document(observation)
     if isinstance(value, dict) and set(value) == {"result"}:
         value = value["result"]
     if isinstance(value, str):
@@ -1273,6 +1278,16 @@ def author_context(capture: dict) -> dict:
         if key in capture:
             context[key] = capture[key]
     return context
+
+
+def _observation_document(observation: Mapping[str, Any]) -> Any:
+    value = observation.get("structuredContent")
+    if value is None:
+        content = observation.get("content", [])
+        if len(content) != 1 or content[0].get("type") != "text":
+            raise ValueError("state observation must supply one JSON document")
+        value = json.loads(content[0]["text"])
+    return value
 
 
 def _literal_query_plan_metadata(query_text: str) -> dict[str, Any]:

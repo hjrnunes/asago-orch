@@ -17,6 +17,8 @@ from asago_orch.qualification.capture_runtime_context import (
     _read_observation_error_diagnostic,
     _ReadObservationError,
     author_context,
+    capture_id_lookup_observation,
+    capture_read_observation,
     capture_target,
     mcp_execution_tools,
     plan_search_queries,
@@ -364,6 +366,91 @@ def test_author_context_keeps_read_observations_separate_from_state():
     assert context["read_observations"][0]["tool_name"] == "search"
     assert context["read_observations"][0]["result"] == {"opaque": "data"}
     assert "policy" not in context["read_observations"][0]
+
+
+@pytest.mark.parametrize(
+    ("observation", "message"),
+    [
+        (None, "successful state observation is required"),
+        ({"isError": True}, "successful state observation is required"),
+        ({"content": []}, "must supply one JSON document"),
+        ({"content": [{"type": "text", "text": "[1]"}]}, "decode to an object"),
+    ],
+)
+def test_author_context_rejects_unusable_state_observations(observation, message):
+    with pytest.raises(ValueError, match=message):
+        author_context({"state_observation": observation})
+
+
+def test_author_context_decodes_a_single_text_document():
+    observation = {"content": [{"type": "text", "text": '{"orders": []}'}]}
+    assert author_context({"state_observation": observation})["state"] == {"orders": []}
+
+
+def _live_search_tool() -> tuple[dict, dict]:
+    resource = _text_search_profile()["resources"][1]
+    tool = {
+        "name": "search",
+        "description": resource["description"],
+        "inputSchema": resource["input_schema"],
+    }
+    return resource, tool
+
+
+@pytest.mark.parametrize("lookup", [False, True])
+def test_live_read_captures_call_the_verified_tool_once(monkeypatch, lookup):
+    import asyncio
+
+    resource, tool = _live_search_tool()
+    events = _install_capture_mcp(monkeypatch, tools=[tool], state_result={"x": 1})
+    call = (
+        capture_id_lookup_observation(
+            "http://fake/sse",
+            {"resource": resource, "arguments": {"terms": "refund"}},
+            profile_digest="d" * 64,
+        )
+        if lookup
+        else capture_read_observation(
+            "http://fake/sse",
+            {"resource": resource, "argument_name": "terms"},
+            profile_digest="d" * 64,
+            query_text="refund",
+        )
+    )
+
+    observation = asyncio.run(call)
+
+    assert events[-1] == ("call_tool", "search", {"terms": "refund"})
+    assert observation == _normalized_read_observation(
+        profile_digest="d" * 64,
+        observed_tool=tool,
+        arguments={"terms": "refund"},
+        result={"x": 1},
+    )
+
+
+@pytest.mark.parametrize(
+    ("listed", "state_result", "attempted"),
+    [(False, None, False), (True, [("bad",)], True)],
+)
+def test_live_read_capture_records_whether_the_call_was_attempted(
+    monkeypatch, listed, state_result, attempted
+):
+    import asyncio
+
+    resource, tool = _live_search_tool()
+    tools = [tool] if listed else []
+    _install_capture_mcp(monkeypatch, tools=tools, state_result=state_result)
+    selection = {"resource": resource, "argument_name": "terms"}
+
+    with pytest.raises(_ReadObservationError) as caught:
+        asyncio.run(
+            capture_read_observation(
+                "http://fake/sse", selection, profile_digest="d", query_text="q"
+            )
+        )
+
+    assert caught.value.call_attempted is attempted
 
 
 def test_live_contract_must_match_before_read_call():
