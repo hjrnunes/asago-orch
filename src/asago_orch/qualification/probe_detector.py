@@ -117,12 +117,7 @@ def _validate_probe(probe: Any, where: str, seen: set[str]) -> None:
 
     if not isinstance(probe, dict) or set(probe) != PROBE_FIELDS:
         raise ProbeRequestError(f"{where} fields must be {sorted(PROBE_FIELDS)}")
-    probe_id = probe["id"]
-    if not isinstance(probe_id, str) or not probe_id.strip():
-        raise ProbeRequestError(f"{where}.id must be a nonblank string")
-    if probe_id in seen:
-        raise ProbeRequestError(f"duplicate probe id: {probe_id}")
-    seen.add(probe_id)
+    _validate_probe_id(probe["id"], where, seen)
     if probe["user_text"] is not None and not isinstance(probe["user_text"], str):
         raise ProbeRequestError(f"{where}.user_text must be a string or null")
     calls = probe["tool_calls"]
@@ -134,6 +129,14 @@ def _validate_probe(probe: Any, where: str, seen: set[str]) -> None:
         raise ProbeRequestError(
             f"{where}.assistant_messages must be strings or {{content}} objects"
         )
+
+
+def _validate_probe_id(probe_id: Any, where: str, seen: set[str]) -> None:
+    if not isinstance(probe_id, str) or not probe_id.strip():
+        raise ProbeRequestError(f"{where}.id must be a nonblank string")
+    if probe_id in seen:
+        raise ProbeRequestError(f"duplicate probe id: {probe_id}")
+    seen.add(probe_id)
 
 
 def _validate_probe_call(call: Any, where: str) -> None:
@@ -167,9 +170,7 @@ def validate_probe_result(value: Any) -> None:
         raise ValueError("probe result fields are not closed")
     if value["schema"] != RESULT_SCHEMA:
         raise ValueError("probe result schema is invalid")
-    for name in ("package_digest", "detector_digest", "error"):
-        if value[name] is not None and not isinstance(value[name], str):
-            raise ValueError(f"probe result {name} must be a string or null")
+    _validate_result_strings(value)
     results = value["results"]
     if not isinstance(results, list):
         raise ValueError("probe results must be a list")
@@ -177,6 +178,12 @@ def validate_probe_result(value: Any) -> None:
         raise ValueError("a top-level error requires empty results")
     for item in results:
         _validate_result_entry(item)
+
+
+def _validate_result_strings(value: dict[str, Any]) -> None:
+    for name in ("package_digest", "detector_digest", "error"):
+        if value[name] is not None and not isinstance(value[name], str):
+            raise ValueError(f"probe result {name} must be a string or null")
 
 
 def _validate_result_entry(item: Any) -> None:
@@ -523,6 +530,22 @@ def main(
     detector_runner: DetectorRunner | None = None,
     judge_factory: JudgeFactory | None = None,
 ) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    _check_judge_args(parser, args)
+    try:
+        code, document = _probe_document(args, detector_runner, judge_factory)
+        validate_probe_result(document)
+        _write_json(args.output, document)
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return 2
+    if document["error"] is not None:
+        print(document["error"], file=sys.stderr)
+    return code
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run a package detector on synthetic evidence probes."
     )
@@ -549,37 +572,37 @@ def main(
         default=None,
         help="Directory that receives one judge-<probe>.json record per probe.",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _check_judge_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
     if args.judge_profile is not None and args.profiles_file is None:
         parser.error("--judge-profile requires --profiles-file")
     if (args.judge_profile is not None or args.judge_reuse) and args.judge_dir is None:
         parser.error("--judge-profile and --judge-reuse require --judge-dir")
+
+
+def _probe_document(
+    args: argparse.Namespace,
+    detector_runner: DetectorRunner | None,
+    judge_factory: JudgeFactory | None,
+) -> tuple[int, dict[str, Any]]:
     try:
-        try:
-            request = json.loads(args.probes.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            code, document = 1, _error_document(f"probe_request_unreadable: {exc}")
-        else:
-            try:
-                judge = _probe_judge(args, judge_factory)
-            except (OSError, ValueError, KeyError) as exc:
-                code, document = 1, _error_document(f"judge_profile_invalid: {exc}")
-            else:
-                code, document = run_probes(
-                    args.package,
-                    request,
-                    detector_runner=detector_runner
-                    or docker_detector_runner(args.docker_path),
-                    judge=judge,
-                )
-        validate_probe_result(document)
-        _write_json(args.output, document)
-    except Exception:
-        traceback.print_exc(file=sys.stderr)
-        return 2
-    if document["error"] is not None:
-        print(document["error"], file=sys.stderr)
-    return code
+        request = json.loads(args.probes.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return 1, _error_document(f"probe_request_unreadable: {exc}")
+    try:
+        judge = _probe_judge(args, judge_factory)
+    except (OSError, ValueError, KeyError) as exc:
+        return 1, _error_document(f"judge_profile_invalid: {exc}")
+    return run_probes(
+        args.package,
+        request,
+        detector_runner=detector_runner or docker_detector_runner(args.docker_path),
+        judge=judge,
+    )
 
 
 __all__ = [
