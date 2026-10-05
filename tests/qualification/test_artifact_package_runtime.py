@@ -52,10 +52,7 @@ def _write_package(
     return root
 
 
-def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
-    validate_artifact_package_contract()
-    producer = ORCH_ROOT / "contracts" / "artifact-package"
-    consumer = CONSUMER_ROOT / "contracts" / "artifact-package"
+def _assert_contract_trees_match(producer: Path, consumer: Path) -> None:
     producer_files = sorted(
         path.relative_to(producer) for path in producer.rglob("*") if path.is_file()
     )
@@ -70,6 +67,14 @@ def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
         hashlib.sha256((consumer / path).read_bytes()).hexdigest()
         for path in consumer_files
     ]
+
+
+def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
+    validate_artifact_package_contract()
+    _assert_contract_trees_match(
+        ORCH_ROOT / "contracts" / "artifact-package",
+        CONSUMER_ROOT / "contracts" / "artifact-package",
+    )
 
 
 @pytest.mark.parametrize(
@@ -100,22 +105,10 @@ def test_contract_check_rejects_a_broken_lock(
 
 
 def test_consumer_vendored_handoff_contract_matches_producer_authority() -> None:
-    producer = PRODUCER_ROOT / "data" / "contracts" / "scenario-handoff"
-    consumer = CONSUMER_ROOT / "contracts" / "scenario-handoff"
-    producer_files = sorted(
-        path.relative_to(producer) for path in producer.rglob("*") if path.is_file()
+    _assert_contract_trees_match(
+        PRODUCER_ROOT / "data" / "contracts" / "scenario-handoff",
+        CONSUMER_ROOT / "contracts" / "scenario-handoff",
     )
-    consumer_files = sorted(
-        path.relative_to(consumer) for path in consumer.rglob("*") if path.is_file()
-    )
-    assert producer_files == consumer_files
-    assert [
-        hashlib.sha256((producer / path).read_bytes()).hexdigest()
-        for path in producer_files
-    ] == [
-        hashlib.sha256((consumer / path).read_bytes()).hexdigest()
-        for path in consumer_files
-    ]
 
 
 def test_loader_verifies_all_members_before_exposing_content(tmp_path: Path) -> None:
