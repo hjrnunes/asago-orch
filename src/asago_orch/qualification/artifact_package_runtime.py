@@ -408,16 +408,17 @@ def _validate_usage_entry(value: Any, path: str) -> list[str]:
 
 
 def _validate_usage_value(value: Any, path: str) -> list[str]:
-    if not isinstance(value, dict):
-        return [path]
-    violations: list[str] = []
-    if not value:
+    if not isinstance(value, dict) or not value:
         return [path]
     unknown = [key for key in value if key not in _USAGE_KEYS]
-    if unknown:
-        violations.extend(f"{path}.{key}" for key in sorted(unknown, key=str))
+    violations = [f"{path}.{key}" for key in sorted(unknown, key=str)]
     if not _USAGE_COUNTER_KEYS.intersection(value):
         violations.append(path)
+    return violations + _usage_field_violations(value, path)
+
+
+def _usage_field_violations(value: dict[Any, Any], path: str) -> list[str]:
+    violations: list[str] = []
     for key in _USAGE_COUNTER_KEYS & set(value):
         if not _is_non_negative_integer(value[key]):
             violations.append(f"{path}.{key}")

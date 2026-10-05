@@ -95,6 +95,35 @@ def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("lock", "message"),
+    [
+        (None, "cannot read artifact package contract lock"),
+        ({"authority": "other"}, "contract authority mismatch"),
+        ({"files": {}}, "lock has no files"),
+        ({"files": {"schema.json": "0" * 64}}, "digest mismatch: schema.json"),
+        ({"files": {"missing.json": "0" * 64}}, "digest mismatch: missing.json"),
+    ],
+)
+def test_contract_check_rejects_a_broken_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock: dict | None, message: str
+) -> None:
+    from asago_orch.qualification import artifact_package_runtime
+
+    monkeypatch.setattr(artifact_package_runtime, "CONTRACT_ROOT", tmp_path)
+    (tmp_path / "schema.json").write_text("{}", encoding="utf-8")
+    if lock is not None:
+        valid = {
+            "authority": "asago-artifact-generator",
+            "contract": "artifact-package",
+            "digest_domain": "artifact-package-v2",
+        }
+        (tmp_path / "CONTRACT.lock").write_text(json.dumps(valid | lock))
+
+    with pytest.raises(ArtifactPackageError, match=message):
+        validate_artifact_package_contract()
+
+
 def test_consumer_vendored_handoff_contract_matches_producer_authority() -> None:
     producer = PRODUCER_ROOT / "data" / "contracts" / "scenario-handoff"
     consumer = CONSUMER_ROOT / "contracts" / "scenario-handoff"
@@ -246,6 +275,9 @@ def test_closed_usage_policy_accepts_provider_usage_shapes(tmp_path: Path) -> No
                 }
             ]
         },
+        {"usage": {"prompt_tokens": 1, "prompt_tokens_details": 5}},
+        {"usage": {"prompt_tokens": 1, "prompt_tokens_details": {"cached": "x"}}},
+        {"notes": [{"api_key": "redacted"}]},
         {"usage": {}},
         {"usage": "not-a-list"},
         {"usage": [{"availability": "available", "value": 7}]},
@@ -360,6 +392,10 @@ def test_loader_rejects_a_non_object_manifest(tmp_path: Path) -> None:
     [
         ({"length": 1}, "length mismatch for package member: bindings.json"),
         ({"media_type": "text/plain"}, "media type mismatch"),
+        ({"path": "a\\b"}, "invalid package member path"),
+        ({"path": "../plan.json"}, "path escapes package"),
+        ({"path": "authoring//plan.json"}, "non-canonical package member path"),
+        ({"path": "notes.txt"}, "unexpected package member path: notes.txt"),
     ],
 )
 def test_loader_rejects_member_records_that_disagree_with_files(
