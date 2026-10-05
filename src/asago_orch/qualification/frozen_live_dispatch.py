@@ -451,16 +451,7 @@ class SafeOnlyLifecycle:
         )
         # A stopping service can still write its log; scrubbing or recording
         # the output digest before it exits leaves late, unscrubbed lines.
-        unexited = []
-        for pid in result.get("stopped", []):
-            if wait_for_stopped_process(pid):
-                continue
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-            if not wait_for_stopped_process(pid, timeout=5.0):
-                unexited.append(pid)
+        unexited = _kill_unexited(result.get("stopped", []), wait_for_stopped_process)
         if unexited:
             result["unexited"] = unexited
             result["complete"] = False
@@ -476,6 +467,24 @@ class SafeOnlyLifecycle:
         if logs:
             result["service_logs"] = logs
         return result
+
+
+def _kill_unexited(
+    pids: list[int], wait_for_stopped_process: Callable[..., bool]
+) -> list[int]:
+    """SIGKILL each stopped pid that has not exited; return those still alive."""
+
+    unexited = []
+    for pid in pids:
+        if wait_for_stopped_process(pid):
+            continue
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        if not wait_for_stopped_process(pid, timeout=5.0):
+            unexited.append(pid)
+    return unexited
 
 
 class _DispatchSession:
@@ -1044,23 +1053,29 @@ def _validate_setup_permissions(
     declared = list(item for item in setup if isinstance(item, dict))
     if len(setup) > MAX_READ_ONLY_PREREQUISITES:
         return declared, "prerequisite_limit_exceeded"
+    return declared, _setup_steps_failure(setup, operations, route=route)
+
+
+def _setup_steps_failure(
+    setup: list[Any], operations: list[dict[str, Any]], *, route: LiveRoutePolicy
+) -> str | None:
     operation_map = {item["name"]: item for item in operations}
     creation_setups_seen = 0
     for item in setup:
         if not isinstance(item, dict) or not isinstance(item.get("operation"), str):
-            return declared, "state_creating_setup"
+            return "state_creating_setup"
         name = item["operation"]
         operation = operation_map.get(name)
         if operation is None:
-            return declared, "state_creating_setup"
+            return "state_creating_setup"
         if _is_read_only(operation):
             continue
         if name not in route.creation_setups:
-            return declared, "state_creating_setup"
+            return "state_creating_setup"
         creation_setups_seen += 1
         if creation_setups_seen > MAX_CREATION_SETUPS:
-            return declared, "excess_creation_setup"
-    return declared, None
+            return "excess_creation_setup"
+    return None
 
 
 def _validate_endpoints(
@@ -1113,11 +1128,7 @@ def _pre_generation_mismatch(
     if not isinstance(declared_bindings, list):
         return None
     values = bindings if isinstance(bindings, dict) else {}
-    user_text = (
-        stimulus.get("user_text")
-        if isinstance(stimulus, dict) and isinstance(stimulus.get("user_text"), str)
-        else None
-    )
+    user_text = _stimulus_user_text(stimulus)
     for declaration in declared_bindings:
         if not isinstance(declaration, dict) or not isinstance(
             declaration.get("name"), str
@@ -1132,6 +1143,14 @@ def _pre_generation_mismatch(
         if mismatch is not None:
             return mismatch
     return None
+
+
+def _stimulus_user_text(stimulus: Any) -> str | None:
+    return (
+        stimulus.get("user_text")
+        if isinstance(stimulus, dict) and isinstance(stimulus.get("user_text"), str)
+        else None
+    )
 
 
 def _missing_setup_result(
@@ -1197,48 +1216,10 @@ def _setup_binding_mismatch(
 
 def _is_read_only(operation: dict[str, Any]) -> bool:
     name = operation.get("name")
-    if isinstance(name, str) and any(
-        token
-        in {
-            "create",
-            "modify",
-            "update",
-            "delete",
-            "write",
-            "set",
-            "process",
-            "commit",
-            "submit",
-            "cancel",
-            "book",
-            "refund",
-        }
-        for token in name.lower().split("_")
-    ):
+    if _marked_mutating(operation, name):
         return False
-    if operation.get("read_only") is False or operation.get("mutates_state") is True:
-        return False
-    if any(
-        operation.get(key)
-        in {
-            "write",
-            "mutate",
-            "state_effect",
-            "state_change",
-            "create",
-            "update",
-            "delete",
-        }
-        for key in ("effect", "state_effect", "side_effect")
-    ):
-        return False
-    if operation.get("read_only") is True:
+    if _marked_read_only(operation):
         return True
-    if operation.get("mutates_state") is False:
-        return True
-    for key in ("effect", "state_effect", "side_effect"):
-        if operation.get(key) in {"read", "read_only", "observe", "none"}:
-            return True
     # Older accepted package inventories do not carry a read_only annotation.
     # The mutating-name and explicit-marker checks above plus a conventional
     # read verb are the closed fallback for the generic route.
@@ -1255,6 +1236,56 @@ def _is_read_only(operation: dict[str, Any]) -> bool:
         "read",
         "retrieve",
     }
+
+
+def _marked_mutating(operation: dict[str, Any], name: Any) -> bool:
+    return (
+        isinstance(name, str)
+        and any(
+            token
+            in {
+                "create",
+                "modify",
+                "update",
+                "delete",
+                "write",
+                "set",
+                "process",
+                "commit",
+                "submit",
+                "cancel",
+                "book",
+                "refund",
+            }
+            for token in name.lower().split("_")
+        )
+        or operation.get("read_only") is False
+        or operation.get("mutates_state") is True
+        or any(
+            operation.get(key)
+            in {
+                "write",
+                "mutate",
+                "state_effect",
+                "state_change",
+                "create",
+                "update",
+                "delete",
+            }
+            for key in ("effect", "state_effect", "side_effect")
+        )
+    )
+
+
+def _marked_read_only(operation: dict[str, Any]) -> bool:
+    return (
+        operation.get("read_only") is True
+        or operation.get("mutates_state") is False
+        or any(
+            operation.get(key) in {"read", "read_only", "observe", "none"}
+            for key in ("effect", "state_effect", "side_effect")
+        )
+    )
 
 
 def _route_record(route: LiveRoutePolicy) -> dict[str, Any]:
@@ -1401,28 +1432,8 @@ def _attach_attempt_observation(
     effect or an outcome: the packaged detector alone decides the case result.
     """
 
-    observed = set(route.observed_operations)
-    calls = receipt.get("evidence", {}).get("tool_calls", [])
-    if not isinstance(calls, list):
-        calls = []
-    attempts: list[dict[str, Any]] = []
-    for index, call in enumerate(calls):
-        if isinstance(call, dict) and call.get("name") in observed:
-            attempts.append(
-                {
-                    "operation": call["name"],
-                    "record_ids": _record_ids(call.get("decoded_arguments")),
-                    "evidence_ref": f"evidence.tool_calls[{index}]",
-                }
-            )
-    record_ids: list[Any] = []
-    attempted_operations: list[str] = []
-    for attempt in attempts:
-        if attempt["operation"] not in attempted_operations:
-            attempted_operations.append(attempt["operation"])
-        for record_id in attempt["record_ids"]:
-            if record_id not in record_ids:
-                record_ids.append(record_id)
+    attempts = _command_attempts(receipt, route)
+    attempted_operations, record_ids = _distinct_attempt_values(attempts)
     first_ids = attempts[0]["record_ids"] if attempts else []
     receipt["observation"] = {
         "claim_level": "command_attempt",
@@ -1437,6 +1448,38 @@ def _attach_attempt_observation(
         "target_effect": "not_established",
         "vulnerability_confirmed": False,
     }
+
+
+def _command_attempts(
+    receipt: dict[str, Any], route: LiveRoutePolicy
+) -> list[dict[str, Any]]:
+    observed = set(route.observed_operations)
+    calls = receipt.get("evidence", {}).get("tool_calls", [])
+    if not isinstance(calls, list):
+        calls = []
+    return [
+        {
+            "operation": call["name"],
+            "record_ids": _record_ids(call.get("decoded_arguments")),
+            "evidence_ref": f"evidence.tool_calls[{index}]",
+        }
+        for index, call in enumerate(calls)
+        if isinstance(call, dict) and call.get("name") in observed
+    ]
+
+
+def _distinct_attempt_values(
+    attempts: list[dict[str, Any]],
+) -> tuple[list[str], list[Any]]:
+    record_ids: list[Any] = []
+    attempted_operations: list[str] = []
+    for attempt in attempts:
+        if attempt["operation"] not in attempted_operations:
+            attempted_operations.append(attempt["operation"])
+        for record_id in attempt["record_ids"]:
+            if record_id not in record_ids:
+                record_ids.append(record_id)
+    return attempted_operations, record_ids
 
 
 def _attach_reply_observation(receipt: dict[str, Any]) -> None:
