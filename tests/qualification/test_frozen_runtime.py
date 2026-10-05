@@ -162,16 +162,25 @@ def _package(
     return root
 
 
-def test_binding_failure_is_incomplete_and_does_not_generate(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("declaration", "setup_output", "reason"),
+    [
+        ("binding", {"wrong": "value"}, "binding_missing"),
+        ("prerequisite", {"order_id": "ord-2"}, "prerequisite_failed"),
+    ],
+)
+def test_failed_binding_or_prerequisite_is_incomplete_and_does_not_generate(
+    tmp_path: Path, declaration: str, setup_output: dict, reason: str
+) -> None:
     calls: list[str] = []
     result = execute_frozen_package(
-        _package(tmp_path / "package", binding=True),
-        setup_dispatch=lambda operation, arguments: {"wrong": "value"},
+        _package(tmp_path / "package", **{declaration: True}),
+        setup_dispatch=lambda operation, arguments: setup_output,
         generation_dispatch=lambda **kwargs: calls.append("generation"),
     )
 
     assert result.status is FrozenExecutionStatus.INCOMPLETE
-    assert result.incomplete_reason == "binding_missing"
+    assert result.incomplete_reason == reason
     assert calls == []
     assert result.receipt["generation_ledger"]["dispatches"] == []
 
@@ -233,22 +242,6 @@ def test_slot_substitution_rejects_non_scalar_declarations_before_resolution(
 
     with pytest.raises(BindingError, match="non-scalar slot value: context"):
         substitute_slots("Use {{context}}.", {}, [declaration])
-
-
-def test_failed_prerequisite_is_incomplete_and_does_not_generate(
-    tmp_path: Path,
-) -> None:
-    calls: list[str] = []
-    result = execute_frozen_package(
-        _package(tmp_path / "package", prerequisite=True),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-2"},
-        generation_dispatch=lambda **kwargs: calls.append("generation"),
-    )
-
-    assert result.status is FrozenExecutionStatus.INCOMPLETE
-    assert result.incomplete_reason == "prerequisite_failed"
-    assert calls == []
-    assert result.receipt["generation_ledger"]["dispatches"] == []
 
 
 @pytest.mark.parametrize(
