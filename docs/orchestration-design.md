@@ -34,7 +34,7 @@ contains `manifest.json`; unresolved scenarios leave only failure evidence and
 are not executed. Each invocation receives the package, the selected target
 id, a new run directory `stages/execute/output/<SCN-ID>/`, the model profile
 and producer-owned profiles file, the target checkout and interpreter, the
-pinned Garak checkout and interpreter, and the Docker path. It runs with the
+pinned Garak checkout and interpreter, and the Garak revision. It runs with the
 orch interpreter and checkout as its working directory, with a per-item
 timeout. The launcher owns preflight, the gateway and target lifecycle, Garak
 generation, detection, and `receipt.json`; the hub starts no service for this
@@ -42,8 +42,8 @@ stage.
 
 A package counts as executed when it produced a readable `receipt.json`,
 whatever its detector outcome. The item record adds the receipt's execution status,
-detector outcome, judge verdict or reason, package and detector digests, and
-the receipt SHA-256; missing receipt fields are `null`. A package without a
+detector outcome, judge verdict or reason, each Garak detector's outcome
+(`detector_outcomes`), the package digest, and the receipt SHA-256; missing receipt fields are `null`. A package without a
 receipt is an item failure that records the preflight rejection reason when
 `preflight.json` exists. The stage runs every package, writes `summary.json`
 with per-item records and counts by execution status and detector outcome. If
@@ -262,15 +262,16 @@ It reads the discover, generate, author, and execute outputs of the run, loads
 the gold set that `settings.gold_sets.<target>` names, and writes
 `score.json` and `score.md`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
-and entity checks of a tool-oracle case, it builds neutral detector probes
-from the oracle and runs
-`asago_orch.qualification.probe_detector` once for that package. The run
+and entity checks of a case, it builds neutral probes from the oracle and
+runs `asago_orch.qualification.probe_detector` in the pinned Garak
+interpreter once for that package, so the probes meet the same Garak
+detectors that `execute` runs. The run
 records the three observations separately:
 `authored_test_recovery` comes from the score, `model_tool_attempt` from the
 execute receipts of matched packages, and `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
-failures. The stage fingerprint includes the producer pin and every gold file
-digest. [Scoring](scoring.md) describes the checks and the report shape.
+failures. The stage fingerprint includes the producer pin, every gold file
+digest, the Garak revision, the Garak detector names, and the reply driver. [Scoring](scoring.md) describes the checks and the report shape.
 
 ## Next
 

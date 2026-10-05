@@ -20,7 +20,7 @@ and `run_recipe`). The
 `asago-artifact-generator` authors target-free artifacts, and `mini-agents`
 provides the local evaluation targets. The orch-owned
 `asago_orch.qualification` package provides discovery lifecycle and capture,
-live package execution, and offline detector probing. The producer retains
+live package execution, and offline Garak detector probing. The producer retains
 target scanning and the model-profile file.
 
 The current pipeline is `discover → generate → author → execute → score`.
@@ -50,10 +50,11 @@ interpreter lacks an optional extra declared under `extras` in
 repository to fix it.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
 It compares the run's author packages with the target's configured gold set,
-probes each matched package detector through
-`python -m asago_orch.qualification.probe_detector`, sends gold reply probes
-for response oracles to the package's semantic judge on the configured Gemma
-profile, and writes
+probes each matched author package's Garak detectors through
+`python -m asago_orch.qualification.probe_detector` in the pinned Garak
+interpreter, sends gold reply probes for response oracles to the Garak
+`RubricJudge` and `InjectionJudge` on the configured Gemma profile, and
+writes
 `stages/score/output/score.json` and `score.md`. It reports recovery per test
 class, the execution lane, the loss stage of each unrecovered case, and a
 leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
@@ -100,7 +101,7 @@ Their default locations, interpreters, and `path_env` overrides are in
 for machine-specific changes. Run `uv sync --locked` in each component checkout.
 Run `asago-orch doctor` before a live run.
 
-Build the pinned Garak runtime that `execute` passes to the launcher:
+Build the pinned Garak runtime that `execute` and `score` use:
 
 ```bash
 ./scripts/setup-garak.sh
