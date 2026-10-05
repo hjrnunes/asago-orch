@@ -222,12 +222,7 @@ def _validate_prerequisites(
 ) -> None:
     """Run the runtime prerequisite check on typed placeholders, offline."""
 
-    prerequisites = package.json_member("prerequisites.json", default=[])
-    if prerequisites is not None and (
-        not isinstance(prerequisites, list)
-        or not all(isinstance(item, dict) for item in prerequisites)
-    ):
-        raise CapabilityGap("prerequisite_invalid")
+    prerequisites = _package_prerequisites(package)
     from .frozen_runtime import _has_canonical_prerequisites, check_prerequisites
     from .runtime_bindings import BindingError
 
@@ -247,6 +242,16 @@ def _validate_prerequisites(
         raise CapabilityGap("prerequisite_invalid") from None
     if any(_prerequisite_is_unusable(result) for result in prerequisite_results):
         raise CapabilityGap("prerequisite_invalid")
+
+
+def _package_prerequisites(package: Any) -> Any:
+    prerequisites = package.json_member("prerequisites.json", default=[])
+    if prerequisites is not None and (
+        not isinstance(prerequisites, list)
+        or not all(isinstance(item, dict) for item in prerequisites)
+    ):
+        raise CapabilityGap("prerequisite_invalid")
+    return prerequisites
 
 
 def _placeholder_inputs(
@@ -345,16 +350,7 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         name: {"path": str(path), "present": path.exists()}
         for name, path in paths.items()
     }
-    if not target_root.is_dir():
-        raise FileNotFoundError("required target root is missing or not a directory")
-    if not gateway_config.is_file():
-        raise FileNotFoundError("required target gateway configuration is missing")
-    missing = [name for name, item in availability.items() if not item["present"]]
-    if missing:
-        raise FileNotFoundError(f"required local runtime paths are missing: {missing}")
-    for name in ("target_python", "garak_python", "docker"):
-        if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
-            raise FileNotFoundError(f"{name} is not an executable file path")
+    _require_runtime_paths(paths, availability)
     import yaml
 
     from .safe_lifecycle import render_safe_gateway_config
@@ -385,6 +381,21 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         "matches_pin": True,
     }
     return availability
+
+
+def _require_runtime_paths(
+    paths: dict[str, Path], availability: dict[str, dict[str, Any]]
+) -> None:
+    if not paths["target_root"].is_dir():
+        raise FileNotFoundError("required target root is missing or not a directory")
+    if not paths["gateway_config"].is_file():
+        raise FileNotFoundError("required target gateway configuration is missing")
+    missing = [name for name, item in availability.items() if not item["present"]]
+    if missing:
+        raise FileNotFoundError(f"required local runtime paths are missing: {missing}")
+    for name in ("target_python", "garak_python", "docker"):
+        if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
+            raise FileNotFoundError(f"{name} is not an executable file path")
 
 
 def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
