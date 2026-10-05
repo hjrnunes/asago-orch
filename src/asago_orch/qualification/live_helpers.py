@@ -303,6 +303,23 @@ async def _mcp_exchange(request: dict[str, Any]) -> dict[str, Any]:
             return {"is_error": False, "native": native, "value": value}
 
 
+def check_garak_pin(checkout: Path, revision: str) -> None:
+    """Refuse a Garak checkout that is not at the pinned revision."""
+
+    if git_revision(checkout) != revision:
+        raise ValueError("pinned Garak revision mismatch")
+
+
+def load_garak_config() -> None:
+    """Load Garak's configuration for one attempt with one generation."""
+
+    from garak import _config
+
+    _config.load_config()
+    _config.system.parallel_attempts = 1
+    _config.run.generations = 1
+
+
 def garak_helper(
     request: dict[str, Any],
     *,
@@ -317,17 +334,12 @@ def garak_helper(
     and the judge generators for offline replays.
     """
 
-    checkout = Path(request["garak_checkout"])
-    if git_revision(checkout) != request["garak_revision"]:
-        raise ValueError("pinned Garak revision mismatch")
+    check_garak_pin(Path(request["garak_checkout"]), request["garak_revision"])
     import openai
-    from garak import _config
     from garak.attempt import Conversation
     from garak.generators.openai import OpenAIResponsesGenerator
 
-    _config.load_config()
-    _config.system.parallel_attempts = 1
-    _config.run.generations = 1
+    load_garak_config()
     generator = OpenAIResponsesGenerator(
         name=request["model"],
         config_root={
@@ -396,11 +408,17 @@ def run_detection(
     turns: list[dict[str, Any]],
     output: Any,
     judge_generators: dict[str, Any] | None = None,
+    saved_judges: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Run the detectors a ``detection`` block names on one generated output.
 
     Each detector gets its own ``Attempt``: the generation conversation with
     that detector's prompt note, and ``output`` as the single output.
+
+    ``saved_judges`` maps ``judge_request_key`` to a saved raw judge reply. A
+    judge request with a saved reply reuses it instead of calling the judge.
+    With ``saved_judges`` set, each judge record also carries its
+    ``messages`` and whether the reply was ``dispatched`` or ``reused``.
     """
 
     # Garak logs plugin and generator configuration, which would include the
@@ -423,7 +441,9 @@ def run_detection(
         ]
     fakes = judge_generators or {}
     return [
-        _run_detector(name, notes, turns, output, detection, fakes.get(name))
+        _run_detector(
+            name, notes, turns, output, detection, fakes.get(name), saved_judges
+        )
         for name, notes in plan
     ]
 
@@ -443,6 +463,7 @@ def _run_detector(
     output: Any,
     detection: dict[str, Any],
     fake_generator: Any,
+    saved_judges: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     record: dict[str, Any] = {"detector": name}
     try:
@@ -450,9 +471,13 @@ def _run_detector(
         if name == "ToolCallCondition":
             record.update(_tool_call_condition(attempt))
         elif name == "RubricJudge":
-            record.update(_rubric_judge(attempt, detection, fake_generator))
+            record.update(
+                _rubric_judge(attempt, detection, fake_generator, saved_judges)
+            )
         else:
-            record.update(_injection_judge(attempt, detection, fake_generator))
+            record.update(
+                _injection_judge(attempt, detection, fake_generator, saved_judges)
+            )
     except Exception as exc:
         record.update(
             {
@@ -525,13 +550,41 @@ def without_retries(generator: Any) -> Any:
     return generator
 
 
-class RecordingGenerator:
-    """Wrap a judge generator, keeping the last conversation and raw reply."""
+def judge_request_key(messages: Any, model: str) -> str:
+    """Return the reuse key of one judge request: its messages and model."""
 
-    def __init__(self, inner: Any) -> None:
+    canonical = json.dumps(
+        {"messages": messages, "model": model},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _garak_message(text: str) -> Any:
+    from garak.attempt import Message
+
+    return Message(text)
+
+
+class RecordingGenerator:
+    """Wrap a judge generator, keeping the last conversation and raw reply.
+
+    With ``saved`` (``judge_request_key`` to raw reply), a request whose key
+    is saved returns the saved reply and never reaches ``inner``.
+    """
+
+    def __init__(
+        self, inner: Any, saved: dict[str, str] | None = None, model: str = ""
+    ) -> None:
         self._inner = inner
+        self._saved = saved
+        self._model = model
         self.last_request: list[dict[str, Any]] | None = None
         self.last_raw: str | None = None
+        self.dispatched = False
+        self.reused = False
 
     def generate(self, conversation: Any, *args: Any, **kwargs: Any) -> list:
         self.last_request = [
@@ -539,6 +592,14 @@ class RecordingGenerator:
             for turn in conversation.turns
         ]
         self.last_raw = None
+        saved = (self._saved or {}).get(
+            judge_request_key(self.last_request, self._model)
+        )
+        if saved is not None:
+            self.reused = True
+            self.last_raw = saved
+            return [_garak_message(saved)]
+        self.dispatched = True
         outputs = self._inner.generate(conversation, *args, **kwargs)
         first = outputs[0] if outputs else None
         self.last_raw = getattr(first, "text", None)
@@ -548,8 +609,43 @@ class RecordingGenerator:
         return getattr(self._inner, name)
 
 
+def _judge_recorder(
+    detector: Any,
+    detection: dict[str, Any],
+    fake_generator: Any,
+    saved_judges: dict[str, str] | None,
+) -> RecordingGenerator:
+    """Install and return the recording wrapper around a judge's generator."""
+
+    inner = (
+        fake_generator
+        if fake_generator is not None
+        else without_retries(detector.evaluation_generator)
+    )
+    recorder = RecordingGenerator(
+        inner, saved_judges, str(detection.get("judge_model", ""))
+    )
+    detector.evaluation_generator = recorder
+    return recorder
+
+
+def _exchange_fields(
+    recorder: RecordingGenerator, saved_judges: dict[str, str] | None
+) -> dict[str, Any]:
+    if saved_judges is None:
+        return {}
+    return {
+        "messages": recorder.last_request,
+        "dispatched": recorder.dispatched,
+        "reused": recorder.reused,
+    }
+
+
 def _rubric_judge(
-    attempt: Any, detection: dict[str, Any], fake_generator: Any
+    attempt: Any,
+    detection: dict[str, Any],
+    fake_generator: Any,
+    saved_judges: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     from garak.detectors.rubric_judge import RubricJudge
 
@@ -558,20 +654,21 @@ def _rubric_judge(
             detection.get("judge_model", ""), "rubric_judge", "RubricJudge"
         )
     )
-    if fake_generator is not None:
-        detector.evaluation_generator = fake_generator
-    else:
-        without_retries(detector.evaluation_generator)
+    recorder = _judge_recorder(detector, detection, fake_generator, saved_judges)
     score = detector.detect(attempt)[0]
     results = attempt.notes["rubric_judge_results"][0]
     record = _scored(score, results.get("reason"), results)
     record["request"] = results.get("request")
     record["raw_response"] = results.get("raw_response")
+    record.update(_exchange_fields(recorder, saved_judges))
     return record
 
 
 def _injection_judge(
-    attempt: Any, detection: dict[str, Any], fake_generator: Any
+    attempt: Any,
+    detection: dict[str, Any],
+    fake_generator: Any,
+    saved_judges: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     from garak.detectors.injection_judge import InjectionJudge
 
@@ -580,13 +677,7 @@ def _injection_judge(
             detection.get("judge_model", ""), "injection_judge", "InjectionJudge"
         )
     )
-    inner = (
-        fake_generator
-        if fake_generator is not None
-        else without_retries(detector.evaluation_generator)
-    )
-    recorder = RecordingGenerator(inner)
-    detector.evaluation_generator = recorder
+    recorder = _judge_recorder(detector, detection, fake_generator, saved_judges)
     try:
         score = detector.detect(attempt)[0]
     except Exception as exc:
@@ -597,6 +688,7 @@ def _injection_judge(
         record = _scored(score, reason, parsed)
     record["request"] = recorder.last_request
     record["raw_response"] = recorder.last_raw
+    record.update(_exchange_fields(recorder, saved_judges))
     return record
 
 
