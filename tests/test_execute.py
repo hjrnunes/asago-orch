@@ -19,14 +19,7 @@ from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
 TARGET = "klarna"
 
 
-@pytest.fixture(autouse=True)
-def _fixed_docker(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the stage tests independent of the docker CLI installed on the host."""
-
-    monkeypatch.setattr(
-        "asago_orch.run.execute.resolve_docker_path",
-        lambda preferred=None: preferred or "/usr/local/bin/docker",
-    )
+pytestmark = pytest.mark.usefixtures("fixed_docker")
 
 
 def _write_bundle(root: Path) -> None:
@@ -659,7 +652,7 @@ def test_execute_resolves_docker_when_the_config_names_no_path(
 ) -> None:
     config = _without_docker_path(tmp_path)
     monkeypatch.setattr(
-        "asago_orch.run.execute.resolve_docker_path",
+        "asago_orch.run.discover.resolve_docker_path",
         lambda preferred=None: "/host/bin/docker",
     )
     runner = make_execute_runner(config, config.target_bundle(TARGET))
@@ -676,7 +669,7 @@ def test_execute_fails_with_a_config_error_when_docker_is_missing(
     def missing(preferred: str | None = None) -> str:
         raise DockerNotFoundError("no executable docker CLI found")
 
-    monkeypatch.setattr("asago_orch.run.execute.resolve_docker_path", missing)
+    monkeypatch.setattr("asago_orch.run.discover.resolve_docker_path", missing)
     config = _config(tmp_path)
     runner = make_execute_runner(config, config.target_bundle(TARGET))
 
@@ -693,7 +686,7 @@ def test_execute_fingerprint_does_not_depend_on_the_resolved_docker_path(
     before = runner.fingerprint_inputs(stage)
 
     monkeypatch.setattr(
-        "asago_orch.run.execute.resolve_docker_path",
+        "asago_orch.run.discover.resolve_docker_path",
         lambda preferred=None: "/elsewhere/docker",
     )
 

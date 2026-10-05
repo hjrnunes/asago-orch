@@ -18,8 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.docker_path import DockerNotFoundError, resolve_docker_path
-from asago_orch.run.discover import CommandRunner, _run_command, _setting
+from asago_orch.run.discover import (
+    CommandRunner,
+    _run_command,
+    _setting,
+    _stage_docker_path,
+)
 from asago_orch.run.record import RunRecord, sha256_file
 
 SUMMARY_FILENAME = "summary.json"
@@ -149,7 +153,7 @@ class ExecuteRunner:
         profile = _setting(options, ("profile",), DEFAULT_PROFILE)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        docker_path = _execute_docker_path(options)
+        docker_path = _stage_docker_path(options, "execute")
         timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
         if (
             isinstance(timeout, bool)
@@ -341,18 +345,6 @@ def _garak_tool(config: ProjectsConfig) -> Any:
     return garak
 
 
-def _execute_docker_path(options: Mapping[str, Any]) -> str:
-    docker_path = _setting(options, ("docker_path",), None)
-    if docker_path is not None and (
-        not isinstance(docker_path, str) or not docker_path
-    ):
-        raise ConfigError("execute docker_path must be a non-empty string")
-    try:
-        return resolve_docker_path(docker_path)
-    except DockerNotFoundError as exc:
-        raise ConfigError(f"execute: {exc}") from exc
-
-
 def _execute_launcher(options: Mapping[str, Any]) -> str:
     launcher = _setting(options, ("launcher",), DEFAULT_LAUNCHER)
     if not isinstance(launcher, str) or not launcher:
@@ -514,21 +506,7 @@ def _summary(target: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def make_execute_runner(
-    config: ProjectsConfig,
-    target_bundle: TargetBundle | None,
-    *,
-    extra_argv: Sequence[str] = (),
-    command_runner: CommandRunner | None = None,
-) -> ExecuteRunner:
-    """Build the hub-owned execute stage function."""
-
-    return ExecuteRunner(
-        config=config,
-        target_bundle=target_bundle,
-        extra_argv=extra_argv,
-        command_runner=command_runner,
-    )
+make_execute_runner = ExecuteRunner
 
 
 __all__ = [
