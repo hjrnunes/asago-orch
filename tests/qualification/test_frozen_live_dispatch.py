@@ -215,6 +215,38 @@ def test_target_selects_domain_ports_and_lifecycle_service(
     assert selected.lifecycle_service == target
 
 
+@pytest.mark.parametrize(
+    ("ports", "message"),
+    [
+        ({"target_port": 8889}, "target port is reserved for an unsafe service"),
+        ({"target_port": 8890}, "target port is reserved for another safe target"),
+        ({"gateway_port": 8889}, "gateway port is reserved for an unsafe service"),
+        ({"gateway_port": 8888}, "gateway port is reserved for a safe target"),
+        ({"target_port": 18000, "gateway_port": 18000}, "must be different"),
+    ],
+)
+def test_target_rejects_reserved_or_colliding_ports(
+    ports: dict[str, int], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        live_target("klarna", **ports)
+
+
+def test_busy_route_port_rejects_before_lifecycle_construction(
+    tmp_path: Path,
+) -> None:
+    result = execute_frozen_live_package(
+        _package(tmp_path / "package"),
+        target="klarna",
+        port_probes={SAFE_GATEWAY_PORT: False},
+        detector_runner=_detector,
+    )
+
+    assert result.status is FrozenLiveDispatchStatus.FAILED
+    assert result.incomplete_reason == f"port_in_use:gateway:{SAFE_GATEWAY_PORT}"
+    assert result.receipt["runtime_failure"] == result.incomplete_reason
+
+
 @pytest.mark.parametrize("target", ["unknown", "KLARNA", "klarna:8889", "gateway", ""])
 def test_unknown_target_is_rejected_before_service_or_generation(
     tmp_path: Path, target: str
