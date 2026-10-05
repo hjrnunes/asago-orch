@@ -20,7 +20,8 @@ from asago_orch.qualification.safe_lifecycle import (
     load_persisted_identity,
     probe_ports,
     render_safe_gateway_config,
-    safe_service_definitions,
+    safe_gateway_service,
+    safe_target_service,
     start_safe_service,
     stop_safe_service,
     verify_persisted_identity,
@@ -68,10 +69,11 @@ def test_port_probe_rejects_any_unsafe_listener() -> None:
     assert all(observed[port] is False for port in UNSAFE_PORTS)
 
 
-def test_safe_service_definitions_cover_only_gateway_and_safe_targets() -> None:
-    services = safe_service_definitions(
-        target_root=Path("/tmp/mini-agents"),
-        gateway_config=Path("/tmp/gateway-safe.yaml"),
+def test_safe_service_builders_cover_only_gateway_and_safe_targets() -> None:
+    root = Path("/tmp/mini-agents")
+    services = {d: safe_target_service(d, target_root=root) for d in SAFE_TARGET_PORTS}
+    services["gateway"] = safe_gateway_service(
+        gateway_config=Path("/tmp/gateway-safe.yaml"), target_root=root
     )
 
     assert set(services) == {"gateway", "klarna", "airbnb", "occiai"}

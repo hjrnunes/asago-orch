@@ -253,34 +253,6 @@ def safe_gateway_service(
     )
 
 
-def safe_service_definitions(
-    *,
-    target_root: Path | None = None,
-    gateway_config: Path = Path("ogx-config-safe.yaml"),
-) -> dict[str, SafeService]:
-    """Return the only four services allowed by the safe-only recipe."""
-
-    if target_root is None:
-        raise ValueError("target_root is required for safe service definitions")
-    target_root = Path(target_root)
-    gateway_config = Path(gateway_config)
-    services = {
-        "gateway": safe_gateway_service(
-            gateway_config=gateway_config,
-            target_root=target_root,
-        ),
-    }
-    services.update(
-        {
-            domain: safe_target_service(domain, target_root=target_root)
-            for domain in SAFE_TARGET_PORTS
-        }
-    )
-    for service in services.values():
-        assert_safe_service(service)
-    return services
-
-
 def _sanitize_config(value: Any, key: str | None = None) -> Any:
     """Keep environment placeholders while removing inline credential data."""
 
@@ -713,12 +685,6 @@ def _identity_matches(expected: dict[str, Any], current: dict[str, Any]) -> bool
     )
 
 
-def identity_matches(expected: dict[str, Any], current: dict[str, Any]) -> bool:
-    """Public identity comparison used by recipe verification and cleanup."""
-
-    return _identity_matches(expected, current)
-
-
 def verify_persisted_identity(
     service: SafeService,
     *,
@@ -954,14 +920,12 @@ __all__ = [
     "build_safe_gateway_config",
     "capture_process_identity",
     "cleanup_captured_identities",
-    "identity_matches",
     "listener_process_id",
     "load_persisted_identity",
     "port_is_available",
     "process_is_descendant",
     "probe_ports",
     "safe_gateway_service",
-    "safe_service_definitions",
     "safe_target_service",
     "select_free_port",
     "start_safe_service",
