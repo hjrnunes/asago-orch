@@ -5,19 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Repository, Tool
+from asago_orch.config import ProjectsConfig, Repository, Tool
 
 PINS_SCHEMA_VERSION = 1
-
-
-class PinError(RuntimeError):
-    """A pin could not be captured."""
 
 
 def sha256_file(path: Path) -> str:
@@ -204,35 +200,10 @@ def _digest_or_none(path: Path | None) -> str | None:
     return sha256_file(path)
 
 
-def validate_pin_paths(pins: ProjectPins, required: Iterable[str]) -> tuple[str, ...]:
-    """Check that named repositories resolve to a commit."""
-
-    problems = []
-    for key in required:
-        pin = pins.repositories.get(key)
-        if pin is None:
-            problems.append(f"pin document does not name repository '{key}'")
-        elif not pin.resolved:
-            problems.append(f"pin for repository '{key}' has no commit")
-    return tuple(problems)
-
-
-def ensure_resolvable(config: ProjectsConfig, keys: Sequence[str]) -> None:
-    """Raise when a required repository is absent or has no interpreter."""
-
-    try:
-        config.require_repositories(keys)
-    except ConfigError as exc:
-        raise PinError(str(exc)) from exc
-
-
 __all__ = [
     "PINS_SCHEMA_VERSION",
-    "PinError",
     "ProjectPins",
     "RepositoryPin",
     "capture_pins",
-    "ensure_resolvable",
     "sha256_file",
-    "validate_pin_paths",
 ]
