@@ -171,7 +171,6 @@ def _argv(
     package: Path,
     target: str = "klarna",
     package_digest: str | None = None,
-    detector_digest: str | None = None,
     run_dir: Path | None = None,
     preflight_only: bool = False,
     profiles_file: Path | None = None,
@@ -202,8 +201,6 @@ def _argv(
         argv.extend(["--reply-driver", reply_driver])
     if package_digest is not None:
         argv.extend(["--expected-package-digest", package_digest])
-    if detector_digest is not None:
-        argv.extend(["--expected-detector-digest", detector_digest])
     if gateway_port is not None:
         argv.extend(["--gateway-port", str(gateway_port)])
     if target_port is not None:
@@ -375,7 +372,7 @@ def test_optional_flags_keep_their_defaults(tmp_path: Path) -> None:
     assert args.profile == "gemma4-oc"
     assert args.reply_driver == "RubricJudge"
     assert args.expected_package_digest is None
-    assert args.expected_detector_digest is None
+    assert not hasattr(args, "expected_detector_digest")
     assert args.gateway_port is None
     assert args.target_port is None
 
@@ -519,19 +516,12 @@ def test_preflight_file_check_rejects_an_unusable_runtime(
         fresh._check_files(fresh._pre_service_request(args))
 
 
-@pytest.mark.parametrize(
-    ("pins", "reason"),
-    [
-        ({"package_digest": "0" * 64}, "package_digest_mismatch"),
-        ({"detector_digest": "0" * 64}, "detector_digest_mismatch"),
-    ],
-)
-def test_supplied_digest_pins_are_verified_before_execution(
+def test_a_supplied_package_digest_pin_is_verified_before_execution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    pins: dict[str, str],
-    reason: str,
 ) -> None:
+    pins = {"package_digest": "0" * 64}
+    reason = "package_digest_mismatch"
     package_root = _package(tmp_path / "package")
     package_digest = _package_digest(package_root)
     captured: list[dict[str, Any]] = []
@@ -551,7 +541,7 @@ def test_supplied_digest_pins_are_verified_before_execution(
     }
     record = json.loads((run_dir / "preflight.json").read_text())
     assert record["package"]["package_digest"] == package_digest
-    assert record["package"]["detector_sha256"] is None
+    assert "detector_sha256" not in record["package"]
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -573,16 +563,13 @@ def test_digests_are_recorded_whether_or_not_they_are_pinned(
         "package_digest": package_digest,
         "expected_package_digest": package_digest if pinned else None,
         "package_digest_verified": pinned,
-        "detector_sha256": None,
-        "expected_detector_sha256": None,
-        "detector_digest_verified": False,
     }
     preflight = json.loads((run_dir / "preflight.json").read_text())
     receipt = json.loads((run_dir / "receipt.json").read_text())
     assert {key: preflight["package"][key] for key in expected} == expected
     assert receipt["package_digests"] == expected
     assert receipt["launcher_controls"]["package_digest"] == package_digest
-    assert receipt["launcher_controls"]["detector_sha256"] is None
+    assert "detector_sha256" not in receipt["launcher_controls"]
 
 
 def test_launcher_refuses_existing_run_directory(

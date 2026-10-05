@@ -1282,7 +1282,6 @@ def _package_record(package: ArtifactPackage | None) -> dict[str, Any]:
         "package_id": package.manifest.package_id,
         "scenario_id": package.manifest.scenario_id,
         "manifest_digest": package.digest,
-        "detector_digest": package.detector_digest,
         "verified": True,
     }
 

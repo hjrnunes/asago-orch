@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import V2, V3, write_artifact_package
 
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.live_helpers import judge_request_key
@@ -569,6 +569,23 @@ def test_invalid_requests_are_rejected(
     assert code == 1
     assert document["error"].startswith("probe_request_invalid")
     assert message in document["error"]
+
+
+def test_a_v2_package_is_rejected_as_invalid(tmp_path: Path) -> None:
+    root = write_artifact_package(
+        tmp_path / "pkg",
+        {
+            "plan.json": b"{}",
+            "stimulus.json": b'{"user_text":"x"}',
+            "detector.py": b"def evaluate(evidence):\n    return {}\n",
+        },
+        schema_version=V2,
+    )
+
+    code, document = _run(root, _request(_probe("a")))
+
+    assert code == 1
+    assert document["error"].startswith("package_invalid")
 
 
 def _result_document(**fields: Any) -> dict[str, Any]:

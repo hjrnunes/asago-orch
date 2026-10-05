@@ -828,7 +828,6 @@ def _base_receipt(
     return {
         "schema": "frozen-execution-receipt-v1",
         "package_digest": package.digest if package else None,
-        "detector_digest": package.detector_digest if package else None,
         "discovery_ledger": {
             "category": "discovery",
             "dispatches": list(discovery_records or []),

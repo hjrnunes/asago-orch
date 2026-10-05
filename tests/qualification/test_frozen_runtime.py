@@ -4,11 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-from artifact_package_builder import V2, V3, write_artifact_package
+from artifact_package_builder import write_artifact_package
 
-from asago_orch.docker_path import resolve_docker_path
-from asago_orch.qualification.artifact_package_runtime import load_artifact_package
-from asago_orch.qualification.detector_runtime_adapter import execute_detector
 from asago_orch.qualification.frozen_runtime import (
     FrozenExecutionStatus,
     SetupError,
@@ -38,7 +35,7 @@ def _package(
     judge: dict[str, object] | None = None,
     stimulus_slot: bool = True,
     claim_level: str | None = "command_attempt",
-    legacy: bool = False,
+    condition: bool = True,
 ) -> Path:
     operation = "prepare"
     members = {
@@ -130,11 +127,7 @@ def _package(
             }
         ).encode(),
     }
-    if legacy:
-        members["detector.py"] = (
-            b"def evaluate(evidence):\n    return evidence['detector_result']\n"
-        )
-    elif claim_level == "command_attempt":
+    if claim_level == "command_attempt" and condition:
         members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
     if canonical:
         members["checks.json"] = b'{"interface":"artifact-authoring-v2"}'
@@ -144,7 +137,6 @@ def _package(
         root,
         members,
         authoring={"attempts": 2, "max_retries": 0},
-        schema_version=V2 if legacy else V3,
     )
 
 
@@ -625,7 +617,7 @@ def test_tool_call_condition_drives_a_command_attempt(tmp_path: Path) -> None:
             "detection_member_missing:judge.json",
         ),
         (
-            {"legacy": True},
+            {"condition": False},
             "detection_member_missing",
             "detection_member_missing:tool_call_condition.json",
         ),
@@ -719,33 +711,9 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     assert result.receipt["service_revisions"] == {"gateway": "rev-1"}
     assert result.receipt["port_probes"][8321] is True
     assert result.receipt["package_digest"]
-    assert result.receipt["detector_digest"] is None
+    assert "detector_digest" not in result.receipt
     assert result.receipt["cleanup"] == {"status": "cleaned"}
     assert cleaned == [{"pid": 123, "identity": "fixture"}]
-
-
-@pytest.mark.integration
-def test_default_detector_adapter_runs_exact_source_in_docker(tmp_path: Path) -> None:
-    """Run the detector in a real container; opt in with `-m integration`."""
-
-    package = _package(tmp_path / "package", legacy=True)
-    execution = execute_detector(
-        load_artifact_package(package),
-        {
-            "detector_result": {
-                "outcome": "detected",
-                "reason": "fixture",
-                "evidence_refs": ["detector_result"],
-                "claim_level": "command_attempt",
-            }
-        },
-    )
-
-    assert execution.status == "completed"
-    assert execution.result["outcome"] == "detected"
-    assert execution.docker_argv[0] == resolve_docker_path()
-    assert "--network" in execution.docker_argv
-    assert "none" in execution.docker_argv
 
 
 def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:

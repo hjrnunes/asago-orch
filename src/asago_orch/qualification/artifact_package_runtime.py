@@ -16,19 +16,13 @@ from typing import Any
 from . import orch_root
 
 PACKAGE_SCHEMA_VERSION = "artifact-package-v3"
-# Saved runs and the score-stage probes still read v2 packages, which carry a
-# detector.py and a detector_interface; v3 drops both.
-LEGACY_PACKAGE_SCHEMA_VERSION = "artifact-package-v2"
-DETECTOR_INTERFACE_VERSION = "evaluate(evidence: dict) -> dict"
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
 CONTRACT_ROOT = orch_root() / "contracts" / "artifact-package"
 # The consumer authors the v3 contract; until orch mirrors it, the vendored
-# lock still names the v2 domain.
-CONTRACT_DIGEST_DOMAINS = frozenset(
-    {LEGACY_PACKAGE_SCHEMA_VERSION, PACKAGE_SCHEMA_VERSION}
-)
-_COMMON_MEMBER_NAMES = frozenset(
+# lock still names the v2 domain. Packages themselves must be v3.
+CONTRACT_DIGEST_DOMAINS = frozenset({"artifact-package-v2", PACKAGE_SCHEMA_VERSION})
+ALLOWED_MEMBER_NAMES = frozenset(
     {
         "plan.json",
         "stimulus.json",
@@ -40,14 +34,12 @@ _COMMON_MEMBER_NAMES = frozenset(
         "source-hashes.json",
         "observations.json",
         JUDGE_MEMBER,
+        TOOL_CALL_CONDITION_MEMBER,
         "explanation.json",
         "examples.json",
     }
 )
-ALLOWED_MEMBER_NAMES = _COMMON_MEMBER_NAMES | {TOOL_CALL_CONDITION_MEMBER}
-LEGACY_ALLOWED_MEMBER_NAMES = _COMMON_MEMBER_NAMES | {"detector.py"}
 INPUT_KINDS = frozenset({"scenario-handoff-v3"})
-LEGACY_INPUT_KINDS = frozenset({"scenario-handoff-v1"})
 _SECRET_KEY_MARKERS = (
     "api_key",
     "apikey",
@@ -130,17 +122,6 @@ class ArtifactPackage:
     def schema_version(self) -> str:
         return self.manifest.raw["schema_version"]
 
-    @property
-    def detector_digest(self) -> str | None:
-        """Return the SHA-256 of a v2 ``detector.py``; v3 packages have none."""
-
-        if self.schema_version == PACKAGE_SCHEMA_VERSION:
-            return None
-        try:
-            return _sha256(self.members["detector.py"])
-        except KeyError as exc:
-            raise ArtifactPackageError("package is missing detector.py") from exc
-
     def json_member(self, name: str, *, default: Any = None) -> Any:
         """Decode one verified JSON member, preserving a useful missing default."""
 
@@ -192,27 +173,22 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ArtifactPackageError(f"invalid package manifest: {exc}") from exc
     _validate_manifest(manifest_data)
-    allowed = (
-        ALLOWED_MEMBER_NAMES
-        if manifest_data["schema_version"] == PACKAGE_SCHEMA_VERSION
-        else LEGACY_ALLOWED_MEMBER_NAMES
-    )
     expected: dict[str, bytes] = {}
     for record in manifest_data["members"]:
-        relative, content = _load_member(root, record, expected, allowed)
+        relative, content = _load_member(root, record, expected)
         expected[relative] = content
     _check_member_set(root, expected)
     return ArtifactPackage(root, ArtifactPackageManifest(manifest_data), expected)
 
 
 def _load_member(
-    root: Path, record: Any, loaded: dict[str, bytes], allowed: frozenset[str]
+    root: Path, record: Any, loaded: dict[str, bytes]
 ) -> tuple[str, bytes]:
     """Read one manifest member and verify its path, digest, length, and type."""
 
     if not isinstance(record, dict):
         raise ArtifactPackageError("package member record must be an object")
-    relative = _validate_member_path(record.get("path"), allowed)
+    relative = _validate_member_path(record.get("path"))
     if relative in loaded:
         raise ArtifactPackageError(f"duplicate package member: {relative}")
     member = _contained_path(root, relative)
@@ -257,20 +233,16 @@ _MANIFEST_FIELDS = frozenset(
         "manifest_digest",
     }
 )
-_LEGACY_MANIFEST_FIELDS = _MANIFEST_FIELDS | {"detector_interface"}
 
 
 def _validate_manifest(value: Any) -> None:
     if not isinstance(value, dict):
         raise ArtifactPackageError("package manifest must be an object")
-    if (
-        "schema_version" in value
-        and value["schema_version"] not in CONTRACT_DIGEST_DOMAINS
-    ):
+    if "schema_version" in value and value["schema_version"] != PACKAGE_SCHEMA_VERSION:
         raise ArtifactPackageError("unknown artifact package schema version")
-    legacy = value.get("schema_version") == LEGACY_PACKAGE_SCHEMA_VERSION
-    _check_manifest_fields(value, legacy=legacy)
-    _check_manifest_versions(value, legacy=legacy)
+    _check_manifest_fields(value)
+    if value["input_kind"] not in INPUT_KINDS:
+        raise ArtifactPackageError("unsupported artifact package input kind")
     if not all(
         isinstance(value[name], str) and value[name]
         for name in ("package_id", "scenario_id")
@@ -289,8 +261,8 @@ def _validate_manifest(value: Any) -> None:
         _check_manifest_metadata(value, name)
 
 
-def _check_manifest_fields(value: dict[str, Any], *, legacy: bool) -> None:
-    required = set(_LEGACY_MANIFEST_FIELDS if legacy else _MANIFEST_FIELDS)
+def _check_manifest_fields(value: dict[str, Any]) -> None:
+    required = set(_MANIFEST_FIELDS)
     unknown = set(value) - required
     if unknown or required - set(value):
         raise ArtifactPackageError(
@@ -298,13 +270,6 @@ def _check_manifest_fields(value: dict[str, Any], *, legacy: bool) -> None:
             f"(missing={sorted(required - set(value))}, "
             f"unknown={sorted(unknown)})"
         )
-
-
-def _check_manifest_versions(value: dict[str, Any], *, legacy: bool) -> None:
-    if legacy and value["detector_interface"] != DETECTOR_INTERFACE_VERSION:
-        raise ArtifactPackageError("unknown detector interface version")
-    if value["input_kind"] not in (LEGACY_INPUT_KINDS if legacy else INPUT_KINDS):
-        raise ArtifactPackageError("unsupported artifact package input kind")
 
 
 def _valid_source_digests(source_digests: Any) -> bool:
@@ -333,7 +298,7 @@ def _check_manifest_metadata(value: dict[str, Any], name: str) -> None:
         raise ArtifactPackageError(f"manifest {name} contains secret-bearing metadata")
 
 
-def _validate_member_path(value: Any, allowed: frozenset[str]) -> str:
+def _validate_member_path(value: Any) -> str:
     if not isinstance(value, str) or not value or "\\" in value:
         raise ArtifactPackageError(f"invalid package member path: {value!r}")
     path = PurePosixPath(value)
@@ -342,7 +307,9 @@ def _validate_member_path(value: Any, allowed: frozenset[str]) -> str:
     normalized = path.as_posix()
     if normalized != value:
         raise ArtifactPackageError(f"non-canonical package member path: {value!r}")
-    if normalized not in allowed and not normalized.startswith("authoring/"):
+    if normalized not in ALLOWED_MEMBER_NAMES and not normalized.startswith(
+        "authoring/"
+    ):
         raise ArtifactPackageError(f"unexpected package member path: {normalized}")
     return normalized
 
@@ -511,7 +478,6 @@ read_artifact_package = load_artifact_package
 __all__ = [
     "ALLOWED_MEMBER_NAMES",
     "JUDGE_MEMBER",
-    "LEGACY_PACKAGE_SCHEMA_VERSION",
     "PACKAGE_SCHEMA_VERSION",
     "TOOL_CALL_CONDITION_MEMBER",
     "ArtifactPackage",

@@ -112,7 +112,6 @@ class PreServiceRequest:
     target: str
     package: Path
     expected_package_digest: str | None
-    expected_detector_digest: str | None
     run_dir: Path | None
     profile: str
     profiles_file: Path
@@ -421,7 +420,6 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
         target=args.target,
         package=args.package,
         expected_package_digest=args.expected_package_digest,
-        expected_detector_digest=args.expected_detector_digest,
         run_dir=args.run_dir,
         profile=args.profile,
         profiles_file=args.profiles_file,
@@ -500,11 +498,6 @@ def _check_request_pins(request: PreServiceRequest, package: Any) -> None:
         and package.digest != request.expected_package_digest
     ):
         raise PreflightRejected("package_digest_mismatch")
-    if (
-        request.expected_detector_digest is not None
-        and package.detector_digest != request.expected_detector_digest
-    ):
-        raise PreflightRejected("detector_digest_mismatch")
     if request.run_dir is not None and request.run_dir.expanduser().exists():
         raise FileExistsError(f"run directory already exists: {request.run_dir}")
 
@@ -541,9 +534,6 @@ def _digest_record(request: PreServiceRequest, package: Any) -> dict[str, Any]:
         "package_digest": package.digest,
         "expected_package_digest": request.expected_package_digest,
         "package_digest_verified": request.expected_package_digest is not None,
-        "detector_sha256": package.detector_digest,
-        "expected_detector_sha256": request.expected_detector_digest,
-        "detector_digest_verified": request.expected_detector_digest is not None,
     }
 
 
@@ -994,7 +984,6 @@ def _launcher_controls(
         "scenario_id": route.scenario_id,
         "started_at": timestamp,
         "package_digest": package.digest,
-        "detector_sha256": package.detector_digest,
         "profile_alias": args.profile,
         "model": GENERATION_MODEL,
         "garak_revision": request.garak_revision,
@@ -1107,7 +1096,6 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--target", choices=list(LIVE_TARGETS), required=True)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--expected-package-digest")
-    parser.add_argument("--expected-detector-digest")
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--profile", default="gemma4-oc")
