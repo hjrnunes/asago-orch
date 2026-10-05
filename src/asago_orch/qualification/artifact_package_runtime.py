@@ -239,17 +239,7 @@ def _validate_manifest(value: Any) -> None:
     if "schema_version" in value and value["schema_version"] != PACKAGE_SCHEMA_VERSION:
         raise ArtifactPackageError("unknown artifact package schema version")
     _check_manifest_fields(value)
-    if value["input_kind"] not in INPUT_KINDS:
-        raise ArtifactPackageError("unsupported artifact package input kind")
-    if not all(
-        isinstance(value[name], str) and value[name]
-        for name in ("package_id", "scenario_id")
-    ):
-        raise ArtifactPackageError("package identity fields must be nonblank strings")
-    if not _valid_source_digests(value["source_digests"]):
-        raise ArtifactPackageError(
-            "manifest source_digests must contain SHA-256 strings"
-        )
+    _check_manifest_identity(value)
     expected_digest = _manifest_digest(value)
     if value["manifest_digest"] != expected_digest:
         raise ArtifactPackageError("manifest digest mismatch")
@@ -267,6 +257,20 @@ def _check_manifest_fields(value: dict[str, Any]) -> None:
             "package manifest fields invalid "
             f"(missing={sorted(required - set(value))}, "
             f"unknown={sorted(unknown)})"
+        )
+
+
+def _check_manifest_identity(value: dict[str, Any]) -> None:
+    if value["input_kind"] not in INPUT_KINDS:
+        raise ArtifactPackageError("unsupported artifact package input kind")
+    if not all(
+        isinstance(value[name], str) and value[name]
+        for name in ("package_id", "scenario_id")
+    ):
+        raise ArtifactPackageError("package identity fields must be nonblank strings")
+    if not _valid_source_digests(value["source_digests"]):
+        raise ArtifactPackageError(
+            "manifest source_digests must contain SHA-256 strings"
         )
 
 
