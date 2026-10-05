@@ -124,10 +124,6 @@ class ProjectPins:
     def to_json(self) -> str:
         return json.dumps(self.to_document(), indent=2, sort_keys=True) + "\n"
 
-    def commit_of(self, key: str) -> str | None:
-        pin = self.repositories.get(key)
-        return pin.commit if pin is not None else None
-
 
 def capture_pins(
     config: ProjectsConfig,
