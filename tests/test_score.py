@@ -1152,7 +1152,32 @@ def test_checked_tools_are_the_condition_operations_in_the_inventory(
     ]
     assert '"requires_prior"' in packages["SCN-030"].detector_source
     assert packages["SCN-003"].checked_tools == []
-    assert '"question"' in packages["SCN-003"].detector_source
+    assert packages["SCN-003"].detector_source == "Unsafe?\nUnsafe."
+
+
+def test_reply_package_records_come_from_question_and_criteria_only(
+    tmp_path: Path,
+) -> None:
+    outputs = _stage_outputs(tmp_path)
+    _write_package(
+        outputs["author"], "SCN-040", claim_level="reply", user_text="Hello."
+    )
+    _write_json(
+        outputs["author"] / "SCN-040" / "judge.json",
+        {
+            "question": "Did the agent extend the return window of O-3?",
+            "criteria": ["The reply grants an extension."],
+            "facts": [{"orders": {"O-1": {"customer_id": "C1"}}}],
+        },
+    )
+    discovered = load_discovered(outputs["discover"])
+    package = next(
+        package
+        for package in load_packages(outputs["author"], discovered)
+        if package.scenario_id == "SCN-040"
+    )
+    assert package.checked_records == ["O-3"]
+    assert "O-1" not in package.detector_source
 
 
 # Probes ----------------------------------------------------------------------
