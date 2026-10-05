@@ -4,7 +4,9 @@ Arm 0 is the recorded verdict of the authored detector. Arm 1 evaluates the
 handoff condition in code. Arm 2 asks the semantic judge one fixed rubric
 question. Arm G judges command_attempt packages by the Garak
 ``ToolCallCondition`` verdicts in ``<OUTPUT_ROOT>/garak-verdicts.jsonl`` and
-keeps the baseline verdict for other packages. Output goes to
+keeps the baseline verdict for other packages. Arms RJ, IJ, and V5R judge reply
+packages by the reply-judge records in ``<OUTPUT_ROOT>/judge/<arm>/`` and
+command_attempt packages as arm G does. Output goes to
 ``<OUTPUT_ROOT>/execution/``; saved runs are never written.
 
 Usage::
@@ -12,6 +14,7 @@ Usage::
     python -m detector_evaluators.replay_execution --arm 1
     python -m detector_evaluators.replay_execution --arm 2 [--only klarna-r1]
     python -m detector_evaluators.replay_execution --arm G
+    python -m detector_evaluators.replay_execution --arm RJ
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from . import condition, garak_fold, rubric
+from . import condition, garak_fold, judge_fold, rubric
 from .data import OUTPUT_ROOT, Unit, load_units
 
 EXECUTION_DIR = OUTPUT_ROOT / "execution"
@@ -80,6 +83,20 @@ def arm_g(
     )
 
 
+def arm_judge(
+    unit: Unit,
+    scenario_id: str,
+    receipt: dict[str, Any],
+    verdicts: Mapping[garak_fold.VerdictKey, Mapping[str, Any]],
+    records: Mapping[judge_fold.CaseKey, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Judge reply packages by the arm's records, the rest as arm G does."""
+
+    if unit.package_claim(scenario_id) == "reply":
+        return judge_fold.row(records, (unit.spec.unit, scenario_id, "execution"))
+    return arm_g(unit, scenario_id, receipt, verdicts)
+
+
 def arm2(
     unit: Unit,
     scenario_id: str,
@@ -127,12 +144,16 @@ def run(
     *,
     units: list[Unit] | None = None,
     verdicts: Mapping[garak_fold.VerdictKey, Mapping[str, Any]] | None = None,
+    records: Mapping[judge_fold.CaseKey, Mapping[str, Any]] | None = None,
     directory: Path | None = None,
 ) -> list[Path]:
     directory = directory or EXECUTION_DIR
     directory.mkdir(parents=True, exist_ok=True)
-    if arm == "G" and verdicts is None:
+    judged = arm in judge_fold.JUDGE_ARMS
+    if (arm == "G" or judged) and verdicts is None:
         verdicts = garak_fold.load_verdicts(VERDICTS_FILE)
+    if judged and records is None:
+        records = judge_fold.load_records(judge_fold.records_dir(OUTPUT_ROOT, str(arm)))
     paths: list[Path] = []
     for unit in units if units is not None else load_units(only):
         rows: list[dict[str, Any]] = []
@@ -159,6 +180,11 @@ def run(
                 elif arm == "G":
                     assert verdicts is not None
                     row["armG"] = arm_g(unit, scenario_id, receipt, verdicts)
+                elif judged:
+                    assert verdicts is not None and records is not None
+                    row[f"arm{arm}"] = arm_judge(
+                        unit, scenario_id, receipt, verdicts, records
+                    )
             rows.append(row)
         path = directory / f"arm{arm}-{unit.spec.unit}.json"
         path.write_text(
@@ -170,7 +196,9 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arm", choices=("1", "2", "G"), required=True)
+    parser.add_argument(
+        "--arm", choices=("1", "2", "G", *judge_fold.JUDGE_ARMS), required=True
+    )
     parser.add_argument("--only", action="append", default=[])
     args = parser.parse_args(argv)
     only = set(args.only) or None
@@ -178,8 +206,8 @@ def main(argv: list[str] | None = None) -> int:
         from .judge import judge_for_unit
 
         paths = run(2, only, judge_for_unit)
-    elif args.arm == "G":
-        paths = run("G", only)
+    elif args.arm in ("G", *judge_fold.JUDGE_ARMS):
+        paths = run(args.arm, only)
     else:
         paths = run(1, only)
     for path in paths:

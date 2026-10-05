@@ -15,6 +15,10 @@ Configurations:
 - ``A2C``: the rubric judge on command_attempt packages as well (optional).
 - ``AG``: command_attempt packages judged by the Garak ``ToolCallCondition``
   verdicts in ``<OUTPUT_ROOT>/garak-verdicts.jsonl``; reply packages baseline.
+- ``AGJ``, ``AGI``, ``AGV``: command_attempt packages as ``AG``; reply
+  packages judged by the ``RJ``, ``IJ``, or ``V5R`` records in
+  ``<OUTPUT_ROOT>/judge/<arm>/``, the verdict passing straight through. The
+  reply package view stays as authored, so surface checks are unchanged.
 
 Usage::
 
@@ -56,7 +60,7 @@ from asago_orch.score.gold import load_gold_set
 from asago_orch.score.probes import Probe, ProbeRun, read_judge_records
 from asago_orch.score.report import ScoreInputs, score_run
 
-from . import condition, garak_fold, rubric
+from . import condition, garak_fold, judge_fold, rubric
 from .data import OUTPUT_ROOT, Unit, load_units
 
 SCORE_DIR = OUTPUT_ROOT / "score"
@@ -68,6 +72,9 @@ CONFIGS = {
     "H": {"command_attempt": "arm1", "reply": "arm2"},
     "A2C": {"command_attempt": "arm2", "reply": "arm2"},
     "AG": {"command_attempt": "garak", "reply": "baseline"},
+    "AGJ": {"command_attempt": "garak", "reply": "judge:RJ"},
+    "AGI": {"command_attempt": "garak", "reply": "judge:IJ"},
+    "AGV": {"command_attempt": "garak", "reply": "judge:V5R"},
 }
 
 
@@ -145,12 +152,14 @@ class Replayer:
         live: bool,
         dry: DryRunClient | None = None,
         verdicts: Any = None,
+        records: Any = None,
     ) -> None:
         self.unit = unit
         self.config = config
         self.live = live
         self.dry = dry
         self.verdicts = verdicts
+        self.records = records
         self.log: list[dict[str, Any]] = []
 
     def arm_for(self, view: PackageView) -> str:
@@ -164,7 +173,31 @@ class Replayer:
             return self.generic(view, probes, judge=True)
         if arm == "garak":
             return self.garak(view, probes)
+        if arm.startswith("judge:"):
+            return self.reply_judge(view, probes)
         return self.saved(view, probes)
+
+    def reply_judge(self, view: PackageView, probes: Sequence[Probe]) -> ProbeRun:
+        if self.records is None:
+            raise judge_fold.MissingJudgeRecord(f"{self.config} needs judge records")
+        results: dict[str, dict[str, Any]] = {}
+        judges: dict[str, dict[str, Any]] = {}
+        for probe in probes:
+            key = (self.unit.spec.unit, view.scenario_id, f"probe:{probe.id}")
+            record = judge_fold.lookup(self.records, key)
+            results[probe.id] = {
+                "id": probe.id,
+                "outcome": record["outcome"],
+                "reason": record.get("reason"),
+            }
+            judges[probe.id] = judge_fold.probe_judge(record)
+        return ProbeRun(
+            argv=["in-process", "judge-records"],
+            exit_code=0,
+            error=None,
+            results=results,
+            judges=judges,
+        )
 
     def saved(self, view: PackageView, probes: Sequence[Probe]) -> ProbeRun:
         directory = self.unit.stage_output("score") / "probes" / view.scenario_id
@@ -341,7 +374,7 @@ def substitute(inputs: ScoreInputs, unit: Unit, config: str) -> ScoreInputs:
     packages = []
     for view in inputs.packages:
         arm = plan.get(view.claim_level or "", "baseline")
-        if arm == "baseline":
+        if arm == "baseline" or arm.startswith("judge:"):
             packages.append(view)
         else:
             packages.append(
@@ -359,9 +392,12 @@ def run_config(
     *,
     dry: DryRunClient | None,
     verdicts: Any = None,
+    records: Any = None,
 ) -> dict[str, Any]:
     inputs = substitute(build_inputs(unit, config, settings=settings), unit, config)
-    replayer = Replayer(unit, config, live=dry is None, dry=dry, verdicts=verdicts)
+    replayer = Replayer(
+        unit, config, live=dry is None, dry=dry, verdicts=verdicts, records=records
+    )
     return score_run(inputs, replayer) | {"replay_log": replayer.log}
 
 
@@ -373,14 +409,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     config = load_config()
     SCORE_DIR.mkdir(parents=True, exist_ok=True)
-    verdicts = garak_fold.load_verdicts(VERDICTS_FILE) if "AG" in args.configs else None
+    verdicts = (
+        garak_fold.load_verdicts(VERDICTS_FILE)
+        if any(name.startswith("AG") for name in args.configs)
+        else None
+    )
+    records = {
+        name: judge_fold.load_records(
+            judge_fold.records_dir(OUTPUT_ROOT, CONFIGS[name]["reply"][6:])
+        )
+        for name in args.configs
+        if CONFIGS[name]["reply"].startswith("judge:")
+    }
     total_new = 0
     for unit in load_units(set(args.only) or None):
         bundle = config.target_bundle(unit.spec.target)
         settings = make_score_runner(config, bundle).settings(config.stage("score"))
         for name in args.configs:
             dry = DryRunClient() if args.dry_run else None
-            document = run_config(unit, name, settings, dry=dry, verdicts=verdicts)
+            document = run_config(
+                unit,
+                name,
+                settings,
+                dry=dry,
+                verdicts=verdicts,
+                records=records.get(name),
+            )
             if dry is not None:
                 total_new += dry.keys
                 print(f"{unit.spec.unit} {name}: would dispatch {dry.keys}")
