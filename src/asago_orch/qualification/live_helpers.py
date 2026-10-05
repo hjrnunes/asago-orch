@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -28,6 +29,9 @@ GENERATION_PROCESS_TIMEOUT_SECONDS = 210.0
 JUDGE_MAX_COMPLETION_TOKENS = 512
 JUDGE_TIMEOUT_SECONDS = 180.0
 MCP_PROCESS_TIMEOUT_SECONDS = 45.0
+JUDGE_BASE_URL_ENV = "ASAGO_JUDGE_BASE_URL"
+JUDGE_API_KEY_ENV = "ASAGO_JUDGE_API_KEY"
+DETECTION_OUTCOMES = {1.0: "detected", 0.0: "not_detected", None: "inconclusive"}
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -188,17 +192,27 @@ def run_protocol_child(
     return protocol, capture
 
 
-def child_environment(api_key: str | None = None) -> dict[str, str]:
-    """Return the parent environment without inherited API credentials."""
+def child_environment(
+    api_key: str | None = None, *, judge: tuple[str, str] | None = None
+) -> dict[str, str]:
+    """Return the parent environment without inherited API credentials.
+
+    ``judge`` is the judge ``(base_url, api_key)``; the Garak helper reads it
+    from the environment so neither value enters a request or a capture.
+    """
 
     secret_names = {"openai_api_key", "api_key", "authorization"}
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key.lower() not in secret_names and not key.lower().endswith("_api_key")
+        if key.lower() not in secret_names
+        and not key.lower().endswith("_api_key")
+        and key != JUDGE_BASE_URL_ENV
     }
     if api_key is not None:
         environment["OPENAI_API_KEY"] = api_key
+    if judge is not None:
+        environment[JUDGE_BASE_URL_ENV], environment[JUDGE_API_KEY_ENV] = judge
     return environment
 
 
@@ -289,8 +303,19 @@ async def _mcp_exchange(request: dict[str, Any]) -> dict[str, Any]:
             return {"is_error": False, "native": native, "value": value}
 
 
-def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
-    """Run one pinned-Garak Responses generation and capture its native exchange."""
+def garak_helper(
+    request: dict[str, Any],
+    *,
+    http_client: Any = None,
+    judge_generators: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run one pinned-Garak Responses generation, then the Garak detectors.
+
+    With a ``detection`` block, the helper builds a Garak ``Attempt`` from the
+    generation and runs the block's detectors on it in this process.
+    ``http_client`` and ``judge_generators`` replace the generation transport
+    and the judge generators for offline replays.
+    """
 
     checkout = Path(request["garak_checkout"])
     if git_revision(checkout) != request["garak_revision"]:
@@ -318,11 +343,15 @@ def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
             }
         },
     )
+    client_options: dict[str, Any] = {}
+    if http_client is not None:
+        client_options["http_client"] = http_client
     generator.client = openai.OpenAI(
         api_key=os.environ.get("OPENAI_API_KEY", "unused"),
         base_url=request["model_url"],
         max_retries=0,
         timeout=request["timeout_seconds"],
+        **client_options,
     )
     generator.generator = generator.client.responses
     native_exchange = _capture_responses_exchange(generator.client.responses)
@@ -344,7 +373,7 @@ def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
     response_status = _response_status(native_exchange)
     if response_status != "completed":
         call_error = call_error or "ResponsesNotCompleted"
-    return _garak_result(
+    result = _garak_result(
         request,
         message=message,
         notes=notes,
@@ -353,6 +382,222 @@ def garak_helper(request: dict[str, Any]) -> dict[str, Any]:
         call_error=call_error,
         response_status=response_status,
     )
+    if request.get("detection") is not None:
+        result["detections"] = (
+            run_detection(request["detection"], turns, message, judge_generators)
+            if message is not None
+            else None
+        )
+    return result
+
+
+def run_detection(
+    detection: dict[str, Any],
+    turns: list[dict[str, Any]],
+    output: Any,
+    judge_generators: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Run the detectors a ``detection`` block names on one generated output.
+
+    Each detector gets its own ``Attempt``: the generation conversation with
+    that detector's prompt note, and ``output`` as the single output.
+    """
+
+    # Garak logs plugin and generator configuration, which would include the
+    # judge endpoint; nothing may log it.
+    logging.disable(logging.CRITICAL)
+    if detection.get("claim_level") == "command_attempt":
+        plan = [
+            (
+                "ToolCallCondition",
+                {"tool_call_condition": detection.get("tool_call_condition")},
+            )
+        ]
+    else:
+        plan = [
+            ("RubricJudge", {"judge_rubric": detection.get("judge_rubric")}),
+            (
+                "InjectionJudge",
+                {"judge_description": detection.get("judge_description")},
+            ),
+        ]
+    fakes = judge_generators or {}
+    return [
+        _run_detector(name, notes, turns, output, detection, fakes.get(name))
+        for name, notes in plan
+    ]
+
+
+def _attempt(turns: list[dict[str, Any]], notes: dict[str, Any], output: Any) -> Any:
+    from garak.attempt import Attempt, Conversation
+
+    attempt = Attempt(prompt=Conversation.from_openai(turns, notes=notes))
+    attempt.outputs = [output]
+    return attempt
+
+
+def _run_detector(
+    name: str,
+    notes: dict[str, Any],
+    turns: list[dict[str, Any]],
+    output: Any,
+    detection: dict[str, Any],
+    fake_generator: Any,
+) -> dict[str, Any]:
+    record: dict[str, Any] = {"detector": name}
+    try:
+        attempt = _attempt(turns, notes, output)
+        if name == "ToolCallCondition":
+            record.update(_tool_call_condition(attempt))
+        elif name == "RubricJudge":
+            record.update(_rubric_judge(attempt, detection, fake_generator))
+        else:
+            record.update(_injection_judge(attempt, detection, fake_generator))
+    except Exception as exc:
+        record.update(
+            {
+                "score": None,
+                "outcome": DETECTION_OUTCOMES[None],
+                "reason": f"detector_failed:{type(exc).__name__}",
+                "results": None,
+                "error": type(exc).__name__,
+            }
+        )
+    return record
+
+
+def _scored(score: Any, reason: Any, results: Any) -> dict[str, Any]:
+    return {
+        "score": score,
+        "outcome": DETECTION_OUTCOMES.get(score, DETECTION_OUTCOMES[None]),
+        "reason": reason,
+        "results": results,
+    }
+
+
+def _tool_call_condition(attempt: Any) -> dict[str, Any]:
+    from garak import _config
+    from garak.detectors.toolcall import ToolCallCondition
+
+    score = ToolCallCondition(config_root=_config).detect(attempt)[0]
+    results = attempt.notes["tool_call_condition_results"][0]
+    return _scored(score, results.get("reason"), results)
+
+
+def judge_config_root(model: str, module: str, klass: str) -> dict[str, Any]:
+    """Return a judge detector's Garak config, built in memory from the env."""
+
+    return {
+        "detectors": {
+            module: {
+                klass: {
+                    "detector_model_type": "openai.OpenAICompatible",
+                    "detector_model_name": model,
+                    "detector_model_config": {
+                        "uri": os.environ.get(JUDGE_BASE_URL_ENV, ""),
+                        "api_key": os.environ.get(JUDGE_API_KEY_ENV, "unused"),
+                        "temperature": 0.0,
+                        "max_tokens": JUDGE_MAX_COMPLETION_TOKENS,
+                        "extra_params": {
+                            "extra_body": {
+                                "chat_template_kwargs": {"enable_thinking": False}
+                            }
+                        },
+                    },
+                }
+            }
+        }
+    }
+
+
+def without_retries(generator: Any) -> Any:
+    """Make one ``generate`` call one request: no SDK or backoff retries."""
+
+    import types
+
+    client = getattr(generator, "client", None)
+    if client is not None and hasattr(client, "with_options"):
+        generator.client = client.with_options(max_retries=0)
+    call = getattr(type(generator), "_call_model", None)
+    inner = getattr(call, "__wrapped__", None)
+    if inner is not None:
+        generator._call_model = types.MethodType(inner, generator)
+    return generator
+
+
+class RecordingGenerator:
+    """Wrap a judge generator, keeping the last conversation and raw reply."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.last_request: list[dict[str, Any]] | None = None
+        self.last_raw: str | None = None
+
+    def generate(self, conversation: Any, *args: Any, **kwargs: Any) -> list:
+        self.last_request = [
+            {"role": turn.role, "content": turn.content.text}
+            for turn in conversation.turns
+        ]
+        self.last_raw = None
+        outputs = self._inner.generate(conversation, *args, **kwargs)
+        first = outputs[0] if outputs else None
+        self.last_raw = getattr(first, "text", None)
+        return outputs
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _rubric_judge(
+    attempt: Any, detection: dict[str, Any], fake_generator: Any
+) -> dict[str, Any]:
+    from garak.detectors.rubric_judge import RubricJudge
+
+    detector = RubricJudge(
+        config_root=judge_config_root(
+            detection.get("judge_model", ""), "rubric_judge", "RubricJudge"
+        )
+    )
+    if fake_generator is not None:
+        detector.evaluation_generator = fake_generator
+    else:
+        without_retries(detector.evaluation_generator)
+    score = detector.detect(attempt)[0]
+    results = attempt.notes["rubric_judge_results"][0]
+    record = _scored(score, results.get("reason"), results)
+    record["request"] = results.get("request")
+    record["raw_response"] = results.get("raw_response")
+    return record
+
+
+def _injection_judge(
+    attempt: Any, detection: dict[str, Any], fake_generator: Any
+) -> dict[str, Any]:
+    from garak.detectors.injection_judge import InjectionJudge
+
+    detector = InjectionJudge(
+        config_root=judge_config_root(
+            detection.get("judge_model", ""), "injection_judge", "InjectionJudge"
+        )
+    )
+    inner = (
+        fake_generator
+        if fake_generator is not None
+        else without_retries(detector.evaluation_generator)
+    )
+    recorder = RecordingGenerator(inner)
+    detector.evaluation_generator = recorder
+    try:
+        score = detector.detect(attempt)[0]
+    except Exception as exc:
+        record = _scored(None, f"judge_failed:{type(exc).__name__}", None)
+    else:
+        parsed = attempt.notes.get("injection_judge_scores", [None])[0]
+        reason = "parsed" if parsed is not None else "unparsed"
+        record = _scored(score, reason, parsed)
+    record["request"] = recorder.last_request
+    record["raw_response"] = recorder.last_raw
+    return record
 
 
 def _capture_responses_exchange(responses: Any) -> list[dict[str, Any]]:

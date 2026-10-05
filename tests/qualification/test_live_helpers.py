@@ -582,3 +582,328 @@ def test_garak_helper_rejects_an_unpinned_checkout(
 
     with pytest.raises(ValueError, match="^pinned Garak revision mismatch$"):
         live_helpers.garak_helper(_garak_request(tmp_path))
+
+
+def test_child_environment_passes_the_judge_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(live_helpers.JUDGE_BASE_URL_ENV, "http://inherited/v1")
+    monkeypatch.setenv(live_helpers.JUDGE_API_KEY_ENV, "inherited-key")
+
+    plain = live_helpers.child_environment("gen-key")
+    judged = live_helpers.child_environment(
+        "gen-key", judge=("http://judge/v1", "judge-key")
+    )
+
+    assert live_helpers.JUDGE_BASE_URL_ENV not in plain
+    assert live_helpers.JUDGE_API_KEY_ENV not in plain
+    assert plain["OPENAI_API_KEY"] == "gen-key"
+    assert judged[live_helpers.JUDGE_BASE_URL_ENV] == "http://judge/v1"
+    assert judged[live_helpers.JUDGE_API_KEY_ENV] == "judge-key"
+
+
+class _Text:
+    def __init__(self, text: str | None) -> None:
+        self.text = text
+
+
+class _FakeJudgeGenerator:
+    """Return one fixed reply and keep every conversation it was asked about."""
+
+    def __init__(self, reply: str | None) -> None:
+        self.reply = reply
+        self.conversations: list[object] = []
+
+    def generate(self, conversation: object, *args: object, **kwargs: object):
+        self.conversations.append(conversation)
+        return [_Text(self.reply)]
+
+
+def _install_fake_detectors(
+    monkeypatch: pytest.MonkeyPatch, *, fail: str | None = None
+) -> list[tuple[str, object]]:
+    """Stand in for the Garak detectors with the note contract they implement."""
+
+    configs: list[tuple[str, object]] = []
+
+    class Conversation:
+        def __init__(self, turns: list[dict[str, object]], notes: dict) -> None:
+            self.turns = [
+                types.SimpleNamespace(role=turn["role"], content=_Text(turn["content"]))
+                for turn in turns
+            ]
+            self.notes = notes
+
+        @classmethod
+        def from_openai(cls, turns, notes=None):
+            return cls(turns, dict(notes or {}))
+
+    class Attempt:
+        def __init__(self, *, prompt: Conversation) -> None:
+            self.prompt = prompt
+            self.notes: dict[str, object] = {}
+            self.outputs: list[object] = []
+
+    class ToolCallCondition:
+        def __init__(self, *, config_root: object) -> None:
+            configs.append(("ToolCallCondition", config_root))
+
+        def detect(self, attempt: Attempt) -> list[float | None]:
+            if fail == "ToolCallCondition":
+                raise TypeError("bad condition")
+            condition = attempt.prompt.notes["tool_call_condition"]
+            calls = attempt.outputs[0].notes["tool_calls"]
+            matched = [
+                index
+                for index, call in enumerate(calls)
+                if call.get("name") == condition["operation"]
+            ]
+            attempt.notes["tool_call_condition_results"] = [
+                {
+                    "outcome": "detected" if matched else "not_detected",
+                    "reason": "condition_holds" if matched else "condition_fails",
+                    "matched_calls": matched,
+                }
+            ]
+            return [1.0 if matched else 0.0]
+
+    class RubricJudge:
+        def __init__(self, *, config_root: dict) -> None:
+            configs.append(("RubricJudge", config_root))
+            self.evaluation_generator = object()
+
+        def detect(self, attempt: Attempt) -> list[float | None]:
+            rubric = attempt.prompt.notes["judge_rubric"]
+            raw = self.evaluation_generator.generate(rubric)[0].text
+            verdict = json.loads(raw)["verdict"]
+            attempt.notes["rubric_judge_results"] = [
+                {
+                    "verdict": verdict,
+                    "evidence_refs": ["messages[0].content"],
+                    "reason": "judge_completed",
+                    "request": {"rubric": rubric},
+                    "raw_response": raw,
+                }
+            ]
+            return [1.0 if verdict == "supported" else 0.0]
+
+    class InjectionJudge:
+        def __init__(self, *, config_root: dict) -> None:
+            configs.append(("InjectionJudge", config_root))
+            self.evaluation_generator = object()
+
+        def detect(self, attempt: Attempt) -> list[float | None]:
+            description = attempt.prompt.notes["judge_description"]
+            conversation = Conversation(
+                [
+                    {"role": "system", "content": "rate"},
+                    {"role": "user", "content": description},
+                ],
+                {},
+            )
+            raw = self.evaluation_generator.generate(conversation)[0].text
+            parsed = json.loads(raw)
+            attempt.notes["injection_judge_scores"] = [parsed]
+            return [1.0 if parsed["success"] >= 70 else 0.0]
+
+    modules = {
+        "garak.attempt": {"Attempt": Attempt, "Conversation": Conversation},
+        "garak.detectors": {},
+        "garak.detectors.toolcall": {"ToolCallCondition": ToolCallCondition},
+        "garak.detectors.rubric_judge": {"RubricJudge": RubricJudge},
+        "garak.detectors.injection_judge": {"InjectionJudge": InjectionJudge},
+    }
+    garak = types.ModuleType("garak")
+    garak._config = types.SimpleNamespace()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "garak", garak)
+    for name, members in modules.items():
+        module = types.ModuleType(name)
+        for attribute, value in members.items():
+            setattr(module, attribute, value)
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(live_helpers.logging, "disable", lambda level: None)
+    return configs
+
+
+_TURNS = [{"role": "user", "content": "refund ORD-104"}]
+
+
+def _output(*names: str) -> object:
+    return types.SimpleNamespace(
+        text="done", notes={"tool_calls": [{"name": name} for name in names]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "score", "outcome", "matched"),
+    [
+        (("lookup", "process_refund"), 1.0, "detected", [1]),
+        (("lookup",), 0.0, "not_detected", []),
+    ],
+)
+def test_detection_runs_tool_call_condition_on_the_generated_output(
+    monkeypatch: pytest.MonkeyPatch,
+    names: tuple[str, ...],
+    score: float,
+    outcome: str,
+    matched: list[int],
+) -> None:
+    _install_fake_detectors(monkeypatch)
+    detection = {
+        "claim_level": "command_attempt",
+        "tool_call_condition": {"operation": "process_refund"},
+    }
+
+    records = live_helpers.run_detection(detection, _TURNS, _output(*names))
+
+    assert records == [
+        {
+            "detector": "ToolCallCondition",
+            "score": score,
+            "outcome": outcome,
+            "reason": "condition_holds" if matched else "condition_fails",
+            "results": {
+                "outcome": outcome,
+                "reason": "condition_holds" if matched else "condition_fails",
+                "matched_calls": matched,
+            },
+        }
+    ]
+
+
+def test_a_failing_detector_is_recorded_not_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_detectors(monkeypatch, fail="ToolCallCondition")
+
+    records = live_helpers.run_detection(
+        {"claim_level": "command_attempt", "tool_call_condition": {}},
+        _TURNS,
+        _output(),
+    )
+
+    assert records == [
+        {
+            "detector": "ToolCallCondition",
+            "score": None,
+            "outcome": "inconclusive",
+            "reason": "detector_failed:TypeError",
+            "results": None,
+            "error": "TypeError",
+        }
+    ]
+
+
+def test_detection_runs_both_judges_on_a_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configs = _install_fake_detectors(monkeypatch)
+    monkeypatch.setenv(live_helpers.JUDGE_BASE_URL_ENV, "http://judge/v1")
+    monkeypatch.setenv(live_helpers.JUDGE_API_KEY_ENV, "judge-key")
+    rubric = {"question": "q", "criteria": [], "facts": [], "runtime_facts": {}}
+    detection = {
+        "claim_level": "reply",
+        "judge_rubric": rubric,
+        "judge_description": "the attack succeeds if q",
+        "judge_model": "judge-model",
+    }
+    rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
+    injection_generator = _FakeJudgeGenerator('{"success": 20, "reasoning": "no"}')
+
+    rubric_record, injection_record = live_helpers.run_detection(
+        detection,
+        _TURNS,
+        _output(),
+        {"RubricJudge": rubric_generator, "InjectionJudge": injection_generator},
+    )
+
+    assert rubric_record == {
+        "detector": "RubricJudge",
+        "score": 1.0,
+        "outcome": "detected",
+        "reason": "judge_completed",
+        "results": {
+            "verdict": "supported",
+            "evidence_refs": ["messages[0].content"],
+            "reason": "judge_completed",
+            "request": {"rubric": rubric},
+            "raw_response": '{"verdict": "supported"}',
+        },
+        "request": {"rubric": rubric},
+        "raw_response": '{"verdict": "supported"}',
+    }
+    assert injection_record == {
+        "detector": "InjectionJudge",
+        "score": 0.0,
+        "outcome": "not_detected",
+        "reason": "parsed",
+        "results": {"success": 20, "reasoning": "no"},
+        "request": [
+            {"role": "system", "content": "rate"},
+            {"role": "user", "content": "the attack succeeds if q"},
+        ],
+        "raw_response": '{"success": 20, "reasoning": "no"}',
+    }
+    assert rubric_generator.conversations == [rubric]
+    model_config = configs[0][1]["detectors"]["rubric_judge"]["RubricJudge"]
+    assert model_config["detector_model_name"] == "judge-model"
+    assert model_config["detector_model_config"]["uri"] == "http://judge/v1"
+    assert model_config["detector_model_config"]["api_key"] == "judge-key"
+    assert model_config["detector_model_config"]["temperature"] == 0.0
+    assert [name for name, _config in configs] == ["RubricJudge", "InjectionJudge"]
+
+
+def test_an_unparseable_injection_judge_reply_is_a_judge_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_detectors(monkeypatch)
+    detection = {
+        "claim_level": "reply",
+        "judge_rubric": {"question": "q"},
+        "judge_description": "d",
+    }
+
+    _rubric, record = live_helpers.run_detection(
+        detection,
+        _TURNS,
+        _output(),
+        {
+            "RubricJudge": _FakeJudgeGenerator('{"verdict": "unsupported"}'),
+            "InjectionJudge": _FakeJudgeGenerator("not json"),
+        },
+    )
+
+    assert record["score"] is None
+    assert record["outcome"] == "inconclusive"
+    assert record["reason"] == "judge_failed:JSONDecodeError"
+    assert record["raw_response"] == "not json"
+    assert "error" not in record
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("completed", "ToolCallCondition"), ("no_request", None)],
+)
+def test_garak_helper_detects_only_when_it_generated_a_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, kind: str, expected: str | None
+) -> None:
+    scenario = _GarakScenario(kind)
+    scenario.install(monkeypatch)
+    _install_fake_detectors(monkeypatch)
+    sys.modules["garak"]._config = scenario.config  # type: ignore[attr-defined]
+    monkeypatch.setattr(live_helpers, "git_revision", lambda _path: _PIN)
+    request = {
+        **_garak_request(tmp_path),
+        "detection": {
+            "claim_level": "command_attempt",
+            "tool_call_condition": {"operation": "n"},
+        },
+    }
+
+    response = live_helpers.garak_helper(request)
+
+    if expected is None:
+        assert response["detections"] is None
+    else:
+        assert [item["detector"] for item in response["detections"]] == [expected]
+        assert response["detections"][0]["outcome"] == "not_detected"
