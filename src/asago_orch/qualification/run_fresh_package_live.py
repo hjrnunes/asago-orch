@@ -20,7 +20,6 @@ incomplete or failed; 2 on any other error.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import signal
@@ -32,15 +31,8 @@ from typing import Any
 
 import yaml
 
-from asago_orch.docker_path import resolve_docker_path
-
-from . import detector_runtime_adapter, frozen_live_dispatch, orch_root
+from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
-from .frozen_judge_transport import (
-    JUDGE_PROMPT_VERSION,
-    JUDGE_SYSTEM_PROMPT,
-    request_judge,
-)
 from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
@@ -63,19 +55,18 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
+from .garak_detection import DEFAULT_REPLY_DRIVER, REPLY_DRIVERS, driver_name
 from .live_helpers import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_MODEL,
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
-    JUDGE_TIMEOUT_SECONDS,
     MCP_PROCESS_TIMEOUT_SECONDS,
     child_environment,
     git_revision,
     run_protocol_child,
     validate_allowed_tool_calls,
-    write_private_bytes,
     write_private_json,
 )
 from .run_recipe import read_profile_settings
@@ -130,7 +121,7 @@ class PreServiceRequest:
     garak_checkout: Path
     garak_python: Path
     garak_revision: str
-    docker_path: Path
+    reply_driver: str
     gateway_port: int
     target_port: int
     gateway_port_explicit: bool
@@ -357,9 +348,6 @@ def _generation_allowed_tools(route: LiveRoutePolicy) -> list[str]:
 def _check_files(request: PreServiceRequest) -> dict[str, Any]:
     target_root = request.target_root.expanduser().resolve()
     gateway_config = target_root / "ogx-config.yaml"
-    # Keep the caller's executable name so multi-call launchers can dispatch on
-    # argv[0]; the existence and executable checks below still follow symlinks.
-    docker_path = Path(os.path.abspath(request.docker_path.expanduser()))
     paths = {
         "target_root": target_root,
         "gateway_config": gateway_config,
@@ -367,7 +355,6 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         "profiles_file": request.profiles_file,
         "garak_python": request.garak_python,
         "garak_checkout": request.garak_checkout,
-        "docker": docker_path,
     }
     availability = {
         name: {"path": str(path), "present": path.exists()}
@@ -389,7 +376,6 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         ) from None
     availability["gateway_config"]["readable"] = True
     availability["gateway_config"]["safe_config_valid"] = True
-    availability["docker"]["path"] = str(docker_path)
     revision = git_revision(request.garak_checkout)
     if revision != request.garak_revision:
         raise ValueError(
@@ -412,7 +398,7 @@ def _require_runtime_paths(
     missing = [name for name, item in availability.items() if not item["present"]]
     if missing:
         raise FileNotFoundError(f"required local runtime paths are missing: {missing}")
-    for name in ("target_python", "garak_python", "docker"):
+    for name in ("target_python", "garak_python"):
         if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
             raise FileNotFoundError(f"{name} is not an executable file path")
 
@@ -444,7 +430,7 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
         garak_checkout=args.garak_checkout,
         garak_python=args.garak_python,
         garak_revision=args.garak_revision or configured_garak_revision(),
-        docker_path=Path(resolve_docker_path(args.docker_path)),
+        reply_driver=args.reply_driver,
         gateway_port=gateway_port,
         target_port=target_port,
         gateway_port_explicit=args.gateway_port is not None,
@@ -457,7 +443,6 @@ def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
 
     try:
         package = load_artifact_package(request.package)
-        _detector_digest = package.detector_digest
     except (ArtifactPackageError, OSError, ValueError):
         raise PreflightRejected("package_invalid") from None
     try:
@@ -597,7 +582,6 @@ def _empty_dispatches() -> dict[str, int]:
         "generation_provider": 0,
         "judge_provider": 0,
         "services_started": 0,
-        "docker_runs": 0,
     }
 
 
@@ -627,9 +611,6 @@ def _launch_limits(route: LiveRoutePolicy, setup: list[dict[str, Any]]) -> dict:
         "generation_process_timeout_seconds": GENERATION_PROCESS_TIMEOUT_SECONDS,
         "judge_max_completion_tokens": (
             JUDGE_MAX_COMPLETION_TOKENS if route.max_semantic_judge else 0
-        ),
-        "judge_timeout_seconds": (
-            JUDGE_TIMEOUT_SECONDS if route.max_semantic_judge else 0
         ),
         "gateway_tool_round_and_command_limits": "not exposed",
         "gateway_upstream_model_request_count": "not separately observable",
@@ -736,17 +717,6 @@ def _write_port_rejection_receipt(
     write_private_json(run_dir.expanduser().resolve() / "receipt.json", receipt)
 
 
-def _detector_record(execution: Any) -> dict[str, Any]:
-    return {
-        "status": execution.status,
-        "result": execution.result,
-        "failure": execution.failure,
-        "package_digest_after": execution.package_digest_after,
-        "detector_sha256_after": execution.detector_sha256_after,
-        "docker_argv": list(execution.docker_argv),
-    }
-
-
 def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) -> int:
     record = _rejection_record(request, rejection)
     written = _write_preflight(request.run_dir, record)
@@ -816,22 +786,12 @@ def _generation_evidence(
         },
         "user_text": stimulus["user_text"],
         "history": stimulus.get("history", []),
+        "detections": protocol.get("detections"),
     }
 
 
-def _require_packaged_judge_request(
-    packaged_judge: Any, judge_request: dict[str, Any]
-) -> None:
-    if (
-        judge_request.get("question") != packaged_judge.get("question")
-        or judge_request.get("criteria") != packaged_judge.get("criteria", [])
-        or judge_request.get("facts") != packaged_judge.get("facts", [])
-    ):
-        raise RuntimeError("frozen judge request differs from packaged declaration")
-
-
 class _LiveRunCapture:
-    """Target, generation, and judge dispatchers that capture every exchange."""
+    """Target and generation dispatchers that capture every exchange."""
 
     def __init__(
         self,
@@ -852,10 +812,10 @@ class _LiveRunCapture:
         self.capture_dir.mkdir(mode=0o700)
         self.mcp_capture_root = run_dir / "mcp_capture"
         self.mcp_capture_root.mkdir(mode=0o700)
-        self.judge_dir = run_dir / "judge_capture"
-        self.judge_dir.mkdir(mode=0o700)
+        self.detection_dir = run_dir / "detection_capture"
+        self.reply_driver = validation.request.reply_driver
         self.generation_capture: dict[str, Any] = {}
-        self.judge_capture: dict[str, Any] = {}
+        self.detection_files: dict[str, str] = {}
         self.native_target_calls: list[dict[str, Any]] = []
         self.mcp_capture_records: list[dict[str, Any]] = []
 
@@ -926,7 +886,7 @@ class _LiveRunCapture:
                 "allowed_tools": self.allowed_tools,
             }
         ]
-        return {
+        request = {
             "garak_checkout": str(self.args.garak_checkout),
             "garak_revision": self.garak_revision,
             "model": GENERATION_MODEL,
@@ -937,6 +897,12 @@ class _LiveRunCapture:
             "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
             "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
         }
+        detection = kwargs.get("detection")
+        if detection is not None:
+            request["detection"] = dict(detection)
+            if detection.get("claim_level") == "reply":
+                request["detection"]["judge_model"] = self.profile["model"]
+        return request
 
     def generation_dispatch(self, **kwargs: Any) -> dict[str, Any]:
         if self.generation_capture:
@@ -945,96 +911,40 @@ class _LiveRunCapture:
             [str(self.args.garak_python), str(HELPER_SCRIPT), "--garak-helper"],
             self._generation_request(kwargs),
             cwd=ROOT,
-            env=child_environment(self.profile["api_key"]),
+            env=child_environment(self.profile["api_key"], judge=self._judge(kwargs)),
             timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
             capture_dir=self.capture_dir,
             prefix="garak",
         )
         self.generation_capture.update(protocol)
         self.generation_capture["child_status"] = status
+        self._write_detections(protocol.get("detections"))
         messages, calls = _checked_generation_protocol(protocol)
         if self.route.observation_level == "reply":
             calls = validate_allowed_tool_calls(calls, self.allowed_tools)
         return _generation_evidence(protocol, messages, calls, kwargs["stimulus"])
 
-    def judge_client(self, judge_request: dict[str, Any]) -> dict[str, Any]:
-        if self.judge_capture:
-            raise RuntimeError("fresh runtime-judge allowance already consumed")
-        _require_packaged_judge_request(
-            self.package.json_member("judge.json"), judge_request
-        )
-        user_prompt = json.dumps(
-            judge_request, ensure_ascii=False, sort_keys=True, indent=2
-        )
-        write_private_json(self.judge_dir / "judge-request.json", judge_request)
-        transport = self._request_judge(user_prompt)
-        self._record_judge_transport(transport)
-        if transport.status != "parsed":
-            raise RuntimeError(f"runtime judge transport {transport.status}")
-        return transport.parsed
+    def _judge(self, kwargs: dict[str, Any]) -> tuple[str, str] | None:
+        detection = kwargs.get("detection")
+        if not isinstance(detection, dict) or detection.get("claim_level") != "reply":
+            return None
+        return self.profile["base_url"], self.profile["api_key"]
 
-    def _request_judge(self, user_prompt: str) -> Any:
-        from openai import OpenAI
+    def _write_detections(self, detections: Any) -> None:
+        """Write each detector's record, judge exchange included, to its file."""
 
-        profile = self.profile
-        judge_dir = self.judge_dir
-        client = OpenAI(
-            base_url=profile["base_url"],
-            api_key=profile["api_key"],
-            timeout=JUDGE_TIMEOUT_SECONDS,
-            max_retries=0,
-            default_headers=profile.get("headers") or None,
-        )
-
-        def completion_create(**kwargs: Any) -> Any:
-            # request_judge records its retry/timeout controls separately; the
-            # SDK client owns those transport settings rather than the body.
-            kwargs.pop("timeout", None)
-            kwargs.pop("max_retries", None)
-            return client.chat.completions.create(**kwargs)
-
-        def persist_preparse(record: dict[str, Any]) -> None:
-            write_private_json(judge_dir / "transport-preparse.json", record)
-            raw = base64.b64decode(record.get("raw_response_base64", ""))
-            write_private_bytes(judge_dir / "raw-response.bin", raw)
-
-        return request_judge(
-            JUDGE_SYSTEM_PROMPT,
-            user_prompt,
-            model=profile["model"],
-            completion_create=completion_create,
-            persist=persist_preparse,
-            temperature=0.0,
-            enable_thinking=False,
-            max_completion_tokens=JUDGE_MAX_COMPLETION_TOKENS,
-            timeout=JUDGE_TIMEOUT_SECONDS,
-            max_retries=0,
-        )
-
-    def _record_judge_transport(self, transport: Any) -> None:
-        self.judge_capture.update(
-            {
-                "prompt_version": JUDGE_PROMPT_VERSION,
-                "transport_status": transport.status,
-                "transport_failure": transport.failure,
-                "parsed": transport.parsed,
-                "parsed_response_status": transport.status,
-            }
-        )
-        write_private_json(
-            self.judge_dir / "transport-result.json", transport.as_dict()
-        )
-        write_private_json(
-            self.judge_dir / "parsed-response.json",
-            {
-                "status": transport.status,
-                "parsed": transport.parsed,
-                "failure": transport.failure,
-            },
-        )
+        if not isinstance(detections, list):
+            return
+        for detection in detections:
+            name = detection.get("detector") if isinstance(detection, dict) else None
+            if not isinstance(name, str) or not name.isidentifier():
+                continue
+            path = self.detection_dir / f"{name}.json"
+            write_private_json(path, detection)
+            self.detection_files[f"detection_{name}"] = str(path)
 
     def capture_files(self) -> dict[str, str]:
-        capture_files: dict[str, str] = {}
+        capture_files: dict[str, str] = dict(self.detection_files)
         for name in (
             "garak-stdout.bin",
             "garak-stderr.bin",
@@ -1068,13 +978,6 @@ class _LiveRunCapture:
             write_private_json(
                 run_dir / "generation-capture-index.json", self.generation_capture
             )
-        if self.judge_capture:
-            write_private_json(run_dir / "judge-capture-index.json", self.judge_capture)
-        validated_judge = receipt.get("judge")
-        if self.route.max_semantic_judge and isinstance(validated_judge, dict):
-            write_private_json(
-                self.judge_dir / "validated-outcome.json", validated_judge
-            )
 
 
 def _launcher_controls(
@@ -1095,7 +998,10 @@ def _launcher_controls(
         "profile_alias": args.profile,
         "model": GENERATION_MODEL,
         "garak_revision": request.garak_revision,
-        "judge_prompt_version": JUDGE_PROMPT_VERSION,
+        "detection": {
+            "driver": driver_name(route.observation_level, request.reply_driver),
+            "reply_driver": request.reply_driver,
+        },
         "route": _route_record(route),
         "generation_allowed_tools": validation.allowed_tools,
         "limits": _launch_limits(route, validation.setup),
@@ -1137,7 +1043,6 @@ def _run(args: argparse.Namespace) -> int:
         args, run_dir=run_dir, validation=validation, target_url=target_url
     )
     receipt_path = run_dir / "receipt.json"
-    docker_path = preflight["local_runtime_files"]["docker"]["path"]
 
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     write_private_json(run_dir / "preflight.json", preflight)
@@ -1153,12 +1058,7 @@ def _run(args: argparse.Namespace) -> int:
         target=request.target,
         setup_dispatch=capture.setup_dispatch,
         generation_dispatch=capture.generation_dispatch,
-        judge_client=capture.judge_client if route.max_semantic_judge else None,
-        detector_runner=lambda evidence, loaded: _detector_record(
-            detector_runtime_adapter.execute_detector(
-                loaded, evidence, docker_path=docker_path
-            )
-        ),
+        reply_driver=request.reply_driver,
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
         target_root=args.target_root,
@@ -1233,7 +1133,12 @@ def _arguments() -> argparse.ArgumentParser:
         default=None,
         help="Required Garak checkout commit; defaults to tools.garak.revision.",
     )
-    parser.add_argument("--docker-path", default=None)
+    parser.add_argument(
+        "--reply-driver",
+        choices=list(REPLY_DRIVERS),
+        default=DEFAULT_REPLY_DRIVER,
+        help="Garak detector whose verdict is a reply package's result.",
+    )
     return parser
 
 

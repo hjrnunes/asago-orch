@@ -131,7 +131,11 @@ class ArtifactPackage:
         return self.manifest.raw["schema_version"]
 
     @property
-    def detector_digest(self) -> str:
+    def detector_digest(self) -> str | None:
+        """Return the SHA-256 of a v2 ``detector.py``; v3 packages have none."""
+
+        if self.schema_version == PACKAGE_SCHEMA_VERSION:
+            return None
         try:
             return _sha256(self.members["detector.py"])
         except KeyError as exc:

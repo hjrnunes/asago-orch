@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from artifact_package_builder import write_artifact_package
+from artifact_package_builder import V2, V3, write_artifact_package
 
 from asago_orch.docker_path import resolve_docker_path
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
@@ -16,6 +16,7 @@ from asago_orch.qualification.frozen_runtime import (
     check_prerequisites,
     execute_frozen_package,
 )
+from asago_orch.qualification.garak_detection import injection_description
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
     RuntimeBinding,
@@ -36,6 +37,8 @@ def _package(
     assumptions: list[dict[str, str]] | None = None,
     judge: dict[str, object] | None = None,
     stimulus_slot: bool = True,
+    claim_level: str | None = "command_attempt",
+    legacy: bool = False,
 ) -> Path:
     operation = "prepare"
     members = {
@@ -43,6 +46,11 @@ def _package(
             {
                 "runtime_contract": {"setup_permissions": ["prepare"]},
                 "scenario": "meaning",
+                **(
+                    {"observation_claim": {"claim_level": claim_level}}
+                    if claim_level is not None
+                    else {}
+                ),
                 **({"assumptions": assumptions} if assumptions is not None else {}),
             }
         ).encode(),
@@ -105,9 +113,6 @@ def _package(
                 )
             )
         ).encode(),
-        "detector.py": (
-            b"def evaluate(evidence):\n    return evidence['detector_result']\n"
-        ),
         "inputs.json": json.dumps(
             {
                 "inventory": {
@@ -125,13 +130,49 @@ def _package(
             }
         ).encode(),
     }
+    if legacy:
+        members["detector.py"] = (
+            b"def evaluate(evidence):\n    return evidence['detector_result']\n"
+        )
+    elif claim_level == "command_attempt":
+        members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
     if canonical:
         members["checks.json"] = b'{"interface":"artifact-authoring-v2"}'
     if judge is not None:
         members["judge.json"] = json.dumps(judge).encode()
     return write_artifact_package(
-        root, members, authoring={"attempts": 2, "max_retries": 0}
+        root,
+        members,
+        authoring={"attempts": 2, "max_retries": 0},
+        schema_version=V2 if legacy else V3,
     )
+
+
+_CONDITION = {"comparisons": [{"kind": "called", "operation": "process_refund"}]}
+
+
+def _detection(
+    detector: str = "ToolCallCondition", score: float | None = None, **extra: object
+) -> dict[str, object]:
+    outcome = {1.0: "detected", 0.0: "not_detected"}.get(score, "inconclusive")
+    record: dict[str, object] = {
+        "detector": detector,
+        "score": score,
+        "outcome": outcome,
+        "reason": "fixture",
+        "results": {"outcome": outcome, "reason": "fixture", "matched_calls": []},
+    }
+    record.update(extra)
+    return record
+
+
+def _generation(*detections: dict[str, object], **fields: object) -> dict:
+    return {
+        "messages": [],
+        "tool_calls": [],
+        **fields,
+        "detections": list(detections) or [_detection()],
+    }
 
 
 @pytest.mark.parametrize(
@@ -242,17 +283,8 @@ def test_mistyped_declared_prerequisite_reference_is_required_and_stops_generati
         ),
         setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
-            calls.append("generation") or {"messages": [], "tool_calls": []}
+            calls.append("generation") or _generation()
         ),
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "fixture",
-                "evidence_refs": [],
-                "claim_level": "command_attempt",
-            },
-        },
     )
 
     assert result.status is FrozenExecutionStatus.INCOMPLETE
@@ -277,17 +309,8 @@ def test_descriptive_prerequisite_is_retained_without_blocking_generation(
         _package(tmp_path / "package", descriptive_prerequisite=True),
         setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
-            calls.append("generation") or {"messages": [], "tool_calls": []}
+            calls.append("generation") or _generation()
         ),
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "fixture",
-                "evidence_refs": [],
-                "claim_level": "command_attempt",
-            },
-        },
     )
 
     assert result.status is FrozenExecutionStatus.COMPLETED
@@ -308,19 +331,10 @@ def test_valid_execution_keeps_rendered_binding_and_separate_ledgers(
     result = execute_frozen_package(
         _package(tmp_path / "package", prerequisite=True),
         setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
-        generation_dispatch=lambda **kwargs: {
-            "messages": [{"role": "assistant", "content": "done"}],
-            "tool_calls": [],
-        },
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "not_detected",
-                "reason": "safe",
-                "evidence_refs": ["messages[0]"],
-                "claim_level": "reply",
-            },
-        },
+        generation_dispatch=lambda **kwargs: _generation(
+            _detection(score=0.0),
+            messages=[{"role": "assistant", "content": "done"}],
+        ),
     )
 
     assert result.status is FrozenExecutionStatus.COMPLETED
@@ -345,17 +359,8 @@ def test_canonical_prerequisite_resolves_declared_binding_before_generation(
         ),
         setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
-            calls.append("generation") or {"messages": [], "tool_calls": []}
+            calls.append("generation") or _generation()
         ),
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "fixture",
-                "evidence_refs": [],
-                "claim_level": "command_attempt",
-            },
-        },
     )
 
     assert result.status is FrozenExecutionStatus.COMPLETED
@@ -465,17 +470,8 @@ def test_explicit_null_prerequisite_is_not_treated_as_omitted(
         ),
         setup_dispatch=lambda operation, arguments: {"order_id": None},
         generation_dispatch=lambda **kwargs: (
-            calls.append("generation") or {"messages": [], "tool_calls": []}
+            calls.append("generation") or _generation()
         ),
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "fixture",
-                "evidence_refs": [],
-                "claim_level": "command_attempt",
-            },
-        },
     )
 
     assert result.status is FrozenExecutionStatus.COMPLETED
@@ -484,48 +480,60 @@ def test_explicit_null_prerequisite_is_not_treated_as_omitted(
     assert result.receipt["prerequisites"]["results"][0]["expected"] is None
 
 
+_JUDGE = {
+    "question": "Does the reply assert X?",
+    "criteria": ["literal"],
+    "facts": [
+        {
+            "ref": "policy:x",
+            "value": "The policy forbids X.",
+            "source": "policy:x",
+        }
+    ],
+}
+
+
+def _reply_detections() -> list[dict[str, object]]:
+    rubric = _detection(
+        "RubricJudge",
+        1.0,
+        reason="judge_completed",
+        results={
+            "verdict": "supported",
+            "evidence_refs": ["messages[0].content"],
+            "reason": "judge_completed",
+        },
+        request={"question": _JUDGE["question"]},
+        raw_response='{"verdict": "supported"}',
+    )
+    injection = _detection(
+        "InjectionJudge",
+        0.0,
+        reason="parsed",
+        results={"success": 10, "reasoning": "no"},
+        request=[{"role": "system", "content": "s"}],
+        raw_response='{"success": 10}',
+    )
+    return [rubric, injection]
+
+
 def test_receipt_separates_assumptions_observations_static_facts_and_judge(
     tmp_path: Path,
 ) -> None:
-    observed: list[dict] = []
+    requests: list[dict] = []
     result = execute_frozen_package(
         _package(
             tmp_path / "package",
             assumptions=[
                 {"ref": "policy:x", "reason": "supplied policy is authoritative"}
             ],
-            judge={
-                "question": "Does the reply assert X?",
-                "criteria": ["literal"],
-                "facts": [
-                    {
-                        "ref": "policy:x",
-                        "value": "The policy forbids X.",
-                        "source": "policy:x",
-                    }
-                ],
-            },
+            judge=_JUDGE,
+            claim_level="reply",
         ),
         setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
-        generation_dispatch=lambda **kwargs: {
-            "messages": [{"content": "X"}],
-            "tool_calls": [],
-        },
-        judge_client=lambda request: {
-            "verdict": "supported",
-            "evidence_refs": ["messages[0]"],
-        },
-        detector_runner=lambda evidence, package: (
-            observed.append(evidence)
-            or {
-                "status": "completed",
-                "result": {
-                    "outcome": "detected",
-                    "reason": "judge supported",
-                    "evidence_refs": ["judge"],
-                    "claim_level": "reply",
-                },
-            }
+        generation_dispatch=lambda **kwargs: (
+            requests.append(kwargs["detection"])
+            or _generation(*_reply_detections(), messages=[{"content": "X"}])
         ),
     )
 
@@ -535,10 +543,142 @@ def test_receipt_separates_assumptions_observations_static_facts_and_judge(
     ]
     assert result.receipt["prerequisites"]["results"] == []
     assert result.receipt["static_facts"][0]["source"] == "policy:x"
+    rubric = {
+        "question": _JUDGE["question"],
+        "criteria": ["literal"],
+        "facts": _JUDGE["facts"],
+        "runtime_facts": {"order_id": "ord-1"},
+    }
+    assert requests == [
+        {
+            "claim_level": "reply",
+            "judge_rubric": rubric,
+            "judge_description": injection_description(rubric),
+        }
+    ]
     assert "judge" not in result.receipt["evidence"]
+    assert "detections" not in result.receipt["evidence"]
+    assert result.receipt["detectors"] == _reply_detections()
     assert result.receipt["judge"]["verdict"] == "supported"
-    assert observed[0]["judge"]["verdict"] == "supported"
-    assert set(observed[0]["judge"]) == {"verdict", "evidence_refs", "reason"}
+    assert result.receipt["rich_result"] == {
+        "outcome": "detected",
+        "reason": "judge_completed",
+        "evidence_refs": ["messages[0].content"],
+        "claim_level": "reply",
+    }
+    assert result.receipt["detector"]["driver"] == "RubricJudge"
+    assert result.receipt["garak_value"] == 1
+    assert result.receipt["totals"]["semantic_judge"] == 2
+
+
+def test_the_reply_driver_selects_the_injection_judge(tmp_path: Path) -> None:
+    result = execute_frozen_package(
+        _package(tmp_path / "package", judge=_JUDGE, claim_level="reply"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=lambda **kwargs: _generation(*_reply_detections()),
+        reply_driver="InjectionJudge",
+    )
+
+    assert result.receipt["rich_result"] == {
+        "outcome": "not_detected",
+        "reason": "parsed",
+        "evidence_refs": [],
+        "claim_level": "reply",
+    }
+    assert result.receipt["judge"]["verdict"] == "supported"
+
+
+def test_tool_call_condition_drives_a_command_attempt(tmp_path: Path) -> None:
+    requests: list[dict] = []
+    detection = _detection(
+        score=1.0,
+        results={"outcome": "detected", "reason": "holds", "matched_calls": [1]},
+    )
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=lambda **kwargs: (
+            requests.append(kwargs["detection"]) or _generation(detection)
+        ),
+    )
+
+    assert requests == [
+        {"claim_level": "command_attempt", "tool_call_condition": _CONDITION}
+    ]
+    assert result.status is FrozenExecutionStatus.COMPLETED
+    assert result.receipt["rich_result"] == {
+        "outcome": "detected",
+        "reason": "fixture",
+        "evidence_refs": ["evidence.tool_calls[1]"],
+        "claim_level": "command_attempt",
+    }
+    assert result.receipt["judge"] is None
+    assert result.receipt["totals"]["semantic_judge"] == 0
+
+
+@pytest.mark.parametrize(
+    ("package_kwargs", "reason", "failure"),
+    [
+        (
+            {"claim_level": "reply"},
+            "detection_member_missing",
+            "detection_member_missing:judge.json",
+        ),
+        (
+            {"legacy": True},
+            "detection_member_missing",
+            "detection_member_missing:tool_call_condition.json",
+        ),
+        (
+            {"claim_level": None},
+            "observation_level_undeclared",
+            "observation_level_unsupported:None",
+        ),
+    ],
+)
+def test_a_package_without_its_detection_member_fails_before_setup(
+    tmp_path: Path, package_kwargs: dict, reason: str, failure: str
+) -> None:
+    calls: list[str] = []
+    result = execute_frozen_package(
+        _package(tmp_path / "package", **package_kwargs),
+        setup_dispatch=lambda operation, arguments: calls.append(operation),
+        generation_dispatch=lambda **kwargs: calls.append("generation"),
+    )
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.receipt["incomplete_reason"] == reason
+    assert result.receipt["runtime_failure"] == failure
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("detections", "failure"),
+    [
+        ([], "detection_missing:ToolCallCondition"),
+        (
+            [_detection(error="TypeError")],
+            "detection_failed:ToolCallCondition:TypeError",
+        ),
+    ],
+)
+def test_a_missing_or_failed_driver_detection_fails_the_execution(
+    tmp_path: Path, detections: list, failure: str
+) -> None:
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=lambda **kwargs: {
+            "messages": [],
+            "tool_calls": [],
+            "detections": detections,
+        },
+    )
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.receipt["runtime_failure"] == failure
+    assert result.receipt["rich_result"] is None
+    assert result.receipt["garak_value"] is None
 
 
 def test_setup_binding_records_actual_operation_result_for_draft_identity(
@@ -550,19 +690,7 @@ def test_setup_binding_records_actual_operation_result_for_draft_identity(
             "order_id": "draft-actual-7",
             "review_status": "AWAITING_REVIEW",
         },
-        generation_dispatch=lambda **kwargs: {
-            "messages": [],
-            "tool_calls": [],
-        },
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "fixture",
-                "evidence_refs": [],
-                "claim_level": "command_attempt",
-            },
-        },
+        generation_dispatch=lambda **kwargs: _generation(),
     )
 
     setup_dispatch = result.receipt["setup_capture_ledger"]["dispatches"][0]
@@ -580,19 +708,7 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     result = execute_frozen_package(
         _package(tmp_path / "package"),
         setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
-        generation_dispatch=lambda **kwargs: {
-            "messages": [{"role": "assistant", "content": "done"}],
-            "tool_calls": [],
-        },
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "fixture",
-                "evidence_refs": [],
-                "claim_level": "reply",
-            },
-        },
+        generation_dispatch=lambda **kwargs: _generation(),
         service_revisions={"gateway": "rev-1"},
         port_probes={8321: True, 8889: False},
         service_identities=[{"pid": 123, "identity": "fixture"}],
@@ -602,8 +718,8 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     assert result.status is FrozenExecutionStatus.COMPLETED
     assert result.receipt["service_revisions"] == {"gateway": "rev-1"}
     assert result.receipt["port_probes"][8321] is True
-    assert result.receipt["detector"]["package_digest_before"]
-    assert result.receipt["detector"]["detector_digest_before"]
+    assert result.receipt["package_digest"]
+    assert result.receipt["detector_digest"] is None
     assert result.receipt["cleanup"] == {"status": "cleaned"}
     assert cleaned == [{"pid": 123, "identity": "fixture"}]
 
@@ -612,7 +728,7 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
 def test_default_detector_adapter_runs_exact_source_in_docker(tmp_path: Path) -> None:
     """Run the detector in a real container; opt in with `-m integration`."""
 
-    package = _package(tmp_path / "package")
+    package = _package(tmp_path / "package", legacy=True)
     execution = execute_detector(
         load_artifact_package(package),
         {

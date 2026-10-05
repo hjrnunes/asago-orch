@@ -40,8 +40,20 @@ Execute uses this command for each `<SCN-ID>`:
   --target-python <target-python> \
   --garak-checkout <garak-checkout> \
   --garak-python <garak-python> \
-  --docker-path /usr/local/bin/docker
+  --garak-revision <tools.garak.revision> \
+  --reply-driver RubricJudge
 ```
+
+The Garak helper runs the package's detectors in-process right after its one
+generation, on the `Attempt` it just produced. A `command_attempt` package
+needs `tool_call_condition.json`, and `ToolCallCondition` decides its result.
+A `reply` package needs `judge.json`; the helper runs both `RubricJudge` and
+`InjectionJudge` on the reply, and `execute.settings.reply_driver` names the
+one whose verdict becomes `rich_result`. The judge endpoint and key reach the
+helper only through its environment. The receipt keeps every detector record
+under `detectors`, and the launcher writes each to
+`detection_capture/<detector>.json`. Execute does not run a package
+`detector.py` and does not need Docker.
 
 Score uses this command for each package:
 

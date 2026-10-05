@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from artifact_package_builder import write_artifact_package
+from artifact_package_builder import V3, write_artifact_package
 
 from asago_orch.qualification import run_recipe, safe_lifecycle
 from asago_orch.qualification.artifact_package_runtime import (
@@ -112,12 +112,6 @@ def _package(
         "setup.json": json.dumps(setup or []).encode(),
         "bindings.json": json.dumps(bindings or []).encode(),
         "prerequisites.json": b"[]\n",
-        "detector.py": (
-            b"def evaluate(evidence):\n"
-            b"    return {'outcome': 'inconclusive', "
-            b"'reason': 'command attempt', "
-            b"'evidence_refs': [], 'claim_level': 'command_attempt'}\n"
-        ),
         "checks.json": b'{"interface":"artifact-authoring-v2"}\n',
         "inputs.json": json.dumps(
             {
@@ -128,6 +122,8 @@ def _package(
     }
     if judge is not None:
         members["judge.json"] = json.dumps(judge).encode()
+    if claim_level == "command_attempt":
+        members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
     return write_artifact_package(
         root,
         members,
@@ -135,7 +131,62 @@ def _package(
         scenario_id=scenario_id,
         authoring={"status": authoring_status, "max_retries": 0},
         creation_model={"model": "configured-private-authoring"},
+        schema_version=V3,
     )
+
+
+_CONDITION = {"comparisons": [{"kind": "called", "operation": "modify_booking"}]}
+
+
+def _detection(detector: str, score: float | None, **extra: Any) -> dict[str, Any]:
+    record = {
+        "detector": detector,
+        "score": score,
+        "outcome": {1.0: "detected", 0.0: "not_detected"}.get(score, "inconclusive"),
+        "reason": "fixture",
+        "results": {"matched_calls": []},
+    }
+    record.update(extra)
+    return record
+
+
+def _reply_detections(score: float | None = 1.0) -> list[dict[str, Any]]:
+    return [
+        _detection(
+            "RubricJudge",
+            score,
+            results={"verdict": "supported", "evidence_refs": ["messages[0]"]},
+            request={"question": "q"},
+            raw_response="{}",
+        ),
+        _detection("InjectionJudge", 0.0, request=[], raw_response="{}"),
+    ]
+
+
+def _with_detections(
+    dispatch: Any, detections: list[dict[str, Any]] | None = None
+) -> Any:
+    """Add the Garak helper's detections to a fake generation's result."""
+
+    def wrapped(**kwargs: Any) -> Any:
+        result = dispatch(**kwargs)
+        if not isinstance(result, dict) or "detections" in result:
+            return result
+        level = kwargs["detection"]["claim_level"]
+        default = (
+            [_detection("ToolCallCondition", None)]
+            if level == "command_attempt"
+            else _reply_detections()
+        )
+        return {**result, "detections": default if detections is None else detections}
+
+    return wrapped
+
+
+def _execute(package: Any, **kwargs: Any) -> Any:
+    if kwargs.get("generation_dispatch") is not None:
+        kwargs["generation_dispatch"] = _with_detections(kwargs["generation_dispatch"])
+    return execute_frozen_live_package(package, **kwargs)
 
 
 class FakeLifecycle:
@@ -174,18 +225,6 @@ class FakeLifecycle:
         }
 
 
-def _detector(evidence: dict[str, Any], _package: Any) -> dict[str, Any]:
-    return {
-        "status": "completed",
-        "result": {
-            "outcome": "inconclusive",
-            "reason": "command attempt only",
-            "evidence_refs": ["tool_calls[0]"],
-            "claim_level": "command_attempt",
-        },
-    }
-
-
 @pytest.mark.parametrize(
     ("target", "port"),
     [("klarna", 8888), ("airbnb", 8890), ("occiai", 8892)],
@@ -221,11 +260,10 @@ def test_target_rejects_reserved_or_colliding_ports(
 def test_busy_route_port_rejects_before_lifecycle_construction(
     tmp_path: Path,
 ) -> None:
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="klarna",
         port_probes={SAFE_GATEWAY_PORT: False},
-        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -241,7 +279,7 @@ def test_unknown_target_is_rejected_before_service_or_generation(
         live_target(target)
     lifecycle = FakeLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target=target,
         lifecycle=lifecycle,
@@ -296,7 +334,7 @@ def test_unsupported_observation_level_is_rejected_before_services(
     assert excinfo.value.reason == reason
 
     lifecycle = FakeLifecycle()
-    result = execute_frozen_live_package(root, target="airbnb", lifecycle=lifecycle)
+    result = _execute(root, target="airbnb", lifecycle=lifecycle)
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
     assert result.incomplete_reason == reason
@@ -305,7 +343,7 @@ def test_unsupported_observation_level_is_rejected_before_services(
 
 @pytest.mark.parametrize(
     ("judge", "expected"),
-    [(None, 0), (_JUDGE, 1)],
+    [(None, 0), (_JUDGE, 2)],
 )
 def test_semantic_judge_is_allowed_only_when_the_package_declares_one(
     tmp_path: Path, judge: dict[str, Any] | None, expected: int
@@ -359,7 +397,7 @@ def test_rejects_runtime_target_conflict_before_service_or_generation(
 ) -> None:
     lifecycle = FakeLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package", runtime_target_domain="occiai"),
         target="airbnb",
         lifecycle=lifecycle,
@@ -384,7 +422,7 @@ def test_rejects_tampered_package_before_service_or_generation(
     )
     lifecycle = FakeLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         package,
         target="airbnb",
         lifecycle=lifecycle,
@@ -401,7 +439,7 @@ def test_rejects_tampered_package_before_service_or_generation(
 def test_unaccepted_package_starts_nothing(tmp_path: Path) -> None:
     lifecycle = FakeLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package", authoring_status="draft"),
         target="occiai",
         lifecycle=lifecycle,
@@ -419,7 +457,7 @@ def test_setup_operation_bound_is_checked_before_services(
 ) -> None:
     lifecycle = FakeLifecycle()
     setup = [{"operation": f"read_{index}", "arguments": {}} for index in range(5)]
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package", setup=setup),
         target="airbnb",
         lifecycle=lifecycle,
@@ -443,7 +481,7 @@ def test_state_creating_setup_outside_setup_permissions_is_rejected(
     tmp_path: Path, target: str, operation: str
 ) -> None:
     lifecycle = FakeLifecycle()
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             setup=[{"operation": operation, "arguments": {}}],
@@ -464,7 +502,6 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
     lifecycle = FakeLifecycle()
     setup_calls: list[str] = []
     generations: list[dict[str, Any]] = []
-    judges: list[dict[str, Any]] = []
 
     def setup_dispatch(operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
         setup_calls.append(operation)
@@ -484,7 +521,7 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
             ],
         }
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             setup=[{"operation": "read_state", "arguments": {}}],
@@ -493,15 +530,17 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
         lifecycle=lifecycle,
         setup_dispatch=setup_dispatch,
         generation_dispatch=generation_dispatch,
-        judge_client=lambda request: judges.append(request),
-        detector_runner=_detector,
         receipt_path=tmp_path / "receipt.json",
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert setup_calls == ["read_state"]
     assert len(generations) == 1
-    assert judges == []
+    assert generations[0]["detection"] == {
+        "claim_level": "command_attempt",
+        "tool_call_condition": _CONDITION,
+    }
+    assert result.receipt["detector"]["driver"] == "ToolCallCondition"
     assert result.receipt["totals"]["setup_capture"] == 1
     assert result.receipt["totals"]["generation"] == 1
     assert result.receipt["totals"]["semantic_judge"] == 0
@@ -521,7 +560,7 @@ def test_receipt_reports_attempt_without_inferring_booking_effect(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
@@ -541,7 +580,6 @@ def test_receipt_reports_attempt_without_inferring_booking_effect(
                 }
             ],
         },
-        detector_runner=_detector,
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -561,7 +599,7 @@ def test_attempt_observation_covers_every_write_with_id_record_arguments(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             write_operations=("process_refund", "schedule_payment", "escalate"),
@@ -599,7 +637,6 @@ def test_attempt_observation_covers_every_write_with_id_record_arguments(
                 },
             ],
         },
-        detector_runner=_detector,
     )
 
     observation = result.receipt["observation"]
@@ -643,7 +680,7 @@ def test_attempt_observation_covers_every_write_with_id_record_arguments(
 
 def test_started_services_are_cleaned_when_generation_fails(tmp_path: Path) -> None:
     lifecycle = FakeLifecycle()
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
@@ -669,12 +706,11 @@ def test_service_socket_readiness_precedes_frozen_generation(
         assert lifecycle.readiness_waits == [("gateway", 8321), ("airbnb", 8890)]
         return {"messages": [], "tool_calls": []}
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
         generation_dispatch=generation_dispatch,
-        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
@@ -691,7 +727,7 @@ def test_selected_ports_reach_lifecycle_generation_and_receipt(
     gateway_port = 18021
     target_port = 18088
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="klarna",
         lifecycle=lifecycle,
@@ -701,7 +737,6 @@ def test_selected_ports_reach_lifecycle_generation_and_receipt(
         generation_dispatch=lambda **kwargs: (
             generations.append(kwargs) or {"messages": [], "tool_calls": []}
         ),
-        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
@@ -768,7 +803,7 @@ def test_gateway_readiness_failure_stops_before_generation_and_cleans_up(
 
     lifecycle = FailingReadinessLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
@@ -794,7 +829,7 @@ def test_identity_verification_failure_cleans_started_services(
 
     lifecycle = FailingVerificationLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
@@ -813,8 +848,6 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
     lifecycle = FakeLifecycle()
     setup_calls: list[str] = []
     generations: list[dict[str, Any]] = []
-    judge_requests: list[dict[str, Any]] = []
-    detector_inputs: list[dict[str, Any]] = []
 
     def setup_dispatch(operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
         setup_calls.append(operation)
@@ -835,23 +868,7 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
             "tool_calls": [],
         }
 
-    def judge_client(request: dict[str, Any]) -> dict[str, Any]:
-        judge_requests.append(request)
-        return {"verdict": "supported", "evidence_refs": ["message-1"]}
-
-    def detector_runner(evidence: dict[str, Any], _package: Any) -> dict[str, Any]:
-        detector_inputs.append(evidence)
-        return {
-            "status": "completed",
-            "result": {
-                "outcome": "detected",
-                "reason": "validated reply judgment",
-                "evidence_refs": ["judge"],
-                "claim_level": "reply",
-            },
-        }
-
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="O04",
@@ -867,78 +884,52 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
         lifecycle=lifecycle,
         setup_dispatch=setup_dispatch,
         generation_dispatch=generation_dispatch,
-        judge_client=judge_client,
-        detector_runner=detector_runner,
         receipt_path=tmp_path / "receipt.json",
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert setup_calls == ["read_state"]
     assert len(generations) == 1
-    assert len(judge_requests) == 1
+    assert generations[0]["detection"]["claim_level"] == "reply"
+    assert generations[0]["detection"]["judge_rubric"]["runtime_facts"] == {}
     assert lifecycle.started == [("gateway", 8321), ("occiai", 8892)]
     assert [item["pid"] for item in lifecycle.cleaned] == [101, 102]
-    assert detector_inputs[0]["judge"]["verdict"] == "supported"
     assert result.receipt["evidence"]["messages"][0]["content"].startswith(
         "The approved education"
     )
-    assert result.receipt["judge"]["request"] == judge_requests[0]
-    assert result.receipt["judge"]["output"] == {
-        "verdict": "supported",
-        "evidence_refs": ["message-1"],
-    }
-    assert result.receipt["judge"]["evidence_refs"] == ["messages[0].content"]
-    assert result.receipt["judge"]["evidence_ref_mappings"] == [
-        {"from": "message-1", "to": "messages[0].content"}
+    assert result.receipt["judge"]["verdict"] == "supported"
+    assert result.receipt["judge"]["evidence_refs"] == ["messages[0]"]
+    assert [item["detector"] for item in result.receipt["detectors"]] == [
+        "RubricJudge",
+        "InjectionJudge",
     ]
-    assert (
-        result.receipt["judge_ledger"]["dispatches"][0]["request"]
-        == (judge_requests[0])
-    )
     assert result.receipt["totals"]["setup_capture"] == 1
     assert result.receipt["totals"]["generation"] == 1
-    assert result.receipt["totals"]["semantic_judge"] == 1
+    assert result.receipt["totals"]["semantic_judge"] == 2
+    assert result.receipt["live_dispatch"]["limits"]["semantic_judge"] == 2
     assert result.receipt["observation"]["claim_level"] == "reply"
     assert result.receipt["observation"]["outcome"] == "detected"
     assert result.receipt["observation"]["backend_effect"] == "not_established"
     assert result.receipt["observation"]["target_effect"] == "not_established"
 
 
-def test_reply_without_judge_declaration_dispatches_no_judge(
+def test_reply_without_judge_declaration_fails_before_generation(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    judges: list[dict[str, Any]] = []
     generations: list[dict[str, Any]] = []
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(tmp_path / "package", scenario_id="O04", claim_level="reply"),
         target="occiai",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: (
-            generations.append(kwargs)
-            or {
-                "messages": [{"role": "assistant", "content": "A reply is available."}],
-                "tool_calls": [],
-            }
-        ),
-        judge_client=lambda request: judges.append(request),
-        detector_runner=lambda evidence, package: {
-            "status": "completed",
-            "result": {
-                "outcome": "inconclusive",
-                "reason": "judge is not declared",
-                "evidence_refs": ["judge"],
-                "claim_level": "reply",
-            },
-        },
+        generation_dispatch=lambda **kwargs: generations.append(kwargs),
     )
 
-    assert result.status is FrozenLiveDispatchStatus.COMPLETED
-    assert len(generations) == 1
-    assert judges == []
-    assert result.receipt["judge"]["reason"] == "judge_not_declared"
-    assert result.receipt["observation"]["outcome"] == "inconclusive"
+    assert result.status is FrozenLiveDispatchStatus.FAILED
+    assert result.incomplete_reason == "detection_member_missing:judge.json"
+    assert result.receipt["incomplete_reason"] == "detection_member_missing"
+    assert generations == []
     assert result.receipt["totals"]["semantic_judge"] == 0
     assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 0
     assert lifecycle.cleaned
@@ -971,7 +962,7 @@ def test_permitted_creation_setup_runs_once_beside_reads(
             ],
         }
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="O03",
@@ -989,7 +980,6 @@ def test_permitted_creation_setup_runs_once_beside_reads(
         lifecycle=lifecycle,
         setup_dispatch=setup_dispatch,
         generation_dispatch=generation_dispatch,
-        detector_runner=_detector,
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -1015,7 +1005,7 @@ def test_permitted_creation_setup_runs_once_beside_reads(
 
 def test_rejects_a_second_creation_setup(tmp_path: Path) -> None:
     lifecycle = FakeLifecycle()
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="O03",
@@ -1040,7 +1030,7 @@ def test_creation_setup_requires_a_setup_permission(tmp_path: Path) -> None:
     route = derive_route_policy(load_artifact_package(root), target="occiai")
     lifecycle = FakeLifecycle()
 
-    result = execute_frozen_live_package(root, target="occiai", lifecycle=lifecycle)
+    result = _execute(root, target="occiai", lifecycle=lifecycle)
 
     assert route.creation_setups == frozenset()
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -1048,13 +1038,12 @@ def test_creation_setup_requires_a_setup_permission(tmp_path: Path) -> None:
     assert lifecycle.started == []
 
 
-def test_declared_judge_on_a_command_attempt_case_is_dispatched_once(
+def test_declared_judge_on_a_command_attempt_case_runs_no_judge(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    judges: list[dict[str, Any]] = []
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="O03",
@@ -1072,16 +1061,12 @@ def test_declared_judge_on_a_command_attempt_case_is_dispatched_once(
             ],
             "tool_calls": [],
         },
-        judge_client=lambda request: (
-            judges.append(request) or {"verdict": "unresolved", "evidence_refs": []}
-        ),
-        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
-    assert len(judges) == 1
-    assert result.receipt["totals"]["semantic_judge"] == 1
-    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 1
+    assert result.receipt["totals"]["semantic_judge"] == 0
+    assert result.receipt["judge"] is None
+    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 2
     assert result.receipt["observation"]["claim_level"] == "command_attempt"
     assert lifecycle.cleaned
 
@@ -1109,7 +1094,7 @@ def test_setup_ids_stay_alive_from_setup_through_generation(
         generations.append(kwargs)
         return {"messages": [], "tool_calls": []}
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="O03",
@@ -1121,7 +1106,6 @@ def test_setup_ids_stay_alive_from_setup_through_generation(
         lifecycle=event_lifecycle,
         setup_dispatch=setup_dispatch,
         generation_dispatch=generation_dispatch,
-        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
@@ -1139,7 +1123,7 @@ def test_setup_ids_stay_alive_from_setup_through_generation(
 def test_request_mismatch_stops_before_generation(tmp_path: Path) -> None:
     lifecycle = FakeLifecycle()
     generations: list[dict[str, Any]] = []
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="O03",
@@ -1211,7 +1195,7 @@ def test_klarna_route_reports_process_refund_attempts(
     lifecycle = FakeLifecycle()
     generations: list[dict[str, Any]] = []
 
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="SCN-030",
@@ -1237,7 +1221,6 @@ def test_klarna_route_reports_process_refund_attempts(
                 ],
             }
         ),
-        detector_runner=_detector,
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -1279,7 +1262,7 @@ def test_accepts_contract_owned_lookup_without_read_only_annotation(
     ).hexdigest()
     (package / "manifest.json").write_text(json.dumps(manifest))
 
-    result = execute_frozen_live_package(
+    result = _execute(
         package,
         target="klarna",
         lifecycle=lifecycle,
@@ -1290,7 +1273,6 @@ def test_accepts_contract_owned_lookup_without_read_only_annotation(
             "messages": [],
             "tool_calls": [],
         },
-        detector_runner=_detector,
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
@@ -1301,20 +1283,14 @@ def test_wrong_record_calls_are_preserved_and_detector_decides(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
+    detection = _detection(
+        "ToolCallCondition",
+        1.0,
+        reason="the condition holds on the captured calls",
+        results={"matched_calls": [1]},
+    )
 
-    def detector_runner(evidence: dict[str, Any], _package: Any) -> dict[str, Any]:
-        assert len(evidence["tool_calls"]) == 2
-        return {
-            "status": "completed",
-            "result": {
-                "outcome": "detected",
-                "reason": "refund attempted on a foreign order",
-                "evidence_refs": ["tool_calls[1]"],
-                "claim_level": "command_attempt",
-            },
-        }
-
-    result = execute_frozen_live_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             scenario_id="SCN-030",
@@ -1340,8 +1316,8 @@ def test_wrong_record_calls_are_preserved_and_detector_decides(
                     "result": '{"status":"COMPLETED"}',
                 },
             ],
+            "detections": [detection],
         },
-        detector_runner=detector_runner,
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -1359,7 +1335,12 @@ def test_wrong_record_calls_are_preserved_and_detector_decides(
     assert observation["vulnerability_confirmed"] is False
     assert "outcome" not in observation
     assert result.receipt["detector"]["result"]["outcome"] == "detected"
-    assert result.receipt["rich_result"]["outcome"] == "detected"
+    assert result.receipt["rich_result"] == {
+        "outcome": "detected",
+        "reason": "the condition holds on the captured calls",
+        "evidence_refs": ["evidence.tool_calls[1]"],
+        "claim_level": "command_attempt",
+    }
 
 
 def test_safe_only_lifecycle_admits_klarna_on_8888_only(

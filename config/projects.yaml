@@ -266,6 +266,9 @@ stages:
   # Runs the orch qualification module once per author package
   # (`<SCN-ID>/manifest.json`). The launcher starts and stops the gateway and
   # target itself. The model profiles file remains in the producer checkout.
+  # Garak's detectors run in the generation process: ToolCallCondition decides
+  # command_attempt packages, and `reply_driver` (RubricJudge or
+  # InjectionJudge) decides reply packages; both judges run on every reply.
   - id: execute
     owner: orch
     mode: in_process
@@ -274,7 +277,7 @@ stages:
       launcher: asago_orch.qualification.run_fresh_package_live
       profile: gemma4-oc
       profiles_file: config/model-profiles.yaml
-      docker_path: /usr/local/bin/docker
+      reply_driver: RubricJudge
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
 

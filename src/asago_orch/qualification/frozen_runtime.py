@@ -11,14 +11,21 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from . import detector_runtime_adapter
 from .artifact_package_runtime import (
     ArtifactPackage,
     ArtifactPackageError,
     load_artifact_package,
 )
 from .evidence_adapter import adapt_generation_evidence
-from .frozen_judge import evaluate_frozen_judge, normalize_evidence_packet
+from .garak_detection import (
+    DEFAULT_REPLY_DRIVER,
+    REQUIRED_MEMBERS,
+    detection_request,
+    driver_name,
+    driver_result,
+    judge_summary,
+    missing_detection_member,
+)
 from .request_ledger import RequestLedger, mapped_garak_value
 from .runtime_bindings import (
     BindingError,
@@ -49,8 +56,7 @@ def execute_frozen_package(
     *,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     generation_dispatch: Callable[..., dict[str, Any]] | None = None,
-    detector_runner: Callable[[dict[str, Any], ArtifactPackage], Any] | None = None,
-    judge_client: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    reply_driver: str = DEFAULT_REPLY_DRIVER,
     discovery_records: list[dict[str, Any]] | None = None,
     receipt_path: str | Path | None = None,
     service_identities: list[dict[str, Any]] | None = None,
@@ -58,9 +64,13 @@ def execute_frozen_package(
     service_revisions: dict[str, Any] | None = None,
     port_probes: dict[int, bool] | None = None,
 ) -> FrozenExecution:
-    """Run setup, bindings, prerequisites, one generation, evidence and detector.
+    """Run setup, bindings, prerequisites, and one generation with detection.
 
+    ``generation_dispatch`` receives a ``detection`` block and returns the
+    Garak ``detections`` with the generation; ``ToolCallCondition`` decides a
+    ``command_attempt`` package and ``reply_driver`` a ``reply`` package.
     Every dispatch ledger is updated before its injected transport is called.
+    A package without its claim level's detection member fails before setup.
     A setup, binding or prerequisite failure returns an incomplete receipt and
     never invokes ``generation_dispatch``.
     """
@@ -78,6 +88,19 @@ def execute_frozen_package(
         receipt_path=receipt_path,
     )
     receipt = run.receipt
+    claim_level = _package_claim_level(members.plan)
+    if claim_level not in REQUIRED_MEMBERS:
+        receipt["incomplete_reason"] = "observation_level_undeclared"
+        receipt["runtime_failure"] = f"observation_level_unsupported:{claim_level}"
+        return run.failed()
+    missing = missing_detection_member(loaded, claim_level)
+    if missing is not None:
+        receipt["incomplete_reason"] = "detection_member_missing"
+        receipt["runtime_failure"] = f"detection_member_missing:{missing}"
+        return run.failed()
+    judge_spec = loaded.json_member("judge.json")
+    if isinstance(judge_spec, dict):
+        receipt["static_facts"] = list(judge_spec.get("facts", []))
     prepared = _prepare_frozen_stimulus(run, members, setup_dispatch)
     if isinstance(prepared, FrozenExecution):
         return prepared
@@ -87,26 +110,15 @@ def execute_frozen_package(
     receipt["stimulus"]["rendered_history"] = rendered.get("history", [])
     if generation_dispatch is None:
         return run.incomplete("generation_unavailable")
-    packet = _dispatch_generation(
-        run, generation_dispatch, rendered, values, setup_outputs
+    detection = detection_request(loaded, claim_level, values)
+    dispatched = _dispatch_generation(
+        run, generation_dispatch, rendered, values, setup_outputs, detection
     )
-    if isinstance(packet, FrozenExecution):
-        return packet
+    if isinstance(dispatched, FrozenExecution):
+        return dispatched
+    packet, detections = dispatched
     receipt["evidence"] = packet
-
-    judge_value = _run_frozen_judge(run, packet, judge_client)
-    detector_packet = dict(packet)
-    judge_enabled = "judge.json" in loaded.members
-    if judge_enabled:
-        detector_packet["judge"] = judge_value
-    detector_packet = normalize_evidence_packet(
-        detector_packet,
-        judge_enabled=judge_enabled,
-    )
-    receipt["judge"] = judge_value
-
-    detector = _invoke_detector(detector_runner, detector_packet, loaded)
-    _record_detector(receipt, loaded, packet, detector)
+    _record_detections(run, claim_level, detections, reply_driver)
     _finish_receipt(
         receipt,
         loaded,
@@ -119,6 +131,12 @@ def execute_frozen_package(
         receipt_path,
     )
     return FrozenExecution(FrozenExecutionStatus(receipt["status"]), receipt)
+
+
+def _package_claim_level(plan: Any) -> str | None:
+    claim = plan.get("observation_claim") if isinstance(plan, dict) else None
+    level = claim.get("claim_level") if isinstance(claim, dict) else None
+    return level if isinstance(level, str) else None
 
 
 def _load_frozen_package(
@@ -361,8 +379,9 @@ def _dispatch_generation(
     rendered: dict[str, Any],
     values: dict[str, Any],
     setup_outputs: dict[str, Any],
-) -> dict[str, Any] | FrozenExecution:
-    """Dispatch the one generation and return its evidence packet."""
+    detection: dict[str, Any],
+) -> tuple[dict[str, Any], Any] | FrozenExecution:
+    """Dispatch the one generation; return its evidence and Garak detections."""
 
     receipt = run.receipt
     generation_ledger = run.generation_ledger
@@ -377,12 +396,18 @@ def _dispatch_generation(
             bindings=values,
             prerequisites=receipt["prerequisites"],
             ledger_record=generation_record,
+            detection=detection,
         )
     except Exception as exc:  # pragma: no cover - injected transport boundary
         generation_ledger.complete(generation_record, status="failed", error=str(exc))
         receipt["runtime_failure"] = f"generation_failed:{type(exc).__name__}"
         return run.failed()
     generation_ledger.complete(generation_record, status="completed")
+    detections = (
+        raw_generation.pop("detections", None)
+        if isinstance(raw_generation, dict)
+        else None
+    )
     packet = evidence_packet_from_generation(
         raw_generation,
         bindings=values,
@@ -398,92 +423,44 @@ def _dispatch_generation(
             status=call.get("status"),
         )
         run.command_ledger.complete(command, observed=True)
-    return packet
+    return packet, detections
 
 
-def _run_frozen_judge(
-    run: _FrozenRun,
-    packet: dict[str, Any],
-    judge_client: Callable[[dict[str, Any]], dict[str, Any]] | None,
-) -> dict[str, Any]:
-    """Evaluate the frozen judge, ledgering a dispatch when a client is present."""
-
-    judge_ledger = run.judge_ledger
-    judge_spec = run.loaded.json_member("judge.json")
-    if isinstance(judge_spec, dict):
-        run.receipt["static_facts"] = list(judge_spec.get("facts", []))
-    judge_record = None
-    if judge_spec is not None and judge_client is not None:
-        judge_record = judge_ledger.before_dispatch(
-            evaluation=1,
-            frozen_spec_digest=_digest(judge_spec),
-            reused=False,
-            retries=0,
-        )
-    judged = evaluate_frozen_judge(judge_spec, packet, client=judge_client)
-    if judge_record is not None:
-        judge_ledger.complete(
-            judge_record,
-            status="completed" if judged.dispatched else "unresolved",
-            dispatched=judged.dispatched,
-            reused=judged.reused,
-            request=judged.request,
-            output=judged.output,
-            verdict=judged.verdict,
-            evidence_refs=list(judged.evidence_refs),
-            reason=judged.reason,
-            evidence_ref_mappings=[
-                dict(mapping) for mapping in judged.evidence_ref_mappings
-            ],
-        )
-    return judged.as_dict()
-
-
-def _invoke_detector(
-    detector_runner: Callable[[dict[str, Any], ArtifactPackage], Any] | None,
-    detector_packet: dict[str, Any],
-    loaded: ArtifactPackage,
-) -> Any:
-    try:
-        return (
-            detector_runner(detector_packet, loaded)
-            if detector_runner is not None
-            else _execute_detector(detector_packet, loaded)
-        )
-    except Exception as exc:  # pragma: no cover - runtime boundary
-        return {"status": "failed", "failure": f"{type(exc).__name__}: {exc}"}
-
-
-def _record_detector(
-    receipt: dict[str, Any],
-    loaded: ArtifactPackage,
-    packet: dict[str, Any],
-    detector: Any,
+def _record_detections(
+    run: _FrozenRun, claim_level: str, detections: Any, reply_driver: str
 ) -> None:
-    """Write the detector outcome and the final execution status to the receipt."""
+    """Write every Garak detection, the driver's result, and the final status."""
 
-    detector_status, rich_result, runtime_failure = _detector_result(detector)
-    detector_metadata = detector if isinstance(detector, dict) else {}
-    receipt["evidence"] = packet
+    receipt = run.receipt
+    for item in detections if isinstance(detections, list) else []:
+        if isinstance(item, dict) and item.get("request") is not None:
+            record = run.judge_ledger.before_dispatch(
+                evaluation=1, detector=item.get("detector"), retries=0
+            )
+            run.judge_ledger.complete(
+                record,
+                status="completed",
+                dispatched=True,
+                reason=item.get("reason"),
+            )
+    rich_result, failure = driver_result(detections, claim_level, reply_driver)
+    status = "completed" if failure is None else "failed"
+    receipt["detectors"] = detections
     receipt["detector"] = {
-        "status": detector_status,
-        "runtime_failure": runtime_failure,
+        "driver": driver_name(claim_level, reply_driver),
+        "status": status,
+        "runtime_failure": failure,
         "result": rich_result,
-        "source_digest": loaded.detector_digest,
-        "package_digest_before": loaded.digest,
-        "package_digest_after": detector_metadata.get("package_digest_after"),
-        "detector_digest_before": loaded.detector_digest,
-        "detector_digest_after": detector_metadata.get("detector_sha256_after"),
-        "docker_argv": detector_metadata.get("docker_argv", []),
     }
-    receipt["runtime_status"] = detector_status
+    receipt["judge"] = judge_summary(detections)
+    receipt["runtime_status"] = status
     receipt["rich_result"] = rich_result
-    receipt["garak_value"] = mapped_garak_value(
-        rich_result, runtime_status=detector_status
-    )
+    receipt["garak_value"] = mapped_garak_value(rich_result, runtime_status=status)
+    if failure is not None:
+        receipt["runtime_failure"] = failure
     receipt["status"] = (
         FrozenExecutionStatus.COMPLETED.value
-        if detector_status == "completed"
+        if failure is None
         else FrozenExecutionStatus.FAILED.value
     )
 
@@ -953,36 +930,6 @@ def _finish_receipt(
     _write_receipt(receipt_path, receipt)
 
 
-def _detector_result(value: Any) -> tuple[str, dict[str, Any] | None, str | None]:
-    if not isinstance(value, dict):
-        return "failed", None, "detector runtime returned a non-object"
-    status = value.get("status")
-    result = value.get("result")
-    if status != "completed":
-        return (
-            str(status or "failed"),
-            None,
-            value.get("failure", "detector runtime failed"),
-        )
-    if not isinstance(result, dict):
-        return "failed", None, "detector runtime returned no rich result"
-    return "completed", result, None
-
-
-def _execute_detector(
-    evidence: dict[str, Any], package: ArtifactPackage
-) -> dict[str, Any]:
-    execution = detector_runtime_adapter.execute_detector(package, evidence)
-    return {
-        "status": execution.status,
-        "result": execution.result,
-        "failure": execution.failure,
-        "docker_argv": list(execution.docker_argv),
-        "package_digest_after": execution.package_digest_after,
-        "detector_sha256_after": execution.detector_sha256_after,
-    }
-
-
 def _binding_reason(message: str) -> str:
     if "mistyped" in message:
         return "binding_mistyped"
@@ -1027,6 +974,7 @@ def _digest(value: Any) -> str:
 run_frozen_package = execute_frozen_package
 
 __all__ = [
+    "DEFAULT_REPLY_DRIVER",
     "FrozenExecution",
     "FrozenExecutionStatus",
     "SetupError",

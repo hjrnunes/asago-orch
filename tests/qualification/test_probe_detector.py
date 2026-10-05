@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import write_artifact_package
+from artifact_package_builder import V2, V3, write_artifact_package
 
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
@@ -62,6 +62,7 @@ def _package(
     user_text: str = "Refund ORD-104 please.",
     detector: bytes = DETECTOR,
     extra_members: dict[str, bytes] | None = None,
+    schema_version: str = V2,
 ) -> Path:
     inventory = {
         "facts": [
@@ -97,14 +98,23 @@ def _package(
         ).encode(),
         "prerequisites.json": b"[]",
         "checks.json": b'{"interface":"artifact-authoring-v2"}',
-        "detector.py": detector,
         "inputs.json": json.dumps(
             {"inventory": inventory, "runtime_contract": runtime_contract}
         ).encode(),
         **(extra_members or {}),
     }
+    if schema_version == V2:
+        members["detector.py"] = detector
+    else:
+        members["tool_call_condition.json"] = json.dumps(
+            {"comparisons": [{"kind": "called", "operation": "process_refund"}]}
+        ).encode()
     return write_artifact_package(
-        root, members, package_id="pkg-probe", scenario_id="SCN-PROBE"
+        root,
+        members,
+        package_id="pkg-probe",
+        scenario_id="SCN-PROBE",
+        schema_version=schema_version,
     )
 
 
@@ -149,7 +159,6 @@ def _local_runner(packets: list[dict[str, Any]]):
 
 def test_probe_packet_matches_live_runtime_packet_shape(tmp_path: Path) -> None:
     package_path = _package(tmp_path / "package")
-    live_packets: list[dict[str, Any]] = []
     live_raw = {
         "messages": [],
         "tool_calls": [
@@ -172,12 +181,10 @@ def test_probe_packet_matches_live_runtime_packet_shape(tmp_path: Path) -> None:
         "user_text": "Refund ORD-104 please.",
         "history": [],
     }
-    execute_frozen_package(
-        package_path,
-        generation_dispatch=lambda **kwargs: live_raw,
-        detector_runner=lambda evidence, loaded: (
-            live_packets.append(evidence) or {"status": "failed", "failure": "captured"}
-        ),
+    # Execute reads the v3 twin; the probe still evaluates the legacy detector.
+    live = execute_frozen_package(
+        _package(tmp_path / "live", schema_version=V3),
+        generation_dispatch=lambda **kwargs: {**live_raw, "detections": []},
     )
     probe_packets: list[dict[str, Any]] = []
     code, document = probe_detector.run_probes(
@@ -187,7 +194,7 @@ def test_probe_packet_matches_live_runtime_packet_shape(tmp_path: Path) -> None:
     )
 
     assert code == 0
-    assert probe_packets == live_packets
+    assert probe_packets == [live.receipt["evidence"]]
     packet = probe_packets[0]
     assert packet["availability"]["tool_calls"] == "captured"
     assert packet["completeness"]["tool_calls"] == "complete"
