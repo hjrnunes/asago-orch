@@ -110,3 +110,48 @@ def test_selector_type_must_match_the_expected_type() -> None:
     assert str(error.value) == (
         "binding type mismatch for bound: expected integer, source is string"
     )
+
+
+@pytest.mark.parametrize(
+    ("declarations", "message"),
+    [
+        ({}, "runtime_bindings must be a list"),
+        ([_binding("result", "object", name="")], "duplicate or blank binding: ''"),
+        (
+            [_binding("result", "object"), _binding("result", "object")],
+            "duplicate or blank binding: 'bound'",
+        ),
+        ([_binding("result", "date")], "expected_type is not closed: bound"),
+        ([_binding("result", "object", source_kind="x")], "source_kind is not closed"),
+        ([_binding("result", "object", on_missing="x")], "on_missing is not closed"),
+        (
+            [_binding("result", "object", source_ref="setup:delete_order")],
+            "unknown setup operation: delete_order",
+        ),
+        (
+            [
+                _binding(
+                    "value",
+                    "string",
+                    source_kind="supplied_input",
+                    source_ref="facts:unknown",
+                )
+            ],
+            "missing source schema for binding: bound",
+        ),
+    ],
+)
+def test_invalid_declarations_are_rejected(declarations: Any, message: str) -> None:
+    with pytest.raises(BindingError, match=message):
+        validate_binding_declarations(
+            declarations, inventory=_INVENTORY, runtime_contract=_CONTRACT
+        )
+
+
+def test_setup_binding_requires_a_permitted_operation() -> None:
+    with pytest.raises(BindingError, match="not permitted: create_order"):
+        validate_binding_declarations(
+            [_binding("result", "object")],
+            inventory=_INVENTORY,
+            runtime_contract={"setup_permissions": []},
+        )
