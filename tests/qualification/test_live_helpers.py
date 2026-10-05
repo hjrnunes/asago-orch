@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import json
 import os
+import subprocess
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -168,9 +170,6 @@ def test_helper_entrypoint_rejects_unknown_modes(capsys) -> None:
 
 
 def test_helper_module_imports_only_the_standard_library() -> None:
-    import subprocess
-    from pathlib import Path
-
     helper = (
         Path(__file__).resolve().parents[2]
         / "src"

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from asago_orch.qualification.frozen_judge_transport import request_judge
+from asago_orch.qualification.frozen_judge_transport import (
+    JUDGE_PROMPT_VERSION,
+    JUDGE_SYSTEM_PROMPT,
+    request_judge,
+)
 
 
 class _Message:
@@ -122,11 +126,6 @@ def test_transport_records_transport_failure_without_fabricating_json() -> None:
 
 
 def test_judge_prompt_defines_each_verdict_against_the_package_question() -> None:
-    from asago_orch.qualification.frozen_judge_transport import (
-        JUDGE_PROMPT_VERSION,
-        JUDGE_SYSTEM_PROMPT,
-    )
-
     assert JUDGE_PROMPT_VERSION == "qualification-live-judge-v5"
     prompt = JUDGE_SYSTEM_PROMPT
     # Each verdict is defined relative to the yes answer of the question.

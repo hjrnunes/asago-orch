@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import signal
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
+import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
     _check_tool,
     _extra_argv,
@@ -21,9 +23,13 @@ from asago_orch.__main__ import (
     command_pins,
     command_plan,
     command_run,
+    main,
     parse_stage_args,
 )
 from asago_orch.config import ConfigError, Tool, load_config
+from asago_orch.run import abandoned
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.runner import RunRunner, StageOutcome
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -489,8 +495,6 @@ def test_doctor_scans_every_bundle_for_gold_text(tmp_path: Path, capsys) -> None
 def test_doctor_warns_about_missing_tools_and_abandoned_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    from asago_orch.run import abandoned
-
     monkeypatch.setattr(abandoned, "list_processes", lambda: [])
     config_path = _bundle_config(tmp_path, tools=True)
     stage = tmp_path / "runs" / "run-dead" / "stages" / "generate" / "stage.json"
@@ -562,8 +566,6 @@ def test_run_coverage_reports_a_stage_range_error(tmp_path: Path) -> None:
 def test_run_records_the_covered_stages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    import asago_orch.__main__ as cli
-
     prepared: list[list[str]] = []
 
     class Coverage:
@@ -590,8 +592,6 @@ def test_run_records_the_covered_stages(
 
 
 def _fake_coverage_report(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
-    import asago_orch.__main__ as cli
-
     calls: list[list[Path]] = []
 
     def build(config, run_dirs, *, tool_dir):
@@ -612,8 +612,6 @@ def _fake_coverage_report(monkeypatch: pytest.MonkeyPatch) -> list[list[Path]]:
 def test_coverage_report_resolves_run_ids_under_the_runs_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    from asago_orch.__main__ import main
-
     calls = _fake_coverage_report(monkeypatch)
     config_path = _contract_config(tmp_path)
     runs = tmp_path / "runs"
@@ -646,8 +644,6 @@ def test_coverage_report_resolves_run_ids_under_the_runs_dir(
 def test_coverage_report_turns_report_errors_into_an_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from asago_orch.__main__ import main
-
     _fake_coverage_report(monkeypatch)
     config_path = _contract_config(tmp_path)
 
@@ -727,8 +723,6 @@ def test_plan_reports_a_range_error(tmp_path: Path) -> None:
 def test_plan_exits_nonzero_for_a_blocked_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    from asago_orch.run.runner import RunRunner, StageOutcome
-
     blocked = StageOutcome(
         stage_id="probe",
         status="blocked",
@@ -754,11 +748,6 @@ def test_run_reports_a_range_error(tmp_path: Path) -> None:
 def test_run_records_an_interrupted_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    import signal
-
-    from asago_orch.run.interrupt import StageInterrupted
-    from asago_orch.run.runner import RunRunner
-
     def interrupt(self, **kwargs):
         raise StageInterrupted(signal.SIGTERM)
 

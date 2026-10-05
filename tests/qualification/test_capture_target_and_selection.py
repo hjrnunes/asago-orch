@@ -1,6 +1,10 @@
 """Offline tests of runtime-context capture, observer selection, and read planning."""
 
+import asyncio
+import contextlib
 import json
+import sys
+import types
 from types import SimpleNamespace
 
 import pytest
@@ -399,8 +403,6 @@ def _live_search_tool() -> tuple[dict, dict]:
 
 @pytest.mark.parametrize("lookup", [False, True])
 def test_live_read_captures_call_the_verified_tool_once(monkeypatch, lookup):
-    import asyncio
-
     resource, tool = _live_search_tool()
     events = _install_capture_mcp(monkeypatch, tools=[tool], state_result={"x": 1})
     call = (
@@ -436,8 +438,6 @@ def test_live_read_captures_call_the_verified_tool_once(monkeypatch, lookup):
 def test_live_read_capture_records_whether_the_call_was_attempted(
     monkeypatch, listed, state_result, attempted
 ):
-    import asyncio
-
     resource, tool = _live_search_tool()
     tools = [tool] if listed else []
     _install_capture_mcp(monkeypatch, tools=tools, state_result=state_result)
@@ -707,10 +707,6 @@ class _FakeMcpResult:
 
 
 def _install_capture_mcp(monkeypatch, *, tools, state_result=None):
-    import contextlib
-    import sys
-    import types
-
     events = []
 
     @contextlib.asynccontextmanager
@@ -756,8 +752,6 @@ _STATE_TOOL = {
 
 
 def _capture(**kwargs):
-    import asyncio
-
     return asyncio.run(capture_target("http://127.0.0.1:8888/sse", **kwargs))
 
 

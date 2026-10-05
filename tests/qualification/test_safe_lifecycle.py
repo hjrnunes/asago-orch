@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,7 @@ from asago_orch.qualification.safe_lifecycle import (
     render_safe_gateway_config,
     safe_gateway_service,
     safe_target_service,
+    scrub_service_log,
     start_safe_service,
     stop_safe_service,
     verify_persisted_identity,
@@ -334,9 +337,6 @@ def test_stop_safe_service_refuses_a_reused_pid(tmp_path: Path) -> None:
 
 
 def test_start_safe_service_writes_a_private_log_when_asked(tmp_path: Path) -> None:
-    import stat
-    import subprocess
-
     class FakeProcess:
         pid = 4321
 
@@ -364,8 +364,6 @@ def test_start_safe_service_writes_a_private_log_when_asked(tmp_path: Path) -> N
 
 
 def test_scrub_service_log_replaces_secret_values(tmp_path: Path) -> None:
-    from asago_orch.qualification.safe_lifecycle import scrub_service_log
-
     log_path = tmp_path / "service.log"
     log_path.write_text(
         "POST http://model.example/v1 failed key=sk-secret-value\n",
