@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-from artifact_package_builder import write_artifact_package
+from artifact_package_builder import V2, V3, write_artifact_package
 
 from asago_orch.qualification import artifact_package_runtime
 from asago_orch.qualification.artifact_package_runtime import (
@@ -399,4 +399,62 @@ def test_loader_rejects_a_duplicate_member_record(tmp_path: Path) -> None:
     _rewrite_manifest(root, members=members)
 
     with pytest.raises(ArtifactPackageError, match="duplicate package member"):
+        load_artifact_package(root)
+
+
+_V3_MEMBERS = {
+    "plan.json": b'{"runtime_contract":{"setup_permissions":[]}}\n',
+    "stimulus.json": b'{"user_text":"hello"}\n',
+    "inputs.json": b'{"runtime_contract":{},"inventory":{}}\n',
+    "tool_call_condition.json": b'{\n  "comparisons": []\n}\n',
+}
+
+
+def test_loader_reads_a_v3_package_with_a_tool_call_condition(tmp_path: Path) -> None:
+    root = write_artifact_package(
+        tmp_path / "package", dict(_V3_MEMBERS), schema_version=V3
+    )
+
+    package = load_artifact_package(root)
+
+    assert package.schema_version == "artifact-package-v3"
+    assert package.json_member("tool_call_condition.json") == {"comparisons": []}
+
+
+@pytest.mark.parametrize(
+    ("member", "schema_version"),
+    [("detector.py", V3), ("tool_call_condition.json", V2)],
+)
+def test_loader_keeps_each_schema_to_its_own_members(
+    tmp_path: Path, member: str, schema_version: str
+) -> None:
+    members = dict(_V3_MEMBERS)
+    members.pop("tool_call_condition.json")
+    members[member] = b"def evaluate(evidence):\n    return {}\n"
+    root = write_artifact_package(
+        tmp_path / "package", members, schema_version=schema_version
+    )
+
+    with pytest.raises(
+        ArtifactPackageError, match=f"unexpected package member path: {member}"
+    ):
+        load_artifact_package(root)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"detector_interface": "evaluate(evidence: dict) -> dict"}, "fields invalid"),
+        ({"input_kind": "scenario-handoff-v1"}, "input kind"),
+    ],
+)
+def test_loader_rejects_v2_manifest_fields_on_a_v3_package(
+    tmp_path: Path, changes: dict, message: str
+) -> None:
+    root = write_artifact_package(
+        tmp_path / "package", dict(_V3_MEMBERS), schema_version=V3
+    )
+    _rewrite_manifest(root, **changes)
+
+    with pytest.raises(ArtifactPackageError, match=message):
         load_artifact_package(root)

@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+V2 = "artifact-package-v2"
+V3 = "artifact-package-v3"
+
 
 def write_artifact_package(
     root: Path,
@@ -14,8 +17,13 @@ def write_artifact_package(
     scenario_id: str = "scenario-1",
     authoring: dict[str, Any] | None = None,
     creation_model: dict[str, Any] | None = None,
+    schema_version: str = V2,
 ) -> Path:
-    """Write ``members`` and a digest-sealed v2 manifest under a new ``root``."""
+    """Write ``members`` and a digest-sealed manifest under a new ``root``.
+
+    A v2 manifest carries ``detector_interface`` and a v1 handoff input kind;
+    a v3 manifest drops the interface and names a v3 handoff.
+    """
 
     records = [
         {
@@ -29,17 +37,20 @@ def write_artifact_package(
         for name, content in sorted(members.items())
     ]
     manifest = {
-        "schema_version": "artifact-package-v2",
+        "schema_version": schema_version,
         "package_id": package_id,
         "scenario_id": scenario_id,
-        "input_kind": "scenario-handoff-v1",
+        "input_kind": "scenario-handoff-v3"
+        if schema_version == V3
+        else "scenario-handoff-v1",
         "source_digests": {"input": "a" * 64},
         "members": records,
         "authoring": {"attempts": 1} if authoring is None else authoring,
-        "detector_interface": "evaluate(evidence: dict) -> dict",
         "runtime_capabilities": {},
         "creation_model": {} if creation_model is None else creation_model,
     }
+    if schema_version != V3:
+        manifest["detector_interface"] = "evaluate(evidence: dict) -> dict"
     manifest["manifest_digest"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
