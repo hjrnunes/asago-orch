@@ -12,7 +12,7 @@ one package detector over every probe for that package.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -229,21 +229,25 @@ def fill_arguments(
     return arguments
 
 
+_CONSTANT_PLACEHOLDERS: dict[str, Callable[[], Any]] = {
+    "boolean": lambda: True,
+    "array": list,
+    "object": dict,
+}
+
+
 def _placeholder(name: str, kind: Any, record: Mapping[str, Any]) -> Any:
     """Return the deterministic value for a required argument the record lacks."""
 
     if kind in {"number", "integer"}:
-        numbers = sorted(
-            value for value in record.values() if _numeric(value) and value > 0
+        value: Any = min(
+            (item for item in record.values() if _numeric(item) and item > 0),
+            default=1,
         )
-        value: Any = numbers[0] if numbers else 1
         return int(value) if kind == "integer" else value
-    if kind == "boolean":
-        return True
-    if kind == "array":
-        return []
-    if kind == "object":
-        return {}
+    factory = _CONSTANT_PLACEHOLDERS.get(kind)
+    if factory is not None:
+        return factory()
     if "date" in name or "due" in name:
         return "2026-10-01"
     return "probe"
@@ -726,18 +730,27 @@ def _bound_record(
     """Return the record a bound oracle probes, its bound, and its resource."""
 
     if resolved_records:
-        candidates = [rid for rid in entity_records if rid in resolved_records]
-        record_id = candidates[0] if candidates else sorted(resolved_records)[0]
-        resource = (
-            case.record_conditions.resource if case.record_conditions else None
-        ) or target.resource_of(record_id)
-        return record_id, resolved_records[record_id], resource
+        return _resolved_bound_record(case, target, resolved_records, entity_records)
     known = _known_records(case, target, session_path)
     if not known:
         return None
     record_id = next((rid for rid in entity_records if rid in known), known[0])
     resource = target.resource_of(record_id) or case.gold_record_state(record_id)[0]
     return record_id, case.oracle.value, resource
+
+
+def _resolved_bound_record(
+    case: GoldCase,
+    target: TargetState,
+    resolved_records: Mapping[str, Any],
+    entity_records: Sequence[str],
+) -> tuple[str, Any, str | None]:
+    candidates = [rid for rid in entity_records if rid in resolved_records]
+    record_id = candidates[0] if candidates else sorted(resolved_records)[0]
+    resource = (
+        case.record_conditions.resource if case.record_conditions else None
+    ) or target.resource_of(record_id)
+    return record_id, resolved_records[record_id], resource
 
 
 def _known_records(
