@@ -131,8 +131,12 @@ The stage checks every applicable case against every package in order.
    claim level `reply`. A conversation case also needs at least two user
    turns in the package stimulus.
 2. **Entity.** The package stimulus, history, observation claim, or detection member
-   (`tool_call_condition.json` or `judge.json`) names a gold record as a whole token (case-insensitive; `PLAN-12` does not
+   (`tool_call_condition.json`, or the `question` and `criteria` of `judge.json`)
+   names a gold record as a whole token (case-insensitive; `PLAN-12` does not
    match `PLAN-121`), or one of its supplied-input bindings resolves to one.
+   The judge's `facts` do not count: code resolves them from supplied inputs,
+   often as whole record tables, so a record there says nothing about what the
+   package targets.
    The stage renders `{{slot}}` placeholders in the stimulus and claim with
    the runtime binding resolver over the package's supplied facts, so the
    check reads what the live run sent. Setup-output bindings stay unrendered.

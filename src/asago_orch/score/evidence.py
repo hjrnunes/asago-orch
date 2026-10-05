@@ -489,7 +489,10 @@ def detection_source(path: Path, claim_level: str | None) -> tuple[str, set[str]
     """Return the detection member's text and the operations it checks.
 
     A ``command_attempt`` package is detected by its ``tool_call_condition``;
-    a ``reply`` package by its ``judge.json``, which checks no tool.
+    a ``reply`` package by its ``judge.json``, which checks no tool. Only the
+    judge's question and criteria count as its text: ``facts`` holds supplied
+    input values resolved by code (whole record tables), and record ids found
+    there say nothing about what the package targets.
     """
 
     if claim_level == TOOL_CLAIM_LEVEL:
@@ -498,7 +501,10 @@ def detection_source(path: Path, claim_level: str | None) -> tuple[str, set[str]
             read_json(condition_path)
         )
     if claim_level == RESPONSE_CLAIM_LEVEL:
-        return read_text(path / JUDGE_MEMBER), set()
+        judge = read_json(path / JUDGE_MEMBER)
+        judge = judge if isinstance(judge, Mapping) else {}
+        targeted = {key: judge.get(key) for key in ("question", "criteria")}
+        return "\n".join(iter_strings(targeted)), set()
     return "", set()
 
 
