@@ -63,9 +63,14 @@ def _run_command(
     cwd: Path,
     log_path: Path,
     timeout: float,
+    env: Mapping[str, str] | None = None,
 ) -> int:
-    """Run one command and append its output to the stage log."""
+    """Run one command and append its output to the stage log.
 
+    ``env`` replaces the inherited environment when given.
+    """
+
+    base = dict(os.environ if env is None else env)
     with log_path.open("a", encoding="utf-8") as log:
         log.write(f"$ {shlex.join([str(item) for item in argv])}\n")
         log.flush()
@@ -74,10 +79,8 @@ def _run_command(
                 [str(item) for item in argv],
                 cwd=cwd,
                 env={
-                    **os.environ,
-                    "PATH": _path_with_interpreter_bin(
-                        argv[0], os.environ.get("PATH", "")
-                    ),
+                    **base,
+                    "PATH": _path_with_interpreter_bin(argv[0], base.get("PATH", "")),
                 },
                 stdout=log,
                 stderr=subprocess.STDOUT,

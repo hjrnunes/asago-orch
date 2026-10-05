@@ -191,7 +191,7 @@ def test_shipped_plan_resolves_every_stage_command(
     assert "note: runs once per author package directory" in output
     assert "BLOCKED" not in output
     assert "asago_orch.qualification.probe_detector" in output
-    assert "note: probes each matched author package detector" in output
+    assert "note: probes each matched author package's Garak detectors" in output
 
 
 def test_plan_does_not_create_a_run_directory(config, tmp_path: Path, capsys) -> None:

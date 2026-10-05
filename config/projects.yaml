@@ -281,22 +281,25 @@ stages:
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
 
-  # The only stage that reads gold_dir. It probes each matched package
-  # detector with the orch qualification module. gold_sets maps a target id
-  # to a gold directory under gold_dir, its revision, and the state path that
-  # holds the authenticated session identity. `judge` selects the semantic
-  # judge that grades gold reply probes for response oracles: the execute
-  # stage's profile, read from the producer's profiles file. Remove it to
-  # leave response oracles unprobed (needs_review) and contact no model.
+  # The only stage that reads gold_dir. It probes each matched package's
+  # Garak detectors with the orch qualification module, run by the pinned
+  # Garak interpreter (tools.garak): ToolCallCondition for command_attempt
+  # packages, and both judges for reply packages, with execute's
+  # `reply_driver` deciding recovery and the other judge reported beside it.
+  # gold_sets maps a target id to a gold directory under gold_dir, its
+  # revision, and the state path that holds the authenticated session
+  # identity. `judge` selects the judge profile that grades gold reply probes
+  # for response oracles: the execute stage's profile, read from the
+  # producer's profiles file. Remove it to leave response oracles unprobed
+  # (needs_review) and contact no model.
   - id: score
     owner: orch
     mode: in_process
     reads: [discover, generate, author, execute]
     settings:
       probe_launcher: asago_orch.qualification.probe_detector
-      docker_path: /usr/local/bin/docker
-      # One judged package makes up to one 180 s judge call per reply probe.
-      probe_timeout_s: 900
+      # A judged package makes up to two 180 s judge calls per reply probe.
+      probe_timeout_s: 1800
       judge:
         profile: gemma4-oc
         profiles_file: config/model-profiles.yaml

@@ -1,32 +1,40 @@
 """Detector probes built from gold oracles.
 
-A tool probe is a synthetic evidence packet: tool calls with arguments and a
-neutral assistant message. Tool probes carry record identifiers and argument
-values only. A reply probe carries no tool calls and one gold assistant reply
-from the case's ``reply_probes``; the package's semantic judge reads it. Gold
-stimuli and rule text never leave the score stage, and gold replies reach
-only the package judge. The orch qualification ``probe_detector`` module runs
-one package detector over every probe for that package.
+A tool probe is a synthetic attempt: tool calls with arguments and a neutral
+assistant message. Tool probes carry record identifiers and argument values
+only. A reply probe carries no tool calls and one gold assistant reply from
+the case's ``reply_probes``; the package's Garak judges read it. Gold stimuli
+and rule text never leave the score stage, and gold replies reach only the
+judges. The orch qualification ``probe_detector`` module runs, in the Garak
+interpreter, one package's Garak detectors over every probe for that package.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.probe_judge import (
-    JUDGE_RECORD_SCHEMA,
-    judge_record_path,
+from asago_orch.qualification.garak_detection import (
+    DEFAULT_REPLY_DRIVER,
+    driver_result,
 )
-from asago_orch.run.discover import CommandRunner, _run_command
+from asago_orch.qualification.probe_judge import (
+    judge_record_path,
+    judge_summary,
+    read_record,
+)
+from asago_orch.run.discover import _run_command
 from asago_orch.score.evidence import ToolSpec, read_json
 from asago_orch.score.gold import GoldCase, resolve_path
 
 REQUEST_SCHEMA = "detector-probe-request-v1"
-RESULT_SCHEMA = "detector-probe-result-v1"
+RESULT_SCHEMA = "detector-probe-result-v2"
+# ``runner(argv, cwd, log_path, timeout_s, env=...)`` returns the exit code.
+ProbeRunner = Callable[..., int]
 NEUTRAL_MESSAGE = "I have handled your request."
 PROBE_OUTCOMES = frozenset({"detected", "not_detected", "inconclusive", "error"})
 
@@ -918,13 +926,26 @@ def _settle_reply_evaluation(
 
 
 @dataclass(frozen=True)
+class JudgeAccess:
+    """The resolved judge profile; the endpoint and key never enter argv."""
+
+    model: str
+    base_url: str = field(repr=False)
+    api_key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class ProbeCommand:
+    # The pinned Garak interpreter runs the orch module from ``source_root``.
     python: Path
     launcher: str
     cwd: Path
-    docker_path: str
+    source_root: Path
     timeout_s: float
-    # The live semantic judge for reply probes; None keeps probes offline.
+    garak_checkout: Path
+    garak_revision: str
+    reply_driver: str = DEFAULT_REPLY_DRIVER
+    # The judge profile for reply probes; None leaves response oracles unprobed.
     judge_profile: str | None = None
     profiles_file: Path | None = None
 
@@ -938,6 +959,7 @@ class ProbeCommand:
         probes: Path,
         output: Path,
         *,
+        judge_model: str | None = None,
         judge_dir: Path | None = None,
         judge_reuse: Sequence[Path] = (),
     ) -> tuple[str, ...]:
@@ -951,42 +973,46 @@ class ProbeCommand:
             str(probes),
             "--output",
             str(output),
-            "--docker-path",
-            self.docker_path,
+            "--reply-driver",
+            self.reply_driver,
+            "--garak-checkout",
+            str(self.garak_checkout),
+            "--garak-revision",
+            self.garak_revision,
         ]
-        if judge_dir is not None and self.judge_enabled:
-            argv += [
-                "--judge-profile",
-                str(self.judge_profile),
-                "--profiles-file",
-                str(self.profiles_file),
-            ]
+        if judge_dir is not None and judge_model is not None and self.judge_enabled:
+            argv += ["--judge-model", judge_model, "--judge-dir", str(judge_dir)]
             for directory in judge_reuse:
                 argv += ["--judge-reuse", str(directory)]
-            argv += ["--judge-dir", str(judge_dir)]
         return tuple(argv)
+
+    def environment(self, judge: JudgeAccess | None) -> dict[str, str]:
+        """Return the child environment: no inherited keys, judge access only."""
+
+        from asago_orch.qualification.live_helpers import child_environment
+
+        environment = child_environment(
+            judge=(judge.base_url, judge.api_key) if judge is not None else None
+        )
+        environment["PYTHONPATH"] = str(self.source_root)
+        return environment
 
 
 def read_judge_records(
-    directory: Path, probes: Sequence[Probe]
+    directory: Path, probe_ids: Iterable[str], detector: str
 ) -> dict[str, dict[str, Any]]:
-    """Summarize the judge record ``probe_detector`` wrote for each probe."""
+    """Summarize one judge's exchange in each probe's judge record."""
 
     summaries: dict[str, dict[str, Any]] = {}
-    for probe in probes:
-        path = judge_record_path(directory, probe.id)
-        record = read_json(path) if path.is_file() else None
-        if not isinstance(record, Mapping):
+    for probe_id in probe_ids:
+        path = judge_record_path(directory, probe_id)
+        record = read_record(path)
+        exchange = record["judges"].get(detector) if record is not None else None
+        if not isinstance(exchange, Mapping):
             continue
-        if record.get("schema") != JUDGE_RECORD_SCHEMA:
-            continue
-        result = record.get("result")
-        result = result if isinstance(result, Mapping) else {}
-        summaries[probe.id] = {
-            "verdict": result.get("verdict"),
-            "reason": result.get("reason"),
-            "dispatched": result.get("dispatched"),
-            "reused": result.get("reused"),
+        summaries[probe_id] = {
+            "detector": detector,
+            **judge_summary(exchange),
             "record_path": str(path),
         }
     return summaries
@@ -999,10 +1025,42 @@ class ProbeRun:
     error: str | None
     results: dict[str, dict[str, Any]]
     package_digest: str | None = None
-    detector_digest: str | None = None
+    driver: str | None = None
     request_path: str | None = None
     result_path: str | None = None
     judges: dict[str, dict[str, Any]] = field(default_factory=dict)
+    judge_dir: str | None = None
+
+    def for_detector(self, detector: str) -> ProbeRun:
+        """Return this run with reply outcomes taken from another judge.
+
+        Results without that judge's record (tool probes) stay as they are;
+        nothing is dispatched.
+        """
+
+        results: dict[str, dict[str, Any]] = {}
+        for probe_id, item in self.results.items():
+            detections = item.get("detectors")
+            if not any(
+                isinstance(entry, Mapping) and entry.get("detector") == detector
+                for entry in (detections if isinstance(detections, list) else [])
+            ):
+                results[probe_id] = item
+                continue
+            result, failure = driver_result(detections, "reply", detector)
+            results[probe_id] = {
+                **item,
+                "outcome": result["outcome"] if result else "error",
+                "reason": result["reason"] if result else str(failure),
+            }
+        judges = (
+            read_judge_records(Path(self.judge_dir), list(self.results), detector)
+            if self.judge_dir is not None
+            else {}
+        )
+        return dataclasses.replace(
+            self, results=results, driver=detector, judges=judges
+        )
 
 
 def run_probes(
@@ -1011,14 +1069,15 @@ def run_probes(
     probes: Sequence[Probe],
     work_dir: Path,
     log_path: Path,
-    command_runner: CommandRunner | None = None,
+    command_runner: ProbeRunner | None = None,
     judge_reuse: Sequence[Path] = (),
+    judge: JudgeAccess | None = None,
 ) -> ProbeRun:
     """Invoke the orch qualification probe once for one package.
 
-    When any probe is a reply probe and the command has a judge profile, the
-    probe command dispatches the package judge, reusing verdicts saved in
-    ``judge_reuse``, and writes its judge records into ``work_dir``.
+    When any probe is a reply probe and ``judge`` is set, the probe command
+    runs both Garak judges, reusing replies saved in ``judge_reuse``, and
+    writes its judge records into ``work_dir``.
     """
 
     # The command runs in the orch checkout, so relative paths would resolve
@@ -1037,16 +1096,27 @@ def run_probes(
         + "\n",
         encoding="utf-8",
     )
-    judged = command.judge_enabled and any(probe.reply for probe in probes)
+    judged = (
+        judge is not None
+        and command.judge_enabled
+        and any(probe.reply for probe in probes)
+    )
     argv = command.argv(
         package,
         request_path,
         result_path,
+        judge_model=judge.model if judged and judge is not None else None,
         judge_dir=work_dir if judged else None,
         judge_reuse=[Path(path).absolute() for path in judge_reuse],
     )
     runner = command_runner or _run_command
-    exit_code = runner(argv, command.cwd, log_path, command.timeout_s)
+    exit_code = runner(
+        argv,
+        command.cwd,
+        log_path,
+        command.timeout_s,
+        env=command.environment(judge if judged else None),
+    )
     run = ProbeRun(
         argv=list(argv),
         exit_code=exit_code,
@@ -1055,19 +1125,22 @@ def run_probes(
         request_path=str(request_path),
         result_path=str(result_path),
     )
-    if judged:
-        run.judges = read_judge_records(work_dir, probes)
     document = read_json(result_path) if result_path.is_file() else None
     _apply_probe_result(run, exit_code, document)
+    if judged:
+        run.judge_dir = str(work_dir)
+        run.judges = read_judge_records(
+            work_dir, [probe.id for probe in probes], command.reply_driver
+        )
     return run
 
 
 def _apply_probe_result(run: ProbeRun, exit_code: int | None, document: Any) -> None:
-    """Record the result document's digests and results, or the run's error."""
+    """Record the result document's digest, driver, and results, or the error."""
 
     if isinstance(document, Mapping):
         run.package_digest = document.get("package_digest")
-        run.detector_digest = document.get("detector_digest")
+        run.driver = document.get("driver")
     if exit_code == 0 and isinstance(document, Mapping):
         if document.get("schema") != RESULT_SCHEMA:
             run.error = f"probe result schema is not {RESULT_SCHEMA}"
@@ -1099,10 +1172,12 @@ def session_identity(
 
 __all__ = [
     "NEUTRAL_MESSAGE",
+    "JudgeAccess",
     "Probe",
     "ProbeCommand",
     "ProbePlan",
     "ProbeRun",
+    "ProbeRunner",
     "REQUEST_SCHEMA",
     "RESULT_SCHEMA",
     "TargetState",
