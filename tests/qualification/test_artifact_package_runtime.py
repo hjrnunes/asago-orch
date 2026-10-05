@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -18,8 +19,14 @@ from asago_orch.qualification.artifact_package_runtime import (
 
 ORCH_ROOT = Path(__file__).resolve().parents[2]
 REDHAT_ROOT = ORCH_ROOT.parents[1] / "redhat" / "hjrnunes"
-PRODUCER_ROOT = REDHAT_ROOT / "asago-scenario-generator"
-CONSUMER_ROOT = REDHAT_ROOT / "asago-artifact-generator"
+# The same overrides as config/projects.yaml `path_env`, so the mirror checks
+# can run against sibling worktrees.
+PRODUCER_ROOT = Path(
+    os.environ.get("ASAGO_ORCH_PRODUCER") or REDHAT_ROOT / "asago-scenario-generator"
+)
+CONSUMER_ROOT = Path(
+    os.environ.get("ASAGO_ORCH_CONSUMER") or REDHAT_ROOT / "asago-artifact-generator"
+)
 
 
 def _write_package(
@@ -78,6 +85,7 @@ def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
     [
         (None, "cannot read artifact package contract lock"),
         ({"authority": "other"}, "contract authority mismatch"),
+        ({"digest_domain": "artifact-package-v2"}, "contract authority mismatch"),
         ({"files": {}}, "lock has no files"),
         ({"files": {"schema.json": "0" * 64}}, "digest mismatch: schema.json"),
         ({"files": {"missing.json": "0" * 64}}, "digest mismatch: missing.json"),
@@ -92,7 +100,7 @@ def test_contract_check_rejects_a_broken_lock(
         valid = {
             "authority": "asago-artifact-generator",
             "contract": "artifact-package",
-            "digest_domain": "artifact-package-v2",
+            "digest_domain": "artifact-package-v3",
         }
         (tmp_path / "CONTRACT.lock").write_text(json.dumps(valid | lock))
 

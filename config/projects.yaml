@@ -131,6 +131,36 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v2/valid/functional-not-called.json
         mirror: contracts/scenario-handoff/handoff-v2/valid/functional-not-called.json
         lock: handoff-v2/valid/functional-not-called.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/canonical-digests.json
+        mirror: contracts/scenario-handoff/handoff-v3/canonical-digests.json
+        lock: handoff-v3/canonical-digests.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/expected-violations.json
+        mirror: contracts/scenario-handoff/handoff-v3/expected-violations.json
+        lock: handoff-v3/expected-violations.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/bound-without-condition.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/bound-without-condition.json
+        lock: handoff-v3/invalid/bound-without-condition.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/fact-operand-in-condition.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/fact-operand-in-condition.json
+        lock: handoff-v3/invalid/fact-operand-in-condition.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/schema.json
+        mirror: contracts/scenario-handoff/handoff-v3/schema.json
+        lock: handoff-v3/schema.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/valid/adversarial-condition-omitted.json
+        mirror: contracts/scenario-handoff/handoff-v3/valid/adversarial-condition-omitted.json
+        lock: handoff-v3/valid/adversarial-condition-omitted.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/valid/adversarial-observed-record.json
+        mirror: contracts/scenario-handoff/handoff-v3/valid/adversarial-observed-record.json
+        lock: handoff-v3/valid/adversarial-observed-record.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/valid/analytical-only.json
+        mirror: contracts/scenario-handoff/handoff-v3/valid/analytical-only.json
+        lock: handoff-v3/valid/analytical-only.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/valid/functional-not-called.json
+        mirror: contracts/scenario-handoff/handoff-v3/valid/functional-not-called.json
+        lock: handoff-v3/valid/functional-not-called.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/valid/functional-record-unavailable.json
+        mirror: contracts/scenario-handoff/handoff-v3/valid/functional-record-unavailable.json
+        lock: handoff-v3/valid/functional-record-unavailable.json
 
   - id: target-profile
     authority:
@@ -152,9 +182,9 @@ contracts:
       repository: orch
       lock: contracts/artifact-package/CONTRACT.lock
     files:
-      - authority: contracts/artifact-package/artifact-package-v2/schema.json
-        mirror: contracts/artifact-package/artifact-package-v2/schema.json
-        lock: artifact-package-v2/schema.json
+      - authority: contracts/artifact-package/artifact-package-v3/schema.json
+        mirror: contracts/artifact-package/artifact-package-v3/schema.json
+        lock: artifact-package-v3/schema.json
       - authority: contracts/artifact-package/artifact-result-v1/schema.json
         mirror: contracts/artifact-package/artifact-result-v1/schema.json
         lock: artifact-result-v1/schema.json
