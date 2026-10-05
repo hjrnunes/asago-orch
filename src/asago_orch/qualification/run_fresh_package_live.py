@@ -55,7 +55,7 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
-from .garak_detection import DEFAULT_REPLY_DRIVER, REPLY_DRIVERS, driver_name
+from .garak_detection import driver_name
 from .live_helpers import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_MODEL,
@@ -120,7 +120,6 @@ class PreServiceRequest:
     garak_checkout: Path
     garak_python: Path
     garak_revision: str
-    reply_driver: str
     gateway_port: int
     target_port: int
     gateway_port_explicit: bool
@@ -428,7 +427,6 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
         garak_checkout=args.garak_checkout,
         garak_python=args.garak_python,
         garak_revision=args.garak_revision or configured_garak_revision(),
-        reply_driver=args.reply_driver,
         gateway_port=gateway_port,
         target_port=target_port,
         gateway_port_explicit=args.gateway_port is not None,
@@ -803,7 +801,6 @@ class _LiveRunCapture:
         self.mcp_capture_root = run_dir / "mcp_capture"
         self.mcp_capture_root.mkdir(mode=0o700)
         self.detection_dir = run_dir / "detection_capture"
-        self.reply_driver = validation.request.reply_driver
         self.generation_capture: dict[str, Any] = {}
         self.detection_files: dict[str, str] = {}
         self.native_target_calls: list[dict[str, Any]] = []
@@ -987,10 +984,7 @@ def _launcher_controls(
         "profile_alias": args.profile,
         "model": GENERATION_MODEL,
         "garak_revision": request.garak_revision,
-        "detection": {
-            "driver": driver_name(route.observation_level, request.reply_driver),
-            "reply_driver": request.reply_driver,
-        },
+        "detection": {"driver": driver_name(route.observation_level)},
         "route": _route_record(route),
         "generation_allowed_tools": validation.allowed_tools,
         "limits": _launch_limits(route, validation.setup),
@@ -1047,7 +1041,6 @@ def _run(args: argparse.Namespace) -> int:
         target=request.target,
         setup_dispatch=capture.setup_dispatch,
         generation_dispatch=capture.generation_dispatch,
-        reply_driver=request.reply_driver,
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
         target_root=args.target_root,
@@ -1120,12 +1113,6 @@ def _arguments() -> argparse.ArgumentParser:
         "--garak-revision",
         default=None,
         help="Required Garak checkout commit; defaults to tools.garak.revision.",
-    )
-    parser.add_argument(
-        "--reply-driver",
-        choices=list(REPLY_DRIVERS),
-        default=DEFAULT_REPLY_DRIVER,
-        help="Garak detector whose verdict is a reply package's result.",
     )
     return parser
 

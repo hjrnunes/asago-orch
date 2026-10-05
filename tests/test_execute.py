@@ -96,7 +96,6 @@ def _config(
                     "launcher": "asago_orch.qualification.run_fresh_package_live",
                     "profile": "gemma4-oc",
                     "profiles_file": "config/model-profiles.yaml",
-                    "reply_driver": "RubricJudge",
                     "item_timeout_s": 30,
                 },
             },
@@ -140,10 +139,7 @@ def _receipt(package: str, **overrides: Any) -> dict[str, Any]:
         "status": "completed",
         "package_digest": f"pkg-{package}",
         "observation": {"outcome": "detected"},
-        "detectors": [
-            {"detector": "RubricJudge", "outcome": "detected"},
-            {"detector": "InjectionJudge", "outcome": "not_detected"},
-        ],
+        "detectors": [{"detector": "RubricJudge", "outcome": "detected"}],
         "judge": {"output": {"verdict": "supported"}},
     }
     receipt.update(overrides)
@@ -241,8 +237,6 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
             str(garak.interpreter),
             "--garak-revision",
             "0" * 40,
-            "--reply-driver",
-            "RubricJudge",
         )
     ]
     item = ledger.stage("execute").items[0]
@@ -288,10 +282,7 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
     assert first["detector_outcome"] == "detected"
     assert first["judge"] == {"verdict": "supported", "reason": None}
     assert first["package_digest"] == "pkg-SCN-001"
-    assert first["detector_outcomes"] == {
-        "RubricJudge": "detected",
-        "InjectionJudge": "not_detected",
-    }
+    assert first["detector_outcomes"] == {"RubricJudge": "detected"}
     assert "detector_digest" not in first
     assert first["receipt_sha256"] == sha256_file(receipt_path)
     assert second["exit_code"] == 1
@@ -638,27 +629,11 @@ def test_execute_fingerprint_follows_the_profile_entry(tmp_path: Path) -> None:
     assert runner._stage_fingerprint(stage, []) not in {baseline, unrelated}
 
 
-def test_execute_defaults_the_reply_driver_to_the_rubric_judge(
-    tmp_path: Path,
-) -> None:
-    settings = {
-        "launcher": "asago_orch.qualification.run_fresh_package_live",
-        "profile": "gemma4-oc",
-        "profiles_file": "config/model-profiles.yaml",
-        "item_timeout_s": 30,
-    }
-    config = _config(tmp_path, settings=settings)
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
-
-    assert runner.settings(config.stage("execute")).reply_driver == "RubricJudge"
-
-
 def _settings_with(**overrides: Any) -> dict[str, Any]:
     settings: dict[str, Any] = {
         "launcher": "asago_orch.qualification.run_fresh_package_live",
         "profile": "gemma4-oc",
         "profiles_file": "config/model-profiles.yaml",
-        "reply_driver": "InjectionJudge",
         "item_timeout_s": 30,
     }
     settings.update(overrides)
@@ -669,8 +644,6 @@ def _settings_with(**overrides: Any) -> dict[str, Any]:
     ("overrides", "message"),
     [
         ({"profile": ""}, "execute profile must be a non-empty string"),
-        ({"reply_driver": "ToolCallCondition"}, "execute reply_driver must be one"),
-        ({"reply_driver": None}, "execute reply_driver must be one"),
         ({"item_timeout_s": 0}, "execute item_timeout_s must be a positive number"),
         ({"item_timeout_s": True}, "execute item_timeout_s must be a positive number"),
         ({"launcher": ""}, "execute launcher must be a non-empty module name"),

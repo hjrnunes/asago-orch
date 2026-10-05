@@ -8,11 +8,9 @@ module in the pinned Garak interpreter, and writes ``score.json`` and
 report; they never fail the stage.
 
 With a ``judge`` setting, reply probes for response oracles go to the Garak
-``RubricJudge`` and ``InjectionJudge`` on that profile. Execute's
-``reply_driver`` decides recovery; the other judge's recovery is reported
-beside it. A run created with ``--reuse`` reuses the judge replies the
-source run's score stage saved, so a rescore of the same packages makes no
-new judge calls.
+``RubricJudge`` on that profile, the judge execute uses. A run created with
+``--reuse`` reuses the judge replies the source run's score stage saved, so a
+rescore of the same packages makes no new judge calls.
 """
 
 from __future__ import annotations
@@ -27,14 +25,12 @@ from typing import Any
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.pins import sha256_file
 from asago_orch.qualification.garak_detection import (
-    DEFAULT_REPLY_DRIVER,
-    INJECTION_JUDGE,
     RUBRIC_JUDGE,
     TOOL_CALL_CONDITION,
 )
 from asago_orch.qualification.run_recipe import read_profile_settings
 from asago_orch.run.discover import _setting
-from asago_orch.run.execute import _garak_tool, configured_reply_driver
+from asago_orch.run.execute import _garak_tool
 from asago_orch.run.record import RunRecord, output_digest
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
@@ -67,7 +63,7 @@ SCORE_MARKDOWN = "score.md"
 DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
-GARAK_DETECTORS = (TOOL_CALL_CONDITION, RUBRIC_JUDGE, INJECTION_JUDGE)
+GARAK_DETECTORS = (TOOL_CALL_CONDITION, RUBRIC_JUDGE)
 _PLAN_ITEM = "<SCN-ID>"
 _PLAN_JUDGE_MODEL = "<judge-model>"
 
@@ -185,14 +181,6 @@ def _probe_timeout(options: Mapping[str, Any]) -> float:
     return float(timeout)
 
 
-def _reply_driver(config: ProjectsConfig) -> str:
-    """Return execute's ``reply_driver``, so score recovers with the same judge."""
-
-    if not config.has_stage("execute"):
-        return DEFAULT_REPLY_DRIVER
-    return configured_reply_driver(config.stage("execute").settings, "execute")
-
-
 @dataclass
 class ScoreRunner:
     """Score one run's outputs against the target's gold set."""
@@ -236,7 +224,6 @@ class ScoreRunner:
                 timeout_s=timeout,
                 garak_checkout=garak.checkout,
                 garak_revision=garak.revision,
-                reply_driver=_reply_driver(self.config),
                 judge_profile=judge[0] if judge else None,
                 profiles_file=judge[1] if judge else None,
             ),
@@ -245,8 +232,8 @@ class ScoreRunner:
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return what the score depends on beyond orch's own code.
 
-        That is the gold file digests, the Garak pin, its detectors, the
-        reply driver, and the judge profile.
+        That is the gold file digests, the Garak pin, its detectors, and the
+        judge profile.
         """
 
         settings = self.settings(stage)
@@ -262,7 +249,6 @@ class ScoreRunner:
             "garak": {
                 "revision": probe.garak_revision,
                 "detectors": list(GARAK_DETECTORS),
-                "reply_driver": probe.reply_driver,
             },
         }
         if probe.judge_enabled:
@@ -379,7 +365,6 @@ class ScoreRunner:
             producer_pin=_pin_record(producer_pin),
             skipped=skipped,
             judge=_judge_record(settings.probe, reuse_root, ledger, judge_access),
-            reply_driver=settings.probe.reply_driver,
         )
         score = score_run(score_inputs, execute)
 
@@ -462,8 +447,7 @@ def _judge_record(
         "profile": probe.judge_profile,
         "profiles_file": str(probe.profiles_file),
         "model": access.model if access is not None else None,
-        "detectors": [RUBRIC_JUDGE, INJECTION_JUDGE],
-        "reply_driver": probe.reply_driver,
+        "detectors": [RUBRIC_JUDGE],
         "garak_revision": probe.garak_revision,
         "reuse_source": (
             str(reuse_root.relative_to(ledger.path.parent))

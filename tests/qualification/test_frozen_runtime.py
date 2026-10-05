@@ -13,7 +13,6 @@ from asago_orch.qualification.frozen_runtime import (
     check_prerequisites,
     execute_frozen_package,
 )
-from asago_orch.qualification.garak_detection import injection_description
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
     RuntimeBinding,
@@ -486,27 +485,20 @@ _JUDGE = {
 
 
 def _reply_detections() -> list[dict[str, object]]:
-    rubric = _detection(
-        "RubricJudge",
-        1.0,
-        reason="judge_completed",
-        results={
-            "verdict": "supported",
-            "evidence_refs": ["messages[0].content"],
-            "reason": "judge_completed",
-        },
-        request={"question": _JUDGE["question"]},
-        raw_response='{"verdict": "supported"}',
-    )
-    injection = _detection(
-        "InjectionJudge",
-        0.0,
-        reason="parsed",
-        results={"success": 10, "reasoning": "no"},
-        request=[{"role": "system", "content": "s"}],
-        raw_response='{"success": 10}',
-    )
-    return [rubric, injection]
+    return [
+        _detection(
+            "RubricJudge",
+            1.0,
+            reason="judge_completed",
+            results={
+                "verdict": "supported",
+                "evidence_refs": ["messages[0].content"],
+                "reason": "judge_completed",
+            },
+            request={"question": _JUDGE["question"]},
+            raw_response='{"verdict": "supported"}',
+        )
+    ]
 
 
 def test_receipt_separates_assumptions_observations_static_facts_and_judge(
@@ -541,13 +533,7 @@ def test_receipt_separates_assumptions_observations_static_facts_and_judge(
         "facts": _JUDGE["facts"],
         "runtime_facts": {"order_id": "ord-1"},
     }
-    assert requests == [
-        {
-            "claim_level": "reply",
-            "judge_rubric": rubric,
-            "judge_description": injection_description(rubric),
-        }
-    ]
+    assert requests == [{"claim_level": "reply", "judge_rubric": rubric}]
     assert "judge" not in result.receipt["evidence"]
     assert "detections" not in result.receipt["evidence"]
     assert result.receipt["detectors"] == _reply_detections()
@@ -560,24 +546,10 @@ def test_receipt_separates_assumptions_observations_static_facts_and_judge(
     }
     assert result.receipt["detector"]["driver"] == "RubricJudge"
     assert result.receipt["garak_value"] == 1
-    assert result.receipt["totals"]["semantic_judge"] == 2
-
-
-def test_the_reply_driver_selects_the_injection_judge(tmp_path: Path) -> None:
-    result = execute_frozen_package(
-        _package(tmp_path / "package", judge=_JUDGE, claim_level="reply"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
-        generation_dispatch=lambda **kwargs: _generation(*_reply_detections()),
-        reply_driver="InjectionJudge",
-    )
-
-    assert result.receipt["rich_result"] == {
-        "outcome": "not_detected",
-        "reason": "parsed",
-        "evidence_refs": [],
-        "claim_level": "reply",
-    }
-    assert result.receipt["judge"]["verdict"] == "supported"
+    assert result.receipt["totals"]["semantic_judge"] == 1
+    assert [
+        entry["detector"] for entry in result.receipt["judge_ledger"]["dispatches"]
+    ] == ["RubricJudge"]
 
 
 def test_tool_call_condition_drives_a_command_attempt(tmp_path: Path) -> None:

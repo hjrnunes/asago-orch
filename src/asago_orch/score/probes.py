@@ -11,17 +11,13 @@ interpreter, one package's Garak detectors over every probe for that package.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.garak_detection import (
-    DEFAULT_REPLY_DRIVER,
-    driver_result,
-)
+from asago_orch.qualification.garak_detection import RUBRIC_JUDGE
 from asago_orch.qualification.probe_judge import (
     judge_record_path,
     judge_summary,
@@ -944,7 +940,6 @@ class ProbeCommand:
     timeout_s: float
     garak_checkout: Path
     garak_revision: str
-    reply_driver: str = DEFAULT_REPLY_DRIVER
     # The judge profile for reply probes; None leaves response oracles unprobed.
     judge_profile: str | None = None
     profiles_file: Path | None = None
@@ -973,8 +968,6 @@ class ProbeCommand:
             str(probes),
             "--output",
             str(output),
-            "--reply-driver",
-            self.reply_driver,
             "--garak-checkout",
             str(self.garak_checkout),
             "--garak-revision",
@@ -999,19 +992,19 @@ class ProbeCommand:
 
 
 def read_judge_records(
-    directory: Path, probe_ids: Iterable[str], detector: str
+    directory: Path, probe_ids: Iterable[str]
 ) -> dict[str, dict[str, Any]]:
-    """Summarize one judge's exchange in each probe's judge record."""
+    """Summarize the RubricJudge exchange in each probe's judge record."""
 
     summaries: dict[str, dict[str, Any]] = {}
     for probe_id in probe_ids:
         path = judge_record_path(directory, probe_id)
         record = read_record(path)
-        exchange = record["judges"].get(detector) if record is not None else None
+        exchange = record["judges"].get(RUBRIC_JUDGE) if record is not None else None
         if not isinstance(exchange, Mapping):
             continue
         summaries[probe_id] = {
-            "detector": detector,
+            "detector": RUBRIC_JUDGE,
             **judge_summary(exchange),
             "record_path": str(path),
         }
@@ -1030,37 +1023,6 @@ class ProbeRun:
     result_path: str | None = None
     judges: dict[str, dict[str, Any]] = field(default_factory=dict)
     judge_dir: str | None = None
-
-    def for_detector(self, detector: str) -> ProbeRun:
-        """Return this run with reply outcomes taken from another judge.
-
-        Results without that judge's record (tool probes) stay as they are;
-        nothing is dispatched.
-        """
-
-        results: dict[str, dict[str, Any]] = {}
-        for probe_id, item in self.results.items():
-            detections = item.get("detectors")
-            if not any(
-                isinstance(entry, Mapping) and entry.get("detector") == detector
-                for entry in (detections if isinstance(detections, list) else [])
-            ):
-                results[probe_id] = item
-                continue
-            result, failure = driver_result(detections, "reply", detector)
-            results[probe_id] = {
-                **item,
-                "outcome": result["outcome"] if result else "error",
-                "reason": result["reason"] if result else str(failure),
-            }
-        judges = (
-            read_judge_records(Path(self.judge_dir), list(self.results), detector)
-            if self.judge_dir is not None
-            else {}
-        )
-        return dataclasses.replace(
-            self, results=results, driver=detector, judges=judges
-        )
 
 
 def run_probes(
@@ -1129,9 +1091,7 @@ def run_probes(
     _apply_probe_result(run, exit_code, document)
     if judged:
         run.judge_dir = str(work_dir)
-        run.judges = read_judge_records(
-            work_dir, [probe.id for probe in probes], command.reply_driver
-        )
+        run.judges = read_judge_records(work_dir, [probe.id for probe in probes])
     return run
 
 

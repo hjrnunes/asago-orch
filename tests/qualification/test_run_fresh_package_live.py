@@ -174,7 +174,6 @@ def _argv(
     run_dir: Path | None = None,
     preflight_only: bool = False,
     profiles_file: Path | None = None,
-    reply_driver: str | None = None,
     gateway_port: int | None = None,
     target_port: int | None = None,
 ) -> list[str]:
@@ -197,8 +196,6 @@ def _argv(
         "--garak-revision",
         _PIN,
     ]
-    if reply_driver is not None:
-        argv.extend(["--reply-driver", reply_driver])
     if package_digest is not None:
         argv.extend(["--expected-package-digest", package_digest])
     if gateway_port is not None:
@@ -302,7 +299,7 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert call["target_url"].startswith("http://127.0.0.1:")
     assert call["model_url"].startswith("http://127.0.0.1:")
     assert callable(call["setup_dispatch"])
-    assert call["reply_driver"] == "RubricJudge"
+    assert "reply_driver" not in call
     assert "judge_client" not in call
     receipt = json.loads((run_dir / "receipt.json").read_text())
     controls = receipt["launcher_controls"]
@@ -310,15 +307,12 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert controls["scenario_id"] == "SCN-042"
     assert controls["route"]["observation_level"] == claim_level
     assert controls["route"]["max_semantic_judge"] == (
-        2 if judge and claim_level == "reply" else 0
+        1 if judge and claim_level == "reply" else 0
     )
     expected_driver = (
         "ToolCallCondition" if claim_level == "command_attempt" else "RubricJudge"
     )
-    assert controls["detection"] == {
-        "driver": expected_driver,
-        "reply_driver": "RubricJudge",
-    }
+    assert controls["detection"] == {"driver": expected_driver}
     assert controls["ports"]["gateway"] != controls["ports"]["target"]
     assert controls["ports"]["gateway"] not in {8321, 8888, 8890, 8892}
     assert controls["ports"]["target"] not in {8321, 8888, 8890, 8892}
@@ -370,7 +364,7 @@ def test_optional_flags_keep_their_defaults(tmp_path: Path) -> None:
     args = fresh._arguments().parse_args(argv)
 
     assert args.profile == "gemma4-oc"
-    assert args.reply_driver == "RubricJudge"
+    assert not hasattr(args, "reply_driver")
     assert args.expected_package_digest is None
     assert not hasattr(args, "expected_detector_digest")
     assert args.gateway_port is None
@@ -443,45 +437,6 @@ def test_busy_explicit_port_fails_before_execute_and_records_probe(
         assert receipt["port_probes"][str(busy_port)] is False
     finally:
         listener.close()
-
-
-def test_the_reply_driver_reaches_execute(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    package_root = _package(tmp_path / "package", judge=_JUDGE, claim_level="reply")
-    captured: list[dict[str, Any]] = []
-    _patch_execute(monkeypatch, captured)
-    _patch_revision(monkeypatch)
-    run_dir = tmp_path / "run"
-    args = _arguments(
-        tmp_path,
-        target="occiai",
-        package=package_root,
-        run_dir=run_dir,
-        reply_driver="InjectionJudge",
-    )
-
-    assert fresh._run(args) == 0
-
-    assert captured[0]["reply_driver"] == "InjectionJudge"
-    receipt = json.loads((run_dir / "receipt.json").read_text())
-    assert receipt["launcher_controls"]["detection"] == {
-        "driver": "InjectionJudge",
-        "reply_driver": "InjectionJudge",
-    }
-
-
-def test_an_unknown_reply_driver_is_rejected_by_the_command_line(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        _arguments(
-            tmp_path,
-            package=_package(tmp_path / "package"),
-            reply_driver="MitigationBypass",
-        )
-
-    assert excinfo.value.code == 2
 
 
 @pytest.mark.parametrize(
@@ -648,7 +603,7 @@ def test_reply_preflight_exposes_every_inventory_operation(
     assert preflight["declared_setup_steps"] == 1
     assert preflight["route"]["scenario_id"] == "O04"
     assert preflight["route"]["observation_level"] == "reply"
-    assert preflight["route"]["max_semantic_judge"] == 2
+    assert preflight["route"]["max_semantic_judge"] == 1
     assert preflight["limits"]["judge_retries"] == 0
     assert preflight["generation_allowed_tools"] == [
         "commit_to_ehr",
@@ -1261,7 +1216,7 @@ def _capture(
             "headers": {},
         },
         allowed_tools=allowed_tools or ["get_referral"],
-        request=SimpleNamespace(garak_revision=_PIN, reply_driver="RubricJudge"),
+        request=SimpleNamespace(garak_revision=_PIN),
     )
     return fresh._LiveRunCapture(
         args,
@@ -1460,7 +1415,6 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
 _REPLY_DETECTION = {
     "claim_level": "reply",
     "judge_rubric": {"question": "q", "criteria": [], "facts": []},
-    "judge_description": "d",
 }
 
 

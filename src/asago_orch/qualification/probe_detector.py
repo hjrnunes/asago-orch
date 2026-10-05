@@ -7,14 +7,15 @@ evaluates each probe with the detectors execute uses, in library mode:
 
 - a ``command_attempt`` package with ``ToolCallCondition`` on
   ``tool_call_condition.json``;
-- a ``reply`` package with ``RubricJudge`` and ``InjectionJudge`` on
-  ``judge.json`` plus the offline-resolved bindings.
+- a ``reply`` package with ``RubricJudge`` on ``judge.json`` plus the
+  offline-resolved bindings.
 
 Each probe becomes one Garak ``Attempt``: the package's rendered stimulus
 (the probe's ``user_text`` replaces the user turn when set) as the prompt,
 and one output ``Message`` with the probe's assistant text and its tool calls
 in the native ``mcp_call`` shape. The driver sets the probe outcome:
-``ToolCallCondition``, or ``--reply-driver`` for reply packages.
+``ToolCallCondition`` for command-attempt packages, ``RubricJudge`` for reply
+packages.
 
 ``--judge-model`` names the judge model; the judge endpoint and key reach
 this process only through ``ASAGO_JUDGE_BASE_URL`` and
@@ -26,7 +27,6 @@ Usage::
 
     <garak-python> -m asago_orch.qualification.probe_detector --package <dir> \
         --probes <probes.json> --output <results.json> \
-        [--reply-driver RubricJudge] \
         [--garak-checkout <dir> --garak-revision <sha>] \
         [--judge-model <model> --judge-dir <dir> [--judge-reuse <dir> ...]]
 
@@ -62,8 +62,6 @@ from .frozen_runtime import (
     _supplied_fact_values,
 )
 from .garak_detection import (
-    DEFAULT_REPLY_DRIVER,
-    REPLY_DRIVERS,
     REQUIRED_MEMBERS,
     detection_request,
     driver_name,
@@ -402,7 +400,6 @@ def run_probes(
     request: Any,
     *,
     detect: Detect,
-    reply_driver: str = DEFAULT_REPLY_DRIVER,
     judges: ProbeJudges | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Return the exit code and result document for one probe request.
@@ -433,9 +430,9 @@ def run_probes(
     failure = _package_failure(package, claim_level)
     if failure is None:
         assert claim_level is not None
-        document["driver"] = driver_name(claim_level, reply_driver)
+        document["driver"] = driver_name(claim_level)
     bindings = resolve_offline_bindings(package)
-    probe_run = _ProbeRun(package, claim_level, bindings, detect, reply_driver, judges)
+    probe_run = _ProbeRun(package, claim_level, bindings, detect, judges)
     for index, probe in enumerate(probes):
         document["results"].append(probe_run.one(probe, index, failure))
     return 0, document
@@ -447,7 +444,6 @@ class _ProbeRun:
     claim_level: str | None
     bindings: BindingContext
     detect: Detect
-    reply_driver: str
     judges: ProbeJudges | None
 
     def one(
@@ -481,7 +477,7 @@ class _ProbeRun:
             entry["reason"] = f"detection_failed: {type(exc).__name__}"
             return entry
         entry["detectors"] = detections
-        result, error = driver_result(detections, self.claim_level, self.reply_driver)
+        result, error = driver_result(detections, self.claim_level)
         if result is None:
             entry["reason"] = str(error)
         else:
@@ -551,9 +547,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--probes", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
-        "--reply-driver", choices=REPLY_DRIVERS, default=DEFAULT_REPLY_DRIVER
-    )
     parser.add_argument("--garak-checkout", type=Path, default=None)
     parser.add_argument("--garak-revision", default=None)
     parser.add_argument(
@@ -600,7 +593,6 @@ def _probe_document(
         args.package,
         request,
         detect=detect or garak_detect(),
-        reply_driver=args.reply_driver,
         judges=judges,
     )
 

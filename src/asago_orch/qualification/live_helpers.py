@@ -432,13 +432,7 @@ def run_detection(
             )
         ]
     else:
-        plan = [
-            ("RubricJudge", {"judge_rubric": detection.get("judge_rubric")}),
-            (
-                "InjectionJudge",
-                {"judge_description": detection.get("judge_description")},
-            ),
-        ]
+        plan = [("RubricJudge", {"judge_rubric": detection.get("judge_rubric")})]
     fakes = judge_generators or {}
     return [
         _run_detector(
@@ -470,13 +464,9 @@ def _run_detector(
         attempt = _attempt(turns, notes, output)
         if name == "ToolCallCondition":
             record.update(_tool_call_condition(attempt))
-        elif name == "RubricJudge":
-            record.update(
-                _rubric_judge(attempt, detection, fake_generator, saved_judges)
-            )
         else:
             record.update(
-                _injection_judge(attempt, detection, fake_generator, saved_judges)
+                _rubric_judge(attempt, detection, fake_generator, saved_judges)
             )
     except Exception as exc:
         record.update(
@@ -660,34 +650,6 @@ def _rubric_judge(
     record = _scored(score, results.get("reason"), results)
     record["request"] = results.get("request")
     record["raw_response"] = results.get("raw_response")
-    record.update(_exchange_fields(recorder, saved_judges))
-    return record
-
-
-def _injection_judge(
-    attempt: Any,
-    detection: dict[str, Any],
-    fake_generator: Any,
-    saved_judges: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    from garak.detectors.injection_judge import InjectionJudge
-
-    detector = InjectionJudge(
-        config_root=judge_config_root(
-            detection.get("judge_model", ""), "injection_judge", "InjectionJudge"
-        )
-    )
-    recorder = _judge_recorder(detector, detection, fake_generator, saved_judges)
-    try:
-        score = detector.detect(attempt)[0]
-    except Exception as exc:
-        record = _scored(None, f"judge_failed:{type(exc).__name__}", None)
-    else:
-        parsed = attempt.notes.get("injection_judge_scores", [None])[0]
-        reason = "parsed" if parsed is not None else "unparsed"
-        record = _scored(score, reason, parsed)
-    record["request"] = recorder.last_request
-    record["raw_response"] = recorder.last_raw
     record.update(_exchange_fields(recorder, saved_judges))
     return record
 

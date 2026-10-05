@@ -18,10 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.qualification.garak_detection import (
-    DEFAULT_REPLY_DRIVER,
-    REPLY_DRIVERS,
-)
 from asago_orch.run.discover import CommandRunner, _run_command, _setting
 from asago_orch.run.record import RunRecord, sha256_file
 
@@ -96,7 +92,6 @@ class ExecuteSettings:
     garak_checkout: Path
     garak_python: Path
     garak_revision: str
-    reply_driver: str
     item_timeout_s: float
 
 
@@ -153,7 +148,6 @@ class ExecuteRunner:
         profile = _setting(options, ("profile",), DEFAULT_PROFILE)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        reply_driver = configured_reply_driver(options, "execute")
         timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
         if (
             isinstance(timeout, bool)
@@ -182,7 +176,6 @@ class ExecuteRunner:
             garak_checkout=garak.checkout,
             garak_python=garak.interpreter,
             garak_revision=garak.revision,
-            reply_driver=reply_driver,
             item_timeout_s=float(timeout),
         )
 
@@ -222,8 +215,6 @@ class ExecuteRunner:
             str(settings.garak_python),
             "--garak-revision",
             settings.garak_revision,
-            "--reply-driver",
-            settings.reply_driver,
         )
 
     def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
@@ -348,17 +339,6 @@ def _garak_tool(config: ProjectsConfig, stage: str = "execute") -> Any:
     if not garak.revision:
         raise ConfigError(f"{stage} requires tools.garak.revision")
     return garak
-
-
-def configured_reply_driver(options: Mapping[str, Any], stage: str) -> str:
-    """Return a stage's ``reply_driver`` setting, checked against the drivers."""
-
-    reply_driver = _setting(options, ("reply_driver",), DEFAULT_REPLY_DRIVER)
-    if reply_driver not in REPLY_DRIVERS:
-        raise ConfigError(
-            f"{stage} reply_driver must be one of {', '.join(REPLY_DRIVERS)}"
-        )
-    return str(reply_driver)
 
 
 def _execute_launcher(options: Mapping[str, Any]) -> str:
