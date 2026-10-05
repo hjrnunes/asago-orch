@@ -1036,3 +1036,20 @@ def test_completed_detector_with_a_malformed_result_is_a_per_probe_error(
     assert second["id"] == "p2"
     assert second["outcome"] in {"detected", "not_detected", "inconclusive"}
     probe_detector.validate_probe_result(document)
+
+
+@pytest.mark.parametrize(
+    ("judge_args", "message"),
+    [
+        (["--judge-profile", "p"], "--judge-profile requires --profiles-file"),
+        (["--judge-reuse", "saved"], "--judge-reuse require --judge-dir"),
+    ],
+)
+def test_cli_rejects_judge_options_without_their_companions(
+    judge_args: list[str], message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["--package", "p", "--probes", "r.json", "--output", "o.json"]
+    with pytest.raises(SystemExit) as exit_info:
+        probe_detector.main([*argv, *judge_args])
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err
