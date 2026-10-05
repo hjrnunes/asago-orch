@@ -17,12 +17,12 @@ def write_artifact_package(
     scenario_id: str = "scenario-1",
     authoring: dict[str, Any] | None = None,
     creation_model: dict[str, Any] | None = None,
-    schema_version: str = V2,
+    schema_version: str = V3,
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    A v2 manifest carries ``detector_interface`` and a v1 handoff input kind;
-    a v3 manifest drops the interface and names a v3 handoff.
+    A v3 manifest names a v3 handoff. A v2 manifest, which every loader now
+    rejects, carries ``detector_interface`` and a v1 handoff input kind.
     """
 
     records = [

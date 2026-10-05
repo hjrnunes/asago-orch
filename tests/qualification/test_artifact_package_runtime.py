@@ -34,11 +34,7 @@ def _write_package(
         "setup.json": b"[]\n",
         "bindings.json": b"[]\n",
         "prerequisites.json": b"[]\n",
-        "detector.py": (
-            b"def evaluate(evidence):\n"
-            b"    return {'outcome': 'inconclusive', 'reason': 'missing', "
-            b"'evidence_refs': [], 'claim_level': 'reply'}\n"
-        ),
+        "tool_call_condition.json": b'{\n  "comparisons": []\n}\n',
         "inputs.json": b'{"runtime_contract":{},"inventory":{}}\n',
     }
     write_artifact_package(
@@ -48,7 +44,7 @@ def _write_package(
         creation_model={"model": "configured-private-authoring"},
     )
     if tamper:
-        (root / "detector.py").write_bytes(b"changed")
+        (root / "tool_call_condition.json").write_bytes(b"changed")
     return root
 
 
@@ -114,7 +110,7 @@ def test_consumer_vendored_handoff_contract_matches_producer_authority() -> None
 def test_loader_verifies_all_members_before_exposing_content(tmp_path: Path) -> None:
     package = load_artifact_package(_write_package(tmp_path / "package"))
     assert package.manifest.package_id == "pkg-1"
-    assert package.members["detector.py"].startswith(b"def evaluate")
+    assert package.json_member("tool_call_condition.json") == {"comparisons": []}
 
     with pytest.raises(ArtifactPackageError, match="digest mismatch"):
         load_artifact_package(_write_package(tmp_path / "tampered", tamper=True))
@@ -290,10 +286,12 @@ def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
         "runtime_bindings.py",
         "request_ledger.py",
         "evidence_adapter.py",
-        "frozen_judge.py",
         "safe_lifecycle.py",
         "frozen_runtime.py",
-        "detector_runtime_adapter.py",
+        "garak_detection.py",
+        "live_helpers.py",
+        "probe_detector.py",
+        "probe_judge.py",
     ]
     forbidden = re.compile(r"asago_artifact_generator|(?:from|import)\s+\S*authoring")
     for name in runtime_files:
@@ -323,7 +321,7 @@ def _rewrite_manifest(root: Path, *, redigest: bool = True, **changes: object) -
     [
         ({"extra": 1}, True, "package manifest fields invalid"),
         ({"schema_version": "artifact-package-v1"}, True, "schema version"),
-        ({"detector_interface": "run()"}, True, "detector interface version"),
+        ({"schema_version": "artifact-package-v2"}, True, "schema version"),
         ({"package_id": ""}, True, "identity fields must be nonblank"),
         ({"source_digests": {"input": "A" * 64}}, True, "source_digests"),
         ({"source_digests": {}}, True, "source_digests"),
@@ -421,23 +419,24 @@ def test_loader_reads_a_v3_package_with_a_tool_call_condition(tmp_path: Path) ->
     assert package.json_member("tool_call_condition.json") == {"comparisons": []}
 
 
-@pytest.mark.parametrize(
-    ("member", "schema_version"),
-    [("detector.py", V3), ("tool_call_condition.json", V2)],
-)
-def test_loader_keeps_each_schema_to_its_own_members(
-    tmp_path: Path, member: str, schema_version: str
-) -> None:
+def test_loader_rejects_a_detector_py_member(tmp_path: Path) -> None:
     members = dict(_V3_MEMBERS)
-    members.pop("tool_call_condition.json")
-    members[member] = b"def evaluate(evidence):\n    return {}\n"
-    root = write_artifact_package(
-        tmp_path / "package", members, schema_version=schema_version
-    )
+    members["detector.py"] = b"def evaluate(evidence):\n    return {}\n"
+    root = write_artifact_package(tmp_path / "package", members, schema_version=V3)
 
     with pytest.raises(
-        ArtifactPackageError, match=f"unexpected package member path: {member}"
+        ArtifactPackageError, match="unexpected package member path: detector.py"
     ):
+        load_artifact_package(root)
+
+
+def test_loader_rejects_a_v2_package(tmp_path: Path) -> None:
+    members = dict(_V3_MEMBERS)
+    members.pop("tool_call_condition.json")
+    members["detector.py"] = b"def evaluate(evidence):\n    return {}\n"
+    root = write_artifact_package(tmp_path / "package", members, schema_version=V2)
+
+    with pytest.raises(ArtifactPackageError, match="schema version"):
         load_artifact_package(root)
 
 
