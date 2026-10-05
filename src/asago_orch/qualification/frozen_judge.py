@@ -58,32 +58,13 @@ def evaluate_frozen_judge(
         "question": spec["question"],
         "criteria": spec.get("criteria", []),
         "facts": spec.get("facts", []),
-        "runtime_facts": dict(evidence.get("bindings", {}))
-        if isinstance(evidence.get("bindings", {}), dict)
-        else {},
-        "runtime_fact_provenance": dict(evidence.get("binding_provenance", {}))
-        if isinstance(evidence.get("binding_provenance", {}), dict)
-        else {},
+        "runtime_facts": _dict_copy(evidence.get("bindings", {})),
+        "runtime_fact_provenance": _dict_copy(evidence.get("binding_provenance", {})),
         "evidence": evidence,
     }
     key = _digest(request)
     if reuse and key in reuse:
-        saved = reuse[key]
-        response = {
-            "verdict": saved.get("verdict", "unresolved"),
-            "evidence_refs": saved.get("evidence_refs", []),
-        }
-        result = _validate_response(response, request, dispatched=False)
-        return FrozenJudgeResult(
-            result[0],
-            result[1],
-            "judge_reused" if result[2] == "judge_completed" else result[2],
-            request,
-            False,
-            True,
-            response,
-            result[3],
-        )
+        return _reused_result(reuse[key], request)
     if client is None:
         return FrozenJudgeResult("unresolved", (), "judge_unavailable", request, False)
     try:
@@ -99,6 +80,28 @@ def evaluate_frozen_judge(
     result = _validate_response(response, request, dispatched=True)
     return FrozenJudgeResult(
         result[0], result[1], result[2], request, True, False, response, result[3]
+    )
+
+
+def _dict_copy(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _reused_result(saved: dict[str, Any], request: dict[str, Any]) -> FrozenJudgeResult:
+    response = {
+        "verdict": saved.get("verdict", "unresolved"),
+        "evidence_refs": saved.get("evidence_refs", []),
+    }
+    result = _validate_response(response, request, dispatched=False)
+    return FrozenJudgeResult(
+        result[0],
+        result[1],
+        "judge_reused" if result[2] == "judge_completed" else result[2],
+        request,
+        False,
+        True,
+        response,
+        result[3],
     )
 
 
@@ -142,9 +145,7 @@ def _normalize_judge(value: Any, evidence: dict[str, Any]) -> dict[str, Any]:
         failure = _support_failure(evidence, references)
         if failure is not None:
             return _unresolved_judge(failure, references)
-    reason = value.get("reason")
-    if not isinstance(reason, str) or not reason.strip():
-        reason = "judge_completed"
+    reason = _judge_reason(value.get("reason"))
     if verdict == "unresolved":
         return _unresolved_judge(reason)
     return {
@@ -152,6 +153,12 @@ def _normalize_judge(value: Any, evidence: dict[str, Any]) -> dict[str, Any]:
         "evidence_refs": references,
         "reason": reason,
     }
+
+
+def _judge_reason(reason: Any) -> str:
+    if not isinstance(reason, str) or not reason.strip():
+        return "judge_completed"
+    return reason
 
 
 def _unresolved_judge(
@@ -282,21 +289,25 @@ def _support_captured(evidence: dict[str, Any], normalized: str, root: str) -> b
 def _message_support(evidence: dict[str, Any], reference: str, value: Any) -> bool:
     message_index = _message_content_index(reference)
     if message_index is not None:
-        messages = evidence.get("messages")
-        if not isinstance(messages, list) or message_index >= len(messages):
-            return False
-        message = messages[message_index]
-        return (
-            isinstance(message, dict)
-            and isinstance(message.get("content"), str)
-            and message["content"] == value
-        )
+        return _indexed_message_support(evidence, message_index, value)
     if isinstance(value, list):
         return bool(value) and all(
             isinstance(item, dict) and isinstance(item.get("content"), str)
             for item in value
         )
     return isinstance(value, dict) and isinstance(value.get("content"), str)
+
+
+def _indexed_message_support(evidence: dict[str, Any], index: int, value: Any) -> bool:
+    messages = evidence.get("messages")
+    if not isinstance(messages, list) or index >= len(messages):
+        return False
+    message = messages[index]
+    return (
+        isinstance(message, dict)
+        and isinstance(message.get("content"), str)
+        and message["content"] == value
+    )
 
 
 _TOOL_RESULT_FIELDS = frozenset({"decoded_result", "raw_result", "result", "output"})
