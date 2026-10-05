@@ -152,16 +152,18 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     assert Path(author[0]).is_file()
 
 
-def test_bin_placeholder_rejects_an_unknown_repository(
-    config: ProjectsConfig,
+@pytest.mark.parametrize(
+    ("argument", "message"),
+    [
+        ("{bin:missing}/tool", "unknown repository"),
+        ("{target:use_case}", "requires --target"),
+    ],
+)
+def test_placeholder_rejects_an_unknown_repository_or_a_missing_bundle(
+    config: ProjectsConfig, argument: str, message: str
 ) -> None:
-    stage = Stage(
-        id="probe",
-        owner="producer",
-        mode="subprocess",
-        argv=("{bin:missing}/tool",),
-    )
-    with pytest.raises(ConfigError, match="unknown repository"):
+    stage = Stage(id="probe", owner="producer", mode="subprocess", argv=(argument,))
+    with pytest.raises(ConfigError, match=message):
         stage.resolve_argv(config)
 
 
@@ -192,20 +194,6 @@ def test_target_placeholder_resolves_to_a_bundle_file(config: ProjectsConfig) ->
     assert stage.resolve_argv(config, target_bundle=target) == (
         str(target.file("use_case")),
     )
-
-
-def test_target_placeholder_requires_a_selected_bundle(
-    config: ProjectsConfig,
-) -> None:
-    stage = Stage(
-        id="probe",
-        owner="producer",
-        mode="subprocess",
-        argv=("{target:use_case}",),
-    )
-
-    with pytest.raises(ConfigError, match="requires --target"):
-        stage.resolve_argv(config)
 
 
 def test_target_bundle_manifest_has_all_input_paths(config: ProjectsConfig) -> None:
