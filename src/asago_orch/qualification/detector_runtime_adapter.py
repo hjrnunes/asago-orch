@@ -252,6 +252,13 @@ def validate_detector_result(value: Any, evidence: dict[str, Any]) -> dict[str, 
         raise ValueError("detector result outcome is invalid")
     if not isinstance(value["reason"], str) or not value["reason"].strip():
         raise ValueError("detector result reason must be nonblank")
+    _validate_evidence_refs(value, evidence)
+    if value["claim_level"] not in CLAIM_LEVELS:
+        raise ValueError("detector result claim level is invalid")
+    return value
+
+
+def _validate_evidence_refs(value: dict[str, Any], evidence: dict[str, Any]) -> None:
     refs = value["evidence_refs"]
     if not isinstance(refs, list) or not all(
         isinstance(ref, str) and ref for ref in refs
@@ -261,9 +268,6 @@ def validate_detector_result(value: Any, evidence: dict[str, Any]) -> dict[str, 
         raise ValueError("detected and not_detected results require evidence_refs")
     for reference in refs:
         _resolve_evidence_ref(evidence, reference)
-    if value["claim_level"] not in CLAIM_LEVELS:
-        raise ValueError("detector result claim level is invalid")
-    return value
 
 
 def _docker_argv(
