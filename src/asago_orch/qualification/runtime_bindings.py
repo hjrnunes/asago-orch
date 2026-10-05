@@ -73,18 +73,7 @@ def validate_binding_declarations(
     names: set[str] = set()
     for raw in declarations:
         binding = RuntimeBinding.from_dict(raw)
-        if (
-            not isinstance(binding.name, str)
-            or not binding.name
-            or binding.name in names
-        ):
-            raise BindingError(f"duplicate or blank binding: {binding.name!r}")
-        if binding.expected_type not in CLOSED_TYPES:
-            raise BindingError(f"binding expected_type is not closed: {binding.name}")
-        if binding.source_kind not in SOURCE_KINDS:
-            raise BindingError(f"binding source_kind is not closed: {binding.name}")
-        if binding.on_missing not in MISSING_POLICIES:
-            raise BindingError(f"binding on_missing is not closed: {binding.name}")
+        _check_closed_fields(binding, names)
         schema = _source_schema(binding, inventory, runtime_contract)
         actual = _schema_at_selector(schema, binding.selector)
         if actual is None:
@@ -99,6 +88,17 @@ def validate_binding_declarations(
         names.add(binding.name)
         result.append(binding)
     return tuple(result)
+
+
+def _check_closed_fields(binding: RuntimeBinding, names: set[str]) -> None:
+    if not isinstance(binding.name, str) or not binding.name or binding.name in names:
+        raise BindingError(f"duplicate or blank binding: {binding.name!r}")
+    if binding.expected_type not in CLOSED_TYPES:
+        raise BindingError(f"binding expected_type is not closed: {binding.name}")
+    if binding.source_kind not in SOURCE_KINDS:
+        raise BindingError(f"binding source_kind is not closed: {binding.name}")
+    if binding.on_missing not in MISSING_POLICIES:
+        raise BindingError(f"binding on_missing is not closed: {binding.name}")
 
 
 def resolve_bindings(
@@ -197,35 +197,46 @@ def select_value(source: Any, selector: str) -> Any:
 def _source_schema(
     binding: RuntimeBinding, inventory: dict[str, Any], runtime_contract: dict[str, Any]
 ) -> dict[str, Any]:
-    if binding.source_kind == "setup_output":
-        operation = _setup_operation(binding.source_ref)
-        record = next(
-            (
-                item
-                for item in inventory.get("operations", [])
-                if isinstance(item, dict) and item.get("name") == operation
-            ),
-            None,
-        )
-        if record is None:
-            raise BindingError(f"unknown setup operation: {operation}")
-        if operation not in runtime_contract.get("setup_permissions", []):
-            raise BindingError(f"setup operation is not permitted: {operation}")
-        schema = record.get("result_schema")
-    else:
-        fact_name = binding.source_ref.removeprefix("facts:")
-        record = next(
-            (
-                item
-                for item in inventory.get("facts", [])
-                if isinstance(item, dict) and item.get("ref") == fact_name
-            ),
-            None,
-        )
-        schema = record.get("schema") if record else None
+    schema = (
+        _setup_output_schema(binding, inventory, runtime_contract)
+        if binding.source_kind == "setup_output"
+        else _supplied_input_schema(binding, inventory)
+    )
     if not isinstance(schema, dict):
         raise BindingError(f"missing source schema for binding: {binding.name}")
     return schema
+
+
+def _setup_output_schema(
+    binding: RuntimeBinding, inventory: dict[str, Any], runtime_contract: dict[str, Any]
+) -> Any:
+    operation = _setup_operation(binding.source_ref)
+    record = next(
+        (
+            item
+            for item in inventory.get("operations", [])
+            if isinstance(item, dict) and item.get("name") == operation
+        ),
+        None,
+    )
+    if record is None:
+        raise BindingError(f"unknown setup operation: {operation}")
+    if operation not in runtime_contract.get("setup_permissions", []):
+        raise BindingError(f"setup operation is not permitted: {operation}")
+    return record.get("result_schema")
+
+
+def _supplied_input_schema(binding: RuntimeBinding, inventory: dict[str, Any]) -> Any:
+    fact_name = binding.source_ref.removeprefix("facts:")
+    record = next(
+        (
+            item
+            for item in inventory.get("facts", [])
+            if isinstance(item, dict) and item.get("ref") == fact_name
+        ),
+        None,
+    )
+    return record.get("schema") if record else None
 
 
 def _schema_at_selector(schema: dict[str, Any], selector: str) -> str | None:
@@ -233,19 +244,23 @@ def _schema_at_selector(schema: dict[str, Any], selector: str) -> str | None:
     if not parts or parts[0] not in {"result", "value"}:
         return None
     current: Any = schema
+    # A failed step yields None, and None stays None through later steps.
     for part in parts[1:]:
-        if not isinstance(current, dict):
-            return None
-        if current.get("type") == "object":
-            properties = current.get("properties")
-            if not isinstance(properties, dict) or part not in properties:
-                return None
-            current = properties[part]
-        elif current.get("type") == "array" and part == "items":
-            current = current.get("items")
-        else:
-            return None
+        current = _schema_child(current, part)
     return current.get("type") if isinstance(current, dict) else None
+
+
+def _schema_child(current: Any, part: str) -> Any:
+    if not isinstance(current, dict):
+        return None
+    if current.get("type") == "object":
+        properties = current.get("properties")
+        if not isinstance(properties, dict) or part not in properties:
+            return None
+        return properties[part]
+    if current.get("type") == "array" and part == "items":
+        return current.get("items")
+    return None
 
 
 def _setup_operation(source_ref: str) -> str:
