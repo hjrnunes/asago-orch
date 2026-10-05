@@ -7,8 +7,8 @@ that reads `data/gold/`. It never starts a target; the only subprocess is the
 orch qualification module `asago_orch.qualification.probe_detector`, which
 runs in the pinned Garak interpreter and evaluates probes with the same Garak
 detectors that `execute` runs. With a `judge` setting, the Garak
-`RubricJudge` and `InjectionJudge` judge reply probes for response oracles on
-the approved Gemma profile. Without `judge`, the stage contacts no model.
+`RubricJudge` judges reply probes for response oracles on the approved Gemma
+profile. Without `judge`, the stage contacts no model.
 
 Run it on an existing run without repeating the upstream stages:
 
@@ -57,7 +57,7 @@ rescore reuses its saved judge replies and makes no new judge calls.
 | --- | --- |
 | `probe_launcher` | Importable orch qualification module invoked with `python -m`. |
 | `probe_timeout_s` | Timeout for one probe command invocation (one package), including its judge calls. |
-| `judge.profile` | Optional. Model profile for the reply-probe judges. Score reads its model, endpoint, and key, and passes the endpoint and key to the probe command only in its environment. Omit `judge` to leave response oracles in review without model calls. |
+| `judge.profile` | Optional. Model profile for the reply-probe judge. Score reads its model, endpoint, and key, and passes the endpoint and key to the probe command only in its environment. Omit `judge` to leave response oracles in review without model calls. |
 | `judge.profiles_file` | Profiles file, relative to the producer checkout, as in `execute`. |
 | `gold_sets.<target>.set` | Directory under `gold_dir`. |
 | `gold_sets.<target>.revision` | Expected gold file version, or benchmark revision when `benchmark` is set. |
@@ -66,8 +66,7 @@ rescore reuses its saved judge replies and makes no new judge calls.
 | `gold_sets.<target>.session_path` | State path of the authenticated session identity. |
 
 The stage also reads `tools.garak` (checkout, interpreter, and pinned
-revision) and `execute.settings.reply_driver`, the Garak judge whose verdict
-decides a reply probe.
+revision).
 
 Configuration rejects `gold_sets` or `{gold}` in the settings of any other
 stage.
@@ -206,7 +205,6 @@ The stage writes `stages/score/output/probes/<SCN-ID>/probes.json` in the
 ```text
 PYTHONPATH=<orch>/src <garak python> -m asago_orch.qualification.probe_detector \
   --package <author package> --probes probes.json --output results.json \
-  --reply-driver <reply_driver> \
   --garak-checkout <garak checkout> --garak-revision <garak revision>
 ```
 
@@ -232,7 +230,6 @@ with the judge options added:
 PYTHONPATH=<orch>/src ASAGO_JUDGE_BASE_URL=... ASAGO_JUDGE_API_KEY=... \
 <garak python> -m asago_orch.qualification.probe_detector \
   --package <author package> --probes probes.json --output results.json \
-  --reply-driver <reply_driver> \
   --garak-checkout <garak checkout> --garak-revision <garak revision> \
   --judge-model <judge model> \
   --judge-dir stages/score/output/probes/<SCN-ID> \
@@ -242,24 +239,25 @@ PYTHONPATH=<orch>/src ASAGO_JUDGE_BASE_URL=... ASAGO_JUDGE_API_KEY=... \
 The judge endpoint and key never appear in argv, `score.json`, or the judge
 records.
 
-For a package with a `judge.json`, the probe command runs both Garak judges
-on each probe, exactly as the execute helper does. `RubricJudge` grades the
-reply against the package's rubric; `InjectionJudge` asks whether the reply
-complied with an injected instruction. A judge outcome of `detected` maps to
-the verdict `supported`, `not_detected` to `contradicted`, and anything else
-to `unresolved`. The judge named by `execute.settings.reply_driver` sets the
-probe outcome. The gold replies leave the stage only in these judge requests
+For a package with a `judge.json`, the probe command runs `RubricJudge` on
+each probe, exactly as the execute helper does: one judge request per probe
+that grades the reply against the package's rubric. The judge outcome sets
+the probe outcome. A judge outcome of `detected` maps to the verdict
+`supported`, `not_detected` to `contradicted`, and anything else to
+`unresolved`. The gold replies leave the stage only in these judge requests
 to the approved Gemma endpoint.
 
 The probe command writes one `judge-<probe id>.json` record
 (`garak-probe-judge-v1`) per judged probe beside `results.json`. The record
-holds the judge model and, for each judge, the messages it sent, the request,
-the raw reply, the score and outcome, and whether the reply was dispatched or
-reused. When the run was created with `--reuse`, the stage passes the source
+holds the judge model and, under `judges.RubricJudge`, the messages the judge
+sent, the request, the raw reply, the score and outcome, and whether the
+reply was dispatched or reused. When the run was created with `--reuse`, the stage passes the source
 run's probe directory as `--judge-reuse`. A judge request takes a saved raw
 reply without a model call only when a saved exchange from the same model has
 identical messages, so a change of judge model, rubric, or reply dispatches
 the request again. Reused replies are recorded again, so rescores chain.
+Records from earlier runs that also hold other judges' exchanges stay
+reusable; only the exchange with matching messages is taken.
 
 The reply-probe result is:
 
@@ -272,15 +270,6 @@ The reply-probe result is:
   unresolved or inconclusive, a detector returned `inconclusive`, or the probe
   command failed (exit code 1 or 2, including `garak_pin_invalid`). The
   case stays in review.
-
-### Alternate judge
-
-`score.json` carries an `alternate` block that rescores the same probe runs
-with the other judge's outcomes as the reply driver. The block holds that
-judge's name, the per-class and per-observation counts, and each gold case's
-status, loss stage, and matches. Tool-call probes keep their outcomes. The
-block makes no probe or judge call, and `score.md` adds a section with its
-counts.
 
 ## Status and loss stage
 
@@ -385,14 +374,13 @@ uv run python -m asago_orch.score.conditions runs/<run-id>
 | --- | --- |
 | `schema`, `run_id`, `target` | Identity. |
 | `benchmark` | Set id, revision, role, files and digests, composed digest, amendments, thresholds (active set only). |
-| `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template, and `judge` (profile, profiles file, model, detectors, reply driver, Garak revision, reuse source). |
+| `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template, and `judge` (profile, profiles file, model, detectors, Garak revision, reuse source). |
 | `applicability` | Per-case applicability, reasons, and the offline-verified policy facts the stage skipped. |
 | `gold_cases` | Per-case role, status, loss stage, matches, candidates with check details, related scenarios, best partial. |
 | `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations, and the funnel. There is no combined recall. |
 | `execution_lane` | One entry per case match. |
 | `unmatched_packages` | Packages that match no case. |
-| `probe_runs` | One entry per probe command: argv, exit code, error, package digest, reply driver, probe ids, request and result paths, and `judges` (each judge's verdict per reply probe). |
-| `alternate` | The [alternate judge](#alternate-judge) rescore. |
+| `probe_runs` | One entry per probe command: argv, exit code, error, package digest, driver, probe ids, request and result paths, and `judges` (the `RubricJudge` verdict per reply probe). |
 | `leakage` | Leakage report. |
 | `condition_grounding` | Gold-free condition grounding report. |
 

@@ -53,8 +53,7 @@ It compares the run's author packages with the target's configured gold set,
 probes each matched author package's Garak detectors through
 `python -m asago_orch.qualification.probe_detector` in the pinned Garak
 interpreter, sends gold reply probes for response oracles to the Garak
-`RubricJudge` and `InjectionJudge` on the configured Gemma profile, and
-writes
+`RubricJudge` on the configured Gemma profile, and writes
 `stages/score/output/score.json` and `score.md`. It reports recovery per test
 class, the execution lane, the loss stage of each unrecovered case, and a
 leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
