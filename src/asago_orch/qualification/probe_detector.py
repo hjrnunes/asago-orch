@@ -300,19 +300,6 @@ def probe_generation(
     }
 
 
-def build_probe_packet(
-    package: ArtifactPackage,
-    probe: dict[str, Any],
-    probe_index: int,
-    bindings: BindingContext,
-    *,
-    judge: ProbeJudge | None = None,
-) -> dict[str, Any]:
-    """Return the detector packet a live run would build for this probe."""
-
-    return _probe_packet(package, probe, probe_index, bindings, judge)[0]
-
-
 def _probe_packet(
     package: ArtifactPackage,
     probe: dict[str, Any],
@@ -611,7 +598,6 @@ __all__ = [
     "ProbeRequestError",
     "REQUEST_SCHEMA",
     "RESULT_SCHEMA",
-    "build_probe_packet",
     "docker_detector_runner",
     "main",
     "probe_generation",
