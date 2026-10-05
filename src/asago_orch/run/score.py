@@ -22,10 +22,9 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.docker_path import DockerNotFoundError, resolve_docker_path
 from asago_orch.pins import sha256_file
 from asago_orch.qualification.frozen_judge_transport import JUDGE_PROMPT_VERSION
-from asago_orch.run.discover import CommandRunner, _setting
+from asago_orch.run.discover import CommandRunner, _setting, _stage_docker_path
 from asago_orch.run.record import RunRecord, output_digest
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
@@ -156,18 +155,6 @@ def _probe_launcher(options: Mapping[str, Any]) -> str:
     return launcher
 
 
-def _score_docker_path(options: Mapping[str, Any]) -> str:
-    docker_path = _setting(options, ("docker_path",), None)
-    if docker_path is not None and (
-        not isinstance(docker_path, str) or not docker_path
-    ):
-        raise ConfigError("score docker_path must be a non-empty string")
-    try:
-        return resolve_docker_path(docker_path)
-    except DockerNotFoundError as exc:
-        raise ConfigError(f"score: {exc}") from exc
-
-
 def _probe_timeout(options: Mapping[str, Any]) -> float:
     timeout = _setting(options, ("probe_timeout_s",), DEFAULT_PROBE_TIMEOUT_S)
     if (
@@ -208,7 +195,7 @@ class ScoreRunner:
         options = stage.settings
         orch = self.config.repository("orch")
         launcher = _probe_launcher(options)
-        docker_path = _score_docker_path(options)
+        docker_path = _stage_docker_path(options, "score")
         timeout = _probe_timeout(options)
         judge = _judge_settings(self.config, options)
         return ScoreSettings(
@@ -478,21 +465,7 @@ def _read_dir(ledger: RunRecord, stage_id: str) -> Path | None:
     return path.resolve() if path.is_dir() else None
 
 
-def make_score_runner(
-    config: ProjectsConfig,
-    target_bundle: TargetBundle | None,
-    *,
-    extra_argv: Sequence[str] = (),
-    command_runner: CommandRunner | None = None,
-) -> ScoreRunner:
-    """Build the hub-owned score stage function."""
-
-    return ScoreRunner(
-        config=config,
-        target_bundle=target_bundle,
-        extra_argv=extra_argv,
-        command_runner=command_runner,
-    )
+make_score_runner = ScoreRunner
 
 
 __all__ = ["SCORE_FILENAME", "SCORE_MARKDOWN", "ScoreRunner", "make_score_runner"]
