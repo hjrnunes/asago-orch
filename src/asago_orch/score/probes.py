@@ -1052,26 +1052,14 @@ def run_probes(
     work_dir.mkdir(parents=True, exist_ok=True)
     request_path = work_dir / "probes.json"
     result_path = work_dir / "results.json"
-    request_path.write_text(
-        json.dumps(
-            {"schema": REQUEST_SCHEMA, "probes": [probe.request() for probe in probes]},
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    judged = (
-        judge is not None
-        and command.judge_enabled
-        and any(probe.reply for probe in probes)
-    )
+    _write_probe_request(request_path, probes)
+    judged = _judged_access(command, probes, judge)
     argv = command.argv(
         package,
         request_path,
         result_path,
-        judge_model=judge.model if judged and judge is not None else None,
-        judge_dir=work_dir if judged else None,
+        judge_model=judged.model if judged is not None else None,
+        judge_dir=work_dir if judged is not None else None,
         judge_reuse=[Path(path).absolute() for path in judge_reuse],
     )
     runner = command_runner or _run_command
@@ -1080,9 +1068,7 @@ def run_probes(
         command.cwd,
         log_path,
         command.timeout_s,
-        env=command.environment(
-            judge if judged else None, garak_log=work_dir / "garak.log"
-        ),
+        env=command.environment(judged, garak_log=work_dir / "garak.log"),
     )
     run = ProbeRun(
         argv=list(argv),
@@ -1094,10 +1080,32 @@ def run_probes(
     )
     document = read_json(result_path) if result_path.is_file() else None
     _apply_probe_result(run, exit_code, document)
-    if judged:
+    if judged is not None:
         run.judge_dir = str(work_dir)
         run.judges = read_judge_records(work_dir, [probe.id for probe in probes])
     return run
+
+
+def _write_probe_request(path: Path, probes: Sequence[Probe]) -> None:
+    path.write_text(
+        json.dumps(
+            {"schema": REQUEST_SCHEMA, "probes": [probe.request() for probe in probes]},
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _judged_access(
+    command: ProbeCommand, probes: Sequence[Probe], judge: JudgeAccess | None
+) -> JudgeAccess | None:
+    """Return the judge access when this run judges at least one reply probe."""
+
+    if judge is not None and command.judge_enabled and any(p.reply for p in probes):
+        return judge
+    return None
 
 
 def _apply_probe_result(run: ProbeRun, exit_code: int | None, document: Any) -> None:
