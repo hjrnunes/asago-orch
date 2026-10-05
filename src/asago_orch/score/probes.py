@@ -979,13 +979,16 @@ class ProbeCommand:
                 argv += ["--judge-reuse", str(directory)]
         return tuple(argv)
 
-    def environment(self, judge: JudgeAccess | None) -> dict[str, str]:
+    def environment(
+        self, judge: JudgeAccess | None, garak_log: Path | None = None
+    ) -> dict[str, str]:
         """Return the child environment: no inherited keys, judge access only."""
 
         from asago_orch.qualification.live_helpers import child_environment
 
         environment = child_environment(
-            judge=(judge.base_url, judge.api_key) if judge is not None else None
+            judge=(judge.base_url, judge.api_key) if judge is not None else None,
+            garak_log=garak_log,
         )
         environment["PYTHONPATH"] = str(self.source_root)
         return environment
@@ -1077,7 +1080,9 @@ def run_probes(
         command.cwd,
         log_path,
         command.timeout_s,
-        env=command.environment(judge if judged else None),
+        env=command.environment(
+            judge if judged else None, garak_log=work_dir / "garak.log"
+        ),
     )
     run = ProbeRun(
         argv=list(argv),

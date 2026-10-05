@@ -898,7 +898,11 @@ class _LiveRunCapture:
             [str(self.args.garak_python), str(HELPER_SCRIPT), "--garak-helper"],
             self._generation_request(kwargs),
             cwd=ROOT,
-            env=child_environment(self.profile["api_key"], judge=self._judge(kwargs)),
+            env=child_environment(
+                self.profile["api_key"],
+                judge=self._judge(kwargs),
+                garak_log=self.capture_dir / "garak.log",
+            ),
             timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
             capture_dir=self.capture_dir,
             prefix="garak",
@@ -937,6 +941,7 @@ class _LiveRunCapture:
             "garak-stderr.bin",
             "child-status.json",
             "garak-protocol.json",
+            "garak.log",
         ):
             path = self.capture_dir / name
             if path.is_file():

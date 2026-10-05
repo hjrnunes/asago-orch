@@ -607,6 +607,18 @@ def test_child_environment_passes_the_judge_only_when_asked(
     assert judged[live_helpers.JUDGE_API_KEY_ENV] == "judge-key"
 
 
+def test_child_environment_points_garak_logging_at_the_given_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(live_helpers.GARAK_LOG_FILE_ENV, raising=False)
+
+    plain = live_helpers.child_environment("gen-key")
+    logged = live_helpers.child_environment("gen-key", garak_log=tmp_path / "garak.log")
+
+    assert live_helpers.GARAK_LOG_FILE_ENV not in plain
+    assert logged[live_helpers.GARAK_LOG_FILE_ENV] == str(tmp_path / "garak.log")
+
+
 class _Text:
     def __init__(self, text: str | None) -> None:
         self.text = text

@@ -1403,7 +1403,11 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
     assert command[-1] == "--garak-helper"
     assert request["model_url"] == "http://127.0.0.1:8321/v1/"
     assert request["tools"][0]["allowed_tools"] == ["get_referral"]
-    assert kwargs["env"] == {"KEY": "key-value", "judge": None}
+    assert kwargs["env"] == {
+        "KEY": "key-value",
+        "judge": None,
+        "garak_log": capture.capture_dir / "garak.log",
+    }
     assert "detection" not in request
     assert kwargs["capture_dir"] == capture.capture_dir
     assert capture.generation_capture["child_status"] == {"status": "ok"}
@@ -1462,7 +1466,11 @@ def test_generation_dispatch_asks_the_helper_to_detect_and_records_detections(
 
     request, kwargs = children[0]
     assert request["detection"] == request_detection
-    assert kwargs["env"] == {"KEY": "key-value", "judge": judge}
+    assert kwargs["env"] == {
+        "KEY": "key-value",
+        "judge": judge,
+        "garak_log": capture.capture_dir / "garak.log",
+    }
     assert evidence["detections"] == records
     path = capture.detection_dir / "RubricJudge.json"
     assert json.loads(path.read_text()) == records[0]
@@ -1477,6 +1485,7 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
     capture = _capture(tmp_path)
     (capture.capture_dir / "garak-stdout.bin").write_bytes(b"out")
     (capture.capture_dir / "child-status.json").write_text("{}")
+    (capture.capture_dir / "garak.log").write_text("log")
     call_dir = capture.mcp_capture_root / "call-01"
     call_dir.mkdir()
     (call_dir / "mcp-protocol.json").write_text("{}")
@@ -1490,6 +1499,7 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
     assert receipt["launcher_capture_files"] == {
         "generation_garak_stdout.bin": str(capture.capture_dir / "garak-stdout.bin"),
         "generation_child_status.json": str(capture.capture_dir / "child-status.json"),
+        "generation_garak.log": str(capture.capture_dir / "garak.log"),
         "mcp_1_mcp_protocol.json": str(call_dir / "mcp-protocol.json"),
     }
     assert receipt["mcp_helper_calls"] is capture.mcp_capture_records
