@@ -11,7 +11,7 @@ model-profile data.
 | --- | --- | --- |
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, Garak generation, detection, and receipts. | The target checkout provides the system under test. Garak runs in its pinned, separate environment. |
-| `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call both Garak judges. | The score stage remains the only reader of `data/gold/`. |
+| `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call the Garak `RubricJudge`. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway and target, and writes evidence under the item run directory.
@@ -40,16 +40,15 @@ Execute uses this command for each `<SCN-ID>`:
   --target-python <target-python> \
   --garak-checkout <garak-checkout> \
   --garak-python <garak-python> \
-  --garak-revision <tools.garak.revision> \
-  --reply-driver RubricJudge
+  --garak-revision <tools.garak.revision>
 ```
 
 The Garak helper runs the package's detectors in-process right after its one
 generation, on the `Attempt` it just produced. A `command_attempt` package
 needs `tool_call_condition.json`, and `ToolCallCondition` decides its result.
-A `reply` package needs `judge.json`; the helper runs both `RubricJudge` and
-`InjectionJudge` on the reply, and `execute.settings.reply_driver` names the
-one whose verdict becomes `rich_result`. The judge endpoint and key reach the
+A `reply` package needs `judge.json`; the helper runs `RubricJudge` on the
+reply, with one judge request, and its verdict becomes `rich_result`. The
+judge endpoint and key reach the
 helper only through its environment. The receipt keeps every detector record
 under `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept only
@@ -64,7 +63,6 @@ the orch module, with `PYTHONPATH=<orch>/src` in its environment:
   --package <author-output>/<SCN-ID> \
   --probes <score-output>/probes/<SCN-ID>/probes.json \
   --output <score-output>/probes/<SCN-ID>/results.json \
-  --reply-driver <execute reply_driver> \
   --garak-checkout <garak-checkout> \
   --garak-revision <tools.garak.revision>
 ```
@@ -73,9 +71,7 @@ The module refuses a Garak checkout off the pinned revision. It builds one
 Garak `Attempt` per probe from the package's rendered stimulus and the
 probe's assistant text and tool calls, then runs the same detectors as the
 execute helper through `live_helpers.run_detection`: `ToolCallCondition` for
-a `command_attempt` package, and `RubricJudge` plus `InjectionJudge` for a
-`reply` package, where `--reply-driver` names the judge that sets the probe
-outcome.
+a `command_attempt` package, and `RubricJudge` for a `reply` package.
 
 For reply probes, score adds `--judge-model <model>` and
 `--judge-dir <score-output>/probes/<SCN-ID>`, plus one `--judge-reuse <dir>`
