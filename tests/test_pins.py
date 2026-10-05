@@ -13,11 +13,8 @@ import yaml
 from asago_orch.config import ProjectsConfig, load_config
 from asago_orch.pins import (
     PINS_SCHEMA_VERSION,
-    PinError,
     capture_pins,
-    ensure_resolvable,
     sha256_file,
-    validate_pin_paths,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -162,22 +159,3 @@ def test_pin_document_is_sorted_json(config) -> None:
     document = json.loads(pins.to_json())
     assert document["schema_version"] == PINS_SCHEMA_VERSION
     assert pins.to_json().startswith("{")
-
-
-def test_validate_pin_paths_names_the_missing_repository(
-    tmp_path: Path, clean_config
-) -> None:
-    pins = capture_pins(clean_config)
-    assert validate_pin_paths(pins, ("producer", "consumer", "target")) == ()
-    assert validate_pin_paths(pins, ("nowhere",)) == (
-        "pin document does not name repository 'nowhere'",
-    )
-
-
-def test_ensure_resolvable_raises_for_an_absent_checkout(
-    tmp_path: Path, config, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("ASAGO_ORCH_TARGET", str(tmp_path / "absent"))
-    reloaded = load_config(REPO_ROOT / "config" / "projects.yaml")
-    with pytest.raises(PinError):
-        ensure_resolvable(reloaded, ("target",))

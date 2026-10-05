@@ -464,9 +464,6 @@ class ProjectsConfig:
         known = ", ".join(sorted({*self.repositories, *self.tools}))
         raise ConfigError(f"unknown interpreter '{key}' (known: {known})")
 
-    def require_repositories(self, keys: Iterable[str]) -> tuple[Repository, ...]:
-        return tuple(self.repository(key).require() for key in keys)
-
 
 def _read_target_manifest(manifest: Path, key: str) -> dict[str, Any]:
     """Read one ``target.yaml`` and check its schema and target id."""
