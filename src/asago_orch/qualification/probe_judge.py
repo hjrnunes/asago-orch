@@ -64,25 +64,37 @@ def load_saved_verdicts(
     saved: dict[str, dict[str, Any]] = {}
     for directory in directories:
         for path in sorted(Path(directory).glob(f"{JUDGE_RECORD_PREFIX}*.json")):
-            try:
-                record = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            if not isinstance(record, dict):
-                continue
-            if record.get("schema") != JUDGE_RECORD_SCHEMA:
-                continue
-            if (
-                record.get("prompt_version") != prompt_version
-                or record.get("model") != model
-            ):
-                continue
-            key = record.get("key")
-            result = record.get("result")
-            output = result.get("output") if isinstance(result, dict) else None
-            if isinstance(key, str) and isinstance(output, dict):
-                saved[key] = dict(output)
+            verdict = _record_verdict(_read_record(path), prompt_version, model)
+            if verdict is not None:
+                saved[verdict[0]] = verdict[1]
     return saved
+
+
+def _read_record(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _record_verdict(
+    record: Any, prompt_version: str, model: str
+) -> tuple[str, dict[str, Any]] | None:
+    """Return ``(key, response)`` when the record is reusable, else ``None``."""
+
+    if (
+        not isinstance(record, dict)
+        or record.get("schema") != JUDGE_RECORD_SCHEMA
+        or record.get("prompt_version") != prompt_version
+        or record.get("model") != model
+    ):
+        return None
+    key = record.get("key")
+    result = record.get("result")
+    output = result.get("output") if isinstance(result, dict) else None
+    if isinstance(key, str) and isinstance(output, dict):
+        return key, dict(output)
+    return None
 
 
 @dataclass
