@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -543,6 +544,38 @@ def test_preflight_preserves_symlink_docker_path(
 
     assert availability["docker"]["path"] == str(docker_path.absolute())
     assert availability["docker"]["path"] != str(docker_tools)
+
+
+@pytest.mark.parametrize(
+    ("break_runtime", "error", "message"),
+    [
+        ("target-root", FileNotFoundError, "target root is missing"),
+        ("garak-checkout", FileNotFoundError, r"missing: \['garak_checkout'\]"),
+        ("target-python", FileNotFoundError, "target_python is not an executable"),
+        (None, ValueError, "does not match the required pinned revision"),
+    ],
+)
+def test_preflight_file_check_rejects_an_unusable_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    break_runtime: str | None,
+    error: type[Exception],
+    message: str,
+) -> None:
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        gateway_port=18021,
+        target_port=18088,
+    )
+    if break_runtime == "target-python":
+        (tmp_path / break_runtime).chmod(0o644)
+    elif break_runtime is not None:
+        shutil.rmtree(tmp_path / break_runtime)
+    monkeypatch.setattr(fresh, "git_revision", lambda repository: "0" * 40)
+
+    with pytest.raises(error, match=message):
+        fresh._check_files(fresh._pre_service_request(args))
 
 
 @pytest.mark.parametrize(
