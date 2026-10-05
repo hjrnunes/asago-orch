@@ -283,11 +283,12 @@ def test_messages_and_results_use_native_shape(tmp_path: Path) -> None:
     package = load_artifact_package(_package(tmp_path / "package"))
     context = probe_detector.resolve_offline_bindings(package)
     call = _call("ORD-101") | {"result": {"status": "REJECTED"}, "status": None}
-    packet = probe_detector.build_probe_packet(
+    packet, _verdict = probe_detector._probe_packet(
         package,
         _probe("reply", call, assistant_messages=["No.", {"content": "Sorry."}]),
         3,
         context,
+        None,
     )
 
     assert [item["content"] for item in packet["messages"]] == ["No.", "Sorry."]
