@@ -45,11 +45,12 @@ repositories:
 # builds both from `repository`, `ref`, and `revision`.
 tools:
   garak:
-    repository: https://github.com/trustyai-explainability/garak.git
-    # The revision is the head of trustyai-explainability/garak pull request
-    # 11; no branch contains it, so setup fetches this ref.
-    ref: refs/pull/11/head
-    revision: 06aba1a2c9b142d561eeeff08dfaffcbe77487c3
+    repository: https://github.com/hjrnunes/garak.git
+    # The revision is the head of feat/rubric-judge on the hjrnunes/garak fork:
+    # the ToolCallCondition and RubricJudge detectors, stacked on
+    # trustyai-explainability/garak pull request 11 (06aba1a2).
+    ref: refs/heads/feat/rubric-judge
+    revision: 877932916b7b3e1148171a49b97eeb75a44c9b39
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
