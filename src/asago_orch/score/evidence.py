@@ -70,16 +70,23 @@ def bounded_pattern(term: str) -> re.Pattern[str]:
     )
 
 
+def _find(
+    build: Callable[[str], re.Pattern[str]],
+    values: Iterable[str],
+    texts: Iterable[str],
+) -> list[str]:
+    corpus = [text for text in texts if text]
+    return [
+        value
+        for value in sorted({str(value) for value in values if str(value).strip()})
+        if any(map(build(value).search, corpus))
+    ]
+
+
 def find_terms(terms: Iterable[str], texts: Iterable[str]) -> list[str]:
     """Return the sorted terms that occur as whole tokens in any text."""
 
-    corpus = [text for text in texts if text]
-    found = []
-    for term in sorted({str(term) for term in terms if str(term).strip()}):
-        pattern = bounded_pattern(term)
-        if any(pattern.search(text) for text in corpus):
-            found.append(term)
-    return found
+    return _find(bounded_pattern, terms, texts)
 
 
 _VOWELS = frozenset("aeiou")
@@ -137,13 +144,7 @@ def hint_pattern(hint: str) -> re.Pattern[str]:
 def find_hints(hints: Iterable[str], texts: Iterable[str]) -> list[str]:
     """Return the sorted hints that occur in any text, allowing inflections."""
 
-    corpus = [text for text in texts if text]
-    found = []
-    for hint in sorted({str(hint) for hint in hints if str(hint).strip()}):
-        pattern = hint_pattern(hint)
-        if any(pattern.search(text) for text in corpus):
-            found.append(hint)
-    return found
+    return _find(hint_pattern, hints, texts)
 
 
 @dataclass(frozen=True)

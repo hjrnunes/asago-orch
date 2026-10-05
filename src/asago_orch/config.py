@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,30 +91,28 @@ class Tool:
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
 
-        if self.interpreter is None or not self.interpreter.is_file():
-            where = f" at {self.interpreter}" if self.interpreter else ""
-            hint = (
-                f"run scripts/setup-{self.key}.sh or set {self.interpreter_env}"
-                if self.interpreter_env
-                else f"run scripts/setup-{self.key}.sh"
-            )
-            raise ConfigError(
-                f"tool '{self.key}': interpreter not found{where} ({hint})"
-            )
-        return self.interpreter
+        return self._require(
+            "interpreter", self.interpreter, Path.is_file, self.interpreter_env
+        )
 
     def require_checkout(self) -> Path:
         """Return the source checkout, or raise when it is absent."""
 
-        if self.checkout is None or not self.checkout.is_dir():
-            where = f" at {self.checkout}" if self.checkout else ""
-            hint = (
-                f"run scripts/setup-{self.key}.sh or set {self.checkout_env}"
-                if self.checkout_env
-                else f"run scripts/setup-{self.key}.sh"
-            )
-            raise ConfigError(f"tool '{self.key}': checkout not found{where} ({hint})")
-        return self.checkout
+        return self._require("checkout", self.checkout, Path.is_dir, self.checkout_env)
+
+    def _require(
+        self,
+        kind: str,
+        path: Path | None,
+        present: Callable[[Path], bool],
+        env: str | None,
+    ) -> Path:
+        if path is None or not present(path):
+            where = f" at {path}" if path else ""
+            setup = f"run scripts/setup-{self.key}.sh"
+            hint = f"{setup} or set {env}" if env else setup
+            raise ConfigError(f"tool '{self.key}': {kind} not found{where} ({hint})")
+        return path
 
 
 @dataclass(frozen=True)
