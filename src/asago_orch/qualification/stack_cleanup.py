@@ -24,6 +24,7 @@ import getpass
 import inspect
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -402,8 +403,6 @@ def _mission_path_is_evidenced(
 def _pattern_matches(pattern: str, value: str) -> bool:
     """Match a safe alternation while retaining literal-pattern compatibility."""
     try:
-        import re
-
         return re.search(pattern, value) is not None
     except re.error:
         return pattern in value

@@ -19,8 +19,8 @@ import yaml
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import git_diff_sha256
-from asago_orch.run.discover import DiscoveryError
-from asago_orch.run.execute import ExecuteError
+from asago_orch.run.discover import DiscoveryError, make_discover_runner
+from asago_orch.run.execute import ExecuteError, make_execute_runner
 from asago_orch.run.interrupt import (
     StageInterrupted,
     terminate_process_group,
@@ -484,8 +484,6 @@ class RunRunner:
 
         registered = dict(self.in_process)
         if self.config.has_stage("discover") and "discover" not in registered:
-            from asago_orch.run.discover import make_discover_runner
-
             registered["discover"] = make_discover_runner(
                 self.config,
                 self.target_bundle,
@@ -497,8 +495,6 @@ class RunRunner:
             and self.config.stage("execute").mode == "in_process"
             and "execute" not in registered
         ):
-            from asago_orch.run.execute import make_execute_runner
-
             registered["execute"] = make_execute_runner(
                 self.config,
                 self.target_bundle,

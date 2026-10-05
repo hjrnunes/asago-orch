@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from . import run_recipe, safe_lifecycle
 from .artifact_package_runtime import (
     ArtifactPackage,
     ArtifactPackageError,
@@ -326,15 +327,13 @@ class SafeOnlyLifecycle:
         self._services: dict[tuple[str, int], Any] = {}
 
     def _service(self, service: str, port: int) -> Any:
-        from .safe_lifecycle import safe_gateway_service, safe_target_service
-
         key = (service, port)
         if key in self._services:
             return self._services[key]
         if service == "gateway":
             if port != self.gateway_port:
                 raise ValueError(f"gateway is not allowed on port {port}")
-            value = safe_gateway_service(
+            value = safe_lifecycle.safe_gateway_service(
                 gateway_config=self.state_dir / "gateway-safe.yaml",
                 port=port,
                 target_root=self.target_root,
@@ -342,7 +341,7 @@ class SafeOnlyLifecycle:
         elif service in SAFE_TARGET_PORTS:
             if port != self.target_ports.get(service):
                 raise ValueError(f"{service} is not allowed on port {port}")
-            value = safe_target_service(
+            value = safe_lifecycle.safe_target_service(
                 service,
                 port=port,
                 target_root=self.target_root,
@@ -355,22 +354,17 @@ class SafeOnlyLifecycle:
         return value
 
     def start(self, service: str, port: int) -> dict[str, Any]:
-        from .safe_lifecycle import (
-            build_safe_gateway_config,
-            start_safe_service,
-        )
-
         definition = self._service(service, port)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         environment = self.environment if service == "gateway" else {}
         if service == "gateway":
-            build_safe_gateway_config(
+            safe_lifecycle.build_safe_gateway_config(
                 self.gateway_config_source,
                 self.state_dir / "gateway-safe.yaml",
                 gateway_port=self.gateway_port,
                 target_ports=self.target_ports,
             )
-        return start_safe_service(
+        return safe_lifecycle.start_safe_service(
             definition,
             state_dir=self.state_dir,
             environment=environment,
@@ -381,27 +375,25 @@ class SafeOnlyLifecycle:
         return self.state_dir / service / "service.log"
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
-        from .safe_lifecycle import verify_persisted_identity
-
         definition = self._service(service, port)
-        result = verify_persisted_identity(definition, state_dir=self.state_dir)
+        result = safe_lifecycle.verify_persisted_identity(
+            definition, state_dir=self.state_dir
+        )
         if result.get("status") != "verified":
             raise RuntimeError(f"safe identity verification failed for {service}")
-        from .safe_lifecycle import listener_process_id, process_is_descendant
-
         process_id = (
             result.get("identity", {}).get("pid")
             if isinstance(result.get("identity"), dict)
             else None
         )
-        listener_id = listener_process_id(port)
+        listener_id = safe_lifecycle.listener_process_id(port)
         listener_matches = (
             listener_id is None
             or listener_id == process_id
             or (
                 isinstance(listener_id, int)
                 and isinstance(process_id, int)
-                and process_is_descendant(listener_id, process_id)
+                and safe_lifecycle.process_is_descendant(listener_id, process_id)
             )
         )
         if not listener_matches:
@@ -413,13 +405,10 @@ class SafeOnlyLifecycle:
         return result
 
     def wait_for_readiness(self, service: str, port: int) -> None:
-        from .run_recipe import _safe_port_probe, wait_for_ports
-        from .safe_lifecycle import verify_persisted_identity
-
         definition = self._service(service, port)
 
         def probe(candidate_port: int) -> bool:
-            identity = verify_persisted_identity(
+            identity = safe_lifecycle.verify_persisted_identity(
                 definition,
                 state_dir=self.state_dir,
             )
@@ -428,30 +417,26 @@ class SafeOnlyLifecycle:
                     f"safe identity verification failed for {service} "
                     "before socket readiness"
                 )
-            return _safe_port_probe(candidate_port)
+            return run_recipe._safe_port_probe(candidate_port)
 
-        wait_for_ports(
+        run_recipe.wait_for_ports(
             (port,),
             timeout=SOCKET_READINESS_TIMEOUT,
             probe=probe,
         )
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
-        from .safe_lifecycle import (
-            cleanup_captured_identities,
-            scrub_service_log,
-            wait_for_stopped_process,
-        )
-
         if not identities:
             return {"status": "not_requested", "identities": []}
-        result = cleanup_captured_identities(
+        result = safe_lifecycle.cleanup_captured_identities(
             identities,
             current_identity=_current_identity_or_none,
         )
         # A stopping service can still write its log; scrubbing or recording
         # the output digest before it exits leaves late, unscrubbed lines.
-        unexited = _kill_unexited(result.get("stopped", []), wait_for_stopped_process)
+        unexited = _kill_unexited(
+            result.get("stopped", []), safe_lifecycle.wait_for_stopped_process
+        )
         if unexited:
             result["unexited"] = unexited
             result["complete"] = False
@@ -462,7 +447,9 @@ class SafeOnlyLifecycle:
         logs = {
             service: str(path)
             for service in ("gateway",)
-            if scrub_service_log(path := self._log_path(service), secrets)
+            if safe_lifecycle.scrub_service_log(
+                path := self._log_path(service), secrets
+            )
         }
         if logs:
             result["service_logs"] = logs
@@ -758,9 +745,7 @@ def _busy_route_port(
     ):
         available = observed_ports.get(port)
         if available is None:
-            from .safe_lifecycle import port_is_available
-
-            available = port_is_available(port)
+            available = safe_lifecycle.port_is_available(port)
             observed_ports[port] = available
         if not available:
             return f"port_in_use:{service}:{port}"
@@ -1522,10 +1507,8 @@ def _map_execution_status(status: FrozenExecutionStatus) -> FrozenLiveDispatchSt
 
 
 def _current_identity_or_none(pid: int) -> dict[str, Any] | None:
-    from .safe_lifecycle import capture_process_identity
-
     try:
-        return capture_process_identity(pid)
+        return safe_lifecycle.capture_process_identity(pid)
     except (OSError, RuntimeError, ValueError):
         return None
 

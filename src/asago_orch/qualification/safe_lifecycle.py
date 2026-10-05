@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import yaml
+
 SAFE_GATEWAY_PORT = 8321
 SAFE_TARGET_PORTS: dict[str, int] = {
     "klarna": 8888,
@@ -301,8 +303,6 @@ def render_safe_gateway_config(
 ) -> str:
     """Render a validated safe-only OGX config without writing a file."""
 
-    import yaml
-
     loaded = yaml.safe_load(source.read_text(encoding="utf-8"))
     if not isinstance(loaded, dict):
         raise ValueError(f"{source} is not a gateway configuration mapping")
@@ -369,8 +369,6 @@ def _render_safe_gateway_config_values(
     """Render an already-sanitized config with the selected safe endpoints."""
 
     selected_targets = _validated_safe_endpoints(gateway_port, target_ports)
-
-    import yaml
 
     config["server"] = dict(config.get("server") or {})
     config["server"]["port"] = gateway_port

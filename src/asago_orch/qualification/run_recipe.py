@@ -46,6 +46,8 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import orch_root, safe_lifecycle, stack_cleanup
 
 SCRIPT_PATH = Path(__file__).resolve()
@@ -154,8 +156,6 @@ def read_profile_base_url(
     The profile file is a flat mapping of profile name to settings; a nested
     ``profiles`` mapping is also accepted.
     """
-    import yaml
-
     profiles_file = _require_profiles_file(profiles_file)
     document = yaml.safe_load(profiles_file.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
@@ -176,8 +176,6 @@ def read_profile_settings(
     profile: str = DEFAULT_PROFILE,
 ) -> dict[str, str]:
     """Read gateway environment values without returning them to stdout."""
-
-    import yaml
 
     profiles_file = _require_profiles_file(profiles_file)
     document = yaml.safe_load(profiles_file.read_text(encoding="utf-8"))

@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from . import detector_runtime_adapter
 from .artifact_package_runtime import (
     ArtifactPackage,
     ArtifactPackageError,
@@ -971,9 +972,7 @@ def _detector_result(value: Any) -> tuple[str, dict[str, Any] | None, str | None
 def _execute_detector(
     evidence: dict[str, Any], package: ArtifactPackage
 ) -> dict[str, Any]:
-    from .detector_runtime_adapter import execute_detector
-
-    execution = execute_detector(package, evidence)
+    execution = detector_runtime_adapter.execute_detector(package, evidence)
     return {
         "status": execution.status,
         "result": execution.result,

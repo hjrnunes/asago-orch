@@ -27,6 +27,8 @@ from pydantic import (
     model_validator,
 )
 
+from .target_profile import ExecutionTargetProfile
+
 TEXT_SEARCH_ROLE = "text_search"
 MAX_ID_LOOKUPS_PER_OPERATION = 4
 # The downstream snapshot contract allows 15 reads; reserve four for text search.
@@ -1469,8 +1471,6 @@ def _select_capture(
     selection = _CaptureSelection(state_tool=args.state_tool)
     if not args.target_profile:
         return selection
-    from .target_profile import ExecutionTargetProfile
-
     document = json.loads(args.target_profile.read_text(encoding="utf-8"))
     if not document.get("semantic_digest"):
         raise ValueError("a persisted profile digest is required")

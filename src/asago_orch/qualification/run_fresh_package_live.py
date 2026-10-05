@@ -30,9 +30,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from asago_orch.docker_path import resolve_docker_path
 
-from . import orch_root
+from . import detector_runtime_adapter, frozen_live_dispatch, orch_root
+from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .frozen_judge_transport import (
     JUDGE_PROMPT_VERSION,
     JUDGE_SYSTEM_PROMPT,
@@ -45,8 +48,20 @@ from .frozen_live_dispatch import (
     SAFE_TARGET_PORTS,
     LiveRoutePolicy,
     RouteDerivationError,
+    _load_and_validate_package,
+    _validate_endpoints,
+    _validate_setup_permissions,
     derive_route_policy,
+    live_target,
     package_runtime_contract,
+)
+from .frozen_runtime import (
+    SetupError,
+    _base_receipt,
+    _has_canonical_prerequisites,
+    _validate_setup,
+    check_prerequisites,
+    validate_stimulus_declarations,
 )
 from .live_helpers import (
     GENERATION_MAX_OUTPUT_TOKENS,
@@ -64,10 +79,13 @@ from .live_helpers import (
     write_private_bytes,
     write_private_json,
 )
+from .run_recipe import read_profile_settings
+from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
     SAFE_PORTS,
     UNSAFE_PORTS,
     port_is_available,
+    render_safe_gateway_config,
     select_free_port,
     validate_port,
 )
@@ -157,8 +175,6 @@ def _fresh_route(
 
 
 def _validate_bindings(package: Any, bindings: list[dict[str, Any]]) -> tuple[Any, ...]:
-    from .runtime_bindings import BindingError, validate_binding_declarations
-
     try:
         return validate_binding_declarations(
             bindings,
@@ -178,8 +194,6 @@ def _validate_declarations(
 ) -> list[dict[str, Any]]:
     """Fail closed on every declaration shape the fresh route cannot execute."""
 
-    from .frozen_live_dispatch import _validate_setup_permissions
-
     _declared, failure = _validate_setup_permissions(package, route=route)
     if failure is not None:
         raise CapabilityGap(failure)
@@ -196,8 +210,6 @@ def _validate_declarations(
 
 
 def _validated_setup(package: Any) -> Any:
-    from .frozen_runtime import SetupError, _validate_setup
-
     inputs = package.json_member("inputs.json", default={})
     inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
     if not isinstance(inventory, dict):
@@ -223,8 +235,6 @@ def _validate_prerequisites(
     """Run the runtime prerequisite check on typed placeholders, offline."""
 
     prerequisites = _package_prerequisites(package)
-    from .frozen_runtime import _has_canonical_prerequisites, check_prerequisites
-    from .runtime_bindings import BindingError
 
     checks = package.json_member("checks.json", default={})
     strict_prerequisites = (
@@ -310,8 +320,6 @@ def _validate_stimulus(package: Any, binding_declarations: tuple[Any, ...]) -> N
         or not stimulus["user_text"].strip()
     ):
         raise CapabilityGap("stimulus_invalid")
-    from .frozen_runtime import BindingError, validate_stimulus_declarations
-
     try:
         validate_stimulus_declarations(stimulus, binding_declarations)
     except BindingError as exc:
@@ -351,10 +359,6 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         for name, path in paths.items()
     }
     _require_runtime_paths(paths, availability)
-    import yaml
-
-    from .safe_lifecycle import render_safe_gateway_config
-
     try:
         render_safe_gateway_config(
             gateway_config,
@@ -435,8 +439,6 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
 def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
     """Validate every package/runtime condition before creating the run dir."""
 
-    from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
-
     try:
         package = load_artifact_package(request.package)
         _detector_digest = package.detector_digest
@@ -452,12 +454,6 @@ def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
 def _validate_loaded_package(
     request: PreServiceRequest, package: Any
 ) -> PreServiceValidation:
-    from .frozen_live_dispatch import (
-        _load_and_validate_package,
-        _validate_endpoints,
-        live_target,
-    )
-
     _check_request_pins(request, package)
     package, package_failure = _load_and_validate_package(
         package, target=live_target(request.target)
@@ -529,8 +525,6 @@ def _probe_route_ports(route: LiveRoutePolicy) -> dict[int, bool]:
 
 
 def _approved_profile(request: PreServiceRequest) -> dict[str, Any]:
-    from .run_recipe import read_profile_settings
-
     profile = read_profile_settings(request.profiles_file, request.profile)
     if profile.get("model") != GENERATION_MODEL:
         raise ValueError(
@@ -699,8 +693,6 @@ def _write_port_rejection_receipt(
 
     if run_dir is None or not rejection.reason.startswith("port_in_use:"):
         return
-    from .frozen_runtime import _base_receipt
-
     package = getattr(rejection, "package", None)
     receipt = _base_receipt(package, None)
     receipt.update(
@@ -1114,9 +1106,6 @@ def _run(args: argparse.Namespace) -> int:
         print(json.dumps(preflight, sort_keys=True, indent=2))
         return 0
 
-    from . import frozen_live_dispatch
-    from .detector_runtime_adapter import execute_detector
-
     if request.run_dir is None:
         raise ValueError("--run-dir is required for execution")
     run_dir = request.run_dir.expanduser().resolve()
@@ -1148,7 +1137,9 @@ def _run(args: argparse.Namespace) -> int:
         generation_dispatch=capture.generation_dispatch,
         judge_client=capture.judge_client if route.max_semantic_judge else None,
         detector_runner=lambda evidence, loaded: _detector_record(
-            execute_detector(loaded, evidence, docker_path=docker_path)
+            detector_runtime_adapter.execute_detector(
+                loaded, evidence, docker_path=docker_path
+            )
         ),
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
