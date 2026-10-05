@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -926,15 +926,17 @@ def _load_gold_guard_answers(raw: Any) -> tuple[str, ...]:
     return tuple(answers)
 
 
-def _setting_strings(value: Any) -> Iterable[str]:
+def iter_strings(value: Any) -> Iterator[str]:
+    """Yield every string value in a JSON-like document."""
+
     if isinstance(value, str):
         yield value
     elif isinstance(value, Mapping):
         for child in value.values():
-            yield from _setting_strings(child)
+            yield from iter_strings(child)
     elif isinstance(value, (list, tuple)):
         for child in value:
-            yield from _setting_strings(child)
+            yield from iter_strings(child)
 
 
 def _load_stages(raw: Any) -> tuple[Stage, ...]:
@@ -1054,7 +1056,7 @@ def _stage_settings(
     settings = _as_mapping(raw_settings, f"{where}.settings")
     if stage_id != "score" and (
         "gold_sets" in settings
-        or any("{gold}" in value for value in _setting_strings(settings))
+        or any("{gold}" in value for value in iter_strings(settings))
     ):
         raise ConfigError(
             f"{where}.settings may reference gold only on the score stage"
