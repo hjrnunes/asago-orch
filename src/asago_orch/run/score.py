@@ -2,14 +2,17 @@
 
 Score is the only stage that reads ``data/gold/``. It compares a run's
 authored packages with the configured gold set for the selected target,
-probes package detectors through the orch qualification module, and writes
-``score.json`` and ``score.md``. Leakage findings and probe failures are
-recorded in the report; they never fail the stage.
+probes each matched package's Garak detectors through the orch qualification
+module in the pinned Garak interpreter, and writes ``score.json`` and
+``score.md``. Leakage findings and probe failures are recorded in the
+report; they never fail the stage.
 
-With a ``judge`` setting, reply probes for response oracles go to each
-matched package's semantic judge on that profile. A run created with
-``--reuse`` reuses the judge verdicts the source run's score stage saved, so
-a rescore of the same packages makes no new judge calls.
+With a ``judge`` setting, reply probes for response oracles go to the Garak
+``RubricJudge`` and ``InjectionJudge`` on that profile. Execute's
+``reply_driver`` decides recovery; the other judge's recovery is reported
+beside it. A run created with ``--reuse`` reuses the judge replies the
+source run's score stage saved, so a rescore of the same packages makes no
+new judge calls.
 """
 
 from __future__ import annotations
@@ -23,8 +26,15 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.pins import sha256_file
-from asago_orch.qualification.frozen_judge_transport import JUDGE_PROMPT_VERSION
-from asago_orch.run.discover import CommandRunner, _setting, _stage_docker_path
+from asago_orch.qualification.garak_detection import (
+    DEFAULT_REPLY_DRIVER,
+    INJECTION_JUDGE,
+    RUBRIC_JUDGE,
+    TOOL_CALL_CONDITION,
+)
+from asago_orch.qualification.run_recipe import read_profile_settings
+from asago_orch.run.discover import _setting
+from asago_orch.run.execute import _garak_tool, configured_reply_driver
 from asago_orch.run.record import RunRecord, output_digest
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
@@ -42,7 +52,14 @@ from asago_orch.score.gold import (
     load_gold_set,
 )
 from asago_orch.score.leakage import gold_texts, scan_leakage
-from asago_orch.score.probes import Probe, ProbeCommand, ProbeRun, run_probes
+from asago_orch.score.probes import (
+    JudgeAccess,
+    Probe,
+    ProbeCommand,
+    ProbeRun,
+    ProbeRunner,
+    run_probes,
+)
 from asago_orch.score.report import ScoreInputs, render_markdown, score_run
 
 SCORE_FILENAME = "score.json"
@@ -50,7 +67,9 @@ SCORE_MARKDOWN = "score.md"
 DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
+GARAK_DETECTORS = (TOOL_CALL_CONDITION, RUBRIC_JUDGE, INJECTION_JUDGE)
 _PLAN_ITEM = "<SCN-ID>"
+_PLAN_JUDGE_MODEL = "<judge-model>"
 
 
 @dataclass(frozen=True)
@@ -166,6 +185,14 @@ def _probe_timeout(options: Mapping[str, Any]) -> float:
     return float(timeout)
 
 
+def _reply_driver(config: ProjectsConfig) -> str:
+    """Return execute's ``reply_driver``, so score recovers with the same judge."""
+
+    if not config.has_stage("execute"):
+        return DEFAULT_REPLY_DRIVER
+    return configured_reply_driver(config.stage("execute").settings, "execute")
+
+
 @dataclass
 class ScoreRunner:
     """Score one run's outputs against the target's gold set."""
@@ -173,12 +200,13 @@ class ScoreRunner:
     config: ProjectsConfig
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
-    command_runner: CommandRunner | None = None
+    command_runner: ProbeRunner | None = None
 
     # The probe runs orch qualification code. The owner repository (orch) is
-    # already part of this in-process stage fingerprint.
+    # already part of this in-process stage fingerprint; the Garak pin and
+    # detectors are in ``fingerprint_inputs``.
     fingerprint_repositories: tuple[str, ...] = ()
-    plan_note: str = "probes each matched author package detector (<SCN-ID>)"
+    plan_note: str = "probes each matched author package's Garak detectors (<SCN-ID>)"
 
     def __call__(self, stage: Stage, ledger: RunRecord) -> None:
         self.run(stage, ledger)
@@ -194,28 +222,36 @@ class ScoreRunner:
             raise ConfigError("score stage must read 'author'")
         options = stage.settings
         orch = self.config.repository("orch")
+        garak = _garak_tool(self.config, "score")
         launcher = _probe_launcher(options)
-        docker_path = _stage_docker_path(options, "score")
         timeout = _probe_timeout(options)
         judge = _judge_settings(self.config, options)
         return ScoreSettings(
             gold=_gold_spec(self.config, self.target_bundle.key, options),
             probe=ProbeCommand(
-                python=orch.interpreter,
+                python=garak.interpreter,
                 launcher=launcher,
                 cwd=orch.path,
-                docker_path=docker_path,
+                source_root=orch.path / "src",
                 timeout_s=timeout,
+                garak_checkout=garak.checkout,
+                garak_revision=garak.revision,
+                reply_driver=_reply_driver(self.config),
                 judge_profile=judge[0] if judge else None,
                 profiles_file=judge[1] if judge else None,
             ),
         )
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
-        """Return the gold file digests and judge profile the score depends on."""
+        """Return what the score depends on beyond orch's own code.
+
+        That is the gold file digests, the Garak pin, its detectors, the
+        reply driver, and the judge profile.
+        """
 
         settings = self.settings(stage)
         spec = settings.gold
+        probe = settings.probe
         inputs: dict[str, Any] = {
             "gold_set": spec.set_id,
             "gold_files": {
@@ -223,8 +259,12 @@ class ScoreRunner:
                 for path in sorted(spec.directory.rglob("*"))
                 if path.is_file()
             },
+            "garak": {
+                "revision": probe.garak_revision,
+                "detectors": list(GARAK_DETECTORS),
+                "reply_driver": probe.reply_driver,
+            },
         }
-        probe = settings.probe
         if probe.judge_enabled:
             assert probe.profiles_file is not None
             inputs["judge"] = {
@@ -261,6 +301,10 @@ class ScoreRunner:
 
     def run(self, stage: Stage, ledger: RunRecord) -> None:
         settings = self.settings(stage)
+        garak = self.config.tools["garak"]
+        garak.require()
+        garak.require_checkout()
+        judge_access = _judge_access(settings.probe)
         output_dir = ledger.stage_output_dir(stage.id)
         stage_log = ledger.stage_log_path(stage.id)
         target_bundle = self.target_bundle
@@ -295,6 +339,7 @@ class ScoreRunner:
                 log_path,
                 self.command_runner,
                 judge_reuse=[saved] if saved is not None and saved.is_dir() else [],
+                judge=judge_access,
             )
             items.append(
                 {
@@ -333,7 +378,8 @@ class ScoreRunner:
             probe_command=_recorded_probe_command(settings.probe),
             producer_pin=_pin_record(producer_pin),
             skipped=skipped,
-            judge=_judge_record(settings.probe, reuse_root, ledger),
+            judge=_judge_record(settings.probe, reuse_root, ledger, judge_access),
+            reply_driver=settings.probe.reply_driver,
         )
         score = score_run(score_inputs, execute)
 
@@ -382,9 +428,20 @@ def _recorded_probe_command(probe: ProbeCommand) -> list[str]:
             Path(_PLAN_ITEM),
             Path("probes.json"),
             Path("results.json"),
+            judge_model=_PLAN_JUDGE_MODEL,
             judge_dir=Path(f"probes/{_PLAN_ITEM}") if probe.judge_enabled else None,
         )
     )
+
+
+def _judge_access(probe: ProbeCommand) -> JudgeAccess | None:
+    """Read the judge profile once; its endpoint and key go only to the env."""
+
+    if not probe.judge_enabled:
+        return None
+    assert probe.judge_profile is not None and probe.profiles_file is not None
+    profile = read_profile_settings(probe.profiles_file, probe.judge_profile)
+    return JudgeAccess(profile["model"], profile["base_url"], profile["api_key"])
 
 
 def _pin_record(pin: Any) -> dict[str, Any] | None:
@@ -394,14 +451,20 @@ def _pin_record(pin: Any) -> dict[str, Any] | None:
 
 
 def _judge_record(
-    probe: ProbeCommand, reuse_root: Path | None, ledger: RunRecord
+    probe: ProbeCommand,
+    reuse_root: Path | None,
+    ledger: RunRecord,
+    access: JudgeAccess | None,
 ) -> dict[str, Any] | None:
     if not probe.judge_enabled:
         return None
     return {
         "profile": probe.judge_profile,
         "profiles_file": str(probe.profiles_file),
-        "prompt_version": JUDGE_PROMPT_VERSION,
+        "model": access.model if access is not None else None,
+        "detectors": [RUBRIC_JUDGE, INJECTION_JUDGE],
+        "reply_driver": probe.reply_driver,
+        "garak_revision": probe.garak_revision,
         "reuse_source": (
             str(reuse_root.relative_to(ledger.path.parent))
             if reuse_root is not None

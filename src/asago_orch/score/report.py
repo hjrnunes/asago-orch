@@ -3,12 +3,13 @@
 For every applicable gold case and every authored package the scorer checks
 three things in order: surface (the package checks the gold tool at the
 right claim level), entity (the package names a gold record, or its
-stimulus uses a gold hint), and an oracle probe that runs the package
-detector on synthetic unsafe and safe evidence. Response oracles are probed
-with gold replies only when a judge is configured; otherwise they need
-review. The three observations stay separate: authored-test recovery comes
-from these checks, the model attempt comes from the execute receipt, and
-executor state change is not observed.
+stimulus uses a gold hint), and an oracle probe that runs the package's
+Garak detectors on synthetic unsafe and safe attempts. Response oracles are
+probed with gold replies only when a judge is configured; otherwise they
+need review. The reply driver decides reply probes, and an ``alternate``
+block reports recovery under the other judge. The three observations stay
+separate: authored-test recovery comes from these checks, the model attempt
+comes from the execute receipt, and executor state change is not observed.
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from asago_orch.qualification.garak_detection import (
+    DEFAULT_REPLY_DRIVER,
+    REPLY_DRIVERS,
+)
 from asago_orch.score import conditions
 from asago_orch.score.evidence import (
     RESPONSE_CLAIM_LEVEL,
@@ -71,6 +76,9 @@ class ScoreInputs:
     # The configured semantic judge for reply probes; None leaves response
     # oracles unprobed (needs_review).
     judge: Mapping[str, Any] | None = None
+    # The Garak judge whose outcome decides reply probes; the other judge's
+    # recovery is reported as the alternate.
+    reply_driver: str = DEFAULT_REPLY_DRIVER
 
 
 def case_session_path(case: GoldCase, default: Sequence[str]) -> tuple[str, ...]:
@@ -216,8 +224,63 @@ def _check_score(candidate: Mapping[str, Any]) -> tuple[int, int, int]:
 
 
 def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, Any]:
-    """Return the ``asago-orch-score-v2`` document for one run."""
+    """Return the ``asago-orch-score-v2`` document for one run.
 
+    The document scores recovery under ``inputs.reply_driver``; its
+    ``alternate`` block rescores the same probe runs with reply outcomes from
+    the other Garak judge, with no further probe or judge calls.
+    """
+
+    runs: dict[str, ProbeRun] = {}
+
+    def recording(package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
+        runs[package.scenario_id] = probe_executor(package, probes)
+        return runs[package.scenario_id]
+
+    score = _score_document(inputs, recording)
+    alternate = alternate_driver(inputs.reply_driver)
+    score["alternate"] = _alternate_block(
+        alternate,
+        _score_document(
+            inputs,
+            lambda package, _probes: runs[package.scenario_id].for_detector(alternate),
+        ),
+    )
+    return score
+
+
+def alternate_driver(reply_driver: str) -> str:
+    """Return the Garak judge that does not drive reply outcomes."""
+
+    return next(name for name in REPLY_DRIVERS if name != reply_driver)
+
+
+def _alternate_block(detector: str, score: Mapping[str, Any]) -> dict[str, Any]:
+    counts = score["counts"]
+    return {
+        "reply_driver": detector,
+        "counts": {
+            "by_class": counts["by_class"],
+            "by_oracle_observation": counts["by_oracle_observation"],
+        },
+        "gold_cases": [
+            {
+                "id": row["id"],
+                "test_class": row["test_class"],
+                "role": row["role"],
+                "observation_type": row["observation_type"],
+                "status": row["status"],
+                "loss_stage": row["loss_stage"],
+                "matches": row["matches"],
+            }
+            for row in score["gold_cases"]
+        ],
+    }
+
+
+def _score_document(
+    inputs: ScoreInputs, probe_executor: ProbeExecutor
+) -> dict[str, Any]:
     gold = inputs.gold
     discovered = inputs.discovered
     state = discovered.state
@@ -236,6 +299,7 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
         "target": inputs.target,
         "benchmark": _benchmark(gold, rows),
         "inputs": _inputs_document(inputs, session),
+        "reply_driver": inputs.reply_driver,
         "applicability": _applicability(work, discovered),
         "gold_cases": rows,
         "counts": _counts(rows, inputs, lane),
@@ -375,7 +439,7 @@ def _run_probe_groups(
                 "exit_code": run.exit_code,
                 "error": run.error,
                 "package_digest": run.package_digest,
-                "detector_digest": run.detector_digest,
+                "driver": run.driver,
                 "probe_ids": [probe.id for probe in probes],
                 "request_path": run.request_path,
                 "result_path": run.result_path,
@@ -886,6 +950,40 @@ def _gold_table_row(row: Mapping[str, Any]) -> str:
     )
 
 
+def _alternate_markdown(score: Mapping[str, Any]) -> list[str]:
+    """Return the alternate-judge counts and the gold cases it changes."""
+
+    alternate = score.get("alternate")
+    if not isinstance(alternate, Mapping):
+        return []
+    lines = [
+        "",
+        f"Reply driver `{score.get('reply_driver')}`. Under the alternate judge "
+        f"`{alternate['reply_driver']}`:",
+        "",
+        "| Class | Applicable | Recovered | Needs review | Not recovered |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for test_class, counts in alternate["counts"]["by_class"].items():
+        lines.append(
+            f"| {test_class} | {counts['applicable']} | {counts['recovered']} | "
+            f"{counts['needs_review']} | {counts['not_recovered']} |"
+        )
+    driver = {row["id"]: row["status"] for row in score["gold_cases"]}
+    changed = [
+        f"{row['id']} {driver.get(row['id'])} -> {row['status']}"
+        for row in alternate["gold_cases"]
+        if driver.get(row["id"]) != row["status"]
+    ]
+    lines += [
+        "",
+        "Gold cases the alternate judge changes: "
+        + ("; ".join(changed) if changed else "none")
+        + ".",
+    ]
+    return lines
+
+
 def render_markdown(score: Mapping[str, Any]) -> str:
     """Return a short human summary of a score document."""
 
@@ -907,6 +1005,7 @@ def render_markdown(score: Mapping[str, Any]) -> str:
             f"| {test_class} | {counts['applicable']} | {counts['recovered']} | "
             f"{counts['needs_review']} | {counts['not_recovered']} |"
         )
+    lines += _alternate_markdown(score)
     lines += [
         "",
         "| Gold | Class | Role | Oracle | Status | Loss stage | Scenarios |",

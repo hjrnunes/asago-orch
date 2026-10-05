@@ -1,31 +1,38 @@
-"""Run a package's own detector on neutral, synthetic evidence probes.
+"""Run a package's Garak detectors on neutral, synthetic probes.
 
 The command answers one question: does the packaged oracle fire on a
-supplied tool-call or message pattern and stay quiet on another? It never
-contacts a target or gateway. Each probe becomes an evidence packet through
-the same adapter, binding resolution, and judge seam that live execution
-uses, and the unchanged ``detector.py`` bytes run in the same constrained
-Docker sandbox.
+supplied tool-call or reply pattern and stay quiet on another? It never
+contacts a target or gateway. It runs in the pinned Garak interpreter and
+evaluates each probe with the detectors execute uses, in library mode:
 
-A package that declares ``judge.json`` gets an unresolved judge verdict
-unless the caller supplies a judge. ``--judge-profile`` and
-``--profiles-file`` select the live semantic judge (the execute stage's Gemma
-profile); ``--judge-reuse`` names directories of saved judge records whose
-verdicts replace a model call for an identical request. With either option,
-``--judge-dir`` receives one ``judge-<probe>.json`` record per judged probe.
-Without them the command contacts no model.
+- a ``command_attempt`` package with ``ToolCallCondition`` on
+  ``tool_call_condition.json``;
+- a ``reply`` package with ``RubricJudge`` and ``InjectionJudge`` on
+  ``judge.json`` plus the offline-resolved bindings.
+
+Each probe becomes one Garak ``Attempt``: the package's rendered stimulus
+(the probe's ``user_text`` replaces the user turn when set) as the prompt,
+and one output ``Message`` with the probe's assistant text and its tool calls
+in the native ``mcp_call`` shape. The driver sets the probe outcome:
+``ToolCallCondition``, or ``--reply-driver`` for reply packages.
+
+``--judge-model`` names the judge model; the judge endpoint and key reach
+this process only through ``ASAGO_JUDGE_BASE_URL`` and
+``ASAGO_JUDGE_API_KEY``. ``--judge-dir`` receives one ``judge-<probe>.json``
+exchange record per judged probe, and ``--judge-reuse`` names directories of
+saved records whose raw replies replace a judge call for an identical request.
 
 Usage::
 
-    python -m asago_orch.qualification.probe_detector --package <dir> \
+    <garak-python> -m asago_orch.qualification.probe_detector --package <dir> \
         --probes <probes.json> --output <results.json> \
-        [--docker-path <docker>] \
-        [--judge-profile gemma4-oc --profiles-file <profiles.yaml>] \
-        [--judge-reuse <dir> ...] [--judge-dir <dir>]
+        [--reply-driver RubricJudge] \
+        [--garak-checkout <dir> --garak-revision <sha>] \
+        [--judge-model <model> --judge-dir <dir> [--judge-reuse <dir> ...]]
 
 Exit codes: 0 when results are written (per-probe failures are
-``outcome: error``), 1 when the request, package, or judge profile cannot be
-loaded or the detector digest is invalid, 2 on an unexpected crash.
+``outcome: error``), 1 when the request or package cannot be loaded or the
+Garak pin does not match, 2 on an unexpected crash.
 """
 
 from __future__ import annotations
@@ -36,7 +43,7 @@ import os
 import sys
 import tempfile
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,12 +53,6 @@ from .artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
 )
-from .detector_runtime_adapter import execute_detector
-from .frozen_judge import (
-    FrozenJudgeResult,
-    evaluate_frozen_judge,
-    normalize_evidence_packet,
-)
 from .frozen_runtime import (
     _annotate_binding_provenance,
     _has_canonical_prerequisites,
@@ -59,10 +60,18 @@ from .frozen_runtime import (
     _render_stimulus,
     _runtime_contract,
     _supplied_fact_values,
-    evidence_packet_from_generation,
 )
-from .live_helpers import GENERATION_MODEL
-from .probe_judge import ProbeJudge, live_judge_client, load_saved_verdicts
+from .garak_detection import (
+    DEFAULT_REPLY_DRIVER,
+    REPLY_DRIVERS,
+    REQUIRED_MEMBERS,
+    detection_request,
+    driver_name,
+    driver_result,
+    missing_detection_member,
+)
+from .live_helpers import check_garak_pin, load_garak_config, run_detection
+from .probe_judge import judge_record, judge_record_path, load_saved_judges
 from .request_ledger import RequestLedger
 from .runtime_bindings import (
     BindingError,
@@ -72,15 +81,21 @@ from .runtime_bindings import (
 )
 
 REQUEST_SCHEMA = "detector-probe-request-v1"
-RESULT_SCHEMA = "detector-probe-result-v1"
+RESULT_SCHEMA = "detector-probe-result-v2"
 PROBE_OUTCOMES = frozenset({"detected", "not_detected", "inconclusive", "error"})
 BINDING_STATES = frozenset({"resolved", "unavailable"})
 PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"})
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
+RESULT_FIELDS = frozenset({"schema", "package_digest", "driver", "error", "results"})
+RESULT_ENTRY_FIELDS = frozenset({"id", "outcome", "reason", "bindings", "detectors"})
 SERVER_LABEL = "qualification_target"
-_MISSING = object()
 
-DetectorRunner = Callable[[ArtifactPackage, dict[str, Any]], dict[str, Any]]
+# ``detect(detection, turns, output, saved_judges)`` returns the detector
+# records for one attempt; ``output`` is ``{"text", "notes"}``.
+Detect = Callable[
+    [dict[str, Any], list[dict[str, Any]], dict[str, Any], dict[str, str] | None],
+    list[dict[str, Any]],
+]
 
 
 class ProbeRequestError(ValueError):
@@ -94,6 +109,15 @@ class BindingContext:
     declarations: tuple[RuntimeBinding, ...]
     state: str
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class ProbeJudges:
+    """The judge model, saved replies, and record directory for one run."""
+
+    model: str
+    saved: dict[str, str]
+    record_dir: Path | None = None
 
 
 def validate_probe_request(value: Any) -> list[dict[str, Any]]:
@@ -165,12 +189,13 @@ def _valid_assistant_messages(messages: Any) -> bool:
 def validate_probe_result(value: Any) -> None:
     """Check a result document against the closed result schema."""
 
-    required = {"schema", "package_digest", "detector_digest", "error", "results"}
-    if not isinstance(value, dict) or set(value) != required:
+    if not isinstance(value, dict) or set(value) != RESULT_FIELDS:
         raise ValueError("probe result fields are not closed")
     if value["schema"] != RESULT_SCHEMA:
         raise ValueError("probe result schema is invalid")
-    _validate_result_strings(value)
+    for name in ("package_digest", "driver", "error"):
+        if value[name] is not None and not isinstance(value[name], str):
+            raise ValueError(f"probe result {name} must be a string or null")
     results = value["results"]
     if not isinstance(results, list):
         raise ValueError("probe results must be a list")
@@ -180,19 +205,8 @@ def validate_probe_result(value: Any) -> None:
         _validate_result_entry(item)
 
 
-def _validate_result_strings(value: dict[str, Any]) -> None:
-    for name in ("package_digest", "detector_digest", "error"):
-        if value[name] is not None and not isinstance(value[name], str):
-            raise ValueError(f"probe result {name} must be a string or null")
-
-
 def _validate_result_entry(item: Any) -> None:
-    if not isinstance(item, dict) or set(item) != {
-        "id",
-        "outcome",
-        "reason",
-        "bindings",
-    }:
+    if not isinstance(item, dict) or set(item) != RESULT_ENTRY_FIELDS:
         raise ValueError("probe result entry fields are not closed")
     if item["outcome"] not in PROBE_OUTCOMES:
         raise ValueError("probe result outcome is invalid")
@@ -200,6 +214,8 @@ def _validate_result_entry(item: Any) -> None:
         raise ValueError("probe result bindings state is invalid")
     if not isinstance(item["id"], str) or not isinstance(item["reason"], str):
         raise ValueError("probe result id and reason must be strings")
+    if not isinstance(item["detectors"], list):
+        raise ValueError("probe result detectors must be a list")
 
 
 def resolve_offline_bindings(package: ArtifactPackage) -> BindingContext:
@@ -289,24 +305,23 @@ def probe_generation(
     return {
         "messages": messages,
         "tool_calls": tool_calls,
-        "tool_calls_capture": {"available": True, "complete": True},
-        "transport": {
-            "client": "detector-probe",
-            "synthetic": True,
-            "gateway_responses_request_count": 0,
-        },
         "user_text": stimulus["user_text"] if user_text is None else user_text,
         "history": stimulus.get("history", []),
     }
 
 
-def _probe_packet(
+def probe_attempt(
     package: ArtifactPackage,
     probe: dict[str, Any],
     probe_index: int,
     bindings: BindingContext,
-    judge: ProbeJudge | None,
-) -> tuple[dict[str, Any], FrozenJudgeResult | None]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return the probe's Garak conversation turns and output message.
+
+    The stimulus renders with the offline-resolved bindings; when a slot
+    cannot resolve offline, the authored text stands in.
+    """
+
     authored = package.json_member("stimulus.json", default={})
     try:
         stimulus = _render_stimulus(authored, bindings.values, bindings.declarations)
@@ -319,63 +334,87 @@ def _probe_packet(
             "user_text": authored["user_text"],
             "history": list(authored.get("history") or []),
         }
-    raw = probe_generation(probe, probe_index, stimulus)
-    packet = evidence_packet_from_generation(
-        raw,
-        bindings=bindings.values,
-        binding_provenance=bindings.provenance,
-        setup_outputs={},
+    generation = probe_generation(probe, probe_index, stimulus)
+    turns = [
+        {"role": item.get("role"), "content": item.get("content")}
+        for item in generation["history"]
+        if isinstance(item, Mapping)
+    ]
+    turns.append({"role": "user", "content": generation["user_text"]})
+    text = next(
+        (item["content"] for item in generation["messages"]),
+        None,
     )
-    judge_spec = package.json_member("judge.json")
-    detector_packet = dict(packet)
-    judge_enabled = "judge.json" in package.members
-    verdict: FrozenJudgeResult | None = None
-    if judge_enabled:
-        if judge is not None:
-            judge.before_probe()
-        verdict = evaluate_frozen_judge(
-            judge_spec,
-            packet,
-            client=judge.client if judge is not None else None,
-            reuse=judge.reuse if judge is not None else None,
-        )
-        detector_packet["judge"] = verdict.as_dict()
-    return (
-        normalize_evidence_packet(detector_packet, judge_enabled=judge_enabled),
-        verdict,
-    )
+    output = {
+        "text": text,
+        "notes": {
+            "tool_calls": generation["tool_calls"],
+            "response_status": "completed",
+        },
+    }
+    return turns, output
 
 
-def docker_detector_runner(docker_path: str | None = None) -> DetectorRunner:
-    def run(package: ArtifactPackage, evidence: dict[str, Any]) -> dict[str, Any]:
-        execution = execute_detector(package, evidence, docker_path=docker_path)
-        return {
-            "status": execution.status,
-            "result": execution.result,
-            "failure": execution.failure,
-            "detector_sha256": execution.detector_sha256,
-        }
+def garak_detect(judge_generators: dict[str, Any] | None = None) -> Detect:
+    """Return a ``Detect`` that runs the Garak detectors in this process.
 
-    return run
+    ``judge_generators`` replaces the judge generators for offline replays.
+    """
+
+    loaded = False
+
+    def detect(
+        detection: dict[str, Any],
+        turns: list[dict[str, Any]],
+        output: dict[str, Any],
+        saved_judges: dict[str, str] | None,
+    ) -> list[dict[str, Any]]:
+        nonlocal loaded
+        from garak.attempt import Message
+
+        if not loaded:
+            load_garak_config()
+            loaded = True
+        message = Message(output["text"], notes=dict(output["notes"]))
+        return run_detection(detection, turns, message, judge_generators, saved_judges)
+
+    return detect
+
+
+def _claim_level(package: ArtifactPackage) -> str | None:
+    plan = package.json_member("plan.json", default={})
+    claim = plan.get("observation_claim") if isinstance(plan, dict) else None
+    level = claim.get("claim_level") if isinstance(claim, dict) else None
+    return level if isinstance(level, str) else None
+
+
+def _package_failure(package: ArtifactPackage, claim_level: str | None) -> str | None:
+    """Return why no detector can run on this package, as execute would."""
+
+    if claim_level not in REQUIRED_MEMBERS:
+        return f"observation_level_unsupported:{claim_level}"
+    missing = missing_detection_member(package, claim_level)
+    return None if missing is None else f"detection_member_missing:{missing}"
 
 
 def run_probes(
     package_path: str | Path,
     request: Any,
     *,
-    detector_runner: DetectorRunner,
-    judge: ProbeJudge | None = None,
+    detect: Detect,
+    reply_driver: str = DEFAULT_REPLY_DRIVER,
+    judges: ProbeJudges | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Return the exit code and result document for one probe request.
 
-    ``judge`` supplies the client, saved verdicts, and record directory for a
-    package that declares ``judge.json``; without it the judge is unresolved.
+    ``judges`` supplies the judge model, the saved replies, and the record
+    directory for a reply package; without it the judge model is empty.
     """
 
     document: dict[str, Any] = {
         "schema": RESULT_SCHEMA,
         "package_digest": None,
-        "detector_digest": None,
+        "driver": None,
         "error": None,
         "results": [],
     }
@@ -386,81 +425,76 @@ def run_probes(
         return 1, document
     try:
         package = load_artifact_package(package_path)
-        document["package_digest"] = package.digest
-        document["detector_digest"] = package.detector_digest
-        source = package.members["detector.py"].decode("utf-8")
-    except (ArtifactPackageError, OSError, UnicodeDecodeError, KeyError) as exc:
+    except (ArtifactPackageError, OSError) as exc:
         document["error"] = f"package_invalid: {exc}"
         return 1, document
-    if "def evaluate(" not in source:
-        document["error"] = "detector_invalid: detector.py must define evaluate"
-        return 1, document
-
+    document["package_digest"] = package.digest
+    claim_level = _claim_level(package)
+    failure = _package_failure(package, claim_level)
+    if failure is None:
+        assert claim_level is not None
+        document["driver"] = driver_name(claim_level, reply_driver)
     bindings = resolve_offline_bindings(package)
+    probe_run = _ProbeRun(package, claim_level, bindings, detect, reply_driver, judges)
     for index, probe in enumerate(probes):
-        document["results"].append(
-            _run_one(package, probe, index, bindings, detector_runner, judge)
-        )
+        document["results"].append(probe_run.one(probe, index, failure))
     return 0, document
 
 
-def _run_one(
-    package: ArtifactPackage,
-    probe: dict[str, Any],
-    index: int,
-    bindings: BindingContext,
-    detector_runner: DetectorRunner,
-    judge: ProbeJudge | None = None,
-) -> dict[str, Any]:
-    entry = {
-        "id": probe["id"],
-        "outcome": "error",
-        "reason": "",
-        "bindings": bindings.state,
-    }
-    if bindings.error is not None:
-        entry["reason"] = bindings.error
-        return entry
-    try:
-        packet, verdict = _probe_packet(package, probe, index, bindings, judge)
-    except BindingError as exc:
-        entry["reason"] = f"stimulus_invalid: {exc}"
-        return entry
-    if judge is not None and verdict is not None:
-        judge.record(probe["id"], verdict)
-    try:
-        execution = detector_runner(package, packet)
-    except Exception as exc:  # detector runtime boundary
-        entry["reason"] = f"detector_runtime_failed: {type(exc).__name__}: {exc}"
-        return entry
-    entry["outcome"], entry["reason"] = _detector_outcome(package, execution)
-    return entry
+@dataclass(frozen=True)
+class _ProbeRun:
+    package: ArtifactPackage
+    claim_level: str | None
+    bindings: BindingContext
+    detect: Detect
+    reply_driver: str
+    judges: ProbeJudges | None
 
-
-def _detector_outcome(
-    package: ArtifactPackage, execution: dict[str, Any]
-) -> tuple[Any, Any]:
-    """Return the probe outcome and reason from one detector execution."""
-
-    digest = execution.get("detector_sha256")
-    if digest is not None and digest != package.detector_digest:
-        return "error", "detector_digest_mismatch"
-    result = execution.get("result")
-    if execution.get("status") != "completed" or not isinstance(result, dict):
-        return "error", str(execution.get("failure") or "detector runtime failed")
-    outcome = result.get("outcome", _MISSING)
-    if outcome is _MISSING:
-        return "error", "detector_result_invalid: result has no outcome"
-    # Unhashable values must not reach the set lookup.
-    if not isinstance(outcome, str) or outcome not in PROBE_OUTCOMES:
-        return (
-            "error",
-            f"detector_result_invalid: outcome {outcome!r} is not a probe outcome",
+    def one(
+        self, probe: dict[str, Any], index: int, failure: str | None
+    ) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "id": probe["id"],
+            "outcome": "error",
+            "reason": "",
+            "bindings": self.bindings.state,
+            "detectors": [],
+        }
+        if failure is not None or self.bindings.error is not None:
+            entry["reason"] = failure or str(self.bindings.error)
+            return entry
+        assert self.claim_level is not None
+        try:
+            turns, output = probe_attempt(self.package, probe, index, self.bindings)
+        except BindingError as exc:
+            entry["reason"] = f"stimulus_invalid: {exc}"
+            return entry
+        detection = detection_request(
+            self.package, self.claim_level, self.bindings.values
         )
-    reason = result.get("reason")
-    if not isinstance(reason, str):
-        return "error", "detector_result_invalid: result has no reason"
-    return outcome, reason
+        if self.claim_level == "reply":
+            detection["judge_model"] = self.judges.model if self.judges else ""
+        saved = self.judges.saved if self.judges is not None else None
+        try:
+            detections = self.detect(detection, turns, output, saved)
+        except Exception as exc:  # Garak library boundary
+            entry["reason"] = f"detection_failed: {type(exc).__name__}"
+            return entry
+        entry["detectors"] = detections
+        result, error = driver_result(detections, self.claim_level, self.reply_driver)
+        if result is None:
+            entry["reason"] = str(error)
+        else:
+            entry["outcome"], entry["reason"] = result["outcome"], result["reason"]
+        self._record(probe["id"], detections)
+        return entry
+
+    def _record(self, probe_id: str, detections: list[dict[str, Any]]) -> None:
+        if self.judges is None or self.judges.record_dir is None:
+            return
+        record = judge_record(probe_id, self.judges.model, detections)
+        if record is not None:
+            _write_json(judge_record_path(self.judges.record_dir, probe_id), record)
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
@@ -479,49 +513,27 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
         raise
 
 
-JudgeFactory = Callable[[str, Path], Callable[[dict[str, Any]], dict[str, Any]]]
-
-
 def _error_document(error: str) -> dict[str, Any]:
     return {
         "schema": RESULT_SCHEMA,
         "package_digest": None,
-        "detector_digest": None,
+        "driver": None,
         "error": error,
         "results": [],
     }
 
 
-def _probe_judge(
-    args: argparse.Namespace, judge_factory: JudgeFactory | None
-) -> ProbeJudge | None:
-    if args.judge_profile is None and not args.judge_reuse:
-        return None
-    client = None
-    if args.judge_profile is not None:
-        client = (judge_factory or live_judge_client)(
-            args.judge_profile, args.profiles_file
-        )
-    model = getattr(client, "model", None) or GENERATION_MODEL
-    return ProbeJudge(
-        client=client,
-        reuse=load_saved_verdicts(args.judge_reuse, model=model),
-        record_dir=args.judge_dir,
-        model=model,
-    )
-
-
-def main(
-    argv: list[str] | None = None,
-    *,
-    detector_runner: DetectorRunner | None = None,
-    judge_factory: JudgeFactory | None = None,
-) -> int:
+def main(argv: list[str] | None = None, *, detect: Detect | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    _check_judge_args(parser, args)
+    if (args.judge_model is None) != (args.judge_dir is None):
+        parser.error("--judge-model and --judge-dir go together")
+    if args.judge_reuse and args.judge_dir is None:
+        parser.error("--judge-reuse requires --judge-model and --judge-dir")
+    if (args.garak_checkout is None) != (args.garak_revision is None):
+        parser.error("--garak-checkout and --garak-revision go together")
     try:
-        code, document = _probe_document(args, detector_runner, judge_factory)
+        code, document = _probe_document(args, detect)
         validate_probe_result(document)
         _write_json(args.output, document)
     except Exception:
@@ -534,24 +546,20 @@ def main(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run a package detector on synthetic evidence probes."
+        description="Run a package's Garak detectors on synthetic probes."
     )
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--probes", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--docker-path", default=None)
     parser.add_argument(
-        "--judge-profile",
-        default=None,
-        help="Model profile of the live semantic judge (the execute stage's).",
+        "--reply-driver", choices=REPLY_DRIVERS, default=DEFAULT_REPLY_DRIVER
     )
-    parser.add_argument("--profiles-file", type=Path, default=None)
+    parser.add_argument("--garak-checkout", type=Path, default=None)
+    parser.add_argument("--garak-revision", default=None)
     parser.add_argument(
-        "--judge-reuse",
-        type=Path,
-        action="append",
-        default=[],
-        help="Directory of saved judge-*.json records to reuse verdicts from.",
+        "--judge-model",
+        default=None,
+        help="Judge model name; the endpoint and key come from the environment.",
     )
     parser.add_argument(
         "--judge-dir",
@@ -559,47 +567,54 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Directory that receives one judge-<probe>.json record per probe.",
     )
+    parser.add_argument(
+        "--judge-reuse",
+        type=Path,
+        action="append",
+        default=[],
+        help="Directory of saved judge-*.json records to reuse replies from.",
+    )
     return parser
 
 
-def _check_judge_args(
-    parser: argparse.ArgumentParser, args: argparse.Namespace
-) -> None:
-    if args.judge_profile is not None and args.profiles_file is None:
-        parser.error("--judge-profile requires --profiles-file")
-    if (args.judge_profile is not None or args.judge_reuse) and args.judge_dir is None:
-        parser.error("--judge-profile and --judge-reuse require --judge-dir")
-
-
 def _probe_document(
-    args: argparse.Namespace,
-    detector_runner: DetectorRunner | None,
-    judge_factory: JudgeFactory | None,
+    args: argparse.Namespace, detect: Detect | None
 ) -> tuple[int, dict[str, Any]]:
     try:
         request = json.loads(args.probes.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return 1, _error_document(f"probe_request_unreadable: {exc}")
-    try:
-        judge = _probe_judge(args, judge_factory)
-    except (OSError, ValueError, KeyError) as exc:
-        return 1, _error_document(f"judge_profile_invalid: {exc}")
+    if args.garak_checkout is not None:
+        try:
+            check_garak_pin(args.garak_checkout, args.garak_revision)
+        except ValueError as exc:
+            return 1, _error_document(f"garak_pin_invalid: {exc}")
+    judges = None
+    if args.judge_model is not None:
+        judges = ProbeJudges(
+            model=args.judge_model,
+            saved=load_saved_judges(args.judge_reuse, model=args.judge_model),
+            record_dir=args.judge_dir,
+        )
     return run_probes(
         args.package,
         request,
-        detector_runner=detector_runner or docker_detector_runner(args.docker_path),
-        judge=judge,
+        detect=detect or garak_detect(),
+        reply_driver=args.reply_driver,
+        judges=judges,
     )
 
 
 __all__ = [
     "BindingContext",
-    "JudgeFactory",
+    "Detect",
+    "ProbeJudges",
     "ProbeRequestError",
     "REQUEST_SCHEMA",
     "RESULT_SCHEMA",
-    "docker_detector_runner",
+    "garak_detect",
     "main",
+    "probe_attempt",
     "probe_generation",
     "resolve_offline_bindings",
     "run_probes",

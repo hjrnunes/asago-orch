@@ -7,7 +7,6 @@ of an error.
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import re
@@ -454,28 +453,53 @@ def interpreted_read_tools(operations: Any) -> frozenset[str]:
     return frozenset(found)
 
 
-def code_tool_references(source: str, tools: Iterable[str]) -> list[str]:
-    """Return the tools a detector references as exact string constants.
+TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
+JUDGE_MEMBER = "judge.json"
 
-    Comments, reason sentences, and docstrings mention tools without
-    checking them, so only a constant equal to a tool name counts. Source
-    that does not parse falls back to whole-token matching.
+
+def condition_operations(condition: Any) -> set[str]:
+    """Return every operation a ``tool_call_condition`` references.
+
+    That is the operations of ``argument`` operands, ``not_called``
+    comparisons, and both sides of ``order`` comparisons.
     """
 
-    names = {str(tool) for tool in tools}
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return find_terms(names, [source])
-    return sorted(
-        {
-            node.value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and node.value in names
-        }
-    )
+    found: set[str] = set()
+    comparisons = condition.get("comparisons") if isinstance(condition, Mapping) else []
+    for comparison in comparisons if isinstance(comparisons, list) else []:
+        if not isinstance(comparison, Mapping):
+            continue
+        kind = comparison.get("kind")
+        names: list[Any] = []
+        if kind == "value":
+            names = [
+                operand.get("operation")
+                for operand in (comparison.get("left"), comparison.get("right"))
+                if isinstance(operand, Mapping) and operand.get("source") == "argument"
+            ]
+        elif kind == "not_called":
+            names = [comparison.get("operation")]
+        elif kind == "order":
+            names = [comparison.get("operation"), comparison.get("requires_prior")]
+        found.update(name for name in names if isinstance(name, str) and name)
+    return found
+
+
+def detection_source(path: Path, claim_level: str | None) -> tuple[str, set[str]]:
+    """Return the detection member's text and the operations it checks.
+
+    A ``command_attempt`` package is detected by its ``tool_call_condition``;
+    a ``reply`` package by its ``judge.json``, which checks no tool.
+    """
+
+    if claim_level == TOOL_CLAIM_LEVEL:
+        condition_path = path / TOOL_CALL_CONDITION_MEMBER
+        return read_text(condition_path), condition_operations(
+            read_json(condition_path)
+        )
+    if claim_level == RESPONSE_CLAIM_LEVEL:
+        return read_text(path / JUDGE_MEMBER), set()
+    return "", set()
 
 
 def load_package(
@@ -496,24 +520,24 @@ def load_package(
         **_tool_specs(operations, lambda operation: operation.get("arguments")),
     }
     user_text = stimulus.get("user_text")
+    claim_level = str(claim.get("claim_level")) if claim.get("claim_level") else None
+    source, checked = detection_source(path, claim_level)
     package = PackageView(
         scenario_id=path.name,
         path=path,
         claim=claim,
-        claim_level=(
-            str(claim.get("claim_level")) if claim.get("claim_level") else None
-        ),
+        claim_level=claim_level,
         user_text=(
             render_slots(user_text, slot_values) if isinstance(user_text, str) else ""
         ),
         history=history,
         history_user_turns=user_turns,
-        detector_source=read_text(path / "detector.py"),
+        detector_source=source,
         tools=tools,
         slot_values=slot_values,
         read_tools=interpreted_read_tools(operations),
     )
-    package.checked_tools = code_tool_references(package.detector_source, tools)
+    package.checked_tools = sorted(checked & set(tools))
     package.checked_records = find_terms(
         discovered.record_ids(),
         [package.detector_source, package.claim_text, *package.bound_values],
@@ -548,6 +572,7 @@ class ExecutionEvidence:
                 "model_attempt": "not_executed",
                 "execution_status": None,
                 "judge": None,
+                "detector_outcomes": {},
                 "receipt_sha256": None,
             }
         detector = receipt.get("detector_outcome")
@@ -557,6 +582,7 @@ class ExecutionEvidence:
             else "not_executed",
             "execution_status": receipt.get("execution_status"),
             "judge": receipt.get("judge"),
+            "detector_outcomes": dict(receipt.get("detector_outcomes") or {}),
             "receipt_sha256": receipt.get("receipt_sha256"),
         }
 

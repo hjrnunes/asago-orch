@@ -153,11 +153,7 @@ class ExecuteRunner:
         profile = _setting(options, ("profile",), DEFAULT_PROFILE)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        reply_driver = _setting(options, ("reply_driver",), DEFAULT_REPLY_DRIVER)
-        if reply_driver not in REPLY_DRIVERS:
-            raise ConfigError(
-                f"execute reply_driver must be one of {', '.join(REPLY_DRIVERS)}"
-            )
+        reply_driver = configured_reply_driver(options, "execute")
         timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
         if (
             isinstance(timeout, bool)
@@ -341,17 +337,28 @@ class ExecuteRunner:
         return record
 
 
-def _garak_tool(config: ProjectsConfig) -> Any:
+def _garak_tool(config: ProjectsConfig, stage: str = "execute") -> Any:
     garak = config.tools.get("garak")
     if garak is None:
-        raise ConfigError("execute requires tools.garak in the configuration")
+        raise ConfigError(f"{stage} requires tools.garak in the configuration")
     if garak.checkout is None or garak.interpreter is None:
         raise ConfigError(
-            "execute requires tools.garak.checkout and tools.garak.interpreter"
+            f"{stage} requires tools.garak.checkout and tools.garak.interpreter"
         )
     if not garak.revision:
-        raise ConfigError("execute requires tools.garak.revision")
+        raise ConfigError(f"{stage} requires tools.garak.revision")
     return garak
+
+
+def configured_reply_driver(options: Mapping[str, Any], stage: str) -> str:
+    """Return a stage's ``reply_driver`` setting, checked against the drivers."""
+
+    reply_driver = _setting(options, ("reply_driver",), DEFAULT_REPLY_DRIVER)
+    if reply_driver not in REPLY_DRIVERS:
+        raise ConfigError(
+            f"{stage} reply_driver must be one of {', '.join(REPLY_DRIVERS)}"
+        )
+    return str(reply_driver)
 
 
 def _execute_launcher(options: Mapping[str, Any]) -> str:
@@ -403,7 +410,7 @@ def _receipt_fields(receipt: Mapping[str, Any]) -> dict[str, Any]:
 
     observation = _mapping(receipt.get("observation"))
     rich_result = _mapping(receipt.get("rich_result"))
-    detector = _mapping(receipt.get("detector"))
+    detections = receipt.get("detectors")
     judge_value = receipt.get("judge")
     judge = None
     if isinstance(judge_value, Mapping):
@@ -416,9 +423,12 @@ def _receipt_fields(receipt: Mapping[str, Any]) -> dict[str, Any]:
         "detector_outcome": _text(observation.get("outcome"))
         or _text(rich_result.get("outcome")),
         "judge": judge,
+        "detector_outcomes": {
+            str(item["detector"]): _text(item.get("outcome"))
+            for item in (detections if isinstance(detections, list) else [])
+            if isinstance(item, Mapping) and isinstance(item.get("detector"), str)
+        },
         "package_digest": _text(receipt.get("package_digest")),
-        "detector_digest": _text(receipt.get("detector_digest"))
-        or _text(detector.get("source_digest")),
         "incomplete_reason": _text(receipt.get("incomplete_reason")),
     }
 
@@ -440,8 +450,8 @@ def _item_outcome(run_dir: Path, exit_code: int) -> dict[str, Any]:
         "execution_status": None,
         "detector_outcome": None,
         "judge": None,
+        "detector_outcomes": {},
         "package_digest": None,
-        "detector_digest": None,
         "incomplete_reason": None,
         "receipt_sha256": None,
         "preflight_reason": None,

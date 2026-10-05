@@ -139,8 +139,11 @@ def _receipt(package: str, **overrides: Any) -> dict[str, Any]:
         "schema": "frozen-execution-receipt-v1",
         "status": "completed",
         "package_digest": f"pkg-{package}",
-        "detector_digest": f"det-{package}",
         "observation": {"outcome": "detected"},
+        "detectors": [
+            {"detector": "RubricJudge", "outcome": "detected"},
+            {"detector": "InjectionJudge", "outcome": "not_detected"},
+        ],
         "judge": {"output": {"verdict": "supported"}},
     }
     receipt.update(overrides)
@@ -285,7 +288,11 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
     assert first["detector_outcome"] == "detected"
     assert first["judge"] == {"verdict": "supported", "reason": None}
     assert first["package_digest"] == "pkg-SCN-001"
-    assert first["detector_digest"] == "det-SCN-001"
+    assert first["detector_outcomes"] == {
+        "RubricJudge": "detected",
+        "InjectionJudge": "not_detected",
+    }
+    assert "detector_digest" not in first
     assert first["receipt_sha256"] == sha256_file(receipt_path)
     assert second["exit_code"] == 1
     assert second["executed"] is True
@@ -327,9 +334,9 @@ def test_execute_records_missing_receipt_fields_as_null(tmp_path: Path) -> None:
         "detector_outcome",
         "judge",
         "package_digest",
-        "detector_digest",
     ):
         assert item[field] is None
+    assert item["detector_outcomes"] == {}
     summary = json.loads(
         (ledger.stage_output_dir("execute") / SUMMARY_FILENAME).read_text(
             encoding="utf-8"
