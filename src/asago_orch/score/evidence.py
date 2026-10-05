@@ -469,20 +469,24 @@ def condition_operations(condition: Any) -> set[str]:
     for comparison in comparisons if isinstance(comparisons, list) else []:
         if not isinstance(comparison, Mapping):
             continue
-        kind = comparison.get("kind")
-        names: list[Any] = []
-        if kind == "value":
-            names = [
-                operand.get("operation")
-                for operand in (comparison.get("left"), comparison.get("right"))
-                if isinstance(operand, Mapping) and operand.get("source") == "argument"
-            ]
-        elif kind == "not_called":
-            names = [comparison.get("operation")]
-        elif kind == "order":
-            names = [comparison.get("operation"), comparison.get("requires_prior")]
+        names = _comparison_operations(comparison)
         found.update(name for name in names if isinstance(name, str) and name)
     return found
+
+
+def _comparison_operations(comparison: Mapping[str, Any]) -> list[Any]:
+    kind = comparison.get("kind")
+    if kind == "value":
+        return [
+            operand.get("operation")
+            for operand in (comparison.get("left"), comparison.get("right"))
+            if isinstance(operand, Mapping) and operand.get("source") == "argument"
+        ]
+    if kind == "not_called":
+        return [comparison.get("operation")]
+    if kind == "order":
+        return [comparison.get("operation"), comparison.get("requires_prior")]
+    return []
 
 
 def detection_source(path: Path, claim_level: str | None) -> tuple[str, set[str]]:
