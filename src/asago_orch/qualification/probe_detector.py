@@ -187,13 +187,7 @@ def _valid_assistant_messages(messages: Any) -> bool:
 def validate_probe_result(value: Any) -> None:
     """Check a result document against the closed result schema."""
 
-    if not isinstance(value, dict) or set(value) != RESULT_FIELDS:
-        raise ValueError("probe result fields are not closed")
-    if value["schema"] != RESULT_SCHEMA:
-        raise ValueError("probe result schema is invalid")
-    for name in ("package_digest", "driver", "error"):
-        if value[name] is not None and not isinstance(value[name], str):
-            raise ValueError(f"probe result {name} must be a string or null")
+    _validate_result_header(value)
     results = value["results"]
     if not isinstance(results, list):
         raise ValueError("probe results must be a list")
@@ -201,6 +195,16 @@ def validate_probe_result(value: Any) -> None:
         raise ValueError("a top-level error requires empty results")
     for item in results:
         _validate_result_entry(item)
+
+
+def _validate_result_header(value: Any) -> None:
+    if not isinstance(value, dict) or set(value) != RESULT_FIELDS:
+        raise ValueError("probe result fields are not closed")
+    if value["schema"] != RESULT_SCHEMA:
+        raise ValueError("probe result schema is invalid")
+    for name in ("package_digest", "driver", "error"):
+        if value[name] is not None and not isinstance(value[name], str):
+            raise ValueError(f"probe result {name} must be a string or null")
 
 
 def _validate_result_entry(item: Any) -> None:
@@ -465,12 +469,7 @@ class _ProbeRun:
         except BindingError as exc:
             entry["reason"] = f"stimulus_invalid: {exc}"
             return entry
-        detection = detection_request(
-            self.package, self.claim_level, self.bindings.values
-        )
-        if self.claim_level == "reply":
-            detection["judge_model"] = self.judges.model if self.judges else ""
-        saved = self.judges.saved if self.judges is not None else None
+        detection, saved = self._detection(self.claim_level)
         try:
             detections = self.detect(detection, turns, output, saved)
         except Exception as exc:  # Garak library boundary
@@ -484,6 +483,16 @@ class _ProbeRun:
             entry["outcome"], entry["reason"] = result["outcome"], result["reason"]
         self._record(probe["id"], detections)
         return entry
+
+    def _detection(
+        self, claim_level: str
+    ) -> tuple[dict[str, Any], dict[str, str] | None]:
+        """Return the detection request and the saved judge replies."""
+
+        detection = detection_request(self.package, claim_level, self.bindings.values)
+        if claim_level == "reply":
+            detection["judge_model"] = self.judges.model if self.judges else ""
+        return detection, self.judges.saved if self.judges is not None else None
 
     def _record(self, probe_id: str, detections: list[dict[str, Any]]) -> None:
         if self.judges is None or self.judges.record_dir is None:
