@@ -8,6 +8,8 @@ import pytest
 
 from asago_orch.qualification.frozen_runtime import (
     FrozenExecutionStatus,
+    SetupError,
+    _validate_setup,
     check_prerequisites,
     execute_frozen_package,
 )
@@ -696,3 +698,25 @@ def test_check_prerequisites_infers_the_canonical_shape() -> None:
     assert strict["reason"] == "prerequisite_expected_missing"
     assert loose["status"] == "passed"
     assert check_prerequisites(None, values=values, setup_outputs={}) == []
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        ({"operation": "prepare"}, r"^setup must be a list$"),
+        ([{"arguments": {}}], r"^setup\[0\] must name an operation$"),
+        ([{"operation": "other"}], "^setup operation undocumented: other$"),
+        ([{"operation": "audit"}], "^setup operation not permitted: audit$"),
+        (
+            [{"operation": "prepare"}, {"operation": "prepare", "arguments": []}],
+            r"^setup\[1\]\.arguments must be an object$",
+        ),
+    ],
+)
+def test_setup_validation_rejects_unsafe_declarations(
+    setup: object, message: str
+) -> None:
+    inventory = {"operations": [{"name": "prepare"}, {"name": "audit"}, "noise"]}
+
+    with pytest.raises(SetupError, match=message):
+        _validate_setup(setup, inventory, {"setup_permissions": ["prepare"]})
