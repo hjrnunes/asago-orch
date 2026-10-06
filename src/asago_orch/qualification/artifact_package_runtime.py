@@ -7,6 +7,7 @@ then exposes only the immutable members to downstream execution.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 from dataclasses import dataclass
@@ -18,7 +19,6 @@ from . import orch_root
 PACKAGE_SCHEMA_VERSION = "artifact-package-v3"
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
-CONTRACT_ROOT = orch_root() / "contracts" / "artifact-package"
 CONTRACT_DIGEST_DOMAINS = frozenset({PACKAGE_SCHEMA_VERSION})
 ALLOWED_MEMBER_NAMES = frozenset(
     {
@@ -132,10 +132,22 @@ class ArtifactPackage:
             raise ArtifactPackageError(f"invalid JSON package member: {name}") from exc
 
 
+@functools.cache
+def contract_root() -> Path:
+    """Return the vendored contract directory, resolved once on first use.
+
+    Score imports this module inside the Garak interpreter; resolving the orch
+    checkout at import time would walk the filesystem there.
+    """
+
+    return orch_root() / "contracts" / "artifact-package"
+
+
 def validate_artifact_package_contract() -> None:
     """Verify the vendored contract lock and every normative contract member."""
 
-    lock_path = CONTRACT_ROOT / "CONTRACT.lock"
+    root = contract_root()
+    lock_path = root / "CONTRACT.lock"
     try:
         lock = json.loads(lock_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -152,7 +164,7 @@ def validate_artifact_package_contract() -> None:
     if not isinstance(files, dict) or not files:
         raise ArtifactPackageError("artifact package contract lock has no files")
     for relative, expected in files.items():
-        path = _contained_path(CONTRACT_ROOT, relative)
+        path = _contained_path(root, relative)
         if not path.is_file() or _sha256(path.read_bytes()) != expected:
             raise ArtifactPackageError(
                 f"artifact package contract digest mismatch: {relative}"

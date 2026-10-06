@@ -749,3 +749,43 @@ def test_probe_module_imports_without_orch_only_dependencies() -> None:
     )
 
     assert result.stdout.strip() == ""
+
+
+GARAK_PYTHON = Path(__file__).resolve().parents[2] / ".runtime/garak/venv/bin/python"
+# Score runs probe_detector in the Garak interpreter, which may not provide
+# the orch-only packages; the finder makes any import of them fail loudly.
+BLOCKED_IMPORT_CHECK = """
+import importlib.abc, sys
+BLOCKED = {"yaml", "pydantic", "mcp"}
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] in BLOCKED:
+            raise ImportError(f"orch-only import in the Garak interpreter: {name}")
+sys.meta_path.insert(0, Block())
+sys.path.insert(0, SOURCE)
+import asago_orch.qualification.probe_detector
+"""
+
+
+@pytest.mark.skipif(
+    not GARAK_PYTHON.is_file(),
+    reason="the pinned Garak interpreter .runtime/garak/venv is absent "
+    "(build it with scripts/setup-garak.sh)",
+)
+def test_probe_module_imports_in_the_garak_interpreter_without_orch_only_packages() -> (
+    None
+):
+    source = Path(__file__).resolve().parents[2] / "src"
+    result = subprocess.run(
+        [
+            str(GARAK_PYTHON),
+            "-I",
+            "-c",
+            f"SOURCE = {str(source)!r}\n{BLOCKED_IMPORT_CHECK}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
