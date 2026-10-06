@@ -14,14 +14,18 @@ from glob import glob
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
 from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import git_diff_sha256
 from asago_orch.run.discover import DiscoveryError, make_discover_runner
 from asago_orch.run.execute import ExecuteError, make_execute_runner
+from asago_orch.run.handoff import (
+    DEFAULT_ITEM_FILTERS,
+    ItemFilter,
+    ItemSkip,
+    no_skip,
+)
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import launch, prepend_interpreter_bin
 from asago_orch.run.profiles import (
@@ -61,55 +65,6 @@ def _tail(path: Path, limit: int = 20) -> list[str]:
 
 def _stage_output_path(ledger: RunRecord, stage_id: str) -> Path:
     return ledger.stage_dir(stage_id) / "output"
-
-
-def _author_section(stage: Stage, item: Path, *path: str) -> Mapping[str, Any] | None:
-    """Return the mapping at ``path`` in an authoring item's producer YAML."""
-
-    if stage.id != "author":
-        return None
-    try:
-        node = yaml.safe_load(item.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError):
-        return None
-    for key in path:
-        if not isinstance(node, Mapping):
-            return None
-        node = node.get(key)
-    return node if isinstance(node, Mapping) else None
-
-
-def _non_executable_reason(stage: Stage, item: Path) -> str | None:
-    """Read the producer assessment used to skip an authoring item."""
-
-    assessment = _author_section(stage, item, "observation", "assessment")
-    if assessment is None:
-        return None
-    if assessment.get("disposition") != "analytical_only":
-        return None
-    reason = assessment.get("reason")
-    return (
-        reason.strip() if isinstance(reason, str) and reason.strip() else "unspecified"
-    )
-
-
-def _duplicate_skip_reason(
-    stage: Stage, item: Path
-) -> tuple[str, dict[str, Any]] | None:
-    """Read producer deduplication metadata used to skip authoring."""
-
-    deduplication = _author_section(stage, item, "deduplication")
-    if deduplication is None:
-        return None
-    if deduplication.get("status") != "duplicate":
-        return None
-    canonical = deduplication.get("duplicate_of")
-    key = deduplication.get("key")
-    if not isinstance(canonical, str) or not canonical.strip():
-        return None
-    if not isinstance(key, Mapping):
-        key = {}
-    return canonical.strip(), dict(key)
 
 
 def select_stage_range(
@@ -321,39 +276,19 @@ def _input_digests(
     return read_digests, bundle_digests
 
 
-def _foreach_skip(stage: Stage, item: Path) -> tuple[dict[str, Any], str] | None:
-    """Return the skipped item record and log line, if authoring skips it."""
+def _skipped_item(item: Path, skip: ItemSkip) -> tuple[dict[str, Any], str]:
+    """Return the skipped item record and its stage log line."""
 
-    duplicate = _duplicate_skip_reason(stage, item)
-    if duplicate is not None:
-        canonical, key = duplicate
-        skip_reason: dict[str, Any] = {
-            "kind": "not_authored",
-            "code": "duplicate",
-            "duplicate_of": canonical,
-            "deduplication_key": key,
-        }
-        line = f"{item.stem}: skipped not_authored:duplicate:{canonical}\n"
-    else:
-        reason = _non_executable_reason(stage, item)
-        if reason is None:
-            return None
-        skip_reason = {
-            "kind": "not_authored",
-            "code": "non_executable",
-            "reason": reason,
-        }
-        line = f"{item.stem}: skipped not_authored:non_executable:{reason}\n"
     record = {
         "id": item.stem,
         "status": "skipped",
         "skipped": True,
-        "skip_reason": skip_reason,
+        "skip_reason": skip.reason,
         "source_path": str(item),
         "exit_code": None,
         "log_path": None,
     }
-    return record, line
+    return record, f"{item.stem}: skipped {skip.label}\n"
 
 
 def _missing_pair_stems(stage: Stage, matched: Sequence[Path]) -> list[str]:
@@ -381,6 +316,9 @@ class RunRunner:
     target_bundle: TargetBundle | None = None
     gold_guard: GoldGuard | None = None
     coverage: StageCoverage | None = None
+    item_filters: Mapping[str, ItemFilter] = field(
+        default_factory=lambda: dict(DEFAULT_ITEM_FILTERS)
+    )
 
     def __post_init__(self) -> None:
         """Register the hub-owned discover and execute seams when configured."""
@@ -1336,9 +1274,9 @@ class RunRunner:
         item_records: list[dict[str, Any]] = []
         failures: list[dict[str, Any]] = []
         for item in matched:
-            skipped = _foreach_skip(stage, item)
-            if skipped is not None:
-                item_record, line = skipped
+            skip = self.item_filters.get(stage.id, no_skip)(item)
+            if skip is not None:
+                item_record, line = _skipped_item(item, skip)
                 item_records.append(item_record)
                 with stage_log_path.open("a", encoding="utf-8") as log:
                     log.write(line)
