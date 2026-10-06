@@ -21,11 +21,8 @@ from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import git_diff_sha256
 from asago_orch.run.discover import DiscoveryError, make_discover_runner
 from asago_orch.run.execute import ExecuteError, make_execute_runner
-from asago_orch.run.interrupt import (
-    StageInterrupted,
-    terminate_process_group,
-    wait_or_stop,
-)
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.process import launch, prepend_interpreter_bin
 from asago_orch.run.profiles import (
     argv_profile_names,
     argv_profiles_file,
@@ -60,19 +57,6 @@ class GoldLeakError(ConfigError):
 
 class GoldGuardError(ConfigError):
     """A stage input contains content from the configured gold corpus."""
-
-
-def _with_interpreter_bin(interpreter: str, path: str) -> str:
-    """Put an interpreter's sibling ``bin`` directory first on ``PATH``."""
-
-    interpreter_path = Path(interpreter)
-    if not interpreter_path.is_absolute():
-        return path
-    bin_dir = str(interpreter_path.parent)
-    entries = [entry for entry in path.split(os.pathsep) if entry]
-    if bin_dir in entries:
-        entries.remove(bin_dir)
-    return os.pathsep.join([bin_dir, *entries])
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -1169,30 +1153,27 @@ class RunRunner:
     ) -> tuple[int | None, dict[str, Any] | None]:
         environment = os.environ.copy()
         environment.update(self.env)
-        environment["PATH"] = _with_interpreter_bin(
-            argv[0], environment.get("PATH", "")
+        environment["PATH"] = prepend_interpreter_bin(
+            argv[0], environment.get("PATH", ""), drop_all=False
         )
-        launch = argv
+        launch_argv = argv
         if self.coverage is not None and self.coverage.covers(stage.id):
-            launch = self.coverage.argv(
+            launch_argv = self.coverage.argv(
                 stage.id,
                 argv,
                 self.ledger.stage_dir(stage.id) / COVERAGE_DIRNAME,
             )
         try:
             with log_path.open("w", encoding="utf-8") as log:
-                process = subprocess.Popen(
-                    launch,
-                    cwd=self._cwd(stage),
-                    env=environment,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
                 try:
-                    exit_code = wait_or_stop(process, self.stage_timeout)
+                    exit_code = launch(
+                        launch_argv,
+                        cwd=self._cwd(stage),
+                        env=environment,
+                        log=log,
+                        timeout=self.stage_timeout,
+                    )
                 except subprocess.TimeoutExpired:
-                    terminate_process_group(process)
                     return None, self._failure(
                         "timeout",
                         f"stage exceeded timeout of {self.stage_timeout:g}s",
@@ -1611,5 +1592,4 @@ __all__ = [
     "RunResult",
     "RunRunner",
     "StageOutcome",
-    "_with_interpreter_bin",
 ]

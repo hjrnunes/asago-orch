@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.run.discover import CommandRunner, _run_command, _setting
+from asago_orch.run.discover import _setting
+from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.record import RunRecord, sha256_file
 
 SUMMARY_FILENAME = "summary.json"
@@ -309,7 +310,7 @@ class ExecuteRunner:
         argv = self.item_argv(settings, package, run_dir)
         log_path = ledger.stage_item_log_path(stage.id, item_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        runner = self.command_runner or _run_command
+        runner = self.command_runner or run_command
         exit_code = runner(
             argv,
             settings.orch_root,
