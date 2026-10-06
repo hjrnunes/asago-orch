@@ -4,8 +4,13 @@ from typing import Any
 
 import pytest
 
+from asago_orch.qualification.frozen_runtime import _binding_reason
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
+    RuntimeBinding,
+    resolve_bindings,
+    select_value,
+    substitute_slots,
     validate_binding_declarations,
 )
 
@@ -155,3 +160,99 @@ def test_setup_binding_requires_a_permitted_operation() -> None:
             inventory=_INVENTORY,
             runtime_contract={"setup_permissions": []},
         )
+
+
+def _declaration_error(declarations: Any) -> BindingError:
+    with pytest.raises(BindingError) as error:
+        validate_binding_declarations(
+            declarations, inventory=_INVENTORY, runtime_contract=_CONTRACT
+        )
+    return error.value
+
+
+def _raised(call: Any) -> BindingError:
+    with pytest.raises(BindingError) as error:
+        call()
+    return error.value
+
+
+_DECLARED = (RuntimeBinding.from_dict(_binding("result.order.id", "string")),)
+
+
+@pytest.mark.parametrize(
+    ("raise_error", "code"),
+    [
+        (lambda: _declaration_error({}), "binding_invalid"),
+        (lambda: _declaration_error(["x"]), "binding_invalid"),
+        (lambda: _declaration_error([{"name": "bound"}]), "binding_missing"),
+        (
+            lambda: _declaration_error([_binding("result", "object", consumers=[""])]),
+            "binding_invalid",
+        ),
+        (
+            lambda: _declaration_error([_binding("result.nope", "string")]),
+            "binding_missing",
+        ),
+        (
+            lambda: _declaration_error([_binding("result.label", "integer")]),
+            "binding_invalid",
+        ),
+        (lambda: _declaration_error([_binding("result", "date")]), "binding_invalid"),
+        (
+            lambda: _declaration_error([_binding("result", "object", on_missing="x")]),
+            "binding_missing",
+        ),
+        (
+            lambda: _declaration_error([_binding("result", "object", source_ref="x")]),
+            "binding_invalid",
+        ),
+        (
+            lambda: _declaration_error(
+                [
+                    _binding(
+                        "value",
+                        "string",
+                        source_kind="supplied_input",
+                        source_ref="facts:x",
+                    )
+                ]
+            ),
+            "binding_missing",
+        ),
+        (lambda: _raised(lambda: select_value({}, "a..b")), "binding_missing"),
+        (lambda: _raised(lambda: select_value({}, "a")), "binding_missing"),
+        (
+            lambda: _raised(lambda: substitute_slots("{{bound}}", {}, _DECLARED)),
+            "binding_missing",
+        ),
+        (
+            lambda: _raised(
+                lambda: substitute_slots("{{bound}}", {"bound": 1}, _DECLARED)
+            ),
+            "binding_mistyped",
+        ),
+        (
+            lambda: _raised(lambda: substitute_slots("{{other}}", {}, _DECLARED)),
+            "binding_invalid",
+        ),
+        (
+            lambda: _raised(lambda: resolve_bindings(_DECLARED, setup_outputs={})),
+            "binding_missing",
+        ),
+        (
+            lambda: _raised(
+                lambda: resolve_bindings(
+                    _DECLARED, setup_outputs={"create_order": {"order": {"id": 7}}}
+                )
+            ),
+            "binding_mistyped",
+        ),
+    ],
+)
+def test_binding_errors_carry_the_code_the_frozen_runtime_records(
+    raise_error: Any, code: str
+) -> None:
+    error = raise_error()
+
+    assert error.code == code
+    assert _binding_reason(str(error)) == code

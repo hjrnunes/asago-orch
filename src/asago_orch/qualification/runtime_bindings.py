@@ -13,7 +13,14 @@ _SLOT_RE = re.compile(r"\{\{([^{}]*)\}\}")
 
 
 class BindingError(ValueError):
-    """Raised when an authored binding cannot be resolved exactly."""
+    """Raised when an authored binding cannot be resolved exactly.
+
+    ``code`` is the incomplete reason the frozen runtime records.
+    """
+
+    def __init__(self, message: str, *, code: str = "binding_invalid") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -43,7 +50,8 @@ class RuntimeBinding:
         if missing or unknown:
             raise BindingError(
                 "binding fields invalid "
-                f"(missing={sorted(missing)}, unknown={sorted(unknown)})"
+                f"(missing={sorted(missing)}, unknown={sorted(unknown)})",
+                code="binding_missing",
             )
         consumers = value["consumers"]
         if not isinstance(consumers, list) or not all(
@@ -78,7 +86,8 @@ def validate_binding_declarations(
         actual = _schema_at_selector(schema, binding.selector)
         if actual is None:
             raise BindingError(
-                f"undocumented selector for binding {binding.name}: {binding.selector}"
+                f"undocumented selector for binding {binding.name}: {binding.selector}",
+                code="binding_missing",
             )
         if not _types_compatible(actual, binding.expected_type):
             raise BindingError(
@@ -98,7 +107,9 @@ def _check_closed_fields(binding: RuntimeBinding, names: set[str]) -> None:
     if binding.source_kind not in SOURCE_KINDS:
         raise BindingError(f"binding source_kind is not closed: {binding.name}")
     if binding.on_missing not in MISSING_POLICIES:
-        raise BindingError(f"binding on_missing is not closed: {binding.name}")
+        raise BindingError(
+            f"binding on_missing is not closed: {binding.name}", code="binding_missing"
+        )
 
 
 def resolve_bindings(
@@ -124,11 +135,15 @@ def resolve_bindings(
         try:
             value = select_value(source, binding.selector)
         except BindingError as exc:
-            raise BindingError(f"binding_missing:{binding.name}:{exc}") from exc
+            raise BindingError(
+                f"binding_missing:{binding.name}:{exc}", code="binding_missing"
+            ) from exc
         if not _value_matches_type(value, binding.expected_type) and not (
             value is None and binding.name in allow_null_bindings
         ):
-            raise BindingError(f"binding_mistyped:{binding.name}")
+            raise BindingError(
+                f"binding_mistyped:{binding.name}", code="binding_mistyped"
+            )
         values[binding.name] = value
         provenance[binding.name] = {
             "source_kind": binding.source_kind,
@@ -150,9 +165,11 @@ def substitute_slots(
         _validate_slot_name(token, by_name)
         _validate_scalar_slot(by_name[token])
         if token not in values:
-            raise BindingError(f"missing bound value: {token}")
+            raise BindingError(f"missing bound value: {token}", code="binding_missing")
         if not _value_matches_type(values[token], by_name[token].expected_type):
-            raise BindingError(f"mistyped bound value: {token}")
+            raise BindingError(
+                f"mistyped bound value: {token}", code="binding_mistyped"
+            )
         if isinstance(values[token], (dict, list)):
             raise BindingError(f"non-scalar slot value: {token}")
     return _SLOT_RE.sub(lambda match: str(values[match.group(1)]), template)
@@ -184,13 +201,15 @@ def _validate_slot_name(token: str, by_name: dict[str, Any] | set[str]) -> None:
 def select_value(source: Any, selector: str) -> Any:
     parts = selector.split(".")
     if not parts or any(not part for part in parts):
-        raise BindingError(f"invalid selector: {selector}")
+        raise BindingError(f"invalid selector: {selector}", code="binding_missing")
     current = source
     for part in parts:
         if isinstance(current, dict) and part in current:
             current = current[part]
         else:
-            raise BindingError(f"selector not found: {selector}")
+            raise BindingError(
+                f"selector not found: {selector}", code="binding_missing"
+            )
     return current
 
 
@@ -203,7 +222,9 @@ def _source_schema(
         else _supplied_input_schema(binding, inventory)
     )
     if not isinstance(schema, dict):
-        raise BindingError(f"missing source schema for binding: {binding.name}")
+        raise BindingError(
+            f"missing source schema for binding: {binding.name}", code="binding_missing"
+        )
     return schema
 
 

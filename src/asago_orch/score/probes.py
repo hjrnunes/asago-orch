@@ -23,7 +23,7 @@ from asago_orch.qualification.probe_judge import (
     judge_summary,
     read_record,
 )
-from asago_orch.run.discover import _run_command
+from asago_orch.run.process import run_command
 from asago_orch.score.evidence import ToolSpec, read_json
 from asago_orch.score.gold import GoldCase, resolve_path
 
@@ -1062,7 +1062,7 @@ def run_probes(
         judge_dir=work_dir if judged is not None else None,
         judge_reuse=[Path(path).absolute() for path in judge_reuse],
     )
-    runner = command_runner or _run_command
+    runner = command_runner or run_command
     exit_code = runner(
         argv,
         command.cwd,
