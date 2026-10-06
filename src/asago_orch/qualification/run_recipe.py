@@ -69,6 +69,7 @@ SAFE_TARGET_PORTS = _SAFE_LIFECYCLE.SAFE_TARGET_PORTS
 UNSAFE_TARGET_PORTS = _SAFE_LIFECYCLE.UNSAFE_TARGET_PORTS
 UNSAFE_PORTS = _SAFE_LIFECYCLE.UNSAFE_PORTS
 SafeService = _SAFE_LIFECYCLE.SafeService
+TargetTopology = _SAFE_LIFECYCLE.TargetTopology
 build_safe_gateway_config = _SAFE_LIFECYCLE.build_safe_gateway_config
 capture_process_identity = _SAFE_LIFECYCLE.capture_process_identity
 load_persisted_identity = _SAFE_LIFECYCLE.load_persisted_identity
@@ -227,9 +228,9 @@ def _command_start_safe(args: argparse.Namespace) -> int:
 
     environment = _safe_service_identity_env(args, service)
     if service.name == "gateway":
-        source = (args.mini_agents_root or mini_agents_root()) / "ogx-config.yaml"
+        topology = TargetTopology(args.mini_agents_root or mini_agents_root())
         build_safe_gateway_config(
-            source,
+            topology.gateway_config,
             args.state_dir / "gateway-safe.yaml",
             gateway_port=service.port,
         )
