@@ -29,7 +29,6 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any
 
 from . import safe_lifecycle
 from .model_profiles import DEFAULT_PROFILE, read_profile_settings
@@ -86,19 +85,14 @@ def wait_for_ports_closed(
         )
 
 
-def _wait_for_process_exit(
-    pid: int,
-    *,
-    timeout: float = 20.0,
-    probe: Callable[[int], dict[str, Any] | None] = _current_identity_or_none,
-    sleep: float = 0.25,
-) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if probe(pid) is None:
-            return
-        time.sleep(sleep)
-    raise TimeoutError(f"process {pid} did not exit within {timeout:.0f}s")
+def _wait_for_exit(pid: int, *, timeout: float) -> None:
+    """Raise ``TimeoutError`` unless the signalled process exits in time.
+
+    ``stop_safe_service`` counts a returned wait as a completed stop, so a
+    survivor has to raise.
+    """
+    if not _SAFE_LIFECYCLE.wait_for_stopped_process(pid, timeout=timeout):
+        raise TimeoutError(f"process {pid} did not exit within {timeout:.0f}s")
 
 
 def _safe_component_service(args: argparse.Namespace) -> SafeService:
@@ -161,7 +155,7 @@ def _command_start_safe(args: argparse.Namespace) -> int:
                 service,
                 state_dir=args.state_dir,
                 current_identity=_current_identity_or_none,
-                wait=lambda pid: _wait_for_process_exit(pid, timeout=args.timeout),
+                wait=lambda pid: _wait_for_exit(pid, timeout=args.timeout),
             )
         except (OSError, RuntimeError, TimeoutError, ValueError):
             pass
@@ -171,7 +165,7 @@ def _command_start_safe(args: argparse.Namespace) -> int:
             service,
             state_dir=args.state_dir,
             current_identity=_current_identity_or_none,
-            wait=lambda pid: _wait_for_process_exit(pid, timeout=args.timeout),
+            wait=lambda pid: _wait_for_exit(pid, timeout=args.timeout),
         )
         raise RuntimeError("forbidden port opened during safe service startup")
     print(
@@ -215,7 +209,7 @@ def _command_stop_safe(args: argparse.Namespace) -> int:
         service,
         state_dir=args.state_dir,
         current_identity=_current_identity_or_none,
-        wait=lambda pid: _wait_for_process_exit(pid, timeout=args.timeout),
+        wait=lambda pid: _wait_for_exit(pid, timeout=args.timeout),
     )
     if result["complete"]:
         wait_for_ports_closed(

@@ -61,6 +61,37 @@ def test_wait_for_ports_closed_times_out_with_the_open_ports(
         )
 
 
+def test_wait_for_exit_returns_once_the_process_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[tuple[int, float]] = []
+
+    def fake_wait(pid: int, *, timeout: float) -> bool:
+        waits.append((pid, timeout))
+        return True
+
+    monkeypatch.setattr(
+        run_recipe._SAFE_LIFECYCLE, "wait_for_stopped_process", fake_wait
+    )
+
+    run_recipe._wait_for_exit(4321, timeout=7.0)
+
+    assert waits == [(4321, 7.0)]
+
+
+def test_wait_for_exit_times_out_when_the_process_survives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        run_recipe._SAFE_LIFECYCLE,
+        "wait_for_stopped_process",
+        lambda pid, *, timeout: False,
+    )
+
+    with pytest.raises(TimeoutError, match=r"^process 4321 did not exit within 3s$"):
+        run_recipe._wait_for_exit(4321, timeout=3.0)
+
+
 class _SafeHarness:
     """Record every lifecycle call the safe commands make."""
 
@@ -100,7 +131,7 @@ class _SafeHarness:
         monkeypatch.setattr(run_recipe, "build_safe_gateway_config", self.build)
         monkeypatch.setattr(
             run_recipe,
-            "_wait_for_process_exit",
+            "_wait_for_exit",
             lambda pid, timeout: self.events.append(("wait_exit", pid, timeout)),
         )
 
