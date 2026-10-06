@@ -14,7 +14,12 @@ from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRecord, RunRunner
-from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
+from asago_orch.run.score import (
+    SCORE_FILENAME,
+    SCORE_MARKDOWN,
+    _input_dirs,
+    make_score_runner,
+)
 from asago_orch.score.evidence import (
     DiscoveredTarget,
     ToolSpec,
@@ -2224,15 +2229,52 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     assert score["leakage"]["leakage"] in {"clean", "flagged"}
     assert score["condition_grounding"]["schema"] == "none"
     assert "## Condition grounding (gold-free)" in render_markdown(score)
-    item = ledger.stage("score").items[0]
-    assert item["id"] == "SCN-001"
-    assert item["exit_code"] == 0
+    assert ledger.stage("score").items == [
+        {
+            "id": "SCN-001",
+            "argv": list(argv),
+            "exit_code": 0,
+            "log_path": str(ledger.stage_item_log_path("score", "SCN-001")),
+            "probe_error": None,
+        }
+    ]
+    assert score["probe_runs"][0]["argv"] == list(argv)
+    assert _input_dirs(ledger, "score") == {
+        stage_id: (ledger.stage_dir(stage_id) / "output").resolve()
+        for stage_id in ("discover", "generate", "author", "execute")
+    }
     assert ledger.observations.authored_test_recovery["benchmark"] == "toy"
     assert ledger.observations.model_tool_attempt["matched_packages"] == {
         "not_detected": 1,
         "not_executed": 1,
     }
     assert ledger.observations.executor_state_change == {"status": "not_observed"}
+
+
+def test_score_reads_the_input_directories_the_runner_recorded(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = create_run_record(config, tmp_path / "runs", "run-inputs")
+    verified = tmp_path / "verified" / "author"
+    verified.mkdir(parents=True)
+    ledger.stage_output_dir("discover")
+    ledger.stage("score").inputs = [
+        {
+            "stage": "author",
+            "run_id": "run-inputs",
+            "output_dir": str(verified),
+            "output_digest": None,
+        },
+        {"kind": "target_bundle", "target": TARGET, "path": "bundle.yaml"},
+    ]
+
+    assert _input_dirs(ledger, "score") == {
+        "discover": None,
+        "generate": None,
+        "author": verified.resolve(),
+        "execute": None,
+    }
 
 
 def test_score_stage_records_a_rejected_probe_request(tmp_path: Path) -> None:
