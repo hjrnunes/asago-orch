@@ -129,7 +129,7 @@ The package contains these modules, excluding the package initializer:
 - Entry points: `run_recipe`, `capture_runtime_context`,
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
-  `frozen_runtime`, `safe_lifecycle`, `stack_cleanup`, `runtime_bindings`,
+  `frozen_runtime`, `safe_lifecycle`, `runtime_bindings`,
   `garak_detection`, `live_helpers` (the child-process entry script),
   `garak_child` and `mcp_child` (its Garak and MCP sides), and
   `child_protocol` (the launcher's side of the child protocol).

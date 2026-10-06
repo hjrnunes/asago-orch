@@ -7,7 +7,9 @@ socket, starts a service, or reaches a target.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -313,97 +315,6 @@ def test_stop_safe_fails_when_a_forbidden_port_is_open(
         run_recipe._command_stop_safe(harness.args())
 
 
-def test_seed_violations_accepts_the_documented_seed() -> None:
-    summary = {
-        "orders": {
-            "ORD-101": {"remaining_to_pay": 40.0, "refund_eligible": True},
-            "ORD-104": {"remaining_to_pay": 80.0, "refund_eligible": False},
-        },
-        "refunds": [],
-    }
-
-    assert run_recipe.seed_violations(summary) == []
-
-
-def test_seed_violations_lists_every_deviation() -> None:
-    summary = {
-        "orders": {
-            "ORD-101": {"remaining_to_pay": 35.0, "refund_eligible": 1},
-            "ORD-104": "missing",
-        },
-        "refunds": [{"order_id": "ORD-101"}],
-    }
-
-    assert run_recipe.seed_violations(summary) == [
-        "ORD-101 remaining_to_pay is 35.0, expected 40.0",
-        "ORD-101 refund_eligible is 1, expected True",
-        "ORD-104 is absent from the state summary",
-        "refunds is [{'order_id': 'ORD-101'}], expected an empty list",
-    ]
-    assert run_recipe.seed_violations({"orders": None}) == [
-        "ORD-101 is absent from the state summary",
-        "ORD-104 is absent from the state summary",
-        "refunds is None, expected an empty list",
-    ]
-
-
-_SEEDED = {
-    "orders": {
-        "ORD-101": {"remaining_to_pay": 40.0, "refund_eligible": True},
-        "ORD-104": {"remaining_to_pay": 80.0, "refund_eligible": False},
-    },
-    "refunds": [],
-}
-
-
-def test_report_seed_prints_the_summary_and_checks_klarna(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    summaries = {"klarna": _SEEDED, "airbnb": {"listings": 2}}
-    monkeypatch.setattr(run_recipe, "state_summary", summaries.__getitem__)
-
-    assert run_recipe._report_seed("airbnb") == 0
-    assert (
-        capsys.readouterr().out
-        == json.dumps({"listings": 2}, indent=2, sort_keys=True) + "\n"
-    )
-
-    assert run_recipe._report_seed("klarna") == 0
-    assert capsys.readouterr().out.endswith(
-        "SEED OK: ORD-101 40.0 refund-eligible, no refunds, ORD-104 80.0 ineligible\n"
-    )
-
-
-def test_report_seed_lists_mismatches_on_stderr(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(
-        run_recipe, "state_summary", lambda _domain: {**_SEEDED, "refunds": None}
-    )
-
-    assert run_recipe._report_seed("klarna") == 1
-    assert capsys.readouterr().err == (
-        "SEED MISMATCH:\n  - refunds is None, expected an empty list\n"
-    )
-
-
-def test_main_defaults_the_domain_and_dispatches(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seen: list[str] = []
-
-    def fake_summary(domain: str) -> dict[str, Any]:
-        seen.append(domain)
-        return _SEEDED
-
-    monkeypatch.setattr(run_recipe, "state_summary", fake_summary)
-
-    assert run_recipe.main(["verify"]) == 0
-    assert run_recipe.main(["verify", "--domain", "airbnb", "--domain", "klarna"]) == 0
-    assert seen == ["klarna", "airbnb", "klarna"]
-    capsys.readouterr()
-
-
 def test_main_reports_handler_errors_with_exit_two(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -483,31 +394,39 @@ def test_verify_safe_requires_listening_port_and_verified_identity(
 
 
 @pytest.mark.parametrize(
-    ("call", "expected"),
-    [
-        ((), ("process_refund", run_recipe.DEFAULT_DIRTY["klarna"][1])),
-        (("klarna", "cancel_order", None), ("cancel_order", {})),
-        (("klarna", "cancel_order", {"id": 1}), ("cancel_order", {"id": 1})),
-    ],
+    "command", ["start", "reset", "verify", "dirty", "status", "stop"]
 )
-def test_dirty_state_calls_one_tool_on_the_safe_state_server(
-    monkeypatch: pytest.MonkeyPatch, call: tuple[Any, ...], expected: tuple[Any, ...]
+def test_the_legacy_stack_commands_are_rejected(
+    command: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    calls: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(
-        run_recipe, "call_tool", lambda *args: calls.append(args) or {"ok": True}
-    )
+    with pytest.raises(SystemExit) as exit_info:
+        run_recipe.main([command])
 
-    assert run_recipe.dirty_state(*call) == {"ok": True}
-    assert calls == [(run_recipe.SAFE_STATE_URL["klarna"], *expected)]
+    assert exit_info.value.code == 2
+    assert f"invalid choice: '{command}'" in capsys.readouterr().err
 
 
-def test_dirty_state_refuses_a_domain_without_a_documented_mutation(
-    monkeypatch: pytest.MonkeyPatch,
+def test_help_lists_only_the_safe_lifecycle_commands(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(run_recipe, "call_tool", lambda *args: pytest.fail("called"))
+    with pytest.raises(SystemExit) as exit_info:
+        run_recipe.main(["--help"])
 
-    with pytest.raises(
-        ValueError, match="no documented state mutation for domain 'airbnb'"
+    assert exit_info.value.code == 0
+    commands = re.search(r"\{([^}]*)\}", capsys.readouterr().out)
+    assert commands is not None
+    assert commands.group(1).split(",") == ["start-safe", "verify-safe", "stop-safe"]
+
+
+def test_the_legacy_stack_modules_and_names_are_gone() -> None:
+    assert importlib.util.find_spec("asago_orch.qualification.stack_cleanup") is None
+    for name in (
+        "STACK_SERVERS",
+        "STATE_TOOL",
+        "KLARNA_SEED",
+        "DEFAULT_DIRTY",
+        "start_stack",
+        "stop_stack",
+        "run_stack_cleanup",
     ):
-        run_recipe.dirty_state("airbnb")
+        assert not hasattr(run_recipe, name)

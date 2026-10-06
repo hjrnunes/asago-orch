@@ -1611,12 +1611,12 @@ def test_capture_record_skips_empty_indexes(tmp_path: Path) -> None:
     assert not capture.detection_dir.exists()
 
 
-def test_execute_and_score_do_not_import_the_legacy_stack_recipe() -> None:
+def test_execute_and_score_do_not_import_the_run_recipe() -> None:
     code = (
         "import sys, asago_orch.qualification.run_fresh_package_live, "
         "asago_orch.run.score; "
         "print(','.join(sorted(m for m in sys.modules "
-        "if m.endswith(('.run_recipe', '.stack_cleanup')))))"
+        "if m.endswith('.run_recipe'))))"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
