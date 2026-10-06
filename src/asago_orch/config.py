@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -304,6 +304,11 @@ class Stage:
         item: Path | str | None = None,
     ) -> str:
         """Resolve placeholders in one configured or caller-supplied argument."""
+
+        if "\x00" in value:
+            raise ConfigError(
+                f"stage '{self.id}': argument must not contain a NUL byte"
+            )
 
         def replace(match: re.Match[str]) -> str:
             kind, key = match.group(1), match.group(2)
@@ -709,6 +714,7 @@ def load_config(
         # the shipped configuration uses the explicit contracts list below.
         _validate_legacy_contract(document["contract"], repositories)
     contracts = _load_contracts(document.get("contracts", []), repositories)
+    _reject_nul_bytes(stages)
 
     return ProjectsConfig(
         version=version,
@@ -1123,6 +1129,16 @@ def _stage_settings(
             f"{where}.settings may reference gold only on the score stage"
         )
     return settings
+
+
+def _reject_nul_bytes(stages: Sequence[Stage]) -> None:
+    """Reject a NUL byte, which no path or command argument can carry."""
+
+    for index, stage in enumerate(stages):
+        if any("\x00" in part for part in stage.argv):
+            raise ConfigError(f"stages[{index}].argv must not contain a NUL byte")
+        if any("\x00" in text for text in iter_strings(stage.settings)):
+            raise ConfigError(f"stages[{index}].settings must not contain a NUL byte")
 
 
 def _stage_foreach(

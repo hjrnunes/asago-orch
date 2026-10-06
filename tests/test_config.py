@@ -620,6 +620,43 @@ def test_rejects_a_malformed_repository_set(
         load_config(_write(tmp_path, MINIMAL.replace(old, new, 1)))
 
 
+_ONE_ARGV = '    argv: ["{python:producer}", "-m", "p"]\n'
+
+
+@pytest.mark.parametrize("stage_id", ["one", "score"])
+@pytest.mark.parametrize(
+    ("stage_lines", "message"),
+    [
+        (
+            '    argv: ["{python:producer}", "-m", "p\\0"]\n',
+            "stages[0].argv must not contain a NUL byte",
+        ),
+        (
+            _ONE_ARGV + '    settings:\n      nested: {deep: ["ok", "x\\0y"]}\n',
+            "stages[0].settings must not contain a NUL byte",
+        ),
+    ],
+)
+def test_rejects_a_nul_byte_in_any_stage_template(
+    tmp_path: Path, stage_id: str, stage_lines: str, message: str
+) -> None:
+    body = MINIMAL.replace(_ONE_ARGV, stage_lines).replace("id: one", f"id: {stage_id}")
+
+    with pytest.raises(ConfigError) as caught:
+        load_config(_write(tmp_path, body))
+
+    assert str(caught.value) == message
+
+
+def test_rejects_a_nul_byte_in_a_stage_argument(tmp_path: Path) -> None:
+    loaded = load_config(_write(tmp_path, MINIMAL))
+
+    with pytest.raises(ConfigError) as caught:
+        loaded.stage("one").resolve_value("--flag=a\x00b", loaded)
+
+    assert str(caught.value) == "stage 'one': argument must not contain a NUL byte"
+
+
 def test_local_overlay_merges_into_the_default_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
