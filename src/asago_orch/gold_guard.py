@@ -13,12 +13,20 @@ from typing import Any
 
 import yaml
 
-from asago_orch.config import ProjectsConfig
+from asago_orch.config import ConfigError, ProjectsConfig
 
 _MIN_SUBTREE_BYTES = 256
 _MIN_STRING_CHARS = 120
 _WHITESPACE = re.compile(r"\s+")
 _STRUCTURAL_HASH_VERSION = b"asago-gold-subtree-v1\0"
+
+
+class GoldLeakError(ConfigError):
+    """A stage command attempts to access the configured gold directory."""
+
+
+class GoldGuardError(ConfigError):
+    """A stage input contains content from the configured gold corpus."""
 
 
 def _canonical_json(value: Any) -> bytes:
