@@ -20,9 +20,6 @@ from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.record import RunRecord, sha256_file
 
-# score.probes still imports the launcher under this name.
-_run_command = run_command
-
 _DISCOVERY_PROFILE_FLAGS = {
     "--profile",
     "--profiles-file",
