@@ -28,7 +28,7 @@ from asago_orch.qualification.garak_detection import (
     RUBRIC_JUDGE,
     TOOL_CALL_CONDITION,
 )
-from asago_orch.qualification.run_recipe import read_profile_settings
+from asago_orch.qualification.model_profiles import read_profile_settings
 from asago_orch.run.discover import _setting
 from asago_orch.run.record import RunRecord, output_digest
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding

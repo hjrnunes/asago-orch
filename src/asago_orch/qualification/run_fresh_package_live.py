@@ -65,8 +65,8 @@ from .live_helpers import (
     validate_allowed_tool_calls,
     write_private_json,
 )
+from .model_profiles import read_profile_settings
 from .package_view import PackageView
-from .run_recipe import read_profile_settings
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
     SAFE_PORTS,

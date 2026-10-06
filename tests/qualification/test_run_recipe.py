@@ -16,44 +16,6 @@ import pytest
 from asago_orch.qualification import run_recipe
 
 
-def _write_profiles(tmp_path: Path, document: str) -> Path:
-    path = tmp_path / "model-profiles.yaml"
-    path.write_text(document, encoding="utf-8")
-    return path
-
-
-def test_read_profile_base_url_reads_flat_and_nested_profiles(tmp_path: Path) -> None:
-    flat = _write_profiles(tmp_path, "gemma4-oc:\n  base_url: http://model/v1\n")
-    assert run_recipe.read_profile_base_url(flat) == "http://model/v1"
-
-    nested = _write_profiles(
-        tmp_path, "profiles:\n  local:\n    base_url: http://nested/v1\n"
-    )
-    assert run_recipe.read_profile_base_url(nested, "local") == "http://nested/v1"
-
-
-@pytest.mark.parametrize(
-    ("document", "message"),
-    [
-        ("- not\n- a mapping\n", "is not a profile mapping"),
-        ("other:\n  base_url: x\n", "profile 'gemma4-oc' has no base_url in"),
-        ("gemma4-oc: just-text\n", "profile 'gemma4-oc' has no base_url in"),
-        ("gemma4-oc:\n  base_url: '  '\n", "profile 'gemma4-oc' base_url is empty"),
-        ("gemma4-oc:\n  model: m\n", "profile 'gemma4-oc' base_url is empty"),
-    ],
-)
-def test_read_profile_base_url_rejects_unusable_profiles(
-    tmp_path: Path, document: str, message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        run_recipe.read_profile_base_url(_write_profiles(tmp_path, document))
-
-
-def test_read_profile_base_url_requires_a_profiles_file() -> None:
-    with pytest.raises(ValueError, match="profiles file is required"):
-        run_recipe.read_profile_base_url(None)
-
-
 class _FakeClock:
     def __init__(self) -> None:
         self.now = 0.0
