@@ -1052,7 +1052,7 @@ class RunRunner:
     ) -> tuple[int | None, dict[str, Any] | None]:
         environment = self._stage_environment()
         environment["PATH"] = prepend_interpreter_bin(
-            argv[0], environment.get("PATH", ""), drop_all=False
+            argv[0], environment.get("PATH", "")
         )
         launch_argv = argv
         if self.coverage is not None and self.coverage.covers(stage.id):

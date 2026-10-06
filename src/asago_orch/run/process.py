@@ -14,24 +14,17 @@ from asago_orch.run.interrupt import terminate_process_group, wait_or_stop
 CommandRunner = Callable[[Sequence[str], Path, Path, float], int]
 
 
-def prepend_interpreter_bin(
-    interpreter: str | Path, path: str, *, drop_all: bool = True
-) -> str:
+def prepend_interpreter_bin(interpreter: str | Path, path: str) -> str:
     """Put an interpreter's sibling ``bin`` directory first on ``PATH``.
 
-    With ``drop_all`` false only the first existing copy of the directory is
-    removed; stage subprocesses have always kept later copies on their PATH.
+    Every other copy of the directory is dropped.
     """
 
     interpreter_path = Path(interpreter)
     if not interpreter_path.is_absolute():
         return path
     bin_dir = str(interpreter_path.parent)
-    entries = [entry for entry in path.split(os.pathsep) if entry]
-    if drop_all:
-        entries = [entry for entry in entries if entry != bin_dir]
-    elif bin_dir in entries:
-        entries.remove(bin_dir)
+    entries = [entry for entry in path.split(os.pathsep) if entry and entry != bin_dir]
     return os.pathsep.join([bin_dir, *entries])
 
 

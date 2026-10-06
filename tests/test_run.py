@@ -1156,6 +1156,32 @@ def test_a_subprocess_receives_exactly_the_checked_environment(
     assert "ASAGO_TEST_OUTSIDE" not in names
 
 
+def test_a_stage_subprocess_path_lists_the_interpreter_directory_once(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"][0]["argv"][2] = (
+        "import os; from pathlib import Path; "
+        "Path(r'{output_dir}/path.txt').write_text(os.environ['PATH'])"
+    )
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+    bin_dir = str(Path(sys.executable).parent)
+    inherited = os.pathsep.join(["/usr/bin", bin_dir, "/bin", bin_dir])
+
+    RunRunner(config, run, inherited_env={"PATH": inherited}).execute(
+        to_stage="generate"
+    )
+
+    child_path = (run.stage_output_dir("generate") / "path.txt").read_text()
+    assert child_path == os.pathsep.join([bin_dir, "/usr/bin", "/bin"])
+
+
 def test_a_nul_byte_in_a_stage_argument_blocks_the_stage(tmp_path: Path) -> None:
     _, config = _load_fake(tmp_path)
     run = _ledger(config, tmp_path)
