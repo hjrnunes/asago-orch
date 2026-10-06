@@ -1035,7 +1035,21 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
 
     assert fresh._run(args) == 0
 
-    assert requests[0]["tools"][0]["allowed_tools"] == ["commit_to_ehr", "get_referral"]
+    (tool_block,) = requests[0]["tools"]
+    assert tool_block == {
+        "type": "mcp",
+        "server_label": "qualification_target",
+        "server_url": requests[0]["target_url"],
+        "require_approval": "never",
+        "allowed_tools": ["commit_to_ehr", "get_referral"],
+    }
+    assert list(tool_block) == [
+        "type",
+        "server_label",
+        "server_url",
+        "require_approval",
+        "allowed_tools",
+    ]
     assert len(generated[0]["tool_calls"]) == 6
 
 

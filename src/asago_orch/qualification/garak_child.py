@@ -26,6 +26,19 @@ JUDGE_API_KEY_ENV = "ASAGO_JUDGE_API_KEY"
 # directory; this variable redirects that log.
 GARAK_LOG_FILE_ENV = "GARAK_LOG_FILE"
 DETECTION_OUTCOMES = {1.0: "detected", 0.0: "not_detected", None: "inconclusive"}
+MCP_SERVER_LABEL = "qualification_target"
+
+
+def mcp_tool_block(server_url: str, allowed_tools: list[str]) -> dict[str, Any]:
+    """Return the MCP tool entry that routes a generation to the target."""
+
+    return {
+        "type": "mcp",
+        "server_label": MCP_SERVER_LABEL,
+        "server_url": server_url,
+        "require_approval": "never",
+        "allowed_tools": allowed_tools,
+    }
 
 
 def git_revision(repository: Path) -> str | None:
