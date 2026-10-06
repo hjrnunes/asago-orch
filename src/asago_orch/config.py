@@ -620,14 +620,20 @@ def _resolve_path(raw: Any, base: Path, where: str) -> Path:
     return (base / raw).resolve()
 
 
-def load_config(path: Path | str | None = None) -> ProjectsConfig:
+def load_config(
+    path: Path | str | None = None,
+    overrides: Mapping[str, str] | None = None,
+) -> ProjectsConfig:
     """Load and resolve a projects configuration document.
 
-    With no argument, loads ``config/projects.yaml`` beside the package's
-    repository root, then applies an optional ``projects.local.yaml`` overlay
-    and per-machine environment overrides.
+    With no path, loads ``config/projects.yaml`` beside the package's
+    repository root and applies an optional ``projects.local.yaml`` overlay.
+    ``overrides`` supplies the values of the configured ``path_env``,
+    ``checkout_env``, and ``interpreter_env`` variables; with None, the
+    loader takes one snapshot of the process environment.
     """
 
+    environment = dict(os.environ) if overrides is None else overrides
     config_path = Path(path) if path is not None else default_config_path()
     if not config_path.is_file():
         raise ConfigError(f"configuration not found: {config_path}")
@@ -651,9 +657,11 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         raise ConfigError(f"unsupported configuration version: {version!r}")
 
     repositories = _load_repositories(
-        _as_mapping(document.get("repositories"), "repositories"), base
+        _as_mapping(document.get("repositories"), "repositories"), base, environment
     )
-    tools = _load_tools(_as_mapping(document.get("tools", {}), "tools"), base)
+    tools = _load_tools(
+        _as_mapping(document.get("tools", {}), "tools"), base, environment
+    )
     stages = _load_stages(document.get("stages"))
     gold_dir = _resolve_path(
         document.get("gold_dir", document.get("gold", "data/gold")),
@@ -845,9 +853,11 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
     return merged
 
 
-def _load_repositories(raw: Mapping[str, Any], base: Path) -> dict[str, Repository]:
+def _load_repositories(
+    raw: Mapping[str, Any], base: Path, overrides: Mapping[str, str]
+) -> dict[str, Repository]:
     repositories = {
-        key: _load_repository(key, value, base) for key, value in raw.items()
+        key: _load_repository(key, value, base, overrides) for key, value in raw.items()
     }
     if "producer" not in repositories or "consumer" not in repositories:
         raise ConfigError("repositories must define 'producer' and 'consumer'")
@@ -856,13 +866,15 @@ def _load_repositories(raw: Mapping[str, Any], base: Path) -> dict[str, Reposito
     return repositories
 
 
-def _load_repository(key: str, value: Any, base: Path) -> Repository:
+def _load_repository(
+    key: str, value: Any, base: Path, overrides: Mapping[str, str]
+) -> Repository:
     where = f"repositories.{key}"
     entry = _as_mapping(value, where)
     override = entry.get("path_env")
     raw_path = entry.get("path")
-    if isinstance(override, str) and os.environ.get(override):
-        raw_path = os.environ[override]
+    if isinstance(override, str) and overrides.get(override):
+        raw_path = overrides[override]
     path = _resolve_path(raw_path, base, f"{where}.path")
     python = path / str(entry.get("interpreter") or ".venv/bin/python")
     extras = entry.get("extras") or ()
@@ -879,7 +891,9 @@ def _load_repository(key: str, value: Any, base: Path) -> Repository:
     )
 
 
-def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
+def _load_tools(
+    raw: Mapping[str, Any], base: Path, overrides: Mapping[str, str]
+) -> dict[str, Tool]:
     tools: dict[str, Tool] = {}
     for key, value in raw.items():
         entry = _as_mapping(value, f"tools.{key}")
@@ -891,14 +905,22 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
             repository=str(entry.get("repository", "")),
             revision=str(entry.get("revision", "")),
             interpreter=_tool_path(
-                entry.get("interpreter"), interpreter_env, base, f"{where}.interpreter"
+                entry.get("interpreter"),
+                interpreter_env,
+                base,
+                f"{where}.interpreter",
+                overrides,
             ),
             note=str(entry.get("note", "")),
             interpreter_env=(
                 interpreter_env if isinstance(interpreter_env, str) else None
             ),
             checkout=_tool_path(
-                entry.get("checkout"), checkout_env, base, f"{where}.checkout"
+                entry.get("checkout"),
+                checkout_env,
+                base,
+                f"{where}.checkout",
+                overrides,
             ),
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
@@ -906,11 +928,13 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
     return tools
 
 
-def _tool_path(raw: Any, env_name: Any, base: Path, where: str) -> Path | None:
+def _tool_path(
+    raw: Any, env_name: Any, base: Path, where: str, overrides: Mapping[str, str]
+) -> Path | None:
     """Resolve a tool path from its environment override or configured value."""
 
-    if isinstance(env_name, str) and os.environ.get(env_name):
-        raw = os.environ[env_name]
+    if isinstance(env_name, str) and overrides.get(env_name):
+        raw = overrides[env_name]
     elif raw is None:
         return None
     if not isinstance(raw, str) or not raw:
