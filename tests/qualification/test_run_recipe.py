@@ -36,30 +36,6 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
     return fake
 
 
-def test_wait_for_ports_polls_until_every_port_opens(clock: _FakeClock) -> None:
-    opens_at = {8321: 0.0, 8888: 0.5}
-    probed: list[int] = []
-
-    def probe(port: int) -> bool:
-        probed.append(port)
-        return clock.now >= opens_at[port]
-
-    run_recipe.wait_for_ports([8321, 8888], timeout=5.0, probe=probe)
-
-    assert probed == [8321, 8888, 8888, 8888]
-    assert clock.sleeps == [0.25, 0.25]
-
-
-def test_wait_for_ports_times_out_with_the_pending_ports(clock: _FakeClock) -> None:
-    with pytest.raises(
-        TimeoutError, match=r"^ports did not open within 1s: \[8321, 8888\]$"
-    ):
-        run_recipe.wait_for_ports(
-            [8888, 8321], timeout=1.0, probe=lambda _port: False, sleep=0.5
-        )
-    assert clock.sleeps == [0.5, 0.5]
-
-
 def test_wait_for_ports_closed_polls_until_every_port_closes(
     clock: _FakeClock,
 ) -> None:

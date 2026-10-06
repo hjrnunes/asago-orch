@@ -139,31 +139,15 @@ def mini_agents_root() -> Path:
     )
 
 
-port_is_listening = _CLEANUP_SEAM.default_port_is_listening
+port_is_listening = _SAFE_LIFECYCLE.port_is_listening
+wait_for_ports = _SAFE_LIFECYCLE.wait_for_ports
+_safe_boundary_snapshot = _SAFE_LIFECYCLE.safe_boundary_snapshot
+_safe_port_probe = _SAFE_LIFECYCLE.safe_port_probe
+_current_identity_or_none = _SAFE_LIFECYCLE.current_identity_or_none
 
 
 def listening_ports(ports: Iterable[int]) -> list[int]:
     return [port for port in ports if port_is_listening(port)]
-
-
-def wait_for_ports(
-    ports: Iterable[int],
-    *,
-    timeout: float = 90.0,
-    probe: Callable[[int], bool] = port_is_listening,
-    sleep: float = 0.25,
-) -> None:
-    """Block until every port accepts a connection."""
-    pending = list(ports)
-    deadline = time.monotonic() + timeout
-    while pending and time.monotonic() < deadline:
-        pending = [port for port in pending if not probe(port)]
-        if pending:
-            time.sleep(sleep)
-    if pending:
-        raise TimeoutError(
-            f"ports did not open within {timeout:.0f}s: {sorted(pending)}"
-        )
 
 
 def wait_for_ports_closed(
@@ -184,13 +168,6 @@ def wait_for_ports_closed(
         raise TimeoutError(
             f"ports still listening after {timeout:.0f}s: {sorted(open_ports)}"
         )
-
-
-def _current_identity_or_none(pid: int) -> dict[str, Any] | None:
-    try:
-        return capture_process_identity(pid)
-    except (OSError, RuntimeError, ValueError):
-        return None
 
 
 def _wait_for_process_exit(
@@ -223,21 +200,6 @@ def _safe_component_service(args: argparse.Namespace) -> SafeService:
         port=args.port,
         target_root=target_root,
     )
-
-
-def _safe_boundary_snapshot(
-    extra_ports: Iterable[int] = (),
-) -> dict[int, bool]:
-    """Observe safe and forbidden ports before any lifecycle action."""
-
-    ports = tuple(sorted({*SAFE_PORTS, *UNSAFE_PORTS, *extra_ports}))
-    return probe_ports(port_is_listening, ports=ports)
-
-
-def _safe_port_probe(port: int) -> bool:
-    """Probe one port while checking the complete safe-only boundary."""
-
-    return _safe_boundary_snapshot((port,)).get(port, False)
 
 
 def _safe_service_identity_env(

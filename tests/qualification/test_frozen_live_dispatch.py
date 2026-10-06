@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 
-from asago_orch.qualification import run_recipe, safe_lifecycle
+from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
@@ -1004,7 +1004,7 @@ def test_safe_lifecycle_readiness_uses_bounded_port_poll(
         "asago_orch.qualification.safe_lifecycle.verify_persisted_identity",
         lambda *_args, **_kwargs: {"status": "verified"},
     )
-    monkeypatch.setattr(run_recipe, "_safe_port_probe", lambda port: port == 8321)
+    monkeypatch.setattr(safe_lifecycle, "safe_port_probe", lambda port: port == 8321)
 
     def fake_wait_for_ports(
         ports: tuple[int, ...],
@@ -1015,7 +1015,7 @@ def test_safe_lifecycle_readiness_uses_bounded_port_poll(
         wait_calls.append((ports, timeout))
         assert probe(8321) is True
 
-    monkeypatch.setattr(run_recipe, "wait_for_ports", fake_wait_for_ports)
+    monkeypatch.setattr(safe_lifecycle, "wait_for_ports", fake_wait_for_ports)
 
     lifecycle.wait_for_readiness("gateway", 8321)
 
