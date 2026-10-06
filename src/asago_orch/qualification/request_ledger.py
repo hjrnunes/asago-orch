@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any
 
+from .garak_detection import GARAK_VALUES
+
 
 @dataclass
 class RequestLedger:
@@ -42,9 +44,7 @@ def mapped_garak_value(
 
     if runtime_status != "completed" or not isinstance(result, dict):
         return None
-    return {"detected": 1, "not_detected": 0, "inconclusive": None}.get(
-        result.get("outcome")
-    )
+    return GARAK_VALUES.get(result.get("outcome"))
 
 
 __all__ = [

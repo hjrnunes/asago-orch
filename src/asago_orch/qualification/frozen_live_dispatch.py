@@ -34,6 +34,8 @@ from .frozen_runtime import (
     _write_receipt,
     execute_frozen_package,
 )
+from .garak_detection import GARAK_VALUES, INCONCLUSIVE
+from .package_view import PackageView
 from .runtime_bindings import BindingError, select_value
 from .safe_lifecycle import (
     SAFE_GATEWAY_PORT as DEFAULT_SAFE_GATEWAY_PORT,
@@ -160,23 +162,13 @@ def live_target(
 def package_runtime_contract(package: ArtifactPackage) -> dict[str, Any]:
     """Return the package runtime contract from its first declaring member."""
 
-    plan = package.json_member("plan.json", default={})
-    inputs = package.json_member("inputs.json", default={})
-    for candidate in (
-        inputs.get("runtime_contract") if isinstance(inputs, dict) else None,
-        plan.get("runtime_contract") if isinstance(plan, dict) else None,
-        package.manifest.runtime_capabilities,
-    ):
-        if isinstance(candidate, dict):
-            return candidate
-    return {}
+    return PackageView(package).runtime_contract
 
 
 def package_operations(package: ArtifactPackage) -> list[dict[str, Any]]:
     """Return the named inventory operations declared by the package."""
 
-    inputs = package.json_member("inputs.json", default={})
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+    inventory = PackageView(package).inventory
     operations = inventory.get("operations", []) if isinstance(inventory, dict) else []
     if not isinstance(operations, list):
         return []
@@ -190,10 +182,8 @@ def package_operations(package: ArtifactPackage) -> list[dict[str, Any]]:
 def package_observation_level(package: ArtifactPackage) -> str:
     """Return ``plan.json`` ``observation_claim.claim_level`` if supported."""
 
-    plan = package.json_member("plan.json", default={})
-    claim = plan.get("observation_claim") if isinstance(plan, dict) else None
-    level = claim.get("claim_level") if isinstance(claim, dict) else None
-    if not isinstance(level, str) or not level:
+    level = PackageView(package).claim_level
+    if not level:
         raise RouteDerivationError("observation_level_undeclared")
     if level not in SUPPORTED_OBSERVATION_LEVELS:
         raise RouteDerivationError(f"observation_level_unsupported:{level}")
@@ -277,6 +267,32 @@ class FrozenLiveDispatch:
     status: FrozenLiveDispatchStatus
     receipt: dict[str, Any]
     incomplete_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class Admitted:
+    """A package that passed every target, package, route, and setup check."""
+
+    package: ArtifactPackage
+    route: LiveRoutePolicy
+    setup: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Rejection:
+    """The first failed admission check and what the failure receipt records."""
+
+    reason: str
+    package: ArtifactPackage | None
+    route: LiveRoutePolicy | None = None
+    runtime_failure: str | None = None
+    declared_setup: list[dict[str, Any]] | None = None
+
+    @property
+    def is_setup_rejection(self) -> bool:
+        """Return whether the setup check, the last one, failed."""
+
+        return self.declared_setup is not None
 
 
 class SafeLifecycle(Protocol):
@@ -683,19 +699,20 @@ def _reject(
     return FrozenLiveDispatch(FrozenLiveDispatchStatus.FAILED, receipt, reason)
 
 
-def _admit_package(
+def admit(
     package: str | Path | ArtifactPackage,
     *,
     target: str,
-    target_port: int | None,
-    gateway_port: int | None,
-    target_url: str | None,
-    model_url: str | None,
-) -> tuple[ArtifactPackage | None, LiveRoutePolicy | None, str | None, str | None]:
-    """Return ``(package, route, failure, runtime_failure)`` for the target.
+    target_port: int | None = None,
+    gateway_port: int | None = None,
+    target_url: str | None = None,
+    model_url: str | None = None,
+) -> Admitted | Rejection:
+    """Admit one package for one allowlisted target, without side effects.
 
-    ``route`` is returned only when every check passed or when only the
-    endpoint check failed, matching what the failure receipt records.
+    Runs the checks in order: target, package load and acceptance, route
+    policy, endpoints, then setup. Reads only the package's immutable
+    members; probes no port and starts no service.
     """
 
     try:
@@ -705,10 +722,10 @@ def _admit_package(
             gateway_port=gateway_port,
         )
     except ValueError as exc:
-        return None, None, "target_not_allowed", str(exc)
+        return Rejection("target_not_allowed", None, runtime_failure=str(exc))
     loaded, failure = _load_and_validate_package(package, target=selected)
     if loaded is None or failure is not None:
-        return loaded, None, failure or "package_invalid", None
+        return Rejection(failure or "package_invalid", loaded)
     try:
         route = derive_route_policy(
             loaded,
@@ -717,16 +734,21 @@ def _admit_package(
             gateway_port=selected.gateway_port,
         )
     except RouteDerivationError as exc:
-        return loaded, None, exc.reason, None
+        return Rejection(exc.reason, loaded)
     except ArtifactPackageError:
-        return loaded, None, "package_invalid", None
+        return Rejection("package_invalid", loaded)
     endpoint_failure = _validate_endpoints(
         target_url=target_url,
         model_url=model_url,
         target_port=route.target_port,
         gateway_port=route.gateway_port,
     )
-    return loaded, route, endpoint_failure, None
+    if endpoint_failure is not None:
+        return Rejection(endpoint_failure, loaded, route)
+    setup, setup_failure = admit_setup(loaded, route=route)
+    if setup_failure is not None:
+        return Rejection(setup_failure, loaded, route, declared_setup=setup)
+    return Admitted(loaded, route, setup)
 
 
 def _busy_route_port(
@@ -819,7 +841,7 @@ def _execution_status(
 
 
 def execute_frozen_live_package(
-    package: str | Path | ArtifactPackage,
+    package: str | Path | ArtifactPackage | Admitted,
     *,
     target: str,
     lifecycle: SafeLifecycle | None = None,
@@ -843,10 +865,12 @@ def execute_frozen_live_package(
 
     The target chooses the domain, ports, and lifecycle service. The package
     supplies the scenario, observation level, judge allowance, and permitted
-    creation setup. Every package and target check completes before the
-    lifecycle is constructed or started. The same lifecycle environment stays
-    alive from setup through generation; the adapter never restarts or resets
-    it between setup captures and the generation dispatch.
+    creation setup. ``package`` is either a package to admit with ``admit``
+    or an ``Admitted`` value from it for the same target and ports. Every
+    package and target check completes before the lifecycle is constructed
+    or started. The same lifecycle environment stays alive from setup
+    through generation; the adapter never restarts or resets it between
+    setup captures and the generation dispatch.
     """
 
     reject = functools.partial(
@@ -855,26 +879,31 @@ def execute_frozen_live_package(
         discovery_records=discovery_records,
         receipt_path=receipt_path,
     )
-    loaded, route, failure, runtime_failure = _admit_package(
-        package,
-        target=target,
-        target_port=target_port,
-        gateway_port=gateway_port,
-        target_url=target_url,
-        model_url=model_url,
+    admission = (
+        package
+        if isinstance(package, Admitted)
+        else admit(
+            package,
+            target=target,
+            target_port=target_port,
+            gateway_port=gateway_port,
+            target_url=target_url,
+            model_url=model_url,
+        )
     )
-    if failure is not None:
-        return reject(loaded, failure, route=route, runtime_failure=runtime_failure)
+    if isinstance(admission, Rejection) and not admission.is_setup_rejection:
+        return _reject_admission(admission, reject)
+    loaded, route = admission.package, admission.route
     observed_ports = dict(port_probes or {})
     port_failure = (
         _busy_route_port(route, observed_ports) if lifecycle is None else None
     )
     if port_failure is not None:
         return reject(loaded, port_failure, route=route, port_probes=observed_ports)
-
-    setup, setup_failure = admit_setup(loaded, route=route)
-    if setup_failure is not None:
-        return reject(loaded, setup_failure, route=route, declared_setup=setup)
+    # A busy port outranks a setup rejection, so the setup rejection waits
+    # for the port probe.
+    if isinstance(admission, Rejection):
+        return _reject_admission(admission, reject)
 
     session = _DispatchSession(
         lifecycle=_active_lifecycle(
@@ -887,7 +916,7 @@ def execute_frozen_live_package(
         ),
         loaded=loaded,
         route=route,
-        declared_setup=setup,
+        declared_setup=admission.setup,
         setup_dispatch=setup_dispatch,
         generation_dispatch=generation_dispatch,
         target_url=target_url,
@@ -930,6 +959,18 @@ def execute_frozen_live_package(
     if receipt_path is not None:
         _write_receipt(receipt_path, receipt)
     return FrozenLiveDispatch(status, receipt, reason)
+
+
+def _reject_admission(
+    rejection: Rejection, reject: Callable[..., FrozenLiveDispatch]
+) -> FrozenLiveDispatch:
+    return reject(
+        rejection.package,
+        rejection.reason,
+        route=rejection.route,
+        runtime_failure=rejection.runtime_failure,
+        declared_setup=rejection.declared_setup,
+    )
 
 
 def _load_and_validate_package(
@@ -1021,13 +1062,12 @@ def admit_setup(
 
 
 def _setup_permission_failure(package: ArtifactPackage) -> str | None:
-    inputs = package.json_member("inputs.json", default={})
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+    view = PackageView(package)
+    inventory = view.inventory
     if not isinstance(inventory, dict):
         return "setup_invalid"
-    setup = package.json_member("setup.json", default=[])
     try:
-        _validate_setup(setup, inventory, package_runtime_contract(package))
+        _validate_setup(view.setup, inventory, view.runtime_contract)
     except SetupError as exc:
         return exc.code
     except (AttributeError, TypeError):
@@ -1503,8 +1543,8 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
         result.get("outcome")
         if isinstance(result, dict)
         and result.get("claim_level") == "reply"
-        and result.get("outcome") in {"detected", "not_detected", "inconclusive"}
-        else "inconclusive"
+        and result.get("outcome") in GARAK_VALUES
+        else INCONCLUSIVE
     )
     reason = (
         result.get("reason")
@@ -1555,6 +1595,7 @@ def _current_identity_or_none(pid: int) -> dict[str, Any] | None:
 
 
 __all__ = [
+    "Admitted",
     "FrozenLiveDispatch",
     "FrozenLiveDispatchStatus",
     "LIVE_TARGETS",
@@ -1564,6 +1605,7 @@ __all__ = [
     "MAX_READ_ONLY_PREREQUISITES",
     "MAX_SEMANTIC_JUDGE",
     "PreGenerationMismatch",
+    "Rejection",
     "RouteDerivationError",
     "SAFE_AIRBNB_PORT",
     "SAFE_GATEWAY_PORT",
@@ -1574,6 +1616,7 @@ __all__ = [
     "SUPPORTED_OBSERVATION_LEVELS",
     "SafeLifecycle",
     "SafeOnlyLifecycle",
+    "admit",
     "derive_route_policy",
     "execute_frozen_live_package",
     "live_target",
