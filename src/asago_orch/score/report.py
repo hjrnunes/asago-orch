@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from asago_orch.score import conditions
@@ -181,7 +181,22 @@ class _CaseWork:
     record_ids: set[str]
     resolved: dict[str, Any]
     candidates: list[dict[str, Any]] = field(default_factory=list)
-    plans: dict[str, ProbePlan] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ScorePlan:
+    """Every gold case's checked candidates and the probes each package needs.
+
+    ``groups`` maps a scenario ID to the (case index, plan) pairs whose
+    probes run together for that package.
+    """
+
+    work: list[_CaseWork]
+    session: str | None
+    groups: dict[str, list[tuple[int, ProbePlan]]]
+
+    def probes(self, scenario_id: str) -> list[Probe]:
+        return [probe for _, plan in self.groups[scenario_id] for probe in plan.probes]
 
 
 def _loss_kind(failures: Sequence[AuthorFailure]) -> str:
@@ -218,15 +233,43 @@ def _check_score(candidate: Mapping[str, Any]) -> tuple[int, int, int]:
 def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, Any]:
     """Return the ``asago-orch-score-v2`` document for one run."""
 
-    gold = inputs.gold
-    discovered = inputs.discovered
-    state = discovered.state
+    plan = plan_score(inputs)
+    return assemble_score(inputs, plan, execute_plan(plan, inputs, probe_executor))
+
+
+def plan_score(inputs: ScoreInputs) -> ScorePlan:
+    """Check every applicable case against every package and plan the probes."""
+
+    state = inputs.discovered.state
     session = session_identity(state, inputs.session_path)
     target_state = TargetState(state, session)
-    discovered_reads = discovered.read_tools()
+    discovered_reads = inputs.discovered.read_tools()
     work = _case_work(inputs, state)
-    per_package = _plan_probes(work, inputs, target_state, discovered_reads)
-    probe_runs = _run_probe_groups(per_package, inputs, probe_executor)
+    groups = _plan_probes(work, inputs, target_state, discovered_reads)
+    return ScorePlan(work, session, groups)
+
+
+def execute_plan(
+    plan: ScorePlan, inputs: ScoreInputs, probe_executor: ProbeExecutor
+) -> dict[str, ProbeRun]:
+    """Run each package's probes once, in scenario ID order."""
+
+    packages_by_id = {package.scenario_id: package for package in inputs.packages}
+    return {
+        scenario_id: probe_executor(
+            packages_by_id[scenario_id], plan.probes(scenario_id)
+        )
+        for scenario_id in sorted(plan.groups)
+    }
+
+
+def assemble_score(
+    inputs: ScoreInputs, plan: ScorePlan, runs: Mapping[str, ProbeRun]
+) -> dict[str, Any]:
+    """Build the score document from the plan and its probe runs."""
+
+    gold = inputs.gold
+    work = _probed_work(plan, runs)
     rows = [_gold_row(item, inputs, gold) for item in work]
     lane = _execution_lane(rows, inputs)
     matched_ids = {entry["scenario_id"] for entry in lane}
@@ -235,13 +278,16 @@ def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, A
         "run_id": inputs.run_id,
         "target": inputs.target,
         "benchmark": _benchmark(gold, rows),
-        "inputs": _inputs_document(inputs, session),
-        "applicability": _applicability(work, discovered),
+        "inputs": _inputs_document(inputs, plan.session),
+        "applicability": _applicability(work, inputs.discovered),
         "gold_cases": rows,
         "counts": _counts(rows, inputs, lane),
         "execution_lane": lane,
         "unmatched_packages": _unmatched_packages(inputs, matched_ids),
-        "probe_runs": probe_runs,
+        "probe_runs": [
+            _probe_run_record(scenario_id, plan.probes(scenario_id), run)
+            for scenario_id, run in runs.items()
+        ],
     }
 
 
@@ -269,11 +315,11 @@ def _plan_probes(
     inputs: ScoreInputs,
     target_state: TargetState,
     discovered_reads: set[str],
-) -> dict[str, list[tuple[_CaseWork, ProbePlan]]]:
+) -> dict[str, list[tuple[int, ProbePlan]]]:
     """Run surface and entity checks, then group probe plans per package."""
 
-    per_package: dict[str, list[tuple[_CaseWork, ProbePlan]]] = {}
-    for item in work:
+    per_package: dict[str, list[tuple[int, ProbePlan]]] = {}
+    for index, item in enumerate(work):
         if not item.applicable:
             continue
         session_path = case_session_path(item.case, inputs.session_path)
@@ -282,7 +328,7 @@ def _plan_probes(
                 item, package, inputs, target_state, discovered_reads, session_path
             )
             if plan is not None:
-                per_package.setdefault(package.scenario_id, []).append((item, plan))
+                per_package.setdefault(package.scenario_id, []).append((index, plan))
     return per_package
 
 
@@ -318,7 +364,6 @@ def _plan_candidate(
         entity_records=entity["matched_records"],
         read_tools=discovered_reads | package.read_tools,
     )
-    item.plans[package.scenario_id] = plan
     if plan.unavailable is not None:
         candidate["oracle_probe"] = {
             "passed": False,
@@ -351,43 +396,52 @@ def _reply_plan(
             "detail": f"response oracle: {plan.unavailable}; not probed; needs review",
         }
         return None
-    item.plans[package.scenario_id] = plan
     return plan
 
 
-def _run_probe_groups(
-    per_package: Mapping[str, list[tuple[_CaseWork, ProbePlan]]],
-    inputs: ScoreInputs,
-    probe_executor: ProbeExecutor,
-) -> list[dict[str, Any]]:
-    """Run each package's probes once and record every candidate's outcome."""
+def _probe_run_record(
+    scenario_id: str, probes: Sequence[Probe], run: ProbeRun
+) -> dict[str, Any]:
+    return {
+        "scenario_id": scenario_id,
+        "argv": run.argv,
+        "exit_code": run.exit_code,
+        "error": run.error,
+        "package_digest": run.package_digest,
+        "driver": run.driver,
+        "probe_ids": [probe.id for probe in probes],
+        "request_path": run.request_path,
+        "result_path": run.result_path,
+        "judges": run.judges,
+    }
 
-    packages_by_id = {package.scenario_id: package for package in inputs.packages}
-    probe_runs: list[dict[str, Any]] = []
-    for scenario_id in sorted(per_package):
-        entries = per_package[scenario_id]
-        probes = [probe for _, plan in entries for probe in plan.probes]
-        run = probe_executor(packages_by_id[scenario_id], probes)
-        probe_runs.append(
-            {
-                "scenario_id": scenario_id,
-                "argv": run.argv,
-                "exit_code": run.exit_code,
-                "error": run.error,
-                "package_digest": run.package_digest,
-                "driver": run.driver,
-                "probe_ids": [probe.id for probe in probes],
-                "request_path": run.request_path,
-                "result_path": run.result_path,
-                "judges": run.judges,
-            }
-        )
-        for item, plan in entries:
-            candidate = next(
-                c for c in item.candidates if c["scenario_id"] == scenario_id
+
+def _probed_work(plan: ScorePlan, runs: Mapping[str, ProbeRun]) -> list[_CaseWork]:
+    """Return the plan's cases with each probed candidate's outcome filled in."""
+
+    outcomes: dict[int, dict[str, dict[str, Any]]] = {}
+    for scenario_id in sorted(plan.groups):
+        for index, probe_plan in plan.groups[scenario_id]:
+            outcomes.setdefault(index, {})[scenario_id] = _oracle_probe(
+                probe_plan, runs[scenario_id]
             )
-            candidate["oracle_probe"] = _oracle_probe(plan, run)
-    return probe_runs
+    return [
+        replace(item, candidates=_with_outcomes(item.candidates, outcomes[index]))
+        if index in outcomes
+        else item
+        for index, item in enumerate(plan.work)
+    ]
+
+
+def _with_outcomes(
+    candidates: Sequence[dict[str, Any]], outcomes: Mapping[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    return [
+        {**candidate, "oracle_probe": outcomes[candidate["scenario_id"]]}
+        if candidate["scenario_id"] in outcomes
+        else candidate
+        for candidate in candidates
+    ]
 
 
 def _oracle_probe(plan: ProbePlan, run: ProbeRun) -> dict[str, Any]:
@@ -952,7 +1006,11 @@ def render_markdown(score: Mapping[str, Any]) -> str:
 __all__ = [
     "SCORE_SCHEMA",
     "ScoreInputs",
+    "ScorePlan",
+    "assemble_score",
     "entity_check",
+    "execute_plan",
+    "plan_score",
     "render_markdown",
     "score_run",
     "surface_check",

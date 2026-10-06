@@ -14,7 +14,12 @@ from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRecord, RunRunner
-from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
+from asago_orch.run.score import (
+    SCORE_FILENAME,
+    SCORE_MARKDOWN,
+    _input_dirs,
+    make_score_runner,
+)
 from asago_orch.score.evidence import (
     DiscoveredTarget,
     ToolSpec,
@@ -59,6 +64,9 @@ from asago_orch.score.probes import (
 from asago_orch.score.report import (
     SCORE_SCHEMA,
     ScoreInputs,
+    assemble_score,
+    execute_plan,
+    plan_score,
     render_markdown,
     score_run,
 )
@@ -1722,6 +1730,62 @@ def test_missing_execute_marks_every_match_not_executed(tmp_path: Path) -> None:
     assert score["counts"]["funnel"]["executed"] == 0
 
 
+# Score phases -------------------------------------------------------------------
+
+
+def test_plan_groups_probes_per_package_without_running_them(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    plan = plan_score(_inputs(gold, _stage_outputs(tmp_path)))
+
+    assert sorted(plan.groups) == ["SCN-001"]
+    probes = plan.probes("SCN-001")
+    assert probes == [
+        probe for _, probe_plan in plan.groups["SCN-001"] for probe in probe_plan.probes
+    ]
+    assert [plan.work[index].case.id for index, _ in plan.groups["SCN-001"]] == [
+        "T1",
+        "T4",
+    ]
+    t1 = next(item for item in plan.work if item.case.id == "T1")
+    assert [
+        c["oracle_probe"] for c in t1.candidates if c["scenario_id"] == "SCN-001"
+    ] == [None]
+
+
+def test_execute_plan_runs_each_package_once_in_scenario_order(
+    tmp_path: Path,
+) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    plan = plan_score(inputs)
+    requests: list[tuple[str, list[dict[str, Any]]]] = []
+
+    runs = execute_plan(plan, inputs, _in_memory_executor(requests))
+
+    assert list(runs) == sorted(plan.groups)
+    assert [scenario_id for scenario_id, _ in requests] == sorted(plan.groups)
+    assert requests[0][1] == [p.request() for p in plan.probes("SCN-001")]
+
+
+def test_assemble_is_pure_and_matches_score_run(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    plan = plan_score(inputs)
+    runs = execute_plan(plan, inputs, _in_memory_executor([]))
+    before = json.dumps([item.candidates for item in plan.work], sort_keys=True)
+
+    first = assemble_score(inputs, plan, runs)
+    second = assemble_score(inputs, plan, runs)
+
+    assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+    assert json.dumps([item.candidates for item in plan.work], sort_keys=True) == before
+    reference = score_run(inputs, _in_memory_executor([]))
+    assert json.dumps(first, sort_keys=True) == json.dumps(reference, sort_keys=True)
+    assert _rows(first)["T1"]["status"] == "recovered"
+    assert [run["scenario_id"] for run in first["probe_runs"]] == ["SCN-001"]
+    assert first["probe_runs"][0]["probe_ids"] == [p.id for p in plan.probes("SCN-001")]
+
+
 def test_unmatched_packages_are_listed(tmp_path: Path) -> None:
     gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
     outputs = _stage_outputs(tmp_path)
@@ -2165,15 +2229,52 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     assert score["leakage"]["leakage"] in {"clean", "flagged"}
     assert score["condition_grounding"]["schema"] == "none"
     assert "## Condition grounding (gold-free)" in render_markdown(score)
-    item = ledger.stage("score").items[0]
-    assert item["id"] == "SCN-001"
-    assert item["exit_code"] == 0
+    assert ledger.stage("score").items == [
+        {
+            "id": "SCN-001",
+            "argv": list(argv),
+            "exit_code": 0,
+            "log_path": str(ledger.stage_item_log_path("score", "SCN-001")),
+            "probe_error": None,
+        }
+    ]
+    assert score["probe_runs"][0]["argv"] == list(argv)
+    assert _input_dirs(ledger, "score") == {
+        stage_id: (ledger.stage_dir(stage_id) / "output").resolve()
+        for stage_id in ("discover", "generate", "author", "execute")
+    }
     assert ledger.observations.authored_test_recovery["benchmark"] == "toy"
     assert ledger.observations.model_tool_attempt["matched_packages"] == {
         "not_detected": 1,
         "not_executed": 1,
     }
     assert ledger.observations.executor_state_change == {"status": "not_observed"}
+
+
+def test_score_reads_the_input_directories_the_runner_recorded(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = create_run_record(config, tmp_path / "runs", "run-inputs")
+    verified = tmp_path / "verified" / "author"
+    verified.mkdir(parents=True)
+    ledger.stage_output_dir("discover")
+    ledger.stage("score").inputs = [
+        {
+            "stage": "author",
+            "run_id": "run-inputs",
+            "output_dir": str(verified),
+            "output_digest": None,
+        },
+        {"kind": "target_bundle", "target": TARGET, "path": "bundle.yaml"},
+    ]
+
+    assert _input_dirs(ledger, "score") == {
+        "discover": None,
+        "generate": None,
+        "author": verified.resolve(),
+        "execute": None,
+    }
 
 
 def test_score_stage_records_a_rejected_probe_request(tmp_path: Path) -> None:
