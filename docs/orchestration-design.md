@@ -236,8 +236,21 @@ the guard for that invocation and records `loop_guard_override: true`.
 
 ## Gold isolation
 
-`data/gold/` reaches only `score`. The configuration loader rejects a gold
-placeholder on another stage, and runtime validation rejects direct gold paths.
+`data/gold/` reaches only `score`; `gold_policy.py` holds the rule. A value
+reaches gold when it contains `{gold}`, the gold path, or its relative form,
+or when any path inside it resolves into gold: the value itself, its shell
+tokens, the text after an option's `=`, and each `os.pathsep` entry.
+
+- The configuration loader rejects, on any stage other than `score`, the gold
+  placeholder in argv, and a `gold_sets` key or any settings string that
+  reaches gold. It rejects a NUL byte in any stage's argv or settings.
+- Rendering rejects the gold placeholder outside `score` and a stage argument
+  that contains a NUL byte.
+- Before every other stage runs, at plan and attempt time, the runner rejects
+  any argv value and any environment variable (the inherited environment plus
+  the runner's overrides) that reaches gold, with `failure.kind=gold_leak`.
+  The detail names the variable, never its value.
+
 Generation and authoring use supplied use-case information and non-gold
 inputs. This isolation keeps recovery scores focused on discovery rather than
 leaking reference answers into earlier stages.
