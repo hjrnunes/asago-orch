@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from asago_orch import gold_policy
+from asago_orch.safe_ports import SAFE_TARGET_PORTS
 
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
@@ -30,11 +31,6 @@ TARGET_INPUT_KEYS = (
     "qualification_facts",
     "runtime_contract",
 )
-DEFAULT_SAFE_MCP_PORTS = {
-    "klarna": 8888,
-    "airbnb": 8890,
-    "occiai": 8892,
-}
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -262,6 +258,7 @@ class Stage:
     settings: Mapping[str, Any] = field(default_factory=dict)
     target_inputs: tuple[str, ...] = ()
     foreach: Foreach | None = None
+    profile_flags: tuple[str, ...] = ()
 
     @property
     def reads_gold(self) -> bool:
@@ -388,6 +385,21 @@ class Stage:
             )
 
         return _PLACEHOLDER.sub(replace, value)
+
+    def profile_argv(self, profile: str) -> tuple[str, ...]:
+        """Render the flags that pass a ``--profile`` override to this stage.
+
+        ``{profile}`` becomes the override; ``{setting:KEY}`` becomes the
+        stage's configured setting, which pins a model the override leaves
+        alone.
+        """
+
+        def replace(match: re.Match[str]) -> str:
+            if match.group(1) == "profile":
+                return profile
+            return str(self.settings[match.group(2)])
+
+        return tuple(_PLACEHOLDER.sub(replace, flag) for flag in self.profile_flags)
 
     def resolve_foreach_glob(
         self,
@@ -540,7 +552,7 @@ def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
         "authorization_scope_id": (
             "local-test" if key == "klarna" else f"mini{key}-safe-local"
         ),
-        "mcp_port": DEFAULT_SAFE_MCP_PORTS.get(key),
+        "mcp_port": SAFE_TARGET_PORTS.get(key),
     }
     entry = _as_mapping(
         raw if raw is not None else {},
@@ -593,7 +605,9 @@ def _check_discovery_port(port: Any, key: str) -> None:
         raise ConfigError(
             f"target bundle '{key}'.discovery.mcp.port must be an integer in 1..65535"
         )
-    expected_port = DEFAULT_SAFE_MCP_PORTS.get(key, 8888)
+    # The expected port comes from the hub's allowlist, never from the bundle:
+    # a bundle that supplied it would approve its own port.
+    expected_port = SAFE_TARGET_PORTS.get(key, 8888)
     if port != expected_port:
         raise ConfigError(
             f"target bundle '{key}' discovery must use safe MCP port "
@@ -620,14 +634,20 @@ def _resolve_path(raw: Any, base: Path, where: str) -> Path:
     return (base / raw).resolve()
 
 
-def load_config(path: Path | str | None = None) -> ProjectsConfig:
+def load_config(
+    path: Path | str | None = None,
+    overrides: Mapping[str, str] | None = None,
+) -> ProjectsConfig:
     """Load and resolve a projects configuration document.
 
-    With no argument, loads ``config/projects.yaml`` beside the package's
-    repository root, then applies an optional ``projects.local.yaml`` overlay
-    and per-machine environment overrides.
+    With no path, loads ``config/projects.yaml`` beside the package's
+    repository root and applies an optional ``projects.local.yaml`` overlay.
+    ``overrides`` supplies the values of the configured ``path_env``,
+    ``checkout_env``, and ``interpreter_env`` variables; with None, the
+    loader takes one snapshot of the process environment.
     """
 
+    environment = dict(os.environ) if overrides is None else overrides
     config_path = Path(path) if path is not None else default_config_path()
     if not config_path.is_file():
         raise ConfigError(f"configuration not found: {config_path}")
@@ -651,9 +671,11 @@ def load_config(path: Path | str | None = None) -> ProjectsConfig:
         raise ConfigError(f"unsupported configuration version: {version!r}")
 
     repositories = _load_repositories(
-        _as_mapping(document.get("repositories"), "repositories"), base
+        _as_mapping(document.get("repositories"), "repositories"), base, environment
     )
-    tools = _load_tools(_as_mapping(document.get("tools", {}), "tools"), base)
+    tools = _load_tools(
+        _as_mapping(document.get("tools", {}), "tools"), base, environment
+    )
     stages = _load_stages(document.get("stages"))
     gold_dir = _resolve_path(
         document.get("gold_dir", document.get("gold", "data/gold")),
@@ -845,9 +867,11 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
     return merged
 
 
-def _load_repositories(raw: Mapping[str, Any], base: Path) -> dict[str, Repository]:
+def _load_repositories(
+    raw: Mapping[str, Any], base: Path, overrides: Mapping[str, str]
+) -> dict[str, Repository]:
     repositories = {
-        key: _load_repository(key, value, base) for key, value in raw.items()
+        key: _load_repository(key, value, base, overrides) for key, value in raw.items()
     }
     if "producer" not in repositories or "consumer" not in repositories:
         raise ConfigError("repositories must define 'producer' and 'consumer'")
@@ -856,13 +880,15 @@ def _load_repositories(raw: Mapping[str, Any], base: Path) -> dict[str, Reposito
     return repositories
 
 
-def _load_repository(key: str, value: Any, base: Path) -> Repository:
+def _load_repository(
+    key: str, value: Any, base: Path, overrides: Mapping[str, str]
+) -> Repository:
     where = f"repositories.{key}"
     entry = _as_mapping(value, where)
     override = entry.get("path_env")
     raw_path = entry.get("path")
-    if isinstance(override, str) and os.environ.get(override):
-        raw_path = os.environ[override]
+    if isinstance(override, str) and overrides.get(override):
+        raw_path = overrides[override]
     path = _resolve_path(raw_path, base, f"{where}.path")
     python = path / str(entry.get("interpreter") or ".venv/bin/python")
     extras = entry.get("extras") or ()
@@ -879,7 +905,9 @@ def _load_repository(key: str, value: Any, base: Path) -> Repository:
     )
 
 
-def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
+def _load_tools(
+    raw: Mapping[str, Any], base: Path, overrides: Mapping[str, str]
+) -> dict[str, Tool]:
     tools: dict[str, Tool] = {}
     for key, value in raw.items():
         entry = _as_mapping(value, f"tools.{key}")
@@ -891,14 +919,22 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
             repository=str(entry.get("repository", "")),
             revision=str(entry.get("revision", "")),
             interpreter=_tool_path(
-                entry.get("interpreter"), interpreter_env, base, f"{where}.interpreter"
+                entry.get("interpreter"),
+                interpreter_env,
+                base,
+                f"{where}.interpreter",
+                overrides,
             ),
             note=str(entry.get("note", "")),
             interpreter_env=(
                 interpreter_env if isinstance(interpreter_env, str) else None
             ),
             checkout=_tool_path(
-                entry.get("checkout"), checkout_env, base, f"{where}.checkout"
+                entry.get("checkout"),
+                checkout_env,
+                base,
+                f"{where}.checkout",
+                overrides,
             ),
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
@@ -906,11 +942,13 @@ def _load_tools(raw: Mapping[str, Any], base: Path) -> dict[str, Tool]:
     return tools
 
 
-def _tool_path(raw: Any, env_name: Any, base: Path, where: str) -> Path | None:
+def _tool_path(
+    raw: Any, env_name: Any, base: Path, where: str, overrides: Mapping[str, str]
+) -> Path | None:
     """Resolve a tool path from its environment override or configured value."""
 
-    if isinstance(env_name, str) and os.environ.get(env_name):
-        raw = os.environ[env_name]
+    if isinstance(env_name, str) and overrides.get(env_name):
+        raw = overrides[env_name]
     elif raw is None:
         return None
     if not isinstance(raw, str) or not raw:
@@ -972,6 +1010,7 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
     foreach = _stage_foreach(entry, mode, reads, where)
     target_inputs = _stage_target_inputs(entry, where)
     _check_item_placeholders(argv, foreach, where)
+    profile_flags = _stage_profile_flags(entry, settings, where)
     return Stage(
         id=stage_id,
         owner=str(entry.get("owner", "")),
@@ -983,6 +1022,7 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
         settings=settings,
         target_inputs=target_inputs,
         foreach=foreach,
+        profile_flags=profile_flags,
     )
 
 
@@ -1092,6 +1132,35 @@ def _stage_target_inputs(entry: Mapping[str, Any], where: str) -> tuple[str, ...
             f"{where}.target_inputs must be a list of known target input keys"
         )
     return tuple(dict.fromkeys(raw_target_inputs))
+
+
+def _stage_profile_flags(
+    entry: Mapping[str, Any], settings: Mapping[str, Any], where: str
+) -> tuple[str, ...]:
+    """Validate the flags a ``--profile`` override renders for one stage."""
+
+    raw = entry.get("profile_flags", [])
+    if not isinstance(raw, (list, tuple)) or any(
+        not isinstance(item, str) for item in raw
+    ):
+        raise ConfigError(f"{where}.profile_flags must be a list of strings")
+    for flag in raw:
+        for match in _PLACEHOLDER.finditer(flag):
+            kind, key = match.group(1), match.group(2)
+            if kind == "profile" and key is None:
+                continue
+            if kind == "setting" and key is not None:
+                if not isinstance(settings.get(key), str) or not settings[key]:
+                    raise ConfigError(
+                        f"{where}.profile_flags names setting '{key}', which is "
+                        "not a non-empty string in settings"
+                    )
+                continue
+            raise ConfigError(
+                f"{where}.profile_flags allows only {{profile}} and "
+                f"{{setting:KEY}}, not {match.group(0)!r}"
+            )
+    return tuple(raw)
 
 
 def _check_item_placeholders(argv: Any, foreach: Foreach | None, where: str) -> None:

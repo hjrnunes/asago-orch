@@ -489,6 +489,27 @@ def test_environment_override_changes_the_path(
     assert loaded.repository("producer").package == "p"
 
 
+def test_explicit_overrides_replace_the_process_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = MINIMAL.replace(
+        "    package: p\n    path: ../p\n",
+        "    package: p\n    path: ../p\n    path_env: ASAGO_ORCH_TEST_PRODUCER\n",
+    )
+    config_path = _write(tmp_path, body)
+    monkeypatch.setenv("ASAGO_ORCH_TEST_PRODUCER", str(tmp_path / "from-process"))
+
+    configured = load_config(config_path, {})
+    overridden = load_config(
+        config_path, {"ASAGO_ORCH_TEST_PRODUCER": str(tmp_path / "given")}
+    )
+    empty = load_config(config_path, {"ASAGO_ORCH_TEST_PRODUCER": ""})
+
+    assert configured.repository("producer").path == (tmp_path / "../p").resolve()
+    assert overridden.repository("producer").path == (tmp_path / "given").resolve()
+    assert empty.repository("producer").path == configured.repository("producer").path
+
+
 def test_rejects_a_contract_path_of_the_wrong_type(tmp_path: Path) -> None:
     body = MINIMAL + "\ncontract:\n  producer_lock: 7\n"
     with pytest.raises(ConfigError, match="must be a non-empty string"):
@@ -600,3 +621,68 @@ def test_local_overlay_merges_into_the_default_configuration(
     assert loaded.python_floor == ">=3.12"
     assert loaded.repository("producer").package == "overlaid"
     assert loaded.repository("producer").path == (tmp_path.parent / "p").resolve()
+
+
+_PROFILE_STAGE = """    argv: ["{python:producer}", "-m", "p"]
+    settings:
+      gateway_profile: pinned
+"""
+
+
+def _with_profile_flags(flags: str) -> str:
+    return MINIMAL.replace(
+        '    argv: ["{python:producer}", "-m", "p"]\n',
+        _PROFILE_STAGE + f"    profile_flags: {flags}\n",
+    )
+
+
+def test_profile_flags_render_the_override_and_pinned_settings(
+    tmp_path: Path,
+) -> None:
+    body = _with_profile_flags(
+        '["--profile", "{profile}", "--gateway={setting:gateway_profile}"]'
+    )
+    stage = load_config(_write(tmp_path, body)).stage("one")
+
+    assert stage.profile_flags == (
+        "--profile",
+        "{profile}",
+        "--gateway={setting:gateway_profile}",
+    )
+    assert stage.profile_argv("luna") == ("--profile", "luna", "--gateway=pinned")
+
+
+def test_a_stage_without_profile_flags_renders_none(tmp_path: Path) -> None:
+    stage = load_config(_write(tmp_path, MINIMAL)).stage("one")
+
+    assert stage.profile_flags == ()
+    assert stage.profile_argv("luna") == ()
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        ('"--profile"', "profile_flags must be a list of strings"),
+        ("[--profile, 7]", "profile_flags must be a list of strings"),
+        ('["{gold}"]', "allows only"),
+        ('["{output_dir}"]', "allows only"),
+        ('["{profile:x}"]', "allows only"),
+        ('["{setting}"]', "allows only"),
+        ('["{setting:absent}"]', "names setting 'absent'"),
+    ],
+)
+def test_rejects_invalid_profile_flags(
+    tmp_path: Path, flags: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_config(_write(tmp_path, _with_profile_flags(flags)))
+
+
+def test_shipped_profile_flags_cover_only_the_model_producing_stages() -> None:
+    loaded = load_config(REPO_ROOT / "config" / "projects.yaml", {})
+
+    assert [stage.id for stage in loaded.stages if stage.profile_flags] == [
+        "discover",
+        "generate",
+        "author",
+    ]
