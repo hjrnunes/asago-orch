@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from asago_orch import gold_policy
+
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
@@ -261,6 +263,12 @@ class Stage:
     target_inputs: tuple[str, ...] = ()
     foreach: Foreach | None = None
 
+    @property
+    def reads_gold(self) -> bool:
+        """Return whether this stage may read the configured gold directory."""
+
+        return gold_policy.reads_gold(self.id)
+
     def resolve_argv(
         self,
         config: ProjectsConfig,
@@ -336,7 +344,7 @@ class Stage:
                     )
                 return str(Path(input_dirs[key]).resolve())
             if kind == "gold":
-                if self.id != "score":
+                if not self.reads_gold:
                     raise ConfigError(
                         f"stage '{self.id}': gold placeholder is only allowed "
                         "on the score stage"
@@ -1029,7 +1037,7 @@ def _stage_reads(
 def _check_argv_placeholders(
     stage_id: str, argv: Any, reads: tuple[str, ...], where: str
 ) -> None:
-    if stage_id != "score" and any("{gold}" in part for part in argv):
+    if not gold_policy.reads_gold(stage_id) and gold_policy.names_gold(argv):
         raise ConfigError(
             f"{where}.gold placeholder is only allowed on the score stage"
         )
@@ -1054,9 +1062,8 @@ def _stage_settings(
 ) -> dict[str, Any]:
     raw_settings = entry.get("settings", {})
     settings = _as_mapping(raw_settings, f"{where}.settings")
-    if stage_id != "score" and (
-        "gold_sets" in settings
-        or any("{gold}" in value for value in iter_strings(settings))
+    if not gold_policy.reads_gold(stage_id) and gold_policy.settings_name_gold(
+        settings, iter_strings(settings)
     ):
         raise ConfigError(
             f"{where}.settings may reference gold only on the score stage"
