@@ -912,6 +912,31 @@ def test_main_passes_the_query_text_literally_without_a_planner_profile(
 
 
 @pytest.mark.parametrize(
+    ("query_profile", "mode"), [(None, "literal"), ("fake", "model")]
+)
+def test_a_selection_without_a_text_search_or_diagnostic_plans_no_query(
+    query_profile: str | None, mode: str
+):
+    # select_text_search always returns a diagnostic when it selects nothing,
+    # so main never builds this selection; only a direct call reaches it.
+    selection = capture_runtime_context._CaptureSelection(
+        state_tool="get_state", query_text="Refund window is 30 days."
+    )
+
+    plan = capture_runtime_context._text_search_plan(
+        selection, [_LIVE_SEARCH_TOOL], query_profile
+    )
+
+    assert plan == capture_runtime_context._TextSearchPlan(
+        capture_runtime_context._pending_query_plan(
+            query_profile, "Refund window is 30 days."
+        )
+    )
+    assert plan.metadata["mode"] == mode
+    assert (plan.diagnostics, plan.observed_tool, plan.queries) == ((), None, ())
+
+
+@pytest.mark.parametrize(
     ("name", "schema", "binding", "expected"),
     [
         ("terms", None, {"identifier": True}, True),
