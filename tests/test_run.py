@@ -6,7 +6,6 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,12 +23,9 @@ from asago_orch.run import (
     output_digest,
     read_run,
 )
+from asago_orch.run.handoff import no_skip
 from asago_orch.run.profiles import profile_fingerprint
-from asago_orch.run.runner import (
-    _duplicate_skip_reason,
-    _non_executable_reason,
-    select_stage_range,
-)
+from asago_orch.run.runner import select_stage_range
 
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
@@ -440,6 +436,19 @@ def test_foreach_skips_analytical_only_author_items(tmp_path: Path) -> None:
     }
     assert not (run.stage_output_dir("author") / "B").exists()
     assert (run.stage_output_dir("author") / "A" / "source.txt").exists()
+
+
+def test_foreach_applies_the_injected_item_filter(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path, analytical_only_items=("B",))
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run, item_filters={"author": no_skip}).execute(
+        to_stage="author"
+    )
+
+    assert result.succeeded == ("generate", "author")
+    assert [item.get("skipped") for item in run.stage("author").items] == [None] * 3
+    assert (run.stage_output_dir("author") / "B" / "source.txt").exists()
 
 
 def test_foreach_skips_duplicate_author_items(tmp_path: Path) -> None:
@@ -1401,53 +1410,3 @@ def test_select_stage_range_rejects_unknown_and_reversed_ranges(
         return
     with pytest.raises(ConfigError, match=message):
         select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
-
-
-_ANALYTICAL = "observation: {assessment: {disposition: analytical_only%s}}\n"
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (None, None),
-        ("{not yaml", None),
-        ("- a list\n", None),
-        ("observation: 1\n", None),
-        ("observation: {assessment: {disposition: executable}}\n", None),
-        (_ANALYTICAL % "", "unspecified"),
-        (_ANALYTICAL % ", reason: ' why '", "why"),
-        (_ANALYTICAL % ", reason: ' '", "unspecified"),
-    ],
-)
-def test_non_executable_reason_reads_the_producer_assessment(
-    tmp_path: Path, text: str | None, expected: str | None
-) -> None:
-    item = tmp_path / "SCN-1.yaml"
-    if text is not None:
-        item.write_text(text, encoding="utf-8")
-
-    assert _non_executable_reason(SimpleNamespace(id="author"), item) == expected
-    assert _non_executable_reason(SimpleNamespace(id="execute"), item) is None
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("deduplication: {status: unique}\n", None),
-        ("deduplication: {status: duplicate, duplicate_of: ' '}\n", None),
-        ("deduplication: {status: duplicate, duplicate_of: 7}\n", None),
-        ("deduplication: {status: duplicate, duplicate_of: ' A '}\n", ("A", {})),
-        (
-            "deduplication: {status: duplicate, duplicate_of: A, key: {uca: 1}}\n",
-            ("A", {"uca": 1}),
-        ),
-    ],
-)
-def test_duplicate_skip_reason_reads_the_producer_deduplication(
-    tmp_path: Path, text: str, expected: tuple | None
-) -> None:
-    item = tmp_path / "SCN-1.yaml"
-    item.write_text(text, encoding="utf-8")
-
-    assert _duplicate_skip_reason(SimpleNamespace(id="author"), item) == expected
-    assert _duplicate_skip_reason(SimpleNamespace(id="execute"), item) is None
