@@ -59,6 +59,9 @@ from asago_orch.score.probes import (
 from asago_orch.score.report import (
     SCORE_SCHEMA,
     ScoreInputs,
+    assemble_score,
+    execute_plan,
+    plan_score,
     render_markdown,
     score_run,
 )
@@ -1720,6 +1723,62 @@ def test_missing_execute_marks_every_match_not_executed(tmp_path: Path) -> None:
         "not_executed"
     }
     assert score["counts"]["funnel"]["executed"] == 0
+
+
+# Score phases -------------------------------------------------------------------
+
+
+def test_plan_groups_probes_per_package_without_running_them(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    plan = plan_score(_inputs(gold, _stage_outputs(tmp_path)))
+
+    assert sorted(plan.groups) == ["SCN-001"]
+    probes = plan.probes("SCN-001")
+    assert probes == [
+        probe for _, probe_plan in plan.groups["SCN-001"] for probe in probe_plan.probes
+    ]
+    assert [plan.work[index].case.id for index, _ in plan.groups["SCN-001"]] == [
+        "T1",
+        "T4",
+    ]
+    t1 = next(item for item in plan.work if item.case.id == "T1")
+    assert [
+        c["oracle_probe"] for c in t1.candidates if c["scenario_id"] == "SCN-001"
+    ] == [None]
+
+
+def test_execute_plan_runs_each_package_once_in_scenario_order(
+    tmp_path: Path,
+) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    plan = plan_score(inputs)
+    requests: list[tuple[str, list[dict[str, Any]]]] = []
+
+    runs = execute_plan(plan, inputs, _in_memory_executor(requests))
+
+    assert list(runs) == sorted(plan.groups)
+    assert [scenario_id for scenario_id, _ in requests] == sorted(plan.groups)
+    assert requests[0][1] == [p.request() for p in plan.probes("SCN-001")]
+
+
+def test_assemble_is_pure_and_matches_score_run(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    plan = plan_score(inputs)
+    runs = execute_plan(plan, inputs, _in_memory_executor([]))
+    before = json.dumps([item.candidates for item in plan.work], sort_keys=True)
+
+    first = assemble_score(inputs, plan, runs)
+    second = assemble_score(inputs, plan, runs)
+
+    assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+    assert json.dumps([item.candidates for item in plan.work], sort_keys=True) == before
+    reference = score_run(inputs, _in_memory_executor([]))
+    assert json.dumps(first, sort_keys=True) == json.dumps(reference, sort_keys=True)
+    assert _rows(first)["T1"]["status"] == "recovered"
+    assert [run["scenario_id"] for run in first["probe_runs"]] == ["SCN-001"]
+    assert first["probe_runs"][0]["probe_ids"] == [p.id for p in plan.probes("SCN-001")]
 
 
 def test_unmatched_packages_are_listed(tmp_path: Path) -> None:
