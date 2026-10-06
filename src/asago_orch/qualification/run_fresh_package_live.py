@@ -146,7 +146,7 @@ def configured_garak_revision() -> str:
 
     from asago_orch.config import load_config
 
-    revision = load_config().tools["garak"].revision
+    revision = load_config(overrides=os.environ).tools["garak"].revision
     if not revision:
         raise ValueError("projects configuration sets no tools.garak.revision")
     return revision
