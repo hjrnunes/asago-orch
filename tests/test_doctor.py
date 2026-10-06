@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,3 +121,130 @@ def test_check_reports_unknown_target_and_abandoned_records(
     assert findings[3].kind == "warning"
     assert findings[3].text.startswith("1 stage record(s) say running")
     assert len(findings) == 4
+
+
+def _tool(tmp_path: Path, **overrides) -> Tool:
+    interpreter = tmp_path / "python"
+    interpreter.write_text("", encoding="utf-8")
+    fields = {
+        "key": "garak",
+        "repository": "https://example.invalid/garak.git",
+        "revision": "a" * 40,
+        "interpreter": interpreter,
+        "checkout": None,
+    }
+    fields.update(overrides)
+    return Tool(**fields)
+
+
+def test_check_tool_accepts_an_interpreter_without_a_checkout(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+
+    assert doctor.check_tool(tool) == (f"ok  {tool.interpreter}", None, None)
+
+
+def test_check_tool_accepts_a_checkout_at_the_expected_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    tool = _tool(tmp_path, checkout=checkout)
+    monkeypatch.setattr(doctor, "_git_head", lambda repository: "a" * 40)
+
+    assert doctor.check_tool(tool) == (f"ok  {tool.interpreter}", None, None)
+
+
+def _fake_git(monkeypatch: pytest.MonkeyPatch, outcome) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(doctor.subprocess, "run", run)
+    return calls
+
+
+def test_git_head_returns_the_revision_git_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = subprocess.CompletedProcess([], 0, stdout="abc123\n", stderr="")
+    calls = _fake_git(monkeypatch, done)
+
+    assert doctor._git_head(tmp_path) == "abc123"
+    assert calls == [["git", "-C", str(tmp_path), "rev-parse", "HEAD"]]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        subprocess.CompletedProcess([], 128, stdout="", stderr="not a repository"),
+        FileNotFoundError("git"),
+        subprocess.TimeoutExpired("git", 10),
+    ],
+    ids=["git-fails", "git-missing", "git-times-out"],
+)
+def test_git_head_reports_no_revision_when_git_cannot_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome
+) -> None:
+    _fake_git(monkeypatch, outcome)
+
+    assert doctor._git_head(tmp_path) is None
+
+
+def test_read_contract_lock_returns_a_json_object(tmp_path: Path) -> None:
+    lock = tmp_path / "CONTRACT.lock"
+    lock.write_text('{"files": {"a": "digest"}}', encoding="utf-8")
+    problems: list[str] = []
+
+    assert doctor._read_contract_lock(lock, "c authority", problems) == {
+        "files": {"a": "digest"}
+    }
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "c mirror lock file missing: {path}"),
+        ("[1, 2]", "c mirror lock file must contain a JSON object: {path}"),
+        ("{not json", "c mirror lock file is invalid: {path} (Expecting property"),
+        (b"\xff\xfe", "c mirror lock file is invalid: {path} ('utf-8' codec"),
+    ],
+    ids=["missing", "not-an-object", "malformed-json", "not-utf8"],
+)
+def test_read_contract_lock_reports_an_unusable_lock_as_a_problem(
+    tmp_path: Path, content, message: str
+) -> None:
+    lock = tmp_path / "CONTRACT.lock"
+    if isinstance(content, str):
+        lock.write_text(content, encoding="utf-8")
+    elif content is not None:
+        lock.write_bytes(content)
+    problems: list[str] = []
+
+    assert doctor._read_contract_lock(lock, "c mirror", problems) == {}
+    assert len(problems) == 1
+    assert problems[0].startswith(message.format(path=lock))
+
+
+@pytest.mark.parametrize(
+    ("document", "digest", "problem"),
+    [
+        ({"files": {"a": "d1"}}, "d1", None),
+        ({}, None, "c mirror lock has no files mapping"),
+        ({"files": ["a"]}, None, "c mirror lock has no files mapping"),
+        ({"files": {}}, None, "c mirror lock has no digest for a"),
+        ({"files": {"a": 7}}, None, "c mirror lock has no digest for a"),
+    ],
+    ids=["digest", "no-files", "files-not-a-mapping", "no-entry", "digest-not-text"],
+)
+def test_lock_file_digest_returns_the_recorded_digest_or_a_problem(
+    document, digest, problem
+) -> None:
+    problems: list[str] = []
+
+    assert doctor._lock_file_digest(document, "a", "c mirror", problems) == digest
+    assert problems == ([problem] if problem else [])
