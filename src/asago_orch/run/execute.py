@@ -136,7 +136,7 @@ class ExecuteRunner:
         orch = self.config.repository("orch")
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
-        garak = _garak_tool(self.config)
+        garak = self.config.garak_tool("execute")
         options = stage.settings
         profile = _setting(options, ("profile",), DEFAULT_PROFILE)
         if not isinstance(profile, str) or not profile:
@@ -319,19 +319,6 @@ class ExecuteRunner:
         }
         record.update(classify(run_dir, exit_code))
         return record
-
-
-def _garak_tool(config: ProjectsConfig, stage: str = "execute") -> Any:
-    garak = config.tools.get("garak")
-    if garak is None:
-        raise ConfigError(f"{stage} requires tools.garak in the configuration")
-    if garak.checkout is None or garak.interpreter is None:
-        raise ConfigError(
-            f"{stage} requires tools.garak.checkout and tools.garak.interpreter"
-        )
-    if not garak.revision:
-        raise ConfigError(f"{stage} requires tools.garak.revision")
-    return garak
 
 
 def _execute_launcher(options: Mapping[str, Any]) -> str:
