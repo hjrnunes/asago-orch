@@ -45,11 +45,9 @@ from .frozen_live_dispatch import (
     admit_setup,
     derive_route_policy,
     live_target,
-    package_runtime_contract,
 )
 from .frozen_runtime import (
     _base_receipt,
-    _has_canonical_prerequisites,
     check_prerequisites,
     validate_stimulus_declarations,
 )
@@ -67,6 +65,7 @@ from .live_helpers import (
     validate_allowed_tool_calls,
     write_private_json,
 )
+from .package_view import PackageView
 from .run_recipe import read_profile_settings
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
@@ -177,15 +176,10 @@ def _fresh_route(
 
 
 def _validate_bindings(package: Any, bindings: list[dict[str, Any]]) -> tuple[Any, ...]:
+    view = PackageView(package)
     try:
         return validate_binding_declarations(
-            bindings,
-            inventory=(
-                package.json_member("inputs.json", default={}).get("inventory", {})
-                if isinstance(package.json_member("inputs.json", default={}), dict)
-                else {}
-            ),
-            runtime_contract=package_runtime_contract(package),
+            bindings, inventory=view.inventory, runtime_contract=view.runtime_contract
         )
     except BindingError:
         raise CapabilityGap("binding_invalid") from None
@@ -215,12 +209,9 @@ def _validate_prerequisites(
 ) -> None:
     """Run the runtime prerequisite check on typed placeholders, offline."""
 
-    prerequisites = _package_prerequisites(package)
-
-    checks = package.json_member("checks.json", default={})
-    strict_prerequisites = (
-        isinstance(checks, dict) and checks.get("interface") == "artifact-authoring-v2"
-    ) or _has_canonical_prerequisites(prerequisites)
+    view = PackageView(package)
+    prerequisites = _package_prerequisites(view)
+    strict_prerequisites = view.canonical_prerequisites
     binding_values, setup_outputs = _placeholder_inputs(bindings, setup)
     try:
         prerequisite_results = check_prerequisites(
@@ -235,8 +226,8 @@ def _validate_prerequisites(
         raise CapabilityGap("prerequisite_invalid")
 
 
-def _package_prerequisites(package: Any) -> Any:
-    prerequisites = package.json_member("prerequisites.json", default=[])
+def _package_prerequisites(view: PackageView) -> Any:
+    prerequisites = view.prerequisites
     if prerequisites is not None and (
         not isinstance(prerequisites, list)
         or not all(isinstance(item, dict) for item in prerequisites)

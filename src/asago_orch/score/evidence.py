@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from asago_orch.config import iter_strings
-from asago_orch.qualification.frozen_runtime import _supplied_fact_values
+from asago_orch.qualification.package_view import supplied_fact_values
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
     RuntimeBinding,
@@ -399,7 +399,7 @@ def supplied_slot_values(bindings: Any, inputs: Any) -> dict[str, Any]:
     does any binding that fails to parse or resolve.
     """
 
-    facts = _supplied_fact_values(inputs if isinstance(inputs, dict) else None)
+    facts = supplied_fact_values(inputs if isinstance(inputs, dict) else None)
     values: dict[str, Any] = {}
     for raw in bindings if isinstance(bindings, list) else []:
         try:
