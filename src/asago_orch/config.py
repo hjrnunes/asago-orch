@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from asago_orch import gold_policy
+from asago_orch.safe_ports import SAFE_TARGET_PORTS
 
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
@@ -30,11 +31,6 @@ TARGET_INPUT_KEYS = (
     "qualification_facts",
     "runtime_contract",
 )
-DEFAULT_SAFE_MCP_PORTS = {
-    "klarna": 8888,
-    "airbnb": 8890,
-    "occiai": 8892,
-}
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -540,7 +536,7 @@ def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
         "authorization_scope_id": (
             "local-test" if key == "klarna" else f"mini{key}-safe-local"
         ),
-        "mcp_port": DEFAULT_SAFE_MCP_PORTS.get(key),
+        "mcp_port": SAFE_TARGET_PORTS.get(key),
     }
     entry = _as_mapping(
         raw if raw is not None else {},
@@ -593,7 +589,9 @@ def _check_discovery_port(port: Any, key: str) -> None:
         raise ConfigError(
             f"target bundle '{key}'.discovery.mcp.port must be an integer in 1..65535"
         )
-    expected_port = DEFAULT_SAFE_MCP_PORTS.get(key, 8888)
+    # The expected port comes from the hub's allowlist, never from the bundle:
+    # a bundle that supplied it would approve its own port.
+    expected_port = SAFE_TARGET_PORTS.get(key, 8888)
     if port != expected_port:
         raise ConfigError(
             f"target bundle '{key}' discovery must use safe MCP port "
