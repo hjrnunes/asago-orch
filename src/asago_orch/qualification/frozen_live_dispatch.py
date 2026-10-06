@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from . import run_recipe, safe_lifecycle
+from . import safe_lifecycle
 from .artifact_package_runtime import (
     ArtifactPackage,
     ArtifactPackageError,
@@ -442,9 +442,9 @@ class SafeOnlyLifecycle:
                     f"safe identity verification failed for {service} "
                     "before socket readiness"
                 )
-            return run_recipe._safe_port_probe(candidate_port)
+            return safe_lifecycle.safe_port_probe(candidate_port)
 
-        run_recipe.wait_for_ports(
+        safe_lifecycle.wait_for_ports(
             (port,),
             timeout=SOCKET_READINESS_TIMEOUT,
             probe=probe,
@@ -455,7 +455,7 @@ class SafeOnlyLifecycle:
             return {"status": "not_requested", "identities": []}
         result = safe_lifecycle.cleanup_captured_identities(
             identities,
-            current_identity=_current_identity_or_none,
+            current_identity=safe_lifecycle.current_identity_or_none,
         )
         # A stopping service can still write its log; scrubbing or recording
         # the output digest before it exits leaves late, unscrubbed lines.
@@ -1585,13 +1585,6 @@ def _map_execution_status(status: FrozenExecutionStatus) -> FrozenLiveDispatchSt
     if status is FrozenExecutionStatus.INCOMPLETE:
         return FrozenLiveDispatchStatus.INCOMPLETE
     return FrozenLiveDispatchStatus.FAILED
-
-
-def _current_identity_or_none(pid: int) -> dict[str, Any] | None:
-    try:
-        return safe_lifecycle.capture_process_identity(pid)
-    except (OSError, RuntimeError, ValueError):
-        return None
 
 
 __all__ = [

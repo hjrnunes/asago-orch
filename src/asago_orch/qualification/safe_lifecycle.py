@@ -892,6 +892,56 @@ def probe_ports(
     return observed
 
 
+def port_is_listening(
+    port: int, host: str = "127.0.0.1", timeout: float = 0.25
+) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        return sock.connect_ex((host, port)) == 0
+
+
+def wait_for_ports(
+    ports: Iterable[int],
+    *,
+    timeout: float = 90.0,
+    probe: Callable[[int], bool] = port_is_listening,
+    sleep: float = 0.25,
+) -> None:
+    """Block until every port accepts a connection."""
+    pending = list(ports)
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        pending = [port for port in pending if not probe(port)]
+        if pending:
+            time.sleep(sleep)
+    if pending:
+        raise TimeoutError(
+            f"ports did not open within {timeout:.0f}s: {sorted(pending)}"
+        )
+
+
+def safe_boundary_snapshot(
+    extra_ports: Iterable[int] = (),
+) -> dict[int, bool]:
+    """Observe safe and forbidden ports before any lifecycle action."""
+
+    ports = tuple(sorted({*SAFE_PORTS, *UNSAFE_PORTS, *extra_ports}))
+    return probe_ports(port_is_listening, ports=ports)
+
+
+def safe_port_probe(port: int) -> bool:
+    """Probe one port while checking the complete safe-only boundary."""
+
+    return safe_boundary_snapshot((port,)).get(port, False)
+
+
+def current_identity_or_none(pid: int) -> dict[str, Any] | None:
+    try:
+        return capture_process_identity(pid)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 __all__ = [
     "FORBIDDEN_WRAPPERS",
     "IDENTITY_FILENAME",
@@ -909,17 +959,22 @@ __all__ = [
     "build_safe_gateway_config",
     "capture_process_identity",
     "cleanup_captured_identities",
+    "current_identity_or_none",
     "listener_process_id",
     "load_persisted_identity",
     "port_is_available",
+    "port_is_listening",
     "process_is_descendant",
     "probe_ports",
+    "safe_boundary_snapshot",
     "safe_gateway_service",
+    "safe_port_probe",
     "safe_target_service",
     "select_free_port",
     "start_safe_service",
     "stop_safe_service",
     "validate_port",
     "verify_persisted_identity",
+    "wait_for_ports",
     "wait_for_stopped_process",
 ]
