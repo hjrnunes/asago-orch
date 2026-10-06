@@ -1145,22 +1145,30 @@ def _stage_profile_flags(
     ):
         raise ConfigError(f"{where}.profile_flags must be a list of strings")
     for flag in raw:
-        for match in _PLACEHOLDER.finditer(flag):
-            kind, key = match.group(1), match.group(2)
-            if kind == "profile" and key is None:
-                continue
-            if kind == "setting" and key is not None:
-                if not isinstance(settings.get(key), str) or not settings[key]:
-                    raise ConfigError(
-                        f"{where}.profile_flags names setting '{key}', which is "
-                        "not a non-empty string in settings"
-                    )
-                continue
-            raise ConfigError(
-                f"{where}.profile_flags allows only {{profile}} and "
-                f"{{setting:KEY}}, not {match.group(0)!r}"
-            )
+        _check_profile_flag(flag, settings, where)
     return tuple(raw)
+
+
+def _check_profile_flag(flag: str, settings: Mapping[str, Any], where: str) -> None:
+    for match in _PLACEHOLDER.finditer(flag):
+        kind, key = match.group(1), match.group(2)
+        if kind == "profile" and key is None:
+            continue
+        if kind == "setting" and key is not None:
+            _check_pinned_setting(key, settings, where)
+            continue
+        raise ConfigError(
+            f"{where}.profile_flags allows only {{profile}} and "
+            f"{{setting:KEY}}, not {match.group(0)!r}"
+        )
+
+
+def _check_pinned_setting(key: str, settings: Mapping[str, Any], where: str) -> None:
+    if not isinstance(settings.get(key), str) or not settings[key]:
+        raise ConfigError(
+            f"{where}.profile_flags names setting '{key}', which is "
+            "not a non-empty string in settings"
+        )
 
 
 def _check_item_placeholders(argv: Any, foreach: Foreach | None, where: str) -> None:
