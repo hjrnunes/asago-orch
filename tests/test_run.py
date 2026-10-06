@@ -29,7 +29,6 @@ from asago_orch.run.runner import (
     _duplicate_skip_reason,
     _non_executable_reason,
     _value_reaches_gold,
-    _with_interpreter_bin,
     select_stage_range,
 )
 
@@ -1085,17 +1084,6 @@ def test_input_placeholder_requires_declared_dependency(tmp_path: Path) -> None:
 def test_runner_does_not_expose_removed_compatibility_aliases() -> None:
     assert not hasattr(RunRunner, "run")
     assert not hasattr(RunRunner, "_execute")
-
-
-def test_interpreter_bin_is_prepended_without_duplication() -> None:
-    assert _with_interpreter_bin("/repo/.venv/bin/python", "/usr/bin:/bin") == (
-        "/repo/.venv/bin:/usr/bin:/bin"
-    )
-    assert (
-        _with_interpreter_bin("/repo/.venv/bin/python", "/repo/.venv/bin:/usr/bin")
-        == "/repo/.venv/bin:/usr/bin"
-    )
-    assert _with_interpreter_bin("python3", "/usr/bin:/bin") == "/usr/bin:/bin"
 
 
 def test_read_run_accepts_directory_or_document(tmp_path: Path) -> None:
