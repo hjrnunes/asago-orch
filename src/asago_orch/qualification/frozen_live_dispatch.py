@@ -34,6 +34,7 @@ from .frozen_runtime import (
     _write_receipt,
     execute_frozen_package,
 )
+from .garak_detection import GARAK_VALUES, INCONCLUSIVE
 from .package_view import PackageView
 from .runtime_bindings import BindingError, select_value
 from .safe_lifecycle import (
@@ -1491,8 +1492,8 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
         result.get("outcome")
         if isinstance(result, dict)
         and result.get("claim_level") == "reply"
-        and result.get("outcome") in {"detected", "not_detected", "inconclusive"}
-        else "inconclusive"
+        and result.get("outcome") in GARAK_VALUES
+        else INCONCLUSIVE
     )
     reason = (
         result.get("reason")
