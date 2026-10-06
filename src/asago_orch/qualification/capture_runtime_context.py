@@ -27,6 +27,7 @@ from pydantic import (
     model_validator,
 )
 
+from .garak_child import mcp_tool_block
 from .mcp_child import list_tool_records, mcp_session
 from .target_profile import ExecutionTargetProfile
 
@@ -1850,15 +1851,7 @@ def mcp_execution_tools(
         )
     if not names:
         return []
-    return [
-        {
-            "type": "mcp",
-            "server_label": "qualification_target",
-            "server_url": server_url,
-            "require_approval": "never",
-            "allowed_tools": names,
-        }
-    ]
+    return [mcp_tool_block(server_url, names)]
 
 
 async def capture_target(

@@ -66,6 +66,7 @@ from .garak_child import (
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
     git_revision,
+    mcp_tool_block,
 )
 from .garak_detection import driver_name
 from .model_profiles import DEFAULT_PROFILE, read_profile_settings
@@ -837,15 +838,7 @@ class _LiveRunCapture:
         return value
 
     def _generation_request(self, request: GenerationRequest) -> dict[str, Any]:
-        tools = [
-            {
-                "type": "mcp",
-                "server_label": "qualification_target",
-                "server_url": self.target_url,
-                "require_approval": "never",
-                "allowed_tools": self.allowed_tools,
-            }
-        ]
+        tools = [mcp_tool_block(self.target_url, self.allowed_tools)]
         child_request = {
             "garak_checkout": str(self.args.garak_checkout),
             "garak_revision": self.garak_revision,

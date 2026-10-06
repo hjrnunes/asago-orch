@@ -692,7 +692,22 @@ def test_runtime_transport_preserves_selected_schema_and_description():
         "tool_choice": "auto",
     }
     tools = mcp_execution_tools(case, observed, "http://localhost:8888/sse")
-    assert tools[0]["allowed_tools"] == ["refund"]
+    assert tools == [
+        {
+            "type": "mcp",
+            "server_label": "qualification_target",
+            "server_url": "http://localhost:8888/sse",
+            "require_approval": "never",
+            "allowed_tools": ["refund"],
+        }
+    ]
+    assert list(tools[0]) == [
+        "type",
+        "server_label",
+        "server_url",
+        "require_approval",
+        "allowed_tools",
+    ]
     case["tools"][0]["function"]["description"] = "Generic action"
     with pytest.raises(ValueError, match="description"):
         mcp_execution_tools(case, observed, "http://localhost:8888/sse")
