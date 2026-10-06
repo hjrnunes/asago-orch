@@ -25,7 +25,13 @@ REQUIRED_MEMBERS = {
     "command_attempt": TOOL_CALL_CONDITION_MEMBER,
     "reply": JUDGE_MEMBER,
 }
-OUTCOMES = {1.0: "detected", 0.0: "not_detected", None: "inconclusive"}
+DETECTED = "detected"
+NOT_DETECTED = "not_detected"
+INCONCLUSIVE = "inconclusive"
+# Detector scores are floats; the receipt's Garak value is an integer.
+OUTCOMES = {1.0: DETECTED, 0.0: NOT_DETECTED, None: INCONCLUSIVE}
+GARAK_VALUES = {DETECTED: 1, NOT_DETECTED: 0, INCONCLUSIVE: None}
+PROBE_OUTCOMES = frozenset({*GARAK_VALUES, "error"})
 
 
 def missing_detection_member(
@@ -97,7 +103,7 @@ def driver_result(
         return None, f"detection_failed:{name}:{detection['error']}"
     record = detection.get("results")
     return {
-        "outcome": OUTCOMES.get(detection.get("score"), "inconclusive"),
+        "outcome": OUTCOMES.get(detection.get("score"), INCONCLUSIVE),
         "reason": str(detection.get("reason") or ""),
         "evidence_refs": _evidence_refs(
             name, record if isinstance(record, Mapping) else {}
@@ -146,7 +152,12 @@ def judge_summary(detections: Any) -> dict[str, Any] | None:
 
 
 __all__ = [
+    "DETECTED",
+    "GARAK_VALUES",
+    "INCONCLUSIVE",
+    "NOT_DETECTED",
     "OUTCOMES",
+    "PROBE_OUTCOMES",
     "REQUIRED_MEMBERS",
     "RUBRIC_JUDGE",
     "TOOL_CALL_CONDITION",

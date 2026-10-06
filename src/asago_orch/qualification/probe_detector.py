@@ -59,6 +59,7 @@ from .frozen_runtime import (
     _render_stimulus,
 )
 from .garak_detection import (
+    PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
     detection_request,
     driver_name,
@@ -78,7 +79,6 @@ from .runtime_bindings import (
 
 REQUEST_SCHEMA = "detector-probe-request-v1"
 RESULT_SCHEMA = "detector-probe-result-v2"
-PROBE_OUTCOMES = frozenset({"detected", "not_detected", "inconclusive", "error"})
 BINDING_STATES = frozenset({"resolved", "unavailable"})
 PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"})
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
