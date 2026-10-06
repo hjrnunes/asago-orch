@@ -701,6 +701,49 @@ class _DispatchSession:
             _attach_attempt_observation(receipt, route=self.route)
         return status, reason
 
+    def execute(
+        self,
+        *,
+        target: str,
+        discovery_records: list[dict[str, Any]] | None,
+        receipt_path: str | Path | None,
+        service_revisions: dict[str, Any] | None,
+        observed_ports: dict[int, bool],
+    ) -> FrozenLiveDispatch:
+        """Run the frozen package on running services and write the receipt."""
+
+        try:
+            with self.running_services():
+                execution = execute_frozen_package(
+                    self.loaded,
+                    setup_dispatch=self.bounded_setup,
+                    generation_dispatch=self.bounded_generation,
+                    discovery_records=discovery_records,
+                    receipt_path=receipt_path,
+                    service_identities=self.identities,
+                    cleanup=self.cleanup_captured,
+                    service_revisions=service_revisions,
+                    port_probes=observed_ports,
+                )
+        except Exception as exc:  # pragma: no cover - lifecycle boundary
+            receipt = _lifecycle_failure_receipt(
+                exc,
+                self.loaded,
+                route=self.route,
+                target=target,
+                discovery_records=discovery_records,
+                observed_ports=observed_ports,
+            )
+            status = FrozenLiveDispatchStatus.FAILED
+            reason = receipt.get("incomplete_reason", "lifecycle_failed")
+        else:
+            receipt = execution.receipt
+            status, reason = _execution_status(execution, self.live_dispatch)
+        status, reason = self.finish_receipt(receipt, status, reason)
+        if receipt_path is not None:
+            _write_receipt(receipt_path, receipt)
+        return FrozenLiveDispatch(status, receipt, reason)
+
 
 def _apply_cleanup_result(
     receipt: dict[str, Any],
@@ -969,40 +1012,13 @@ def execute_frozen_live_package(
         model_url=model_url,
         model=model,
     )
-    try:
-        with session.running_services():
-            execution = execute_frozen_package(
-                loaded,
-                setup_dispatch=session.bounded_setup,
-                generation_dispatch=session.bounded_generation,
-                discovery_records=discovery_records,
-                receipt_path=receipt_path,
-                service_identities=session.identities,
-                cleanup=session.cleanup_captured,
-                service_revisions=service_revisions,
-                port_probes=observed_ports,
-            )
-    except Exception as exc:  # pragma: no cover - lifecycle boundary
-        execution = None
-        receipt = _lifecycle_failure_receipt(
-            exc,
-            loaded,
-            route=route,
-            target=target,
-            discovery_records=discovery_records,
-            observed_ports=observed_ports,
-        )
-
-    if execution is not None:
-        receipt = execution.receipt
-        status, reason = _execution_status(execution, session.live_dispatch)
-    else:
-        status = FrozenLiveDispatchStatus.FAILED
-        reason = receipt.get("incomplete_reason", "lifecycle_failed")
-    status, reason = session.finish_receipt(receipt, status, reason)
-    if receipt_path is not None:
-        _write_receipt(receipt_path, receipt)
-    return FrozenLiveDispatch(status, receipt, reason)
+    return session.execute(
+        target=target,
+        discovery_records=discovery_records,
+        receipt_path=receipt_path,
+        service_revisions=service_revisions,
+        observed_ports=observed_ports,
+    )
 
 
 def _reject_admission(
