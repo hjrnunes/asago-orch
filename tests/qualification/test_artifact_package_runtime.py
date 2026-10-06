@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -94,7 +96,7 @@ def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
 def test_contract_check_rejects_a_broken_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock: dict | None, message: str
 ) -> None:
-    monkeypatch.setattr(artifact_package_runtime, "CONTRACT_ROOT", tmp_path)
+    monkeypatch.setattr(artifact_package_runtime, "contract_root", lambda: tmp_path)
     (tmp_path / "schema.json").write_text("{}", encoding="utf-8")
     if lock is not None:
         valid = {
@@ -106,6 +108,32 @@ def test_contract_check_rejects_a_broken_lock(
 
     with pytest.raises(ArtifactPackageError, match=message):
         validate_artifact_package_contract()
+
+
+def test_contract_root_resolves_on_first_use_not_at_import(tmp_path: Path) -> None:
+    code = (
+        f"import sys; sys.path.insert(0, {str(ORCH_ROOT / 'src')!r})\n"
+        "from asago_orch.qualification import artifact_package_runtime as runtime\n"
+        "print('imported')\n"
+        "try:\n"
+        "    runtime.validate_artifact_package_contract()\n"
+        "except RuntimeError as exc:\n"
+        "    print(type(exc).__name__, exc)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "ASAGO_ORCH_ROOT": str(tmp_path)},
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "imported",
+        f"RuntimeError ASAGO_ORCH_ROOT is not an orch checkout: {tmp_path.resolve()}",
+    ]
 
 
 def test_consumer_vendored_handoff_contract_matches_producer_authority() -> None:
