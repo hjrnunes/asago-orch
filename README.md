@@ -72,7 +72,9 @@ uv run asago-orch run --target klarna --profile luna
 ```
 
 The execute-stage target model, runtime judge, semantic judge, and target
-gateway remain on their configured Gemma profile. Inspect the resolved
+gateway remain on their configured Gemma profile. Each stage's
+`profile_flags` in `config/projects.yaml` lists the arguments `--profile`
+adds to it; only discover, generate, and author declare them. Inspect the resolved
 commands without starting a stage:
 
 ```bash

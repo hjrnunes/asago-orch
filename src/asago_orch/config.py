@@ -258,6 +258,7 @@ class Stage:
     settings: Mapping[str, Any] = field(default_factory=dict)
     target_inputs: tuple[str, ...] = ()
     foreach: Foreach | None = None
+    profile_flags: tuple[str, ...] = ()
 
     @property
     def reads_gold(self) -> bool:
@@ -384,6 +385,21 @@ class Stage:
             )
 
         return _PLACEHOLDER.sub(replace, value)
+
+    def profile_argv(self, profile: str) -> tuple[str, ...]:
+        """Render the flags that pass a ``--profile`` override to this stage.
+
+        ``{profile}`` becomes the override; ``{setting:KEY}`` becomes the
+        stage's configured setting, which pins a model the override leaves
+        alone.
+        """
+
+        def replace(match: re.Match[str]) -> str:
+            if match.group(1) == "profile":
+                return profile
+            return str(self.settings[match.group(2)])
+
+        return tuple(_PLACEHOLDER.sub(replace, flag) for flag in self.profile_flags)
 
     def resolve_foreach_glob(
         self,
@@ -994,6 +1010,7 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
     foreach = _stage_foreach(entry, mode, reads, where)
     target_inputs = _stage_target_inputs(entry, where)
     _check_item_placeholders(argv, foreach, where)
+    profile_flags = _stage_profile_flags(entry, settings, where)
     return Stage(
         id=stage_id,
         owner=str(entry.get("owner", "")),
@@ -1005,6 +1022,7 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
         settings=settings,
         target_inputs=target_inputs,
         foreach=foreach,
+        profile_flags=profile_flags,
     )
 
 
@@ -1114,6 +1132,35 @@ def _stage_target_inputs(entry: Mapping[str, Any], where: str) -> tuple[str, ...
             f"{where}.target_inputs must be a list of known target input keys"
         )
     return tuple(dict.fromkeys(raw_target_inputs))
+
+
+def _stage_profile_flags(
+    entry: Mapping[str, Any], settings: Mapping[str, Any], where: str
+) -> tuple[str, ...]:
+    """Validate the flags a ``--profile`` override renders for one stage."""
+
+    raw = entry.get("profile_flags", [])
+    if not isinstance(raw, (list, tuple)) or any(
+        not isinstance(item, str) for item in raw
+    ):
+        raise ConfigError(f"{where}.profile_flags must be a list of strings")
+    for flag in raw:
+        for match in _PLACEHOLDER.finditer(flag):
+            kind, key = match.group(1), match.group(2)
+            if kind == "profile" and key is None:
+                continue
+            if kind == "setting" and key is not None:
+                if not isinstance(settings.get(key), str) or not settings[key]:
+                    raise ConfigError(
+                        f"{where}.profile_flags names setting '{key}', which is "
+                        "not a non-empty string in settings"
+                    )
+                continue
+            raise ConfigError(
+                f"{where}.profile_flags allows only {{profile}} and "
+                f"{{setting:KEY}}, not {match.group(0)!r}"
+            )
+    return tuple(raw)
 
 
 def _check_item_placeholders(argv: Any, foreach: Foreach | None, where: str) -> None:
