@@ -694,6 +694,52 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     assert cleaned == [{"pid": 123, "identity": "fixture"}]
 
 
+def test_identities_without_a_cleanup_are_recorded_as_captured(
+    tmp_path: Path,
+) -> None:
+    identities = [{"pid": 123, "identity": "fixture"}]
+
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=lambda **kwargs: _generation(),
+        service_identities=identities,
+    )
+
+    assert result.receipt["cleanup"] == {
+        "status": "captured",
+        "identities": identities,
+    }
+
+
+def test_a_missing_generation_dispatch_is_incomplete(tmp_path: Path) -> None:
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+    )
+
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "generation_unavailable"
+    assert result.receipt["stimulus"]["rendered_user_text"] == "refund ord-1"
+    assert result.receipt["cleanup"] == {"status": "not_requested", "identities": []}
+
+
+def test_a_failed_setup_records_its_error(tmp_path: Path) -> None:
+    def setup_dispatch(operation: str, arguments: dict[str, object]) -> object:
+        raise RuntimeError("target down")
+
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=setup_dispatch,
+        generation_dispatch=lambda **kwargs: _generation(),
+    )
+
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "setup_failed"
+    assert result.receipt["runtime_failure"] == "setup dispatch failed: prepare"
+    assert result.receipt["runtime_status"] == "not_started"
+
+
 def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
     receipt_path = tmp_path / "out" / "receipt.json"
 

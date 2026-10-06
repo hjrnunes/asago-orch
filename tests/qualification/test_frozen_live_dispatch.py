@@ -30,6 +30,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     Rejection,
     RouteDerivationError,
     SafeOnlyLifecycle,
+    _active_lifecycle,
     _busy_route_port,
     _pre_generation_mismatch,
     _validate_setup_permissions,
@@ -464,6 +465,31 @@ def test_route_exposes_every_inventory_operation_and_observes_every_write(
         "schedule_payment",
     )
     assert route.observed_operations == ("process_refund", "schedule_payment")
+
+
+def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None:
+    route = SimpleNamespace(
+        scenario_id="K01", gateway_port=18021, target_domain="airbnb", target_port=18090
+    )
+    supplied = FakeLifecycle()
+    build = {
+        "route": route,
+        "state_dir": None,
+        "gateway_config_source": None,
+        "environment": {"MODEL_ID": "m"},
+    }
+
+    lifecycle = _active_lifecycle(None, target_root=tmp_path, **build)
+
+    assert _active_lifecycle(supplied, target_root=None, **build) is supplied
+    with pytest.raises(ValueError, match="target_root is required"):
+        _active_lifecycle(None, target_root=None, **build)
+    assert isinstance(lifecycle, SafeOnlyLifecycle)
+    assert lifecycle.state_dir == Path("build/qualification/runtime/k01-live-dispatch")
+    assert lifecycle.target_root == tmp_path
+    assert lifecycle.gateway_config_source == tmp_path / "ogx-config.yaml"
+    assert lifecycle.gateway_port == 18021
+    assert lifecycle.target_ports == {**SAFE_TARGET_PORTS, "airbnb": 18090}
 
 
 def test_rejects_runtime_target_conflict_before_service_or_generation(

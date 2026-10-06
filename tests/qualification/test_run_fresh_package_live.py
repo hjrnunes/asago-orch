@@ -1094,6 +1094,38 @@ def test_launcher_requires_the_approved_generation_model(
     assert not run_dir.exists()
 
 
+def test_launcher_requires_the_profile_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        fresh,
+        "read_profile_settings",
+        lambda profiles_file, profile: {
+            "model": _MODEL,
+            "base_url": "",
+            "api_key": "k",
+        },
+    )
+    request = SimpleNamespace(profiles_file=tmp_path, profile="p", model=_MODEL)
+
+    with pytest.raises(ValueError, match="missing its in-process credentials"):
+        fresh._approved_profile(request)
+
+
+def test_execution_requires_a_run_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    args = _arguments(tmp_path, package=_package(tmp_path / "package"))
+
+    with pytest.raises(ValueError, match="--run-dir is required for execution"):
+        fresh._run(args)
+
+    assert captured == []
+
+
 def test_the_approved_model_is_the_request_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
