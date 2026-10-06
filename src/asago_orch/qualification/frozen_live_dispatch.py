@@ -826,23 +826,21 @@ def _active_lifecycle(
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
 ) -> SafeLifecycle:
-    if lifecycle is None and target_root is None:
+    if lifecycle is not None:
+        return lifecycle
+    if target_root is None:
         raise ValueError("target_root is required for the safe lifecycle")
-    return lifecycle or SafeOnlyLifecycle(
+    topology = safe_lifecycle.TargetTopology(Path(target_root))
+    return SafeOnlyLifecycle(
         state_dir=Path(
             state_dir
             or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
         ),
-        target_root=Path(target_root),
-        gateway_config_source=Path(
-            gateway_config_source or Path(target_root) / "ogx-config.yaml"
-        ),
+        target_root=topology.root,
+        gateway_config_source=Path(gateway_config_source or topology.gateway_config),
         environment=environment,
         gateway_port=route.gateway_port,
-        target_ports={
-            **SAFE_TARGET_PORTS,
-            route.target_domain: route.target_port,
-        },
+        target_ports=topology.ports_with(route.target_domain, route.target_port),
     )
 
 

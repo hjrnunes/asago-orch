@@ -46,7 +46,6 @@ from .frozen_live_dispatch import (
     MAX_CREATION_SETUPS,
     MAX_GENERATIONS,
     MAX_READ_ONLY_PREREQUISITES,
-    SAFE_TARGET_PORTS,
     GenerationRequest,
     LiveRoutePolicy,
     RouteDerivationError,
@@ -75,6 +74,7 @@ from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
     SAFE_PORTS,
     UNSAFE_PORTS,
+    TargetTopology,
     loopback_model_url,
     loopback_target_url,
     port_is_available,
@@ -127,6 +127,8 @@ class PreServiceRequest:
     target_port: int
     gateway_port_explicit: bool
     target_port_explicit: bool
+    # The approved generation model; the selected profile must resolve to it.
+    model: str
 
 
 @dataclass(frozen=True)
@@ -316,10 +318,10 @@ def _generation_allowed_tools(route: LiveRoutePolicy) -> list[str]:
 
 
 def _check_files(request: PreServiceRequest) -> dict[str, Any]:
-    target_root = request.target_root.expanduser().resolve()
-    gateway_config = target_root / "ogx-config.yaml"
+    topology = TargetTopology(request.target_root.expanduser().resolve())
+    gateway_config = topology.gateway_config
     paths = {
-        "target_root": target_root,
+        "target_root": topology.root,
         "gateway_config": gateway_config,
         "target_python": request.target_python,
         "profiles_file": request.profiles_file,
@@ -335,10 +337,7 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         render_safe_gateway_config(
             gateway_config,
             gateway_port=request.gateway_port,
-            target_ports={
-                **SAFE_TARGET_PORTS,
-                request.target: request.target_port,
-            },
+            target_ports=topology.ports_with(request.target, request.target_port),
         )
     except (OSError, ValueError, yaml.YAMLError):
         raise ValueError(
@@ -373,7 +372,7 @@ def _require_runtime_paths(
             raise FileNotFoundError(f"{name} is not an executable file path")
 
 
-def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
+def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
     target_excluded = {*SAFE_PORTS, *UNSAFE_PORTS}
     if args.gateway_port is not None:
         target_excluded.add(validate_port(args.gateway_port, label="gateway port"))
@@ -403,6 +402,7 @@ def _pre_service_request(args: argparse.Namespace) -> PreServiceRequest:
         target_port=target_port,
         gateway_port_explicit=args.gateway_port is not None,
         target_port_explicit=args.target_port is not None,
+        model=model,
     )
 
 
@@ -490,7 +490,7 @@ def _probe_route_ports(route: LiveRoutePolicy) -> dict[int, bool]:
 
 def _approved_profile(request: PreServiceRequest) -> dict[str, Any]:
     profile = read_profile_settings(request.profiles_file, request.profile)
-    if profile.get("model") != GENERATION_MODEL:
+    if profile.get("model") != request.model:
         raise ValueError(
             "selected profile does not resolve to the approved generation model"
         )
@@ -767,6 +767,7 @@ class _LiveRunCapture:
         self.profile = validation.profile
         self.allowed_tools = validation.allowed_tools
         self.garak_revision = validation.request.garak_revision
+        self.model = validation.request.model
         self.target_url = target_url
         self.capture_dir = run_dir / "generation_capture"
         self.capture_dir.mkdir(mode=0o700)
@@ -848,7 +849,7 @@ class _LiveRunCapture:
         child_request = {
             "garak_checkout": str(self.args.garak_checkout),
             "garak_revision": self.garak_revision,
-            "model": GENERATION_MODEL,
+            "model": self.model,
             "model_url": request.model_url,
             "target_url": self.target_url,
             "tools": tools,
@@ -959,7 +960,7 @@ def _launcher_controls(
         "started_at": timestamp,
         "package_digest": package.digest,
         "profile_alias": args.profile,
-        "model": GENERATION_MODEL,
+        "model": request.model,
         "garak_revision": request.garak_revision,
         "detection": {"driver": driver_name(route.observation_level)},
         "route": _route_record(route),
@@ -976,7 +977,7 @@ def _launcher_controls(
 
 
 def _run(args: argparse.Namespace) -> int:
-    request = _pre_service_request(args)
+    request = _pre_service_request(args, model=GENERATION_MODEL)
     try:
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
@@ -1011,7 +1012,7 @@ def _run(args: argparse.Namespace) -> int:
     environment = {
         "OPENAI_BASE_URL": profile["base_url"],
         "OPENAI_API_KEY": profile["api_key"],
-        "MODEL_ID": GENERATION_MODEL,
+        "MODEL_ID": request.model,
     }
     result = frozen_live_dispatch.execute_frozen_live_package(
         package,
@@ -1021,11 +1022,11 @@ def _run(args: argparse.Namespace) -> int:
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
         target_root=args.target_root,
-        gateway_config_source=args.target_root / "ogx-config.yaml",
+        gateway_config_source=TargetTopology(args.target_root).gateway_config,
         environment=environment,
         target_url=target_url,
         model_url=model_url,
-        model=GENERATION_MODEL,
+        model=request.model,
         gateway_port=route.gateway_port,
         target_port=route.target_port,
         service_revisions={
