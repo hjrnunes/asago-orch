@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 
-from asago_orch.qualification import live_helpers
+from asago_orch.qualification import garak_child
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.garak_detection import (
     GARAK_VALUES,
@@ -177,7 +177,7 @@ def test_judge_summary_reports_the_rubric_judge_verdict() -> None:
 
 def test_every_outcome_vocabulary_derives_from_the_score_map() -> None:
     # The helper runs as a standalone script, so it keeps its own copy.
-    assert live_helpers.DETECTION_OUTCOMES == OUTCOMES
+    assert garak_child.DETECTION_OUTCOMES == OUTCOMES
     assert list(GARAK_VALUES) == list(OUTCOMES.values())
     assert [GARAK_VALUES[OUTCOMES[score]] for score in (1.0, 0.0)] == [1, 0]
     assert PROBE_OUTCOMES == {"detected", "not_detected", "inconclusive", "error"}

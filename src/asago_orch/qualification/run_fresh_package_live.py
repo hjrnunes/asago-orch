@@ -33,6 +33,14 @@ import yaml
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
+from .child_protocol import (
+    GENERATION_PROCESS_TIMEOUT_SECONDS,
+    MCP_PROCESS_TIMEOUT_SECONDS,
+    child_environment,
+    run_protocol_child,
+    validate_allowed_tool_calls,
+    write_private_json,
+)
 from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
@@ -53,20 +61,14 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
-from .garak_detection import driver_name
-from .live_helpers import (
+from .garak_child import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_MODEL,
-    GENERATION_PROCESS_TIMEOUT_SECONDS,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
-    MCP_PROCESS_TIMEOUT_SECONDS,
-    child_environment,
     git_revision,
-    run_protocol_child,
-    validate_allowed_tool_calls,
-    write_private_json,
 )
+from .garak_detection import driver_name
 from .model_profiles import DEFAULT_PROFILE, read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
