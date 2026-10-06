@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 
-from asago_orch.qualification import frozen_live_dispatch, live_helpers
+from asago_orch.qualification import child_protocol, frozen_live_dispatch, live_helpers
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
@@ -1136,8 +1136,10 @@ def test_main_returns_two_on_an_unexpected_error(
 
 
 def test_launcher_reuses_the_shared_helper_edges() -> None:
-    assert fresh.run_protocol_child is live_helpers.run_protocol_child
-    assert fresh.validate_allowed_tool_calls is live_helpers.validate_allowed_tool_calls
+    assert fresh.run_protocol_child is child_protocol.run_protocol_child
+    assert (
+        fresh.validate_allowed_tool_calls is child_protocol.validate_allowed_tool_calls
+    )
     assert fresh.HELPER_SCRIPT == Path(live_helpers.__file__).resolve()
 
 

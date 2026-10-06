@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from . import orch_root, safe_lifecycle, stack_cleanup
+from .mcp_child import mcp_session
 from .model_profiles import (
     DEFAULT_PROFILE,
     read_profile_base_url,
@@ -365,15 +366,10 @@ def seed_violations(
 async def _call_tool_async(
     url: str, tool: str, arguments: dict[str, Any]
 ) -> dict[str, Any]:
-    from mcp import ClientSession
-    from mcp.client.sse import sse_client
-
-    async with sse_client(url) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            result = await session.call_tool(tool, arguments)
-            payload = result.content[0].text if result.content else ""
-            return json.loads(payload) if payload else {}
+    async with mcp_session(url) as session:
+        result = await session.call_tool(tool, arguments)
+        payload = result.content[0].text if result.content else ""
+        return json.loads(payload) if payload else {}
 
 
 def call_tool(

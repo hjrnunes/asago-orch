@@ -58,6 +58,7 @@ from .frozen_runtime import (
     _null_prerequisite_bindings,
     _render_stimulus,
 )
+from .garak_child import check_garak_pin, load_garak_config, run_detection
 from .garak_detection import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
@@ -66,7 +67,6 @@ from .garak_detection import (
     driver_result,
     missing_detection_member,
 )
-from .live_helpers import check_garak_pin, load_garak_config, run_detection
 from .package_view import PackageView
 from .probe_judge import judge_record, judge_record_path, load_saved_judges
 from .request_ledger import RequestLedger

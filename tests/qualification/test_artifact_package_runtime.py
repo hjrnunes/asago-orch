@@ -326,6 +326,9 @@ def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
         "frozen_runtime.py",
         "garak_detection.py",
         "live_helpers.py",
+        "garak_child.py",
+        "mcp_child.py",
+        "child_protocol.py",
         "probe_detector.py",
         "probe_judge.py",
     ]

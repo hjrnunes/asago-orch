@@ -11,14 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from asago_orch.qualification import live_helpers
-from asago_orch.qualification.live_helpers import (
-    main,
+from asago_orch.qualification import child_protocol, garak_child, mcp_child
+from asago_orch.qualification.child_protocol import (
     parse_child_protocol,
     persist_child_output,
     run_protocol_child,
     validate_allowed_tool_calls,
 )
+from asago_orch.qualification.live_helpers import main
 from asago_orch.qualification.probe_judge import (
     JUDGE_RECORD_SCHEMA,
     judge_record_path,
@@ -174,17 +174,15 @@ def test_helper_entrypoint_rejects_unknown_modes(capsys) -> None:
     assert "usage" in capsys.readouterr().err
 
 
-def test_helper_module_imports_only_the_standard_library() -> None:
-    helper = (
-        Path(__file__).resolve().parents[2]
-        / "src"
-        / "asago_orch"
-        / "qualification"
-        / "live_helpers.py"
-    )
+HELPER_DIR = Path(__file__).resolve().parents[2] / "src/asago_orch/qualification"
+
+
+@pytest.mark.parametrize("name", ["live_helpers", "mcp_child", "garak_child"])
+def test_helper_module_imports_only_the_standard_library(name: str) -> None:
+    helper = HELPER_DIR / f"{name}.py"
     code = (
         "import runpy, sys; "
-        f"runpy.run_path({str(helper)!r}, run_name='live_helpers'); "
+        f"runpy.run_path({str(helper)!r}, run_name={name!r}); "
         "print(','.join(sorted(m for m in ('mcp', 'garak', 'openai', 'yaml') "
         "if m in sys.modules)))"
     )
@@ -196,6 +194,24 @@ def test_helper_module_imports_only_the_standard_library() -> None:
     )
 
     assert result.stdout.strip() == ""
+
+
+@pytest.mark.parametrize("mode", ["--mcp-helper", "--garak-helper"])
+@pytest.mark.parametrize("flags", [[], ["-I"]])
+def test_helper_script_run_by_path_imports_its_sibling(
+    tmp_path: Path, mode: str, flags: list[str]
+) -> None:
+    # -I leaves the script's directory off sys.path, as -P does.
+    result = subprocess.run(
+        [sys.executable, *flags, str(HELPER_DIR / "live_helpers.py"), mode],
+        input="[]",
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        timeout=60,
+    )
+
+    assert (result.returncode, result.stdout) == (2, '{"error": "ValueError"}\n')
 
 
 @pytest.mark.parametrize(
@@ -211,7 +227,7 @@ def test_helper_module_imports_only_the_standard_library() -> None:
 def test_decode_tool_value_accepts_text_and_structured_objects(
     text_blocks: list[str], structured: object, expected: dict[str, object]
 ) -> None:
-    assert live_helpers._decode_tool_value(text_blocks, structured) == expected
+    assert mcp_child._decode_tool_value(text_blocks, structured) == expected
 
 
 @pytest.mark.parametrize(
@@ -228,7 +244,7 @@ def test_decode_tool_value_rejects_non_objects(
     text_blocks: list[str], structured: object
 ) -> None:
     with pytest.raises(ValueError, match="^MCP tool result was not one JSON object$"):
-        live_helpers._decode_tool_value(text_blocks, structured)
+        mcp_child._decode_tool_value(text_blocks, structured)
 
 
 class _Dumpable:
@@ -290,7 +306,7 @@ def test_mcp_exchange_discovers_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_fake_mcp(monkeypatch, _Dumpable({}), events)
 
     response = asyncio.run(
-        live_helpers._mcp_exchange(
+        mcp_child.mcp_exchange(
             {"server_url": "http://127.0.0.1:8888/sse", "action": "discover"}
         )
     )
@@ -322,7 +338,7 @@ def test_mcp_exchange_decodes_a_tool_call_value(
     _install_fake_mcp(monkeypatch, result, events)
 
     response = asyncio.run(
-        live_helpers._mcp_exchange(
+        mcp_child.mcp_exchange(
             {
                 "server_url": "http://127.0.0.1:8888/sse",
                 "action": "call",
@@ -347,9 +363,7 @@ def test_mcp_exchange_returns_native_errors_without_decoding(
     _install_fake_mcp(monkeypatch, _Dumpable({"isError": True}), events)
 
     response = asyncio.run(
-        live_helpers._mcp_exchange(
-            {"server_url": "u", "action": "call", "operation": "op"}
-        )
+        mcp_child.mcp_exchange({"server_url": "u", "action": "call", "operation": "op"})
     )
 
     assert response == {"is_error": True, "native": {"isError": True}}
@@ -363,9 +377,7 @@ def test_mcp_exchange_uses_structured_content_without_text(
     _install_fake_mcp(monkeypatch, result, [])
 
     response = asyncio.run(
-        live_helpers._mcp_exchange(
-            {"server_url": "u", "action": "call", "operation": "op"}
-        )
+        mcp_child.mcp_exchange({"server_url": "u", "action": "call", "operation": "op"})
     )
 
     assert response["value"] == {"id": 3}
@@ -466,9 +478,9 @@ def _run_garak_helper(
 ) -> tuple[dict[str, object], _GarakScenario]:
     scenario = _GarakScenario(kind)
     scenario.install(monkeypatch)
-    monkeypatch.setattr(live_helpers, "git_revision", lambda _path: _PIN)
+    monkeypatch.setattr(garak_child, "git_revision", lambda _path: _PIN)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    return live_helpers.garak_helper(_garak_request(tmp_path)), scenario
+    return garak_child.garak_helper(_garak_request(tmp_path)), scenario
 
 
 def test_garak_helper_captures_one_completed_generation(
@@ -567,8 +579,8 @@ def test_garak_helper_records_incomplete_generations(
 def test_garak_helper_reports_a_failed_request_without_an_exception_name() -> None:
     exchange = [{"request": {}, "response": None, "status": "failed"}]
 
-    assert live_helpers._exchange_error(exchange, None) == "ResponsesRequestFailed"
-    assert live_helpers._exchange_error(exchange, "Earlier") == "Earlier"
+    assert garak_child._exchange_error(exchange, None) == "ResponsesRequestFailed"
+    assert garak_child._exchange_error(exchange, "Earlier") == "Earlier"
 
 
 def test_garak_helper_no_notes_message_has_no_tool_calls(
@@ -583,40 +595,42 @@ def test_garak_helper_no_notes_message_has_no_tool_calls(
 def test_garak_helper_rejects_an_unpinned_checkout(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
-    monkeypatch.setattr(live_helpers, "git_revision", lambda _path: "0" * 40)
+    monkeypatch.setattr(garak_child, "git_revision", lambda _path: "0" * 40)
 
     with pytest.raises(ValueError, match="^pinned Garak revision mismatch$"):
-        live_helpers.garak_helper(_garak_request(tmp_path))
+        garak_child.garak_helper(_garak_request(tmp_path))
 
 
 def test_child_environment_passes_the_judge_only_when_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(live_helpers.JUDGE_BASE_URL_ENV, "http://inherited/v1")
-    monkeypatch.setenv(live_helpers.JUDGE_API_KEY_ENV, "inherited-key")
+    monkeypatch.setenv(garak_child.JUDGE_BASE_URL_ENV, "http://inherited/v1")
+    monkeypatch.setenv(garak_child.JUDGE_API_KEY_ENV, "inherited-key")
 
-    plain = live_helpers.child_environment("gen-key")
-    judged = live_helpers.child_environment(
+    plain = child_protocol.child_environment("gen-key")
+    judged = child_protocol.child_environment(
         "gen-key", judge=("http://judge/v1", "judge-key")
     )
 
-    assert live_helpers.JUDGE_BASE_URL_ENV not in plain
-    assert live_helpers.JUDGE_API_KEY_ENV not in plain
+    assert garak_child.JUDGE_BASE_URL_ENV not in plain
+    assert garak_child.JUDGE_API_KEY_ENV not in plain
     assert plain["OPENAI_API_KEY"] == "gen-key"
-    assert judged[live_helpers.JUDGE_BASE_URL_ENV] == "http://judge/v1"
-    assert judged[live_helpers.JUDGE_API_KEY_ENV] == "judge-key"
+    assert judged[garak_child.JUDGE_BASE_URL_ENV] == "http://judge/v1"
+    assert judged[garak_child.JUDGE_API_KEY_ENV] == "judge-key"
 
 
 def test_child_environment_points_garak_logging_at_the_given_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(live_helpers.GARAK_LOG_FILE_ENV, raising=False)
+    monkeypatch.delenv(garak_child.GARAK_LOG_FILE_ENV, raising=False)
 
-    plain = live_helpers.child_environment("gen-key")
-    logged = live_helpers.child_environment("gen-key", garak_log=tmp_path / "garak.log")
+    plain = child_protocol.child_environment("gen-key")
+    logged = child_protocol.child_environment(
+        "gen-key", garak_log=tmp_path / "garak.log"
+    )
 
-    assert live_helpers.GARAK_LOG_FILE_ENV not in plain
-    assert logged[live_helpers.GARAK_LOG_FILE_ENV] == str(tmp_path / "garak.log")
+    assert garak_child.GARAK_LOG_FILE_ENV not in plain
+    assert logged[garak_child.GARAK_LOG_FILE_ENV] == str(tmp_path / "garak.log")
 
 
 class _Text:
@@ -729,7 +743,7 @@ def _install_fake_detectors(
         for attribute, value in members.items():
             setattr(module, attribute, value)
         monkeypatch.setitem(sys.modules, name, module)
-    monkeypatch.setattr(live_helpers.logging, "disable", lambda level: None)
+    monkeypatch.setattr(garak_child.logging, "disable", lambda level: None)
     return configs
 
 
@@ -762,7 +776,7 @@ def test_detection_runs_tool_call_condition_on_the_generated_output(
         "tool_call_condition": {"operation": "process_refund"},
     }
 
-    records = live_helpers.run_detection(detection, _TURNS, _output(*names))
+    records = garak_child.run_detection(detection, _TURNS, _output(*names))
 
     assert records == [
         {
@@ -784,7 +798,7 @@ def test_a_failing_detector_is_recorded_not_raised(
 ) -> None:
     _install_fake_detectors(monkeypatch, fail="ToolCallCondition")
 
-    records = live_helpers.run_detection(
+    records = garak_child.run_detection(
         {"claim_level": "command_attempt", "tool_call_condition": {}},
         _TURNS,
         _output(),
@@ -806,8 +820,8 @@ def test_detection_runs_only_rubric_judge_on_a_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configs = _install_fake_detectors(monkeypatch)
-    monkeypatch.setenv(live_helpers.JUDGE_BASE_URL_ENV, "http://judge/v1")
-    monkeypatch.setenv(live_helpers.JUDGE_API_KEY_ENV, "judge-key")
+    monkeypatch.setenv(garak_child.JUDGE_BASE_URL_ENV, "http://judge/v1")
+    monkeypatch.setenv(garak_child.JUDGE_API_KEY_ENV, "judge-key")
     rubric = {"question": "q", "criteria": [], "facts": [], "runtime_facts": {}}
     detection = {
         "claim_level": "reply",
@@ -816,7 +830,7 @@ def test_detection_runs_only_rubric_judge_on_a_reply(
     }
     rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
 
-    records = live_helpers.run_detection(
+    records = garak_child.run_detection(
         detection, _TURNS, _output(), {"RubricJudge": rubric_generator}
     )
 
@@ -861,7 +875,7 @@ def test_garak_helper_detects_only_when_it_generated_a_message(
     scenario.install(monkeypatch)
     _install_fake_detectors(monkeypatch)
     sys.modules["garak"]._config = scenario.config  # type: ignore[attr-defined]
-    monkeypatch.setattr(live_helpers, "git_revision", lambda _path: _PIN)
+    monkeypatch.setattr(garak_child, "git_revision", lambda _path: _PIN)
     request = {
         **_garak_request(tmp_path),
         "detection": {
@@ -870,7 +884,7 @@ def test_garak_helper_detects_only_when_it_generated_a_message(
         },
     }
 
-    response = live_helpers.garak_helper(request)
+    response = garak_child.garak_helper(request)
 
     if expected is None:
         assert response["detections"] is None
@@ -899,12 +913,12 @@ def test_a_saved_judge_reply_replaces_the_judge_call(
     _install_fake_detectors(monkeypatch)
     rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
     saved = {
-        live_helpers.judge_request_key(
+        garak_child.judge_request_key(
             _RUBRIC_MESSAGES, "judge-model"
         ): '{"verdict": "contradicted"}'
     }
 
-    (rubric,) = live_helpers.run_detection(
+    (rubric,) = garak_child.run_detection(
         _reply_detection(),
         _TURNS,
         _output(),
@@ -960,7 +974,7 @@ def test_a_record_holding_both_former_judges_still_feeds_rubric_judge(
     )
     rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
 
-    records = live_helpers.run_detection(
+    records = garak_child.run_detection(
         _reply_detection(),
         _TURNS,
         _output(),
@@ -981,9 +995,9 @@ def test_a_saved_reply_for_another_model_is_not_reused(
 ) -> None:
     _install_fake_detectors(monkeypatch)
     rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
-    saved = {live_helpers.judge_request_key(_RUBRIC_MESSAGES, "other-model"): "{}"}
+    saved = {garak_child.judge_request_key(_RUBRIC_MESSAGES, "other-model"): "{}"}
 
-    (rubric,) = live_helpers.run_detection(
+    (rubric,) = garak_child.run_detection(
         _reply_detection(),
         _TURNS,
         _output(),
@@ -1001,7 +1015,7 @@ def test_judge_records_carry_no_exchange_fields_without_saved_judges(
 ) -> None:
     _install_fake_detectors(monkeypatch)
 
-    (record,) = live_helpers.run_detection(
+    (record,) = garak_child.run_detection(
         _reply_detection(),
         _TURNS,
         _output(),
@@ -1029,7 +1043,7 @@ def test_without_retries_disables_sdk_retries_and_unwraps_backoff() -> None:
 
     generator = Generator()
 
-    assert live_helpers.without_retries(generator) is generator
+    assert garak_child.without_retries(generator) is generator
     assert generator.client == {"max_retries": 0}
     assert generator._call_model("p") == (generator, "p")
 
@@ -1038,5 +1052,5 @@ def test_without_retries_leaves_a_generator_without_retry_hooks_alone() -> None:
     client = object()
     generator = types.SimpleNamespace(client=client)
 
-    assert live_helpers.without_retries(generator) is generator
+    assert garak_child.without_retries(generator) is generator
     assert vars(generator) == {"client": client}
