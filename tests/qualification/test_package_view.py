@@ -11,7 +11,11 @@ from asago_orch.qualification.artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
 )
-from asago_orch.qualification.package_view import PackageView
+from asago_orch.qualification.package_view import (
+    PackageView,
+    runtime_contract,
+    supplied_fact_values,
+)
 
 CANONICAL = {"check": "equals", "evidence_refs": ["e1"], "binding": "order_id"}
 
@@ -89,6 +93,33 @@ def test_inventory_and_supplied_facts_come_from_inputs(tmp_path: Path) -> None:
     direct = _view(tmp_path / "d", inputs={"facts": {"x": 1}, "inventory": []})
     assert direct.supplied_facts == {"x": 1}
     assert direct.inventory == []
+
+
+@pytest.mark.parametrize("inputs", [["not", "an", "object"], "text", None, 3])
+def test_inputs_that_are_not_an_object_supply_no_facts_or_inventory(
+    tmp_path: Path, inputs: Any
+) -> None:
+    view = _view(tmp_path / "p", inputs=inputs)
+
+    assert view.inventory == {}
+    assert view.supplied_facts == {}
+    assert supplied_fact_values(inputs) == {}
+
+
+@pytest.mark.parametrize(
+    ("plan", "inputs", "capabilities"),
+    [
+        ({}, {}, None),
+        ([], [], "text"),
+        ({"runtime_contract": "no"}, {"runtime_contract": 3}, []),
+    ],
+)
+def test_runtime_contract_is_empty_when_no_source_is_an_object(
+    plan: Any, inputs: Any, capabilities: Any
+) -> None:
+    # A loaded package always has an object for its manifest capabilities,
+    # so only a direct call reaches the empty fallback.
+    assert runtime_contract(plan, inputs, capabilities) == {}
 
 
 @pytest.mark.parametrize(
