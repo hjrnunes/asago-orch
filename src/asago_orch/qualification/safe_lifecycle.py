@@ -36,9 +36,8 @@ from asago_orch.safe_ports import (
     UNSAFE_TARGET_PORTS,
 )
 
-# These values describe the complete boundary checked by this module.  The
-# legacy stack wrapper remains available for historical offline tests, but no
-# safe service may invoke it.
+# These values describe the complete boundary checked by this module.  No safe
+# service may invoke the mini-agents stack wrapper.
 FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
