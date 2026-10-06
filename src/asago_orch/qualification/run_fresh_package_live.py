@@ -65,7 +65,7 @@ from .live_helpers import (
     validate_allowed_tool_calls,
     write_private_json,
 )
-from .model_profiles import read_profile_settings
+from .model_profiles import DEFAULT_PROFILE, read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
@@ -1062,7 +1062,7 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--expected-package-digest")
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--preflight-only", action="store_true")
-    parser.add_argument("--profile", default="gemma4-oc")
+    parser.add_argument("--profile", default=DEFAULT_PROFILE)
     parser.add_argument("--profiles-file", type=Path, required=True)
     parser.add_argument("--target-root", type=Path, required=True)
     parser.add_argument(
