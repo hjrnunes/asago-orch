@@ -8,7 +8,7 @@
 - Run the full pipeline by default; isolate a stage only by reusing a saved run with `--from` and `--reuse`.
 - Treat runs as immutable records; start a new run instead of editing one, and keep `runs/legacy/` read-only. `runs/` is gitignored, so run evidence exists only on this machine.
 - When the loop guard blocks a stage, change the failing input or code; use `--retry` only with a stated reason.
-- Mirror contract changes from their authority: the producer owns `scenario-handoff`, the consumer owns `artifact-package` and `target-profile`. Copy byte-identically, then pass `uv run asago-orch doctor`.
+- Mirror contract changes from their authority: the producer owns `scenario-handoff` and `target-profile`, the consumer owns `artifact-package`. Copy byte-identically, then pass `uv run asago-orch doctor`.
 - Read the producer's `docs/development/private-live-model-approval.md` before private model use.
 - Read credentials from the local profile without printing or committing them.
 - Run attacks only against the local mini-agent targets.
