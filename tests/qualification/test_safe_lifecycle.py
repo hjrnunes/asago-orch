@@ -16,6 +16,7 @@ from asago_orch.qualification.safe_lifecycle import (
     UNSAFE_PORTS,
     PortInUseError,
     SafeService,
+    TargetTopology,
     assert_safe_service,
     build_safe_gateway_config,
     cleanup_captured_identities,
@@ -44,6 +45,27 @@ def test_safe_service_commands_are_individual_and_ports_are_allowlisted() -> Non
     assert "8889" not in service.start
     assert_safe_service(service)
     assert all(port not in SAFE_PORTS for port in UNSAFE_PORTS)
+
+
+def test_target_topology_names_the_gateway_config_and_moves_one_port() -> None:
+    topology = TargetTopology(Path("/targets/mini-agents"))
+
+    moved = topology.ports_with("airbnb", 18101)
+
+    assert topology.gateway_config == Path("/targets/mini-agents/ogx-config.yaml")
+    assert topology.target_ports == SAFE_TARGET_PORTS
+    assert list(moved) == list(SAFE_TARGET_PORTS)
+    assert moved == {**SAFE_TARGET_PORTS, "airbnb": 18101}
+
+
+def test_every_target_bundle_listens_on_its_topology_port() -> None:
+    from asago_orch.config import load_config
+
+    config = load_config()
+    topology = TargetTopology(Path("."))
+
+    for key, port in topology.target_ports.items():
+        assert config.target_bundle(key).discovery.mcp_port == port
 
 
 def test_cleanup_signals_only_current_matching_identities() -> None:

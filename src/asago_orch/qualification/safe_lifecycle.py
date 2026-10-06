@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,6 +43,30 @@ FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
+GATEWAY_CONFIG_NAME = "ogx-config.yaml"
+
+
+@dataclass(frozen=True)
+class TargetTopology:
+    """One target checkout: its gateway configuration and safe target ports.
+
+    The ports come from the safe-port allowlist, never from a target bundle;
+    configuration loading checks each bundle's MCP port against the same list.
+    """
+
+    root: Path
+    target_ports: Mapping[str, int] = field(
+        default_factory=lambda: dict(SAFE_TARGET_PORTS)
+    )
+
+    @property
+    def gateway_config(self) -> Path:
+        return self.root / GATEWAY_CONFIG_NAME
+
+    def ports_with(self, domain: str, port: int) -> dict[str, int]:
+        """Return the target ports with ``domain`` listening on ``port``."""
+
+        return {**self.target_ports, domain: port}
 
 
 @dataclass(frozen=True)
@@ -956,6 +980,7 @@ def current_identity_or_none(pid: int) -> dict[str, Any] | None:
 
 __all__ = [
     "FORBIDDEN_WRAPPERS",
+    "GATEWAY_CONFIG_NAME",
     "IDENTITY_FILENAME",
     "IDENTITY_SCHEMA",
     "PortInUseError",
@@ -967,6 +992,7 @@ __all__ = [
     "UNSAFE_TARGET_PORTS",
     "UNSAFE_PORTS",
     "SafeService",
+    "TargetTopology",
     "assert_safe_service",
     "build_safe_gateway_config",
     "capture_process_identity",

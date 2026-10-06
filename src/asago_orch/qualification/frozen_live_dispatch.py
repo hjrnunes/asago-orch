@@ -8,12 +8,13 @@ transport edge; it also runs the Garak detectors on the attempt it generates.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
 import re
 import signal
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -585,7 +586,18 @@ class _DispatchSession:
             declared_setup=declared_setup,
         )
 
-    def start_services(self) -> None:
+    @contextlib.contextmanager
+    def running_services(self) -> Iterator[None]:
+        """Start the gateway and target; stop what the run left running."""
+
+        try:
+            self._start_services()
+            yield
+        finally:
+            if self.identities and not self.cleanup_called:
+                self.cleanup_result = self._lifecycle_cleanup(self.identities)
+
+    def _start_services(self) -> None:
         route = self.route
         for service, port in (
             ("gateway", route.gateway_port),
@@ -616,10 +628,6 @@ class _DispatchSession:
         self.cleanup_called = True
         self.cleanup_result = self._lifecycle_cleanup(captured)
         return self.cleanup_result
-
-    def cleanup_uncollected(self) -> None:
-        if self.identities and not self.cleanup_called:
-            self.cleanup_result = self._lifecycle_cleanup(self.identities)
 
     def bounded_setup(
         self, operation: str, arguments: dict[str, Any]
@@ -692,6 +700,49 @@ class _DispatchSession:
         else:
             _attach_attempt_observation(receipt, route=self.route)
         return status, reason
+
+    def execute(
+        self,
+        *,
+        target: str,
+        discovery_records: list[dict[str, Any]] | None,
+        receipt_path: str | Path | None,
+        service_revisions: dict[str, Any] | None,
+        observed_ports: dict[int, bool],
+    ) -> FrozenLiveDispatch:
+        """Run the frozen package on running services and write the receipt."""
+
+        try:
+            with self.running_services():
+                execution = execute_frozen_package(
+                    self.loaded,
+                    setup_dispatch=self.bounded_setup,
+                    generation_dispatch=self.bounded_generation,
+                    discovery_records=discovery_records,
+                    receipt_path=receipt_path,
+                    service_identities=self.identities,
+                    cleanup=self.cleanup_captured,
+                    service_revisions=service_revisions,
+                    port_probes=observed_ports,
+                )
+        except Exception as exc:  # pragma: no cover - lifecycle boundary
+            receipt = _lifecycle_failure_receipt(
+                exc,
+                self.loaded,
+                route=self.route,
+                target=target,
+                discovery_records=discovery_records,
+                observed_ports=observed_ports,
+            )
+            status = FrozenLiveDispatchStatus.FAILED
+            reason = receipt.get("incomplete_reason", "lifecycle_failed")
+        else:
+            receipt = execution.receipt
+            status, reason = _execution_status(execution, self.live_dispatch)
+        status, reason = self.finish_receipt(receipt, status, reason)
+        if receipt_path is not None:
+            _write_receipt(receipt_path, receipt)
+        return FrozenLiveDispatch(status, receipt, reason)
 
 
 def _apply_cleanup_result(
@@ -818,23 +869,21 @@ def _active_lifecycle(
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
 ) -> SafeLifecycle:
-    if lifecycle is None and target_root is None:
+    if lifecycle is not None:
+        return lifecycle
+    if target_root is None:
         raise ValueError("target_root is required for the safe lifecycle")
-    return lifecycle or SafeOnlyLifecycle(
+    topology = safe_lifecycle.TargetTopology(Path(target_root))
+    return SafeOnlyLifecycle(
         state_dir=Path(
             state_dir
             or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
         ),
-        target_root=Path(target_root),
-        gateway_config_source=Path(
-            gateway_config_source or Path(target_root) / "ogx-config.yaml"
-        ),
+        target_root=topology.root,
+        gateway_config_source=Path(gateway_config_source or topology.gateway_config),
         environment=environment,
         gateway_port=route.gateway_port,
-        target_ports={
-            **SAFE_TARGET_PORTS,
-            route.target_domain: route.target_port,
-        },
+        target_ports=topology.ports_with(route.target_domain, route.target_port),
     )
 
 
@@ -963,42 +1012,13 @@ def execute_frozen_live_package(
         model_url=model_url,
         model=model,
     )
-    try:
-        session.start_services()
-        execution = execute_frozen_package(
-            loaded,
-            setup_dispatch=session.bounded_setup,
-            generation_dispatch=session.bounded_generation,
-            discovery_records=discovery_records,
-            receipt_path=receipt_path,
-            service_identities=session.identities,
-            cleanup=session.cleanup_captured,
-            service_revisions=service_revisions,
-            port_probes=observed_ports,
-        )
-    except Exception as exc:  # pragma: no cover - lifecycle boundary
-        execution = None
-        receipt = _lifecycle_failure_receipt(
-            exc,
-            loaded,
-            route=route,
-            target=target,
-            discovery_records=discovery_records,
-            observed_ports=observed_ports,
-        )
-    finally:
-        session.cleanup_uncollected()
-
-    if execution is not None:
-        receipt = execution.receipt
-        status, reason = _execution_status(execution, session.live_dispatch)
-    else:
-        status = FrozenLiveDispatchStatus.FAILED
-        reason = receipt.get("incomplete_reason", "lifecycle_failed")
-    status, reason = session.finish_receipt(receipt, status, reason)
-    if receipt_path is not None:
-        _write_receipt(receipt_path, receipt)
-    return FrozenLiveDispatch(status, receipt, reason)
+    return session.execute(
+        target=target,
+        discovery_records=discovery_records,
+        receipt_path=receipt_path,
+        service_revisions=service_revisions,
+        observed_ports=observed_ports,
+    )
 
 
 def _reject_admission(

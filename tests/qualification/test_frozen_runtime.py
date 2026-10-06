@@ -7,11 +7,13 @@ from typing import Any
 import pytest
 from artifact_package_builder import write_artifact_package
 
+from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.frozen_runtime import (
     FrozenExecutionStatus,
     SetupError,
     _run_setup,
     _validate_setup,
+    build_receipt,
     check_prerequisites,
     execute_frozen_package,
     validate_stimulus_declarations,
@@ -692,6 +694,52 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     assert cleaned == [{"pid": 123, "identity": "fixture"}]
 
 
+def test_identities_without_a_cleanup_are_recorded_as_captured(
+    tmp_path: Path,
+) -> None:
+    identities = [{"pid": 123, "identity": "fixture"}]
+
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=lambda **kwargs: _generation(),
+        service_identities=identities,
+    )
+
+    assert result.receipt["cleanup"] == {
+        "status": "captured",
+        "identities": identities,
+    }
+
+
+def test_a_missing_generation_dispatch_is_incomplete(tmp_path: Path) -> None:
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+    )
+
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "generation_unavailable"
+    assert result.receipt["stimulus"]["rendered_user_text"] == "refund ord-1"
+    assert result.receipt["cleanup"] == {"status": "not_requested", "identities": []}
+
+
+def test_a_failed_setup_records_its_error(tmp_path: Path) -> None:
+    def setup_dispatch(operation: str, arguments: dict[str, object]) -> object:
+        raise RuntimeError("target down")
+
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=setup_dispatch,
+        generation_dispatch=lambda **kwargs: _generation(),
+    )
+
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "setup_failed"
+    assert result.receipt["runtime_failure"] == "setup dispatch failed: prepare"
+    assert result.receipt["runtime_status"] == "not_started"
+
+
 def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
     receipt_path = tmp_path / "out" / "receipt.json"
 
@@ -708,6 +756,49 @@ def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
     )
     assert result.receipt["discovery_ledger"]["total"] == 1
     assert json.loads(receipt_path.read_text(encoding="utf-8")) == result.receipt
+
+
+def test_build_receipt_returns_a_new_receipt_and_keeps_key_order(
+    tmp_path: Path,
+) -> None:
+    package = load_artifact_package(_package(tmp_path / "package"))
+    receipt = {
+        "status": "completed",
+        "discovery_ledger": {"category": "discovery", "dispatches": [], "total": 0},
+        "ledgers": {},
+        "totals": {},
+        "cleanup": {"status": "not_started"},
+    }
+    setup = RequestLedger("setup_capture")
+    setup.before_dispatch(operation="prepare")
+    ledgers = (
+        setup,
+        RequestLedger("generation"),
+        RequestLedger("server_command"),
+        RequestLedger("semantic_judge"),
+    )
+    before = json.dumps(receipt)
+
+    built = build_receipt(receipt, package, ledgers, {"status": "captured"})
+
+    assert json.dumps(receipt) == before
+    assert list(built) == [
+        *receipt,
+        "setup_capture_ledger",
+        "generation_ledger",
+        "server_command_ledger",
+        "judge_ledger",
+        "authoring_totals",
+    ]
+    assert built["totals"] == {
+        "setup_capture": 1,
+        "generation": 0,
+        "server_commands": 0,
+        "semantic_judge": 0,
+        "discovery": 0,
+    }
+    assert built["ledgers"]["setup_capture"] == built["setup_capture_ledger"]
+    assert built["cleanup"] == {"status": "captured"}
 
 
 def test_check_prerequisites_infers_the_canonical_shape() -> None:
