@@ -75,6 +75,18 @@ def validate_port(port: int, *, label: str = "port") -> int:
     return port
 
 
+def loopback_target_url(port: int) -> str:
+    """Return the target MCP server's SSE URL on one loopback port."""
+
+    return f"http://127.0.0.1:{port}/sse"
+
+
+def loopback_model_url(port: int) -> str:
+    """Return the gateway's OpenAI-compatible base URL on one loopback port."""
+
+    return f"http://127.0.0.1:{port}/v1/"
+
+
 def select_free_port(
     *,
     host: str = "127.0.0.1",
@@ -346,7 +358,7 @@ def _safe_connector_entries(
         ):
             safe_entry = dict(connector)
             domain = connector_id.removesuffix("-safe")
-            safe_entry["url"] = f"http://127.0.0.1:{selected_targets[domain]}/sse"
+            safe_entry["url"] = loopback_target_url(selected_targets[domain])
             safe_connectors.append(safe_entry)
     return safe_connectors
 
@@ -962,6 +974,8 @@ __all__ = [
     "current_identity_or_none",
     "listener_process_id",
     "load_persisted_identity",
+    "loopback_model_url",
+    "loopback_target_url",
     "port_is_available",
     "port_is_listening",
     "process_is_descendant",

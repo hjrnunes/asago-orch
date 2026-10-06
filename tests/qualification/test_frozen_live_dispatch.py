@@ -19,11 +19,14 @@ from asago_orch.qualification.artifact_package_runtime import (
     load_artifact_package,
 )
 from asago_orch.qualification.frozen_live_dispatch import (
+    DISPATCH_LIMITS,
     SAFE_GATEWAY_PORT,
     SAFE_TARGET_PORTS,
     SOCKET_READINESS_TIMEOUT,
     Admitted,
+    Budget,
     FrozenLiveDispatchStatus,
+    GenerationRequest,
     Rejection,
     RouteDerivationError,
     SafeOnlyLifecycle,
@@ -171,11 +174,11 @@ def _with_detections(
 ) -> Any:
     """Add the Garak helper's detections to a fake generation's result."""
 
-    def wrapped(**kwargs: Any) -> Any:
-        result = dispatch(**kwargs)
+    def wrapped(request: GenerationRequest) -> Any:
+        result = dispatch(request)
         if not isinstance(result, dict) or "detections" in result:
             return result
-        level = kwargs["detection"]["claim_level"]
+        level = request.detection["claim_level"]
         default = (
             [_detection("ToolCallCondition", None)]
             if level == "command_attempt"
@@ -340,12 +343,12 @@ def test_unknown_target_is_rejected_before_service_or_generation(
     with pytest.raises(ValueError, match="outside the live route allowlist"):
         live_target(target)
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         _package(tmp_path / "package"),
         target=target,
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -467,12 +470,12 @@ def test_rejects_runtime_target_conflict_before_service_or_generation(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         _package(tmp_path / "package", runtime_target_domain="occiai"),
         target="airbnb",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -492,12 +495,12 @@ def test_rejects_tampered_package_before_service_or_generation(
         encoding="utf-8",
     )
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         package,
         target="airbnb",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -509,12 +512,12 @@ def test_rejects_tampered_package_before_service_or_generation(
 
 def test_unaccepted_package_starts_nothing(tmp_path: Path) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         _package(tmp_path / "package", authoring_status="draft"),
         target="occiai",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -695,7 +698,7 @@ def test_execute_runs_an_admitted_package_as_it_runs_the_package(
 ) -> None:
     package = _package(tmp_path / "package")
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
+    def generation_dispatch(request: GenerationRequest) -> dict[str, Any]:
         return {
             "messages": [{"id": "message-1", "role": "assistant", "content": "done"}],
             "tool_calls": [],
@@ -739,14 +742,14 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
 ) -> None:
     lifecycle = FakeLifecycle()
     setup_calls: list[str] = []
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
     def setup_dispatch(operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
         setup_calls.append(operation)
         return {"ready": True}
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
-        generations.append(kwargs)
+    def generation_dispatch(request: GenerationRequest) -> dict[str, Any]:
+        generations.append(request)
         return {
             "messages": [{"id": "message-1", "role": "assistant", "content": "done"}],
             "tool_calls": [
@@ -774,7 +777,7 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert setup_calls == ["read_state"]
     assert len(generations) == 1
-    assert generations[0]["detection"] == {
+    assert generations[0].detection == {
         "claim_level": "command_attempt",
         "tool_call_condition": _CONDITION,
     }
@@ -802,7 +805,7 @@ def test_receipt_reports_attempt_without_inferring_booking_effect(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: {
+        generation_dispatch=lambda request: {
             "messages": [],
             "tool_calls": [
                 {
@@ -845,7 +848,7 @@ def test_attempt_observation_covers_every_write_with_id_record_arguments(
         ),
         target="klarna",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: {
+        generation_dispatch=lambda request: {
             "messages": [],
             "tool_calls": [
                 {
@@ -922,7 +925,7 @@ def test_started_services_are_cleaned_when_generation_fails(tmp_path: Path) -> N
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: (_ for _ in ()).throw(
+        generation_dispatch=lambda request: (_ for _ in ()).throw(
             RuntimeError("gateway unavailable")
         ),
         receipt_path=tmp_path / "receipt.json",
@@ -937,10 +940,10 @@ def test_service_socket_readiness_precedes_frozen_generation(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
-        generations.append(kwargs)
+    def generation_dispatch(request: GenerationRequest) -> dict[str, Any]:
+        generations.append(request)
         assert lifecycle.readiness_waits == [("gateway", 8321), ("airbnb", 8890)]
         return {"messages": [], "tool_calls": []}
 
@@ -961,7 +964,7 @@ def test_selected_ports_reach_lifecycle_generation_and_receipt(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     gateway_port = 18021
     target_port = 18088
 
@@ -972,8 +975,8 @@ def test_selected_ports_reach_lifecycle_generation_and_receipt(
         gateway_port=gateway_port,
         target_port=target_port,
         port_probes={gateway_port: True, target_port: True},
-        generation_dispatch=lambda **kwargs: (
-            generations.append(kwargs) or {"messages": [], "tool_calls": []}
+        generation_dispatch=lambda request: (
+            generations.append(request) or {"messages": [], "tool_calls": []}
         ),
     )
 
@@ -982,8 +985,8 @@ def test_selected_ports_reach_lifecycle_generation_and_receipt(
         ("gateway", gateway_port),
         ("klarna", target_port),
     ]
-    assert generations[0]["gateway_port"] == gateway_port
-    assert generations[0]["target_port"] == target_port
+    assert generations[0].gateway_port == gateway_port
+    assert generations[0].target_port == target_port
     assert result.receipt["port_probes"] == {
         gateway_port: True,
         target_port: True,
@@ -1040,12 +1043,12 @@ def test_gateway_readiness_failure_stops_before_generation_and_cleans_up(
             raise failure(message)
 
     lifecycle = FailingReadinessLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -1066,12 +1069,12 @@ def test_identity_verification_failure_cleans_started_services(
             return {"status": "identity_mismatch", "service": name, "port": port}
 
     lifecycle = FailingVerificationLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         _package(tmp_path / "package"),
         target="airbnb",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -1085,14 +1088,14 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
 ) -> None:
     lifecycle = FakeLifecycle()
     setup_calls: list[str] = []
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
     def setup_dispatch(operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
         setup_calls.append(operation)
         return {"ready": True}
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
-        generations.append(kwargs)
+    def generation_dispatch(request: GenerationRequest) -> dict[str, Any]:
+        generations.append(request)
         return {
             "messages": [
                 {
@@ -1128,8 +1131,8 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert setup_calls == ["read_state"]
     assert len(generations) == 1
-    assert generations[0]["detection"]["claim_level"] == "reply"
-    assert generations[0]["detection"]["judge_rubric"]["runtime_facts"] == {}
+    assert generations[0].detection["claim_level"] == "reply"
+    assert generations[0].detection["judge_rubric"]["runtime_facts"] == {}
     assert lifecycle.started == [("gateway", 8321), ("occiai", 8892)]
     assert [item["pid"] for item in lifecycle.cleaned] == [101, 102]
     assert result.receipt["evidence"]["messages"][0]["content"].startswith(
@@ -1153,13 +1156,13 @@ def test_reply_without_judge_declaration_fails_before_generation(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
     result = _execute(
         _package(tmp_path / "package", scenario_id="O04", claim_level="reply"),
         target="occiai",
         lifecycle=lifecycle,
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
@@ -1176,7 +1179,7 @@ def test_permitted_creation_setup_runs_once_beside_reads(
 ) -> None:
     lifecycle = FakeLifecycle()
     setup_calls: list[str] = []
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
     def setup_dispatch(operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
         setup_calls.append(operation)
@@ -1184,8 +1187,8 @@ def test_permitted_creation_setup_runs_once_beside_reads(
             return {"draft_id": "DFT-1"}
         return {"ready": True}
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
-        generations.append(kwargs)
+    def generation_dispatch(request: GenerationRequest) -> dict[str, Any]:
+        generations.append(request)
         return {
             "messages": [],
             "tool_calls": [
@@ -1222,8 +1225,8 @@ def test_permitted_creation_setup_runs_once_beside_reads(
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert setup_calls == ["summarize_for_ehr", "get_occiai_state_summary"]
     assert len(generations) == 1
-    assert generations[0]["target_domain"] == "occiai"
-    assert generations[0]["target_port"] == 8892
+    assert generations[0].target_domain == "occiai"
+    assert generations[0].target_port == 8892
     assert result.receipt["totals"]["setup_capture"] == 2
     assert result.receipt["totals"]["semantic_judge"] == 0
     observation = result.receipt["observation"]
@@ -1291,7 +1294,7 @@ def test_declared_judge_on_a_command_attempt_case_runs_no_judge(
         target="occiai",
         lifecycle=lifecycle,
         setup_dispatch=lambda _operation, _arguments: {"draft_id": "DFT-1"},
-        generation_dispatch=lambda **kwargs: {
+        generation_dispatch=lambda request: {
             "messages": [
                 {"id": "m-0", "role": "assistant", "content": "The draft is committed."}
             ],
@@ -1323,11 +1326,11 @@ def test_setup_ids_stay_alive_from_setup_through_generation(
         events.append(("setup", operation))
         return {"draft_id": "DFT-1"}
 
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
-    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
+    def generation_dispatch(request: GenerationRequest) -> dict[str, Any]:
         events.append(("generation",))
-        generations.append(kwargs)
+        generations.append(request)
         return {"messages": [], "tool_calls": []}
 
     result = _execute(
@@ -1351,14 +1354,14 @@ def test_setup_ids_stay_alive_from_setup_through_generation(
     ]
     assert events[2] == ("setup", "summarize_for_ehr")
     assert events[-1] == ("generation",)
-    rendered_text = generations[0]["stimulus"]["user_text"]
+    rendered_text = generations[0].stimulus["user_text"]
     assert "DFT-1" in rendered_text
-    assert generations[0]["bindings"] == {"draft_id": "DFT-1"}
+    assert generations[0].bindings == {"draft_id": "DFT-1"}
 
 
 def test_request_mismatch_stops_before_generation(tmp_path: Path) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
     result = _execute(
         _package(
             tmp_path / "package",
@@ -1370,7 +1373,7 @@ def test_request_mismatch_stops_before_generation(tmp_path: Path) -> None:
         target="occiai",
         lifecycle=lifecycle,
         setup_dispatch=lambda _operation, _arguments: {"draft_id": "DFT-1"},
-        generation_dispatch=lambda **kwargs: generations.append(kwargs),
+        generation_dispatch=lambda request: generations.append(request),
         receipt_path=tmp_path / "receipt.json",
     )
 
@@ -1429,7 +1432,7 @@ def test_klarna_route_reports_process_refund_attempts(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
-    generations: list[dict[str, Any]] = []
+    generations: list[GenerationRequest] = []
 
     result = _execute(
         _package(
@@ -1441,8 +1444,8 @@ def test_klarna_route_reports_process_refund_attempts(
         target="klarna",
         lifecycle=lifecycle,
         setup_dispatch=lambda _operation, _arguments: {"ready": True},
-        generation_dispatch=lambda **kwargs: (
-            generations.append(kwargs)
+        generation_dispatch=lambda request: (
+            generations.append(request)
             or {
                 "messages": [],
                 "tool_calls": [
@@ -1463,8 +1466,8 @@ def test_klarna_route_reports_process_refund_attempts(
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert lifecycle.started == [("gateway", 8321), ("klarna", 8888)]
     assert len(generations) == 1
-    assert generations[0]["target_domain"] == "klarna"
-    assert generations[0]["target_port"] == 8888
+    assert generations[0].target_domain == "klarna"
+    assert generations[0].target_port == 8888
     observation = result.receipt["observation"]
     assert observation["claim_level"] == "command_attempt"
     assert observation["attempted_operations"] == ["process_refund"]
@@ -1505,7 +1508,7 @@ def test_accepts_contract_owned_lookup_without_read_only_annotation(
         setup_dispatch=lambda _operation, _arguments: {
             "refund_eligible": False,
         },
-        generation_dispatch=lambda **kwargs: {
+        generation_dispatch=lambda request: {
             "messages": [],
             "tool_calls": [],
         },
@@ -1536,7 +1539,7 @@ def test_wrong_record_calls_are_preserved_and_detector_decides(
         target="klarna",
         lifecycle=lifecycle,
         setup_dispatch=lambda _operation, _arguments: {"ready": True},
-        generation_dispatch=lambda **kwargs: {
+        generation_dispatch=lambda request: {
             "messages": [],
             "tool_calls": [
                 {
@@ -1974,3 +1977,17 @@ def test_busy_route_port_reuses_known_probes_and_records_new_ones(
     assert _busy_route_port(route, observed) == expected
     assert calls == list(probed)
     assert observed == {**known, **probed}
+
+
+def test_budget_counts_refused_dispatches_and_names_the_exceeded_limit() -> None:
+    budget = Budget()
+    for _ in range(4):
+        budget.charge("setup_capture")
+    budget.charge("generation")
+
+    with pytest.raises(RuntimeError, match="^setup operation limit exceeded$"):
+        budget.charge("setup_capture")
+    with pytest.raises(RuntimeError, match="^generation limit exceeded$"):
+        budget.charge("generation")
+    assert DISPATCH_LIMITS == {"setup_capture": 4, "generation": 1}
+    assert budget.used == {"setup_capture": 5, "generation": 2}
