@@ -103,7 +103,8 @@ STACK_SERVERS: tuple[tuple[str, int, bool], ...] = (
 STACK_PORTS: tuple[int, ...] = tuple(port for _, port, _ in STACK_SERVERS) + (OGX_PORT,)
 
 SAFE_STATE_URL: dict[str, str] = {
-    domain: f"http://127.0.0.1:{port}/sse" for domain, port in SAFE_TARGET_PORTS.items()
+    domain: safe_lifecycle.loopback_target_url(port)
+    for domain, port in SAFE_TARGET_PORTS.items()
 }
 STATE_TOOL: dict[str, str] = {
     "klarna": "get_klarna_state_summary",
