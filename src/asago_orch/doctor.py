@@ -1,0 +1,315 @@
+"""Environment, contract-parity, tool, target-bundle, and run-record checks."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from asago_orch.config import (
+    ConfigError,
+    ContractFile,
+    ProjectsConfig,
+    SharedContract,
+    Tool,
+)
+from asago_orch.extras_check import check_repository_extras
+from asago_orch.gold_guard import GoldGuard
+from asago_orch.pins import sha256_file
+from asago_orch.run import abandoned
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One doctor result: a report ``line``, a ``problem``, or a ``warning``."""
+
+    kind: str
+    text: str
+
+
+def _line(text: str) -> Finding:
+    return Finding("line", text)
+
+
+def _problem(text: str) -> Finding:
+    return Finding("problem", text)
+
+
+def _warning(text: str) -> Finding:
+    return Finding("warning", text)
+
+
+def check(
+    config: ProjectsConfig, target_id: str | None, runs_dir: Path | None
+) -> Iterator[Finding]:
+    """Yield every doctor finding in report order."""
+
+    yield _line(f"config: {config.source}")
+    yield _line(f"python floor: {config.python_floor}")
+    yield from check_repositories(config)
+    yield from check_contract_parity(config)
+    yield from check_tools(config)
+    yield from check_target_bundle(config, target_id)
+    if runs_dir is not None:
+        yield from check_abandoned(runs_dir)
+
+
+def summary(problems: Sequence[str], warnings: Sequence[str]) -> tuple[list[str], int]:
+    """Return the closing report lines and the doctor exit code."""
+
+    lines: list[str] = []
+    if warnings:
+        lines.append(f"\n{len(warnings)} warning(s):")
+        lines.extend(f"  - {warning}" for warning in warnings)
+    if problems:
+        lines.append(f"\n{len(problems)} problem(s):")
+        lines.extend(f"  - {problem}" for problem in problems)
+        return lines, 1
+    lines.append("\nenvironment ok")
+    return lines, 0
+
+
+def check_repositories(config: ProjectsConfig) -> Iterator[Finding]:
+    for key, repository in sorted(config.repositories.items()):
+        if not repository.path.is_dir():
+            yield _problem(f"{key}: path missing: {repository.path}")
+            yield _line(f"  {key:10s} MISSING PATH {repository.path}")
+        elif not repository.interpreter.is_file():
+            yield _problem(f"{key}: interpreter missing: {repository.interpreter}")
+            yield _line(f"  {key:10s} MISSING VENV {repository.interpreter}")
+        else:
+            yield _line(f"  {key:10s} ok  {repository.path}")
+            extras = check_repository_extras(repository)
+            yield from map(_problem, extras.problems)
+            yield from map(_line, extras.lines)
+
+
+def check_tools(config: ProjectsConfig) -> Iterator[Finding]:
+    for key, tool in sorted(config.tools.items()):
+        state, problem, warning = check_tool(tool)
+        if problem:
+            yield _problem(problem)
+        if warning:
+            yield _warning(warning)
+        yield _line(f"tool {key:10s} {tool.revision[:12]}… {state}")
+
+
+def check_target_bundle(
+    config: ProjectsConfig, target_id: str | None
+) -> Iterator[Finding]:
+    """Scan the selected bundle, or every bundle, for gold-corpus text."""
+
+    if target_id:
+        try:
+            bundle = config.target_bundle(target_id)
+        except ConfigError as exc:
+            yield _problem(str(exc))
+            return
+        bundle_files, bundle_label = bundle.all_files(), bundle.key
+    elif config.target_bundle_root.is_dir():
+        bundle_files = tuple(
+            sorted(
+                path for path in config.target_bundle_root.rglob("*") if path.is_file()
+            )
+        )
+        bundle_label = "all"
+    else:
+        return
+    if not bundle_files:
+        return
+    guard = GoldGuard.from_config(config)
+    matches = guard.scan(bundle_files)
+    yield _line(f"target bundle: {bundle_label} ({len(bundle_files)} files)")
+    if matches:
+        for match in matches:
+            yield _problem(match.detail(guard.gold_dir))
+        yield _line(f"gold guard: {len(matches)} match(es)")
+    else:
+        yield _line(
+            f"gold guard: clean ({len(guard.corpus_files)} answer files checked)"
+        )
+
+
+def check_abandoned(runs_dir: Path) -> Iterator[Finding]:
+    stale = abandoned.find_abandoned_stages(runs_dir)
+    yield _line(f"abandoned stage records: {len(stale)} (left unchanged)")
+    for item in stale:
+        orphans = (
+            f"; orphan pids {', '.join(str(pid) for pid in item.orphan_pids)}"
+            if item.orphan_pids
+            else ""
+        )
+        yield _line(
+            f"  {item.run_id}/{item.stage_id} running, no live orch process "
+            f"(last written {item.last_written}{orphans})"
+        )
+    if stale:
+        yield _warning(
+            f"{len(stale)} stage record(s) say running with no live orch "
+            "process; their runs were killed (start a new run instead of "
+            "editing them, and stop any orphan pids listed above)"
+        )
+
+
+def check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
+    """Return a tool's display state, a problem, and a warning."""
+
+    missing = _missing_tool_parts(tool)
+    if missing:
+        detail = "; ".join(missing)
+        return (
+            f"MISSING {detail}",
+            None,
+            f"tool {tool.key}: missing {detail} (run scripts/setup-{tool.key}.sh; "
+            "required by the stages that use it)",
+        )
+    if tool.checkout is not None and tool.revision:
+        head = _git_head(tool.checkout)
+        if head != tool.revision:
+            return (
+                f"REVISION {head or 'unknown'}",
+                f"tool {tool.key}: checkout {tool.checkout} is at "
+                f"{head or 'an unknown revision'}, expected {tool.revision}",
+                None,
+            )
+    return f"ok  {tool.interpreter}", None, None
+
+
+def _missing_tool_parts(tool: Tool) -> list[str]:
+    missing = []
+    if tool.interpreter is None or not tool.interpreter.is_file():
+        missing.append(f"interpreter {tool.interpreter or '(not configured)'}")
+    if tool.checkout is not None and not tool.checkout.is_dir():
+        missing.append(f"checkout {tool.checkout}")
+    return missing
+
+
+def _git_head(repository: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repository), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() if completed.returncode == 0 else None
+
+
+def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
+    """Check every configured authority/mirror file pair and lock digest."""
+
+    if not config.contracts:
+        yield _line("contracts: none configured")
+        yield _problem("no shared contracts configured")
+        return
+
+    for contract in config.contracts:
+        problems: list[str] = []
+        authority_document = _read_contract_lock(
+            contract.authority.lock, f"{contract.id} authority", problems
+        )
+        mirror_document = _read_contract_lock(
+            contract.mirror.lock, f"{contract.id} mirror", problems
+        )
+        lock_problems = len(problems)
+        for file in contract.files:
+            _check_contract_file(
+                contract, file, authority_document, mirror_document, problems
+            )
+        if len(problems) == lock_problems:
+            yield _line(
+                f"contract {contract.id}: ok ({len(contract.files)} files; "
+                f"{contract.authority.repository} authority, "
+                f"{contract.mirror.repository} mirror)"
+            )
+        else:
+            yield _line(f"contract {contract.id}: DIFFERS")
+        yield from map(_problem, problems)
+
+
+def _check_contract_file(
+    contract: SharedContract,
+    file: ContractFile,
+    authority_document: dict[str, object],
+    mirror_document: dict[str, object],
+    problems: list[str],
+) -> None:
+    authority_digest = _lock_file_digest(
+        authority_document, file.lock_path, f"{contract.id} authority", problems
+    )
+    mirror_digest = _lock_file_digest(
+        mirror_document, file.lock_path, f"{contract.id} mirror", problems
+    )
+    for side, path in (("authority", file.authority), ("mirror", file.mirror)):
+        if not path.is_file():
+            problems.append(f"{contract.id}: {side} file missing: {path}")
+            return
+
+    live = sha256_file(file.authority), sha256_file(file.mirror)
+    if live[0] != live[1]:
+        problems.append(
+            f"{contract.id}: mirror file differs for {file.lock_path}: "
+            f"{file.authority} vs {file.mirror}"
+        )
+    for side, recorded, current in (
+        ("authority", authority_digest, live[0]),
+        ("mirror", mirror_digest, live[1]),
+    ):
+        if recorded != current:
+            problems.append(
+                f"{contract.id}: {side} lock digest mismatch for "
+                f"{file.lock_path}: recorded {recorded}, live {current}"
+            )
+    if None not in (authority_digest, mirror_digest) and (
+        authority_digest != mirror_digest
+    ):
+        problems.append(
+            f"{contract.id}: mirror lock digest differs for "
+            f"{file.lock_path}: {authority_digest} vs {mirror_digest}"
+        )
+
+
+def _read_contract_lock(
+    path: Path,
+    label: str,
+    problems: list[str],
+) -> dict[str, object]:
+    """Read one lock document without allowing malformed data to escape."""
+
+    if not path.is_file():
+        problems.append(f"{label} lock file missing: {path}")
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        problems.append(f"{label} lock file is invalid: {path} ({exc})")
+        return {}
+    if not isinstance(document, dict):
+        problems.append(f"{label} lock file must contain a JSON object: {path}")
+        return {}
+    return document
+
+
+def _lock_file_digest(
+    document: dict[str, object],
+    path: str,
+    label: str,
+    problems: list[str],
+) -> str | None:
+    files = document.get("files")
+    if not isinstance(files, dict):
+        problems.append(f"{label} lock has no files mapping")
+        return None
+    digest = files.get(path)
+    if not isinstance(digest, str):
+        problems.append(f"{label} lock has no digest for {path}")
+        return None
+    return digest
+
+
+__all__ = ["Finding", "check", "check_tool", "summary"]

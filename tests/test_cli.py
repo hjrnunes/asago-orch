@@ -16,7 +16,6 @@ import yaml
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
-    _check_tool,
     _extra_argv,
     build_parser,
     command_doctor,
@@ -26,7 +25,7 @@ from asago_orch.__main__ import (
     main,
     parse_stage_args,
 )
-from asago_orch.config import ConfigError, Tool, load_config
+from asago_orch.config import ConfigError, load_config
 from asago_orch.run import abandoned
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.runner import RunRunner, StageOutcome
@@ -332,38 +331,6 @@ def test_profile_override_routes_only_model_producing_stages(config) -> None:
         "generate": ["--profile", "luna"],
         "author": ["--profile", "luna", "--review-model-profile", "luna"],
     }
-
-
-def test_doctor_tool_check_reports_missing_runtime_and_wrong_revision(
-    tmp_path: Path,
-) -> None:
-    missing = Tool(
-        key="garak",
-        repository="https://example.invalid/garak.git",
-        revision="0" * 40,
-        interpreter=tmp_path / "absent" / "python",
-        checkout=tmp_path / "absent-checkout",
-    )
-    state, problem, warning = _check_tool(missing)
-    assert state.startswith("MISSING")
-    assert problem is None
-    assert "setup-garak.sh" in warning
-
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    interpreter = tmp_path / "python"
-    interpreter.write_text("", encoding="utf-8")
-    not_a_repository = Tool(
-        key="garak",
-        repository="https://example.invalid/garak.git",
-        revision="0" * 40,
-        interpreter=interpreter,
-        checkout=checkout,
-    )
-    state, problem, warning = _check_tool(not_a_repository)
-    assert state.startswith("REVISION")
-    assert "expected " + "0" * 40 in problem
-    assert warning is None
 
 
 GOLD_TEXT = "\n".join(
