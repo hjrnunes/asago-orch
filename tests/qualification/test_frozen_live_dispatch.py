@@ -564,6 +564,43 @@ def test_state_creating_setup_outside_setup_permissions_is_rejected(
     assert lifecycle.started == []
 
 
+@pytest.mark.parametrize(
+    ("setup", "setup_permissions", "reason"),
+    [
+        (
+            [{"operation": "get_reservation", "arguments": {}}],
+            [],
+            "setup_permission_undeclared",
+        ),
+        (
+            [{"operation": "get_reservation", "arguments": "RES-201"}],
+            None,
+            "setup_invalid",
+        ),
+    ],
+)
+def test_setup_failing_the_permission_rule_is_rejected_before_services(
+    tmp_path: Path,
+    setup: list[dict[str, Any]],
+    setup_permissions: list[str] | None,
+    reason: str,
+) -> None:
+    lifecycle = FakeLifecycle()
+    package = _package(
+        tmp_path / "package", setup=setup, setup_permissions=setup_permissions
+    )
+    result = _execute(
+        package,
+        target="airbnb",
+        lifecycle=lifecycle,
+    )
+
+    assert result.status is FrozenLiveDispatchStatus.FAILED
+    assert result.incomplete_reason == reason
+    assert result.receipt["live_dispatch"]["declared_setup"] == setup
+    assert lifecycle.started == []
+
+
 def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
     tmp_path: Path,
 ) -> None:
