@@ -7,7 +7,6 @@ of an error.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -25,7 +24,7 @@ from asago_orch.qualification.runtime_bindings import (
     RuntimeBinding,
     resolve_bindings,
 )
-from asago_orch.run.execute import PACKAGE_MANIFEST, _receipt_fields
+from asago_orch.run.receipts import PACKAGE_MANIFEST, read_receipt
 
 TOOL_CLAIM_LEVEL = "command_attempt"
 RESPONSE_CLAIM_LEVEL = "reply"
@@ -607,11 +606,8 @@ def load_execution(
         available=True, counts=counts if isinstance(counts, Mapping) else {}
     )
     for scenario_id in scenario_ids:
-        path = execute_output / scenario_id / "receipt.json"
-        receipt = read_json(path)
-        if isinstance(receipt, Mapping):
-            fields = _receipt_fields(receipt)
-            fields["receipt_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        fields = read_receipt(execute_output / scenario_id)
+        if fields is not None:
             evidence.receipts[scenario_id] = fields
     return evidence
 
