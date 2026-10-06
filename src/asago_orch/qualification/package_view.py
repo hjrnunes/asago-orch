@@ -113,11 +113,10 @@ def runtime_contract(
     for candidate in (
         inputs.get("runtime_contract") if isinstance(inputs, dict) else None,
         plan.get("runtime_contract") if isinstance(plan, dict) else None,
-        manifest_capabilities,
     ):
         if isinstance(candidate, dict):
             return candidate
-    return {}
+    return manifest_capabilities
 
 
 def supplied_fact_values(inputs: Any) -> dict[str, Any]:

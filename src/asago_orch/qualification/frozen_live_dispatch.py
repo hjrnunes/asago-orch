@@ -1130,7 +1130,7 @@ def _setup_permission_failure(package: ArtifactPackage) -> str | None:
         _validate_setup(view.setup, inventory, view.runtime_contract)
     except SetupError as exc:
         return exc.code
-    except (AttributeError, TypeError):
+    except TypeError:
         return "setup_invalid"
     return None
 

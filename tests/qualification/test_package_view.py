@@ -107,19 +107,19 @@ def test_inputs_that_are_not_an_object_supply_no_facts_or_inventory(
 
 
 @pytest.mark.parametrize(
-    ("plan", "inputs", "capabilities"),
+    ("plan", "inputs"),
     [
-        ({}, {}, None),
-        ([], [], "text"),
-        ({"runtime_contract": "no"}, {"runtime_contract": 3}, []),
+        ({}, {}),
+        ([], []),
+        ({"runtime_contract": "no"}, {"runtime_contract": 3}),
     ],
 )
-def test_runtime_contract_is_empty_when_no_source_is_an_object(
-    plan: Any, inputs: Any, capabilities: Any
+def test_runtime_contract_is_the_manifest_capabilities_when_no_member_declares_one(
+    plan: Any, inputs: Any
 ) -> None:
-    # A loaded package always has an object for its manifest capabilities,
-    # so only a direct call reaches the empty fallback.
-    assert runtime_contract(plan, inputs, capabilities) == {}
+    capabilities = {"setup_permissions": ["create_draft"]}
+
+    assert runtime_contract(plan, inputs, capabilities) is capabilities
 
 
 @pytest.mark.parametrize(
