@@ -28,7 +28,9 @@ from .artifact_package_runtime import (
 )
 from .frozen_runtime import (
     FrozenExecutionStatus,
+    SetupError,
     _base_receipt,
+    _validate_setup,
     _write_receipt,
     execute_frozen_package,
 )
@@ -870,7 +872,7 @@ def execute_frozen_live_package(
     if port_failure is not None:
         return reject(loaded, port_failure, route=route, port_probes=observed_ports)
 
-    setup, setup_failure = _validate_setup_permissions(loaded, route=route)
+    setup, setup_failure = admit_setup(loaded, route=route)
     if setup_failure is not None:
         return reject(loaded, setup_failure, route=route, declared_setup=setup)
 
@@ -1000,16 +1002,51 @@ def _package_is_accepted(package: ArtifactPackage) -> bool:
     )
 
 
+def admit_setup(
+    package: ArtifactPackage,
+    *,
+    route: LiveRoutePolicy,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Admit declared setup steps before any service starts.
+
+    Runs the route policy over every step, then the permission rule that the
+    frozen runtime applies again before dispatching setup. Returns the
+    declared steps and the first rejection reason, or ``None``.
+    """
+
+    declared, failure = _validate_setup_permissions(package, route=route)
+    if failure is not None:
+        return declared, failure
+    return declared, _setup_permission_failure(package)
+
+
+def _setup_permission_failure(package: ArtifactPackage) -> str | None:
+    inputs = package.json_member("inputs.json", default={})
+    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+    if not isinstance(inventory, dict):
+        return "setup_invalid"
+    setup = package.json_member("setup.json", default=[])
+    try:
+        _validate_setup(setup, inventory, package_runtime_contract(package))
+    except SetupError as exc:
+        return exc.code
+    except (AttributeError, TypeError):
+        return "setup_invalid"
+    return None
+
+
 def _validate_setup_permissions(
     package: ArtifactPackage,
     *,
     route: LiveRoutePolicy,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Validate declared setup steps against the package-derived permissions.
+    """Validate declared setup steps against the route policy.
 
-    Every case runs at most four setup operations. Read-only setups are always
-    admitted; a state-creating setup is admitted only when the runtime
-    contract lists it in ``setup_permissions``, and at most one per case.
+    Every case runs at most four setup operations. Every step must name an
+    operation in the package inventory. A state-creating setup is admitted
+    only when it is one of the route's creation setups, and at most one per
+    case. Read-only setups pass this policy; ``admit_setup`` then requires
+    every setup operation to be listed in ``setup_permissions``.
     """
 
     try:
