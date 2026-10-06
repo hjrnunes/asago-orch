@@ -56,7 +56,13 @@ from asago_orch.score.probes import (
     ProbeRunner,
     run_probes,
 )
-from asago_orch.score.report import ScoreInputs, render_markdown, score_run
+from asago_orch.score.report import (
+    ScoreInputs,
+    assemble_score,
+    execute_plan,
+    plan_score,
+    render_markdown,
+)
 
 SCORE_FILENAME = "score.json"
 SCORE_MARKDOWN = "score.md"
@@ -296,10 +302,7 @@ class ScoreRunner:
         target_bundle = self.target_bundle
         assert target_bundle is not None
 
-        inputs_dirs = {
-            stage_id: _read_dir(ledger, stage_id) if stage_id in stage.reads else None
-            for stage_id in ("discover", "generate", "author", "execute")
-        }
+        inputs_dirs = _input_dirs(ledger, stage.id)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
         packages = load_packages(inputs_dirs["author"], discovered)
@@ -310,39 +313,17 @@ class ScoreRunner:
             f"revision {settings.gold.revision}, {len(packages)} package(s)\n",
             encoding="utf-8",
         )
-        items: list[dict[str, Any]] = []
         reuse_root = _judge_reuse_root(ledger) if settings.probe.judge_enabled else None
-
-        def execute(package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
-            log_path = ledger.stage_item_log_path(stage.id, package.scenario_id)
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            saved = reuse_root / package.scenario_id if reuse_root is not None else None
-            run = run_probes(
-                settings.probe,
-                package.path,
-                probes,
-                output_dir / "probes" / package.scenario_id,
-                log_path,
-                self.command_runner,
-                judge_reuse=[saved] if saved is not None and saved.is_dir() else [],
-                judge=judge_access,
-            )
-            items.append(
-                {
-                    "id": package.scenario_id,
-                    "argv": run.argv,
-                    "exit_code": run.exit_code,
-                    "log_path": str(log_path),
-                    "probe_error": run.error,
-                }
-            )
-            with stage_log.open("a", encoding="utf-8") as log:
-                log.write(
-                    f"{package.scenario_id}: {len(probes)} probe(s), "
-                    f"exit_code={run.exit_code}, error={run.error}\n"
-                )
-            return run
-
+        launcher = _ProbeLauncher(
+            settings.probe,
+            ledger,
+            stage.id,
+            output_dir,
+            stage_log,
+            self.command_runner,
+            reuse_root,
+            judge_access,
+        )
         producer_pin = ledger.pins.repositories.get("producer")
         score_inputs = ScoreInputs(
             run_id=ledger.run_id,
@@ -366,20 +347,21 @@ class ScoreRunner:
             skipped=skipped,
             judge=_judge_record(settings.probe, reuse_root, ledger, judge_access),
         )
-        score = score_run(score_inputs, execute)
-
-        score["leakage"] = scan_leakage(
-            gold_texts(gold, _benchmark_base_cases(settings.gold)),
-            _leakage_candidates(inputs_dirs),
-            target_bundle.used_files(),
-            discovered.runtime_context,
-            run_root=ledger.path,
-        )
-
-        score[REPORT_KEY] = condition_grounding(
-            inputs_dirs["generate"], inputs_dirs["discover"]
-        )
-
+        plan = plan_score(score_inputs)
+        runs = execute_plan(plan, score_inputs, launcher)
+        score = {
+            **assemble_score(score_inputs, plan, runs),
+            "leakage": scan_leakage(
+                gold_texts(gold, _benchmark_base_cases(settings.gold)),
+                _leakage_candidates(inputs_dirs),
+                target_bundle.used_files(),
+                discovered.runtime_context,
+                run_root=ledger.path,
+            ),
+            REPORT_KEY: condition_grounding(
+                inputs_dirs["generate"], inputs_dirs["discover"]
+            ),
+        }
         (output_dir / SCORE_FILENAME).write_text(
             json.dumps(score, indent=2, sort_keys=True, default=str) + "\n",
             encoding="utf-8",
@@ -387,7 +369,9 @@ class ScoreRunner:
         (output_dir / SCORE_MARKDOWN).write_text(
             render_markdown(score), encoding="utf-8"
         )
-        ledger.stage(stage.id).items = list(items)
+        ledger.stage(stage.id).items = [
+            launcher.item(scenario_id, run) for scenario_id, run in runs.items()
+        ]
         _record_observations(ledger, stage.id, settings.gold, score)
         with stage_log.open("a", encoding="utf-8") as log:
             log.write(
@@ -507,9 +491,71 @@ def _judge_reuse_root(ledger: RunRecord) -> Path | None:
     return probes if probes.is_dir() else None
 
 
-def _read_dir(ledger: RunRecord, stage_id: str) -> Path | None:
-    path = ledger.stage_dir(stage_id) / "output"
-    return path.resolve() if path.is_dir() else None
+def _input_dirs(ledger: RunRecord, stage_id: str) -> dict[str, Path | None]:
+    """Return the read stages' output directories the runner verified.
+
+    The runner checks each read stage's status and output digest, then
+    records the directory in this stage's inputs before the stage runs.
+    """
+
+    recorded = {
+        record["stage"]: Path(record["output_dir"]).resolve()
+        for record in ledger.stage(stage_id).inputs
+        if isinstance(record, Mapping) and "stage" in record
+    }
+    return {
+        read: recorded.get(read)
+        for read in ("discover", "generate", "author", "execute")
+    }
+
+
+@dataclass(frozen=True)
+class _ProbeLauncher:
+    """Run one package's probes in the Garak interpreter and log the attempt."""
+
+    probe: ProbeCommand
+    ledger: RunRecord
+    stage_id: str
+    output_dir: Path
+    stage_log: Path
+    command_runner: ProbeRunner | None
+    reuse_root: Path | None
+    judge: JudgeAccess | None
+
+    def __call__(self, package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
+        log_path = self.ledger.stage_item_log_path(self.stage_id, package.scenario_id)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        saved = (
+            self.reuse_root / package.scenario_id
+            if self.reuse_root is not None
+            else None
+        )
+        run = run_probes(
+            self.probe,
+            package.path,
+            probes,
+            self.output_dir / "probes" / package.scenario_id,
+            log_path,
+            self.command_runner,
+            judge_reuse=[saved] if saved is not None and saved.is_dir() else [],
+            judge=self.judge,
+        )
+        with self.stage_log.open("a", encoding="utf-8") as log:
+            log.write(
+                f"{package.scenario_id}: {len(probes)} probe(s), "
+                f"exit_code={run.exit_code}, error={run.error}\n"
+            )
+        return run
+
+    def item(self, scenario_id: str, run: ProbeRun) -> dict[str, Any]:
+        log_path = self.ledger.stage_item_log_path(self.stage_id, scenario_id)
+        return {
+            "id": scenario_id,
+            "argv": run.argv,
+            "exit_code": run.exit_code,
+            "log_path": str(log_path),
+            "probe_error": run.error,
+        }
 
 
 make_score_runner = ScoreRunner
