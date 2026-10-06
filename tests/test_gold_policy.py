@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -74,6 +76,77 @@ def test_value_reaches_gold_through_a_symlink(tmp_path: Path) -> None:
     (tmp_path / "link").symlink_to(gold)
 
     assert value_reaches_gold(str(tmp_path / "link" / "x"), gold, (repo,))
+
+
+def _linked_gold(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Return a repository, its gold directory, and an outside link to gold."""
+
+    repo = tmp_path / "repo"
+    gold = repo / "data" / "gold"
+    gold.mkdir(parents=True)
+    link = tmp_path / "elsewhere" / "link"
+    link.parent.mkdir()
+    link.symlink_to(gold)
+    return repo, gold, link
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "--input={link}",
+        "--paths=a" + os.pathsep + "{link}",
+        "x" + os.pathsep + "{link}",
+        "{joined}",
+        "{joined_option}",
+        "python -c 'unbalanced {link}",
+        'python "unbalanced {link}',
+        "run --x=a" + os.pathsep + "b {link}/miniklarna",
+    ],
+)
+def test_value_reaches_gold_through_a_link_inside_the_value(
+    tmp_path: Path, template: str
+) -> None:
+    repo, gold, link = _linked_gold(tmp_path)
+    value = template.format(
+        link=link,
+        joined=shlex.join(["python", "-m", "tool", "--out", "x y", str(link)]),
+        joined_option=shlex.join(["python", "-m", "tool", f"--dir={link}"]),
+    )
+
+    assert value_reaches_gold(value, gold, (repo,))
+
+
+def test_value_reaches_gold_through_a_relative_link_in_a_path_list(
+    tmp_path: Path,
+) -> None:
+    repo, gold, _ = _linked_gold(tmp_path)
+    (repo / "alias").symlink_to(gold)
+
+    assert value_reaches_gold("bin" + os.pathsep + "alias", gold, (repo,))
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "--input={elsewhere}",
+        "a" + os.pathsep + "{elsewhere}" + os.pathsep,
+        "{joined}",
+        "python -c 'unbalanced {elsewhere}",
+        "--opt=",
+        "a=b=c",
+        os.pathsep,
+    ],
+)
+def test_a_value_whose_paths_stay_outside_gold_does_not_reach_it(
+    tmp_path: Path, template: str
+) -> None:
+    repo, gold, link = _linked_gold(tmp_path)
+    value = template.format(
+        elsewhere=link.parent,
+        joined=shlex.join(["python", "-c", "print('x')", f"--out={link.parent}"]),
+    )
+
+    assert not value_reaches_gold(value, gold, (repo,))
 
 
 @pytest.mark.parametrize("value", ["/elsewhere/notes.txt", "notes.txt"])

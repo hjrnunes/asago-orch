@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -930,6 +932,69 @@ def test_runtime_gold_leak_blocks_subprocess_before_it_runs(
     assert run.stage("generate").failure["kind"] == "gold_leak"
     assert "gold" in run.stage("generate").failure["detail"]
     assert not marker.exists()
+
+
+def _gold_link(tmp_path: Path, config) -> Path:
+    config.gold_dir.mkdir(parents=True, exist_ok=True)
+    link = tmp_path / "links" / "gold"
+    link.parent.mkdir()
+    link.symlink_to(config.gold_dir)
+    return link
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["--input={link}", "--paths=a" + os.pathsep + "{link}/miniklarna"],
+)
+def test_runtime_gold_leak_blocks_a_link_inside_a_stage_argument(
+    tmp_path: Path, template: str
+) -> None:
+    _, config = _load_fake(tmp_path)
+    link = _gold_link(tmp_path, config)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(
+        config, run, extra_argv={"generate": [template.format(link=link)]}
+    ).execute(to_stage="generate")
+
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").failure["kind"] == "gold_leak"
+    assert run.stage("generate").failure["detail"] == (
+        "stage 'generate' cannot access the configured gold directory"
+    )
+
+
+def test_runtime_gold_leak_blocks_a_link_inside_a_planned_command(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "discover", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    link = _gold_link(tmp_path, config)
+    calls: list[str] = []
+
+    def discover(stage, ledger):
+        calls.append(stage.id)
+
+    discover.plan_argv = lambda stage, ledger: (  # type: ignore[attr-defined]
+        shlex.join(["python", "-m", "scan", f"--dir={link}"]),
+    )
+    run = _ledger(config, tmp_path)
+
+    planned = RunRunner(config, run, in_process={"discover": discover}).plan()
+    result = RunRunner(config, run, in_process={"discover": discover}).execute()
+
+    assert planned[0].status == "blocked"
+    assert result.blocked == ("discover",)
+    assert run.stage("discover").failure["kind"] == "gold_leak"
+    assert calls == []
 
 
 def test_content_gold_guard_blocks_upstream_answer_before_authoring(
