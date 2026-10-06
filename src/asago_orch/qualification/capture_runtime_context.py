@@ -1580,8 +1580,8 @@ def _text_search_plan(
             },
             (selection.query_diagnostic,),
         )
-    if selection.query_selection is None:
-        return _TextSearchPlan(metadata)
+    # A selection without a text search always carries a diagnostic.
+    assert selection.query_selection is not None
     try:
         observed_tool = _exact_live_tool(tools, selection.query_selection["resource"])
     except Exception as error:
