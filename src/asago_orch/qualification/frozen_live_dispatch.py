@@ -8,12 +8,13 @@ transport edge; it also runs the Garak detectors on the attempt it generates.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
 import re
 import signal
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -585,7 +586,18 @@ class _DispatchSession:
             declared_setup=declared_setup,
         )
 
-    def start_services(self) -> None:
+    @contextlib.contextmanager
+    def running_services(self) -> Iterator[None]:
+        """Start the gateway and target; stop what the run left running."""
+
+        try:
+            self._start_services()
+            yield
+        finally:
+            if self.identities and not self.cleanup_called:
+                self.cleanup_result = self._lifecycle_cleanup(self.identities)
+
+    def _start_services(self) -> None:
         route = self.route
         for service, port in (
             ("gateway", route.gateway_port),
@@ -616,10 +628,6 @@ class _DispatchSession:
         self.cleanup_called = True
         self.cleanup_result = self._lifecycle_cleanup(captured)
         return self.cleanup_result
-
-    def cleanup_uncollected(self) -> None:
-        if self.identities and not self.cleanup_called:
-            self.cleanup_result = self._lifecycle_cleanup(self.identities)
 
     def bounded_setup(
         self, operation: str, arguments: dict[str, Any]
@@ -964,18 +972,18 @@ def execute_frozen_live_package(
         model=model,
     )
     try:
-        session.start_services()
-        execution = execute_frozen_package(
-            loaded,
-            setup_dispatch=session.bounded_setup,
-            generation_dispatch=session.bounded_generation,
-            discovery_records=discovery_records,
-            receipt_path=receipt_path,
-            service_identities=session.identities,
-            cleanup=session.cleanup_captured,
-            service_revisions=service_revisions,
-            port_probes=observed_ports,
-        )
+        with session.running_services():
+            execution = execute_frozen_package(
+                loaded,
+                setup_dispatch=session.bounded_setup,
+                generation_dispatch=session.bounded_generation,
+                discovery_records=discovery_records,
+                receipt_path=receipt_path,
+                service_identities=session.identities,
+                cleanup=session.cleanup_captured,
+                service_revisions=service_revisions,
+                port_probes=observed_ports,
+            )
     except Exception as exc:  # pragma: no cover - lifecycle boundary
         execution = None
         receipt = _lifecycle_failure_receipt(
@@ -986,8 +994,6 @@ def execute_frozen_live_package(
             discovery_records=discovery_records,
             observed_ports=observed_ports,
         )
-    finally:
-        session.cleanup_uncollected()
 
     if execution is not None:
         receipt = execution.receipt

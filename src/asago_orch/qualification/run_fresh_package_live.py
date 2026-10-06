@@ -641,17 +641,12 @@ def _write_preflight(run_dir: Path | None, record: dict[str, Any]) -> str | None
     return str(path)
 
 
-def _write_port_rejection_receipt(
-    run_dir: Path | None,
-    request: PreServiceRequest,
-    rejection: PreflightRejected,
-) -> None:
-    """Preserve busy-port evidence in a receipt as well as preflight.json."""
+def _port_rejection_receipt(
+    request: PreServiceRequest, rejection: PreflightRejected
+) -> dict[str, Any]:
+    """Return the not-started receipt that records a busy port."""
 
-    if run_dir is None or not rejection.reason.startswith("port_in_use:"):
-        return
-    package = getattr(rejection, "package", None)
-    receipt = _base_receipt(package, None)
+    receipt = _base_receipt(getattr(rejection, "package", None), None)
     receipt.update(
         {
             "status": "failed",
@@ -674,13 +669,18 @@ def _write_port_rejection_receipt(
             },
         }
     )
-    write_private_json(run_dir.expanduser().resolve() / "receipt.json", receipt)
+    return receipt
 
 
 def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) -> int:
     record = _rejection_record(request, rejection)
     written = _write_preflight(request.run_dir, record)
-    _write_port_rejection_receipt(request.run_dir, request, rejection)
+    # A busy port keeps its evidence in a receipt as well as preflight.json.
+    if request.run_dir is not None and rejection.reason.startswith("port_in_use:"):
+        receipt = _port_rejection_receipt(request, rejection)
+        write_private_json(
+            request.run_dir.expanduser().resolve() / "receipt.json", receipt
+        )
     print(json.dumps(record, sort_keys=True, indent=2))
     print(
         f"preflight rejected: {rejection}"
