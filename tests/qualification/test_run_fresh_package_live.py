@@ -66,7 +66,7 @@ def _package(
     operations: list[dict[str, Any]] | None = None,
     judge: dict[str, Any] | None = None,
     facts: list[dict[str, Any]] | None = None,
-    bindings: list[dict[str, Any]] | None = None,
+    bindings: Any = None,
     prerequisites: list[dict[str, Any]] | None = None,
     user_text: str = "Please refund order ORD-102 for customer CUST001.",
     history: Any | None = None,
@@ -741,6 +741,8 @@ def test_unsupported_declarations_fail_preflight_as_capability_gaps(
             {"history": [{"role": "assistant", "content": "{{missing}}"}]},
             "binding_invalid",
         ),
+        ({"bindings": {"name": "not-a-list"}}, "binding_invalid"),
+        ({"bindings": ["not-an-object"]}, "binding_invalid"),
     ],
 )
 @pytest.mark.parametrize("preflight_only", [True, False])
