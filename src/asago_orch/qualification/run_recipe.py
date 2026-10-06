@@ -74,8 +74,6 @@ build_safe_gateway_config = _SAFE_LIFECYCLE.build_safe_gateway_config
 capture_process_identity = _SAFE_LIFECYCLE.capture_process_identity
 load_persisted_identity = _SAFE_LIFECYCLE.load_persisted_identity
 probe_ports = _SAFE_LIFECYCLE.probe_ports
-safe_gateway_service = _SAFE_LIFECYCLE.safe_gateway_service
-safe_target_service = _SAFE_LIFECYCLE.safe_target_service
 start_safe_service = _SAFE_LIFECYCLE.start_safe_service
 stop_safe_service = _SAFE_LIFECYCLE.stop_safe_service
 OGX_PORT = SAFE_GATEWAY_PORT
@@ -189,20 +187,15 @@ def _wait_for_process_exit(
 
 
 def _safe_component_service(args: argparse.Namespace) -> SafeService:
-    target_root = args.mini_agents_root or mini_agents_root()
+    topology = TargetTopology(args.mini_agents_root or mini_agents_root())
     if args.component == "gateway":
-        return safe_gateway_service(
+        return topology.gateway_service(
             gateway_config=args.state_dir / "gateway-safe.yaml",
             port=args.port,
-            target_root=target_root,
         )
     if args.domain is None:
         raise ValueError("target safe lifecycle requires --domain")
-    return safe_target_service(
-        args.domain,
-        port=args.port,
-        target_root=target_root,
-    )
+    return topology.target_service(args.domain, port=args.port)
 
 
 def _safe_service_identity_env(
