@@ -472,6 +472,20 @@ class ProjectsConfig:
 
         return TargetBundle.load(self.target_bundle_root, key)
 
+    def garak_tool(self, stage: str) -> Tool:
+        """Return the pinned Garak tool, or raise naming the stage that needs it."""
+
+        garak = self.tools.get("garak")
+        if garak is None:
+            raise ConfigError(f"{stage} requires tools.garak in the configuration")
+        if garak.checkout is None or garak.interpreter is None:
+            raise ConfigError(
+                f"{stage} requires tools.garak.checkout and tools.garak.interpreter"
+            )
+        if not garak.revision:
+            raise ConfigError(f"{stage} requires tools.garak.revision")
+        return garak
+
     def interpreter_for(self, key: str) -> str:
         """Resolve a ``{python:key}`` placeholder for a repository or a tool."""
 

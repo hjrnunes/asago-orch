@@ -9,10 +9,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
-import yaml
 from openai import OpenAI, RateLimitError
 from pydantic import BaseModel
 
+from .model_profiles import profile_lookup
 from .strict_json_schema import nullable_optional_fields, to_openai_strict_schema
 
 _T = TypeVar("_T", bound=BaseModel)
@@ -362,13 +362,7 @@ def resolve_llm_client_from_profile(
     """Build a client from the producer's explicit model-profile file."""
 
     path = Path(profiles_file)
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(document, Mapping):
-        raise ValueError(f"{path} is not a profile mapping")
-    lookup = document.get("profiles")
-    if not isinstance(lookup, Mapping):
-        lookup = document
-    settings = lookup.get(profile_name)
+    settings = profile_lookup(path).get(profile_name)
     if not isinstance(settings, Mapping):
         raise ValueError(f"profile {profile_name!r} is missing from {path}")
     return LLMClient(**dict(settings)), profile_name

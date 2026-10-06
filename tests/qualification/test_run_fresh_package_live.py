@@ -12,6 +12,7 @@ import os
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1516,3 +1517,17 @@ def test_capture_record_skips_empty_indexes(tmp_path: Path) -> None:
     assert receipt["launcher_capture_files"] == {}
     assert not (tmp_path / "run" / "generation-capture-index.json").exists()
     assert not capture.detection_dir.exists()
+
+
+def test_execute_and_score_do_not_import_the_legacy_stack_recipe() -> None:
+    code = (
+        "import sys, asago_orch.qualification.run_fresh_package_live, "
+        "asago_orch.run.score; "
+        "print(','.join(sorted(m for m in sys.modules "
+        "if m.endswith(('.run_recipe', '.stack_cleanup')))))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout.strip() == ""

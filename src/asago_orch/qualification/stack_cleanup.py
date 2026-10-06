@@ -26,7 +26,6 @@ import json
 import os
 import re
 import signal
-import socket
 import subprocess
 import time
 from collections.abc import Callable, Sequence
@@ -36,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from .safe_lifecycle import SAFE_PORTS, UNSAFE_PORTS, _process_cwd
+from .safe_lifecycle import port_is_listening as default_port_is_listening
 
 CLEANUP_SCHEMA = "stack-cleanup-record-v1"
 CLEANUP_RECORD_FILENAME = "stack-cleanup.json"
@@ -212,14 +212,6 @@ def _identity_unchanged(identity: dict[str, Any], pid: int) -> bool:
         or not isinstance(mission_path, str)
         or current_cwd != mission_path
     )
-
-
-def default_port_is_listening(
-    port: int, host: str = "127.0.0.1", timeout: float = 0.25
-) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        return sock.connect_ex((host, port)) == 0
 
 
 def default_wait_ports_closed(
