@@ -76,6 +76,22 @@ def test_value_reaches_gold_through_a_symlink(tmp_path: Path) -> None:
     assert value_reaches_gold(str(tmp_path / "link" / "x"), gold, (repo,))
 
 
+@pytest.mark.parametrize("value", ["/elsewhere/notes.txt", "notes.txt"])
+def test_a_value_that_cannot_be_resolved_does_not_reach_gold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    repo = tmp_path / "repo"
+    gold = repo / "data" / "gold"
+    gold.mkdir(parents=True)
+
+    def unresolvable(self: Path, strict: bool = False) -> Path:
+        raise OSError("cannot resolve")
+
+    monkeypatch.setattr(Path, "resolve", unresolvable)
+
+    assert not value_reaches_gold(value, gold, (repo,))
+
+
 @pytest.mark.parametrize(
     ("exc", "kind"),
     [
