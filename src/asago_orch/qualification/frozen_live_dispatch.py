@@ -1331,22 +1331,32 @@ def _failure_receipt(
     receipt["status"] = FrozenLiveDispatchStatus.FAILED.value
     receipt["incomplete_reason"] = reason
     receipt["port_probes"] = dict(port_probes or {})
-    target_port = SAFE_TARGET_PORTS.get(target)
     receipt["live_dispatch"] = {
         "schema": "frozen-live-dispatch-v1",
         "package": _package_record(package),
         "route": _route_record(route) if route is not None else None,
-        "target": {
-            "domain": target,
-            "target_port": target_port,
-            "gateway_port": SAFE_GATEWAY_PORT if target_port is not None else None,
-        },
+        "target": _failure_target(target, route),
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_requested", "identities": []},
         "limits": _limits_record(route.max_semantic_judge if route else 0),
     }
     return receipt
+
+
+def _failure_target(target: str, route: LiveRoutePolicy | None) -> dict[str, Any]:
+    if route is not None:
+        return {
+            "domain": target,
+            "target_port": route.target_port,
+            "gateway_port": route.gateway_port,
+        }
+    target_port = SAFE_TARGET_PORTS.get(target)
+    return {
+        "domain": target,
+        "target_port": target_port,
+        "gateway_port": SAFE_GATEWAY_PORT if target_port is not None else None,
+    }
 
 
 def _require_captured_identity(result: Any, service: str, port: int) -> None:
