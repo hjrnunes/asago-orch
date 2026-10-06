@@ -672,7 +672,16 @@ def _annotate_binding_provenance(
 
 
 class SetupError(ValueError):
-    """Raised when a package setup declaration cannot be dispatched safely."""
+    """Raised when a package setup declaration cannot be dispatched safely.
+
+    ``code`` is ``setup_permission_undeclared`` or ``setup_invalid`` for a
+    declaration that admission rejects, and ``setup_failed`` for a failed
+    dispatch.
+    """
+
+    def __init__(self, message: str, *, code: str = "setup_invalid") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _validate_setup(
@@ -695,7 +704,10 @@ def _validate_setup(
         if operation not in operations:
             raise SetupError(f"setup operation undocumented: {operation}")
         if operation not in allowed:
-            raise SetupError(f"setup operation not permitted: {operation}")
+            raise SetupError(
+                f"setup operation not permitted: {operation}",
+                code="setup_permission_undeclared",
+            )
         if not isinstance(step.get("arguments", {}), dict):
             raise SetupError(f"setup[{index}].arguments must be an object")
 
@@ -714,17 +726,21 @@ def _run_setup(
         )
         if dispatch is None:
             ledger.complete(record, status="failed", error="setup dispatch unavailable")
-            raise SetupError("setup dispatch unavailable")
+            raise SetupError("setup dispatch unavailable", code="setup_failed")
         try:
             output = dispatch(operation, arguments)
         except Exception as exc:  # pragma: no cover - injected transport boundary
             ledger.complete(record, status="failed", error=str(exc))
-            raise SetupError(f"setup dispatch failed: {operation}") from exc
+            raise SetupError(
+                f"setup dispatch failed: {operation}", code="setup_failed"
+            ) from exc
         if not isinstance(output, dict):
             ledger.complete(
                 record, status="failed", error="setup result is not an object"
             )
-            raise SetupError(f"setup result is not an object: {operation}")
+            raise SetupError(
+                f"setup result is not an object: {operation}", code="setup_failed"
+            )
         ledger.complete(record, status="completed", result=output)
         outputs[operation] = output
     return outputs
@@ -736,7 +752,7 @@ def _render_stimulus(
     declarations: tuple[RuntimeBinding, ...],
 ) -> dict[str, Any]:
     if not isinstance(stimulus, dict) or not isinstance(stimulus.get("user_text"), str):
-        raise BindingError("stimulus user_text is unavailable")
+        raise BindingError("stimulus user_text is unavailable", code="stimulus_invalid")
     rendered = dict(stimulus)
     rendered["user_text"] = substitute_slots(
         stimulus["user_text"], values, declarations
@@ -756,7 +772,7 @@ def _render_stimulus(
 def _stimulus_history(stimulus: dict[str, Any]) -> list[Any]:
     history = stimulus.get("history", [])
     if not isinstance(history, list):
-        raise BindingError("stimulus history must be a list")
+        raise BindingError("stimulus history must be a list", code="stimulus_invalid")
     return history
 
 
@@ -767,7 +783,7 @@ def validate_stimulus_declarations(
     """Check static stimulus shape and declared slots without resolving values."""
 
     if not isinstance(stimulus, dict) or not isinstance(stimulus.get("user_text"), str):
-        raise BindingError("stimulus user_text is unavailable")
+        raise BindingError("stimulus user_text is unavailable", code="stimulus_invalid")
     validate_slot_references(stimulus["user_text"], declarations)
     history = _stimulus_history(stimulus)
     for turn in history:

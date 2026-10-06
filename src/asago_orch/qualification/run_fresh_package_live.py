@@ -305,9 +305,7 @@ def _validate_stimulus(package: Any, binding_declarations: tuple[Any, ...]) -> N
         validate_stimulus_declarations(stimulus, binding_declarations)
     except BindingError as exc:
         reason = (
-            "stimulus_invalid"
-            if str(exc).startswith("stimulus ")
-            else "binding_invalid"
+            "stimulus_invalid" if exc.code == "stimulus_invalid" else "binding_invalid"
         )
         raise CapabilityGap(reason) from None
 

@@ -1029,9 +1029,7 @@ def _setup_permission_failure(package: ArtifactPackage) -> str | None:
     try:
         _validate_setup(setup, inventory, package_runtime_contract(package))
     except SetupError as exc:
-        if str(exc).startswith("setup operation not permitted:"):
-            return "setup_permission_undeclared"
-        return "setup_invalid"
+        return exc.code
     except (AttributeError, TypeError):
         return "setup_invalid"
     return None
