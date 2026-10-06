@@ -997,6 +997,165 @@ def test_runtime_gold_leak_blocks_a_link_inside_a_planned_command(
     assert calls == []
 
 
+def _env_leak_detail(stage_id: str, name: str) -> str:
+    return (
+        f"stage '{stage_id}' cannot access the configured gold directory "
+        f"through environment variable {name}"
+    )
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["{gold}", "data/gold/miniklarna", "{link}", "/usr/bin" + os.pathsep + "{link}"],
+)
+def test_an_injected_environment_value_into_gold_blocks_the_stage(
+    tmp_path: Path, template: str
+) -> None:
+    _, config = _load_fake(tmp_path)
+    link = _gold_link(tmp_path, config)
+    run = _ledger(config, tmp_path)
+    marker = run.stage_output_dir("generate") / "generated.txt"
+    env = {"LEAK": template.format(gold=config.gold_dir, link=link)}
+
+    planned = RunRunner(config, run, env=env).plan(to_stage="generate")
+    result = RunRunner(config, run, env=env).execute(to_stage="generate")
+
+    assert planned[0].failure == {
+        "kind": "config",
+        "detail": _env_leak_detail("generate", "LEAK"),
+    }
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").failure["kind"] == "gold_leak"
+    assert run.stage("generate").failure["detail"] == (
+        _env_leak_detail("generate", "LEAK")
+    )
+    assert str(link) not in run.stage("generate").failure["detail"]
+    assert not marker.exists()
+
+
+def test_an_inherited_variable_into_gold_blocks_every_non_score_stage(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_fake(tmp_path)
+    link = _gold_link(tmp_path, config)
+    run = _ledger(config, tmp_path)
+    inherited = {"PATH": os.environ["PATH"], "Z_LINK": str(link), "A_GOLD": "data/gold"}
+
+    planned = RunRunner(config, run, inherited_env=inherited).plan()
+
+    assert [(item.stage_id, item.status) for item in planned] == [
+        ("generate", "blocked"),
+        ("author", "blocked"),
+        ("execute", "blocked"),
+        ("score", "not_attempted"),
+    ]
+    assert planned[0].failure["detail"] == _env_leak_detail("generate", "A_GOLD")
+
+
+def test_the_default_environment_is_read_when_the_stage_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, config = _load_fake(tmp_path)
+    link = _gold_link(tmp_path, config)
+    run = _ledger(config, tmp_path)
+    runner = RunRunner(config, run)
+    monkeypatch.setenv("ASAGO_TEST_GOLD_LINK", str(link))
+
+    result = runner.execute(to_stage="generate")
+
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").failure["detail"] == (
+        _env_leak_detail("generate", "ASAGO_TEST_GOLD_LINK")
+    )
+
+
+def test_an_environment_value_with_a_nul_byte_blocks_the_stage(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_fake(tmp_path)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(
+        config, run, inherited_env={"PATH": os.environ["PATH"], "BAD": "a\x00b"}
+    ).execute(to_stage="generate")
+
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").failure["kind"] == "config"
+    assert run.stage("generate").failure["detail"] == (
+        "environment variable BAD must not contain a NUL byte"
+    )
+
+
+def test_the_environment_check_blocks_an_in_process_stage(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "probe", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+    calls: list[str] = []
+
+    result = RunRunner(
+        config,
+        run,
+        in_process={"probe": lambda stage, ledger: calls.append(stage.id)},
+        env={"GOLD": str(config.gold_dir)},
+    ).execute()
+
+    assert result.blocked == ("probe",)
+    assert run.stage("probe").failure["kind"] == "gold_leak"
+    assert calls == []
+
+
+def test_reused_stages_skip_the_environment_check(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute()
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+
+    result = RunRunner(config, resumed, env={"GOLD": str(config.gold_dir)}).execute(
+        from_stage="score", reuse=source.path
+    )
+
+    assert result.reused == ("generate", "author", "execute")
+    assert result.succeeded == ("score",)
+
+
+def test_a_subprocess_receives_exactly_the_checked_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"][0]["argv"][2] = (
+        "import json, os; from pathlib import Path; "
+        "Path(r'{output_dir}/env.json').write_text(json.dumps(sorted(os.environ)))"
+    )
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+    monkeypatch.setenv("ASAGO_TEST_OUTSIDE", "outside")
+
+    RunRunner(
+        config,
+        run,
+        inherited_env={"PATH": os.environ["PATH"], "ASAGO_TEST_INHERITED": "x"},
+        env={"ASAGO_TEST_INJECTED": "y"},
+    ).execute(to_stage="generate")
+
+    names = json.loads((run.stage_output_dir("generate") / "env.json").read_text())
+    assert "ASAGO_TEST_INHERITED" in names
+    assert "ASAGO_TEST_INJECTED" in names
+    assert "ASAGO_TEST_OUTSIDE" not in names
+
+
 def test_a_nul_byte_in_a_stage_argument_blocks_the_stage(tmp_path: Path) -> None:
     _, config = _load_fake(tmp_path)
     run = _ledger(config, tmp_path)

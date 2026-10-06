@@ -310,6 +310,8 @@ class RunRunner:
     in_process: Mapping[str, StageFunction] = field(default_factory=dict)
     extra_argv: Mapping[str, Sequence[str]] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
+    # None reads os.environ each time a stage is checked or started.
+    inherited_env: Mapping[str, str] | None = field(default=None, repr=False)
     stage_timeout: float = 3600.0
     dry_run: bool = False
     retry: bool = False
@@ -384,6 +386,7 @@ class RunRunner:
             try:
                 argv = self._argv(stage, input_dirs)
                 self._check_gold_argv(stage, argv)
+                self._check_gold_environment(stage)
             except (ConfigError, RunRecordError) as exc:
                 planned.append(
                     StageOutcome(
@@ -500,6 +503,7 @@ class RunRunner:
             inputs = self._input_records(stage, input_dirs)
             argv = self._argv(stage, input_dirs)
             self._check_gold_argv(stage, argv)
+            self._check_gold_environment(stage)
             self._check_gold_inputs(stage, input_dirs)
         except (ConfigError, RunRecordError) as exc:
             outcome = self._record_blocked(
@@ -1046,8 +1050,7 @@ class RunRunner:
         argv: tuple[str, ...],
         log_path: Path,
     ) -> tuple[int | None, dict[str, Any] | None]:
-        environment = os.environ.copy()
-        environment.update(self.env)
+        environment = self._stage_environment()
         environment["PATH"] = prepend_interpreter_bin(
             argv[0], environment.get("PATH", ""), drop_all=False
         )
@@ -1388,19 +1391,53 @@ class RunRunner:
             return f"hub stage '{stage.id}' is not implemented yet"
         return f"no in-process runner is registered for '{stage.id}'"
 
-    def _check_gold_argv(self, stage: Stage, argv: Sequence[str] | None = None) -> None:
-        if stage.reads_gold:
-            return
-        gold = self.config.gold_dir.resolve()
-        bases = (
+    def _gold_bases(self, stage: Stage) -> tuple[Path, ...]:
+        return (
             self.config.source.parent.resolve(),
             self.config.source.parent.parent.resolve(),
             self._cwd(stage).resolve(),
         )
+
+    def _check_gold_argv(self, stage: Stage, argv: Sequence[str] | None = None) -> None:
+        if stage.reads_gold:
+            return
+        gold = self.config.gold_dir.resolve()
+        bases = self._gold_bases(stage)
         for value in argv or stage.argv:
             if value_reaches_gold(value, gold, bases):
                 raise GoldLeakError(
                     f"stage '{stage.id}' cannot access the configured gold directory"
+                )
+
+    def _stage_environment(self) -> dict[str, str]:
+        """Return the environment a stage receives: inherited, then overridden."""
+
+        inherited = os.environ if self.inherited_env is None else self.inherited_env
+        environment = dict(inherited)
+        environment.update(self.env)
+        return environment
+
+    def _check_gold_environment(self, stage: Stage) -> None:
+        """Reject an environment variable that names or resolves into gold.
+
+        The error names the variable only: its value may be a secret.
+        """
+
+        if stage.reads_gold:
+            return
+        gold = self.config.gold_dir.resolve()
+        bases = self._gold_bases(stage)
+        environment = self._stage_environment()
+        for name in sorted(environment):
+            value = environment[name]
+            if "\x00" in value:
+                raise ConfigError(
+                    f"environment variable {name} must not contain a NUL byte"
+                )
+            if value_reaches_gold(value, gold, bases):
+                raise GoldLeakError(
+                    f"stage '{stage.id}' cannot access the configured gold "
+                    f"directory through environment variable {name}"
                 )
 
     def _check_gold_inputs(
