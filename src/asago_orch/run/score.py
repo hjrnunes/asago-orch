@@ -200,7 +200,7 @@ class ScoreRunner:
         self.run(stage, ledger)
 
     def settings(self, stage: Stage) -> ScoreSettings:
-        if stage.id != "score":
+        if not stage.reads_gold:
             raise ConfigError("only the score stage may read the gold directory")
         if self.extra_argv:
             raise ConfigError("score stage accepts no --stage-arg values")
