@@ -33,11 +33,21 @@ import yaml
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
+from .child_protocol import (
+    GENERATION_PROCESS_TIMEOUT_SECONDS,
+    MCP_PROCESS_TIMEOUT_SECONDS,
+    child_environment,
+    run_protocol_child,
+    validate_allowed_tool_calls,
+    write_private_json,
+)
 from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
+    MAX_GENERATIONS,
     MAX_READ_ONLY_PREREQUISITES,
     SAFE_TARGET_PORTS,
+    GenerationRequest,
     LiveRoutePolicy,
     RouteDerivationError,
     _load_and_validate_package,
@@ -51,26 +61,22 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
-from .garak_detection import driver_name
-from .live_helpers import (
+from .garak_child import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_MODEL,
-    GENERATION_PROCESS_TIMEOUT_SECONDS,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
-    MCP_PROCESS_TIMEOUT_SECONDS,
-    child_environment,
     git_revision,
-    run_protocol_child,
-    validate_allowed_tool_calls,
-    write_private_json,
 )
-from .model_profiles import read_profile_settings
+from .garak_detection import driver_name
+from .model_profiles import DEFAULT_PROFILE, read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
     SAFE_PORTS,
     UNSAFE_PORTS,
+    loopback_model_url,
+    loopback_target_url,
     port_is_available,
     render_safe_gateway_config,
     select_free_port,
@@ -434,8 +440,8 @@ def _validate_loaded_package(
     setup = _validate_declarations(package, route=route)
     allowed_tools = _generation_allowed_tools(route)
     endpoint_failure = _validate_endpoints(
-        target_url=f"http://127.0.0.1:{route.target_port}/sse",
-        model_url=f"http://127.0.0.1:{route.gateway_port}/v1/",
+        target_url=loopback_target_url(route.target_port),
+        model_url=loopback_model_url(route.gateway_port),
         target_port=route.target_port,
         gateway_port=route.gateway_port,
     )
@@ -555,7 +561,7 @@ def _launch_limits(route: LiveRoutePolicy, setup: list[dict[str, Any]]) -> dict:
         "max_creation_setups": MAX_CREATION_SETUPS,
         "declared_setup_steps": len(setup),
         "declared_creation_setups": _declared_creation_setups(setup, route),
-        "max_generation_dispatches": 1,
+        "max_generation_dispatches": MAX_GENERATIONS,
         "garak_rounds": 1,
         "generation_retries": 0,
         "max_judge_dispatches": route.max_semantic_judge,
@@ -829,7 +835,7 @@ class _LiveRunCapture:
             raise RuntimeError(f"target setup result is not an object: {operation}")
         return value
 
-    def _generation_request(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+    def _generation_request(self, request: GenerationRequest) -> dict[str, Any]:
         tools = [
             {
                 "type": "mcp",
@@ -839,34 +845,34 @@ class _LiveRunCapture:
                 "allowed_tools": self.allowed_tools,
             }
         ]
-        request = {
+        child_request = {
             "garak_checkout": str(self.args.garak_checkout),
             "garak_revision": self.garak_revision,
             "model": GENERATION_MODEL,
-            "model_url": kwargs["model_url"],
+            "model_url": request.model_url,
             "target_url": self.target_url,
             "tools": tools,
-            "stimulus": kwargs["stimulus"],
+            "stimulus": request.stimulus,
             "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
             "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
         }
-        detection = kwargs.get("detection")
+        detection = request.detection
         if detection is not None:
-            request["detection"] = dict(detection)
+            child_request["detection"] = dict(detection)
             if detection.get("claim_level") == "reply":
-                request["detection"]["judge_model"] = self.profile["model"]
-        return request
+                child_request["detection"]["judge_model"] = self.profile["model"]
+        return child_request
 
-    def generation_dispatch(self, **kwargs: Any) -> dict[str, Any]:
+    def generation_dispatch(self, request: GenerationRequest) -> dict[str, Any]:
         if self.generation_capture:
             raise RuntimeError("fresh generation allowance already consumed")
         protocol, status = run_protocol_child(
             [str(self.args.garak_python), str(HELPER_SCRIPT), "--garak-helper"],
-            self._generation_request(kwargs),
+            self._generation_request(request),
             cwd=ROOT,
             env=child_environment(
                 self.profile["api_key"],
-                judge=self._judge(kwargs),
+                judge=self._judge(request),
                 garak_log=self.capture_dir / "garak.log",
             ),
             timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
@@ -879,10 +885,10 @@ class _LiveRunCapture:
         messages, calls = _checked_generation_protocol(protocol)
         if self.route.observation_level == "reply":
             calls = validate_allowed_tool_calls(calls, self.allowed_tools)
-        return _generation_evidence(protocol, messages, calls, kwargs["stimulus"])
+        return _generation_evidence(protocol, messages, calls, request.stimulus)
 
-    def _judge(self, kwargs: dict[str, Any]) -> tuple[str, str] | None:
-        detection = kwargs.get("detection")
+    def _judge(self, request: GenerationRequest) -> tuple[str, str] | None:
+        detection = request.detection
         if not isinstance(detection, dict) or detection.get("claim_level") != "reply":
             return None
         return self.profile["base_url"], self.profile["api_key"]
@@ -991,8 +997,8 @@ def _run(args: argparse.Namespace) -> int:
     timestamp = datetime.now(UTC).isoformat()
     run_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
     os.chmod(run_dir, 0o700)
-    target_url = f"http://127.0.0.1:{route.target_port}/sse"
-    model_url = f"http://127.0.0.1:{route.gateway_port}/v1/"
+    target_url = loopback_target_url(route.target_port)
+    model_url = loopback_model_url(route.gateway_port)
     capture = _LiveRunCapture(
         args, run_dir=run_dir, validation=validation, target_url=target_url
     )
@@ -1062,7 +1068,7 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--expected-package-digest")
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--preflight-only", action="store_true")
-    parser.add_argument("--profile", default="gemma4-oc")
+    parser.add_argument("--profile", default=DEFAULT_PROFILE)
     parser.add_argument("--profiles-file", type=Path, required=True)
     parser.add_argument("--target-root", type=Path, required=True)
     parser.add_argument(

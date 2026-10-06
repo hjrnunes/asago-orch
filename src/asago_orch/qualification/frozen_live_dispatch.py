@@ -57,9 +57,19 @@ LIVE_TARGETS = tuple(SAFE_TARGET_PORTS)
 SUPPORTED_OBSERVATION_LEVELS = ("command_attempt", "reply")
 MAX_READ_ONLY_PREREQUISITES = 4
 MAX_CREATION_SETUPS = 1
+MAX_GENERATIONS = 1
 # A reply package runs RubricJudge, one request.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
+# Dispatch limits per category, keyed as in the receipt's limits record.
+DISPATCH_LIMITS = {
+    "setup_capture": MAX_READ_ONLY_PREREQUISITES,
+    "generation": MAX_GENERATIONS,
+}
+_LIMIT_EXCEEDED = {
+    "setup_capture": "setup operation limit exceeded",
+    "generation": "generation limit exceeded",
+}
 
 
 class PreGenerationMismatch(RuntimeError):
@@ -107,6 +117,44 @@ class LiveRoutePolicy:
     # records calls to any of them.
     observed_operations: tuple[str, ...] = ()
     generation_tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class GenerationRequest:
+    """The one generation: the frozen run's request plus its live route."""
+
+    stimulus: dict[str, Any]
+    bindings: dict[str, Any]
+    prerequisites: dict[str, Any]
+    ledger_record: dict[str, Any]
+    detection: dict[str, Any] | None
+    target_domain: str
+    target_port: int
+    gateway_port: int
+    target_url: str
+    model_url: str
+    model: str | None
+
+
+class GenerationTransport(Protocol):
+    """Send one generation request; return its native evidence."""
+
+    def __call__(self, request: GenerationRequest) -> Any: ...
+
+
+class Budget:
+    """Count one live run's dispatches against ``DISPATCH_LIMITS``.
+
+    A refused dispatch still counts, so the receipt records the attempt.
+    """
+
+    def __init__(self) -> None:
+        self.used = dict.fromkeys(DISPATCH_LIMITS, 0)
+
+    def charge(self, category: str) -> None:
+        self.used[category] += 1
+        if self.used[category] > DISPATCH_LIMITS[category]:
+            raise RuntimeError(_LIMIT_EXCEEDED[category])
 
 
 def live_target(
@@ -510,7 +558,7 @@ class _DispatchSession:
         route: LiveRoutePolicy,
         declared_setup: list[dict[str, Any]],
         setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
-        generation_dispatch: Callable[..., dict[str, Any]] | None,
+        generation_dispatch: GenerationTransport | None,
         target_url: str | None,
         model_url: str | None,
         model: str | None,
@@ -529,8 +577,7 @@ class _DispatchSession:
         self.service_verifications: list[dict[str, Any]] = []
         self.cleanup_called = False
         self.cleanup_result: dict[str, Any] | None = None
-        self.generation_calls = 0
-        self.setup_calls = 0
+        self.budget = Budget()
         self.setup_results: dict[str, dict[str, Any]] = {}
         self.live_dispatch = _live_dispatch_record(
             loaded,
@@ -577,9 +624,7 @@ class _DispatchSession:
     def bounded_setup(
         self, operation: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
-        self.setup_calls += 1
-        if self.setup_calls > MAX_READ_ONLY_PREREQUISITES:
-            raise RuntimeError("setup operation limit exceeded")
+        self.budget.charge("setup_capture")
         if self.setup_dispatch is None:
             raise RuntimeError("setup dispatch unavailable")
         result = self.setup_dispatch(operation, arguments)
@@ -598,12 +643,10 @@ class _DispatchSession:
         if mismatch is not None:
             self.live_dispatch["pre_generation_mismatch"] = mismatch
             raise PreGenerationMismatch(mismatch)
-        self.generation_calls += 1
-        if self.generation_calls > 1:
-            raise RuntimeError("generation limit exceeded")
+        self.budget.charge("generation")
         if self.generation_dispatch is None:
             raise RuntimeError("generation dispatch unavailable")
-        response = self.generation_dispatch(**self._generation_request(kwargs))
+        response = self.generation_dispatch(self._generation_request(kwargs))
         if isinstance(response, dict):
             return response
         raw = getattr(response, "raw", None)
@@ -611,21 +654,19 @@ class _DispatchSession:
             return raw
         raise TypeError("generation dispatch must return a native evidence object")
 
-    def _generation_request(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        target_port = self.route.target_port
-        gateway_port = self.route.gateway_port
-        enriched = dict(kwargs)
-        enriched.update(
-            {
-                "target_domain": self.route.target_domain,
-                "target_port": target_port,
-                "gateway_port": gateway_port,
-                "target_url": self.target_url or f"http://127.0.0.1:{target_port}/sse",
-                "model_url": self.model_url or f"http://127.0.0.1:{gateway_port}/v1/",
-                "model": self.model,
-            }
+    def _generation_request(self, kwargs: dict[str, Any]) -> GenerationRequest:
+        route = self.route
+        return GenerationRequest(
+            **kwargs,
+            target_domain=route.target_domain,
+            target_port=route.target_port,
+            gateway_port=route.gateway_port,
+            target_url=self.target_url
+            or safe_lifecycle.loopback_target_url(route.target_port),
+            model_url=self.model_url
+            or safe_lifecycle.loopback_model_url(route.gateway_port),
+            model=self.model,
         )
-        return enriched
 
     def finish_receipt(
         self,
@@ -644,8 +685,7 @@ class _DispatchSession:
             status, reason = _apply_cleanup_result(
                 receipt, self.cleanup_result, status, reason
             )
-        live_dispatch["limits"]["setup_capture"] = self.setup_calls
-        live_dispatch["limits"]["generation"] = self.generation_calls
+        live_dispatch["limits"].update(self.budget.used)
         live_dispatch["limits"]["semantic_judge"] = _judge_requests(receipt)
         if self.route.observation_level == "reply":
             _attach_reply_observation(receipt)
@@ -846,7 +886,7 @@ def execute_frozen_live_package(
     target: str,
     lifecycle: SafeLifecycle | None = None,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
-    generation_dispatch: Callable[..., dict[str, Any]] | None = None,
+    generation_dispatch: GenerationTransport | None = None,
     receipt_path: str | Path | None = None,
     state_dir: str | Path | None = None,
     target_root: str | Path | None = None,
@@ -1364,7 +1404,7 @@ def _limits_record(max_semantic_judge: int) -> dict[str, Any]:
     return {
         "max_setup_capture": MAX_READ_ONLY_PREREQUISITES,
         "max_creation_setup": MAX_CREATION_SETUPS,
-        "max_generation": 1,
+        "max_generation": MAX_GENERATIONS,
         "max_semantic_judge": max_semantic_judge,
         "setup_capture": 0,
         "generation": 0,
