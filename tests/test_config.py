@@ -1,5 +1,6 @@
 """Tests for the projects configuration loader."""
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -254,6 +255,19 @@ def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     assert garak.revision == "877932916b7b3e1148171a49b97eeb75a44c9b39"
     assert "hjrnunes/garak" in garak.repository
     assert garak.ref == "refs/heads/feat/rubric-judge"
+
+
+def test_garak_tool_names_the_stage_that_needs_it(config: ProjectsConfig) -> None:
+    assert config.garak_tool("score") is config.tools["garak"]
+    without = dataclasses.replace(config, tools={})
+    with pytest.raises(ConfigError, match="^score requires tools.garak in the"):
+        without.garak_tool("score")
+    unpinned = dataclasses.replace(
+        config,
+        tools={"garak": dataclasses.replace(config.tools["garak"], revision=None)},
+    )
+    with pytest.raises(ConfigError, match="^score requires tools.garak.revision$"):
+        unpinned.garak_tool("score")
 
 
 def test_garak_paths_default_under_the_runtime_directory(

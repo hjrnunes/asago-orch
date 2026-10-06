@@ -30,7 +30,6 @@ from asago_orch.qualification.garak_detection import (
 )
 from asago_orch.qualification.run_recipe import read_profile_settings
 from asago_orch.run.discover import _setting
-from asago_orch.run.execute import _garak_tool
 from asago_orch.run.record import RunRecord, output_digest
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
@@ -216,7 +215,7 @@ class ScoreRunner:
             raise ConfigError("score stage must read 'author'")
         options = stage.settings
         orch = self.config.repository("orch")
-        garak = _garak_tool(self.config, "score")
+        garak = self.config.garak_tool("score")
         launcher = _probe_launcher(options)
         timeout = _probe_timeout(options)
         judge = _judge_settings(self.config, options)
