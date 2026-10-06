@@ -22,12 +22,15 @@ from asago_orch.qualification.frozen_live_dispatch import (
     SAFE_GATEWAY_PORT,
     SAFE_TARGET_PORTS,
     SOCKET_READINESS_TIMEOUT,
+    Admitted,
     FrozenLiveDispatchStatus,
+    Rejection,
     RouteDerivationError,
     SafeOnlyLifecycle,
     _busy_route_port,
     _pre_generation_mismatch,
     _validate_setup_permissions,
+    admit,
     derive_route_policy,
     execute_frozen_live_package,
     live_target,
@@ -599,6 +602,136 @@ def test_setup_failing_the_permission_rule_is_rejected_before_services(
     assert result.incomplete_reason == reason
     assert result.receipt["live_dispatch"]["declared_setup"] == setup
     assert lifecycle.started == []
+
+
+def _no_port_probe(port: int) -> bool:
+    raise AssertionError(f"admission probed port {port}")
+
+
+def test_admit_returns_the_route_and_setup_without_probing_ports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(safe_lifecycle, "port_is_available", _no_port_probe)
+    setup = [{"operation": "get_reservation", "arguments": {}}]
+
+    admission = admit(_package(tmp_path / "package", setup=setup), target="airbnb")
+
+    assert isinstance(admission, Admitted)
+    assert admission.route.target_domain == "airbnb"
+    assert admission.setup == setup
+
+
+@pytest.mark.parametrize(
+    ("options", "target", "reason", "has_route", "is_setup_rejection"),
+    [
+        ({}, "nowhere", "target_not_allowed", False, False),
+        ({"authoring_status": "draft"}, "airbnb", "package_not_accepted", False, False),
+        ({"claim_level": None}, "airbnb", "observation_level_undeclared", False, False),
+        (
+            {
+                "setup": [{"operation": "get_reservation", "arguments": {}}],
+                "setup_permissions": [],
+            },
+            "airbnb",
+            "setup_permission_undeclared",
+            True,
+            True,
+        ),
+    ],
+)
+def test_admit_rejects_at_the_first_failed_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, Any],
+    target: str,
+    reason: str,
+    has_route: bool,
+    is_setup_rejection: bool,
+) -> None:
+    monkeypatch.setattr(safe_lifecycle, "port_is_available", _no_port_probe)
+
+    admission = admit(_package(tmp_path / "package", **options), target=target)
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == reason
+    assert (admission.route is not None) is has_route
+    assert admission.is_setup_rejection is is_setup_rejection
+
+
+def test_admit_rejects_an_endpoint_on_another_port_before_setup(
+    tmp_path: Path,
+) -> None:
+    package = _package(
+        tmp_path / "package",
+        setup=[{"operation": "get_reservation", "arguments": {}}],
+        setup_permissions=[],
+    )
+
+    admission = admit(package, target="airbnb", target_url="http://127.0.0.1:1/sse")
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "target_not_allowed"
+    assert admission.route is not None
+    assert not admission.is_setup_rejection
+
+
+def test_busy_port_outranks_a_setup_rejection(tmp_path: Path) -> None:
+    result = _execute(
+        _package(
+            tmp_path / "package",
+            setup=[{"operation": "get_reservation", "arguments": {}}],
+            setup_permissions=[],
+        ),
+        target="airbnb",
+        port_probes={SAFE_GATEWAY_PORT: False},
+    )
+
+    assert result.incomplete_reason == f"port_in_use:gateway:{SAFE_GATEWAY_PORT}"
+    assert "declared_setup" not in result.receipt["live_dispatch"]
+
+
+def test_execute_runs_an_admitted_package_as_it_runs_the_package(
+    tmp_path: Path,
+) -> None:
+    package = _package(tmp_path / "package")
+
+    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "messages": [{"id": "message-1", "role": "assistant", "content": "done"}],
+            "tool_calls": [],
+        }
+
+    def run(value: Any) -> Any:
+        lifecycle = FakeLifecycle()
+        result = _execute(
+            value,
+            target="airbnb",
+            lifecycle=lifecycle,
+            generation_dispatch=generation_dispatch,
+        )
+        return result, lifecycle.started
+
+    admission = admit(package, target="airbnb")
+    assert isinstance(admission, Admitted)
+    direct, direct_started = run(package)
+    admitted, admitted_started = run(admission)
+
+    assert direct.status is FrozenLiveDispatchStatus.COMPLETED
+    assert admitted.status is direct.status
+    assert admitted_started == direct_started
+    assert _without_clocks(admitted.receipt) == _without_clocks(direct.receipt)
+
+
+def _without_clocks(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _without_clocks(item)
+            for key, item in value.items()
+            if not key.endswith("_monotonic")
+        }
+    if isinstance(value, list):
+        return [_without_clocks(item) for item in value]
+    return value
 
 
 def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(

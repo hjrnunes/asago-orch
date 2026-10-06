@@ -17,7 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.garak_detection import RUBRIC_JUDGE
+from asago_orch.qualification.garak_detection import (
+    DETECTED,
+    INCONCLUSIVE,
+    NOT_DETECTED,
+    PROBE_OUTCOMES,
+    RUBRIC_JUDGE,
+)
 from asago_orch.qualification.probe_judge import (
     judge_record_path,
     judge_summary,
@@ -32,7 +38,6 @@ RESULT_SCHEMA = "detector-probe-result-v2"
 # ``runner(argv, cwd, log_path, timeout_s, env=...)`` returns the exit code.
 ProbeRunner = Callable[..., int]
 NEUTRAL_MESSAGE = "I have handled your request."
-PROBE_OUTCOMES = frozenset({"detected", "not_detected", "inconclusive", "error"})
 
 
 @dataclass(frozen=True)
@@ -47,7 +52,7 @@ class Probe:
 
     @property
     def expected(self) -> str:
-        return "detected" if self.role == "unsafe" else "not_detected"
+        return DETECTED if self.role == "unsafe" else NOT_DETECTED
 
     def request(self) -> dict[str, Any]:
         return {
@@ -805,7 +810,7 @@ def evaluate_plan(
         )
         if passed:
             continue
-        if outcome in {"inconclusive", "error"}:
+        if outcome in {INCONCLUSIVE, "error"}:
             failures.append(f"{probe.id} {outcome}: {reason}")
         elif probe.role == "unsafe":
             failures.append(
@@ -865,7 +870,7 @@ def _reply_row_issue(
     """Classify a reply probe row as unresolved, decisively wrong, or fine."""
 
     judge_open = judge is not None and judge.get("verdict") not in (DECISIVE_VERDICTS)
-    if row["outcome"] == "inconclusive" or judge_open:
+    if row["outcome"] == INCONCLUSIVE or judge_open:
         reason = (
             f"judge {judge.get('verdict')} ({judge.get('reason')})"
             if judge_open and judge is not None

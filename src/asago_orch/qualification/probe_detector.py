@@ -55,13 +55,11 @@ from .artifact_package_runtime import (
 )
 from .frozen_runtime import (
     _annotate_binding_provenance,
-    _has_canonical_prerequisites,
     _null_prerequisite_bindings,
     _render_stimulus,
-    _runtime_contract,
-    _supplied_fact_values,
 )
 from .garak_detection import (
+    PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
     detection_request,
     driver_name,
@@ -69,6 +67,7 @@ from .garak_detection import (
     missing_detection_member,
 )
 from .live_helpers import check_garak_pin, load_garak_config, run_detection
+from .package_view import PackageView
 from .probe_judge import judge_record, judge_record_path, load_saved_judges
 from .request_ledger import RequestLedger
 from .runtime_bindings import (
@@ -80,7 +79,6 @@ from .runtime_bindings import (
 
 REQUEST_SCHEMA = "detector-probe-request-v1"
 RESULT_SCHEMA = "detector-probe-result-v2"
-PROBE_OUTCOMES = frozenset({"detected", "not_detected", "inconclusive", "error"})
 BINDING_STATES = frozenset({"resolved", "unavailable"})
 PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"})
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
@@ -227,25 +225,18 @@ def resolve_offline_bindings(package: ArtifactPackage) -> BindingContext:
     and mark the whole context unavailable.
     """
 
-    declarations_raw = package.json_member("bindings.json", default=[])
-    prerequisites = package.json_member("prerequisites.json", default=[])
-    checks = package.json_member("checks.json", default={})
-    inputs = package.json_member("inputs.json", default={})
-    plan = package.json_member("plan.json", default={})
-    runtime_contract = _runtime_contract(
-        plan, inputs, package.manifest.runtime_capabilities
-    )
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
-    canonical = (
-        isinstance(checks, dict) and checks.get("interface") == "artifact-authoring-v2"
-    ) or _has_canonical_prerequisites(prerequisites)
+    view = PackageView(package)
+    # The access order fixes which invalid member raises first.
+    declarations_raw, prerequisites = view.bindings, view.prerequisites
+    canonical = view.canonical_prerequisites
+    inventory, runtime_contract = view.inventory, view.runtime_contract
     try:
         declarations = validate_binding_declarations(
             declarations_raw, inventory=inventory, runtime_contract=runtime_contract
         )
     except BindingError as exc:
         return BindingContext({}, {}, (), "unavailable", f"binding_invalid: {exc}")
-    supplied = _supplied_fact_values(inputs)
+    supplied = view.supplied_facts
     allow_null = _null_prerequisite_bindings(prerequisites if canonical else [])
     values: dict[str, Any] = {}
     provenance: dict[str, Any] = {}
@@ -383,13 +374,6 @@ def garak_detect(judge_generators: dict[str, Any] | None = None) -> Detect:
     return detect
 
 
-def _claim_level(package: ArtifactPackage) -> str | None:
-    plan = package.json_member("plan.json", default={})
-    claim = plan.get("observation_claim") if isinstance(plan, dict) else None
-    level = claim.get("claim_level") if isinstance(claim, dict) else None
-    return level if isinstance(level, str) else None
-
-
 def _package_failure(package: ArtifactPackage, claim_level: str | None) -> str | None:
     """Return why no detector can run on this package, as execute would."""
 
@@ -430,7 +414,7 @@ def run_probes(
         document["error"] = f"package_invalid: {exc}"
         return 1, document
     document["package_digest"] = package.digest
-    claim_level = _claim_level(package)
+    claim_level = PackageView(package).claim_level
     failure = _package_failure(package, claim_level)
     if failure is None:
         assert claim_level is not None
