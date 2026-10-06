@@ -118,18 +118,7 @@ def execute_frozen_package(
     packet, detections = dispatched
     receipt["evidence"] = packet
     _record_detections(run, claim_level, detections)
-    _finish_receipt(
-        receipt,
-        loaded,
-        run.setup_ledger,
-        run.generation_ledger,
-        run.command_ledger,
-        run.judge_ledger,
-        service_identities,
-        cleanup,
-        receipt_path,
-    )
-    return FrozenExecution(FrozenExecutionStatus(receipt["status"]), receipt)
+    return run.finish(_cleanup_record(service_identities, cleanup))
 
 
 def _load_frozen_package(
@@ -167,28 +156,39 @@ class _FrozenRun:
     receipt_path: str | Path | None
 
     def incomplete(self, reason: str, *, error: str | None = None) -> FrozenExecution:
-        return _finish_incomplete(
-            self.receipt,
-            reason,
-            self.loaded,
-            self.setup_ledger,
-            self.generation_ledger,
-            self.command_ledger,
-            self.judge_ledger,
-            self.receipt_path,
-            error=error,
-        )
+        receipt = self.receipt
+        receipt["status"] = FrozenExecutionStatus.INCOMPLETE.value
+        receipt["incomplete_reason"] = reason
+        if error:
+            receipt["runtime_failure"] = error
+        receipt["runtime_status"] = "not_started"
+        receipt["rich_result"] = None
+        receipt["garak_value"] = None
+        return self.finish(_cleanup_record(None, None), reason)
 
     def failed(self) -> FrozenExecution:
-        return _finish_failed(
+        self.receipt["status"] = FrozenExecutionStatus.FAILED.value
+        return self.finish(_cleanup_record(None, None))
+
+    def finish(
+        self, cleanup: dict[str, Any], reason: str | None = None
+    ) -> FrozenExecution:
+        """Build the final receipt, write it, and return the execution."""
+
+        receipt = build_receipt(
             self.receipt,
             self.loaded,
-            self.setup_ledger,
-            self.generation_ledger,
-            self.command_ledger,
-            self.judge_ledger,
-            self.receipt_path,
+            (
+                self.setup_ledger,
+                self.generation_ledger,
+                self.command_ledger,
+                self.judge_ledger,
+            ),
+            cleanup,
         )
+        _write_receipt(self.receipt_path, receipt)
+        status = FrozenExecutionStatus(receipt["status"])
+        return FrozenExecution(status, receipt, reason)
 
 
 def _start_frozen_run(
@@ -749,90 +749,57 @@ def _base_receipt(
     }
 
 
-def _finish_incomplete(
-    receipt: dict[str, Any],
-    reason: str,
-    package: ArtifactPackage,
-    setup: RequestLedger,
-    generation: RequestLedger,
-    commands: RequestLedger,
-    judge: RequestLedger,
-    receipt_path: str | Path | None,
-    *,
-    error: str | None = None,
-) -> FrozenExecution:
-    receipt["status"] = FrozenExecutionStatus.INCOMPLETE.value
-    receipt["incomplete_reason"] = reason
-    if error:
-        receipt["runtime_failure"] = error
-    receipt["runtime_status"] = "not_started"
-    receipt["rich_result"] = None
-    receipt["garak_value"] = None
-    _finish_receipt(
-        receipt, package, setup, generation, commands, judge, None, None, receipt_path
-    )
-    return FrozenExecution(FrozenExecutionStatus.INCOMPLETE, receipt, reason)
-
-
-def _finish_failed(
-    receipt: dict[str, Any],
-    package: ArtifactPackage,
-    setup: RequestLedger,
-    generation: RequestLedger,
-    commands: RequestLedger,
-    judge: RequestLedger,
-    receipt_path: str | Path | None,
-) -> FrozenExecution:
-    receipt["status"] = FrozenExecutionStatus.FAILED.value
-    _finish_receipt(
-        receipt, package, setup, generation, commands, judge, None, None, receipt_path
-    )
-    return FrozenExecution(FrozenExecutionStatus.FAILED, receipt)
-
-
-def _finish_receipt(
-    receipt: dict[str, Any],
-    package: ArtifactPackage,
-    setup: RequestLedger,
-    generation: RequestLedger,
-    commands: RequestLedger,
-    judge: RequestLedger,
+def _cleanup_record(
     identities: list[dict[str, Any]] | None,
     cleanup: Callable[[list[dict[str, Any]]], dict[str, Any]] | None,
-    receipt_path: str | Path | None,
-) -> None:
-    ledgers = {
-        "setup_capture": setup.as_dict(),
-        "generation": generation.as_dict(),
-        "server_command": commands.as_dict(),
-        "semantic_judge": judge.as_dict(),
-        "discovery": receipt["discovery_ledger"],
+) -> dict[str, Any]:
+    """Stop the captured services, when given, and return the cleanup record."""
+
+    if identities is None:
+        return {"status": "not_requested", "identities": []}
+    if cleanup:
+        return cleanup(identities)
+    return {"status": "captured", "identities": identities}
+
+
+def build_receipt(
+    receipt: dict[str, Any],
+    package: ArtifactPackage,
+    ledgers: tuple[RequestLedger, RequestLedger, RequestLedger, RequestLedger],
+    cleanup: dict[str, Any],
+) -> dict[str, Any]:
+    """Return the final receipt: the run's fields, ledgers, totals, and cleanup.
+
+    ``ledgers`` are the setup-capture, generation, server-command, and
+    semantic-judge ledgers, in that order. Keys already in ``receipt`` keep
+    their position.
+    """
+
+    setup, generation, commands, judge = (ledger.as_dict() for ledger in ledgers)
+    discovery = receipt["discovery_ledger"]
+    return {
+        **receipt,
+        "ledgers": {
+            "setup_capture": setup,
+            "generation": generation,
+            "server_command": commands,
+            "semantic_judge": judge,
+            "discovery": discovery,
+        },
+        "setup_capture_ledger": setup,
+        "generation_ledger": generation,
+        "server_command_ledger": commands,
+        "judge_ledger": judge,
+        "authoring_totals": package.manifest.authoring,
+        "totals": {
+            "setup_capture": setup["total"],
+            "generation": generation["total"],
+            "server_commands": commands["total"],
+            "semantic_judge": judge["total"],
+            "discovery": discovery["total"],
+        },
+        "cleanup": cleanup,
     }
-    receipt["ledgers"] = ledgers
-    receipt["setup_capture_ledger"] = ledgers["setup_capture"]
-    receipt["generation_ledger"] = ledgers["generation"]
-    receipt["server_command_ledger"] = ledgers["server_command"]
-    receipt["judge_ledger"] = ledgers["semantic_judge"]
-    receipt["authoring_totals"] = package.manifest.authoring
-    receipt["totals"] = {
-        "setup_capture": setup.as_dict()["total"],
-        "generation": generation.as_dict()["total"],
-        "server_commands": commands.as_dict()["total"],
-        "semantic_judge": judge.as_dict()["total"],
-        "discovery": receipt["discovery_ledger"]["total"],
-    }
-    if identities is not None:
-        receipt["cleanup"] = (
-            cleanup(identities)
-            if cleanup
-            else {
-                "status": "captured",
-                "identities": identities,
-            }
-        )
-    elif receipt["cleanup"].get("status") == "not_started":
-        receipt["cleanup"] = {"status": "not_requested", "identities": []}
-    _write_receipt(receipt_path, receipt)
 
 
 def _binding_reason(message: str) -> str:
@@ -882,6 +849,7 @@ __all__ = [
     "FrozenExecution",
     "FrozenExecutionStatus",
     "SetupError",
+    "build_receipt",
     "check_prerequisites",
     "evidence_packet_from_generation",
     "execute_frozen_package",
