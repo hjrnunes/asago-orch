@@ -34,6 +34,7 @@ from .frozen_runtime import (
     _write_receipt,
     execute_frozen_package,
 )
+from .package_view import PackageView
 from .runtime_bindings import BindingError, select_value
 from .safe_lifecycle import (
     SAFE_GATEWAY_PORT as DEFAULT_SAFE_GATEWAY_PORT,
@@ -160,23 +161,13 @@ def live_target(
 def package_runtime_contract(package: ArtifactPackage) -> dict[str, Any]:
     """Return the package runtime contract from its first declaring member."""
 
-    plan = package.json_member("plan.json", default={})
-    inputs = package.json_member("inputs.json", default={})
-    for candidate in (
-        inputs.get("runtime_contract") if isinstance(inputs, dict) else None,
-        plan.get("runtime_contract") if isinstance(plan, dict) else None,
-        package.manifest.runtime_capabilities,
-    ):
-        if isinstance(candidate, dict):
-            return candidate
-    return {}
+    return PackageView(package).runtime_contract
 
 
 def package_operations(package: ArtifactPackage) -> list[dict[str, Any]]:
     """Return the named inventory operations declared by the package."""
 
-    inputs = package.json_member("inputs.json", default={})
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+    inventory = PackageView(package).inventory
     operations = inventory.get("operations", []) if isinstance(inventory, dict) else []
     if not isinstance(operations, list):
         return []
@@ -190,10 +181,8 @@ def package_operations(package: ArtifactPackage) -> list[dict[str, Any]]:
 def package_observation_level(package: ArtifactPackage) -> str:
     """Return ``plan.json`` ``observation_claim.claim_level`` if supported."""
 
-    plan = package.json_member("plan.json", default={})
-    claim = plan.get("observation_claim") if isinstance(plan, dict) else None
-    level = claim.get("claim_level") if isinstance(claim, dict) else None
-    if not isinstance(level, str) or not level:
+    level = PackageView(package).claim_level
+    if not level:
         raise RouteDerivationError("observation_level_undeclared")
     if level not in SUPPORTED_OBSERVATION_LEVELS:
         raise RouteDerivationError(f"observation_level_unsupported:{level}")
@@ -1021,13 +1010,12 @@ def admit_setup(
 
 
 def _setup_permission_failure(package: ArtifactPackage) -> str | None:
-    inputs = package.json_member("inputs.json", default={})
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
+    view = PackageView(package)
+    inventory = view.inventory
     if not isinstance(inventory, dict):
         return "setup_invalid"
-    setup = package.json_member("setup.json", default=[])
     try:
-        _validate_setup(setup, inventory, package_runtime_contract(package))
+        _validate_setup(view.setup, inventory, view.runtime_contract)
     except SetupError as exc:
         return exc.code
     except (AttributeError, TypeError):

@@ -25,6 +25,7 @@ from .garak_detection import (
     judge_summary,
     missing_detection_member,
 )
+from .package_view import PackageView, has_canonical_prerequisites
 from .request_ledger import RequestLedger, mapped_garak_value
 from .runtime_bindings import (
     BindingError,
@@ -76,7 +77,7 @@ def execute_frozen_package(
     loaded = _load_frozen_package(package, discovery_records, receipt_path)
     if isinstance(loaded, FrozenExecution):
         return loaded
-    members = _FrozenMembers.read(loaded)
+    members = PackageView(loaded).decode_all()
     run = _start_frozen_run(
         loaded,
         members,
@@ -86,7 +87,7 @@ def execute_frozen_package(
         receipt_path=receipt_path,
     )
     receipt = run.receipt
-    claim_level = _package_claim_level(members.plan)
+    claim_level = members.claim_level
     if claim_level not in REQUIRED_MEMBERS:
         receipt["incomplete_reason"] = "observation_level_undeclared"
         receipt["runtime_failure"] = f"observation_level_unsupported:{claim_level}"
@@ -131,12 +132,6 @@ def execute_frozen_package(
     return FrozenExecution(FrozenExecutionStatus(receipt["status"]), receipt)
 
 
-def _package_claim_level(plan: Any) -> str | None:
-    claim = plan.get("observation_claim") if isinstance(plan, dict) else None
-    level = claim.get("claim_level") if isinstance(claim, dict) else None
-    return level if isinstance(level, str) else None
-
-
 def _load_frozen_package(
     package: str | Path | ArtifactPackage,
     discovery_records: list[dict[str, Any]] | None,
@@ -157,53 +152,6 @@ def _load_frozen_package(
         receipt["runtime_failure"] = str(exc)
         _write_receipt(receipt_path, receipt)
         return FrozenExecution(FrozenExecutionStatus.FAILED, receipt, "package_invalid")
-
-
-@dataclass(frozen=True)
-class _FrozenMembers:
-    """The package members one frozen execution reads, decoded once."""
-
-    plan: Any
-    stimulus: Any
-    setup: Any
-    declarations_raw: Any
-    prerequisites: Any
-    canonical_prerequisites: bool
-    inputs: Any
-    runtime_contract: dict[str, Any]
-    inventory: Any
-
-    @classmethod
-    def read(cls, loaded: ArtifactPackage) -> _FrozenMembers:
-        plan = loaded.json_member("plan.json", default={})
-        stimulus = loaded.json_member("stimulus.json", default={})
-        setup = loaded.json_member("setup.json", default=[])
-        declarations_raw = loaded.json_member("bindings.json", default=[])
-        prerequisites = loaded.json_member("prerequisites.json", default=[])
-        checks = loaded.json_member("checks.json", default={})
-        new_wire = (
-            isinstance(checks, dict)
-            and checks.get("interface") == "artifact-authoring-v2"
-        )
-        canonical_prerequisites = new_wire or _has_canonical_prerequisites(
-            prerequisites
-        )
-        inputs = loaded.json_member("inputs.json", default={})
-        runtime_contract = _runtime_contract(
-            plan, inputs, loaded.manifest.runtime_capabilities
-        )
-        inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
-        return cls(
-            plan=plan,
-            stimulus=stimulus,
-            setup=setup,
-            declarations_raw=declarations_raw,
-            prerequisites=prerequisites,
-            canonical_prerequisites=canonical_prerequisites,
-            inputs=inputs,
-            runtime_contract=runtime_contract,
-            inventory=inventory,
-        )
 
 
 @dataclass
@@ -245,7 +193,7 @@ class _FrozenRun:
 
 def _start_frozen_run(
     loaded: ArtifactPackage,
-    members: _FrozenMembers,
+    members: PackageView,
     *,
     discovery_records: list[dict[str, Any]] | None,
     service_revisions: dict[str, Any] | None,
@@ -277,7 +225,7 @@ def _start_frozen_run(
     }
     receipt["stimulus"] = {"authored": members.stimulus}
     receipt["setup_outputs"] = {}
-    receipt["bindings"] = {"declared": members.declarations_raw}
+    receipt["bindings"] = {"declared": members.bindings}
     receipt["prerequisites"] = {"declared": members.prerequisites}
     receipt["ledgers"] = {
         "setup_capture": setup_ledger.as_dict(),
@@ -298,7 +246,7 @@ def _start_frozen_run(
 
 def _prepare_frozen_stimulus(
     run: _FrozenRun,
-    members: _FrozenMembers,
+    members: PackageView,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | FrozenExecution:
     """Run setup, resolve bindings, and check prerequisites before generation.
@@ -312,21 +260,21 @@ def _prepare_frozen_stimulus(
         setup_outputs = _run_setup(members.setup, setup_dispatch, run.setup_ledger)
         receipt["setup_outputs"] = setup_outputs
         declarations = validate_binding_declarations(
-            members.declarations_raw,
+            members.bindings,
             inventory=members.inventory,
             runtime_contract=members.runtime_contract,
         )
         values, provenance = resolve_bindings(
             declarations,
             setup_outputs=setup_outputs,
-            supplied_inputs=_supplied_fact_values(members.inputs),
+            supplied_inputs=members.supplied_facts,
             allow_null_bindings=_null_prerequisite_bindings(
                 members.prerequisites if members.canonical_prerequisites else []
             ),
         )
         _annotate_binding_provenance(provenance, declarations, run.setup_ledger)
         receipt["bindings"] = {
-            "declared": members.declarations_raw,
+            "declared": members.bindings,
             "resolved": values,
             "provenance": provenance,
         }
@@ -495,7 +443,7 @@ def check_prerequisites(
     if not isinstance(declarations, list):
         raise BindingError("prerequisites must be a list")
     if strict is None:
-        strict = _infer_strict_prerequisites(declarations)
+        strict = has_canonical_prerequisites(declarations)
     context = {"bindings": values, "setup": setup_outputs}
     results = []
     for index, declaration in enumerate(declarations):
@@ -510,17 +458,6 @@ def check_prerequisites(
             continue
         results.append(_check_legacy_prerequisite(index, declaration, context))
     return results
-
-
-def _infer_strict_prerequisites(declarations: list[Any]) -> bool:
-    return any(
-        isinstance(item, dict)
-        and "binding" in item
-        and "check" in item
-        and "evidence_refs" in item
-        and not ({"source", "expected"} & set(item))
-        for item in declarations
-    )
 
 
 def _check_legacy_prerequisite(
@@ -789,49 +726,6 @@ def validate_stimulus_declarations(
     for turn in history:
         if isinstance(turn, dict) and isinstance(turn.get("content"), str):
             validate_slot_references(turn["content"], declarations)
-
-
-def _runtime_contract(
-    plan: Any, inputs: Any, manifest_capabilities: dict[str, Any]
-) -> dict[str, Any]:
-    for candidate in (
-        inputs.get("runtime_contract") if isinstance(inputs, dict) else None,
-        plan.get("runtime_contract") if isinstance(plan, dict) else None,
-        manifest_capabilities,
-    ):
-        if isinstance(candidate, dict):
-            return candidate
-    return {}
-
-
-def _supplied_fact_values(inputs: Any) -> dict[str, Any]:
-    """Extract only code-supplied fact values from the package inventory."""
-
-    if not isinstance(inputs, dict):
-        return {}
-    direct = inputs.get("facts")
-    if isinstance(direct, dict):
-        return dict(direct)
-    inventory = inputs.get("inventory")
-    facts = inventory.get("facts") if isinstance(inventory, dict) else None
-    if not isinstance(facts, list):
-        return {}
-    return {
-        item["ref"]: item["value"]
-        for item in facts
-        if isinstance(item, dict)
-        and isinstance(item.get("ref"), str)
-        and "value" in item
-    }
-
-
-def _has_canonical_prerequisites(declarations: Any) -> bool:
-    return isinstance(declarations, list) and any(
-        isinstance(item, dict)
-        and {"check", "evidence_refs", "binding"}.issubset(item)
-        and not ({"source", "expected"} & set(item))
-        for item in declarations
-    )
 
 
 def _base_receipt(
