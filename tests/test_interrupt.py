@@ -19,7 +19,7 @@ from asago_orch.config import load_config
 from asago_orch.run import RunRecord, RunRunner, abandoned
 from asago_orch.run.abandoned import find_abandoned_stages
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
-from asago_orch.run.runner import is_reusable_stage
+from asago_orch.run.status import is_reusable_stage
 
 SLEEPER = (
     "import os, sys, time; from pathlib import Path; "

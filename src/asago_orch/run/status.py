@@ -1,0 +1,119 @@
+"""Stage status, reuse, loop-guard, run-outcome, and exit-code policy."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+# Statuses whose attempts count toward the loop guard.
+LOOP_GUARD_STATUSES = frozenset({"failed", "partial"})
+# Statuses whose outputs a downstream stage may read in the same run.
+READABLE_STATUSES = frozenset({"succeeded", "partial", "reused"})
+# Statuses that stop the rest of a range unless the run keeps going.
+STOPPING_STATUSES = frozenset({"failed", "blocked"})
+# Failure kinds that mean the stage never ran rather than ran and failed.
+BLOCKING_FAILURE_KINDS = frozenset({"gold_leak", "missing_runner"})
+
+# `run` exit codes. 2 stays free because argparse uses it for usage errors.
+EXIT_SUCCEEDED = 0
+EXIT_FAILED = 1
+EXIT_PARTIAL = 3
+
+
+def item_succeeded(item: Mapping[str, Any]) -> bool:
+    """Return whether one recorded stage item produced its output.
+
+    Execute items carry ``executed`` (a readable receipt exists) because a
+    launcher exit code of 1 still accompanies a valid measurement; foreach
+    items succeed on exit code 0.
+    """
+
+    if "executed" in item:
+        return item.get("executed") is True
+    return item.get("exit_code") == 0
+
+
+def attempt_status(
+    failure: Mapping[str, Any] | None,
+    exit_code: int | None,
+    items: Sequence[Mapping[str, Any]],
+    interrupted: bool,
+) -> str:
+    """Return the status of a stage attempt from how its body ended."""
+
+    if interrupted:
+        return "interrupted"
+    kind = (failure or {}).get("kind")
+    if kind in BLOCKING_FAILURE_KINDS:
+        return "blocked"
+    if failure is None and exit_code in (None, 0):
+        return "succeeded"
+    if kind == "item_failures" and any(item_succeeded(item) for item in items):
+        return "partial"
+    return "failed"
+
+
+def loop_guard_signature(
+    status: str,
+    failure: Mapping[str, Any] | None,
+    exit_code: int | None,
+    signature: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return the loop-guard signature, deriving one for an unsigned failure."""
+
+    if status == "failed" and failure is not None and signature is None:
+        return {"kind": failure.get("kind"), "exit_code": exit_code}
+    return signature
+
+
+def is_reusable_stage(document: Mapping[str, Any]) -> bool:
+    """Return whether a saved ``stage.json`` document may be reused.
+
+    ``failed`` records with ``item_failures`` and a successful item were
+    written before the ``partial`` status existed and mean the same thing.
+    """
+
+    status = document.get("status")
+    if status in READABLE_STATUSES:
+        return True
+    if status != "failed":
+        return False
+    failure = document.get("failure")
+    if not isinstance(failure, Mapping) or failure.get("kind") != "item_failures":
+        return False
+    items = document.get("items")
+    return isinstance(items, list) and any(
+        isinstance(item, Mapping) and item_succeeded(item) for item in items
+    )
+
+
+def run_outcome(*, failed: bool, blocked: bool, partial: bool, dry_run: bool) -> str:
+    """Return the outcome of a finished stage range."""
+
+    if failed:
+        return "failed"
+    if blocked or partial or dry_run:
+        return "partial"
+    return "succeeded"
+
+
+def run_exit_code(result) -> int:
+    """Map a run result to the documented ``asago-orch run`` exit code."""
+
+    if result.failed or result.blocked:
+        return EXIT_FAILED
+    if result.partial:
+        return EXIT_PARTIAL
+    return EXIT_SUCCEEDED
+
+
+def plan_exit_code(outcomes: Iterable[Any]) -> int:
+    """Return 1 when configuration blocked a planned stage, else 0."""
+
+    return int(
+        any(
+            outcome.status == "blocked"
+            and (outcome.failure or {}).get("kind") == "config"
+            for outcome in outcomes
+        )
+    )

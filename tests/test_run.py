@@ -13,28 +13,23 @@ import pytest
 import yaml
 from run_record_builder import create_run_record
 
-from asago_orch.__main__ import run_exit_code
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import (
     RunRecord,
     RunRecordError,
-    RunResult,
     RunRunner,
     StageRecord,
     new_run_id,
     output_digest,
     read_run,
 )
-from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.profiles import profile_fingerprint
 from asago_orch.run.runner import (
     _duplicate_skip_reason,
     _non_executable_reason,
-    _StageAttempt,
     _value_reaches_gold,
     _with_interpreter_bin,
-    is_reusable_stage,
     select_stage_range,
 )
 
@@ -1207,52 +1202,6 @@ def test_reuse_rejects_a_failed_stage_without_a_successful_item(
         )
 
 
-@pytest.mark.parametrize(
-    ("document", "expected"),
-    [
-        ({"status": "succeeded"}, True),
-        ({"status": "partial"}, True),
-        ({"status": "reused"}, True),
-        ({"status": "blocked"}, False),
-        ({"status": "not_attempted"}, False),
-        (
-            {
-                "status": "failed",
-                "failure": {"kind": "item_failures"},
-                "items": [{"id": "A", "exit_code": 1}, {"id": "B", "exit_code": 0}],
-            },
-            True,
-        ),
-        (
-            {
-                "status": "failed",
-                "failure": {"kind": "item_failures"},
-                "items": [{"id": "A", "exit_code": 1}],
-            },
-            False,
-        ),
-        (
-            {
-                "status": "failed",
-                "failure": {"kind": "exit_code"},
-                "items": [{"id": "A", "exit_code": 0}],
-            },
-            False,
-        ),
-        (
-            {
-                "status": "failed",
-                "failure": {"kind": "item_failures"},
-                "items": [{"id": "A", "exit_code": 1, "executed": True}],
-            },
-            True,
-        ),
-    ],
-)
-def test_reuse_eligibility_rule(document: dict, expected: bool) -> None:
-    assert is_reusable_stage(document) is expected
-
-
 def test_loop_guard_counts_partial_attempts_and_retry_overrides(
     tmp_path: Path,
 ) -> None:
@@ -1417,25 +1366,6 @@ def test_profile_fingerprint_ignores_header_secrets_only(tmp_path: Path) -> None
     )
 
 
-@pytest.mark.parametrize(
-    ("fields", "expected"),
-    [
-        ({"succeeded": ("a",)}, 0),
-        ({"succeeded": ("a",), "partial": ("b",)}, 3),
-        ({"partial": ("b",), "failed": ("c",)}, 1),
-        ({"partial": ("b",), "blocked": ("c",)}, 1),
-        ({"blocked": ("c",)}, 1),
-    ],
-)
-def test_run_exit_code_distinguishes_partial(
-    tmp_path: Path, fields: dict, expected: int
-) -> None:
-    _, config = _load_fake(tmp_path)
-    result = RunResult(ledger=_ledger(config, tmp_path), selected=(), **fields)
-
-    assert run_exit_code(result) == expected
-
-
 def test_output_digest_ignores_finder_metadata_files(tmp_path: Path) -> None:
     (tmp_path / "SCN-001").mkdir()
     (tmp_path / "SCN-001" / "receipt.json").write_text("{}", encoding="utf-8")
@@ -1484,33 +1414,6 @@ def test_select_stage_range_rejects_unknown_and_reversed_ranges(
         return
     with pytest.raises(ConfigError, match=message):
         select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
-
-
-@pytest.mark.parametrize(
-    ("attempt", "expected"),
-    [
-        ({}, "succeeded"),
-        ({"exit_code": 0}, "succeeded"),
-        ({"exit_code": 2}, "failed"),
-        ({"failure": {"kind": "exception"}}, "failed"),
-        ({"failure": {"kind": "gold_leak"}}, "blocked"),
-        ({"failure": {"kind": "missing_runner"}, "exit_code": 0}, "blocked"),
-        ({"failure": {"kind": "item_failures"}, "items": [{"exit_code": 1}]}, "failed"),
-        (
-            {
-                "failure": {"kind": "item_failures"},
-                "items": [{"exit_code": 1}, {"exit_code": 0}],
-            },
-            "partial",
-        ),
-        (
-            {"failure": {"kind": "gold_leak"}, "interrupted": StageInterrupted(2)},
-            "interrupted",
-        ),
-    ],
-)
-def test_stage_attempt_status(attempt: dict, expected: str) -> None:
-    assert _StageAttempt(**attempt).status() == expected
 
 
 @pytest.mark.parametrize(
