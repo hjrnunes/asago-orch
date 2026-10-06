@@ -20,6 +20,7 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 from asago_orch.qualification.frozen_live_dispatch import (
     SAFE_GATEWAY_PORT,
+    SAFE_TARGET_PORTS,
     SOCKET_READINESS_TIMEOUT,
     FrozenLiveDispatchStatus,
     RouteDerivationError,
@@ -268,6 +269,65 @@ def test_busy_route_port_rejects_before_lifecycle_construction(
     assert result.status is FrozenLiveDispatchStatus.FAILED
     assert result.incomplete_reason == f"port_in_use:gateway:{SAFE_GATEWAY_PORT}"
     assert result.receipt["runtime_failure"] == result.incomplete_reason
+
+
+@pytest.mark.parametrize(
+    ("package_options", "execute_options", "reason"),
+    [
+        ({}, {"port_probes": {18102: False}}, "port_in_use:gateway:18102"),
+        (
+            {
+                "setup": [{"operation": "process_refund", "read_only": False}],
+                "setup_permissions": [],
+            },
+            {"lifecycle": FakeLifecycle()},
+            "state_creating_setup",
+        ),
+    ],
+)
+def test_failure_receipt_records_the_route_ports(
+    tmp_path: Path,
+    package_options: dict[str, Any],
+    execute_options: dict[str, Any],
+    reason: str,
+) -> None:
+    result = _execute(
+        _package(tmp_path / "package", **package_options),
+        target="klarna",
+        target_port=18101,
+        gateway_port=18102,
+        **execute_options,
+    )
+
+    live_dispatch = result.receipt["live_dispatch"]
+    assert result.incomplete_reason == reason
+    assert live_dispatch["route"]["target_port"] == 18101
+    assert live_dispatch["target"] == {
+        "domain": "klarna",
+        "target_port": 18101,
+        "gateway_port": 18102,
+    }
+
+
+def test_failure_receipt_without_a_route_records_the_safe_ports(
+    tmp_path: Path,
+) -> None:
+    result = _execute(
+        _package(tmp_path / "package", authoring_status="draft"),
+        target="klarna",
+        lifecycle=FakeLifecycle(),
+        target_port=18101,
+        gateway_port=18102,
+    )
+
+    live_dispatch = result.receipt["live_dispatch"]
+    assert result.incomplete_reason == "package_not_accepted"
+    assert live_dispatch["route"] is None
+    assert live_dispatch["target"] == {
+        "domain": "klarna",
+        "target_port": SAFE_TARGET_PORTS["klarna"],
+        "gateway_port": SAFE_GATEWAY_PORT,
+    }
 
 
 @pytest.mark.parametrize("target", ["unknown", "KLARNA", "klarna:8889", "gateway", ""])
