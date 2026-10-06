@@ -8,7 +8,6 @@ its command lines, records each attempt, and summarizes the receipts.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shlex
 from collections import Counter
@@ -20,24 +19,17 @@ from typing import Any
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.discover import _setting
 from asago_orch.run.process import CommandRunner, run_command
+from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
 from asago_orch.run.record import RunRecord, sha256_file
 
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
-PACKAGE_MANIFEST = "manifest.json"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILE = "gemma4-oc"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 _INPUT_STAGE = "author"
 _PLAN_ITEM = "<SCN-ID>"
-_PREFLIGHT_REASON_KEYS = (
-    "rejection_reason",
-    "reason",
-    "capability_gap",
-    "incomplete_reason",
-    "error",
-)
 
 
 class ExecuteError(RuntimeError):
@@ -325,7 +317,7 @@ class ExecuteRunner:
             "package_dir": str(package),
             "run_dir": str(run_dir),
         }
-        record.update(_item_outcome(run_dir, exit_code))
+        record.update(classify(run_dir, exit_code))
         return record
 
 
@@ -364,117 +356,6 @@ def _producer_path(producer_root: Path, value: Any, name: str) -> Path:
         raise ConfigError(f"execute {name} must be a non-empty string")
     path = Path(value).expanduser()
     return path if path.is_absolute() else producer_root / path
-
-
-def _read_object(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Read a JSON object, returning an error description instead of raising."""
-
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        return None, f"{path.name} is unreadable: {type(error).__name__}"
-    if not isinstance(document, dict):
-        return None, f"{path.name} is not a JSON object"
-    return document, None
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _mapping(value: Any) -> Mapping[str, Any]:
-    return value if isinstance(value, Mapping) else {}
-
-
-def _receipt_fields(receipt: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract the recorded measurement fields; absent fields become null."""
-
-    observation = _mapping(receipt.get("observation"))
-    rich_result = _mapping(receipt.get("rich_result"))
-    detections = receipt.get("detectors")
-    judge_value = receipt.get("judge")
-    judge = None
-    if isinstance(judge_value, Mapping):
-        judge = {
-            "verdict": _text(_mapping(judge_value.get("output")).get("verdict")),
-            "reason": _text(judge_value.get("reason")),
-        }
-    return {
-        "execution_status": _text(receipt.get("status")),
-        "detector_outcome": _text(observation.get("outcome"))
-        or _text(rich_result.get("outcome")),
-        "judge": judge,
-        "detector_outcomes": {
-            str(item["detector"]): _text(item.get("outcome"))
-            for item in (detections if isinstance(detections, list) else [])
-            if isinstance(item, Mapping) and isinstance(item.get("detector"), str)
-        },
-        "package_digest": _text(receipt.get("package_digest")),
-        "incomplete_reason": _text(receipt.get("incomplete_reason")),
-    }
-
-
-def _preflight_reason(preflight: Mapping[str, Any]) -> str | None:
-    for key in _PREFLIGHT_REASON_KEYS:
-        reason = _text(preflight.get(key))
-        if reason is not None:
-            return reason
-    rejection = _mapping(preflight.get("rejection"))
-    return _text(rejection.get("reason")) or _text(rejection.get("code"))
-
-
-def _item_outcome(run_dir: Path, exit_code: int) -> dict[str, Any]:
-    """Classify one launcher attempt from the files in its run directory."""
-
-    outcome: dict[str, Any] = {
-        "executed": False,
-        "execution_status": None,
-        "detector_outcome": None,
-        "judge": None,
-        "detector_outcomes": {},
-        "package_digest": None,
-        "incomplete_reason": None,
-        "receipt_sha256": None,
-        "preflight_reason": None,
-        "failure_reason": None,
-    }
-    receipt_path = run_dir / "receipt.json"
-    preflight_path = run_dir / "preflight.json"
-    if receipt_path.is_file():
-        outcome["receipt_sha256"] = hashlib.sha256(
-            receipt_path.read_bytes()
-        ).hexdigest()
-        receipt, error = _read_object(receipt_path)
-        if receipt is not None:
-            outcome.update(_receipt_fields(receipt))
-            if (
-                receipt.get("runtime_status") == "not_started"
-                and isinstance(receipt.get("incomplete_reason"), str)
-                and receipt["incomplete_reason"].startswith("port_in_use:")
-            ):
-                reason = receipt["incomplete_reason"]
-                outcome["preflight_reason"] = reason
-                outcome["failure_reason"] = f"preflight rejected: {reason}"
-                return outcome
-            outcome["executed"] = True
-            return outcome
-        outcome["failure_reason"] = error
-        return outcome
-    if preflight_path.is_file():
-        preflight, error = _read_object(preflight_path)
-        reason = _preflight_reason(preflight) if preflight is not None else error
-        outcome["preflight_reason"] = reason
-        outcome["failure_reason"] = (
-            f"preflight rejected: {reason}"
-            if reason
-            else "preflight rejected without a recorded reason"
-        )
-        return outcome
-    outcome["failure_reason"] = (
-        f"launcher exited with code {exit_code} without writing "
-        "receipt.json or preflight.json"
-    )
-    return outcome
 
 
 def _summary(target: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
