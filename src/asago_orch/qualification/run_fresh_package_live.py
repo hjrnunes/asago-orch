@@ -42,16 +42,14 @@ from .frozen_live_dispatch import (
     RouteDerivationError,
     _load_and_validate_package,
     _validate_endpoints,
-    _validate_setup_permissions,
+    admit_setup,
     derive_route_policy,
     live_target,
     package_runtime_contract,
 )
 from .frozen_runtime import (
-    SetupError,
     _base_receipt,
     _has_canonical_prerequisites,
-    _validate_setup,
     check_prerequisites,
     validate_stimulus_declarations,
 )
@@ -198,10 +196,9 @@ def _validate_declarations(
 ) -> list[dict[str, Any]]:
     """Fail closed on every declaration shape the fresh route cannot execute."""
 
-    _declared, failure = _validate_setup_permissions(package, route=route)
+    setup, failure = admit_setup(package, route=route)
     if failure is not None:
         raise CapabilityGap(failure)
-    setup = _validated_setup(package)
     bindings = package.json_member("bindings.json", default=[])
     if not isinstance(bindings, list) or not all(
         isinstance(item, dict) for item in bindings
@@ -210,26 +207,6 @@ def _validate_declarations(
     binding_declarations = _validate_bindings(package, bindings)
     _validate_prerequisites(package, bindings=bindings, setup=setup)
     _validate_stimulus(package, binding_declarations)
-    return setup
-
-
-def _validated_setup(package: Any) -> Any:
-    inputs = package.json_member("inputs.json", default={})
-    inventory = inputs.get("inventory", {}) if isinstance(inputs, dict) else {}
-    if not isinstance(inventory, dict):
-        raise CapabilityGap("setup_invalid")
-    setup = package.json_member("setup.json", default=[])
-    try:
-        _validate_setup(setup, inventory, package_runtime_contract(package))
-    except SetupError as exc:
-        reason = (
-            "setup_permission_undeclared"
-            if str(exc).startswith("setup operation not permitted:")
-            else "setup_invalid"
-        )
-        raise CapabilityGap(reason) from None
-    except (AttributeError, TypeError):
-        raise CapabilityGap("setup_invalid") from None
     return setup
 
 
