@@ -333,6 +333,37 @@ def test_profile_override_routes_only_model_producing_stages(config) -> None:
     }
 
 
+def test_profile_override_reaches_only_stages_with_profile_flags(
+    tmp_path: Path,
+) -> None:
+    document = yaml.safe_load((REPO_ROOT / "config" / "projects.yaml").read_text())
+    for stage in document["stages"]:
+        if stage["id"] != "generate":
+            stage.pop("profile_flags", None)
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document))
+    args = build_parser().parse_args(
+        ["plan", "--profile", "luna", "--stage-arg", "author=--extra"]
+    )
+
+    assert _extra_argv(args, load_config(path, {})) == {
+        "generate": ["--profile", "luna"],
+        "author": ["--extra"],
+    }
+
+
+@pytest.mark.parametrize("command", ["plan", "run"])
+def test_profile_help_names_the_stages_that_keep_their_profiles(
+    command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([command, "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+
+    assert "Execute and score keep their configured profiles" in help_text
+
+
 GOLD_TEXT = "\n".join(
     f"line {index} of the gold answer about refunds and approvals"
     for index in range(30)
