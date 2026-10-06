@@ -17,8 +17,9 @@ python_version="3.12"
 constraints="$root/config/garak-constraints.txt"
 
 settings="$(uv run --quiet python -c '
+import os
 from asago_orch.config import load_config
-tool = load_config().tools["garak"]
+tool = load_config(overrides=os.environ).tools["garak"]
 for value in (tool.repository, tool.ref, tool.revision, tool.checkout, tool.interpreter):
     print(value or "")
 ')"
