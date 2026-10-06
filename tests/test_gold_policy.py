@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from asago_orch.config import ConfigError, Stage
+from asago_orch.gold_guard import GoldGuardError, GoldLeakError
+from asago_orch.gold_policy import (
+    names_gold,
+    reads_gold,
+    settings_name_gold,
+    value_reaches_gold,
+)
+from asago_orch.run.record import RunRecordError
+from asago_orch.run.status import blocked_kind
+
+
+@pytest.mark.parametrize(
+    ("stage_id", "expected"),
+    [("score", True), ("generate", False), ("author", False), ("Score", False)],
+)
+def test_only_the_score_stage_reads_gold(stage_id: str, expected: bool) -> None:
+    assert reads_gold(stage_id) is expected
+    assert Stage(id=stage_id, owner="orch", mode="in_process", argv=()).reads_gold is (
+        expected
+    )
+
+
+def test_names_gold_finds_the_placeholder_in_any_template() -> None:
+    assert names_gold(["python", "--gold={gold}/answers"])
+    assert not names_gold(["python", "data/gold"])
+    assert not names_gold([])
+
+
+@pytest.mark.parametrize(
+    ("settings", "strings", "expected"),
+    [
+        ({"gold_sets": {}}, [], True),
+        ({"path": "{gold}/x"}, ["{gold}/x"], True),
+        ({"path": "data/gold"}, ["data/gold"], False),
+        ({}, [], False),
+    ],
+)
+def test_settings_name_gold(settings, strings, expected: bool) -> None:
+    assert settings_name_gold(settings, strings) is expected
+
+
+@pytest.mark.parametrize(
+    ("value", "reaches"),
+    [
+        ("--gold={gold}/answers", True),
+        ("/work/repo/data/gold/answer.yaml", True),
+        ("data/gold/answer.yaml", True),
+        ("../repo/data/gold", True),
+        ("data/other.txt", False),
+        ("/elsewhere/notes.txt", False),
+        ("plain-value", False),
+    ],
+)
+def test_value_reaches_gold(tmp_path: Path, value: str, reaches: bool) -> None:
+    repo = tmp_path / "repo"
+    gold = repo / "data" / "gold"
+    gold.mkdir(parents=True)
+    value = value.replace("/work/repo", str(repo))
+
+    assert value_reaches_gold(value, gold, (repo, repo / "config")) is reaches
+
+
+def test_value_reaches_gold_through_a_symlink(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    gold = repo / "data" / "gold"
+    gold.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(gold)
+
+    assert value_reaches_gold(str(tmp_path / "link" / "x"), gold, (repo,))
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind"),
+    [
+        (GoldLeakError("leak"), "gold_leak"),
+        (GoldGuardError("guard"), "gold_guard"),
+        (ConfigError("config"), "config"),
+        (RunRecordError("missing"), "dependency"),
+    ],
+)
+def test_blocked_kind(exc: Exception, kind: str) -> None:
+    assert blocked_kind(exc) == kind

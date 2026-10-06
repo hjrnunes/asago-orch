@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from asago_orch.config import ConfigError
+from asago_orch.gold_guard import GoldGuardError, GoldLeakError
+
 # Statuses whose attempts count toward the loop guard.
 LOOP_GUARD_STATUSES = frozenset({"failed", "partial"})
 # Statuses whose outputs a downstream stage may read in the same run.
@@ -51,6 +54,22 @@ def attempt_status(
     if kind == "item_failures" and any(item_succeeded(item) for item in items):
         return "partial"
     return "failed"
+
+
+def blocked_kind(exc: Exception) -> str:
+    """Return the failure kind for an error raised before a stage starts.
+
+    The runner catches configuration and run-record errors here; anything
+    that is not a configuration error is a missing or unreadable dependency.
+    """
+
+    if isinstance(exc, GoldLeakError):
+        return "gold_leak"
+    if isinstance(exc, GoldGuardError):
+        return "gold_guard"
+    if isinstance(exc, ConfigError):
+        return "config"
+    return "dependency"
 
 
 def loop_guard_signature(

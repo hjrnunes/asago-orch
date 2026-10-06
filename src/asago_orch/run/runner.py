@@ -17,7 +17,8 @@ from typing import Any
 import yaml
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.gold_guard import GoldGuard
+from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
+from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import git_diff_sha256
 from asago_orch.run.discover import DiscoveryError, make_discover_runner
 from asago_orch.run.execute import ExecuteError, make_execute_runner
@@ -42,6 +43,7 @@ from asago_orch.run.status import (
     READABLE_STATUSES,
     STOPPING_STATUSES,
     attempt_status,
+    blocked_kind,
     is_reusable_stage,
     loop_guard_signature,
     run_outcome,
@@ -49,14 +51,6 @@ from asago_orch.run.status import (
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 
 StageFunction = Callable[[Stage, RunRecord], None]
-
-
-class GoldLeakError(ConfigError):
-    """A stage command attempts to access the configured gold directory."""
-
-
-class GoldGuardError(ConfigError):
-    """A stage input contains content from the configured gold corpus."""
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -228,16 +222,6 @@ class _StageAttempt:
         )
 
 
-def _blocked_kind(exc: ConfigError | RunRecordError) -> str:
-    if isinstance(exc, GoldLeakError):
-        return "gold_leak"
-    if isinstance(exc, GoldGuardError):
-        return "gold_guard"
-    if isinstance(exc, ConfigError):
-        return "config"
-    return "dependency"
-
-
 def _loop_guard_detail(
     stage_id: str, run_ids: Sequence[str], signature: Mapping[str, Any]
 ) -> str:
@@ -380,33 +364,6 @@ def _missing_pair_stems(stage: Stage, matched: Sequence[Path]) -> list[str]:
         for item in matched
         if pair_suffix and not item.with_name(item.stem + pair_suffix).is_file()
     )
-
-
-def _value_reaches_gold(value: str, gold: Path, bases: Sequence[Path]) -> bool:
-    """Return whether one argv value names or resolves into the gold directory."""
-
-    if "{gold}" in value or str(gold) in value:
-        return True
-    relative_forms = {
-        gold.relative_to(base).as_posix()
-        for base in bases
-        if gold == base or gold.is_relative_to(base)
-    }
-    if any(relative and relative in value for relative in relative_forms):
-        return True
-    return _resolves_into_gold(value, gold, bases)
-
-
-def _resolves_into_gold(value: str, gold: Path, bases: Sequence[Path]) -> bool:
-    try:
-        candidate = Path(value)
-        if candidate.is_absolute():
-            candidates: Any = (candidate.resolve(),)
-        else:
-            candidates = ((base / candidate).resolve() for base in bases)
-        return any(item == gold or gold in item.parents for item in candidates)
-    except OSError:
-        return False
 
 
 @dataclass
@@ -610,7 +567,7 @@ class RunRunner:
             outcome = self._record_blocked(
                 stage,
                 str(exc),
-                kind=_blocked_kind(exc),
+                kind=blocked_kind(exc),
                 argv=argv,
                 inputs=inputs,
             )
@@ -1494,7 +1451,7 @@ class RunRunner:
         return f"no in-process runner is registered for '{stage.id}'"
 
     def _check_gold_argv(self, stage: Stage, argv: Sequence[str] | None = None) -> None:
-        if stage.id == "score":
+        if stage.reads_gold:
             return
         gold = self.config.gold_dir.resolve()
         bases = (
@@ -1503,7 +1460,7 @@ class RunRunner:
             self._cwd(stage).resolve(),
         )
         for value in argv or stage.argv:
-            if _value_reaches_gold(value, gold, bases):
+            if value_reaches_gold(value, gold, bases):
                 raise GoldLeakError(
                     f"stage '{stage.id}' cannot access the configured gold directory"
                 )
@@ -1515,7 +1472,7 @@ class RunRunner:
     ) -> None:
         """Reject answer content in all inputs before a non-score stage runs."""
 
-        if stage.id == "score":
+        if stage.reads_gold:
             return
         guard = self.gold_guard or GoldGuard.from_config(self.config)
         bundle_candidates: list[Path] = []

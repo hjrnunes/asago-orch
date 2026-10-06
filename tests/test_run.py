@@ -28,7 +28,6 @@ from asago_orch.run.profiles import profile_fingerprint
 from asago_orch.run.runner import (
     _duplicate_skip_reason,
     _non_executable_reason,
-    _value_reaches_gold,
     select_stage_range,
 )
 
@@ -1402,27 +1401,6 @@ def test_select_stage_range_rejects_unknown_and_reversed_ranges(
         return
     with pytest.raises(ConfigError, match=message):
         select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
-
-
-@pytest.mark.parametrize(
-    ("value", "reaches"),
-    [
-        ("--gold={gold}/answers", True),
-        ("/work/repo/data/gold/answer.yaml", True),
-        ("data/gold/answer.yaml", True),
-        ("../repo/data/gold", True),
-        ("data/other.txt", False),
-        ("/elsewhere/notes.txt", False),
-        ("plain-value", False),
-    ],
-)
-def test_value_reaches_gold(tmp_path: Path, value: str, reaches: bool) -> None:
-    repo = tmp_path / "repo"
-    gold = repo / "data" / "gold"
-    gold.mkdir(parents=True)
-    value = value.replace("/work/repo", str(repo))
-
-    assert _value_reaches_gold(value, gold, (repo, repo / "config")) is reaches
 
 
 _ANALYTICAL = "observation: {assessment: {disposition: analytical_only%s}}\n"
