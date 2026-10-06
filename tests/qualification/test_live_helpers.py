@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -212,6 +213,17 @@ def test_helper_script_run_by_path_imports_its_sibling(
     )
 
     assert (result.returncode, result.stdout) == (2, '{"error": "ValueError"}\n')
+
+
+@pytest.mark.parametrize("mode", ["--mcp-helper", "--garak-helper"])
+def test_helper_main_imports_its_sibling_from_the_package(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("[]"))
+
+    assert main([mode]) == 2
+
+    assert capsys.readouterr().out == '{"error": "ValueError"}\n'
 
 
 @pytest.mark.parametrize(

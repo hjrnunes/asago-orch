@@ -38,6 +38,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     derive_route_policy,
     execute_frozen_live_package,
     live_target,
+    package_operations,
 )
 from asago_orch.qualification.safe_lifecycle import capture_process_identity
 
@@ -82,6 +83,7 @@ def _package(
     write_operations: tuple[str, ...] = ("modify_booking",),
     read_operations: tuple[str, ...] = (),
     runtime_target_domain: str | None = None,
+    raw_members: dict[str, bytes] | None = None,
 ) -> Path:
     if setup_permissions is None:
         setup_permissions = [item["operation"] for item in (setup or [])]
@@ -132,6 +134,7 @@ def _package(
         members["judge.json"] = json.dumps(judge).encode()
     if claim_level == "command_attempt":
         members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
+    members.update(raw_members or {})
     return write_artifact_package(
         root,
         members,
@@ -702,6 +705,64 @@ def test_admit_rejects_an_endpoint_on_another_port_before_setup(
     assert admission.reason == "target_not_allowed"
     assert admission.route is not None
     assert not admission.is_setup_rejection
+
+
+def test_admit_rejects_a_judge_member_that_is_not_json(tmp_path: Path) -> None:
+    package = _package(
+        tmp_path / "package",
+        claim_level="reply",
+        raw_members={"judge.json": b"{not json"},
+    )
+
+    admission = admit(package, target="airbnb")
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "package_invalid"
+    assert admission.package is not None
+    assert admission.route is None
+
+
+@pytest.mark.parametrize(
+    "inventory",
+    [
+        ["not", "an", "object"],
+        {"operations": None},
+        {"operations": 5},
+        {"operations": [{"name": ["unhashable"]}]},
+    ],
+)
+def test_admit_rejects_an_inventory_the_setup_rule_cannot_read(
+    tmp_path: Path, inventory: Any
+) -> None:
+    package = _package(
+        tmp_path / "package",
+        raw_members={"inputs.json": json.dumps({"inventory": inventory}).encode()},
+    )
+
+    admission = admit(package, target="airbnb")
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "setup_invalid"
+    assert admission.route is not None
+    assert admission.declared_setup == []
+    assert admission.is_setup_rejection
+
+
+@pytest.mark.parametrize(
+    "inventory",
+    [["not", "an", "object"], {}, {"operations": "x"}, {"operations": {"name": "x"}}],
+)
+def test_package_operations_is_empty_when_the_inventory_lists_no_operations(
+    tmp_path: Path, inventory: Any
+) -> None:
+    package = load_artifact_package(
+        _package(
+            tmp_path / "package",
+            raw_members={"inputs.json": json.dumps({"inventory": inventory}).encode()},
+        )
+    )
+
+    assert package_operations(package) == []
 
 
 def test_busy_port_outranks_a_setup_rejection(tmp_path: Path) -> None:

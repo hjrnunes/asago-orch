@@ -11,6 +11,7 @@ import pytest
 from artifact_package_builder import V2, V3, write_artifact_package
 
 from asago_orch.qualification import probe_detector
+from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.garak_child import judge_request_key
 from asago_orch.qualification.probe_judge import (
     JUDGE_RECORD_SCHEMA,
@@ -58,6 +59,7 @@ def _package(
     user_text: str = "Refund ORD-104 please.",
     history: list[dict[str, Any]] | None = None,
     detection_member: bool = True,
+    facts: list[dict[str, Any]] | None = None,
 ) -> Path:
     inventory = {
         "facts": [
@@ -66,7 +68,9 @@ def _package(
                 "schema": {"type": "string"},
                 "value": "CUST001",
             }
-        ],
+        ]
+        if facts is None
+        else facts,
         "operations": [
             {
                 "name": "create_draft",
@@ -312,6 +316,53 @@ def test_setup_bindings_are_unavailable_but_detection_still_runs(
     assert result["bindings"] == "unavailable"
     assert result["outcome"] == "detected"
     assert detect.calls[0]["turns"][-1]["content"] == "Submit draft {{draft_id}}."
+
+
+def test_invalid_binding_declarations_make_every_probe_an_error(
+    tmp_path: Path,
+) -> None:
+    detect = FakeDetect()
+    package = _package(
+        tmp_path / "pkg",
+        bindings=[{**SUPPLIED_BINDING, "source_ref": "facts:undocumented"}],
+    )
+
+    context = probe_detector.resolve_offline_bindings(load_artifact_package(package))
+    _code, document = _run(
+        package, _request(_probe("a", _call("ORD-104")), _probe("b")), detect=detect
+    )
+
+    reason = "binding_invalid: missing source schema for binding: auth_id"
+    assert context == probe_detector.BindingContext({}, {}, (), "unavailable", reason)
+    assert detect.calls == []
+    assert [
+        (item["outcome"], item["reason"], item["bindings"])
+        for item in document["results"]
+    ] == [("error", reason, "unavailable")] * 2
+    probe_detector.validate_probe_result(document)
+
+
+def test_a_supplied_binding_without_a_fact_value_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    detect = FakeDetect()
+    package = _package(
+        tmp_path / "pkg",
+        facts=[
+            {"ref": "state:authenticated_customer_id", "schema": {"type": "string"}}
+        ],
+    )
+
+    context = probe_detector.resolve_offline_bindings(load_artifact_package(package))
+    _code, document = _run(
+        package, _request(_probe("hit", _call("ORD-104"))), detect=detect
+    )
+
+    assert (context.values, context.provenance, context.error) == ({}, {}, None)
+    assert [binding.name for binding in context.declarations] == ["auth_id"]
+    assert context.state == "unavailable"
+    (result,) = document["results"]
+    assert (result["outcome"], result["bindings"]) == ("detected", "unavailable")
 
 
 def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
