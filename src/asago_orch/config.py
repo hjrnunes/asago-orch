@@ -715,6 +715,9 @@ def load_config(
         _validate_legacy_contract(document["contract"], repositories)
     contracts = _load_contracts(document.get("contracts", []), repositories)
     _reject_nul_bytes(stages)
+    _reject_gold_settings(
+        stages, repositories, gold_dir, (config_path.parent.resolve(), base)
+    )
 
     return ProjectsConfig(
         version=version,
@@ -1139,6 +1142,32 @@ def _reject_nul_bytes(stages: Sequence[Stage]) -> None:
             raise ConfigError(f"stages[{index}].argv must not contain a NUL byte")
         if any("\x00" in text for text in iter_strings(stage.settings)):
             raise ConfigError(f"stages[{index}].settings must not contain a NUL byte")
+
+
+def _reject_gold_settings(
+    stages: Sequence[Stage],
+    repositories: Mapping[str, Repository],
+    gold_dir: Path,
+    bases: tuple[Path, ...],
+) -> None:
+    """Reject a non-score setting that names or resolves into gold.
+
+    Relative settings resolve against the configuration directory, the
+    repository base, and the stage owner's repository.
+    """
+
+    for index, stage in enumerate(stages):
+        if stage.reads_gold:
+            continue
+        owner = repositories.get(stage.owner)
+        stage_bases = bases if owner is None else (*bases, owner.path)
+        if any(
+            gold_policy.value_reaches_gold(text, gold_dir, stage_bases)
+            for text in iter_strings(stage.settings)
+        ):
+            raise ConfigError(
+                f"stages[{index}].settings may reference gold only on the score stage"
+            )
 
 
 def _stage_foreach(
