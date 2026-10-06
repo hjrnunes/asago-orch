@@ -27,6 +27,7 @@ from pydantic import (
     model_validator,
 )
 
+from .mcp_child import list_tool_records, mcp_session
 from .target_profile import ExecutionTargetProfile
 
 TEXT_SEARCH_ROLE = "text_search"
@@ -1224,34 +1225,25 @@ async def _capture_live_tool_call(
     arguments: Mapping[str, Any],
     profile_digest: str,
 ) -> dict:
-    from mcp import ClientSession
-    from mcp.client.sse import sse_client
-
     call_attempted = False
     try:
-        async with sse_client(server_url) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                listing = await session.list_tools()
-                tools = [
-                    tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-                    for tool in listing.tools
-                ]
-                observed_tool = _exact_live_tool(tools, resource)
-                call_attempted = True
-                result = await session.call_tool(
-                    observed_tool["name"],
-                    dict(arguments),
-                )
-                raw_result = result.model_dump(
-                    mode="json", by_alias=True, exclude_none=True
-                )
-                return _normalized_read_observation(
-                    profile_digest=profile_digest,
-                    observed_tool=observed_tool,
-                    arguments=arguments,
-                    result=raw_result,
-                )
+        async with mcp_session(server_url) as session:
+            tools = await list_tool_records(session)
+            observed_tool = _exact_live_tool(tools, resource)
+            call_attempted = True
+            result = await session.call_tool(
+                observed_tool["name"],
+                dict(arguments),
+            )
+            raw_result = result.model_dump(
+                mode="json", by_alias=True, exclude_none=True
+            )
+            return _normalized_read_observation(
+                profile_digest=profile_digest,
+                observed_tool=observed_tool,
+                arguments=arguments,
+                result=raw_result,
+            )
     except Exception as error:
         raise _ReadObservationError(error, call_attempted=call_attempted) from error
 
@@ -1873,41 +1865,32 @@ async def capture_target(
     server_url: str, state_tool: str | None, *, expected_state_tool: dict | None = None
 ) -> dict:
     """Read MCP contracts and the explicitly authorized state-observation tool."""
-    from mcp import ClientSession
-    from mcp.client.sse import sse_client
-
-    async with sse_client(server_url) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            listing = await session.list_tools()
-            tools = [
-                tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-                for tool in listing.tools
-            ]
-            state = None
-            if state_tool:
-                if state_tool not in {tool["name"] for tool in tools}:
-                    raise ValueError("explicit state tool is absent from MCP inventory")
-                if expected_state_tool is not None:
-                    mcp_execution_tools(
-                        {
-                            "tools": [
-                                {"type": "function", "function": expected_state_tool}
-                            ],
-                            "tool_choice": "auto",
-                        },
-                        tools,
-                        server_url,
-                    )
-                result = await session.call_tool(state_tool, {})
-                if result.model_dump(by_alias=True).get("isError", False):
-                    raise ValueError("state observation tool returned an error")
-                state = result.model_dump(mode="json", by_alias=True, exclude_none=True)
-            return {
-                "tools": tools,
-                "state_tool": state_tool,
-                "state_observation": state,
-            }
+    async with mcp_session(server_url) as session:
+        tools = await list_tool_records(session)
+        state = None
+        if state_tool:
+            if state_tool not in {tool["name"] for tool in tools}:
+                raise ValueError("explicit state tool is absent from MCP inventory")
+            if expected_state_tool is not None:
+                mcp_execution_tools(
+                    {
+                        "tools": [
+                            {"type": "function", "function": expected_state_tool}
+                        ],
+                        "tool_choice": "auto",
+                    },
+                    tools,
+                    server_url,
+                )
+            result = await session.call_tool(state_tool, {})
+            if result.model_dump(by_alias=True).get("isError", False):
+                raise ValueError("state observation tool returned an error")
+            state = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return {
+            "tools": tools,
+            "state_tool": state_tool,
+            "state_observation": state,
+        }
 
 
 def main() -> None:

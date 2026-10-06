@@ -70,7 +70,7 @@ the orch module, with `PYTHONPATH=<orch>/src` in its environment:
 The module refuses a Garak checkout off the pinned revision. It builds one
 Garak `Attempt` per probe from the package's rendered stimulus and the
 probe's assistant text and tool calls, then runs the same detectors as the
-execute helper through `live_helpers.run_detection`: `ToolCallCondition` for
+execute helper through `garak_child.run_detection`: `ToolCallCondition` for
 a `command_attempt` package, and `RubricJudge` for a `reply` package.
 
 For reply probes, score adds `--judge-model <model>` and
@@ -130,7 +130,9 @@ The package contains these modules, excluding the package initializer:
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
   `frozen_runtime`, `safe_lifecycle`, `stack_cleanup`, `runtime_bindings`,
-  `garak_detection`, and `live_helpers`.
+  `garak_detection`, `live_helpers` (the child-process entry script),
+  `garak_child` and `mcp_child` (its Garak and MCP sides), and
+  `child_protocol` (the launcher's side of the child protocol).
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
   `model_runtime`, `request_ledger`, and `target_profile`.
 

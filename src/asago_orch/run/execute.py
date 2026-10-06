@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.qualification.model_profiles import DEFAULT_PROFILE
 from asago_orch.run.discover import _setting
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
@@ -25,7 +26,6 @@ from asago_orch.run.record import RunRecord, sha256_file
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
-DEFAULT_PROFILE = "gemma4-oc"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 _INPUT_STAGE = "author"

@@ -22,11 +22,12 @@ from typing import Any
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 
-from asago_orch.qualification import frozen_live_dispatch, live_helpers
+from asago_orch.qualification import child_protocol, frozen_live_dispatch, live_helpers
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
     FrozenLiveDispatchStatus,
+    GenerationRequest,
 )
 
 _PIN = "1" * 40
@@ -1004,10 +1005,7 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
 
     def fake_execute(package: Any, **kwargs: Any) -> FrozenLiveDispatch:
         generated.append(
-            kwargs["generation_dispatch"](
-                stimulus={"user_text": "go"},
-                model_url="http://127.0.0.1:8321/v1/",
-            )
+            kwargs["generation_dispatch"](_request(stimulus={"user_text": "go"}))
         )
         return FrozenLiveDispatch(
             FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
@@ -1047,10 +1045,7 @@ def test_reply_generation_rejects_a_tool_outside_the_exposed_allowlist(
     _patch_revision(monkeypatch)
 
     def fake_execute(package: Any, **kwargs: Any) -> FrozenLiveDispatch:
-        kwargs["generation_dispatch"](
-            stimulus={"user_text": "go"},
-            model_url="http://127.0.0.1:8321/v1/",
-        )
+        kwargs["generation_dispatch"](_request(stimulus={"user_text": "go"}))
         return FrozenLiveDispatch(
             FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
         )
@@ -1141,8 +1136,10 @@ def test_main_returns_two_on_an_unexpected_error(
 
 
 def test_launcher_reuses_the_shared_helper_edges() -> None:
-    assert fresh.run_protocol_child is live_helpers.run_protocol_child
-    assert fresh.validate_allowed_tool_calls is live_helpers.validate_allowed_tool_calls
+    assert fresh.run_protocol_child is child_protocol.run_protocol_child
+    assert (
+        fresh.validate_allowed_tool_calls is child_protocol.validate_allowed_tool_calls
+    )
     assert fresh.HELPER_SCRIPT == Path(live_helpers.__file__).resolve()
 
 
@@ -1334,6 +1331,23 @@ def test_bridge_keeps_the_child_status_of_a_failed_helper(
         assert "child_status" not in first
 
 
+def _request(**fields: Any) -> GenerationRequest:
+    values: dict[str, Any] = {
+        "stimulus": {"user_text": "go"},
+        "bindings": {},
+        "prerequisites": {},
+        "ledger_record": {},
+        "detection": None,
+        "target_domain": "occiai",
+        "target_port": 8892,
+        "gateway_port": 8321,
+        "target_url": "http://127.0.0.1:8892/sse",
+        "model_url": "http://127.0.0.1:8321/v1/",
+        "model": None,
+    }
+    return GenerationRequest(**{**values, **fields})
+
+
 def _protocol(**overrides: Any) -> dict[str, Any]:
     protocol = {
         "gateway_responses_request_count": 1,
@@ -1392,9 +1406,7 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
     stimulus = {"user_text": "go", "history": [{"role": "user"}]}
 
-    evidence = capture.generation_dispatch(
-        stimulus=stimulus, model_url="http://127.0.0.1:8321/v1/"
-    )
+    evidence = capture.generation_dispatch(_request(stimulus=stimulus))
 
     assert evidence["tool_calls"] == [{"name": "outside"}]
     assert evidence["user_text"] == "go"
@@ -1413,7 +1425,7 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
     assert kwargs["capture_dir"] == capture.capture_dir
     assert capture.generation_capture["child_status"] == {"status": "ok"}
     with pytest.raises(RuntimeError, match="allowance already consumed"):
-        capture.generation_dispatch(stimulus=stimulus, model_url="unused")
+        capture.generation_dispatch(_request(stimulus=stimulus, model_url="unused"))
     assert len(children) == 1
 
 
@@ -1460,9 +1472,7 @@ def test_generation_dispatch_asks_the_helper_to_detect_and_records_detections(
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
 
     evidence = capture.generation_dispatch(
-        stimulus={"user_text": "go"},
-        model_url="http://127.0.0.1:8321/v1/",
-        detection=detection,
+        _request(stimulus={"user_text": "go"}, detection=detection)
     )
 
     request, kwargs = children[0]
