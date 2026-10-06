@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -60,9 +61,11 @@ def _add_profile_override_flag(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME",
         help=(
-            "Use one producer model profile for discovery interpretation, query "
-            "planning, generation, and authoring. Execute, gateway, and judges "
-            "keep their configured profiles."
+            "Pass one model profile to every stage that declares profile_flags "
+            "in projects.yaml: discover (interpretation and query planning), "
+            "generate, and author (including its review model). Execute and "
+            "score keep their configured profiles, as do the discovery gateway "
+            "and the judges."
         ),
     )
 
@@ -218,7 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _load(args: argparse.Namespace) -> ProjectsConfig:
     try:
-        return load_config(args.config)
+        return load_config(args.config, os.environ)
     except ConfigError as exc:
         raise SystemExit(f"configuration error: {exc}") from exc
 
@@ -323,36 +326,15 @@ def _extra_argv(
         return grouped
     if not profile.strip():
         raise SystemExit("error: --profile must not be empty")
-    profile_args = _profile_stage_argv(profile, config)
+    profile_args = {
+        stage.id: list(stage.profile_argv(profile))
+        for stage in config.stages
+        if stage.profile_flags
+    }
     return {
         stage_id: [*profile_args.get(stage_id, ()), *grouped.get(stage_id, ())]
         for stage_id in set(grouped) | set(profile_args)
         if config.has_stage(stage_id)
-    }
-
-
-def _profile_stage_argv(profile: str, config: ProjectsConfig) -> dict[str, list[str]]:
-    gateway_profile = "gemma4-oc"
-    if config.has_stage("discover"):
-        settings = config.stage("discover").settings
-        gateway_profile = str(
-            settings.get("gateway_profile")
-            or settings.get("target_model_profile")
-            or settings.get("capture_query_profile")
-            or settings.get("query_profile")
-            or gateway_profile
-        )
-    return {
-        "discover": [
-            "--profile",
-            profile,
-            "--query-profile",
-            profile,
-            "--gateway-profile",
-            gateway_profile,
-        ],
-        "generate": ["--profile", profile],
-        "author": ["--profile", profile, "--review-model-profile", profile],
     }
 
 

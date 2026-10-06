@@ -213,6 +213,9 @@ target_bundles:
 # `mode` is one of:
 #   in_process    - asago-orch performs it and reads its artifacts
 #   subprocess    - asago-orch runs argv in the owner's environment
+# `profile_flags` lists the arguments `--profile NAME` adds to a stage, before
+# any --stage-arg values: {profile} is NAME, and {setting:KEY} is the stage's
+# configured setting KEY. Stages without it keep their configured profiles.
 stages:
   - id: discover
     owner: orch
@@ -228,6 +231,15 @@ stages:
       profiles_file: config/model-profiles.yaml
       discovery_mode: schema_only
       interpretation_batch_size: 8
+    # --profile moves interpretation and query planning; the gateway stays on
+    # its configured profile.
+    profile_flags:
+      - "--profile"
+      - "{profile}"
+      - "--query-profile"
+      - "{profile}"
+      - "--gateway-profile"
+      - "{setting:gateway_profile}"
     summary: Discover the selected target and capture its runtime context.
 
   - id: generate
@@ -258,6 +270,7 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+    profile_flags: ["--profile", "{profile}"]
     summary: Generate the producer-owned scenario handoff.
 
   - id: author
@@ -286,6 +299,12 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+    # The consumer's review model follows the authoring profile.
+    profile_flags:
+      - "--profile"
+      - "{profile}"
+      - "--review-model-profile"
+      - "{profile}"
     summary: Author target-free artifacts from the generated handoff.
 
   # Runs the orch qualification module once per author package
