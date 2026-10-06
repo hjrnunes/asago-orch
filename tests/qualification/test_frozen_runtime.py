@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from artifact_package_builder import write_artifact_package
@@ -9,10 +10,13 @@ from artifact_package_builder import write_artifact_package
 from asago_orch.qualification.frozen_runtime import (
     FrozenExecutionStatus,
     SetupError,
+    _run_setup,
     _validate_setup,
     check_prerequisites,
     execute_frozen_package,
+    validate_stimulus_declarations,
 )
+from asago_orch.qualification.request_ledger import RequestLedger
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
     RuntimeBinding,
@@ -741,3 +745,73 @@ def test_setup_validation_rejects_unsafe_declarations(
 
     with pytest.raises(SetupError, match=message):
         _validate_setup(setup, inventory, {"setup_permissions": ["prepare"]})
+
+
+@pytest.mark.parametrize(
+    ("setup", "code"),
+    [
+        ({"operation": "prepare"}, "setup_invalid"),
+        ([{"arguments": {}}], "setup_invalid"),
+        ([{"operation": "other"}], "setup_invalid"),
+        ([{"operation": "audit"}], "setup_permission_undeclared"),
+        ([{"operation": "prepare", "arguments": []}], "setup_invalid"),
+    ],
+)
+def test_setup_validation_errors_carry_an_admission_code(
+    setup: object, code: str
+) -> None:
+    inventory = {"operations": [{"name": "prepare"}, {"name": "audit"}]}
+
+    with pytest.raises(SetupError) as error:
+        _validate_setup(setup, inventory, {"setup_permissions": ["prepare"]})
+
+    assert error.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("setup_dispatch", "result"),
+    [(None, None), ("raise", None), ("list", ["x"])],
+)
+def test_setup_dispatch_errors_carry_the_setup_failed_code(
+    setup_dispatch: str | None, result: object
+) -> None:
+    def dispatch(operation: str, arguments: dict[str, object]) -> object:
+        if setup_dispatch == "raise":
+            raise RuntimeError("down")
+        return result
+
+    with pytest.raises(SetupError) as error:
+        _run_setup(
+            [{"operation": "prepare", "arguments": {}}],
+            None if setup_dispatch is None else dispatch,
+            RequestLedger("setup"),
+        )
+
+    assert error.value.code == "setup_failed"
+
+
+@pytest.mark.parametrize(
+    ("call", "code"),
+    [
+        (lambda: validate_stimulus_declarations({}, ()), "stimulus_invalid"),
+        (
+            lambda: validate_stimulus_declarations(
+                {"user_text": "x", "history": {}}, ()
+            ),
+            "stimulus_invalid",
+        ),
+        (
+            lambda: check_prerequisites({}, values={}, setup_outputs={}),
+            "binding_invalid",
+        ),
+        (
+            lambda: check_prerequisites(["x"], values={}, setup_outputs={}),
+            "binding_invalid",
+        ),
+    ],
+)
+def test_runtime_binding_errors_carry_a_code(call: Any, code: str) -> None:
+    with pytest.raises(BindingError) as error:
+        call()
+
+    assert error.value.code == code
