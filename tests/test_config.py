@@ -1,6 +1,7 @@
 """Tests for the projects configuration loader."""
 
 import dataclasses
+import os
 from pathlib import Path
 
 import pytest
@@ -655,6 +656,95 @@ def test_rejects_a_nul_byte_in_a_stage_argument(tmp_path: Path) -> None:
         loaded.stage("one").resolve_value("--flag=a\x00b", loaded)
 
     assert str(caught.value) == "stage 'one': argument must not contain a NUL byte"
+
+
+def _gold_settings_fixture(tmp_path: Path) -> Path:
+    """Write a gold directory, links into it, and a producer checkout."""
+
+    gold = tmp_path / "data" / "gold"
+    gold.mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(gold)
+    (tmp_path / "links").mkdir()
+    (tmp_path / "links" / "gold").symlink_to(gold)
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "goldlink").symlink_to(gold)
+    return gold
+
+
+def _with_settings(stage_id: str, setting: str) -> str:
+    return (
+        MINIMAL.replace("path: ../p", "path: p")
+        .replace(_ONE_ARGV, _ONE_ARGV + f"    settings:\n      extra: {setting}\n")
+        .replace("id: one", f"id: {stage_id}")
+    )
+
+
+_GOLD_SETTINGS = [
+    "data/gold/miniklarna",
+    "../data/gold",
+    "../alias/miniklarna",
+    "alias",
+    "{root}/links/gold",
+    "{root}/data/gold",
+    "goldlink/miniklarna",
+    '{{nested: [x, "--dir={root}/links/gold"]}}',
+    '"a' + os.pathsep + '{root}/links/gold"',
+    '"python -m tool {root}/links/gold"',
+]
+
+
+@pytest.mark.parametrize("setting", _GOLD_SETTINGS)
+def test_rejects_a_settings_path_into_gold_on_a_non_score_stage(
+    tmp_path: Path, setting: str
+) -> None:
+    _gold_settings_fixture(tmp_path)
+    body = _with_settings("one", setting.format(root=tmp_path))
+
+    with pytest.raises(ConfigError) as caught:
+        load_config(_write(tmp_path, body))
+
+    assert str(caught.value) == (
+        "stages[0].settings may reference gold only on the score stage"
+    )
+
+
+@pytest.mark.parametrize("setting", _GOLD_SETTINGS)
+def test_the_score_stage_settings_may_name_gold(tmp_path: Path, setting: str) -> None:
+    _gold_settings_fixture(tmp_path)
+    body = _with_settings("score", setting.format(root=tmp_path))
+
+    assert load_config(_write(tmp_path, body)).stage("score").settings
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["data/targets/klarna", "../p", "p", "{root}/links", "--dir=data", "gold"],
+)
+def test_settings_outside_gold_still_load(tmp_path: Path, setting: str) -> None:
+    _gold_settings_fixture(tmp_path)
+    body = _with_settings("one", setting.format(root=tmp_path))
+
+    assert load_config(_write(tmp_path, body)).stage("one").settings
+
+
+def test_a_local_overlay_cannot_add_a_gold_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _gold_settings_fixture(tmp_path)
+    config_path = _write(tmp_path, MINIMAL)
+    (config_path.parent / "projects.local.yaml").write_text(
+        "stages:\n"
+        "  - id: one\n"
+        "    owner: producer\n"
+        "    mode: subprocess\n"
+        '    argv: ["python"]\n'
+        f"    settings: {{extra: {tmp_path}/links/gold}}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("asago_orch.config.default_config_path", lambda: config_path)
+
+    with pytest.raises(ConfigError, match=r"stages\[0\]\.settings may reference gold"):
+        load_config()
 
 
 def test_local_overlay_merges_into_the_default_configuration(
