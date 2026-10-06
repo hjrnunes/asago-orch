@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -218,7 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _load(args: argparse.Namespace) -> ProjectsConfig:
     try:
-        return load_config(args.config)
+        return load_config(args.config, os.environ)
     except ConfigError as exc:
         raise SystemExit(f"configuration error: {exc}") from exc
 

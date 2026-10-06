@@ -489,6 +489,27 @@ def test_environment_override_changes_the_path(
     assert loaded.repository("producer").package == "p"
 
 
+def test_explicit_overrides_replace_the_process_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = MINIMAL.replace(
+        "    package: p\n    path: ../p\n",
+        "    package: p\n    path: ../p\n    path_env: ASAGO_ORCH_TEST_PRODUCER\n",
+    )
+    config_path = _write(tmp_path, body)
+    monkeypatch.setenv("ASAGO_ORCH_TEST_PRODUCER", str(tmp_path / "from-process"))
+
+    configured = load_config(config_path, {})
+    overridden = load_config(
+        config_path, {"ASAGO_ORCH_TEST_PRODUCER": str(tmp_path / "given")}
+    )
+    empty = load_config(config_path, {"ASAGO_ORCH_TEST_PRODUCER": ""})
+
+    assert configured.repository("producer").path == (tmp_path / "../p").resolve()
+    assert overridden.repository("producer").path == (tmp_path / "given").resolve()
+    assert empty.repository("producer").path == configured.repository("producer").path
+
+
 def test_rejects_a_contract_path_of_the_wrong_type(tmp_path: Path) -> None:
     body = MINIMAL + "\ncontract:\n  producer_lock: 7\n"
     with pytest.raises(ConfigError, match="must be a non-empty string"):
