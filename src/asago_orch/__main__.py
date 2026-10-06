@@ -22,6 +22,13 @@ from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, abandoned, read_run
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 from asago_orch.run.runner import select_stage_range
+from asago_orch.run.status import (
+    EXIT_FAILED,
+    EXIT_PARTIAL,
+    EXIT_SUCCEEDED,
+    plan_exit_code,
+    run_exit_code,
+)
 from asago_orch.stage_coverage.capture import default_tool_dir
 from asago_orch.stage_coverage.capture import prepare as prepare_coverage
 from asago_orch.stage_coverage.report import CoverageReportError
@@ -30,11 +37,6 @@ from asago_orch.stage_coverage.report import render_summary as render_coverage_s
 from asago_orch.stage_coverage.report import write_report as write_coverage_report
 
 DEFAULT_RUNS_DIR = "runs"
-
-# `run` exit codes. 2 stays free because argparse uses it for usage errors.
-EXIT_SUCCEEDED = 0
-EXIT_FAILED = 1
-EXIT_PARTIAL = 3
 
 
 def _add_config_flag(parser: argparse.ArgumentParser) -> None:
@@ -566,13 +568,7 @@ def command_plan(args: argparse.Namespace) -> int:
         raise SystemExit(f"error: {exc}") from exc
     for outcome in planned:
         _print_planned_stage(config, runner, outcome)
-    return int(
-        any(
-            outcome.status == "blocked"
-            and (outcome.failure or {}).get("kind") == "config"
-            for outcome in planned
-        )
-    )
+    return plan_exit_code(planned)
 
 
 def _print_planned_stage(config: ProjectsConfig, runner: RunRunner, outcome) -> None:
@@ -758,16 +754,6 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
     if not path.is_absolute() and (runs_dir / path).is_dir():
         return runs_dir / path
     return path
-
-
-def run_exit_code(result) -> int:
-    """Map a run result to the documented ``asago-orch run`` exit code."""
-
-    if result.failed or result.blocked:
-        return EXIT_FAILED
-    if result.partial:
-        return EXIT_PARTIAL
-    return EXIT_SUCCEEDED
 
 
 def _target_bundle(config: ProjectsConfig, target_id: str | None):

@@ -40,6 +40,15 @@ from asago_orch.run.record import (
     read_run,
     sha256_file,
 )
+from asago_orch.run.status import (
+    LOOP_GUARD_STATUSES,
+    READABLE_STATUSES,
+    STOPPING_STATUSES,
+    attempt_status,
+    is_reusable_stage,
+    loop_guard_signature,
+    run_outcome,
+)
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 
 StageFunction = Callable[[Stage, RunRecord], None]
@@ -74,25 +83,6 @@ def _tail(path: Path, limit: int = 20) -> list[str]:
 
 def _stage_output_path(ledger: RunRecord, stage_id: str) -> Path:
     return ledger.stage_dir(stage_id) / "output"
-
-
-# Statuses whose attempts count toward the loop guard.
-LOOP_GUARD_STATUSES = frozenset({"failed", "partial"})
-# Statuses whose outputs a downstream stage may read in the same run.
-READABLE_STATUSES = frozenset({"succeeded", "partial", "reused"})
-
-
-def item_succeeded(item: Mapping[str, Any]) -> bool:
-    """Return whether one recorded stage item produced its output.
-
-    Execute items carry ``executed`` (a readable receipt exists) because a
-    launcher exit code of 1 still accompanies a valid measurement; foreach
-    items succeed on exit code 0.
-    """
-
-    if "executed" in item:
-        return item.get("executed") is True
-    return item.get("exit_code") == 0
 
 
 def _author_section(stage: Stage, item: Path, *path: str) -> Mapping[str, Any] | None:
@@ -142,27 +132,6 @@ def _duplicate_skip_reason(
     if not isinstance(key, Mapping):
         key = {}
     return canonical.strip(), dict(key)
-
-
-def is_reusable_stage(document: Mapping[str, Any]) -> bool:
-    """Return whether a saved ``stage.json`` document may be reused.
-
-    ``failed`` records with ``item_failures`` and a successful item were
-    written before the ``partial`` status existed and mean the same thing.
-    """
-
-    status = document.get("status")
-    if status in {"succeeded", "partial", "reused"}:
-        return True
-    if status != "failed":
-        return False
-    failure = document.get("failure")
-    if not isinstance(failure, Mapping) or failure.get("kind") != "item_failures":
-        return False
-    items = document.get("items")
-    return isinstance(items, list) and any(
-        isinstance(item, Mapping) and item_succeeded(item) for item in items
-    )
 
 
 def select_stage_range(
@@ -242,7 +211,7 @@ class _RangeProgress:
             self.blocked.append(outcome.stage_id)
         else:
             self.failed.append(outcome.stage_id)
-        if outcome.status in {"failed", "blocked"} and stop_on_failure:
+        if outcome.status in STOPPING_STATUSES and stop_on_failure:
             self.stopped = True
 
     def result(self, ledger: RunRecord, stages: Sequence[Stage]) -> RunResult:
@@ -270,16 +239,9 @@ class _StageAttempt:
     interrupted: StageInterrupted | None = None
 
     def status(self) -> str:
-        if self.interrupted is not None:
-            return "interrupted"
-        kind = (self.failure or {}).get("kind")
-        if kind in {"gold_leak", "missing_runner"}:
-            return "blocked"
-        if self.failure is None and self.exit_code in (None, 0):
-            return "succeeded"
-        if kind == "item_failures" and any(item_succeeded(item) for item in self.items):
-            return "partial"
-        return "failed"
+        return attempt_status(
+            self.failure, self.exit_code, self.items, self.interrupted is not None
+        )
 
 
 def _blocked_kind(exc: ConfigError | RunRecordError) -> str:
@@ -618,16 +580,18 @@ class RunRunner:
                 continue
             self._execute_range_stage(stage, progress, stop_on_failure)
 
-        if progress.failed:
-            self.ledger.finish("failed")
-        elif progress.blocked or progress.partial:
-            self.ledger.finish("partial")
-        elif self.dry_run:
+        if self.dry_run and not (
+            progress.failed or progress.blocked or progress.partial
+        ):
             self.ledger.notes.append("dry run: nothing executed")
-            self.ledger.finish("partial")
-        else:
-            self.ledger.finish("succeeded")
-
+        self.ledger.finish(
+            run_outcome(
+                failed=bool(progress.failed),
+                blocked=bool(progress.blocked),
+                partial=bool(progress.partial),
+                dry_run=self.dry_run,
+            )
+        )
         return progress.result(self.ledger, stages)
 
     def _execute_range_stage(
@@ -874,12 +838,9 @@ class RunRunner:
         failure = attempt.failure
         exit_code = attempt.exit_code
         interrupted = attempt.interrupted
-        failure_signature = attempt.failure_signature
-        if status == "failed" and failure is not None and failure_signature is None:
-            failure_signature = {
-                "kind": failure.get("kind"),
-                "exit_code": exit_code,
-            }
+        signature = loop_guard_signature(
+            status, failure, exit_code, attempt.failure_signature
+        )
         subprocesses = attempt.subprocesses
         items = attempt.items
         record = StageRecord(
@@ -898,7 +859,7 @@ class RunRunner:
             log_path=str(log_path),
             failure=failure,
             fingerprint=fingerprint,
-            failure_signature=failure_signature,
+            failure_signature=signature,
             loop_guard_override=loop_guard_override,
             subprocesses=subprocesses,
             items=items,
@@ -1647,10 +1608,6 @@ class RunRunner:
 
 
 __all__ = [
-    "LOOP_GUARD_STATUSES",
-    "READABLE_STATUSES",
-    "is_reusable_stage",
-    "item_succeeded",
     "RunResult",
     "RunRunner",
     "StageOutcome",
