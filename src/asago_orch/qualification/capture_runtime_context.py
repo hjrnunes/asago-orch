@@ -1536,181 +1536,158 @@ def _select_query_source(
     return query_text, query_selection, query_diagnostic
 
 
-def _pending_query_plan(args: argparse.Namespace, query_text: str) -> dict[str, Any]:
-    if not args.query_profile:
+def _pending_query_plan(query_profile: str | None, query_text: str) -> dict[str, Any]:
+    if not query_profile:
         return _literal_query_plan_metadata(query_text)
     return {
         "mode": "model",
         "status": "pending",
-        "planner_profile": args.query_profile,
+        "planner_profile": query_profile,
         "source_sha256": _query_digest(query_text),
         "source_chars": len(query_text),
         "queries": [],
     }
 
 
-def _capture_text_observations(
-    args: argparse.Namespace,
-    capture: dict[str, Any],
+@dataclass(frozen=True)
+class _TextSearchPlan:
+    """Query plan metadata, its diagnostics, and the queries ready to read.
+
+    ``observed_tool`` is the live search tool when its contract matches the
+    profile; model planning needs it, and the literal plan already holds its
+    one query.
+    """
+
+    metadata: dict[str, Any]
+    diagnostics: tuple[dict[str, Any], ...] = ()
+    observed_tool: Mapping[str, Any] | None = None
+    queries: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class _Reads:
+    observations: tuple[dict[str, Any], ...] = ()
+    diagnostics: tuple[dict[str, Any], ...] = ()
+
+
+def _text_search_plan(
     selection: _CaptureSelection,
-) -> tuple[bool, int]:
-    """Plan and run text-search reads; return output creation and read count."""
-    profile_document = selection.profile_document
+    tools: list[dict],
+    query_profile: str | None,
+) -> _TextSearchPlan:
+    """Check the selected text search against the live tools before any call."""
     query_text = selection.query_text
-    assert selection.profile is not None
-    assert profile_document is not None
     assert query_text is not None
-    capture["read_observations"] = []
-    capture["read_observation_diagnostics"] = []
-    plan_metadata = _pending_query_plan(args, query_text)
-    capture["read_observation_input"] = read_observation_input(
-        profile_document,
-        query_text,
-        query_plan=plan_metadata,
-    )
+    metadata = _pending_query_plan(query_profile, query_text)
     if selection.query_diagnostic is not None:
-        plan_metadata["status"] = "no_call"
-        plan_metadata["failure"] = selection.query_diagnostic["detail"]
-        capture["read_observation_input"] = read_observation_input(
-            profile_document,
-            query_text,
-            query_plan=plan_metadata,
+        return _TextSearchPlan(
+            {
+                **metadata,
+                "status": "no_call",
+                "failure": selection.query_diagnostic["detail"],
+            },
+            (selection.query_diagnostic,),
         )
-        capture["read_observation_diagnostics"].append(selection.query_diagnostic)
-        return False, 0
     if selection.query_selection is None:
-        return False, 0
+        return _TextSearchPlan(metadata)
     try:
-        observed_tool = _exact_live_tool(
-            capture.get("tools", []), selection.query_selection["resource"]
-        )
+        observed_tool = _exact_live_tool(tools, selection.query_selection["resource"])
     except Exception as error:
-        capture["read_observation_diagnostics"].append(
-            _query_planning_diagnostic(
-                "text_search_live_contract_error",
-                str(error),
-            )
+        return _TextSearchPlan(
+            {**metadata, "status": "preflight_failed", "failure": str(error)},
+            (
+                _query_planning_diagnostic(
+                    "text_search_live_contract_error",
+                    str(error),
+                ),
+            ),
         )
-        plan_metadata["status"] = "preflight_failed"
-        plan_metadata["failure"] = str(error)
-        capture["read_observation_input"] = read_observation_input(
-            profile_document,
-            query_text,
-            query_plan=plan_metadata,
-        )
-        return False, 0
-    planned_queries, plan_metadata, output_created = _planned_queries(
-        args, capture, query_text, observed_tool, plan_metadata
-    )
-    capture["read_observation_input"] = read_observation_input(
-        profile_document,
-        query_text,
-        query_plan=plan_metadata,
-    )
-    count = _capture_text_reads(
-        args,
-        capture,
-        selection.query_selection,
-        profile_digest=profile_document["semantic_digest"],
-        planned_queries=planned_queries,
-    )
-    return output_created, count
+    if query_profile:
+        return _TextSearchPlan(metadata, observed_tool=observed_tool)
+    literal = {
+        "query": query_text,
+        "source_quote": None,
+        "rationale": "caller-supplied literal source text",
+    }
+    return _TextSearchPlan(metadata, observed_tool=observed_tool, queries=(literal,))
 
 
-def _planned_queries(
-    args: argparse.Namespace,
-    capture: dict[str, Any],
-    query_text: str,
-    observed_tool: Mapping[str, Any],
-    plan_metadata: dict[str, Any],
-) -> tuple[tuple[dict[str, Any], ...], dict[str, Any], bool]:
-    """Return the queries to run, the plan metadata, and output creation."""
-    if not args.query_profile:
-        literal = {
-            "query": query_text,
-            "source_quote": None,
-            "rationale": "caller-supplied literal source text",
-        }
-        return (literal,), plan_metadata, False
+def _query_planner(
+    profiles: Path, profile_name: str, query_text: str
+) -> tuple[Any, _TextSearchPlan | None]:
+    """Resolve the planner client, or return the failed plan."""
     try:
         from .model_runtime import resolve_llm_client_from_profile
 
-        planner_client, _ = resolve_llm_client_from_profile(
-            str(args.profiles), args.query_profile
-        )
+        planner_client, _ = resolve_llm_client_from_profile(str(profiles), profile_name)
     except Exception as error:
         detail = f"{type(error).__name__}: {error}"
-        capture["read_observation_diagnostics"].append(
-            _query_planning_diagnostic(
-                "query_planner_profile_error",
-                detail,
-                profile_name=args.query_profile,
-            )
+        return None, _TextSearchPlan(
+            _query_plan_failure_metadata(query_text, profile_name, detail=detail),
+            (
+                _query_planning_diagnostic(
+                    "query_planner_profile_error",
+                    detail,
+                    profile_name=profile_name,
+                ),
+            ),
         )
-        failure = _query_plan_failure_metadata(
-            query_text,
-            args.query_profile,
-            detail=detail,
-        )
-        return (), failure, False
-    args.output.mkdir(parents=True, exist_ok=False)
-    planned, metadata = _model_planned_queries(
-        args, capture, query_text, observed_tool, planner_client
-    )
-    return planned, metadata, True
+    return planner_client, None
 
 
 def _model_planned_queries(
-    args: argparse.Namespace,
-    capture: dict[str, Any],
     query_text: str,
     observed_tool: Mapping[str, Any],
     planner_client: Any,
-) -> tuple[tuple[dict[str, Any], ...], dict[str, Any]]:
-    diagnostics = capture["read_observation_diagnostics"]
-    profile_name = args.query_profile
+    profile_name: str,
+    run_dir: Path,
+) -> _TextSearchPlan:
     try:
         plan = plan_search_queries(
             query_text,
             observed_tool,
             llm_client=planner_client,
-            run_dir=args.output,
+            run_dir=run_dir,
         )
     except QueryPlanningError as error:
         detail = str(error)
-        diagnostics.extend(
-            _query_dropped_diagnostic(dropped_query, profile_name=profile_name)
-            for dropped_query in error.dropped_queries
-        )
-        diagnostics.append(_query_planning_failed_diagnostic(detail, profile_name))
-        return (), _query_plan_failure_metadata(
-            query_text,
-            profile_name,
-            detail=detail,
-            dropped_queries=error.dropped_queries,
+        return _TextSearchPlan(
+            _query_plan_failure_metadata(
+                query_text,
+                profile_name,
+                detail=detail,
+                dropped_queries=error.dropped_queries,
+            ),
+            (
+                *(
+                    _query_dropped_diagnostic(dropped_query, profile_name=profile_name)
+                    for dropped_query in error.dropped_queries
+                ),
+                _query_planning_failed_diagnostic(detail, profile_name),
+            ),
         )
     except Exception as error:  # pragma: no cover - defensive
         detail = f"{type(error).__name__}: {error}"
-        diagnostics.append(_query_planning_failed_diagnostic(detail, profile_name))
-        return (), _query_plan_failure_metadata(
-            query_text,
-            profile_name,
-            detail=detail,
+        return _TextSearchPlan(
+            _query_plan_failure_metadata(query_text, profile_name, detail=detail),
+            (_query_planning_failed_diagnostic(detail, profile_name),),
         )
-    metadata = _model_query_plan_metadata(query_text, profile_name, plan)
-    diagnostics.extend(
-        _query_dropped_diagnostic(dropped_query, profile_name=profile_name)
-        for dropped_query in plan._dropped_queries
+    return _TextSearchPlan(
+        _model_query_plan_metadata(query_text, profile_name, plan),
+        tuple(
+            _query_dropped_diagnostic(dropped_query, profile_name=profile_name)
+            for dropped_query in plan._dropped_queries
+        ),
+        observed_tool,
+        tuple(
+            {
+                "query": item.query,
+                "source_quote": item.source_quote,
+                "rationale": item.rationale,
+            }
+            for item in plan.queries
+        ),
     )
-    planned = tuple(
-        {
-            "query": item.query,
-            "source_quote": item.source_quote,
-            "rationale": item.rationale,
-        }
-        for item in plan.queries
-    )
-    return planned, metadata
 
 
 def _query_planning_failed_diagnostic(detail: str, profile_name: str) -> dict[str, Any]:
@@ -1724,47 +1701,36 @@ def _query_planning_failed_diagnostic(detail: str, profile_name: str) -> dict[st
 
 
 def _capture_text_reads(
-    args: argparse.Namespace,
-    capture: dict[str, Any],
-    query_selection: dict,
-    *,
-    profile_digest: str,
-    planned_queries: tuple[dict[str, Any], ...],
-) -> int:
-    count = 0
-    for planned in planned_queries:
+    mcp_url: str,
+    query_selection: dict | None,
+    profile_digest: str | None,
+    queries: tuple[dict[str, Any], ...],
+) -> _Reads:
+    observations = []
+    diagnostics = []
+    for planned in queries:
         try:
             observation = asyncio.run(
                 capture_read_observation(
-                    args.mcp_url,
+                    mcp_url,
                     query_selection,
                     profile_digest=profile_digest,
                     query_text=planned["query"],
                 )
             )
         except Exception as error:  # pragma: no cover - defensive
-            capture["read_observation_diagnostics"].append(
-                _read_observation_error_diagnostic(error)
-            )
+            diagnostics.append(_read_observation_error_diagnostic(error))
         else:
-            capture["read_observations"].append(observation)
-            count += 1
-    return count
+            observations.append(observation)
+    return _Reads(tuple(observations), tuple(diagnostics))
 
 
-def _capture_id_lookups(
-    args: argparse.Namespace,
-    capture: dict[str, Any],
-    profile_document: dict[str, Any],
-) -> None:
-    state = author_context(capture)["state"]
+def _id_lookup_plan(
+    state: Any, profile_document: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Return the identifier lookups to run, their diagnostics, and the plan record."""
     id_plans, id_diagnostics = plan_id_lookup_calls(profile_document, state)
-    capture["read_observation_diagnostics"].extend(id_diagnostics)
-    input_metadata = capture.setdefault(
-        "read_observation_input",
-        read_observation_input(profile_document),
-    )
-    input_metadata["id_lookup_plan"] = {
+    record = {
         "status": "ready" if id_plans else "no_calls",
         "max_per_operation": MAX_ID_LOOKUPS_PER_OPERATION,
         "max_total": MAX_ID_LOOKUPS_TOTAL,
@@ -1776,13 +1742,21 @@ def _capture_id_lookups(
             for plan in id_plans
         ],
     }
+    return id_plans, id_diagnostics, record
+
+
+def _capture_id_lookups(
+    mcp_url: str, id_plans: list[dict[str, Any]], profile_digest: str
+) -> _Reads:
+    observations = []
+    diagnostics = []
     for plan in id_plans:
         try:
             observation = asyncio.run(
                 capture_id_lookup_observation(
-                    args.mcp_url,
+                    mcp_url,
                     plan,
-                    profile_digest=profile_document["semantic_digest"],
+                    profile_digest=profile_digest,
                 )
             )
         except Exception as error:  # pragma: no cover - defensive
@@ -1794,9 +1768,53 @@ def _capture_id_lookups(
                     "arguments": dict(plan["arguments"]),
                 }
             )
-            capture["read_observation_diagnostics"].append(diagnostic)
+            diagnostics.append(diagnostic)
         else:
-            capture["read_observations"].append(observation)
+            observations.append(observation)
+    return _Reads(tuple(observations), tuple(diagnostics))
+
+
+def _read_capture(
+    mcp_url: str,
+    capture: dict[str, Any],
+    selection: _CaptureSelection,
+    text: _TextSearchPlan,
+    text_reads: _Reads,
+) -> dict[str, Any]:
+    """Run the identifier lookups and return the capture's read members."""
+    profile_document = selection.profile_document
+    assert profile_document is not None
+    if selection.query_text is None:
+        input_metadata = read_observation_input(profile_document)
+    else:
+        input_metadata = read_observation_input(
+            profile_document, selection.query_text, query_plan=text.metadata
+        )
+    state = author_context(capture)["state"]
+    id_plans, id_diagnostics, input_metadata["id_lookup_plan"] = _id_lookup_plan(
+        state, profile_document
+    )
+    id_reads = _capture_id_lookups(
+        mcp_url, id_plans, profile_document["semantic_digest"]
+    )
+    return {
+        "read_observations": [*text_reads.observations, *id_reads.observations],
+        "read_observation_diagnostics": [
+            *text.diagnostics,
+            *text_reads.diagnostics,
+            *id_diagnostics,
+            *id_reads.diagnostics,
+        ],
+        "read_observation_input": input_metadata,
+    }
+
+
+def _text_search_failed(selection: _CaptureSelection, text_reads: _Reads) -> bool:
+    return (
+        selection.query_selection is not None
+        and selection.query_text is not None
+        and not text_reads.observations
+    )
 
 
 def _exit_without_text_observations(capture: dict[str, Any]) -> None:
@@ -1907,28 +1925,46 @@ def main() -> None:
         profile_document["semantic_digest"] if profile_document is not None else None
     )
     output_created = False
-    text_observation_count = 0
-    if profile_document is not None and not args.query_text_file:
-        capture["read_observations"] = []
-        capture["read_observation_diagnostics"] = []
-        capture["read_observation_input"] = read_observation_input(profile_document)
+    text = _TextSearchPlan({})
     if args.query_text_file:
-        output_created, text_observation_count = _capture_text_observations(
-            args, capture, selection
+        assert selection.query_text is not None
+        text = _text_search_plan(
+            selection, capture.get("tools", []), args.query_profile
         )
+        if text.observed_tool is not None and args.query_profile:
+            planner_client, failed = _query_planner(
+                args.profiles, args.query_profile, selection.query_text
+            )
+            if failed is not None:
+                text = failed
+            else:
+                # The planner's call log is written into the output directory.
+                args.output.mkdir(parents=True, exist_ok=False)
+                output_created = True
+                text = _model_planned_queries(
+                    selection.query_text,
+                    text.observed_tool,
+                    planner_client,
+                    args.query_profile,
+                    args.output,
+                )
+    text_reads = _capture_text_reads(
+        args.mcp_url,
+        selection.query_selection,
+        capture["target_profile_digest"],
+        text.queries,
+    )
     if profile_document is not None:
-        _capture_id_lookups(args, capture, profile_document)
+        capture.update(
+            _read_capture(args.mcp_url, capture, selection, text, text_reads)
+        )
     context = author_context(capture)
     if not output_created:
         args.output.mkdir(parents=True, exist_ok=False)
     (args.output / "observation.json").write_text(json.dumps(capture, indent=2))
     (args.output / "runtime-context.json").write_text(json.dumps(context, indent=2))
     print(args.output / "runtime-context.json")
-    if (
-        selection.query_selection is not None
-        and selection.query_text is not None
-        and text_observation_count == 0
-    ):
+    if _text_search_failed(selection, text_reads):
         _exit_without_text_observations(capture)
 
 

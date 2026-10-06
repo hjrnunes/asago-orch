@@ -858,3 +858,47 @@ def test_wait_for_stopped_process_reaps_children_and_probes_others(
 
     assert safe_lifecycle.wait_for_stopped_process(4321, timeout=0) is exited
     assert sent == kills
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
+    fake = _FakeClock()
+    monkeypatch.setattr(safe_lifecycle, "time", fake)
+    return fake
+
+
+def test_wait_for_ports_polls_until_every_port_opens(clock: _FakeClock) -> None:
+    opens_at = {8321: 0.0, 8888: 0.5}
+    probed: list[int] = []
+
+    def probe(port: int) -> bool:
+        probed.append(port)
+        return clock.now >= opens_at[port]
+
+    safe_lifecycle.wait_for_ports([8321, 8888], timeout=5.0, probe=probe)
+
+    assert probed == [8321, 8888, 8888, 8888]
+    assert clock.sleeps == [0.25, 0.25]
+
+
+def test_wait_for_ports_times_out_with_the_pending_ports(clock: _FakeClock) -> None:
+    with pytest.raises(
+        TimeoutError, match=r"^ports did not open within 1s: \[8321, 8888\]$"
+    ):
+        safe_lifecycle.wait_for_ports(
+            [8888, 8321], timeout=1.0, probe=lambda _port: False, sleep=0.5
+        )
+    assert clock.sleeps == [0.5, 0.5]

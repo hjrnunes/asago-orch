@@ -16,44 +16,6 @@ import pytest
 from asago_orch.qualification import run_recipe
 
 
-def _write_profiles(tmp_path: Path, document: str) -> Path:
-    path = tmp_path / "model-profiles.yaml"
-    path.write_text(document, encoding="utf-8")
-    return path
-
-
-def test_read_profile_base_url_reads_flat_and_nested_profiles(tmp_path: Path) -> None:
-    flat = _write_profiles(tmp_path, "gemma4-oc:\n  base_url: http://model/v1\n")
-    assert run_recipe.read_profile_base_url(flat) == "http://model/v1"
-
-    nested = _write_profiles(
-        tmp_path, "profiles:\n  local:\n    base_url: http://nested/v1\n"
-    )
-    assert run_recipe.read_profile_base_url(nested, "local") == "http://nested/v1"
-
-
-@pytest.mark.parametrize(
-    ("document", "message"),
-    [
-        ("- not\n- a mapping\n", "is not a profile mapping"),
-        ("other:\n  base_url: x\n", "profile 'gemma4-oc' has no base_url in"),
-        ("gemma4-oc: just-text\n", "profile 'gemma4-oc' has no base_url in"),
-        ("gemma4-oc:\n  base_url: '  '\n", "profile 'gemma4-oc' base_url is empty"),
-        ("gemma4-oc:\n  model: m\n", "profile 'gemma4-oc' base_url is empty"),
-    ],
-)
-def test_read_profile_base_url_rejects_unusable_profiles(
-    tmp_path: Path, document: str, message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        run_recipe.read_profile_base_url(_write_profiles(tmp_path, document))
-
-
-def test_read_profile_base_url_requires_a_profiles_file() -> None:
-    with pytest.raises(ValueError, match="profiles file is required"):
-        run_recipe.read_profile_base_url(None)
-
-
 class _FakeClock:
     def __init__(self) -> None:
         self.now = 0.0
@@ -72,30 +34,6 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
     fake = _FakeClock()
     monkeypatch.setattr(run_recipe, "time", fake)
     return fake
-
-
-def test_wait_for_ports_polls_until_every_port_opens(clock: _FakeClock) -> None:
-    opens_at = {8321: 0.0, 8888: 0.5}
-    probed: list[int] = []
-
-    def probe(port: int) -> bool:
-        probed.append(port)
-        return clock.now >= opens_at[port]
-
-    run_recipe.wait_for_ports([8321, 8888], timeout=5.0, probe=probe)
-
-    assert probed == [8321, 8888, 8888, 8888]
-    assert clock.sleeps == [0.25, 0.25]
-
-
-def test_wait_for_ports_times_out_with_the_pending_ports(clock: _FakeClock) -> None:
-    with pytest.raises(
-        TimeoutError, match=r"^ports did not open within 1s: \[8321, 8888\]$"
-    ):
-        run_recipe.wait_for_ports(
-            [8888, 8321], timeout=1.0, probe=lambda _port: False, sleep=0.5
-        )
-    assert clock.sleeps == [0.5, 0.5]
 
 
 def test_wait_for_ports_closed_polls_until_every_port_closes(

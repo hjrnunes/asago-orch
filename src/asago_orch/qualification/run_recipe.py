@@ -45,14 +45,16 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from . import orch_root, safe_lifecycle, stack_cleanup
+from .model_profiles import (
+    DEFAULT_PROFILE,
+    read_profile_base_url,
+    read_profile_settings,
+)
 
 SCRIPT_PATH = Path(__file__).resolve()
 ORCH_ROOT = orch_root()
 DEFAULT_PROFILES_FILE: Path | None = None
-DEFAULT_PROFILE = "gemma4-oc"
 DEFAULT_MINI_AGENTS_ROOT: Path | None = None
 STACK_LOG = Path("/tmp/mini-agents-stack.log")
 STACK_PROCESS_PATTERN = "mini-agents-stack"
@@ -137,87 +139,15 @@ def mini_agents_root() -> Path:
     )
 
 
-def _require_profiles_file(profiles_file: Path | None) -> Path:
-    if profiles_file is None:
-        raise ValueError(
-            "profiles file is required; pass --profiles-file with the producer "
-            "config/model-profiles.yaml path"
-        )
-    return Path(profiles_file)
-
-
-def _profile_entry(
-    profiles_file: Path | None, profile: str, missing: str
-) -> tuple[dict[str, Any], str]:
-    """Return a profile's settings and its non-empty ``base_url``.
-
-    The profile file is a flat mapping of profile name to settings; a nested
-    ``profiles`` mapping is also accepted. ``missing`` names what an absent
-    profile lacks in the error message.
-    """
-    profiles_file = _require_profiles_file(profiles_file)
-    document = yaml.safe_load(profiles_file.read_text(encoding="utf-8"))
-    if not isinstance(document, dict):
-        raise ValueError(f"{profiles_file} is not a profile mapping")
-    nested = document.get("profiles")
-    lookup = nested if isinstance(nested, dict) else document
-    entry = lookup.get(profile)
-    if not isinstance(entry, dict):
-        raise ValueError(f"profile {profile!r} has no {missing} in {profiles_file}")
-    base_url = entry.get("base_url")
-    if not isinstance(base_url, str) or not base_url.strip():
-        raise ValueError(f"profile {profile!r} base_url is empty")
-    return entry, base_url
-
-
-def read_profile_base_url(
-    profiles_file: Path | None = DEFAULT_PROFILES_FILE,
-    profile: str = DEFAULT_PROFILE,
-) -> str:
-    """Return a profile's ``base_url`` without logging it."""
-
-    return _profile_entry(profiles_file, profile, "base_url")[1]
-
-
-def read_profile_settings(
-    profiles_file: Path | None = DEFAULT_PROFILES_FILE,
-    profile: str = DEFAULT_PROFILE,
-) -> dict[str, str]:
-    """Read gateway environment values without returning them to stdout."""
-
-    entry, base_url = _profile_entry(profiles_file, profile, "settings")
-    return {
-        "base_url": base_url,
-        "model": str(entry.get("model") or ""),
-        "api_key": str(entry.get("api_key") or "unused"),
-    }
-
-
-port_is_listening = _CLEANUP_SEAM.default_port_is_listening
+port_is_listening = _SAFE_LIFECYCLE.port_is_listening
+wait_for_ports = _SAFE_LIFECYCLE.wait_for_ports
+_safe_boundary_snapshot = _SAFE_LIFECYCLE.safe_boundary_snapshot
+_safe_port_probe = _SAFE_LIFECYCLE.safe_port_probe
+_current_identity_or_none = _SAFE_LIFECYCLE.current_identity_or_none
 
 
 def listening_ports(ports: Iterable[int]) -> list[int]:
     return [port for port in ports if port_is_listening(port)]
-
-
-def wait_for_ports(
-    ports: Iterable[int],
-    *,
-    timeout: float = 90.0,
-    probe: Callable[[int], bool] = port_is_listening,
-    sleep: float = 0.25,
-) -> None:
-    """Block until every port accepts a connection."""
-    pending = list(ports)
-    deadline = time.monotonic() + timeout
-    while pending and time.monotonic() < deadline:
-        pending = [port for port in pending if not probe(port)]
-        if pending:
-            time.sleep(sleep)
-    if pending:
-        raise TimeoutError(
-            f"ports did not open within {timeout:.0f}s: {sorted(pending)}"
-        )
 
 
 def wait_for_ports_closed(
@@ -238,13 +168,6 @@ def wait_for_ports_closed(
         raise TimeoutError(
             f"ports still listening after {timeout:.0f}s: {sorted(open_ports)}"
         )
-
-
-def _current_identity_or_none(pid: int) -> dict[str, Any] | None:
-    try:
-        return capture_process_identity(pid)
-    except (OSError, RuntimeError, ValueError):
-        return None
 
 
 def _wait_for_process_exit(
@@ -277,21 +200,6 @@ def _safe_component_service(args: argparse.Namespace) -> SafeService:
         port=args.port,
         target_root=target_root,
     )
-
-
-def _safe_boundary_snapshot(
-    extra_ports: Iterable[int] = (),
-) -> dict[int, bool]:
-    """Observe safe and forbidden ports before any lifecycle action."""
-
-    ports = tuple(sorted({*SAFE_PORTS, *UNSAFE_PORTS, *extra_ports}))
-    return probe_ports(port_is_listening, ports=ports)
-
-
-def _safe_port_probe(port: int) -> bool:
-    """Probe one port while checking the complete safe-only boundary."""
-
-    return _safe_boundary_snapshot((port,)).get(port, False)
 
 
 def _safe_service_identity_env(

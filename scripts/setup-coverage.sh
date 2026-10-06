@@ -16,9 +16,10 @@ cd "$root"
 requirement="${COVERAGE_REQUIREMENT:-coverage>=7.6,<8}"
 
 settings="$(uv run --quiet python -c '
+import os
 from asago_orch.config import load_config
 from asago_orch.stage_coverage.capture import default_tool_dir
-config = load_config()
+config = load_config(overrides=os.environ)
 print(default_tool_dir(config))
 for key in ("producer", "consumer"):
     print(config.repository(key).python)
