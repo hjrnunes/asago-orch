@@ -91,7 +91,9 @@ def _resolves_into_gold(value: str, gold: Path, bases: Sequence[Path]) -> bool:
         else:
             candidates = ((base / candidate).resolve() for base in bases)
         return any(item == gold or gold in item.parents for item in candidates)
-    except OSError:
+    except (OSError, ValueError):
+        # A path the operating system cannot resolve (ValueError: a NUL
+        # byte) cannot name a gold file.
         return False
 
 

@@ -997,6 +997,21 @@ def test_runtime_gold_leak_blocks_a_link_inside_a_planned_command(
     assert calls == []
 
 
+def test_a_nul_byte_in_a_stage_argument_blocks_the_stage(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    run = _ledger(config, tmp_path)
+    extra_argv = {"generate": ["a\x00b"]}
+    detail = "stage 'generate': argument must not contain a NUL byte"
+
+    planned = RunRunner(config, run, extra_argv=extra_argv).plan(to_stage="generate")
+    result = RunRunner(config, run, extra_argv=extra_argv).execute(to_stage="generate")
+
+    assert planned[0].failure == {"kind": "config", "detail": detail}
+    assert result.blocked == ("generate",)
+    assert run.stage("generate").failure["kind"] == "config"
+    assert run.stage("generate").failure["detail"] == detail
+
+
 def test_content_gold_guard_blocks_upstream_answer_before_authoring(
     tmp_path: Path,
 ) -> None:
