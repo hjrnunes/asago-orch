@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from asago_orch import gold_policy
-from asago_orch.safe_ports import SAFE_TARGET_PORTS
+from asago_orch.safe_ports import SAFE_TARGET_PORTS, UNSAFE_PORTS
 
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
@@ -454,6 +454,10 @@ class ProjectsConfig:
     gold_guard_answers: tuple[str, ...]
     target_bundle_root: Path
     source: Path
+    default_profile: str
+    safe_gateway_port: int
+    gateway_config_name: str
+    generation_model: str
 
     def repository(self, key: str) -> Repository:
         try:
@@ -730,7 +734,44 @@ def load_config(
         gold_guard_answers=gold_guard_answers,
         target_bundle_root=target_bundle_root,
         source=config_path,
+        default_profile=_required_text(document, "default_profile"),
+        safe_gateway_port=_safe_gateway_port(document),
+        gateway_config_name=_gateway_config_name(document),
+        generation_model=_required_text(document, "generation_model"),
     )
+
+
+def _required_text(document: Mapping[str, Any], key: str) -> str:
+    value = document.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{key} must be a non-empty string")
+    return value
+
+
+def _gateway_config_name(document: Mapping[str, Any]) -> str:
+    name = _required_text(document, "gateway_config_name")
+    if Path(name).name != name or name in {".", ".."}:
+        raise ConfigError(
+            f"gateway_config_name must be a file name, not a path: {name!r}"
+        )
+    return name
+
+
+def _safe_gateway_port(document: Mapping[str, Any]) -> int:
+    port = document.get("safe_gateway_port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ConfigError("safe_gateway_port must be an integer in 1..65535")
+    # The gateway shares the loopback boundary with the targets, so the hub
+    # keeps its port apart from every target port, safe or not.
+    if port in UNSAFE_PORTS:
+        raise ConfigError(
+            f"safe_gateway_port must be distinct from an unsafe target port: {port}"
+        )
+    if port in SAFE_TARGET_PORTS.values():
+        raise ConfigError(
+            f"safe_gateway_port must be distinct from a safe target port: {port}"
+        )
+    return port
 
 
 def _repo_relative(

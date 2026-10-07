@@ -29,11 +29,10 @@ import yaml
 
 from asago_orch.safe_ports import (
     SAFE_CONNECTORS,
-    SAFE_GATEWAY_PORT,
-    SAFE_PORTS,
     SAFE_TARGET_PORTS,
     UNSAFE_PORTS,
     UNSAFE_TARGET_PORTS,
+    boundary_ports,
 )
 
 # These values describe the complete boundary checked by this module.  No safe
@@ -42,7 +41,6 @@ FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
-GATEWAY_CONFIG_NAME = "ogx-config.yaml"
 
 
 @dataclass(frozen=True)
@@ -51,16 +49,19 @@ class TargetTopology:
 
     The ports come from the safe-port allowlist, never from a target bundle;
     configuration loading checks each bundle's MCP port against the same list.
+    ``gateway_config_name`` is the configured file name of the gateway
+    configuration inside the checkout.
     """
 
     root: Path
+    gateway_config_name: str
     target_ports: Mapping[str, int] = field(
         default_factory=lambda: dict(SAFE_TARGET_PORTS)
     )
 
     @property
     def gateway_config(self) -> Path:
-        return self.root / GATEWAY_CONFIG_NAME
+        return self.root / self.gateway_config_name
 
     def ports_with(self, domain: str, port: int) -> dict[str, int]:
         """Return the target ports with ``domain`` listening on ``port``."""
@@ -96,9 +97,7 @@ class TargetTopology:
             cwd=str(self.root),
         )
 
-    def gateway_service(
-        self, *, gateway_config: Path, port: int = SAFE_GATEWAY_PORT
-    ) -> SafeService:
+    def gateway_service(self, *, gateway_config: Path, port: int) -> SafeService:
         """Build the direct OGX entry point for the safe connector config."""
 
         validate_port(port, label="gateway port")
@@ -306,7 +305,7 @@ def _write_json_atomic(path: Path, value: Mapping[str, Any]) -> None:
 def render_safe_gateway_config(
     source: Path,
     *,
-    gateway_port: int = SAFE_GATEWAY_PORT,
+    gateway_port: int,
     target_ports: Mapping[str, int] | None = None,
 ) -> str:
     """Render a validated safe-only OGX config without writing a file."""
@@ -421,8 +420,8 @@ def build_safe_gateway_config(
     source: Path,
     destination: Path,
     *,
+    gateway_port: int,
     profile_values: Mapping[str, str] | None = None,
-    gateway_port: int = SAFE_GATEWAY_PORT,
     target_ports: Mapping[str, int] | None = None,
 ) -> Path:
     """Write a scratch OGX config containing safe connectors only.
@@ -898,7 +897,7 @@ def _pattern_matches(command: str, pattern: str) -> bool:
 def probe_ports(
     probe: Callable[[int], bool],
     *,
-    ports: Sequence[int] = tuple(sorted(SAFE_PORTS | UNSAFE_PORTS)),
+    ports: Sequence[int],
 ) -> dict[int, bool]:
     """Record every boundary port and fail closed if an unsafe port listens."""
 
@@ -938,18 +937,19 @@ def wait_for_ports(
 
 
 def safe_boundary_snapshot(
+    gateway_port: int,
     extra_ports: Iterable[int] = (),
 ) -> dict[int, bool]:
     """Observe safe and forbidden ports before any lifecycle action."""
 
-    ports = tuple(sorted({*SAFE_PORTS, *UNSAFE_PORTS, *extra_ports}))
+    ports = tuple(sorted({*boundary_ports(gateway_port), *extra_ports}))
     return probe_ports(port_is_listening, ports=ports)
 
 
-def safe_port_probe(port: int) -> bool:
+def safe_port_probe(port: int, gateway_port: int) -> bool:
     """Probe one port while checking the complete safe-only boundary."""
 
-    return safe_boundary_snapshot((port,)).get(port, False)
+    return safe_boundary_snapshot(gateway_port, (port,)).get(port, False)
 
 
 def current_identity_or_none(pid: int) -> dict[str, Any] | None:
@@ -961,13 +961,10 @@ def current_identity_or_none(pid: int) -> dict[str, Any] | None:
 
 __all__ = [
     "FORBIDDEN_WRAPPERS",
-    "GATEWAY_CONFIG_NAME",
     "IDENTITY_FILENAME",
     "IDENTITY_SCHEMA",
     "PortInUseError",
     "SAFE_CONNECTORS",
-    "SAFE_GATEWAY_PORT",
-    "SAFE_PORTS",
     "SAFE_TARGET_PORTS",
     "STOP_RESULT_FILENAME",
     "UNSAFE_TARGET_PORTS",

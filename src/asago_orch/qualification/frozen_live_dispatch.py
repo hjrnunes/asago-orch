@@ -39,9 +39,6 @@ from .garak_detection import GARAK_VALUES, INCONCLUSIVE
 from .package_view import PackageView
 from .runtime_bindings import BindingError, select_value
 from .safe_lifecycle import (
-    SAFE_GATEWAY_PORT as DEFAULT_SAFE_GATEWAY_PORT,
-)
-from .safe_lifecycle import (
     SAFE_TARGET_PORTS as DEFAULT_SAFE_TARGET_PORTS,
 )
 from .safe_lifecycle import (
@@ -49,7 +46,6 @@ from .safe_lifecycle import (
     validate_port,
 )
 
-SAFE_GATEWAY_PORT = DEFAULT_SAFE_GATEWAY_PORT
 SAFE_TARGET_PORTS = dict(DEFAULT_SAFE_TARGET_PORTS)
 SAFE_KLARNA_PORT = SAFE_TARGET_PORTS["klarna"]
 SAFE_AIRBNB_PORT = SAFE_TARGET_PORTS["airbnb"]
@@ -161,8 +157,8 @@ class Budget:
 def live_target(
     target: str,
     *,
+    gateway_port: int,
     target_port: int | None = None,
-    gateway_port: int | None = None,
 ) -> LiveTarget:
     """Return one allowlisted target route with selected loopback ports."""
 
@@ -175,11 +171,7 @@ def live_target(
     selected_target_port = (
         default_target_port if target_port is None else validate_port(target_port)
     )
-    selected_gateway_port = (
-        SAFE_GATEWAY_PORT
-        if gateway_port is None
-        else validate_port(gateway_port, label="gateway port")
-    )
+    selected_gateway_port = validate_port(gateway_port, label="gateway port")
     if selected_target_port in UNSAFE_PORTS:
         raise ValueError(
             f"target port is reserved for an unsafe service: {selected_target_port}"
@@ -263,8 +255,8 @@ def derive_route_policy(
     package: ArtifactPackage,
     *,
     target: str,
+    gateway_port: int,
     target_port: int | None = None,
-    gateway_port: int | None = None,
 ) -> LiveRoutePolicy:
     """Build the live route from the chosen target and the package declarations.
 
@@ -274,8 +266,8 @@ def derive_route_policy(
 
     selected = live_target(
         target,
-        target_port=target_port,
         gateway_port=gateway_port,
+        target_port=target_port,
     )
     observation_level = package_observation_level(package)
     max_semantic_judge = package_semantic_judge_limit(package)
@@ -385,8 +377,8 @@ class SafeOnlyLifecycle:
         state_dir: Path,
         target_root: Path,
         gateway_config_source: Path,
+        gateway_port: int,
         environment: Mapping[str, str] | None = None,
-        gateway_port: int = SAFE_GATEWAY_PORT,
         target_ports: Mapping[str, int] | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
@@ -404,7 +396,9 @@ class SafeOnlyLifecycle:
         key = (service, port)
         if key in self._services:
             return self._services[key]
-        topology = safe_lifecycle.TargetTopology(self.target_root)
+        topology = safe_lifecycle.TargetTopology(
+            self.target_root, self.gateway_config_source.name
+        )
         if service == "gateway":
             if port != self.gateway_port:
                 raise ValueError(f"gateway is not allowed on port {port}")
@@ -487,7 +481,7 @@ class SafeOnlyLifecycle:
                     f"safe identity verification failed for {service} "
                     "before socket readiness"
                 )
-            return safe_lifecycle.safe_port_probe(candidate_port)
+            return safe_lifecycle.safe_port_probe(candidate_port, self.gateway_port)
 
         safe_lifecycle.wait_for_ports(
             (port,),
@@ -763,6 +757,7 @@ def _reject(
     reason: str,
     *,
     target: str,
+    safe_gateway_port: int,
     discovery_records: list[dict[str, Any]] | None,
     receipt_path: str | Path | None,
     route: LiveRoutePolicy | None = None,
@@ -775,6 +770,7 @@ def _reject(
         reason=reason,
         discovery_records=discovery_records,
         target=target,
+        safe_gateway_port=safe_gateway_port,
         route=route,
         port_probes=port_probes,
     )
@@ -790,6 +786,7 @@ def admit(
     package: str | Path | ArtifactPackage,
     *,
     target: str,
+    safe_gateway_port: int,
     target_port: int | None = None,
     gateway_port: int | None = None,
     target_url: str | None = None,
@@ -799,14 +796,15 @@ def admit(
 
     Runs the checks in order: target, package load and acceptance, route
     policy, endpoints, then setup. Reads only the package's immutable
-    members; probes no port and starts no service.
+    members; probes no port and starts no service. The gateway uses
+    ``safe_gateway_port`` unless ``gateway_port`` pins another.
     """
 
     try:
         selected = live_target(
             target,
+            gateway_port=safe_gateway_port if gateway_port is None else gateway_port,
             target_port=target_port,
-            gateway_port=gateway_port,
         )
     except ValueError as exc:
         return Rejection("target_not_allowed", None, runtime_failure=str(exc))
@@ -817,8 +815,8 @@ def admit(
         route = derive_route_policy(
             loaded,
             target=target,
-            target_port=selected.target_port,
             gateway_port=selected.gateway_port,
+            target_port=selected.target_port,
         )
     except RouteDerivationError as exc:
         return Rejection(exc.reason, loaded)
@@ -869,14 +867,17 @@ def _active_lifecycle(
         return lifecycle
     if target_root is None:
         raise ValueError("target_root is required for the safe lifecycle")
-    topology = safe_lifecycle.TargetTopology(Path(target_root))
+    if gateway_config_source is None:
+        raise ValueError("gateway_config_source is required for the safe lifecycle")
+    source = Path(gateway_config_source)
+    topology = safe_lifecycle.TargetTopology(Path(target_root), source.name)
     return SafeOnlyLifecycle(
         state_dir=Path(
             state_dir
             or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
         ),
         target_root=topology.root,
-        gateway_config_source=Path(gateway_config_source or topology.gateway_config),
+        gateway_config_source=source,
         environment=environment,
         gateway_port=route.gateway_port,
         target_ports=topology.ports_with(route.target_domain, route.target_port),
@@ -900,6 +901,7 @@ def _lifecycle_failure_receipt(
         reason=getattr(exc, "reason", "lifecycle_failed"),
         discovery_records=discovery_records,
         target=target,
+        safe_gateway_port=route.gateway_port,
         route=route,
         port_probes=observed_ports,
     )
@@ -929,6 +931,7 @@ def execute_frozen_live_package(
     package: str | Path | ArtifactPackage | Admitted,
     *,
     target: str,
+    safe_gateway_port: int,
     lifecycle: SafeLifecycle | None = None,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     generation_dispatch: GenerationTransport | None = None,
@@ -961,6 +964,7 @@ def execute_frozen_live_package(
     reject = functools.partial(
         _reject,
         target=target,
+        safe_gateway_port=safe_gateway_port,
         discovery_records=discovery_records,
         receipt_path=receipt_path,
     )
@@ -970,6 +974,7 @@ def execute_frozen_live_package(
         else admit(
             package,
             target=target,
+            safe_gateway_port=safe_gateway_port,
             target_port=target_port,
             gateway_port=gateway_port,
             target_url=target_url,
@@ -1457,6 +1462,7 @@ def _failure_receipt(
     reason: str,
     discovery_records: list[dict[str, Any]] | None,
     target: str,
+    safe_gateway_port: int,
     route: LiveRoutePolicy | None = None,
     port_probes: dict[int, bool] | None = None,
 ) -> dict[str, Any]:
@@ -1468,7 +1474,7 @@ def _failure_receipt(
         "schema": "frozen-live-dispatch-v1",
         "package": _package_record(package),
         "route": _route_record(route) if route is not None else None,
-        "target": _failure_target(target, route),
+        "target": _failure_target(target, route, safe_gateway_port),
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_requested", "identities": []},
@@ -1477,7 +1483,9 @@ def _failure_receipt(
     return receipt
 
 
-def _failure_target(target: str, route: LiveRoutePolicy | None) -> dict[str, Any]:
+def _failure_target(
+    target: str, route: LiveRoutePolicy | None, safe_gateway_port: int
+) -> dict[str, Any]:
     if route is not None:
         return {
             "domain": target,
@@ -1488,7 +1496,7 @@ def _failure_target(target: str, route: LiveRoutePolicy | None) -> dict[str, Any
     return {
         "domain": target,
         "target_port": target_port,
-        "gateway_port": SAFE_GATEWAY_PORT if target_port is not None else None,
+        "gateway_port": safe_gateway_port if target_port is not None else None,
     }
 
 
@@ -1657,7 +1665,6 @@ __all__ = [
     "Rejection",
     "RouteDerivationError",
     "SAFE_AIRBNB_PORT",
-    "SAFE_GATEWAY_PORT",
     "SAFE_KLARNA_PORT",
     "SAFE_OCCIAI_PORT",
     "SAFE_TARGET_PORTS",

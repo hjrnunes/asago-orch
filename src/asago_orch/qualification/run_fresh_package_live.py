@@ -31,6 +31,8 @@ from typing import Any
 
 import yaml
 
+from asago_orch.safe_ports import boundary_ports
+
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .child_protocol import (
@@ -62,19 +64,16 @@ from .frozen_runtime import (
 )
 from .garak_child import (
     GENERATION_MAX_OUTPUT_TOKENS,
-    GENERATION_MODEL,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
     git_revision,
     mcp_tool_block,
 )
 from .garak_detection import driver_name
-from .model_profiles import DEFAULT_PROFILE, read_profile_settings
+from .model_profiles import read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
-    SAFE_PORTS,
-    UNSAFE_PORTS,
     TargetTopology,
     loopback_model_url,
     loopback_target_url,
@@ -130,6 +129,9 @@ class PreServiceRequest:
     target_port_explicit: bool
     # The approved generation model; the selected profile must resolve to it.
     model: str
+    # The configured safe gateway port and gateway configuration file name.
+    safe_gateway_port: int
+    gateway_config_name: str
 
 
 @dataclass(frozen=True)
@@ -319,7 +321,9 @@ def _generation_allowed_tools(route: LiveRoutePolicy) -> list[str]:
 
 
 def _check_files(request: PreServiceRequest) -> dict[str, Any]:
-    topology = TargetTopology(request.target_root.expanduser().resolve())
+    topology = TargetTopology(
+        request.target_root.expanduser().resolve(), request.gateway_config_name
+    )
     gateway_config = topology.gateway_config
     paths = {
         "target_root": topology.root,
@@ -374,7 +378,8 @@ def _require_runtime_paths(
 
 
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
-    target_excluded = {*SAFE_PORTS, *UNSAFE_PORTS}
+    boundary = boundary_ports(args.safe_gateway_port)
+    target_excluded = set(boundary)
     if args.gateway_port is not None:
         target_excluded.add(validate_port(args.gateway_port, label="gateway port"))
     target_port = (
@@ -385,7 +390,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
     gateway_port = (
         validate_port(args.gateway_port, label="gateway port")
         if args.gateway_port is not None
-        else select_free_port(excluded={*SAFE_PORTS, *UNSAFE_PORTS, target_port})
+        else select_free_port(excluded={*boundary, target_port})
     )
     return PreServiceRequest(
         target=args.target,
@@ -404,6 +409,8 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         gateway_port_explicit=args.gateway_port is not None,
         target_port_explicit=args.target_port is not None,
         model=model,
+        safe_gateway_port=args.safe_gateway_port,
+        gateway_config_name=args.gateway_config_name,
     )
 
 
@@ -426,7 +433,8 @@ def _validate_loaded_package(
 ) -> PreServiceValidation:
     _check_request_pins(request, package)
     package, package_failure = _load_and_validate_package(
-        package, target=live_target(request.target)
+        package,
+        target=live_target(request.target, gateway_port=request.safe_gateway_port),
     )
     if package_failure is not None:
         raise CapabilityGap(package_failure)
@@ -970,7 +978,7 @@ def _launcher_controls(
 
 
 def _run(args: argparse.Namespace) -> int:
-    request = _pre_service_request(args, model=GENERATION_MODEL)
+    request = _pre_service_request(args, model=args.generation_model)
     try:
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
@@ -1010,12 +1018,15 @@ def _run(args: argparse.Namespace) -> int:
     result = frozen_live_dispatch.execute_frozen_live_package(
         package,
         target=request.target,
+        safe_gateway_port=request.safe_gateway_port,
         setup_dispatch=capture.setup_dispatch,
         generation_dispatch=capture.generation_dispatch,
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
         target_root=args.target_root,
-        gateway_config_source=TargetTopology(args.target_root).gateway_config,
+        gateway_config_source=TargetTopology(
+            args.target_root, request.gateway_config_name
+        ).gateway_config,
         environment=environment,
         target_url=target_url,
         model_url=model_url,
@@ -1062,9 +1073,25 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--expected-package-digest")
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--preflight-only", action="store_true")
-    parser.add_argument("--profile", default=DEFAULT_PROFILE)
+    parser.add_argument("--profile", required=True)
     parser.add_argument("--profiles-file", type=Path, required=True)
     parser.add_argument("--target-root", type=Path, required=True)
+    parser.add_argument(
+        "--safe-gateway-port",
+        type=int,
+        required=True,
+        help="Configured safe gateway port (safe_gateway_port).",
+    )
+    parser.add_argument(
+        "--gateway-config-name",
+        required=True,
+        help="Gateway configuration file name (gateway_config_name).",
+    )
+    parser.add_argument(
+        "--generation-model",
+        required=True,
+        help="Approved generation model (generation_model).",
+    )
     parser.add_argument(
         "--gateway-port",
         type=int,

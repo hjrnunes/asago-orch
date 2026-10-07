@@ -40,8 +40,21 @@ Execute uses this command for each `<SCN-ID>`:
   --target-python <target-python> \
   --garak-checkout <garak-checkout> \
   --garak-python <garak-python> \
-  --garak-revision <tools.garak.revision>
+  --garak-revision <tools.garak.revision> \
+  --safe-gateway-port <safe_gateway_port> \
+  --gateway-config-name <gateway_config_name> \
+  --generation-model <generation_model>
 ```
+
+Four top-level keys in `config/projects.yaml` replace literals that earlier
+versions kept in code. Config loading fails when one is missing or malformed.
+
+| Key | Shipped value | Use |
+| --- | --- | --- |
+| `default_profile` | `gemma4-oc` | Execute profile when its settings name none |
+| `safe_gateway_port` | `8321` | Safe gateway port; must differ from every unsafe target port and safe target port |
+| `gateway_config_name` | `ogx-config.yaml` | Gateway configuration file in the target checkout |
+| `generation_model` | `gemma-4-26b-a4b-it` | Approved generation model; the selected profile must resolve to it |
 
 The Garak helper runs the package's detectors in-process right after its one
 generation, on the `Attempt` it just produced. A `command_attempt` package

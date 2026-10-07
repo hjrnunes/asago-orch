@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 
 from asago_orch.__main__ import build_parser, command_doctor
 from asago_orch.config import Repository
@@ -205,6 +206,7 @@ def _doctor_config(tmp_path: Path, site: Path) -> Path:
     checkout.mkdir(exist_ok=True)
     document = {
         "version": 1,
+        **CONFIG_KEYS,
         "repositories": {
             "producer": {
                 "package": "fakepkg",

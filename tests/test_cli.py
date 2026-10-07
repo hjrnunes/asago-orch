@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
@@ -59,6 +60,7 @@ def _contract_config(tmp_path: Path) -> Path:
     )
     document = {
         "version": 1,
+        **CONFIG_KEYS,
         "repositories": {
             key: {
                 "package": key,

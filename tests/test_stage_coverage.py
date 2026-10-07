@@ -14,6 +14,7 @@ from pathlib import Path
 import coverage
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 from coverage import CoverageData
 from run_record_builder import create_run_record
 
@@ -133,6 +134,7 @@ def component(tmp_path: Path):
     document = {
         "version": 1,
         "python_floor": ">=3.11",
+        **CONFIG_KEYS,
         "repositories": {
             "producer": {
                 "package": "fakepkg",

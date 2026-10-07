@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
@@ -66,6 +67,7 @@ def _config(
 
     document: dict[str, Any] = {
         "version": 1,
+        **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "gold_guard": {"answers": ["*/gold-cases.yaml"]},
         "target_bundles": {"root": "data/targets"},
@@ -237,6 +239,12 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
             str(garak.interpreter),
             "--garak-revision",
             "0" * 40,
+            "--safe-gateway-port",
+            str(config.safe_gateway_port),
+            "--gateway-config-name",
+            config.gateway_config_name,
+            "--generation-model",
+            config.generation_model,
         )
     ]
     item = ledger.stage("execute").items[0]

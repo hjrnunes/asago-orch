@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.qualification.model_profiles import DEFAULT_PROFILE
 from asago_orch.run.discover import _setting
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
@@ -86,6 +85,9 @@ class ExecuteSettings:
     garak_python: Path
     garak_revision: str
     item_timeout_s: float
+    safe_gateway_port: int
+    gateway_config_name: str
+    generation_model: str
 
 
 @dataclass
@@ -138,7 +140,7 @@ class ExecuteRunner:
         target_repository = self.config.repository("target")
         garak = self.config.garak_tool("execute")
         options = stage.settings
-        profile = _setting(options, ("profile",), DEFAULT_PROFILE)
+        profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
         timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
@@ -170,6 +172,9 @@ class ExecuteRunner:
             garak_python=garak.interpreter,
             garak_revision=garak.revision,
             item_timeout_s=float(timeout),
+            safe_gateway_port=self.config.safe_gateway_port,
+            gateway_config_name=self.config.gateway_config_name,
+            generation_model=self.config.generation_model,
         )
 
     @staticmethod
@@ -208,6 +213,12 @@ class ExecuteRunner:
             str(settings.garak_python),
             "--garak-revision",
             settings.garak_revision,
+            "--safe-gateway-port",
+            str(settings.safe_gateway_port),
+            "--gateway-config-name",
+            settings.gateway_config_name,
+            "--generation-model",
+            settings.generation_model,
         )
 
     def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:

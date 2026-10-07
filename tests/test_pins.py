@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 
 from asago_orch.config import ProjectsConfig, load_config
 from asago_orch.pins import (
@@ -58,6 +59,7 @@ def _temp_config(tmp_path: Path) -> ProjectsConfig:
     document = {
         "version": 1,
         "python_floor": ">=3.11",
+        **CONFIG_KEYS,
         "repositories": {
             key: {"package": key, "path": value, "interpreter": sys.executable}
             for key, value in paths.items()
@@ -138,6 +140,7 @@ def test_capture_handles_a_repository_without_git(tmp_path: Path) -> None:
     plain.mkdir()
     document = {
         "version": 1,
+        **CONFIG_KEYS,
         "repositories": {
             key: {"package": key, "path": str(plain), "interpreter": sys.executable}
             for key in ("producer", "consumer", "target")

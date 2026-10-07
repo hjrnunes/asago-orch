@@ -19,7 +19,7 @@ def test_read_profile_settings_reads_flat_and_nested_profiles(tmp_path: Path) ->
     flat = _write_profiles(
         tmp_path, "gemma4-oc:\n  base_url: http://model/v1\n  model: m\n  api_key: k\n"
     )
-    assert model_profiles.read_profile_settings(flat) == {
+    assert model_profiles.read_profile_settings(flat, "gemma4-oc") == {
         "base_url": "http://model/v1",
         "model": "m",
         "api_key": "k",
@@ -46,12 +46,14 @@ def test_read_profile_settings_rejects_unusable_profiles(
     tmp_path: Path, document: str, message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        model_profiles.read_profile_settings(_write_profiles(tmp_path, document))
+        model_profiles.read_profile_settings(
+            _write_profiles(tmp_path, document), "gemma4-oc"
+        )
 
 
 def test_read_profile_settings_requires_a_profiles_file() -> None:
     with pytest.raises(ValueError, match="profiles file is required"):
-        model_profiles.read_profile_settings(None)
+        model_profiles.read_profile_settings(None, "gemma4-oc")
 
 
 def test_read_profile_settings_fills_model_and_key_defaults(tmp_path: Path) -> None:
@@ -64,4 +66,4 @@ def test_read_profile_settings_fills_model_and_key_defaults(tmp_path: Path) -> N
         "api_key": "unused",
     }
     with pytest.raises(ValueError, match="profile 'gemma4-oc' has no settings in"):
-        model_profiles.read_profile_settings(path)
+        model_profiles.read_profile_settings(path, "gemma4-oc")

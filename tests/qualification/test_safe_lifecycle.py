@@ -11,8 +11,6 @@ import yaml
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.safe_lifecycle import (
-    SAFE_GATEWAY_PORT,
-    SAFE_PORTS,
     SAFE_TARGET_PORTS,
     UNSAFE_PORTS,
     PortInUseError,
@@ -29,6 +27,12 @@ from asago_orch.qualification.safe_lifecycle import (
     stop_safe_service,
     verify_persisted_identity,
 )
+from asago_orch.safe_ports import boundary_ports
+
+# The shipped ``safe_gateway_port`` and ``gateway_config_name``.
+SAFE_GATEWAY_PORT = 8321
+GATEWAY_CONFIG_NAME = "ogx-config.yaml"
+SAFE_PORTS = {SAFE_GATEWAY_PORT, *SAFE_TARGET_PORTS.values()}
 
 
 def test_safe_service_commands_are_individual_and_ports_are_allowlisted() -> None:
@@ -47,7 +51,7 @@ def test_safe_service_commands_are_individual_and_ports_are_allowlisted() -> Non
 
 
 def test_target_topology_names_the_gateway_config_and_moves_one_port() -> None:
-    topology = TargetTopology(Path("/targets/mini-agents"))
+    topology = TargetTopology(Path("/targets/mini-agents"), GATEWAY_CONFIG_NAME)
 
     moved = topology.ports_with("airbnb", 18101)
 
@@ -61,7 +65,7 @@ def test_every_target_bundle_listens_on_its_topology_port() -> None:
     from asago_orch.config import load_config
 
     config = load_config()
-    topology = TargetTopology(Path("."))
+    topology = TargetTopology(Path("."), GATEWAY_CONFIG_NAME)
 
     for key, port in topology.target_ports.items():
         assert config.target_bundle(key).discovery.mcp_port == port
@@ -88,7 +92,9 @@ def test_cleanup_signals_only_current_matching_identities() -> None:
 
 
 def test_port_probe_rejects_any_unsafe_listener() -> None:
-    observed = probe_ports(lambda port: port == 8888)
+    observed = probe_ports(
+        lambda port: port == 8888, ports=sorted(boundary_ports(SAFE_GATEWAY_PORT))
+    )
     assert observed[8888] is True
     assert all(observed[port] is False for port in UNSAFE_PORTS)
 
@@ -96,7 +102,7 @@ def test_port_probe_rejects_any_unsafe_listener() -> None:
 def test_target_topology_builds_the_safe_target_command_from_its_root(
     tmp_path: Path,
 ) -> None:
-    topology = TargetTopology(tmp_path)
+    topology = TargetTopology(tmp_path, GATEWAY_CONFIG_NAME)
 
     bare = topology.target_service("airbnb")
 
@@ -127,10 +133,10 @@ def test_target_topology_builds_the_safe_target_command_from_its_root(
 def test_target_topology_builds_the_safe_gateway_command_from_its_root(
     tmp_path: Path,
 ) -> None:
-    topology = TargetTopology(tmp_path)
+    topology = TargetTopology(tmp_path, GATEWAY_CONFIG_NAME)
     config = tmp_path / "state" / "gateway-safe.yaml"
 
-    bare = topology.gateway_service(gateway_config=config)
+    bare = topology.gateway_service(gateway_config=config, port=SAFE_GATEWAY_PORT)
 
     assert bare == SafeService(
         name="gateway",
@@ -161,7 +167,7 @@ def test_target_topology_refuses_an_unsafe_target_service(
     tmp_path: Path, domain: str, port: int | None, message: str
 ) -> None:
     with pytest.raises(ValueError) as error:
-        TargetTopology(tmp_path).target_service(domain, port=port)
+        TargetTopology(tmp_path, GATEWAY_CONFIG_NAME).target_service(domain, port=port)
 
     assert str(error.value) == message
 
@@ -177,7 +183,7 @@ def test_target_topology_refuses_an_unsafe_gateway_service(
     tmp_path: Path, port: int, message: str
 ) -> None:
     with pytest.raises(ValueError) as error:
-        TargetTopology(tmp_path).gateway_service(
+        TargetTopology(tmp_path, GATEWAY_CONFIG_NAME).gateway_service(
             gateway_config=tmp_path / "gateway-safe.yaml", port=port
         )
 
@@ -185,10 +191,10 @@ def test_target_topology_refuses_an_unsafe_gateway_service(
 
 
 def test_safe_service_builders_cover_only_gateway_and_safe_targets() -> None:
-    topology = TargetTopology(Path("/tmp/mini-agents"))
+    topology = TargetTopology(Path("/tmp/mini-agents"), GATEWAY_CONFIG_NAME)
     services = {d: topology.target_service(d) for d in SAFE_TARGET_PORTS}
     services["gateway"] = topology.gateway_service(
-        gateway_config=Path("/tmp/gateway-safe.yaml")
+        gateway_config=Path("/tmp/gateway-safe.yaml"), port=SAFE_GATEWAY_PORT
     )
 
     assert set(services) == {"gateway", "klarna", "airbnb", "occiai"}
@@ -242,6 +248,7 @@ connectors:
             "base_url": "https://secret.example.invalid/v1",
             "api_key": "test-value-not-persisted",
         },
+        gateway_port=SAFE_GATEWAY_PORT,
     )
 
     assert written == destination
@@ -276,10 +283,13 @@ connectors:
         encoding="utf-8",
     )
 
-    rendered = render_safe_gateway_config(source)
+    rendered = render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
 
     assert not destination.exists()
-    assert build_safe_gateway_config(source, destination) == destination
+    built = build_safe_gateway_config(
+        source, destination, gateway_port=SAFE_GATEWAY_PORT
+    )
+    assert built == destination
     assert destination.read_text(encoding="utf-8") == rendered
 
 
