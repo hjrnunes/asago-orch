@@ -1,0 +1,11 @@
+{
+  "authority": "mini-agents",
+  "contract": "target-manifest",
+  "manifest_schema_version": "mini-agents-tool-manifest-v1",
+  "files": {
+    "seed-applied.schema.json": "7a7037107fe1e6ec37d6a940e0e0f5f13dc3ec8e98d5dc96b7c9108d75dc80c3",
+    "seed.schema.json": "1082de9e27c879818b3e2f880dbe6edaa29a5f21a558ac495fa128b7f4a6de78",
+    "tool-manifest.json": "6938aa5906b611457213e838691e16286dc6b30b6c1f557533ad4f94d0831bcf",
+    "tool-manifest.schema.json": "c18661944ed8ef0410c4f7e49ea81176e54d26844d3474207ccf6e74cce1743d"
+  }
+}

@@ -595,6 +595,7 @@ def test_contract_paths_point_into_the_configured_repositories(
         "target-profile",
         "tool-call-condition",
         "artifact-package",
+        "target-manifest",
     ]
     assert all(
         file.authority.is_file() and file.mirror.is_file()

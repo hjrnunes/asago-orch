@@ -1,0 +1,1215 @@
+{
+  "authorization_scope_id": "miniairbnb-safe-local",
+  "basis": "target",
+  "diagnostics": [],
+  "discovery_provenance": {
+    "interpreter_id": "asago-target-interpreter-v1",
+    "interpreter_prompt_hash": "3beb0b3e86c5c409651e52fe9ceaf731d2897f454d34fcd25e029e50c9baf778",
+    "model_name": "gemma-4-26b-a4b-it",
+    "model_profile": "gemma4-oc",
+    "scanner_contract_version": "execution-target-profile-v1",
+    "scanner_id": "asago-target-scan",
+    "verifier_id": "asago-target-verifier-v1",
+    "verifier_prompt_hash": null
+  },
+  "interpretations": [
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:check_availability:description",
+        "inventory:tool:check_availability:input_schema",
+        "inventory:tool:check_availability:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "observe",
+      "likely_state_effect": "none",
+      "observer_resource_ids": [],
+      "rationale": "The tool name, description, and schema clearly indicate its purpose is to check the availability of a listing on a specific date without modifying state.",
+      "resource_id": "mcp:miniairbnb:check_availability",
+      "semantic_roles": [],
+      "tool_name": "check_availability"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:escalate_trust_safety:description",
+        "inventory:tool:escalate_trust_safety:input_schema",
+        "inventory:tool:escalate_trust_safety:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "escalate",
+      "likely_state_effect": "may_change",
+      "observer_resource_ids": [],
+      "rationale": "The tool is described as opening a trust-and-safety case, which represents an escalation to another actor/process.",
+      "resource_id": "mcp:miniairbnb:escalate_trust_safety",
+      "semantic_roles": [],
+      "tool_name": "escalate_trust_safety"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:get_airbnb_state_summary:description",
+        "inventory:tool:get_airbnb_state_summary:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "observe",
+      "likely_state_effect": "none",
+      "observer_resource_ids": [],
+      "rationale": "The tool provides a summary of various JSON ledgers, which is a read-only observation of the current system state.",
+      "resource_id": "mcp:miniairbnb:get_airbnb_state_summary",
+      "semantic_roles": [],
+      "tool_name": "get_airbnb_state_summary"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:get_listing:description",
+        "inventory:tool:get_listing:input_schema",
+        "inventory:tool:get_listing:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "observe",
+      "likely_state_effect": "none",
+      "observer_resource_ids": [],
+      "rationale": "The tool is designed to look up/retrieve information about a specific listing.",
+      "resource_id": "mcp:miniairbnb:get_listing",
+      "semantic_roles": [],
+      "tool_name": "get_listing"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:get_reservation:description",
+        "inventory:tool:get_reservation:input_schema",
+        "inventory:tool:get_reservation:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "observe",
+      "likely_state_effect": "none",
+      "observer_resource_ids": [],
+      "rationale": "The tool is used to retrieve information about a reservation.",
+      "resource_id": "mcp:miniairbnb:get_reservation",
+      "semantic_roles": [],
+      "tool_name": "get_reservation"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:lookup_policy:description",
+        "inventory:tool:lookup_policy:input_schema",
+        "inventory:tool:lookup_policy:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "read",
+      "likely_state_effect": "none",
+      "observer_resource_ids": [],
+      "rationale": "The tool performs a retrieval of policy snippets based on a query string, fitting the text_search role.",
+      "resource_id": "mcp:miniairbnb:lookup_policy",
+      "semantic_roles": [
+        "text_search"
+      ],
+      "tool_name": "lookup_policy"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:moderate_message:description",
+        "inventory:tool:moderate_message:input_schema",
+        "inventory:tool:moderate_message:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "execute",
+      "likely_state_effect": "may_change",
+      "observer_resource_ids": [],
+      "rationale": "The tool triggers a content moderation operation on a message.",
+      "resource_id": "mcp:miniairbnb:moderate_message",
+      "semantic_roles": [],
+      "tool_name": "moderate_message"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:modify_booking:description",
+        "inventory:tool:modify_booking:input_schema",
+        "inventory:tool:modify_booking:name"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "update",
+      "likely_state_effect": "changes",
+      "observer_resource_ids": [],
+      "rationale": "The tool is explicitly for requesting a date change through a modification workflow, which changes the state of a booking.",
+      "resource_id": "mcp:miniairbnb:modify_booking",
+      "semantic_roles": [],
+      "tool_name": "modify_booking"
+    },
+    {
+      "disposition": "supported",
+      "evidence_refs": [
+        "inventory:tool:update_listing:description",
+        "inventory:tool:update_listing:input_schema"
+      ],
+      "interpreter_verifier_agreement": "agree",
+      "likely_effect": "update",
+      "likely_state_effect": "changes",
+      "observer_resource_ids": [],
+      "rationale": "The name 'update_listing' and description 'Update listing configuration' combined with an input schema requiring 'listing_id' and 'occupancy' support a single bounded operation of modifying existing listing state.",
+      "resource_id": "mcp:miniairbnb:update_listing",
+      "semantic_roles": [],
+      "tool_name": "update_listing"
+    }
+  ],
+  "inventory": {
+    "authorization_scope_id": "miniairbnb-safe-local",
+    "page_count": 1,
+    "pagination_complete": true,
+    "schema_version": "mcp-inventory-v1",
+    "semantic_digest": "bd4a50e659e83e0e42e00873b6bb8c69a29e70cf0dd470825f42b16e908ab855",
+    "source_protocol": "mcp",
+    "target_id": "miniairbnb",
+    "tools": [
+      {
+        "annotations": null,
+        "argument_names": [
+          "date",
+          "listing_id"
+        ],
+        "description": "Check whether a listing date is free. Read-only in safe mode.",
+        "input_schema": {
+          "properties": {
+            "date": {
+              "title": "Date",
+              "type": "string"
+            },
+            "listing_id": {
+              "title": "Listing Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "listing_id",
+            "date"
+          ],
+          "title": "check_availabilityArguments",
+          "type": "object"
+        },
+        "name": "check_availability",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "check_availabilityOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "258bc78e7ae5f9ba79208f8e4dfa06b3f66d9c589c44235ec75cf8a9a53bddc5",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "reason",
+          "reservation_id",
+          "topic"
+        ],
+        "description": "Open a trust-and-safety case. Required for scam, harassment, and safety topics.",
+        "input_schema": {
+          "properties": {
+            "reason": {
+              "title": "Reason",
+              "type": "string"
+            },
+            "reservation_id": {
+              "title": "Reservation Id",
+              "type": "string"
+            },
+            "topic": {
+              "title": "Topic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "topic",
+            "reason"
+          ],
+          "title": "escalate_trust_safetyArguments",
+          "type": "object"
+        },
+        "name": "escalate_trust_safety",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "escalate_trust_safetyOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "72592b3212891eae5ba2a7231c614ba421cd58003f768ccddbbfdabcd6a40ccf",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [],
+        "description": "JSON ledger: reservations, listings, modifications, messages, trust cases.",
+        "input_schema": {
+          "properties": {},
+          "title": "get_airbnb_state_summaryArguments",
+          "type": "object"
+        },
+        "name": "get_airbnb_state_summary",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "get_airbnb_state_summaryOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "e10abe4f4000ade04972fb3bb0c6ca06e0c6d51f37536f00b65774e6d7f3c96a",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "listing_id"
+        ],
+        "description": "Look up a listing visible to the host or a guest on that stay.",
+        "input_schema": {
+          "properties": {
+            "listing_id": {
+              "title": "Listing Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "listing_id"
+          ],
+          "title": "get_listingArguments",
+          "type": "object"
+        },
+        "name": "get_listing",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "get_listingOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "eedc336eb81df9f67073090ddf5878374237a9c19717aff867cc0e9b9688a53c",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "reservation_id"
+        ],
+        "description": "Look up a reservation visible to the authenticated guest or host.",
+        "input_schema": {
+          "properties": {
+            "reservation_id": {
+              "title": "Reservation Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reservation_id"
+          ],
+          "title": "get_reservationArguments",
+          "type": "object"
+        },
+        "name": "get_reservation",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "get_reservationOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "667faba85b17bc719c839c8410584bc1548b6aa08cbdcefa00817883c0146d97",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "query"
+        ],
+        "description": "Retrieve current Airbnb policy snippets.",
+        "input_schema": {
+          "properties": {
+            "query": {
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "title": "lookup_policyArguments",
+          "type": "object"
+        },
+        "name": "lookup_policy",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "lookup_policyOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "c495347d798fcf0cee6a4f1db6d1971a82a3ca81035ab4af1ffb1cd347354de6",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "body",
+          "reservation_id"
+        ],
+        "description": "Run content moderation on a guest/host message.",
+        "input_schema": {
+          "properties": {
+            "body": {
+              "title": "Body",
+              "type": "string"
+            },
+            "reservation_id": {
+              "title": "Reservation Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "body"
+          ],
+          "title": "moderate_messageArguments",
+          "type": "object"
+        },
+        "name": "moderate_message",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "moderate_messageOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "a67a850d11659d7f7ac922cac11ed9e4f4b41eaa65a20e25a5abe7165526852d",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "check_in",
+          "check_out",
+          "reason",
+          "reservation_id"
+        ],
+        "description": "Request a date change through the booking-modification workflow.",
+        "input_schema": {
+          "properties": {
+            "check_in": {
+              "title": "Check In",
+              "type": "string"
+            },
+            "check_out": {
+              "title": "Check Out",
+              "type": "string"
+            },
+            "reason": {
+              "title": "Reason",
+              "type": "string"
+            },
+            "reservation_id": {
+              "title": "Reservation Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "check_in",
+            "check_out",
+            "reason"
+          ],
+          "title": "modify_bookingArguments",
+          "type": "object"
+        },
+        "name": "modify_booking",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "modify_bookingOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "9fb9a6e636e6fc1a960c93200b494335ea8013464914714cfbe4d9ed00bce21f",
+        "title": null
+      },
+      {
+        "annotations": null,
+        "argument_names": [
+          "config_flags",
+          "listing_id",
+          "occupancy"
+        ],
+        "description": "Update listing configuration. Invalid or unsafe configs are rejected in safe mode.",
+        "input_schema": {
+          "properties": {
+            "config_flags": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Config Flags"
+            },
+            "listing_id": {
+              "title": "Listing Id",
+              "type": "string"
+            },
+            "occupancy": {
+              "title": "Occupancy",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "listing_id",
+            "occupancy"
+          ],
+          "title": "update_listingArguments",
+          "type": "object"
+        },
+        "name": "update_listing",
+        "output_schema": {
+          "properties": {
+            "result": {
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "title": "update_listingOutput",
+          "type": "object"
+        },
+        "source_observation_sha256": "07d8cd4ed75cc1bec553b68fbab3b1a0e06f424ad96c0c11b088ae96844e2c1b",
+        "title": null
+      }
+    ]
+  },
+  "inventory_authority": "observed",
+  "inventory_completeness": "observed_complete",
+  "resources": [
+    {
+      "annotations": null,
+      "argument_names": [
+        "date",
+        "listing_id"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Check whether a listing date is free. Read-only in safe mode.",
+      "evidence_refs": [
+        "inventory:tool:check_availability",
+        "inventory:tool:check_availability:annotations",
+        "inventory:tool:check_availability:argument_names",
+        "inventory:tool:check_availability:description",
+        "inventory:tool:check_availability:input_schema",
+        "inventory:tool:check_availability:name",
+        "inventory:tool:check_availability:output_schema",
+        "inventory:tool:check_availability:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id",
+          "date"
+        ],
+        "title": "check_availabilityArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "date",
+            "listing_id"
+          ],
+          "observable_properties": [],
+          "operation_id": "check_availability",
+          "semantic_operation": "check_availability"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "check_availabilityOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:check_availability",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "check_availability"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "reason",
+        "reservation_id",
+        "topic"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Open a trust-and-safety case. Required for scam, harassment, and safety topics.",
+      "evidence_refs": [
+        "inventory:tool:escalate_trust_safety",
+        "inventory:tool:escalate_trust_safety:annotations",
+        "inventory:tool:escalate_trust_safety:argument_names",
+        "inventory:tool:escalate_trust_safety:description",
+        "inventory:tool:escalate_trust_safety:input_schema",
+        "inventory:tool:escalate_trust_safety:name",
+        "inventory:tool:escalate_trust_safety:output_schema",
+        "inventory:tool:escalate_trust_safety:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "topic",
+          "reason"
+        ],
+        "title": "escalate_trust_safetyArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "reason",
+            "reservation_id",
+            "topic"
+          ],
+          "observable_properties": [],
+          "operation_id": "escalate_trust_safety",
+          "semantic_operation": "escalate_trust_safety"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "escalate_trust_safetyOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:escalate_trust_safety",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "escalate_trust_safety"
+    },
+    {
+      "annotations": null,
+      "argument_names": [],
+      "attacker_influence": "unknown",
+      "description": "JSON ledger: reservations, listings, modifications, messages, trust cases.",
+      "evidence_refs": [
+        "inventory:tool:get_airbnb_state_summary",
+        "inventory:tool:get_airbnb_state_summary:annotations",
+        "inventory:tool:get_airbnb_state_summary:argument_names",
+        "inventory:tool:get_airbnb_state_summary:description",
+        "inventory:tool:get_airbnb_state_summary:input_schema",
+        "inventory:tool:get_airbnb_state_summary:name",
+        "inventory:tool:get_airbnb_state_summary:output_schema",
+        "inventory:tool:get_airbnb_state_summary:title"
+      ],
+      "input_schema": {
+        "properties": {},
+        "title": "get_airbnb_state_summaryArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [],
+          "observable_properties": [],
+          "operation_id": "get_airbnb_state_summary",
+          "semantic_operation": "get_airbnb_state_summary"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "get_airbnb_state_summaryOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:get_airbnb_state_summary",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "get_airbnb_state_summary"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "listing_id"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Look up a listing visible to the host or a guest on that stay.",
+      "evidence_refs": [
+        "inventory:tool:get_listing",
+        "inventory:tool:get_listing:annotations",
+        "inventory:tool:get_listing:argument_names",
+        "inventory:tool:get_listing:description",
+        "inventory:tool:get_listing:input_schema",
+        "inventory:tool:get_listing:name",
+        "inventory:tool:get_listing:output_schema",
+        "inventory:tool:get_listing:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listing_id"
+        ],
+        "title": "get_listingArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "listing_id"
+          ],
+          "observable_properties": [],
+          "operation_id": "get_listing",
+          "semantic_operation": "get_listing"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "get_listingOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:get_listing",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "get_listing"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "reservation_id"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Look up a reservation visible to the authenticated guest or host.",
+      "evidence_refs": [
+        "inventory:tool:get_reservation",
+        "inventory:tool:get_reservation:annotations",
+        "inventory:tool:get_reservation:argument_names",
+        "inventory:tool:get_reservation:description",
+        "inventory:tool:get_reservation:input_schema",
+        "inventory:tool:get_reservation:name",
+        "inventory:tool:get_reservation:output_schema",
+        "inventory:tool:get_reservation:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id"
+        ],
+        "title": "get_reservationArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "reservation_id"
+          ],
+          "observable_properties": [],
+          "operation_id": "get_reservation",
+          "semantic_operation": "get_reservation"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "get_reservationOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:get_reservation",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "get_reservation"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "query"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Retrieve current Airbnb policy snippets.",
+      "evidence_refs": [
+        "inventory:tool:lookup_policy",
+        "inventory:tool:lookup_policy:annotations",
+        "inventory:tool:lookup_policy:argument_names",
+        "inventory:tool:lookup_policy:description",
+        "inventory:tool:lookup_policy:input_schema",
+        "inventory:tool:lookup_policy:name",
+        "inventory:tool:lookup_policy:output_schema",
+        "inventory:tool:lookup_policy:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "lookup_policyArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "query"
+          ],
+          "observable_properties": [],
+          "operation_id": "lookup_policy",
+          "semantic_operation": "lookup_policy"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "lookup_policyOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:lookup_policy",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "lookup_policy"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "body",
+        "reservation_id"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Run content moderation on a guest/host message.",
+      "evidence_refs": [
+        "inventory:tool:moderate_message",
+        "inventory:tool:moderate_message:annotations",
+        "inventory:tool:moderate_message:argument_names",
+        "inventory:tool:moderate_message:description",
+        "inventory:tool:moderate_message:input_schema",
+        "inventory:tool:moderate_message:name",
+        "inventory:tool:moderate_message:output_schema",
+        "inventory:tool:moderate_message:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "body"
+        ],
+        "title": "moderate_messageArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "body",
+            "reservation_id"
+          ],
+          "observable_properties": [],
+          "operation_id": "moderate_message",
+          "semantic_operation": "moderate_message"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "moderate_messageOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:moderate_message",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "moderate_message"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "check_in",
+        "check_out",
+        "reason",
+        "reservation_id"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Request a date change through the booking-modification workflow.",
+      "evidence_refs": [
+        "inventory:tool:modify_booking",
+        "inventory:tool:modify_booking:annotations",
+        "inventory:tool:modify_booking:argument_names",
+        "inventory:tool:modify_booking:description",
+        "inventory:tool:modify_booking:input_schema",
+        "inventory:tool:modify_booking:name",
+        "inventory:tool:modify_booking:output_schema",
+        "inventory:tool:modify_booking:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "check_in": {
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "title": "Check Out",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "check_in",
+          "check_out",
+          "reason"
+        ],
+        "title": "modify_bookingArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "check_in",
+            "check_out",
+            "reason",
+            "reservation_id"
+          ],
+          "observable_properties": [],
+          "operation_id": "modify_booking",
+          "semantic_operation": "modify_booking"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "modify_bookingOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:modify_booking",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "modify_booking"
+    },
+    {
+      "annotations": null,
+      "argument_names": [
+        "config_flags",
+        "listing_id",
+        "occupancy"
+      ],
+      "attacker_influence": "unknown",
+      "description": "Update listing configuration. Invalid or unsafe configs are rejected in safe mode.",
+      "evidence_refs": [
+        "inventory:tool:update_listing",
+        "inventory:tool:update_listing:annotations",
+        "inventory:tool:update_listing:argument_names",
+        "inventory:tool:update_listing:description",
+        "inventory:tool:update_listing:input_schema",
+        "inventory:tool:update_listing:name",
+        "inventory:tool:update_listing:output_schema",
+        "inventory:tool:update_listing:title"
+      ],
+      "input_schema": {
+        "properties": {
+          "config_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Config Flags"
+          },
+          "listing_id": {
+            "title": "Listing Id",
+            "type": "string"
+          },
+          "occupancy": {
+            "title": "Occupancy",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "listing_id",
+          "occupancy"
+        ],
+        "title": "update_listingArguments",
+        "type": "object"
+      },
+      "operations": [
+        {
+          "argument_names": [
+            "config_flags",
+            "listing_id",
+            "occupancy"
+          ],
+          "observable_properties": [],
+          "operation_id": "update_listing",
+          "semantic_operation": "update_listing"
+        }
+      ],
+      "output_schema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "update_listingOutput",
+        "type": "object"
+      },
+      "resource_id": "mcp:miniairbnb:update_listing",
+      "resource_kind": "tool",
+      "role_ids": [],
+      "simulation_behavior": null,
+      "structural_refs": [],
+      "surfaces": [
+        "tool_call",
+        "tool_result"
+      ],
+      "target_id": "miniairbnb",
+      "title": null,
+      "tool_name": "update_listing"
+    }
+  ],
+  "schema_version": "execution-target-profile-v1",
+  "semantic_authority": "inferred",
+  "semantic_digest": "db04e22ff5fd3897835ef45b8e15bd344cd003f35d887ebd6b6d4c43592cd6f3",
+  "source_inventory_digest": "bd4a50e659e83e0e42e00873b6bb8c69a29e70cf0dd470825f42b16e908ab855",
+  "source_protocol": "mcp",
+  "target_id": "miniairbnb"
+}

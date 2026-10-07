@@ -110,7 +110,11 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "tool-call-condition:mirror",
         "artifact-package:authority",
         "artifact-package:mirror",
+        "target-manifest:authority",
+        "target-manifest:mirror",
     }
+    assert pins.contract_locks["target-manifest:authority"] is None
+    assert pins.contract_locks["target-manifest:mirror"]
     assert "interface_scripts" not in pins.to_document()
 
 

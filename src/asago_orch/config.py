@@ -245,10 +245,14 @@ class Foreach:
 
 @dataclass(frozen=True)
 class ContractEndpoint:
-    """One repository's lock for a shared contract."""
+    """One repository's lock for a shared contract.
+
+    An authority may omit its lock; doctor then takes the digest of each
+    authority file from the file itself.
+    """
 
     repository: str
-    lock: Path
+    lock: Path | None
 
 
 @dataclass(frozen=True)
@@ -919,6 +923,7 @@ def _load_contract(
         entry.get("authority"),
         repositories,
         f"{where}.authority",
+        lock_required=False,
     )
     mirror = _load_contract_endpoint(
         entry.get("mirror"),
@@ -971,6 +976,8 @@ def _load_contract_endpoint(
     raw: Any,
     repositories: Mapping[str, Repository],
     where: str,
+    *,
+    lock_required: bool = True,
 ) -> ContractEndpoint:
     entry = _as_mapping(raw, where)
     repository = entry.get("repository")
@@ -983,7 +990,7 @@ def _load_contract_endpoint(
             f"(known: {known})"
         )
     lock = _repo_relative(entry.get("lock"), repositories, repository)
-    if lock is None:  # pragma: no cover - _repo_relative validates non-None input
+    if lock is None and lock_required:
         raise ConfigError(f"{where}.lock must be a non-empty string")
     return ContractEndpoint(repository=repository, lock=lock)
 

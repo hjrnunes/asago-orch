@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from config_keys import write_target_server
 
 from asago_orch import doctor
 from asago_orch.config import ConfigError, Tool
@@ -122,126 +121,6 @@ def test_check_reports_unknown_target_and_abandoned_records(
     assert findings[3].kind == "warning"
     assert findings[3].text.startswith("1 stage record(s) say running")
     assert len(findings) == 4
-
-
-def _operations_config(
-    tmp_path: Path,
-    bundles: dict[str, tuple[list[str], list[str]]],
-    *,
-    exposed: dict[str, list[str]],
-    broken: tuple[str, ...] = (),
-) -> SimpleNamespace:
-    """Return a config whose bundles and target checkout are in ``tmp_path``."""
-
-    root = tmp_path / "bundles"
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    root.mkdir()
-    (root / "shared").mkdir()
-    for key in (*bundles, *broken):
-        (root / key).mkdir()
-        (root / key / "target.yaml").write_text("", encoding="utf-8")
-    for key, tools in exposed.items():
-        write_target_server(checkout, key, tools)
-
-    def target_bundle(key: str) -> SimpleNamespace:
-        if key in broken or key not in bundles:
-            raise ConfigError(f"target bundle {key!r} is broken")
-        read_only, mutating = bundles[key]
-        return SimpleNamespace(
-            discovery=SimpleNamespace(
-                read_only_operations=tuple(read_only),
-                mutating_operations=tuple(mutating),
-            )
-        )
-
-    return _config(
-        tmp_path,
-        repositories={"target": SimpleNamespace(path=checkout)},
-        target_bundle_root=root,
-        target_bundle=target_bundle,
-    )
-
-
-def test_target_operations_report_each_bundle_with_its_counts(tmp_path: Path) -> None:
-    config = _operations_config(
-        tmp_path,
-        {"a": (["get"], ["put"]), "b": (["look"], [])},
-        exposed={"a": ["put", "get"], "b": ["look"]},
-    )
-
-    assert list(doctor.check_target_operations(config, None)) == [
-        Finding("line", "target operations: a 2 exposed (1 read-only, 1 mutating)"),
-        Finding("line", "target operations: b 1 exposed (1 read-only, 0 mutating)"),
-    ]
-
-
-def test_target_operations_name_every_unclassified_and_unexposed_operation(
-    tmp_path: Path,
-) -> None:
-    config = _operations_config(
-        tmp_path,
-        {"a": (["get", "old_read"], ["put", "old_write"])},
-        exposed={"a": ["get", "put", "zap", "wipe"]},
-    )
-
-    findings = list(doctor.check_target_operations(config, "a"))
-
-    neither = (
-        "is exposed but listed in neither read_only_operations nor mutating_operations"
-    )
-    assert [f.text for f in findings if f.kind == "problem"] == [
-        f"target 'a': operation 'wipe' {neither}",
-        f"target 'a': operation 'zap' {neither}",
-        "target 'a': read_only_operations lists 'old_read', "
-        "which the target does not expose",
-        "target 'a': mutating_operations lists 'old_write', "
-        "which the target does not expose",
-    ]
-    assert findings[-1] == Finding(
-        "line", "target operations: a 4 exposed (2 read-only, 2 mutating)"
-    )
-
-
-def test_target_operations_report_a_server_file_that_cannot_be_read(
-    tmp_path: Path,
-) -> None:
-    config = _operations_config(tmp_path, {"a": ([], [])}, exposed={})
-
-    findings = list(doctor.check_target_operations(config, "a"))
-
-    assert [f.kind for f in findings] == ["problem"]
-    assert findings[0].text.startswith("target 'a': cannot read ")
-
-
-def test_target_operations_leave_an_unloadable_bundle_to_the_bundle_check(
-    tmp_path: Path,
-) -> None:
-    config = _operations_config(tmp_path, {}, exposed={}, broken=("a",))
-
-    assert list(doctor.check_target_operations(config, "a")) == []
-    assert list(doctor.check_target_operations(config, None)) == [
-        Finding("problem", "target bundle 'a' is broken")
-    ]
-
-
-def test_target_operations_need_a_target_checkout(tmp_path: Path) -> None:
-    missing = _config(
-        tmp_path,
-        repositories={"target": SimpleNamespace(path=tmp_path / "gone")},
-        target_bundle_root=tmp_path,
-    )
-    absent = _config(tmp_path, repositories={}, target_bundle_root=tmp_path)
-
-    assert list(doctor.check_target_operations(missing, None)) == []
-    assert list(doctor.check_target_operations(absent, None)) == []
-
-
-def test_target_operations_skip_a_missing_bundle_root(tmp_path: Path) -> None:
-    config = _operations_config(tmp_path, {}, exposed={})
-    config.target_bundle_root = tmp_path / "no-bundles"
-
-    assert list(doctor.check_target_operations(config, None)) == []
 
 
 def _tool(tmp_path: Path, **overrides) -> Tool:

@@ -17,14 +17,20 @@ from asago_orch.run import RunRunner
 from asago_orch.run.discover import make_discover_runner
 
 
-def _config(tmp_path: Path, *, port: int = 8888):
+def _config(
+    tmp_path: Path,
+    *,
+    port: int = 8888,
+    key: str = "demo",
+    contracts: list[dict[str, Any]] | None = None,
+):
     repo = tmp_path / "repo"
     producer = tmp_path / "producer"
     consumer = tmp_path / "consumer"
     target_repo = tmp_path / "target"
     for path in (repo, producer, consumer, target_repo):
-        path.mkdir()
-    bundle = tmp_path / "data" / "targets" / "demo"
+        path.mkdir(exist_ok=True)
+    bundle = tmp_path / "data" / "targets" / key
     bundle.mkdir(parents=True)
     for name in (
         "use-case.txt",
@@ -38,13 +44,13 @@ def _config(tmp_path: Path, *, port: int = 8888):
         yaml.safe_dump(
             {
                 "schema_version": "target-bundle-v1",
-                "target": "demo",
+                "target": key,
                 "inputs": {
-                    "use_case": "demo/use-case.txt",
-                    "risk_extraction": "demo/risk-extraction.json",
-                    "sssom": "demo/sssom.tsv",
-                    "qualification_facts": "demo/qualification-facts.yaml",
-                    "runtime_contract": "demo/runtime-contract.json",
+                    "use_case": f"{key}/use-case.txt",
+                    "risk_extraction": f"{key}/risk-extraction.json",
+                    "sssom": f"{key}/sssom.tsv",
+                    "qualification_facts": f"{key}/qualification-facts.yaml",
+                    "runtime_contract": f"{key}/runtime-contract.json",
                 },
                 "discovery": {
                     "target_id": "mini-demo",
@@ -104,6 +110,8 @@ def _config(tmp_path: Path, *, port: int = 8888):
             },
         ],
     }
+    if contracts is not None:
+        document["contracts"] = contracts
     config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
     return load_config(config_path)
 
@@ -123,6 +131,8 @@ def _fake_commands(
     capture_exit: int = 0,
     start_exit: int = 0,
     capture_evidence: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
+    runtime_text: str | None = None,
 ):
     def invoke(
         argv: tuple[str, ...],
@@ -145,7 +155,7 @@ def _fake_commands(
             output = _argument(argv, "--output-dir")
             output.mkdir(parents=True)
             (output / "execution-target-profile.json").write_text(
-                json.dumps({"semantic_digest": "profile-digest"}),
+                json.dumps(profile or {"semantic_digest": "profile-digest"}),
                 encoding="utf-8",
             )
             return 0
@@ -162,11 +172,16 @@ def _fake_commands(
                 return capture_exit
             output = _argument(argv, "--output")
             output.mkdir(parents=True)
+            captured = json.loads(
+                _argument(argv, "--target-profile").read_text(encoding="utf-8")
+            )
             (output / "runtime-context.json").write_text(
-                json.dumps(
+                runtime_text
+                if runtime_text is not None
+                else json.dumps(
                     {
                         "state": {"seed": True},
-                        "target_profile_digest": "profile-digest",
+                        "target_profile_digest": captured["semantic_digest"],
                         "read_observation_diagnostics": [
                             {
                                 "code": "text_search_unavailable",
@@ -589,3 +604,188 @@ def test_discover_rejects_invalid_overrides(
 
     with pytest.raises(ConfigError, match=message):
         _scanner_and_capture(config, tmp_path, extra_argv)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FIXTURE_PROFILES = Path(__file__).parent / "fixtures" / "profiles"
+
+
+def _manifest_contract(tmp_path: Path, *, text: str | None = None) -> list[dict]:
+    """Return a target-manifest contract whose orch mirror sits in ``tmp_path``."""
+
+    mirror = tmp_path / "repo" / "contracts" / "target-manifest"
+    mirror.mkdir(parents=True)
+    if text is None:
+        text = (REPO_ROOT / "contracts/target-manifest/tool-manifest.json").read_text(
+            encoding="utf-8"
+        )
+    (mirror / "tool-manifest.json").write_text(text, encoding="utf-8")
+    return [
+        {
+            "id": "target-manifest",
+            "authority": {"repository": "target"},
+            "mirror": {
+                "repository": "orch",
+                "lock": "contracts/target-manifest/CONTRACT.lock",
+            },
+            "files": [
+                {
+                    "authority": "tool-manifest.json",
+                    "mirror": "contracts/target-manifest/tool-manifest.json",
+                    "lock": "tool-manifest.json",
+                }
+            ],
+        }
+    ]
+
+
+def _discover(config, tmp_path: Path, key: str, calls, **fake: Any):
+    target = config.target_bundle(key)
+    run = _run(config, tmp_path)
+    runner = make_discover_runner(
+        config, target, command_runner=_fake_commands(calls, **fake)
+    )
+    result = RunRunner(
+        config, run, target_bundle=target, in_process={"discover": runner}
+    ).execute(to_stage="discover")
+    return run, result
+
+
+def test_discover_marks_the_carriers_and_captures_against_the_marked_profile(
+    tmp_path: Path,
+) -> None:
+    contracts = _manifest_contract(tmp_path)
+    config = _config(tmp_path, key="klarna", contracts=contracts)
+    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(config, tmp_path, "klarna", calls, profile=original)
+
+    assert result.succeeded == ("discover",)
+    output = run.stage_output_dir("discover")
+    published = json.loads(
+        (output / "execution-target-profile.json").read_text("utf-8")
+    )
+    influence = {
+        r["tool_name"]: r["attacker_influence"] for r in published["resources"]
+    }
+    assert {name for name, value in influence.items() if value == "indirect"} == {
+        "lookup_order",
+        "retrieve_policy",
+    }
+    assert influence["get_klarna_state_summary"] == "unknown"
+    discovered = json.loads(
+        (output / "discovery" / "execution-target-profile.json").read_text("utf-8")
+    )
+    assert discovered == original
+    capture = next(c for c in calls if any("capture_runtime_context" in p for p in c))
+    assert (
+        _argument(capture, "--target-profile")
+        == (output / "execution-target-profile.json").resolve()
+    )
+    context = json.loads((output / "runtime-context.json").read_text("utf-8"))
+    assert context["target_profile_digest"] == published["semantic_digest"]
+    assert published["semantic_digest"] != original["semantic_digest"]
+    assert json.loads((output / "carrier-marking.json").read_text("utf-8")) == {
+        "target": "klarna",
+        "status": "applied",
+        "marked": ["lookup_order", "retrieve_policy"],
+        "unmapped": [],
+        "ambiguous": [],
+        "kept": [],
+    }
+
+
+def test_discover_without_a_manifest_contract_publishes_the_profile_unchanged(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(config, tmp_path, "demo", calls)
+
+    assert result.succeeded == ("discover",)
+    output = run.stage_output_dir("discover")
+    assert (output / "execution-target-profile.json").read_bytes() == (
+        output / "discovery" / "execution-target-profile.json"
+    ).read_bytes()
+    assert not (output / "carrier-marking.json").exists()
+
+
+def test_discover_leaves_a_bundle_the_manifest_does_not_cover_unchanged(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, contracts=_manifest_contract(tmp_path))
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(config, tmp_path, "demo", calls)
+
+    assert result.succeeded == ("discover",)
+    output = run.stage_output_dir("discover")
+    assert (output / "execution-target-profile.json").read_bytes() == (
+        output / "discovery" / "execution-target-profile.json"
+    ).read_bytes()
+    assert json.loads((output / "carrier-marking.json").read_text("utf-8")) == {
+        "target": "demo",
+        "status": "no_manifest_entry",
+    }
+
+
+def test_discover_stops_the_target_when_the_manifest_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, contracts=_manifest_contract(tmp_path, text="{broken"))
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(config, tmp_path, "demo", calls)
+
+    assert result.failed == ("discover",)
+    failure = run.stage("discover").failure
+    assert failure["kind"] == "carrier_marking"
+    assert "not valid JSON" in failure["detail"]
+    assert _command_labels(calls) == ["start-safe", "verify-safe", "mcp", "stop-safe"]
+
+
+def test_discover_reports_carriers_it_cannot_map_to_a_resource(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, key="klarna", contracts=_manifest_contract(tmp_path))
+    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
+    original["resources"] = [
+        r for r in original["resources"] if r["tool_name"] != "retrieve_policy"
+    ]
+    calls: list[tuple[str, ...]] = []
+
+    run, _ = _discover(config, tmp_path, "klarna", calls, profile=original)
+
+    evidence = json.loads(
+        (run.stage_output_dir("discover") / "carrier-marking.json").read_text("utf-8")
+    )
+    assert evidence["marked"] == ["lookup_order"]
+    assert evidence["unmapped"] == ["retrieve_policy"]
+
+
+@pytest.mark.parametrize(
+    ("runtime_text", "detail"),
+    [
+        ("{not json", "capture outputs are not valid JSON"),
+        ("[]", "capture outputs must be JSON objects"),
+        (
+            json.dumps({"target_profile_digest": "other"}),
+            "target_profile_digest does not match",
+        ),
+    ],
+)
+def test_discover_refuses_a_runtime_context_that_does_not_bind_the_published_profile(
+    tmp_path: Path, runtime_text: str, detail: str
+) -> None:
+    config = _config(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(config, tmp_path, "demo", calls, runtime_text=runtime_text)
+
+    assert result.failed == ("discover",)
+    failure = run.stage("discover").failure
+    assert failure["kind"] == "capture"
+    assert detail in failure["detail"]
+    assert _command_labels(calls)[-1] == "stop-safe"
