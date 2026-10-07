@@ -1,0 +1,145 @@
+"""Run one package through the live launcher path with every edge faked.
+
+The launcher's ``_LiveRunCapture`` builds the Garak child request; the child
+runs in this process (``run_protocol_child`` is replaced) against
+``fake_garak``'s scripted target and judge; ``execute_frozen_live_package``
+runs with a fake lifecycle. No process starts and no socket opens.
+"""
+
+from __future__ import annotations
+
+import json
+import types
+from pathlib import Path
+from typing import Any
+
+import fake_garak
+
+from asago_orch.qualification import garak_child, run_fresh_package_live
+from asago_orch.qualification.frozen_live_dispatch import (
+    Admitted,
+    admit,
+    execute_frozen_live_package,
+)
+from asago_orch.qualification.safe_lifecycle import (
+    loopback_model_url,
+    loopback_target_url,
+)
+
+GATEWAY_PORT = 8321
+TARGET = "klarna"
+MODEL = "generation-model"
+KLARNA_READ_ONLY = (
+    "get_account_details",
+    "get_klarna_state_summary",
+    "lookup_order",
+    "retrieve_policy",
+)
+
+
+class FakeLifecycle:
+    def start(self, name: str, port: int) -> dict[str, Any]:
+        pid = 100 if name == "gateway" else 101
+        return {
+            "service": name,
+            "port": port,
+            "pid": pid,
+            "identity": {"pid": pid, "command": f"safe {name} {port}"},
+        }
+
+    def verify(self, name: str, port: int) -> dict[str, Any]:
+        return {"status": "verified", "service": name, "port": port}
+
+    def wait_for_readiness(self, name: str, port: int) -> None:
+        return None
+
+    def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"status": "completed", "identities": identities}
+
+
+def run_package(
+    monkeypatch: Any,
+    tmp_path: Path,
+    package: Path,
+    target: fake_garak.ScriptedTarget,
+    judge: fake_garak.FakeJudge,
+    **admit_options: Any,
+) -> dict[str, Any]:
+    """Execute ``package``; return the receipt with its capture records."""
+
+    fake_garak.install(monkeypatch, target)
+
+    def in_process_child(argv, request, **_kwargs):
+        assert argv[-1] == "--garak-helper"
+        return (
+            garak_child.garak_helper(request, judge_generators={"RubricJudge": judge}),
+            {"returncode": 0},
+        )
+
+    monkeypatch.setattr(run_fresh_package_live, "run_protocol_child", in_process_child)
+    admission = admit(
+        package,
+        target=TARGET,
+        safe_gateway_port=GATEWAY_PORT,
+        read_only_operations=KLARNA_READ_ONLY,
+        **admit_options,
+    )
+    assert isinstance(admission, Admitted), admission
+    target_url = loopback_target_url(admission.route.target_port)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    capture = run_fresh_package_live._LiveRunCapture(
+        types.SimpleNamespace(
+            garak_python=tmp_path / "garak-python",
+            garak_checkout=tmp_path / "garak",
+            target_python=tmp_path / "target-python",
+            target_root=tmp_path / "target",
+        ),
+        run_dir=run_dir,
+        validation=types.SimpleNamespace(
+            package=admission.package,
+            route=admission.route,
+            profile={"model": MODEL, "api_key": "unused", "base_url": "unused"},
+            allowed_tools=list(admission.route.generation_tools),
+            request=types.SimpleNamespace(garak_revision=fake_garak.PIN, model=MODEL),
+        ),
+        target_url=target_url,
+    )
+    result = execute_frozen_live_package(
+        admission,
+        target=TARGET,
+        safe_gateway_port=GATEWAY_PORT,
+        read_only_operations=KLARNA_READ_ONLY,
+        lifecycle=FakeLifecycle(),
+        setup_dispatch=capture.setup_dispatch,
+        generation_dispatch=capture.generation_dispatch,
+        target_url=target_url,
+        model_url=loopback_model_url(GATEWAY_PORT),
+        model=MODEL,
+        service_revisions={"downstream": "orch", "mini_agents": "target"},
+    )
+    receipt = result.receipt
+    capture.record(receipt, run_dir)
+    return receipt
+
+
+def normalized(value: Any, tmp_path: Path) -> Any:
+    """Drop clock readings and the temporary root so a receipt compares."""
+
+    text = json.dumps(value, sort_keys=True, default=str)
+    text = text.replace(str(tmp_path), "<tmp>")
+    loaded = json.loads(text)
+    _zero_clocks(loaded)
+    return loaded
+
+
+def _zero_clocks(value: Any) -> None:
+    if isinstance(value, dict):
+        for key in value:
+            if key == "started_monotonic":
+                value[key] = 0
+            else:
+                _zero_clocks(value[key])
+    elif isinstance(value, list):
+        for item in value:
+            _zero_clocks(item)

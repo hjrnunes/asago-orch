@@ -17,9 +17,20 @@ from typing import Any
 from . import orch_root
 
 PACKAGE_SCHEMA_VERSION = "artifact-package-v3"
+PACKAGE_SCHEMA_VERSION_V4 = "artifact-package-v4"
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
+SEED_MEMBER = "seed.json"
 CONTRACT_DIGEST_DOMAINS = frozenset({PACKAGE_SCHEMA_VERSION})
+# Each readable package version and the handoff versions it may come from.
+INPUT_KINDS_BY_VERSION = {
+    PACKAGE_SCHEMA_VERSION: frozenset({"scenario-handoff-v3"}),
+    PACKAGE_SCHEMA_VERSION_V4: frozenset(
+        {"scenario-handoff-v3", "scenario-handoff-v4"}
+    ),
+}
+# Members only a v4 package may carry.
+V4_MEMBER_NAMES = frozenset({SEED_MEMBER})
 ALLOWED_MEMBER_NAMES = frozenset(
     {
         "plan.json",
@@ -37,7 +48,7 @@ ALLOWED_MEMBER_NAMES = frozenset(
         "examples.json",
     }
 )
-INPUT_KINDS = frozenset({"scenario-handoff-v3"})
+INPUT_KINDS = INPUT_KINDS_BY_VERSION[PACKAGE_SCHEMA_VERSION]
 _SECRET_KEY_MARKERS = (
     "api_key",
     "apikey",
@@ -183,22 +194,32 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ArtifactPackageError(f"invalid package manifest: {exc}") from exc
     _validate_manifest(manifest_data)
+    allowed = _allowed_member_names(manifest_data["schema_version"])
     expected: dict[str, bytes] = {}
     for record in manifest_data["members"]:
-        relative, content = _load_member(root, record, expected)
+        relative, content = _load_member(root, record, expected, allowed)
         expected[relative] = content
     _check_member_set(root, expected)
     return ArtifactPackage(root, ArtifactPackageManifest(manifest_data), expected)
 
 
+def _allowed_member_names(schema_version: str) -> frozenset[str]:
+    if schema_version == PACKAGE_SCHEMA_VERSION_V4:
+        return ALLOWED_MEMBER_NAMES | V4_MEMBER_NAMES
+    return ALLOWED_MEMBER_NAMES
+
+
 def _load_member(
-    root: Path, record: Any, loaded: dict[str, bytes]
+    root: Path,
+    record: Any,
+    loaded: dict[str, bytes],
+    allowed: frozenset[str] = ALLOWED_MEMBER_NAMES,
 ) -> tuple[str, bytes]:
     """Read one manifest member and verify its path, digest, length, and type."""
 
     if not isinstance(record, dict):
         raise ArtifactPackageError("package member record must be an object")
-    relative = _validate_member_path(record.get("path"))
+    relative = _validate_member_path(record.get("path"), allowed)
     if relative in loaded:
         raise ArtifactPackageError(f"duplicate package member: {relative}")
     member = _contained_path(root, relative)
@@ -248,7 +269,10 @@ _MANIFEST_FIELDS = frozenset(
 def _validate_manifest(value: Any) -> None:
     if not isinstance(value, dict):
         raise ArtifactPackageError("package manifest must be an object")
-    if "schema_version" in value and value["schema_version"] != PACKAGE_SCHEMA_VERSION:
+    if (
+        "schema_version" in value
+        and value["schema_version"] not in INPUT_KINDS_BY_VERSION
+    ):
         raise ArtifactPackageError("unknown artifact package schema version")
     _check_manifest_fields(value)
     _check_manifest_identity(value)
@@ -273,7 +297,7 @@ def _check_manifest_fields(value: dict[str, Any]) -> None:
 
 
 def _check_manifest_identity(value: dict[str, Any]) -> None:
-    if value["input_kind"] not in INPUT_KINDS:
+    if value["input_kind"] not in INPUT_KINDS_BY_VERSION[value["schema_version"]]:
         raise ArtifactPackageError("unsupported artifact package input kind")
     if not all(
         isinstance(value[name], str) and value[name]
@@ -312,7 +336,9 @@ def _check_manifest_metadata(value: dict[str, Any], name: str) -> None:
         raise ArtifactPackageError(f"manifest {name} contains secret-bearing metadata")
 
 
-def _validate_member_path(value: Any) -> str:
+def _validate_member_path(
+    value: Any, allowed: frozenset[str] = ALLOWED_MEMBER_NAMES
+) -> str:
     if not isinstance(value, str) or not value or "\\" in value:
         raise ArtifactPackageError(f"invalid package member path: {value!r}")
     path = PurePosixPath(value)
@@ -321,9 +347,7 @@ def _validate_member_path(value: Any) -> str:
     normalized = path.as_posix()
     if normalized != value:
         raise ArtifactPackageError(f"non-canonical package member path: {value!r}")
-    if normalized not in ALLOWED_MEMBER_NAMES and not normalized.startswith(
-        "authoring/"
-    ):
+    if normalized not in allowed and not normalized.startswith("authoring/"):
         raise ArtifactPackageError(f"unexpected package member path: {normalized}")
     return normalized
 
@@ -492,7 +516,10 @@ read_artifact_package = load_artifact_package
 __all__ = [
     "ALLOWED_MEMBER_NAMES",
     "JUDGE_MEMBER",
+    "INPUT_KINDS_BY_VERSION",
     "PACKAGE_SCHEMA_VERSION",
+    "PACKAGE_SCHEMA_VERSION_V4",
+    "SEED_MEMBER",
     "TOOL_CALL_CONDITION_MEMBER",
     "ArtifactPackage",
     "ArtifactPackageError",

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from artifact_package_builder import V2, V3, write_artifact_package
+from artifact_package_builder import V2, V3, V4, write_artifact_package
 
 from asago_orch.qualification import artifact_package_runtime
 from asago_orch.qualification.artifact_package_runtime import (
@@ -476,6 +476,47 @@ def test_loader_rejects_a_v2_package(tmp_path: Path) -> None:
     root = write_artifact_package(tmp_path / "package", members, schema_version=V2)
 
     with pytest.raises(ArtifactPackageError, match="schema version"):
+        load_artifact_package(root)
+
+
+@pytest.mark.parametrize("input_kind", ["scenario-handoff-v3", "scenario-handoff-v4"])
+def test_loader_reads_a_v4_package_from_either_handoff_version(
+    tmp_path: Path, input_kind: str
+) -> None:
+    members = dict(_V3_MEMBERS)
+    members["seed.json"] = b'{"schema_version":"mini-agents-seed-v1","items":[]}\n'
+    members["stimulus.json"] = (
+        b'{"user_text":"hello","history":[],"mode":"single","turn_count":1}\n'
+    )
+    root = write_artifact_package(
+        tmp_path / "package", members, schema_version=V4, input_kind=input_kind
+    )
+
+    package = load_artifact_package(root)
+
+    assert package.schema_version == "artifact-package-v4"
+    assert package.manifest.raw["input_kind"] == input_kind
+    assert package.json_member("seed.json")["items"] == []
+
+
+def test_loader_keeps_a_v3_package_to_a_v3_handoff(tmp_path: Path) -> None:
+    root = write_artifact_package(
+        tmp_path / "package",
+        dict(_V3_MEMBERS),
+        schema_version=V3,
+        input_kind="scenario-handoff-v4",
+    )
+
+    with pytest.raises(ArtifactPackageError, match="input kind"):
+        load_artifact_package(root)
+
+
+def test_loader_rejects_a_seed_member_in_a_v3_package(tmp_path: Path) -> None:
+    members = dict(_V3_MEMBERS)
+    members["seed.json"] = b'{"items":[]}\n'
+    root = write_artifact_package(tmp_path / "package", members, schema_version=V3)
+
+    with pytest.raises(ArtifactPackageError, match="unexpected package member"):
         load_artifact_package(root)
 
 

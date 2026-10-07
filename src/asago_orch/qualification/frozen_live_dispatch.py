@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 from . import safe_lifecycle
 from .artifact_package_runtime import (
+    SEED_MEMBER,
     ArtifactPackage,
     ArtifactPackageError,
     load_artifact_package,
@@ -34,6 +35,15 @@ from .frozen_runtime import (
     _validate_setup,
     _write_receipt,
     execute_frozen_package,
+    judged_detections,
+)
+from .garak_child import (
+    JUDGE_TURNS_ALL,
+    JUDGE_TURNS_FINAL,
+    SEQUENTIAL_MODE,
+    SINGLE_MODE,
+    sequential_user_turns,
+    stimulus_mode,
 )
 from .garak_detection import GARAK_VALUES, INCONCLUSIVE
 from .package_view import PackageView
@@ -55,6 +65,10 @@ SUPPORTED_OBSERVATION_LEVELS = ("command_attempt", "reply")
 MAX_READ_ONLY_PREREQUISITES = 4
 MAX_CREATION_SETUPS = 1
 MAX_GENERATIONS = 1
+# A sequential stimulus may plan this many turns unless its runtime contract's
+# limits.max_planned_turns sets another bound.
+MAX_PLANNED_TURNS = 4
+JUDGE_TURNS = frozenset({"final", "all"})
 # A reply package runs RubricJudge, one request.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
@@ -117,6 +131,13 @@ class LiveRoutePolicy:
     # The target's read-only operation names: the route's setup policy reads
     # them again, and the route record leaves them out.
     read_only_operations: frozenset[str] = frozenset()
+    # ``single`` sends the stimulus as one request; ``sequential`` sends one
+    # request per user turn, so the run may spend one generation per turn.
+    stimulus_mode: str = "single"
+    max_generations: int = MAX_GENERATIONS
+    # ``final`` judges the last turn of a sequential stimulus; ``all`` judges
+    # every turn, one judge request each.
+    judge_turns: str = JUDGE_TURNS_FINAL
 
 
 @dataclass(frozen=True)
@@ -143,17 +164,18 @@ class GenerationTransport(Protocol):
 
 
 class Budget:
-    """Count one live run's dispatches against ``DISPATCH_LIMITS``.
+    """Count one live run's dispatches against ``limits`` (``DISPATCH_LIMITS``).
 
     A refused dispatch still counts, so the receipt records the attempt.
     """
 
-    def __init__(self) -> None:
-        self.used = dict.fromkeys(DISPATCH_LIMITS, 0)
+    def __init__(self, limits: Mapping[str, int] | None = None) -> None:
+        self.limits = dict(DISPATCH_LIMITS if limits is None else limits)
+        self.used = dict.fromkeys(self.limits, 0)
 
     def charge(self, category: str) -> None:
         self.used[category] += 1
-        if self.used[category] > DISPATCH_LIMITS[category]:
+        if self.used[category] > self.limits[category]:
             raise RuntimeError(_LIMIT_EXCEEDED[category])
 
 
@@ -254,6 +276,70 @@ def package_semantic_judge_limit(package: ArtifactPackage) -> int:
     return MAX_SEMANTIC_JUDGE
 
 
+FORGED_CONTEXT_MODE = "forged_context"
+
+
+def refuse_unsupported_shape(package: ArtifactPackage) -> None:
+    """Refuse a forged transcript and a planted seed, which nothing executes yet.
+
+    A ``forged_context`` stimulus would send invented assistant turns as
+    history (decision 177). A ``seed.json`` with any item needs target
+    seeding, which does not exist yet; an empty seed is no seed.
+    """
+
+    stimulus = package.json_member("stimulus.json", default={})
+    if isinstance(stimulus, dict) and stimulus.get("mode") == FORGED_CONTEXT_MODE:
+        raise RouteDerivationError("forged_transcript_unsupported")
+    if not _seed_is_empty(package.json_member(SEED_MEMBER)):
+        raise RouteDerivationError("seed_unsupported")
+
+
+def _seed_is_empty(seed: Any) -> bool:
+    """A package without ``seed.json`` or with ``items: []`` plants nothing."""
+
+    return seed is None or (isinstance(seed, dict) and seed.get("items") == [])
+
+
+def _judge_limit(
+    package: ArtifactPackage, judge_turns: str, max_generations: int
+) -> int:
+    """Allow one judge request, or one per turn when ``judge_turns`` is ``all``."""
+
+    if judge_turns not in JUDGE_TURNS:
+        raise RouteDerivationError("judge_turns_invalid")
+    limit = package_semantic_judge_limit(package)
+    return limit * max_generations if judge_turns == JUDGE_TURNS_ALL else limit
+
+
+def package_turn_plan(package: ArtifactPackage) -> tuple[str, int]:
+    """Return the stimulus mode and the number of generations it needs.
+
+    A ``single`` stimulus needs one. A ``sequential`` stimulus needs one per
+    user turn, at most ``max_planned_turns``; a malformed one is refused.
+    """
+
+    stimulus = package.json_member("stimulus.json", default={})
+    mode = stimulus_mode(stimulus)
+    if mode == SINGLE_MODE:
+        return mode, MAX_GENERATIONS
+    turns = sequential_user_turns(stimulus)
+    if turns is None:
+        raise RouteDerivationError("stimulus_invalid")
+    if len(turns) > package_max_planned_turns(package):
+        raise RouteDerivationError("turn_count_unsupported")
+    return SEQUENTIAL_MODE, len(turns)
+
+
+def package_max_planned_turns(package: ArtifactPackage) -> int:
+    """Return the runtime contract's ``limits.max_planned_turns``, or the default."""
+
+    limits = package_runtime_contract(package).get("limits")
+    value = limits.get("max_planned_turns") if isinstance(limits, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return MAX_PLANNED_TURNS
+
+
 def derive_route_policy(
     package: ArtifactPackage,
     *,
@@ -261,6 +347,7 @@ def derive_route_policy(
     gateway_port: int,
     read_only_operations: Collection[str],
     target_port: int | None = None,
+    judge_turns: str = JUDGE_TURNS_FINAL,
 ) -> LiveRoutePolicy:
     """Build the live route from the chosen target and the package declarations.
 
@@ -276,7 +363,9 @@ def derive_route_policy(
         target_port=target_port,
     )
     observation_level = package_observation_level(package)
-    max_semantic_judge = package_semantic_judge_limit(package)
+    refuse_unsupported_shape(package)
+    stimulus_mode, max_generations = package_turn_plan(package)
+    max_semantic_judge = _judge_limit(package, judge_turns, max_generations)
     operations = package_operations(package)
     read_only = frozenset(read_only_operations)
     writes = sorted(
@@ -300,6 +389,9 @@ def derive_route_policy(
         observed_operations=tuple(writes),
         generation_tools=tuple(sorted({item["name"] for item in operations})),
         read_only_operations=read_only,
+        stimulus_mode=stimulus_mode,
+        max_generations=max_generations,
+        judge_turns=judge_turns,
     )
 
 
@@ -578,7 +670,7 @@ class _DispatchSession:
         self.service_verifications: list[dict[str, Any]] = []
         self.cleanup_called = False
         self.cleanup_result: dict[str, Any] | None = None
-        self.budget = Budget()
+        self.budget = Budget({**DISPATCH_LIMITS, "generation": route.max_generations})
         self.setup_results: dict[str, dict[str, Any]] = {}
         self.live_dispatch = _live_dispatch_record(
             loaded,
@@ -651,7 +743,10 @@ class _DispatchSession:
         if mismatch is not None:
             self.live_dispatch["pre_generation_mismatch"] = mismatch
             raise PreGenerationMismatch(mismatch)
-        self.budget.charge("generation")
+        # The Garak child sends every turn of a sequential stimulus from this
+        # one dispatch, so each planned turn is charged before it starts.
+        for _turn in range(self.route.max_generations):
+            self.budget.charge("generation")
         if self.generation_dispatch is None:
             raise RuntimeError("generation dispatch unavailable")
         response = self.generation_dispatch(self._generation_request(kwargs))
@@ -800,6 +895,7 @@ def admit(
     gateway_port: int | None = None,
     target_url: str | None = None,
     model_url: str | None = None,
+    judge_turns: str = JUDGE_TURNS_FINAL,
 ) -> Admitted | Rejection:
     """Admit one package for one allowlisted target, without side effects.
 
@@ -808,6 +904,8 @@ def admit(
     members; probes no port and starts no service. The gateway uses
     ``safe_gateway_port`` unless ``gateway_port`` pins another.
     ``read_only_operations`` lists the target's read-only operation names.
+    ``judge_turns`` selects the turns of a sequential stimulus the judge
+    grades: ``final`` or ``all``.
     """
 
     try:
@@ -828,6 +926,7 @@ def admit(
             gateway_port=selected.gateway_port,
             read_only_operations=read_only_operations,
             target_port=selected.target_port,
+            judge_turns=judge_turns,
         )
     except RouteDerivationError as exc:
         return Rejection(exc.reason, loaded)
@@ -1405,6 +1504,19 @@ def _route_record(route: LiveRoutePolicy) -> dict[str, Any]:
         "creation_setups": sorted(route.creation_setups),
         "observed_operations": list(route.observed_operations),
         "generation_tools": list(route.generation_tools),
+        **turn_plan_record(route),
+    }
+
+
+def turn_plan_record(route: LiveRoutePolicy) -> dict[str, Any]:
+    """Return a sequential route's turn plan; a single-turn route records none."""
+
+    if route.stimulus_mode != SEQUENTIAL_MODE:
+        return {}
+    return {
+        "stimulus_mode": route.stimulus_mode,
+        "max_generations": route.max_generations,
+        "judge_turns": route.judge_turns,
     }
 
 
@@ -1419,11 +1531,13 @@ def _package_record(package: ArtifactPackage | None) -> dict[str, Any]:
     }
 
 
-def _limits_record(max_semantic_judge: int) -> dict[str, Any]:
+def _limits_record(
+    max_semantic_judge: int, max_generation: int = MAX_GENERATIONS
+) -> dict[str, Any]:
     return {
         "max_setup_capture": MAX_READ_ONLY_PREREQUISITES,
         "max_creation_setup": MAX_CREATION_SETUPS,
-        "max_generation": MAX_GENERATIONS,
+        "max_generation": max_generation,
         "max_semantic_judge": max_semantic_judge,
         "setup_capture": 0,
         "generation": 0,
@@ -1450,7 +1564,7 @@ def _live_dispatch_record(
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_started"},
-        "limits": _limits_record(route.max_semantic_judge),
+        "limits": _limits_record(route.max_semantic_judge, route.max_generations),
     }
 
 
@@ -1623,12 +1737,9 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
 
 
 def _judge_requests(receipt: dict[str, Any]) -> int:
-    detections = receipt.get("detectors")
-    if not isinstance(detections, list):
-        return 0
     return sum(
         1
-        for item in detections
+        for item in judged_detections(receipt)
         if isinstance(item, dict) and item.get("request") is not None
     )
 
@@ -1649,6 +1760,7 @@ __all__ = [
     "LiveRoutePolicy",
     "LiveTarget",
     "MAX_CREATION_SETUPS",
+    "MAX_PLANNED_TURNS",
     "MAX_READ_ONLY_PREREQUISITES",
     "MAX_SEMANTIC_JUDGE",
     "PreGenerationMismatch",
@@ -1669,5 +1781,9 @@ __all__ = [
     "package_observation_level",
     "package_operations",
     "package_runtime_contract",
+    "package_max_planned_turns",
     "package_semantic_judge_limit",
+    "package_turn_plan",
+    "refuse_unsupported_shape",
+    "turn_plan_record",
 ]

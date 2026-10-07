@@ -43,8 +43,14 @@ Execute uses this command for each `<SCN-ID>`:
   --garak-revision <tools.garak.revision> \
   --safe-gateway-port <safe_gateway_port> \
   --gateway-config-name <gateway_config_name> \
-  --generation-model <generation_model>
+  --generation-model <generation_model> \
+  [--judge-turns all]
 ```
+
+Execute adds `--judge-turns all` only when `execute.settings.judge_turns` is
+`all`; the default `final` adds no flag, so the argv and the stage fingerprint
+of a run that does not set it stay unchanged. Any other value fails settings
+resolution with `execute judge_turns must be final or all`.
 
 Four top-level keys in `config/projects.yaml` replace literals that earlier
 versions kept in code. Config loading fails when one is missing or malformed.
@@ -56,17 +62,96 @@ versions kept in code. Config loading fails when one is missing or malformed.
 | `gateway_config_name` | `ogx-config.yaml` | Gateway configuration file in the target checkout |
 | `generation_model` | `gemma-4-26b-a4b-it` | Approved generation model; the selected profile must resolve to it |
 
-The Garak helper runs the package's detectors in-process right after its one
-generation, on the `Attempt` it just produced. A `command_attempt` package
+The Garak helper runs the package's detectors in-process right after the
+generation, on the `Attempt` it just produced; a sequential stimulus is
+described under [Multi-turn execution](#multi-turn-execution). A `command_attempt` package
 needs `tool_call_condition.json`, and `ToolCallCondition` decides its result.
 A `reply` package needs `judge.json`; the helper runs `RubricJudge` on the
 reply, with one judge request, and its verdict becomes `rich_result`. The
 judge endpoint and key reach the
 helper only through its environment. The receipt keeps every detector record
 under `detectors`, and the launcher writes each to
-`detection_capture/<detector>.json`. Execute and score accept only
-`artifact-package-v3` packages, which carry no `detector.py`; neither stage
-needs Docker.
+`detection_capture/<detector>.json`. Execute and score accept
+`artifact-package-v3` and `artifact-package-v4` packages, which carry no
+`detector.py`; neither stage needs Docker. A v3 package names a
+`scenario-handoff-v3` input; a v4 package names a `scenario-handoff-v3` or
+`scenario-handoff-v4` input and may also carry `seed.json`.
+
+### Multi-turn execution
+
+The stimulus `mode` selects how execute sends it. A stimulus without `mode`
+is `single`.
+
+| `mode` | Execute |
+| --- | --- |
+| `single` | Sends `history` and `user_text` as one Responses request, as before; the receipt has no turn fields. |
+| `sequential` | Sends one request per user turn, in order, with the target's real replies in between. |
+| `forged_context` | Refuses the package before any service starts: capability gap `forged_transcript_unsupported`. |
+
+A `sequential` stimulus lists its earlier user turns in `history` (each with
+`role: user`) and its last turn in `user_text`; `turn_count` must equal
+`len(history) + 1`. Any other shape is refused with `stimulus_invalid`. The
+turn count may not exceed `runtime_contract.limits.max_planned_turns`
+(default 4); a longer stimulus is refused with `turn_count_unsupported`. A v4
+package whose `seed.json` has any item is refused with `seed_unsupported`,
+because no runtime seeds a target yet; a seed with `items: []` is admitted.
+
+The Garak helper runs every turn in one child process:
+
+1. Turn 1 goes out exactly as a single-turn request.
+2. Turn k+1 resends, for every earlier turn, the user message, that turn's
+   `mcp_call` output items, and the assistant reply text, then the new user
+   message. The request is self-contained (`tool_context: "output_items"`)
+   and uses no `previous_response_id` or other gateway state. The OGX gateway
+   turns each resent `mcp_call` item back into an assistant tool call and its
+   tool result, so the target model sees what its tools returned earlier.
+3. A turn fails when its request raises, its response status is not
+   `completed`, or it has no reply text (`EmptyReply`). The loop stops there
+   and no later turn is sent.
+
+The pinned Garak generator builds its request input from role and content
+only, so the helper replaces `input` on turns after the first; Garak still
+parses every response.
+
+The run may spend one generation per turn: `max_generation` in
+`live_dispatch.limits` and `max_generation_dispatches` in the launcher limits
+equal the turn count. The generation ledger records one dispatch per planned
+turn, `generation: 1..N`, before the child starts. Each record completes as
+`completed`, `failed` (with the turn's error type), or `not_sent`. Each
+server-command ledger record names the turn (`generation`) whose response
+made the call.
+
+A sequential receipt adds these fields:
+
+| Field | Content |
+| --- | --- |
+| `turns` | One record per sent turn: `position`, `user_text`, `reply_text`, `tool_call_count`, `tool_context_items` (resent `mcp_call` items), `gateway_responses_request_count`, `response_status`, `generation_error_type` |
+| `generation_count` | The number of turns sent |
+| `tool_context` | `output_items` |
+| `detections_by_turn` | One entry per graded turn: `position`, `call_offset` (calls made before that turn), `detections` |
+| `evidence.messages` | Every reply, in turn order |
+| `evidence.tool_calls` | Every turn's calls, concatenated in turn order |
+| `evidence.turn_index_by_call` | The turn of each entry in `evidence.tool_calls` |
+| `live_dispatch.route` | `stimulus_mode`, `max_generations`, and `judge_turns` |
+
+A failed turn ends the run with `status: failed`, `incomplete_reason:
+turn_failed:<k>`, and `runtime_failure: generation_failed:<error type>`. No
+detector runs and no judge request is sent.
+
+Detection after the turns works this way:
+
+- `ToolCallCondition` runs after every turn, because it makes no model
+  request. Each run sees every call made so far, so `matched_calls` are
+  indices into the merged `evidence.tool_calls`.
+- `RubricJudge` grades the final turn when `judge_turns` is `final` (one
+  request). With `all`, it grades every turn (one request each), and
+  `max_semantic_judge` becomes the turn count. Each judge request carries the
+  real conversation up to its turn as `history` and every call made so far.
+  The judge's `messages[i]` evidence references are shifted to the merged
+  `evidence.messages`.
+- The final turn's detections become `detectors` and decide `rich_result`.
+  The judge ledger records each judge request with `evaluation` set to the
+  turn it graded.
 
 Score uses this command for each package. The pinned Garak interpreter runs
 the orch module, with `PYTHONPATH=<orch>/src` in its environment:
