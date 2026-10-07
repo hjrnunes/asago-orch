@@ -132,6 +132,8 @@ class PreServiceRequest:
     # The configured safe gateway port and gateway configuration file name.
     safe_gateway_port: int
     gateway_config_name: str
+    # The target's read-only operation names from its bundle.
+    read_only_operations: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -163,21 +165,28 @@ def configured_garak_revision() -> str:
     return revision
 
 
+def configured_read_only_operations(target: str) -> frozenset[str]:
+    """Return the target bundle's ``discovery.read_only_operations``."""
+
+    from asago_orch.config import load_config
+
+    bundle = load_config(overrides=os.environ).target_bundle(target)
+    return frozenset(bundle.discovery.read_only_operations)
+
+
 def _fresh_route(
     package: Any,
-    target: str,
-    *,
-    gateway_port: int,
-    target_port: int,
+    request: PreServiceRequest,
 ) -> LiveRoutePolicy:
     """Derive the live route for one package on one allowlisted target."""
 
     try:
         route = derive_route_policy(
             package,
-            target=target,
-            gateway_port=gateway_port,
-            target_port=target_port,
+            target=request.target,
+            gateway_port=request.gateway_port,
+            read_only_operations=request.read_only_operations,
+            target_port=request.target_port,
         )
     except RouteDerivationError as exc:
         raise CapabilityGap(exc.reason) from None
@@ -411,6 +420,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         model=model,
         safe_gateway_port=args.safe_gateway_port,
         gateway_config_name=args.gateway_config_name,
+        read_only_operations=configured_read_only_operations(args.target),
     )
 
 
@@ -440,12 +450,7 @@ def _validate_loaded_package(
         raise CapabilityGap(package_failure)
     if package is None:
         raise CapabilityGap("package_invalid")
-    route = _fresh_route(
-        package,
-        request.target,
-        gateway_port=request.gateway_port,
-        target_port=request.target_port,
-    )
+    route = _fresh_route(package, request)
     setup = _validate_declarations(package, route=route)
     allowed_tools = _generation_allowed_tools(route)
     endpoint_failure = _validate_endpoints(
@@ -1019,6 +1024,7 @@ def _run(args: argparse.Namespace) -> int:
         package,
         target=request.target,
         safe_gateway_port=request.safe_gateway_port,
+        read_only_operations=request.read_only_operations,
         setup_dispatch=capture.setup_dispatch,
         generation_dispatch=capture.generation_dispatch,
         receipt_path=receipt_path,
