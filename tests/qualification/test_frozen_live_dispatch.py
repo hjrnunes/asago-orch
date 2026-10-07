@@ -323,12 +323,21 @@ def test_failure_receipt_records_the_route_ports(
     }
 
 
-def test_failure_receipt_without_a_route_records_the_safe_ports(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("target", "package_options", "reason"),
+    [
+        ("klarna", {"authoring_status": "draft"}, "package_not_accepted"),
+        ("airbnb", {"claim_level": None}, "observation_level_undeclared"),
+        ("occiai", {"authoring_status": "draft"}, "package_not_accepted"),
+        ("nowhere", {}, "target_not_allowed"),
+    ],
+)
+def test_failure_receipt_without_a_route_records_null_ports(
+    tmp_path: Path, target: str, package_options: dict[str, Any], reason: str
 ) -> None:
     result = _execute(
-        _package(tmp_path / "package", authoring_status="draft"),
-        target="klarna",
+        _package(tmp_path / "package", **package_options),
+        target=target,
         lifecycle=FakeLifecycle(),
         target_port=18101,
         gateway_port=18102,
@@ -336,12 +345,12 @@ def test_failure_receipt_without_a_route_records_the_safe_ports(
     )
 
     live_dispatch = result.receipt["live_dispatch"]
-    assert result.incomplete_reason == "package_not_accepted"
+    assert result.incomplete_reason == reason
     assert live_dispatch["route"] is None
     assert live_dispatch["target"] == {
-        "domain": "klarna",
-        "target_port": SAFE_TARGET_PORTS["klarna"],
-        "gateway_port": 18330,
+        "domain": target,
+        "target_port": None,
+        "gateway_port": None,
     }
 
 
