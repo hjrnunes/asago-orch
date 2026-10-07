@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+from config_keys import CONFIG_KEYS, CONFIG_KEYS_YAML
 
 from asago_orch.config import (
     STAGE_MODES,
@@ -27,6 +28,13 @@ def test_shipped_config_resolves(config: ProjectsConfig) -> None:
     assert config.version == 1
     assert config.python_floor == ">=3.11"
     assert set(config.repositories) == {"orch", "producer", "consumer", "target"}
+
+
+def test_shipped_config_carries_the_qualification_keys(config: ProjectsConfig) -> None:
+    assert config.default_profile == "gemma4-oc"
+    assert config.safe_gateway_port == 8321
+    assert config.gateway_config_name == "ogx-config.yaml"
+    assert config.generation_model == "gemma-4-26b-a4b-it"
 
 
 def test_default_config_path_points_at_the_shipped_file() -> None:
@@ -384,9 +392,12 @@ def _write(tmp_path: Path, body: str) -> Path:
     return path
 
 
-MINIMAL = """
+MINIMAL = (
+    """
 version: 1
-repositories:
+"""
+    + CONFIG_KEYS_YAML
+    + """repositories:
   producer:
     package: p
     path: ../p
@@ -405,11 +416,47 @@ stages:
     mode: subprocess
     argv: ["{python:producer}", "-m", "p"]
 """
+)
 
 
 def test_loads_a_minimal_document(tmp_path: Path) -> None:
     loaded = load_config(_write(tmp_path, MINIMAL))
     assert loaded.stage("one").resolve_argv(loaded)[0].endswith(".venv/bin/python")
+    assert loaded.default_profile == "gemma4-oc"
+
+
+@pytest.mark.parametrize("key", sorted(CONFIG_KEYS))
+def test_rejects_a_document_without_a_qualification_key(
+    tmp_path: Path, key: str
+) -> None:
+    body = MINIMAL.replace(f"{key}: {CONFIG_KEYS[key]}\n", "")
+    with pytest.raises(ConfigError, match=f"^{key} must be "):
+        load_config(_write(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("default_profile", "''", "a non-empty string"),
+        ("default_profile", "7", "a non-empty string"),
+        ("gateway_config_name", "''", "a non-empty string"),
+        ("gateway_config_name", "../ogx-config.yaml", "a file name"),
+        ("gateway_config_name", "sub/ogx-config.yaml", "a file name"),
+        ("generation_model", "[a]", "a non-empty string"),
+        ("safe_gateway_port", "'8321'", "an integer in 1..65535"),
+        ("safe_gateway_port", "true", "an integer in 1..65535"),
+        ("safe_gateway_port", "0", "an integer in 1..65535"),
+        ("safe_gateway_port", "70000", "an integer in 1..65535"),
+        ("safe_gateway_port", "8889", "an unsafe target port"),
+        ("safe_gateway_port", "8888", "a safe target port"),
+    ],
+)
+def test_rejects_a_malformed_qualification_key(
+    tmp_path: Path, key: str, value: str, message: str
+) -> None:
+    body = MINIMAL.replace(f"{key}: {CONFIG_KEYS[key]}\n", f"{key}: {value}\n")
+    with pytest.raises(ConfigError, match=f"^{key} must be .*{message}"):
+        load_config(_write(tmp_path, body))
 
 
 def test_rejects_an_unsupported_version(tmp_path: Path) -> None:

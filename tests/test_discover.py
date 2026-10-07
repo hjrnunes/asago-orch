@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
@@ -59,6 +60,7 @@ def _config(tmp_path: Path, *, port: int = 8888):
     config_path.parent.mkdir()
     document: dict[str, Any] = {
         "version": 1,
+        **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "target_bundles": {"root": "data/targets"},
         "repositories": {
@@ -233,6 +235,17 @@ def test_discover_success_writes_profile_and_context_and_stops(
     ]
     assert run.stage("discover").subprocesses[-1]["exit_code"] == 0
     assert "fake:" in run.stage_log_path("discover").read_text(encoding="utf-8")
+    lifecycle = [
+        argv for argv in calls if {"start-safe", "verify-safe", "stop-safe"} & set(argv)
+    ]
+    assert len(lifecycle) == 3
+    for argv in lifecycle:
+        assert str(_argument(argv, "--safe-gateway-port")) == str(
+            config.safe_gateway_port
+        )
+        assert str(_argument(argv, "--gateway-config-name")) == (
+            config.gateway_config_name
+        )
 
 
 @pytest.mark.parametrize(

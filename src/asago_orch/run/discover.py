@@ -145,32 +145,19 @@ class DiscoverRunner:
         discovery_output = output_dir / _DISCOVERY_DIR
         profile_path = self._profiles_path(producer.path, options["profiles_file"])
         scanner = producer.interpreter.parent / "asago-target-scan"
-        start = self._lifecycle_command(
-            "start-safe",
-            target=target,
-            orch_python=self.config.repository("orch").interpreter,
-            target_repository=target_repository,
-            lifecycle_dir=lifecycle_dir,
-            profile=options["gateway_profile"],
-            profiles_file=profile_path,
-        )
-        verify = self._lifecycle_command(
-            "verify-safe",
-            target=target,
-            orch_python=self.config.repository("orch").interpreter,
-            target_repository=target_repository,
-            lifecycle_dir=lifecycle_dir,
-            profile=options["gateway_profile"],
-            profiles_file=profile_path,
-        )
-        stop = self._lifecycle_command(
-            "stop-safe",
-            target=target,
-            orch_python=self.config.repository("orch").interpreter,
-            target_repository=target_repository,
-            lifecycle_dir=lifecycle_dir,
-            profile=options["gateway_profile"],
-            profiles_file=profile_path,
+        start, verify, stop = (
+            self._lifecycle_command(
+                command,
+                target=target,
+                orch_python=self.config.repository("orch").interpreter,
+                target_repository=target_repository,
+                lifecycle_dir=lifecycle_dir,
+                safe_gateway_port=self.config.safe_gateway_port,
+                gateway_config_name=self.config.gateway_config_name,
+                profile=options["gateway_profile"],
+                profiles_file=profile_path,
+            )
+            for command in ("start-safe", "verify-safe", "stop-safe")
         )
         discover = (
             str(scanner),
@@ -540,6 +527,8 @@ class DiscoverRunner:
         orch_python: Path,
         target_repository: Any,
         lifecycle_dir: Path,
+        safe_gateway_port: int,
+        gateway_config_name: str,
         profile: Any,
         profiles_file: Path,
     ) -> tuple[str, ...]:
@@ -558,6 +547,10 @@ class DiscoverRunner:
             str(lifecycle_dir.resolve()),
             "--mini-agents-root",
             str(target_repository.path),
+            "--safe-gateway-port",
+            str(safe_gateway_port),
+            "--gateway-config-name",
+            gateway_config_name,
             "--profile",
             str(profile),
             "--profiles-file",

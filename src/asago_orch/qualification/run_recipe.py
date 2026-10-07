@@ -23,6 +23,7 @@ Commands::
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import sys
@@ -31,7 +32,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from . import safe_lifecycle
-from .model_profiles import DEFAULT_PROFILE, read_profile_settings
+from .model_profiles import read_profile_settings
 
 DEFAULT_PROFILES_FILE: Path | None = None
 
@@ -95,8 +96,24 @@ def _wait_for_exit(pid: int, *, timeout: float) -> None:
         raise TimeoutError(f"process {pid} did not exit within {timeout:.0f}s")
 
 
+def _topology(args: argparse.Namespace) -> TargetTopology:
+    return TargetTopology(
+        args.mini_agents_root or mini_agents_root(), args.gateway_config_name
+    )
+
+
+def _boundary_snapshot(
+    args: argparse.Namespace, service: SafeService
+) -> dict[int, bool]:
+    return _safe_boundary_snapshot(args.safe_gateway_port, (service.port,))
+
+
+def _port_probe(args: argparse.Namespace) -> Callable[[int], bool]:
+    return functools.partial(_safe_port_probe, gateway_port=args.safe_gateway_port)
+
+
 def _safe_component_service(args: argparse.Namespace) -> SafeService:
-    topology = TargetTopology(args.mini_agents_root or mini_agents_root())
+    topology = _topology(args)
     if args.component == "gateway":
         return topology.gateway_service(
             gateway_config=args.state_dir / "gateway-safe.yaml",
@@ -113,6 +130,8 @@ def _safe_service_identity_env(
 ) -> dict[str, str]:
     if service.name != "gateway":
         return {}
+    if args.profile is None:
+        raise ValueError("profile is required for the gateway; pass --profile")
     profile = read_profile_settings(args.profiles_file, args.profile)
     return {
         "OPENAI_BASE_URL": profile["base_url"],
@@ -124,15 +143,14 @@ def _safe_service_identity_env(
 def _command_start_safe(args: argparse.Namespace) -> int:
     service = _safe_component_service(args)
     args.state_dir.mkdir(parents=True, exist_ok=True)
-    before = _safe_boundary_snapshot((service.port,))
+    before = _boundary_snapshot(args, service)
     if before.get(service.port):
         raise RuntimeError(f"safe service port is already listening: {service.port}")
 
     environment = _safe_service_identity_env(args, service)
     if service.name == "gateway":
-        topology = TargetTopology(args.mini_agents_root or mini_agents_root())
         build_safe_gateway_config(
-            topology.gateway_config,
+            _topology(args).gateway_config,
             args.state_dir / "gateway-safe.yaml",
             gateway_port=service.port,
         )
@@ -146,9 +164,9 @@ def _command_start_safe(args: argparse.Namespace) -> int:
         wait_for_ports(
             (service.port,),
             timeout=args.timeout,
-            probe=_safe_port_probe,
+            probe=_port_probe(args),
         )
-        after = _safe_boundary_snapshot((service.port,))
+        after = _boundary_snapshot(args, service)
     except Exception:
         try:
             stop_safe_service(
@@ -177,7 +195,7 @@ def _command_start_safe(args: argparse.Namespace) -> int:
 
 def _command_verify_safe(args: argparse.Namespace) -> int:
     service = _safe_component_service(args)
-    observed = _safe_boundary_snapshot((service.port,))
+    observed = _boundary_snapshot(args, service)
     identity = _SAFE_LIFECYCLE.verify_persisted_identity(
         service,
         state_dir=args.state_dir,
@@ -204,7 +222,7 @@ def _command_verify_safe(args: argparse.Namespace) -> int:
 
 def _command_stop_safe(args: argparse.Namespace) -> int:
     service = _safe_component_service(args)
-    _safe_boundary_snapshot((service.port,))
+    _boundary_snapshot(args, service)
     result = stop_safe_service(
         service,
         state_dir=args.state_dir,
@@ -215,9 +233,9 @@ def _command_stop_safe(args: argparse.Namespace) -> int:
         wait_for_ports_closed(
             (service.port,),
             timeout=args.timeout,
-            probe=_safe_port_probe,
+            probe=_port_probe(args),
         )
-    after = _safe_boundary_snapshot((service.port,))
+    after = _boundary_snapshot(args, service)
     if any(after.get(port) for port in UNSAFE_PORTS):
         raise RuntimeError("forbidden port opened during safe service stop")
     print(
@@ -247,7 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_PROFILES_FILE,
         help="Producer model-profile file (required for commands that use a profile).",
     )
-    parser.add_argument("--profile", default=DEFAULT_PROFILE)
+    parser.add_argument("--profile", default=None)
     parser.add_argument(
         "--mini-agents-root",
         type=Path,
@@ -271,7 +289,22 @@ def build_parser() -> argparse.ArgumentParser:
         )
         sub.add_argument("--port", type=int, required=True)
         sub.add_argument("--state-dir", type=Path, required=True)
-        sub.add_argument("--profile", default=DEFAULT_PROFILE)
+        sub.add_argument(
+            "--safe-gateway-port",
+            type=int,
+            required=True,
+            help="Configured safe gateway port (safe_gateway_port).",
+        )
+        sub.add_argument(
+            "--gateway-config-name",
+            required=True,
+            help="Gateway configuration file name (gateway_config_name).",
+        )
+        sub.add_argument(
+            "--profile",
+            default=None,
+            help="Model profile; required when --component gateway.",
+        )
         sub.add_argument("--profiles-file", type=Path, default=DEFAULT_PROFILES_FILE)
         sub.add_argument("--mini-agents-root", type=Path, default=None)
         sub.add_argument("--timeout", type=float, default=90.0)

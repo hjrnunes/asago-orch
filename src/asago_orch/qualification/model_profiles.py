@@ -12,8 +12,6 @@ from typing import Any
 
 import yaml
 
-DEFAULT_PROFILE = "gemma4-oc"
-
 
 def profile_lookup(profiles_file: Path) -> dict[str, Any]:
     """Return the mapping of profile names, flat or nested under ``profiles``."""
@@ -35,8 +33,8 @@ def _require_profiles_file(profiles_file: Path | None) -> Path:
 
 
 def read_profile_settings(
-    profiles_file: Path | None = None,
-    profile: str = DEFAULT_PROFILE,
+    profiles_file: Path | None,
+    profile: str,
 ) -> dict[str, str]:
     """Read gateway environment values without returning them to stdout."""
 
@@ -55,7 +53,6 @@ def read_profile_settings(
 
 
 __all__ = [
-    "DEFAULT_PROFILE",
     "profile_lookup",
     "read_profile_settings",
 ]
