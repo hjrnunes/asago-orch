@@ -27,6 +27,7 @@ from pydantic import (
     model_validator,
 )
 
+from .garak_child import mcp_tool_block
 from .mcp_child import list_tool_records, mcp_session
 from .target_profile import ExecutionTargetProfile
 
@@ -1580,8 +1581,8 @@ def _text_search_plan(
             },
             (selection.query_diagnostic,),
         )
-    if selection.query_selection is None:
-        return _TextSearchPlan(metadata)
+    # A selection without a text search always carries a diagnostic.
+    assert selection.query_selection is not None
     try:
         observed_tool = _exact_live_tool(tools, selection.query_selection["resource"])
     except Exception as error:
@@ -1850,15 +1851,7 @@ def mcp_execution_tools(
         )
     if not names:
         return []
-    return [
-        {
-            "type": "mcp",
-            "server_label": "qualification_target",
-            "server_url": server_url,
-            "require_approval": "never",
-            "allowed_tools": names,
-        }
-    ]
+    return [mcp_tool_block(server_url, names)]
 
 
 async def capture_target(

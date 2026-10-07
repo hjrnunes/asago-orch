@@ -1680,11 +1680,14 @@ def test_safe_only_lifecycle_admits_klarna_on_8888_only(
     )
     requested: list[str] = []
 
-    def fake_target(domain: str, *, port: int, target_root: Path) -> str:
+    def fake_target(
+        topology: safe_lifecycle.TargetTopology, domain: str, *, port: int
+    ) -> str:
+        assert topology.root == tmp_path
         requested.append(f"{domain}:{port}")
         return f"service-{domain}-{port}"
 
-    monkeypatch.setattr(safe_lifecycle, "safe_target_service", fake_target)
+    monkeypatch.setattr(safe_lifecycle.TargetTopology, "target_service", fake_target)
 
     assert lifecycle._service("klarna", 8888) == "service-klarna-8888"
     assert requested == ["klarna:8888"]
@@ -1890,9 +1893,9 @@ def _verify_lifecycle(
         return descendant
 
     monkeypatch.setattr(
-        safe_lifecycle,
-        "safe_target_service",
-        lambda domain, *, port, target_root: f"service-{domain}",
+        safe_lifecycle.TargetTopology,
+        "target_service",
+        lambda self, domain, *, port: f"service-{domain}",
     )
     monkeypatch.setattr(
         safe_lifecycle,

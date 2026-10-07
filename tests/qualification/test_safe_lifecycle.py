@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,8 +24,6 @@ from asago_orch.qualification.safe_lifecycle import (
     load_persisted_identity,
     probe_ports,
     render_safe_gateway_config,
-    safe_gateway_service,
-    safe_target_service,
     scrub_service_log,
     start_safe_service,
     stop_safe_service,
@@ -94,11 +93,102 @@ def test_port_probe_rejects_any_unsafe_listener() -> None:
     assert all(observed[port] is False for port in UNSAFE_PORTS)
 
 
+def test_target_topology_builds_the_safe_target_command_from_its_root(
+    tmp_path: Path,
+) -> None:
+    topology = TargetTopology(tmp_path)
+
+    bare = topology.target_service("airbnb")
+
+    assert bare == SafeService(
+        name="airbnb",
+        port=SAFE_TARGET_PORTS["airbnb"],
+        start=(
+            sys.executable,
+            "-m",
+            "mini_agents",
+            "--domain",
+            "airbnb",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(SAFE_TARGET_PORTS["airbnb"]),
+        ),
+        stop=("pid", str(SAFE_TARGET_PORTS["airbnb"])),
+        healthcheck=("port", str(SAFE_TARGET_PORTS["airbnb"])),
+        cwd=str(tmp_path),
+    )
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    assert topology.target_service("klarna", port=8888).start[0] == str(python)
+
+
+def test_target_topology_builds_the_safe_gateway_command_from_its_root(
+    tmp_path: Path,
+) -> None:
+    topology = TargetTopology(tmp_path)
+    config = tmp_path / "state" / "gateway-safe.yaml"
+
+    bare = topology.gateway_service(gateway_config=config)
+
+    assert bare == SafeService(
+        name="gateway",
+        port=SAFE_GATEWAY_PORT,
+        start=("ogx", "run", str(config), "--insecure"),
+        stop=("pid", str(SAFE_GATEWAY_PORT)),
+        healthcheck=("port", str(SAFE_GATEWAY_PORT)),
+        cwd=str(tmp_path),
+    )
+    ogx = tmp_path / ".venv" / "bin" / "ogx"
+    ogx.parent.mkdir(parents=True)
+    ogx.write_text("")
+    moved = topology.gateway_service(gateway_config=config, port=18321)
+    assert moved.start == (str(ogx), "run", str(config), "--insecure")
+    assert moved.port == 18321
+
+
+@pytest.mark.parametrize(
+    ("domain", "port", "message"),
+    [
+        ("nowhere", None, "unknown safe target domain: 'nowhere'"),
+        ("klarna", 8889, "safe target 'klarna' cannot use port 8889"),
+        ("klarna", 0, "klarna port must be an integer between 1 and 65535"),
+        ("klarna", True, "klarna port must be an integer between 1 and 65535"),
+    ],
+)
+def test_target_topology_refuses_an_unsafe_target_service(
+    tmp_path: Path, domain: str, port: int | None, message: str
+) -> None:
+    with pytest.raises(ValueError) as error:
+        TargetTopology(tmp_path).target_service(domain, port=port)
+
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize(
+    ("port", "message"),
+    [
+        (8889, "safe gateway cannot use port 8889"),
+        (70000, "gateway port must be an integer between 1 and 65535"),
+    ],
+)
+def test_target_topology_refuses_an_unsafe_gateway_service(
+    tmp_path: Path, port: int, message: str
+) -> None:
+    with pytest.raises(ValueError) as error:
+        TargetTopology(tmp_path).gateway_service(
+            gateway_config=tmp_path / "gateway-safe.yaml", port=port
+        )
+
+    assert str(error.value) == message
+
+
 def test_safe_service_builders_cover_only_gateway_and_safe_targets() -> None:
-    root = Path("/tmp/mini-agents")
-    services = {d: safe_target_service(d, target_root=root) for d in SAFE_TARGET_PORTS}
-    services["gateway"] = safe_gateway_service(
-        gateway_config=Path("/tmp/gateway-safe.yaml"), target_root=root
+    topology = TargetTopology(Path("/tmp/mini-agents"))
+    services = {d: topology.target_service(d) for d in SAFE_TARGET_PORTS}
+    services["gateway"] = topology.gateway_service(
+        gateway_config=Path("/tmp/gateway-safe.yaml")
     )
 
     assert set(services) == {"gateway", "klarna", "airbnb", "occiai"}

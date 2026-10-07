@@ -58,7 +58,12 @@ from .frozen_runtime import (
     _null_prerequisite_bindings,
     _render_stimulus,
 )
-from .garak_child import check_garak_pin, load_garak_config, run_detection
+from .garak_child import (
+    MCP_SERVER_LABEL,
+    check_garak_pin,
+    load_garak_config,
+    run_detection,
+)
 from .garak_detection import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
@@ -84,7 +89,6 @@ PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"}
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
 RESULT_FIELDS = frozenset({"schema", "package_digest", "driver", "error", "results"})
 RESULT_ENTRY_FIELDS = frozenset({"id", "outcome", "reason", "bindings", "detectors"})
-SERVER_LABEL = "qualification_target"
 
 # ``detect(detection, turns, output, saved_judges)`` returns the detector
 # records for one attempt; ``output`` is ``{"text", "notes"}``.
@@ -281,7 +285,7 @@ def probe_generation(
             "output": None
             if call["result"] is None
             else json.dumps(call["result"], ensure_ascii=False),
-            "server_label": SERVER_LABEL,
+            "server_label": MCP_SERVER_LABEL,
             "type": "mcp_call",
         }
         if call["status"] is not None:

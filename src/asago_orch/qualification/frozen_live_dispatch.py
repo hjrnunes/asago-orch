@@ -404,22 +404,18 @@ class SafeOnlyLifecycle:
         key = (service, port)
         if key in self._services:
             return self._services[key]
+        topology = safe_lifecycle.TargetTopology(self.target_root)
         if service == "gateway":
             if port != self.gateway_port:
                 raise ValueError(f"gateway is not allowed on port {port}")
-            value = safe_lifecycle.safe_gateway_service(
+            value = topology.gateway_service(
                 gateway_config=self.state_dir / "gateway-safe.yaml",
                 port=port,
-                target_root=self.target_root,
             )
         elif service in SAFE_TARGET_PORTS:
             if port != self.target_ports.get(service):
                 raise ValueError(f"{service} is not allowed on port {port}")
-            value = safe_lifecycle.safe_target_service(
-                service,
-                port=port,
-                target_root=self.target_root,
-            )
+            value = topology.target_service(service, port=port)
         else:
             raise ValueError(
                 f"service is outside the live route allowlist: {service!r}"
@@ -1130,7 +1126,7 @@ def _setup_permission_failure(package: ArtifactPackage) -> str | None:
         _validate_setup(view.setup, inventory, view.runtime_contract)
     except SetupError as exc:
         return exc.code
-    except (AttributeError, TypeError):
+    except TypeError:
         return "setup_invalid"
     return None
 
