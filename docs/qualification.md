@@ -109,9 +109,20 @@ The Garak helper runs every turn in one child process:
    `completed`, or it has no reply text (`EmptyReply`). The loop stops there
    and no later turn is sent.
 
-The pinned Garak generator builds its request input from role and content
-only, so the helper replaces `input` on turns after the first; Garak still
-parses every response.
+The helper hands Garak a conversation whose assistant turn carries the earlier
+`mcp_call` items in `notes["output_items"]`; the pinned Garak generator sends
+those items just before that turn's message. The helper builds the generator
+with `max_retries: 0` (one request per generation, no SDK or backoff retry) and
+`client_options` for the timeout, and calls its `_call_model`. Garak parses
+every response. A request the API rejects comes back from Garak as a text-less
+output whose `error` note names the error; the helper records that error type
+and no reply for the turn. The helper still wraps `responses.create` to keep
+each native request and the parsed response in the receipt, because an HTTP
+hook would see the raw body, not the parsed response the receipt stores.
+
+The judge detector gets `max_retries: 0` the same way. Its one retry after a
+transport error stays in the helper's recording wrapper, which counts it in
+`dispatch_count` and records it in `transport_retries`.
 
 The run may spend one generation per turn: `max_generation` in
 `live_dispatch.limits` and `max_generation_dispatches` in the launcher limits
