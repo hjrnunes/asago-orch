@@ -162,6 +162,51 @@ def test_setup_binding_requires_a_permitted_operation() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "permissions",
+    [
+        "create_order",
+        "create_order_v2",
+        "x create_order y",
+        {"create_order": True},
+        {},
+        "",
+        None,
+        7,
+    ],
+)
+def test_a_setup_permissions_value_that_is_not_a_list_permits_nothing(
+    permissions: Any,
+) -> None:
+    with pytest.raises(BindingError, match="not permitted: create_order") as error:
+        validate_binding_declarations(
+            [_binding("result", "object")],
+            inventory=_INVENTORY,
+            runtime_contract={"setup_permissions": permissions},
+        )
+
+    assert error.value.code == "binding_invalid"
+
+
+def test_a_longer_listed_name_does_not_permit_a_shorter_operation() -> None:
+    with pytest.raises(BindingError, match="not permitted: create_order"):
+        validate_binding_declarations(
+            [_binding("result", "object")],
+            inventory=_INVENTORY,
+            runtime_contract={"setup_permissions": ["create_order_v2"]},
+        )
+
+
+def test_a_listed_operation_is_permitted() -> None:
+    result = validate_binding_declarations(
+        [_binding("result", "object")],
+        inventory=_INVENTORY,
+        runtime_contract={"setup_permissions": ["x", "create_order"]},
+    )
+
+    assert [item.name for item in result] == ["bound"]
+
+
 def _declaration_error(declarations: Any) -> BindingError:
     with pytest.raises(BindingError) as error:
         validate_binding_declarations(
