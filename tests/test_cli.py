@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
@@ -59,6 +60,7 @@ def _contract_config(tmp_path: Path) -> Path:
     )
     document = {
         "version": 1,
+        **CONFIG_KEYS,
         "repositories": {
             key: {
                 "package": key,
@@ -393,6 +395,7 @@ def _bundle_config(tmp_path: Path, *, leak: bool = False, tools: bool = False) -
             {
                 "schema_version": "target-bundle-v1",
                 "target": "demo",
+                "discovery": TARGET_DISCOVERY,
                 "inputs": {key: f"demo/{name}" for key, name in names.items()},
             }
         ),

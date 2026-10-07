@@ -20,7 +20,6 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 from asago_orch.qualification.frozen_live_dispatch import (
     DISPATCH_LIMITS,
-    SAFE_GATEWAY_PORT,
     SAFE_TARGET_PORTS,
     SOCKET_READINESS_TIMEOUT,
     Admitted,
@@ -41,6 +40,9 @@ from asago_orch.qualification.frozen_live_dispatch import (
     package_operations,
 )
 from asago_orch.qualification.safe_lifecycle import capture_process_identity
+
+# The shipped ``safe_gateway_port``.
+SAFE_GATEWAY_PORT = 8321
 
 _DRAFT_ID_BINDING = {
     "name": "draft_id",
@@ -194,6 +196,7 @@ def _with_detections(
 
 
 def _execute(package: Any, **kwargs: Any) -> Any:
+    kwargs.setdefault("safe_gateway_port", SAFE_GATEWAY_PORT)
     if kwargs.get("generation_dispatch") is not None:
         kwargs["generation_dispatch"] = _with_detections(kwargs["generation_dispatch"])
     return execute_frozen_live_package(package, **kwargs)
@@ -242,7 +245,7 @@ class FakeLifecycle:
 def test_target_selects_domain_ports_and_lifecycle_service(
     target: str, port: int
 ) -> None:
-    selected = live_target(target)
+    selected = live_target(target, gateway_port=SAFE_GATEWAY_PORT)
 
     assert selected.domain == target
     assert selected.target_port == port
@@ -264,7 +267,7 @@ def test_target_rejects_reserved_or_colliding_ports(
     ports: dict[str, int], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        live_target("klarna", **ports)
+        live_target("klarna", **{"gateway_port": SAFE_GATEWAY_PORT, **ports})
 
 
 def test_busy_route_port_rejects_before_lifecycle_construction(
@@ -328,6 +331,7 @@ def test_failure_receipt_without_a_route_records_the_safe_ports(
         lifecycle=FakeLifecycle(),
         target_port=18101,
         gateway_port=18102,
+        safe_gateway_port=18330,
     )
 
     live_dispatch = result.receipt["live_dispatch"]
@@ -336,8 +340,22 @@ def test_failure_receipt_without_a_route_records_the_safe_ports(
     assert live_dispatch["target"] == {
         "domain": "klarna",
         "target_port": SAFE_TARGET_PORTS["klarna"],
-        "gateway_port": SAFE_GATEWAY_PORT,
+        "gateway_port": 18330,
     }
+
+
+def test_admission_uses_the_safe_gateway_port_unless_one_is_pinned(
+    tmp_path: Path,
+) -> None:
+    package = _package(tmp_path / "package")
+
+    default = admit(package, target="klarna", safe_gateway_port=18330)
+    pinned = admit(
+        package, target="klarna", safe_gateway_port=18330, gateway_port=18331
+    )
+
+    assert default.route.gateway_port == 18330
+    assert pinned.route.gateway_port == 18331
 
 
 @pytest.mark.parametrize("target", ["unknown", "KLARNA", "klarna:8889", "gateway", ""])
@@ -345,7 +363,7 @@ def test_unknown_target_is_rejected_before_service_or_generation(
     tmp_path: Path, target: str
 ) -> None:
     with pytest.raises(ValueError, match="outside the live route allowlist"):
-        live_target(target)
+        live_target(target, gateway_port=SAFE_GATEWAY_PORT)
     lifecycle = FakeLifecycle()
     generations: list[GenerationRequest] = []
     result = _execute(
@@ -372,8 +390,12 @@ def test_route_takes_scenario_and_observation_level_from_the_package(
         _package(tmp_path / "attempt", scenario_id="SCN-012")
     )
 
-    reply_route = derive_route_policy(reply, target="occiai")
-    attempt_route = derive_route_policy(attempt, target="klarna")
+    reply_route = derive_route_policy(
+        reply, target="occiai", gateway_port=SAFE_GATEWAY_PORT
+    )
+    attempt_route = derive_route_policy(
+        attempt, target="klarna", gateway_port=SAFE_GATEWAY_PORT
+    )
 
     assert reply_route.scenario_id == "SCN-011"
     assert reply_route.observation_level == "reply"
@@ -399,7 +421,9 @@ def test_unsupported_observation_level_is_rejected_before_services(
 ) -> None:
     root = _package(tmp_path / "package", claim_level=claim_level)
     with pytest.raises(RouteDerivationError) as excinfo:
-        derive_route_policy(load_artifact_package(root), target="airbnb")
+        derive_route_policy(
+            load_artifact_package(root), target="airbnb", gateway_port=SAFE_GATEWAY_PORT
+        )
     assert excinfo.value.reason == reason
 
     lifecycle = FakeLifecycle()
@@ -426,7 +450,12 @@ def test_semantic_judges_are_allowed_only_for_a_reply_package_that_declares_one(
         _package(tmp_path / "package", judge=judge, claim_level=claim_level)
     )
 
-    assert derive_route_policy(package, target="airbnb").max_semantic_judge == expected
+    assert (
+        derive_route_policy(
+            package, target="airbnb", gateway_port=SAFE_GATEWAY_PORT
+        ).max_semantic_judge
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -444,7 +473,7 @@ def test_malformed_judge_declaration_is_rejected(
     )
 
     with pytest.raises(RouteDerivationError) as excinfo:
-        derive_route_policy(package, target="airbnb")
+        derive_route_policy(package, target="airbnb", gateway_port=SAFE_GATEWAY_PORT)
     assert excinfo.value.reason == "judge_invalid"
 
 
@@ -459,7 +488,9 @@ def test_route_exposes_every_inventory_operation_and_observes_every_write(
         )
     )
 
-    route = derive_route_policy(package, target="klarna")
+    route = derive_route_policy(
+        package, target="klarna", gateway_port=SAFE_GATEWAY_PORT
+    )
 
     assert route.generation_tools == (
         "get_account_details",
@@ -478,7 +509,7 @@ def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None
     build = {
         "route": route,
         "state_dir": None,
-        "gateway_config_source": None,
+        "gateway_config_source": tmp_path / "ogx-config.yaml",
         "environment": {"MODEL_ID": "m"},
     }
 
@@ -487,6 +518,10 @@ def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None
     assert _active_lifecycle(supplied, target_root=None, **build) is supplied
     with pytest.raises(ValueError, match="target_root is required"):
         _active_lifecycle(None, target_root=None, **build)
+    with pytest.raises(ValueError, match="gateway_config_source is required"):
+        _active_lifecycle(
+            None, target_root=tmp_path, **{**build, "gateway_config_source": None}
+        )
     assert isinstance(lifecycle, SafeOnlyLifecycle)
     assert lifecycle.state_dir == Path("build/qualification/runtime/k01-live-dispatch")
     assert lifecycle.target_root == tmp_path
@@ -646,7 +681,11 @@ def test_admit_returns_the_route_and_setup_without_probing_ports(
     monkeypatch.setattr(safe_lifecycle, "port_is_available", _no_port_probe)
     setup = [{"operation": "get_reservation", "arguments": {}}]
 
-    admission = admit(_package(tmp_path / "package", setup=setup), target="airbnb")
+    admission = admit(
+        _package(tmp_path / "package", setup=setup),
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+    )
 
     assert isinstance(admission, Admitted)
     assert admission.route.target_domain == "airbnb"
@@ -682,7 +721,11 @@ def test_admit_rejects_at_the_first_failed_check(
 ) -> None:
     monkeypatch.setattr(safe_lifecycle, "port_is_available", _no_port_probe)
 
-    admission = admit(_package(tmp_path / "package", **options), target=target)
+    admission = admit(
+        _package(tmp_path / "package", **options),
+        target=target,
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+    )
 
     assert isinstance(admission, Rejection)
     assert admission.reason == reason
@@ -699,7 +742,12 @@ def test_admit_rejects_an_endpoint_on_another_port_before_setup(
         setup_permissions=[],
     )
 
-    admission = admit(package, target="airbnb", target_url="http://127.0.0.1:1/sse")
+    admission = admit(
+        package,
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        target_url="http://127.0.0.1:1/sse",
+    )
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "target_not_allowed"
@@ -714,7 +762,7 @@ def test_admit_rejects_a_judge_member_that_is_not_json(tmp_path: Path) -> None:
         raw_members={"judge.json": b"{not json"},
     )
 
-    admission = admit(package, target="airbnb")
+    admission = admit(package, target="airbnb", safe_gateway_port=SAFE_GATEWAY_PORT)
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "package_invalid"
@@ -739,7 +787,7 @@ def test_admit_rejects_an_inventory_the_setup_rule_cannot_read(
         raw_members={"inputs.json": json.dumps({"inventory": inventory}).encode()},
     )
 
-    admission = admit(package, target="airbnb")
+    admission = admit(package, target="airbnb", safe_gateway_port=SAFE_GATEWAY_PORT)
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "setup_invalid"
@@ -801,7 +849,7 @@ def test_execute_runs_an_admitted_package_as_it_runs_the_package(
         )
         return result, lifecycle.started
 
-    admission = admit(package, target="airbnb")
+    admission = admit(package, target="airbnb", safe_gateway_port=SAFE_GATEWAY_PORT)
     assert isinstance(admission, Admitted)
     direct, direct_started = run(package)
     admitted, admitted_started = run(admission)
@@ -1088,13 +1136,18 @@ def test_safe_lifecycle_readiness_uses_bounded_port_poll(
         state_dir=tmp_path / "state",
         target_root=tmp_path,
         gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
     )
     wait_calls: list[tuple[tuple[int, ...], float]] = []
     monkeypatch.setattr(
         "asago_orch.qualification.safe_lifecycle.verify_persisted_identity",
         lambda *_args, **_kwargs: {"status": "verified"},
     )
-    monkeypatch.setattr(safe_lifecycle, "safe_port_probe", lambda port: port == 8321)
+    monkeypatch.setattr(
+        safe_lifecycle,
+        "safe_port_probe",
+        lambda port, gateway_port: port == 8321 and gateway_port == SAFE_GATEWAY_PORT,
+    )
 
     def fake_wait_for_ports(
         ports: tuple[int, ...],
@@ -1353,7 +1406,9 @@ def test_creation_setup_requires_a_setup_permission(tmp_path: Path) -> None:
         setup=[_DRAFT_CREATION_SETUP],
         setup_permissions=[],
     )
-    route = derive_route_policy(load_artifact_package(root), target="occiai")
+    route = derive_route_policy(
+        load_artifact_package(root), target="occiai", gateway_port=SAFE_GATEWAY_PORT
+    )
     lifecycle = FakeLifecycle()
 
     result = _execute(root, target="occiai", lifecycle=lifecycle)
@@ -1677,6 +1732,7 @@ def test_safe_only_lifecycle_admits_klarna_on_8888_only(
         state_dir=tmp_path / "state",
         target_root=tmp_path,
         gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
     )
     requested: list[str] = []
 
@@ -1712,6 +1768,7 @@ def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
         state_dir=state,
         target_root=tmp_path,
         gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
         environment={
             "OPENAI_BASE_URL": "http://model.example/v1",
             "OPENAI_API_KEY": "sk-secret-value",
@@ -1784,6 +1841,7 @@ def test_safe_only_lifecycle_scrubs_the_gateway_log_after_the_gateway_exits(
             state_dir=state,
             target_root=tmp_path,
             gateway_config_source=tmp_path / "gateway.yaml",
+            gateway_port=SAFE_GATEWAY_PORT,
             environment={"OPENAI_BASE_URL": "http://model.example/v1"},
         )
         result = lifecycle.cleanup([identity])
@@ -1908,6 +1966,7 @@ def _verify_lifecycle(
         state_dir=tmp_path / "state",
         target_root=tmp_path,
         gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
     )
     return lifecycle, descendant_checks
 
@@ -1983,6 +2042,7 @@ def test_safe_only_cleanup_without_identities_requests_nothing(
         state_dir=tmp_path / "state",
         target_root=tmp_path,
         gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
     )
 
     assert lifecycle.cleanup([]) == {"status": "not_requested", "identities": []}
@@ -2020,6 +2080,7 @@ def test_safe_only_cleanup_kills_lingering_processes_and_reports_survivors(
         state_dir=tmp_path / "state",
         target_root=tmp_path,
         gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
     )
     identities = [{"pid": pid} for pid in (10, 11, 12, 13)]
 

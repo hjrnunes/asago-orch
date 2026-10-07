@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
@@ -61,6 +62,7 @@ def _document(root: Path, *, failing: str | None = None) -> dict:
     return {
         "version": 1,
         "python_floor": ">=3.11",
+        **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "repositories": {
             key: {
@@ -145,6 +147,7 @@ def _load_target_fake(tmp_path: Path):
             {
                 "schema_version": "target-bundle-v1",
                 "target": "demo",
+                "discovery": TARGET_DISCOVERY,
                 "inputs": {
                     "use_case": "demo/use-case.txt",
                     "risk_extraction": "demo/risk-extraction.json",
@@ -292,6 +295,7 @@ def _load_foreach_fake(
     document = {
         "version": 1,
         "python_floor": ">=3.11",
+        **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "repositories": {
             key: {

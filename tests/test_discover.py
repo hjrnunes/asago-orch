@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
@@ -59,6 +60,7 @@ def _config(tmp_path: Path, *, port: int = 8888):
     config_path.parent.mkdir()
     document: dict[str, Any] = {
         "version": 1,
+        **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "target_bundles": {"root": "data/targets"},
         "repositories": {
@@ -233,6 +235,17 @@ def test_discover_success_writes_profile_and_context_and_stops(
     ]
     assert run.stage("discover").subprocesses[-1]["exit_code"] == 0
     assert "fake:" in run.stage_log_path("discover").read_text(encoding="utf-8")
+    lifecycle = [
+        argv for argv in calls if {"start-safe", "verify-safe", "stop-safe"} & set(argv)
+    ]
+    assert len(lifecycle) == 3
+    for argv in lifecycle:
+        assert str(_argument(argv, "--safe-gateway-port")) == str(
+            config.safe_gateway_port
+        )
+        assert str(_argument(argv, "--gateway-config-name")) == (
+            config.gateway_config_name
+        )
 
 
 @pytest.mark.parametrize(
@@ -401,6 +414,26 @@ def test_discover_separates_planner_and_gateway_profiles(tmp_path: Path) -> None
     assert lifecycle_profiles == ["gemma4-oc", "gemma4-oc", "gemma4-oc"]
     assert scanner[scanner.index("--profile") + 1] == "luna"
     assert capture[capture.index("--query-profile") + 1] == "luna"
+
+
+def test_discover_profiles_fall_back_to_the_configured_default(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    object.__setattr__(config, "default_profile", "configured-default")
+    stage = config.stage("discover")
+    for key in ("discovery_profile", "capture_query_profile", "gateway_profile"):
+        stage.settings.pop(key, None)
+    runner = make_discover_runner(config, config.target_bundle("demo"))
+
+    profiles = runner.fingerprint_profiles(stage)
+
+    path = tmp_path / "producer" / "config" / "model-profiles.yaml"
+    assert profiles == {
+        "discovery_profile": ("configured-default", path),
+        "capture_query_profile": ("configured-default", path),
+        "gateway_profile": ("configured-default", path),
+    }
 
 
 def test_discover_rejects_a_non_safe_port(tmp_path: Path) -> None:

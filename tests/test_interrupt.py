@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
 
 from asago_orch import __main__ as cli
@@ -34,6 +35,7 @@ def _sleeper_config(tmp_path: Path) -> tuple[Path, Path]:
     document = {
         "version": 1,
         "python_floor": ">=3.11",
+        **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "repositories": {
             key: {"package": key, "path": str(root), "interpreter": sys.executable}
