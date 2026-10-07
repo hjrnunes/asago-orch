@@ -245,13 +245,14 @@ class Foreach:
 
 @dataclass(frozen=True)
 class ContractEndpoint:
-    """One repository's lock for a shared contract.
+    """One repository's copy of a shared contract: its root and its lock.
 
     An authority may omit its lock; doctor then takes the digest of each
     authority file from the file itself.
     """
 
     repository: str
+    root: Path
     lock: Path | None
 
 
@@ -266,12 +267,23 @@ class ContractFile:
 
 @dataclass(frozen=True)
 class SharedContract:
-    """A contract with one authority and one repository mirror."""
+    """A contract with one authority and one repository mirror.
+
+    The file list is not configured: doctor reads it from the locks.
+    """
 
     id: str
     authority: ContractEndpoint
     mirror: ContractEndpoint
-    files: tuple[ContractFile, ...]
+
+    def file(self, lock_path: str) -> ContractFile:
+        """Return the authority and mirror paths of one locked file."""
+
+        return ContractFile(
+            authority=self.authority.root / lock_path,
+            mirror=self.mirror.root / lock_path,
+            lock_path=lock_path,
+        )
 
 
 @dataclass(frozen=True)
@@ -890,7 +902,7 @@ def _load_contracts(
     raw: Any,
     repositories: Mapping[str, Repository],
 ) -> tuple[SharedContract, ...]:
-    """Load explicit authority/mirror contract file pairs."""
+    """Load each contract's authority and mirror endpoints."""
 
     if raw is None:
         return ()
@@ -918,6 +930,11 @@ def _load_contract(
         raise ConfigError(f"{where}.id must be a non-empty string")
     if contract_id in seen:
         raise ConfigError(f"duplicate contract id: {contract_id}")
+    if "files" in entry:
+        raise ConfigError(
+            f"{where}.files is no longer read; doctor reads each contract's "
+            "file list from its locks, so give each endpoint a root instead"
+        )
 
     authority = _load_contract_endpoint(
         entry.get("authority"),
@@ -930,46 +947,7 @@ def _load_contract(
         repositories,
         f"{where}.mirror",
     )
-    raw_files = entry.get("files")
-    if not isinstance(raw_files, (list, tuple)) or not raw_files:
-        raise ConfigError(f"{where}.files must be a non-empty list")
-    files = tuple(
-        _load_contract_file(
-            raw_file, f"{where}.files[{index}]", authority, mirror, repositories
-        )
-        for index, raw_file in enumerate(raw_files)
-    )
-    return SharedContract(
-        id=contract_id, authority=authority, mirror=mirror, files=files
-    )
-
-
-def _load_contract_file(
-    raw: Any,
-    where: str,
-    authority: ContractEndpoint,
-    mirror: ContractEndpoint,
-    repositories: Mapping[str, Repository],
-) -> ContractFile:
-    entry = _as_mapping(raw, where)
-    authority_path = _contract_file_path(
-        entry.get("authority"),
-        authority.repository,
-        repositories,
-        f"{where}.authority",
-    )
-    mirror_path = _contract_file_path(
-        entry.get("mirror"),
-        mirror.repository,
-        repositories,
-        f"{where}.mirror",
-    )
-    lock_path = entry.get("lock")
-    if not isinstance(lock_path, str) or not lock_path:
-        raise ConfigError(f"{where}.lock must be a non-empty string")
-    return ContractFile(
-        authority=authority_path, mirror=mirror_path, lock_path=lock_path
-    )
+    return SharedContract(id=contract_id, authority=authority, mirror=mirror)
 
 
 def _load_contract_endpoint(
@@ -989,21 +967,15 @@ def _load_contract_endpoint(
             f"{where}.repository names unknown repository '{repository}' "
             f"(known: {known})"
         )
+    root = entry.get("root")
+    if not isinstance(root, str) or not root:
+        raise ConfigError(f"{where}.root must be a non-empty string")
     lock = _repo_relative(entry.get("lock"), repositories, repository)
     if lock is None and lock_required:
         raise ConfigError(f"{where}.lock must be a non-empty string")
-    return ContractEndpoint(repository=repository, lock=lock)
-
-
-def _contract_file_path(
-    raw: Any,
-    repository: str,
-    repositories: Mapping[str, Repository],
-    where: str,
-) -> Path:
-    if not isinstance(raw, str) or not raw:
-        raise ConfigError(f"{where} must be a non-empty string")
-    return repositories[repository].path / raw
+    return ContractEndpoint(
+        repository=repository, root=repositories[repository].path / root, lock=lock
+    )
 
 
 def default_config_path() -> Path:

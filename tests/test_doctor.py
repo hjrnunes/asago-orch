@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
+from config_keys import CONFIG_KEYS
 
 from asago_orch import doctor
-from asago_orch.config import ConfigError, Tool
+from asago_orch.config import ConfigError, Tool, load_config
 from asago_orch.doctor import Finding
 from asago_orch.run import abandoned
 
@@ -248,3 +251,114 @@ def test_lock_file_digest_returns_the_recorded_digest_or_a_problem(
 
     assert doctor._lock_file_digest(document, "a", "c mirror", problems) == digest
     assert problems == ([problem] if problem else [])
+
+
+# --- contract parity: the file list comes from the locks --------------------
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _kit(root: Path, files: dict[str, bytes], locked: dict[str, bytes]) -> None:
+    """Write a contract root holding *files* and a lock listing *locked*."""
+
+    for relative, data in files.items():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_bytes(data)
+    lock = {"files": {name: _sha(data) for name, data in locked.items()}}
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "CONTRACT.lock").write_text(json.dumps(lock), encoding="utf-8")
+
+
+def _parity_config(tmp_path: Path) -> Path:
+    document = {
+        "version": 1,
+        **CONFIG_KEYS,
+        "repositories": {
+            key: {"package": key, "path": str(tmp_path / key), "interpreter": "python"}
+            for key in ("producer", "consumer", "target")
+        },
+        "contracts": [
+            {
+                "id": "kit",
+                "authority": {
+                    "repository": "producer",
+                    "root": "data/kit",
+                    "lock": "data/kit/CONTRACT.lock",
+                },
+                "mirror": {
+                    "repository": "consumer",
+                    "root": "vendored/kit",
+                    "lock": "vendored/kit/CONTRACT.lock",
+                },
+            }
+        ],
+        "stages": [{"id": "s", "owner": "orch", "mode": "subprocess", "argv": ["x"]}],
+    }
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+FILES = {"v1/schema.json": b"{}\n", "v1/valid/a.json": b'{"a": 1}\n'}
+
+
+def _parity(tmp_path: Path) -> tuple[str, list[str]]:
+    findings = list(doctor.check_contract_parity(load_config(_parity_config(tmp_path))))
+    return findings[0].text, [f.text for f in findings if f.kind == "problem"]
+
+
+def test_doctor_compares_every_file_the_locks_list(tmp_path: Path) -> None:
+    _kit(tmp_path / "producer/data/kit", FILES, FILES)
+    _kit(tmp_path / "consumer/vendored/kit", FILES, FILES)
+
+    line, problems = _parity(tmp_path)
+
+    assert line == "contract kit: ok (2 files; producer authority, consumer mirror)"
+    assert problems == []
+
+
+def test_doctor_fails_when_a_locked_file_is_missing_from_the_mirror(
+    tmp_path: Path,
+) -> None:
+    added = FILES | {"v1/invalid/b.json": b'{"b": 1}\n'}
+    _kit(tmp_path / "producer/data/kit", added, added)
+    _kit(tmp_path / "consumer/vendored/kit", FILES, FILES)
+
+    line, problems = _parity(tmp_path)
+
+    mirror = tmp_path / "consumer/vendored/kit/v1/invalid/b.json"
+    assert line == "contract kit: DIFFERS"
+    assert problems == [
+        "kit mirror lock has no digest for v1/invalid/b.json",
+        f"kit: mirror file missing: {mirror}",
+    ]
+
+
+def test_doctor_fails_when_the_mirror_locks_a_file_the_authority_does_not(
+    tmp_path: Path,
+) -> None:
+    extra = FILES | {"v1/extra.json": b"[]\n"}
+    _kit(tmp_path / "producer/data/kit", FILES, FILES)
+    _kit(tmp_path / "consumer/vendored/kit", extra, extra)
+
+    line, problems = _parity(tmp_path)
+
+    authority = tmp_path / "producer/data/kit/v1/extra.json"
+    assert line == "contract kit: DIFFERS"
+    assert problems == [
+        "kit authority lock has no digest for v1/extra.json",
+        f"kit: authority file missing: {authority}",
+    ]
+
+
+def test_doctor_fails_when_no_lock_lists_a_file(tmp_path: Path) -> None:
+    _kit(tmp_path / "producer/data/kit", FILES, {})
+    _kit(tmp_path / "consumer/vendored/kit", FILES, {})
+
+    line, problems = _parity(tmp_path)
+
+    assert line == "contract kit: DIFFERS"
+    assert problems == ["kit: no lock lists a contract file"]
