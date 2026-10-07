@@ -482,7 +482,9 @@ def _inputs(gold, outputs: dict[str, Path | None]) -> ScoreInputs:
         failures=load_author_failures(outputs.get("author")),
         packages=packages,
         execution=load_execution(
-            outputs.get("execute"), [p.scenario_id for p in packages]
+            outputs.get("execute"),
+            [p.scenario_id for p in packages],
+            outputs.get("author"),
         ),
         session_path=SESSION,
     )
