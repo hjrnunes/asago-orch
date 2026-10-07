@@ -350,7 +350,13 @@ def _git_head(repository: Path) -> str | None:
 
 
 def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
-    """Check every configured authority/mirror file pair and lock digest."""
+    """Compare every file either lock of a contract lists, and its lock digests.
+
+    The file list is the union of the authority and mirror locks, so a file
+    one side adds and the other lacks is reported. An authority without a
+    lock (the target manifest) contributes no names; the mirror lock lists
+    them.
+    """
 
     if not config.contracts:
         yield _line("contracts: none configured")
@@ -370,19 +376,33 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
             contract.mirror.lock, f"{contract.id} mirror", problems
         )
         lock_problems = len(problems)
-        for file in contract.files:
+        names = _locked_names(authority_document) | _locked_names(mirror_document)
+        if not names and not problems:
+            problems.append(f"{contract.id}: no lock lists a contract file")
+        for name in sorted(names):
             _check_contract_file(
-                contract, file, authority_document, mirror_document, problems
+                contract,
+                contract.file(name),
+                authority_document,
+                mirror_document,
+                problems,
             )
-        if len(problems) == lock_problems:
+        if len(problems) == lock_problems and names:
             yield _line(
-                f"contract {contract.id}: ok ({len(contract.files)} files; "
+                f"contract {contract.id}: ok ({len(names)} files; "
                 f"{contract.authority.repository} authority, "
                 f"{contract.mirror.repository} mirror)"
             )
         else:
             yield _line(f"contract {contract.id}: DIFFERS")
         yield from map(_problem, problems)
+
+
+def _locked_names(document: dict[str, object] | None) -> set[str]:
+    """Return the file names a lock lists; a missing or malformed lock lists none."""
+
+    files = (document or {}).get("files")
+    return {str(name) for name in files} if isinstance(files, dict) else set()
 
 
 def _check_contract_file(

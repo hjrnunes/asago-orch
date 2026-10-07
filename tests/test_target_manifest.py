@@ -13,7 +13,12 @@ import yaml
 from config_keys import CONFIG_KEYS
 
 from asago_orch import doctor
-from asago_orch.config import ConfigError, load_config
+from asago_orch.config import (
+    ConfigError,
+    ContractEndpoint,
+    SharedContract,
+    load_config,
+)
 from asago_orch.target_manifest import (
     MANIFEST_SCHEMA_VERSION,
     TargetManifestError,
@@ -169,7 +174,9 @@ def test_the_shipped_config_mirrors_the_manifest_from_the_target() -> None:
     assert contract.authority.repository == "target"
     assert contract.authority.lock is None
     assert contract.mirror.repository == "orch"
-    assert sorted(f.lock_path for f in contract.files) == list(MIRRORED_FILES)
+    assert (
+        contract.authority.root == config.repository("target").path / "src/mini_agents"
+    )
     assert mirrored_manifest_path(config.contracts) == (
         config.repository("orch").path / "contracts/target-manifest/tool-manifest.json"
     )
@@ -207,19 +214,12 @@ def _mirror_config(tmp_path: Path) -> Path:
         "contracts": [
             {
                 "id": "target-manifest",
-                "authority": {"repository": "target"},
+                "authority": {"repository": "target", "root": "."},
                 "mirror": {
                     "repository": "orch",
+                    "root": "contracts/target-manifest",
                     "lock": "contracts/target-manifest/CONTRACT.lock",
                 },
-                "files": [
-                    {
-                        "authority": name,
-                        "mirror": f"contracts/target-manifest/{name}",
-                        "lock": name,
-                    }
-                    for name in MIRRORED_FILES
-                ],
             }
         ],
         "stages": [{"id": "s", "owner": "orch", "mode": "subprocess", "argv": ["x"]}],
@@ -282,11 +282,13 @@ def test_a_mirror_endpoint_still_requires_its_lock(tmp_path: Path) -> None:
         load_config(config_path)
 
 
-def _contracts_for(manifest: Path) -> tuple[SimpleNamespace, ...]:
+def _contracts_for(manifest: Path) -> tuple[SharedContract, ...]:
+    mirror = manifest.parent
     return (
-        SimpleNamespace(
+        SharedContract(
             id="target-manifest",
-            files=(SimpleNamespace(lock_path="tool-manifest.json", mirror=manifest),),
+            authority=ContractEndpoint("target", mirror / "target", None),
+            mirror=ContractEndpoint("orch", mirror, mirror / "CONTRACT.lock"),
         ),
     )
 

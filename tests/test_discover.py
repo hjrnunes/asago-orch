@@ -623,18 +623,12 @@ def _manifest_contract(tmp_path: Path, *, text: str | None = None) -> list[dict]
     return [
         {
             "id": "target-manifest",
-            "authority": {"repository": "target"},
+            "authority": {"repository": "target", "root": "."},
             "mirror": {
                 "repository": "orch",
+                "root": "contracts/target-manifest",
                 "lock": "contracts/target-manifest/CONTRACT.lock",
             },
-            "files": [
-                {
-                    "authority": "tool-manifest.json",
-                    "mirror": "contracts/target-manifest/tool-manifest.json",
-                    "lock": "tool-manifest.json",
-                }
-            ],
         }
     ]
 

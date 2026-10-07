@@ -78,19 +78,14 @@ def _contract_config(tmp_path: Path) -> Path:
                 "id": "shared",
                 "authority": {
                     "repository": "producer",
+                    "root": ".",
                     "lock": "CONTRACT.lock",
                 },
                 "mirror": {
                     "repository": "consumer",
+                    "root": ".",
                     "lock": "CONTRACT.lock",
                 },
-                "files": [
-                    {
-                        "authority": "contract.json",
-                        "mirror": "contract.json",
-                        "lock": "contract.json",
-                    }
-                ],
             }
         ],
         "stages": [
@@ -396,15 +391,8 @@ def _manifest_contract(tmp_path: Path, exposed: tuple[str, ...]) -> dict:
     )
     return {
         "id": "target-manifest",
-        "authority": {"repository": "target"},
-        "mirror": {"repository": "consumer", "lock": "MANIFEST.lock"},
-        "files": [
-            {
-                "authority": "tool-manifest.json",
-                "mirror": "tool-manifest.json",
-                "lock": "tool-manifest.json",
-            }
-        ],
+        "authority": {"repository": "target", "root": "."},
+        "mirror": {"repository": "consumer", "root": ".", "lock": "MANIFEST.lock"},
     }
 
 
