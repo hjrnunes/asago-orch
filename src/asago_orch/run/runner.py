@@ -910,7 +910,6 @@ class RunRunner:
             if error.interrupted is not None:
                 self._apply_interrupted(attempt, error.interrupted, log_path)
         except StageInterrupted as exc:
-            attempt.items = list(getattr(exc, "items", None) or ())
             self._apply_interrupted(attempt, exc, log_path)
         except Exception as exc:  # noqa: BLE001 - stage boundary
             failure = failure_from_exception(exc)
@@ -1464,8 +1463,9 @@ class RunRunner:
                     "log_path": str(item_log_path),
                 }
             )
-            exc.items = item_records
-            raise
+            raise StageFailure(
+                StageResult(items=tuple(item_records)), interrupted=exc
+            ) from exc
         item_record = {
             "id": item_id,
             "argv": item_argv,
