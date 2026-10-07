@@ -14,6 +14,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
@@ -798,7 +799,7 @@ def test_success_between_matching_failures_does_not_reset_loop_guard(
         result = RunRunner(
             config,
             run,
-            in_process={"probe": fail_then_succeed},
+            in_process={"probe": FunctionStage(fail_then_succeed)},
         ).execute()
         if run_id == "success":
             assert result.succeeded == ("probe",)
@@ -809,7 +810,7 @@ def test_success_between_matching_failures_does_not_reset_loop_guard(
     result = RunRunner(
         config,
         blocked,
-        in_process={"probe": fail_then_succeed},
+        in_process={"probe": FunctionStage(fail_then_succeed)},
     ).execute()
 
     assert result.blocked == ("probe",)
@@ -992,11 +993,14 @@ def test_runtime_gold_leak_blocks_a_link_inside_a_planned_command(
     link = _gold_link(tmp_path, config)
     calls: list[str] = []
 
-    def discover(stage, ledger):
+    def run_discover(stage, ledger):
         calls.append(stage.id)
 
-    discover.plan_argv = lambda stage, ledger: (  # type: ignore[attr-defined]
-        shlex.join(["python", "-m", "scan", f"--dir={link}"]),
+    discover = FunctionStage(
+        run_discover,
+        plan=lambda stage, ledger: (
+            shlex.join(["python", "-m", "scan", f"--dir={link}"]),
+        ),
     )
     run = _ledger(config, tmp_path)
 
@@ -1115,7 +1119,9 @@ def test_the_environment_check_blocks_an_in_process_stage(tmp_path: Path) -> Non
     result = RunRunner(
         config,
         run,
-        in_process={"probe": lambda stage, ledger: calls.append(stage.id)},
+        in_process={
+            "probe": FunctionStage(lambda stage, ledger: calls.append(stage.id))
+        },
         env={"GOLD": str(config.gold_dir)},
     ).execute()
 
@@ -1336,7 +1342,9 @@ def test_in_process_exception_is_recorded_as_exception(tmp_path: Path) -> None:
     def explode(stage, ledger):
         raise RuntimeError("boom")
 
-    result = RunRunner(config, run, in_process={"probe": explode}).execute()
+    result = RunRunner(
+        config, run, in_process={"probe": FunctionStage(explode)}
+    ).execute()
     assert result.failed == ("probe",)
     assert run.stage("probe").failure["kind"] == "exception"
     assert "boom" in run.stage("probe").failure["detail"]
@@ -1840,8 +1848,7 @@ def _reusing_stage(selection: tuple[str, str] | None):
     def stage_function(stage, ledger) -> None:  # pragma: no cover - never run
         raise AssertionError
 
-    stage_function.reuse_output = lambda stage: selection  # type: ignore[attr-defined]
-    return stage_function
+    return FunctionStage(stage_function, reuse_output=lambda stage: selection)
 
 
 @pytest.mark.parametrize(
@@ -1895,13 +1902,13 @@ def test_plan_records_the_kind_an_error_carries_and_still_exits_one(
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     config = load_config(path)
 
-    def discover(stage, ledger):
+    def run_discover(stage, ledger):
         raise AssertionError("plan must not start a stage")
 
     def unreadable(stage, ledger):
         raise RunRecordError("input is unreadable")
 
-    discover.plan_argv = unreadable  # type: ignore[attr-defined]
+    discover = FunctionStage(run_discover, plan=unreadable)
     run = _ledger(config, tmp_path)
 
     planned = RunRunner(config, run, in_process={"discover": discover}).plan()

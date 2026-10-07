@@ -23,6 +23,7 @@ from asago_orch.__main__ import (
     command_pins,
     command_plan,
     command_run,
+    default_registry,
     main,
     parse_stage_args,
 )
@@ -30,6 +31,7 @@ from asago_orch.config import ConfigError, load_config
 from asago_orch.run import abandoned
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.runner import RunRunner, StageOutcome
+from asago_orch.run.stage_runner import StageRunner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -188,6 +190,37 @@ def test_shipped_plan_resolves_every_stage_command(
     assert "BLOCKED" not in output
     assert "asago_orch.qualification.probe_detector" in output
     assert "note: probes each matched author package's Garak detectors" in output
+
+
+def test_the_default_registry_holds_the_hub_owned_in_process_stages(config) -> None:
+    registry = default_registry(config, None, extra_argv={})
+
+    assert sorted(registry) == ["discover", "execute", "score"]
+    assert all(isinstance(runner, StageRunner) for runner in registry.values())
+
+
+def test_the_default_registry_passes_each_stage_its_arguments_and_the_timeout(
+    config,
+) -> None:
+    registry = default_registry(
+        config,
+        None,
+        extra_argv={"discover": ["--a"], "execute": ["--b"], "score": ["--c"]},
+        stage_timeout=7.5,
+    )
+
+    assert registry["discover"].extra_argv == ["--a"]
+    assert registry["discover"].timeout == 7.5
+    assert registry["execute"].extra_argv == ["--b"]
+    assert registry["score"].extra_argv == ["--c"]
+
+
+def test_the_default_registry_is_empty_for_a_config_without_hub_stages(
+    tmp_path: Path,
+) -> None:
+    config = load_config(_contract_config(tmp_path))
+
+    assert default_registry(config, None, extra_argv={}) == {}
 
 
 def test_plan_does_not_create_a_run_directory(config, tmp_path: Path, capsys) -> None:

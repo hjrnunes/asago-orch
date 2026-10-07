@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
-from asago_orch.config import ConfigError, ProjectsConfig, load_config
+from asago_orch.config import ConfigError, ProjectsConfig, TargetBundle, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
+from asago_orch.run.discover import make_discover_runner
+from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
-from asago_orch.run.runner import select_stage_range
+from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
+from asago_orch.run.stage_runner import StageRunner
 from asago_orch.run.status import (
     EXIT_FAILED,
     EXIT_PARTIAL,
@@ -310,6 +313,36 @@ def _new_run(
         raise SystemExit(f"could not create run record: {exc}") from exc
 
 
+def default_registry(
+    config: ProjectsConfig,
+    target_bundle: TargetBundle | None,
+    *,
+    extra_argv: Mapping[str, Sequence[str]],
+    stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
+) -> dict[str, StageRunner]:
+    """Return the runners of the hub-owned in-process stages the config declares."""
+
+    registry: dict[str, StageRunner] = {}
+    if config.has_stage("discover"):
+        registry["discover"] = make_discover_runner(
+            config,
+            target_bundle,
+            extra_argv=extra_argv.get("discover", ()),
+            timeout=stage_timeout,
+        )
+    if config.has_stage("execute") and config.stage("execute").mode == "in_process":
+        registry["execute"] = make_execute_runner(
+            config, target_bundle, extra_argv=extra_argv.get("execute", ())
+        )
+    if config.has_stage("score") and config.stage("score").mode == "in_process":
+        from asago_orch.run.score import make_score_runner
+
+        registry["score"] = make_score_runner(
+            config, target_bundle, extra_argv=extra_argv.get("score", ())
+        )
+    return registry
+
+
 def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     target_bundle = _target_bundle(config, args.target_id)
@@ -321,6 +354,7 @@ def command_plan(args: argparse.Namespace) -> int:
     runner = RunRunner(
         config,
         run,
+        in_process=default_registry(config, target_bundle, extra_argv=extra_argv),
         extra_argv=extra_argv,
         target_bundle=target_bundle,
     )
@@ -345,9 +379,9 @@ def _print_planned_stage(config: ProjectsConfig, runner: RunRunner, outcome) -> 
     print(f"  {mark} {outcome.stage_id:20s} [{stage.mode}/{stage.owner}] {rendered}")
     if not blocked and stage.foreach is not None:
         print("       note: runs once per matched item")
-    plan_note = getattr(runner.in_process.get(stage.id), "plan_note", None)
-    if not blocked and plan_note:
-        print(f"       note: {plan_note}")
+    stage_runner = runner.in_process.get(stage.id)
+    if not blocked and stage_runner is not None and stage_runner.plan_note:
+        print(f"       note: {stage_runner.plan_note}")
 
 
 def _extra_argv(
@@ -394,15 +428,19 @@ def command_run(args: argparse.Namespace) -> int:
         run.notes.append(
             "stage coverage: " + ", ".join(sorted(stage_coverage.probes)),
         )
+    stage_timeout = args.timeout or DEFAULT_STAGE_TIMEOUT
     runner = RunRunner(
         config,
         run,
+        in_process=default_registry(
+            config, target_bundle, extra_argv=extra_argv, stage_timeout=stage_timeout
+        ),
         dry_run=args.dry_run,
         retry=args.retry,
         extra_argv=extra_argv,
         target_bundle=target_bundle,
         coverage=stage_coverage,
-        **({"stage_timeout": args.timeout} if args.timeout else {}),
+        stage_timeout=stage_timeout,
     )
     try:
         with interrupt_signals():
