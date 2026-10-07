@@ -625,7 +625,31 @@ def test_contract_paths_point_into_the_configured_repositories(
         for file in scenario.files
         if file.lock_path.startswith("handoff-v4/")
     }
-    assert len(v4_locks) == 41
+    assert len(v4_locks) == 53
+    ownership_cases = {
+        "narrative-role-serialization",
+        "narrative-turn-array",
+        "ownership-deliver-this-message",
+        "ownership-dotted-key",
+        "ownership-judge-prompt",
+        "ownership-key-name-pattern",
+        "ownership-oracle-basis-key",
+        "ownership-oracle-kind-key",
+        "ownership-oracle-observes-key",
+        "ownership-system-prompt-is",
+        "prepared-message-field",
+        "role-turn-array",
+        "smuggled-prose",
+        "stimulus-turn-field",
+    }
+    v3_locks = {
+        file.lock_path
+        for file in scenario.files
+        if file.lock_path.startswith("handoff-v3/")
+    }
+    assert len(v3_locks) == 24
+    assert {f"handoff-v3/invalid/{name}.json" for name in ownership_cases} <= v3_locks
+    assert {f"handoff-v4/invalid/{name}.json" for name in ownership_cases} <= v4_locks
     assert {
         "handoff-v4/schema.json",
         "handoff-v4/canonical-digests.json",
