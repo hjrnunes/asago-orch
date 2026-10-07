@@ -409,6 +409,22 @@ def planted_items(seed: Any) -> list[dict[str, str]]:
     return planted
 
 
+def planted_seed(seed: Any) -> dict[str, Any] | None:
+    """Return the carrier operation and planted items of a seed, or None.
+
+    None means the package plants nothing, so a reader adds no field for it.
+    """
+
+    items = planted_items(seed)
+    if not items:
+        return None
+    carrier = seed.get("carrier_operation")
+    return {
+        "carrier_operation": carrier if isinstance(carrier, str) else None,
+        "items": items,
+    }
+
+
 def _history(value: Any) -> tuple[list[str], int]:
     texts: list[str] = []
     user_turns = 0

@@ -52,6 +52,7 @@ SCENARIO_FIELDS = (
 AUTHOR_FILES = (
     "stimulus",
     "setup",
+    "seed",
     "bindings",
     "judge",
     "tool_call_condition",
