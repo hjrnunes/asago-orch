@@ -50,12 +50,8 @@ from .frozen_live_dispatch import (
     MAX_READ_ONLY_PREREQUISITES,
     GenerationRequest,
     LiveRoutePolicy,
-    RouteDerivationError,
-    _load_and_validate_package,
-    _validate_endpoints,
-    admit_setup,
-    derive_route_policy,
-    live_target,
+    Rejection,
+    admit,
 )
 from .frozen_runtime import (
     _base_receipt,
@@ -174,25 +170,13 @@ def configured_read_only_operations(target: str) -> frozenset[str]:
     return frozenset(bundle.discovery.read_only_operations)
 
 
-def _fresh_route(
-    package: Any,
-    request: PreServiceRequest,
-) -> LiveRoutePolicy:
-    """Derive the live route for one package on one allowlisted target."""
+def _admission_gap(rejection: Rejection, request: PreServiceRequest) -> CapabilityGap:
+    """Name the capability gap for a rejection before the setup check."""
 
-    try:
-        route = derive_route_policy(
-            package,
-            target=request.target,
-            gateway_port=request.gateway_port,
-            read_only_operations=request.read_only_operations,
-            target_port=request.target_port,
-        )
-    except RouteDerivationError as exc:
-        raise CapabilityGap(exc.reason) from None
-    except ValueError:
-        raise CapabilityGap("port_not_allowed") from None
-    return route
+    if rejection.runtime_failure is not None and request.target in LIVE_TARGETS:
+        # ``live_target`` refused a port of an allowlisted target.
+        return CapabilityGap("port_not_allowed")
+    return CapabilityGap(rejection.reason)
 
 
 def _validate_bindings(package: Any, bindings: list[dict[str, Any]]) -> tuple[Any, ...]:
@@ -205,14 +189,9 @@ def _validate_bindings(package: Any, bindings: list[dict[str, Any]]) -> tuple[An
         raise CapabilityGap("binding_invalid") from None
 
 
-def _validate_declarations(
-    package: Any, *, route: LiveRoutePolicy
-) -> list[dict[str, Any]]:
+def _validate_declarations(package: Any, setup: list[dict[str, Any]]) -> None:
     """Fail closed on every declaration shape the fresh route cannot execute."""
 
-    setup, failure = admit_setup(package, route=route)
-    if failure is not None:
-        raise CapabilityGap(failure)
     bindings = package.json_member("bindings.json", default=[])
     if not isinstance(bindings, list) or not all(
         isinstance(item, dict) for item in bindings
@@ -221,7 +200,6 @@ def _validate_declarations(
     binding_declarations = _validate_bindings(package, bindings)
     _validate_prerequisites(package, bindings=bindings, setup=setup)
     _validate_stimulus(package, binding_declarations)
-    return setup
 
 
 def _validate_prerequisites(
@@ -442,26 +420,25 @@ def _validate_loaded_package(
     request: PreServiceRequest, package: Any
 ) -> PreServiceValidation:
     _check_request_pins(request, package)
-    package, package_failure = _load_and_validate_package(
+    admission = admit(
         package,
-        target=live_target(request.target, gateway_port=request.safe_gateway_port),
+        target=request.target,
+        safe_gateway_port=request.safe_gateway_port,
+        read_only_operations=request.read_only_operations,
+        target_port=request.target_port,
+        gateway_port=request.gateway_port,
+        target_url=loopback_target_url(request.target_port),
+        model_url=loopback_model_url(request.gateway_port),
     )
-    if package_failure is not None:
-        raise CapabilityGap(package_failure)
-    if package is None:
-        raise CapabilityGap("package_invalid")
-    route = _fresh_route(package, request)
-    setup = _validate_declarations(package, route=route)
+    if isinstance(admission, Rejection) and not admission.is_setup_rejection:
+        raise _admission_gap(admission, request)
+    # A busy port outranks a setup rejection, as in execute_frozen_live_package.
+    port_probes = _probe_route_ports(admission.route)
+    if isinstance(admission, Rejection):
+        raise CapabilityGap(admission.reason)
+    package, route, setup = admission.package, admission.route, admission.setup
+    _validate_declarations(package, setup)
     allowed_tools = _generation_allowed_tools(route)
-    endpoint_failure = _validate_endpoints(
-        target_url=loopback_target_url(route.target_port),
-        model_url=loopback_model_url(route.gateway_port),
-        target_port=route.target_port,
-        gateway_port=route.gateway_port,
-    )
-    if endpoint_failure is not None:
-        raise CapabilityGap(endpoint_failure)
-    port_probes = _probe_route_ports(route)
     file_availability = _check_files(request)
     profile = _approved_profile(request)
     return PreServiceValidation(
