@@ -18,9 +18,16 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.discover import _setting
+from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
 from asago_orch.run.record import RunRecord, sha256_file
+from asago_orch.run.stage_runner import (
+    Failure,
+    StageDefaults,
+    StageFailure,
+    StageResult,
+)
 
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
@@ -31,44 +38,6 @@ JUDGE_TURNS_FINAL = "final"
 JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
 _INPUT_STAGE = "author"
 _PLAN_ITEM = "<SCN-ID>"
-
-
-class ExecuteError(RuntimeError):
-    """An execute stage action failed with a typed failure kind."""
-
-    def __init__(
-        self,
-        kind: str,
-        detail: str,
-        *,
-        failed_items: Sequence[Mapping[str, Any]] = (),
-    ) -> None:
-        super().__init__(detail)
-        self.kind = kind
-        self.failed_items = tuple(dict(item) for item in failed_items)
-
-    @property
-    def failed_ids(self) -> list[str]:
-        return [str(item["id"]) for item in self.failed_items]
-
-    def failure_fields(self) -> dict[str, Any]:
-        """Return the fields added to the stage failure record."""
-
-        return {
-            "failed_ids": self.failed_ids,
-            "failed_items": [dict(item) for item in self.failed_items],
-        }
-
-    def failure_signature(self) -> dict[str, Any]:
-        """Return a loop-guard signature in the foreach stage shape."""
-
-        return {
-            "kind": self.kind,
-            "failed_items": [
-                {"id": str(item["id"]), "exit_code": item.get("exit_code")}
-                for item in self.failed_items
-            ],
-        }
 
 
 @dataclass(frozen=True)
@@ -95,7 +64,7 @@ class ExecuteSettings:
 
 
 @dataclass
-class ExecuteRunner:
+class ExecuteRunner(StageDefaults):
     """Run the orch qualification launcher once per authored package."""
 
     config: ProjectsConfig
@@ -107,9 +76,6 @@ class ExecuteRunner:
     # The owner repository (orch) is already in the in-process fingerprint.
     fingerprint_repositories: tuple[str, ...] = ("target",)
     plan_note: str = "runs once per author package directory (<SCN-ID>)"
-
-    def __call__(self, stage: Stage, ledger: RunRecord) -> None:
-        self.run(stage, ledger)
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the producer profile file passed to the orch launcher."""
@@ -233,7 +199,7 @@ class ExecuteRunner:
             ),
         )
 
-    def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
+    def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         """Return the per-package command template; packages are not known yet."""
 
         settings = self.settings(stage)
@@ -261,7 +227,7 @@ class ExecuteRunner:
             )
         )
 
-    def run(self, stage: Stage, ledger: RunRecord) -> None:
+    def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
         """Execute every package, continuing after item failures."""
 
         settings = self.settings(stage)
@@ -278,9 +244,13 @@ class ExecuteRunner:
         )
         items: list[dict[str, Any]] = []
         for package in packages:
-            item = self._run_item(stage, ledger, settings, package, output_dir)
+            try:
+                item = self._run_item(stage, ledger, settings, package, output_dir)
+            except StageInterrupted as interrupted:
+                raise StageFailure(
+                    StageResult(items=tuple(items)), interrupted=interrupted
+                ) from interrupted
             items.append(item)
-            ledger.stage(stage.id).items = list(items)
             with stage_log.open("a", encoding="utf-8") as log:
                 log.write(
                     f"{item['id']}: exit_code={item['exit_code']} "
@@ -293,24 +263,14 @@ class ExecuteRunner:
             json.dumps(summary, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        ledger.stage(stage.id).items = list(items)
 
         failed = [item for item in items if not item["executed"]]
         if failed:
-            failed_items = [
-                {
-                    "id": item["id"],
-                    "exit_code": item["exit_code"],
-                    "reason": item["failure_reason"],
-                }
-                for item in failed
-            ]
-            detail = f"stage '{stage.id}' failed for items: " + ", ".join(
-                f"{item['id']} (exit_code={item['exit_code']})" for item in failed
-            )
+            failure = _item_failures(stage, failed)
             with stage_log.open("a", encoding="utf-8") as log:
-                log.write(detail + "\n")
-            raise ExecuteError("item_failures", detail, failed_items=failed_items)
+                log.write(failure.detail + "\n")
+            raise StageFailure(StageResult(items=tuple(items), failure=failure))
+        return StageResult(items=tuple(items))
 
     def _run_item(
         self,
@@ -342,6 +302,35 @@ class ExecuteRunner:
         }
         record.update(classify(run_dir, exit_code))
         return record
+
+
+def _item_failures(stage: Stage, failed: Sequence[Mapping[str, Any]]) -> Failure:
+    failed_items = [
+        {
+            "id": item["id"],
+            "exit_code": item["exit_code"],
+            "reason": item["failure_reason"],
+        }
+        for item in failed
+    ]
+    detail = f"stage '{stage.id}' failed for items: " + ", ".join(
+        f"{item['id']} (exit_code={item['exit_code']})" for item in failed
+    )
+    return Failure(
+        "item_failures",
+        detail,
+        fields={
+            "failed_ids": [str(item["id"]) for item in failed_items],
+            "failed_items": failed_items,
+        },
+        signature={
+            "kind": "item_failures",
+            "failed_items": [
+                {"id": str(item["id"]), "exit_code": item["exit_code"]}
+                for item in failed_items
+            ],
+        },
+    )
 
 
 def _execute_launcher(options: Mapping[str, Any]) -> str:
@@ -408,7 +397,6 @@ make_execute_runner = ExecuteRunner
 
 
 __all__ = [
-    "ExecuteError",
     "ExecuteRunner",
     "ExecuteSettings",
     "SUMMARY_FILENAME",

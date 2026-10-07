@@ -14,6 +14,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
@@ -27,8 +28,15 @@ from asago_orch.run import (
     read_run,
 )
 from asago_orch.run.handoff import no_skip
+from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.profiles import profile_fingerprint
 from asago_orch.run.runner import _reused_output_record, select_stage_range
+from asago_orch.run.stage_runner import (
+    Failure,
+    StageDefaults,
+    StageFailure,
+    StageResult,
+)
 from asago_orch.run.status import plan_exit_code
 
 
@@ -791,7 +799,7 @@ def test_success_between_matching_failures_does_not_reset_loop_guard(
         result = RunRunner(
             config,
             run,
-            in_process={"probe": fail_then_succeed},
+            in_process={"probe": FunctionStage(fail_then_succeed)},
         ).execute()
         if run_id == "success":
             assert result.succeeded == ("probe",)
@@ -802,7 +810,7 @@ def test_success_between_matching_failures_does_not_reset_loop_guard(
     result = RunRunner(
         config,
         blocked,
-        in_process={"probe": fail_then_succeed},
+        in_process={"probe": FunctionStage(fail_then_succeed)},
     ).execute()
 
     assert result.blocked == ("probe",)
@@ -985,11 +993,14 @@ def test_runtime_gold_leak_blocks_a_link_inside_a_planned_command(
     link = _gold_link(tmp_path, config)
     calls: list[str] = []
 
-    def discover(stage, ledger):
+    def run_discover(stage, ledger):
         calls.append(stage.id)
 
-    discover.plan_argv = lambda stage, ledger: (  # type: ignore[attr-defined]
-        shlex.join(["python", "-m", "scan", f"--dir={link}"]),
+    discover = FunctionStage(
+        run_discover,
+        plan=lambda stage, ledger: (
+            shlex.join(["python", "-m", "scan", f"--dir={link}"]),
+        ),
     )
     run = _ledger(config, tmp_path)
 
@@ -1108,7 +1119,9 @@ def test_the_environment_check_blocks_an_in_process_stage(tmp_path: Path) -> Non
     result = RunRunner(
         config,
         run,
-        in_process={"probe": lambda stage, ledger: calls.append(stage.id)},
+        in_process={
+            "probe": FunctionStage(lambda stage, ledger: calls.append(stage.id))
+        },
         env={"GOLD": str(config.gold_dir)},
     ).execute()
 
@@ -1329,7 +1342,9 @@ def test_in_process_exception_is_recorded_as_exception(tmp_path: Path) -> None:
     def explode(stage, ledger):
         raise RuntimeError("boom")
 
-    result = RunRunner(config, run, in_process={"probe": explode}).execute()
+    result = RunRunner(
+        config, run, in_process={"probe": FunctionStage(explode)}
+    ).execute()
     assert result.failed == ("probe",)
     assert run.stage("probe").failure["kind"] == "exception"
     assert "boom" in run.stage("probe").failure["detail"]
@@ -1833,8 +1848,7 @@ def _reusing_stage(selection: tuple[str, str] | None):
     def stage_function(stage, ledger) -> None:  # pragma: no cover - never run
         raise AssertionError
 
-    stage_function.reuse_output = lambda stage: selection  # type: ignore[attr-defined]
-    return stage_function
+    return FunctionStage(stage_function, reuse_output=lambda stage: selection)
 
 
 @pytest.mark.parametrize(
@@ -1888,13 +1902,13 @@ def test_plan_records_the_kind_an_error_carries_and_still_exits_one(
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     config = load_config(path)
 
-    def discover(stage, ledger):
+    def run_discover(stage, ledger):
         raise AssertionError("plan must not start a stage")
 
     def unreadable(stage, ledger):
         raise RunRecordError("input is unreadable")
 
-    discover.plan_argv = unreadable  # type: ignore[attr-defined]
+    discover = FunctionStage(run_discover, plan=unreadable)
     run = _ledger(config, tmp_path)
 
     planned = RunRunner(config, run, in_process={"discover": discover}).plan()
@@ -1904,3 +1918,115 @@ def test_plan_records_the_kind_an_error_carries_and_still_exits_one(
         "detail": "input is unreadable",
     }
     assert plan_exit_code(planned) == 1
+
+
+class _EndsWith(StageDefaults):
+    """A protocol stage that writes into the run record only through its result."""
+
+    def __init__(self, outcome) -> None:
+        self.outcome = outcome
+
+    def run(self, stage, ledger) -> StageResult:
+        ledger.stage_log_path(stage.id).write_text("ran\n", encoding="utf-8")
+        return self.outcome()
+
+
+def _probe_run(tmp_path: Path, stage_runner):
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "probe", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+    runner = RunRunner(config, run, in_process={"probe": stage_runner})
+    return run, runner
+
+
+def test_a_stage_result_is_recorded_without_the_stage_touching_the_record(
+    tmp_path: Path,
+) -> None:
+    result = StageResult(
+        items=({"id": "A", "exit_code": 0},),
+        subprocesses=({"kind": "probe", "exit_code": 0},),
+    )
+    run, runner = _probe_run(tmp_path, _EndsWith(lambda: result))
+
+    outcome = runner.execute()
+
+    assert outcome.succeeded == ("probe",)
+    assert run.stage("probe").items == [{"id": "A", "exit_code": 0}]
+    assert run.stage("probe").subprocesses == [{"kind": "probe", "exit_code": 0}]
+
+
+def test_a_stage_failure_is_recorded_with_its_fields_and_signature(
+    tmp_path: Path,
+) -> None:
+    failure = Failure(
+        "item_failures",
+        "item A failed",
+        fields={"failed_ids": ["A"]},
+        signature={"kind": "item_failures", "failed_items": [{"id": "A"}]},
+    )
+
+    def fail() -> StageResult:
+        raise StageFailure(StageResult(items=({"id": "A"},), failure=failure))
+
+    run, runner = _probe_run(tmp_path, _EndsWith(fail))
+
+    outcome = runner.execute()
+
+    record = run.stage("probe")
+    assert outcome.failed == ("probe",)
+    assert record.items == [{"id": "A"}]
+    assert record.failure == {
+        "kind": "item_failures",
+        "detail": "item A failed",
+        "last_log_lines": ["ran"],
+        "failed_ids": ["A"],
+    }
+    assert record.failure_signature == failure.signature
+
+
+def test_an_interruption_in_a_stage_failure_is_recorded_then_raised(
+    tmp_path: Path,
+) -> None:
+    import signal
+
+    def interrupt() -> StageResult:
+        raise StageFailure(
+            StageResult(items=({"id": "A"},)),
+            interrupted=StageInterrupted(signal.SIGTERM),
+        )
+
+    run, runner = _probe_run(tmp_path, _EndsWith(interrupt))
+
+    with pytest.raises(StageInterrupted):
+        runner.execute()
+
+    record = run.stage("probe")
+    assert record.status == "interrupted"
+    assert record.items == [{"id": "A"}]
+    assert record.failure_signature == {"kind": "interrupted", "signal": "SIGTERM"}
+
+
+def test_an_unexpected_exception_records_no_items_even_after_the_stage_wrote_some(
+    tmp_path: Path,
+) -> None:
+    def crash() -> StageResult:
+        raise RuntimeError("boom")
+
+    stage = _EndsWith(crash)
+    run, runner = _probe_run(tmp_path, stage)
+    run.stage("probe").items = [{"id": "stale"}]
+
+    runner.execute()
+
+    record = run.stage("probe")
+    assert record.items == []
+    assert record.failure["kind"] == "exception"
+    assert record.failure["detail"] == "RuntimeError: boom"

@@ -12,6 +12,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRecord, RunRunner
@@ -21,6 +22,7 @@ from asago_orch.run.score import (
     _input_dirs,
     make_score_runner,
 )
+from asago_orch.run.stage_runner import StageRunner
 from asago_orch.score.evidence import (
     DiscoveredTarget,
     ToolSpec,
@@ -2179,8 +2181,7 @@ def _writer(builder):
         builder(ledger.stage_output_dir(stage_record.id))
 
     # The runner asks an in-process discover stage for its planned commands.
-    stage.plan_argv = lambda _stage, _ledger: ()  # type: ignore[attr-defined]
-    return stage
+    return FunctionStage(stage, plan=lambda _stage, _ledger: ())
 
 
 def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
@@ -2254,6 +2255,72 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
         "not_executed": 1,
     }
     assert ledger.observations.executor_state_change == {"status": "not_observed"}
+
+
+class _Capturing(StageRunner):
+    """Delegate to a stage runner and keep the result its run returned."""
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+        self.result = None
+
+    @property
+    def fingerprint_repositories(self):
+        return self.inner.fingerprint_repositories
+
+    @property
+    def plan_note(self):
+        return self.inner.plan_note
+
+    def plan(self, stage, ledger):
+        return self.inner.plan(stage, ledger)
+
+    def fingerprint_inputs(self, stage):
+        return self.inner.fingerprint_inputs(stage)
+
+    def fingerprint_profiles(self, stage):
+        return self.inner.fingerprint_profiles(stage)
+
+    def reuse_output(self, stage):
+        return self.inner.reuse_output(stage)
+
+    def run(self, stage, ledger):
+        self.result = self.inner.run(stage, ledger)
+        return self.result
+
+
+def test_score_is_a_stage_runner(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+
+    assert isinstance(runner, StageRunner)
+    assert runner.fingerprint_repositories == ()
+    assert runner.plan_note.endswith("(<SCN-ID>)")
+
+
+def test_score_returns_the_probe_items_it_records(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    bundle = config.target_bundle(TARGET)
+    ledger = create_run_record(config, tmp_path / "runs", "run-items")
+    score = _Capturing(
+        make_score_runner(config, bundle, command_runner=_fake_probe_runner([]))
+    )
+    RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "execute": _writer(_write_execute),
+            "score": score,
+        },
+    ).execute()
+
+    assert [item["id"] for item in score.result.items] == ["SCN-001"]
+    assert score.result.failure is None
+    assert list(score.result.items) == ledger.stage("score").items
 
 
 def test_score_reads_the_input_directories_the_runner_recorded(

@@ -224,6 +224,49 @@ and code identity (commit plus tracked diff digest), and requires the
 component checkout to match that identity before it maps line numbers. See
 the README section "Stage coverage" for usage.
 
+## In-process stage runners
+
+An in-process stage is a `StageRunner` (`src/asago_orch/run/stage_runner.py`).
+The caller of `RunRunner` passes a registry that maps each in-process stage id
+to its runner; `RunRunner` builds none. `asago_orch.__main__.default_registry`
+builds the registry for the command line: `discover`, plus `execute` and
+`score` when the configuration runs them in process. A stage with no entry in
+the registry is recorded as `blocked` with `failure.kind=missing_runner`.
+
+A runner declares every hook the run loop uses, or inherits the
+`StageDefaults` that declare nothing:
+
+| Member | Purpose |
+| --- | --- |
+| `plan(stage, ledger)` | Return the resolved commands for `plan`, or `None` to show the configured argv. |
+| `fingerprint_repositories` | Name the repositories whose code the stage runs besides its owner. |
+| `fingerprint_inputs(stage)` | Return the files the stage reads outside the run, or `None`. `score` reports its gold digests here. |
+| `fingerprint_profiles(stage)` | Return the model profiles the stage resolves, by role. |
+| `reuse_output(stage)` | Return the saved directory and glob the stage reuses from a `--reuse` source run, or `None`. |
+| `plan_note` | Set the line that `plan` prints under the stage. |
+| `run(stage, ledger)` | Run the stage and return a `StageResult`. |
+
+A stage reports how it ended; the run loop reads nothing back from the run
+record. `run` returns a frozen `StageResult(items, subprocesses, failure)`.
+When a stage does not succeed, it raises one `StageFailure` that carries the
+`StageResult` it had so far:
+
+- A typed failure sets `StageResult.failure` to a `Failure(kind, detail,
+  fields, signature)`. The run loop records `fields` in the failure and
+  `signature` as the loop-guard `failure_signature`. `execute` item failures
+  and `discover` command failures use this form.
+- An interruption sets `StageFailure.interrupted` to the `StageInterrupted`.
+  The run loop records the stage as `interrupted` with the items and
+  subprocesses carried, then raises the original interruption.
+- Any other exception that leaves `run` is recorded as `failure.kind=config`
+  for a `ConfigError` and `failure.kind=exception` otherwise, with no items and
+  no subprocesses. A stage that must keep its items or subprocesses on an
+  unexpected exception wraps the exception in a `StageFailure`; `discover`
+  does so to keep the subprocesses it ran, including the target stop.
+
+`foreach` subprocess stages are not runners. The run loop builds their items
+itself and carries them in a `StageFailure` when an item is interrupted.
+
 ## Loop guard
 
 Before an executable stage attempt, the hub hashes canonical JSON containing:

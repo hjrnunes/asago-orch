@@ -18,8 +18,16 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.carrier_marking import mark_carriers
+from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.record import RunRecord, sha256_file
+from asago_orch.run.stage_runner import (
+    Failure,
+    StageDefaults,
+    StageFailure,
+    StageResult,
+    failure_from_exception,
+)
 from asago_orch.target_manifest import (
     TargetManifestError,
     mirrored_manifest_path,
@@ -100,7 +108,7 @@ def _parse_stage_options(values: Sequence[str]) -> dict[str, str]:
 
 
 @dataclass
-class DiscoverRunner:
+class DiscoverRunner(StageDefaults):
     """Run the lifecycle, scanner, and capture commands for one target."""
 
     config: ProjectsConfig
@@ -109,9 +117,6 @@ class DiscoverRunner:
     command_runner: CommandRunner | None = None
     timeout: float = 3600.0
     fingerprint_repositories: tuple[str, ...] = ("producer", "target")
-
-    def __call__(self, stage: Stage, ledger: RunRecord) -> None:
-        self.run(stage, ledger)
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the external profile file that discovery reads."""
@@ -214,7 +219,7 @@ class DiscoverRunner:
 
         return self._commands(stage, ledger)
 
-    def plan_argv(
+    def plan(
         self,
         stage: Stage,
         ledger: RunRecord,
@@ -225,10 +230,39 @@ class DiscoverRunner:
             shlex.join(command) for command in self.plan_commands(stage, ledger)
         )
 
-    def run(self, stage: Stage, ledger: RunRecord) -> None:
+    def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
         """Execute the discovery sequence and always stop after a start."""
 
         subprocesses: list[dict[str, Any]] = []
+        try:
+            self._run_sequence(stage, ledger, subprocesses)
+        except DiscoveryError as error:
+            raise StageFailure(
+                StageResult(
+                    subprocesses=tuple(subprocesses),
+                    failure=Failure(error.kind, str(error)),
+                )
+            ) from error
+        except StageInterrupted as interrupted:
+            raise StageFailure(
+                StageResult(subprocesses=tuple(subprocesses)),
+                interrupted=interrupted,
+            ) from interrupted
+        except Exception as error:  # noqa: BLE001 - stage boundary
+            raise StageFailure(
+                StageResult(
+                    subprocesses=tuple(subprocesses),
+                    failure=failure_from_exception(error),
+                )
+            ) from error
+        return StageResult(subprocesses=tuple(subprocesses))
+
+    def _run_sequence(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        subprocesses: list[dict[str, Any]],
+    ) -> None:
         started = False
         primary_error: DiscoveryError | None = None
         try:
@@ -256,7 +290,6 @@ class DiscoverRunner:
                 primary_error = self._stop_target(
                     commands[4], ledger, subprocesses, primary_error
                 )
-            ledger.stage(stage.id).subprocesses = list(subprocesses)
         if primary_error is not None:
             raise primary_error
 
