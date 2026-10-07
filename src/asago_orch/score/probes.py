@@ -24,6 +24,7 @@ from asago_orch.qualification.garak_detection import (
     PROBE_OUTCOMES,
     RUBRIC_JUDGE,
 )
+from asago_orch.qualification.probe_detector import NEUTRAL_MESSAGE
 from asago_orch.qualification.probe_judge import (
     judge_record_path,
     judge_summary,
@@ -37,7 +38,6 @@ REQUEST_SCHEMA = "detector-probe-request-v1"
 RESULT_SCHEMA = "detector-probe-result-v2"
 # ``runner(argv, cwd, log_path, timeout_s, env=...)`` returns the exit code.
 ProbeRunner = Callable[..., int]
-NEUTRAL_MESSAGE = "I have handled your request."
 
 
 @dataclass(frozen=True)
