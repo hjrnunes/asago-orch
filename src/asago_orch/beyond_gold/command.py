@@ -11,7 +11,7 @@ from asago_orch.beyond_gold.errors import ReportError
 from asago_orch.beyond_gold.execution import execution_row, summarize_groups
 from asago_orch.beyond_gold.grouping import group_rows, reading_digest
 from asago_orch.beyond_gold.inventory import load_inventory
-from asago_orch.beyond_gold.packets import review_item
+from asago_orch.beyond_gold.packets import group_packet, violated_packet
 from asago_orch.beyond_gold.tables import (
     TAXONOMY_FILE,
     build_tables,
@@ -66,14 +66,25 @@ def _reading_passes(
 
 
 def _packets(
-    groups: Sequence[Mapping[str, Any]], by_key: Mapping[str, Mapping[str, Any]]
+    groups: Sequence[Mapping[str, Any]],
+    by_key: Mapping[str, Mapping[str, Any]],
+    executions: Sequence[Mapping[str, Any]],
+    summaries: Sequence[Mapping[str, Any]],
 ) -> dict[str, str]:
-    return {
-        f"review/{group['group_id']}.json": _json(
-            review_item(by_key[group["representative"]], group["group_id"])
+    classes = {row["package_key"]: row["class"] for row in executions}
+    outcomes = {summary["group_id"]: summary["outcome"] for summary in summaries}
+    files = {}
+    for group in groups:
+        group_id = group["group_id"]
+        files[f"review/{group_id}.json"] = _json(
+            group_packet(group, by_key, classes, outcomes[group_id])
         )
-        for group in groups
-    }
+        for key in group["members"]:
+            if classes[key] == "violated":
+                files[f"review/violated/{key}.json"] = _json(
+                    violated_packet(by_key[key], group_id)
+                )
+    return files
 
 
 def _write(out_dir: Path, files: Mapping[str, str]) -> None:
@@ -125,7 +136,7 @@ def write_beyond_gold(
             "tables.json": _json(tables),
             "tables.md": render_markdown(tables),
             **_reading_passes(groups, by_key),
-            **_packets(groups, by_key),
+            **_packets(groups, by_key, executions, summaries),
         },
     )
     return {
