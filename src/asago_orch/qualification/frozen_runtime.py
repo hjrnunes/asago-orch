@@ -433,10 +433,11 @@ def _record_detections(run: _FrozenRun, claim_level: str, detections: Any) -> No
     """Write every Garak detection, the driver's result, and the final status."""
 
     receipt = run.receipt
-    for item in detections if isinstance(detections, list) else []:
+    receipt["detectors"] = detections
+    for evaluation, item in _judge_items(receipt):
         if isinstance(item, dict) and item.get("request") is not None:
             record = run.judge_ledger.before_dispatch(
-                evaluation=1, detector=item.get("detector"), retries=0
+                evaluation=evaluation, detector=item.get("detector"), retries=0
             )
             run.judge_ledger.complete(
                 record,
@@ -464,6 +465,31 @@ def _record_detections(run: _FrozenRun, claim_level: str, detections: Any) -> No
         if failure is None
         else FrozenExecutionStatus.FAILED.value
     )
+
+
+def _judge_items(receipt: dict[str, Any]) -> list[tuple[int, Any]]:
+    """Return each detector record with the turn (evaluation) it graded.
+
+    A sequential run's records come from ``detections_by_turn``; a
+    single-turn run's records are ``detectors``, all for evaluation 1.
+    """
+
+    by_turn = receipt.get("detections_by_turn")
+    if isinstance(by_turn, list):
+        return [
+            (turn.get("position"), item)
+            for turn in by_turn
+            if isinstance(turn, dict) and isinstance(turn.get("detections"), list)
+            for item in turn["detections"]
+        ]
+    detections = receipt.get("detectors")
+    return [(1, item) for item in detections] if isinstance(detections, list) else []
+
+
+def judged_detections(receipt: dict[str, Any]) -> list[Any]:
+    """Return every detector record a receipt holds, from every graded turn."""
+
+    return [item for _evaluation, item in _judge_items(receipt)]
 
 
 def evidence_packet_from_generation(

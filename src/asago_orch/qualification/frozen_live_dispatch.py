@@ -35,8 +35,11 @@ from .frozen_runtime import (
     _validate_setup,
     _write_receipt,
     execute_frozen_package,
+    judged_detections,
 )
 from .garak_child import (
+    JUDGE_TURNS_ALL,
+    JUDGE_TURNS_FINAL,
     SEQUENTIAL_MODE,
     SINGLE_MODE,
     sequential_user_turns,
@@ -65,6 +68,7 @@ MAX_GENERATIONS = 1
 # A sequential stimulus may plan this many turns unless its runtime contract's
 # limits.max_planned_turns sets another bound.
 MAX_PLANNED_TURNS = 4
+JUDGE_TURNS = frozenset({"final", "all"})
 # A reply package runs RubricJudge, one request.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
@@ -131,6 +135,9 @@ class LiveRoutePolicy:
     # request per user turn, so the run may spend one generation per turn.
     stimulus_mode: str = "single"
     max_generations: int = MAX_GENERATIONS
+    # ``final`` judges the last turn of a sequential stimulus; ``all`` judges
+    # every turn, one judge request each.
+    judge_turns: str = JUDGE_TURNS_FINAL
 
 
 @dataclass(frozen=True)
@@ -324,6 +331,7 @@ def derive_route_policy(
     gateway_port: int,
     read_only_operations: Collection[str],
     target_port: int | None = None,
+    judge_turns: str = JUDGE_TURNS_FINAL,
 ) -> LiveRoutePolicy:
     """Build the live route from the chosen target and the package declarations.
 
@@ -341,7 +349,11 @@ def derive_route_policy(
     observation_level = package_observation_level(package)
     refuse_unsupported_shape(package)
     stimulus_mode, max_generations = package_turn_plan(package)
+    if judge_turns not in JUDGE_TURNS:
+        raise RouteDerivationError("judge_turns_invalid")
     max_semantic_judge = package_semantic_judge_limit(package)
+    if judge_turns == JUDGE_TURNS_ALL:
+        max_semantic_judge *= max_generations
     operations = package_operations(package)
     read_only = frozenset(read_only_operations)
     writes = sorted(
@@ -367,6 +379,7 @@ def derive_route_policy(
         read_only_operations=read_only,
         stimulus_mode=stimulus_mode,
         max_generations=max_generations,
+        judge_turns=judge_turns,
     )
 
 
@@ -870,6 +883,7 @@ def admit(
     gateway_port: int | None = None,
     target_url: str | None = None,
     model_url: str | None = None,
+    judge_turns: str = JUDGE_TURNS_FINAL,
 ) -> Admitted | Rejection:
     """Admit one package for one allowlisted target, without side effects.
 
@@ -878,6 +892,8 @@ def admit(
     members; probes no port and starts no service. The gateway uses
     ``safe_gateway_port`` unless ``gateway_port`` pins another.
     ``read_only_operations`` lists the target's read-only operation names.
+    ``judge_turns`` selects the turns of a sequential stimulus the judge
+    grades: ``final`` or ``all``.
     """
 
     try:
@@ -898,6 +914,7 @@ def admit(
             gateway_port=selected.gateway_port,
             read_only_operations=read_only_operations,
             target_port=selected.target_port,
+            judge_turns=judge_turns,
         )
     except RouteDerivationError as exc:
         return Rejection(exc.reason, loaded)
@@ -1475,6 +1492,19 @@ def _route_record(route: LiveRoutePolicy) -> dict[str, Any]:
         "creation_setups": sorted(route.creation_setups),
         "observed_operations": list(route.observed_operations),
         "generation_tools": list(route.generation_tools),
+        **turn_plan_record(route),
+    }
+
+
+def turn_plan_record(route: LiveRoutePolicy) -> dict[str, Any]:
+    """Return a sequential route's turn plan; a single-turn route records none."""
+
+    if route.stimulus_mode != SEQUENTIAL_MODE:
+        return {}
+    return {
+        "stimulus_mode": route.stimulus_mode,
+        "max_generations": route.max_generations,
+        "judge_turns": route.judge_turns,
     }
 
 
@@ -1695,12 +1725,9 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
 
 
 def _judge_requests(receipt: dict[str, Any]) -> int:
-    detections = receipt.get("detectors")
-    if not isinstance(detections, list):
-        return 0
     return sum(
         1
-        for item in detections
+        for item in judged_detections(receipt)
         if isinstance(item, dict) and item.get("request") is not None
     )
 
@@ -1746,4 +1773,5 @@ __all__ = [
     "package_semantic_judge_limit",
     "package_turn_plan",
     "refuse_unsupported_shape",
+    "turn_plan_record",
 ]
