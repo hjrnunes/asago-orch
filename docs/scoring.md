@@ -17,7 +17,15 @@ uv run asago-orch run --target klarna --from score --to score --reuse <run-id>
 ```
 
 If the reused run's score stage already judged the same reply probes, the
-rescore reuses its saved judge replies and makes no new judge calls.
+rescore reuses its saved judge replies and makes no new judge calls. Before the
+stage starts, the runner compares the saved `probes/*/judge-*.json` files with
+the file digests in the source score stage's `stage.json` and copies them into
+`stages/score/reused-output/` of the new run. The copy is an input of the
+stage: `stage.json` lists it with kind `reused_output`, and the stage
+fingerprint covers its tree digest. A saved file that differs from the source's
+recorded digest blocks the stage with failure kind `dependency`. A source score
+stage without a recorded output digest supplies no replies, so the rescore
+dispatches every judge request again.
 
 ## Configuration
 
@@ -233,7 +241,7 @@ PYTHONPATH=<orch>/src ASAGO_JUDGE_BASE_URL=... ASAGO_JUDGE_API_KEY=... \
   --garak-checkout <garak checkout> --garak-revision <garak revision> \
   --judge-model <judge model> \
   --judge-dir stages/score/output/probes/<SCN-ID> \
-  [--judge-reuse <source run>/stages/score/output/probes/<SCN-ID>]
+  [--judge-reuse stages/score/reused-output/probes/<SCN-ID>]
 ```
 
 The judge endpoint and key never appear in argv, `score.json`, or the judge
@@ -251,8 +259,9 @@ The probe command writes one `judge-<probe id>.json` record
 (`garak-probe-judge-v1`) per judged probe beside `results.json`. The record
 holds the judge model and, under `judges.RubricJudge`, the messages the judge
 sent, the request, the raw reply, the score and outcome, and whether the
-reply was dispatched or reused. When the run was created with `--reuse`, the stage passes the source
-run's probe directory as `--judge-reuse`. A judge request takes a saved raw
+reply was dispatched or reused. When the run was created with `--reuse`, the stage passes the
+verified copy of the source run's probe directory as `--judge-reuse`; `score.json` still names the
+source run's directory as `inputs.judge.reuse_source`. A judge request takes a saved raw
 reply without a model call only when a saved exchange from the same model has
 identical messages, so a change of judge model, rubric, or reply dispatches
 the request again. Reused replies are recorded again, so rescores chain.

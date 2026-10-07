@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from glob import glob
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
@@ -55,6 +55,9 @@ from asago_orch.run.status import (
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 
 StageFunction = Callable[[Stage, RunRecord], None]
+
+REUSED_OUTPUT_KIND = "reused_output"
+REUSED_OUTPUT_DIRNAME = "reused-output"
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -253,6 +256,91 @@ def _reused_items(
                 item["log_path"] = str(destination_item_log)
         reused_items.append(item)
     return reused_items
+
+
+def _recorded_output_files(source_stage_dir: Path) -> dict[str, str] | None:
+    """Return the file digests a source stage recorded, or None if it has none."""
+
+    try:
+        document = json.loads(
+            (source_stage_dir / STAGE_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    digest = document.get("output_digest") if isinstance(document, dict) else None
+    files = digest.get("files") if isinstance(digest, dict) else None
+    return dict(files) if isinstance(files, dict) else None
+
+
+def _is_reused_file(relative: str, directory: str, pattern: str) -> bool:
+    """Tell whether a recorded output path is one ``directory/pattern`` selects."""
+
+    prefix = f"{directory}/"
+    if not relative.startswith(prefix):
+        return False
+    rest = PurePosixPath(relative[len(prefix) :])
+    return len(rest.parts) == len(PurePosixPath(pattern).parts) and rest.match(pattern)
+
+
+def _copy_saved_files(
+    saved: Mapping[str, Path], destination: Path, directory: str
+) -> dict[str, Any]:
+    """Replace ``destination`` with copies of ``saved`` and return its digest."""
+
+    if destination.exists():
+        shutil.rmtree(destination)
+    (destination / directory).mkdir(parents=True)
+    for relative, path in saved.items():
+        (destination / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, destination / relative)
+    return output_digest(destination)
+
+
+def _reused_output_record(
+    ledger: RunRecord, stage_id: str, source_run: str, directory: str, pattern: str
+) -> dict[str, Any] | None:
+    """Copy a source stage's saved files into this run and return the input record.
+
+    The saved files must be exactly the ones the source stage's recorded output
+    digest lists for ``directory/pattern``; a source that recorded no digest, or
+    that saved no ``directory``, supplies nothing.
+    """
+
+    source_stage_dir = ledger.path.parent / source_run / "stages" / stage_id
+    source_dir = source_stage_dir / "output" / directory
+    recorded = _recorded_output_files(source_stage_dir) if source_dir.is_dir() else None
+    if recorded is None:
+        return None
+    expected = {
+        relative: digest
+        for relative, digest in recorded.items()
+        if _is_reused_file(relative, directory, pattern)
+    }
+    saved = {
+        f"{directory}/{path.relative_to(source_dir).as_posix()}": path
+        for path in sorted(source_dir.glob(pattern))
+        if path.is_file()
+    }
+    if {relative: sha256_file(path) for relative, path in saved.items()} != expected:
+        raise RunRecordError(
+            f"cannot reuse saved files of stage '{stage_id}' from run "
+            f"'{source_run}': they do not match its output digest"
+        )
+    destination = ledger.stage_dir(stage_id) / REUSED_OUTPUT_DIRNAME
+    copied = _copy_saved_files(saved, destination, directory)
+    if copied["files"] != expected:
+        raise RunRecordError(
+            f"cannot reuse saved files of stage '{stage_id}' from run "
+            f"'{source_run}': copied files digest verification failed"
+        )
+    return {
+        "kind": REUSED_OUTPUT_KIND,
+        "source_run": source_run,
+        "source_stage": stage_id,
+        "directory": directory,
+        "output_dir": str(destination),
+        "output_digest": copied,
+    }
 
 
 def _input_digests(
@@ -505,6 +593,7 @@ class RunRunner:
             self._check_gold_argv(stage, argv)
             self._check_gold_environment(stage)
             self._check_gold_inputs(stage, input_dirs)
+            inputs.extend(self._reused_output_inputs(stage))
         except (ConfigError, RunRecordError) as exc:
             outcome = self._record_blocked(
                 stage,
@@ -548,6 +637,28 @@ class RunRunner:
             loop_guard_override=loop_guard_match is not None and self.retry,
         )
         progress.attempted(outcome, stop_on_failure)
+
+    def _reused_output_inputs(self, stage: Stage) -> list[dict[str, Any]]:
+        """Return the verified copy of the files a stage reuses from the source run.
+
+        An in-process stage declares what it reuses with ``reuse_output``; the
+        source run must live in the same runs directory as this run.
+        """
+
+        source_run = self.ledger.reused_from
+        selector = getattr(self.in_process.get(stage.id), "reuse_output", None)
+        if (
+            not callable(selector)
+            or not source_run
+            or source_run == self.ledger.run_id
+            or not self.ledger.persist
+        ):
+            return []
+        selection = selector(stage)
+        if selection is None:
+            return []
+        record = _reused_output_record(self.ledger, stage.id, source_run, *selection)
+        return [] if record is None else [record]
 
     def _attempt_input_dirs(self, stage: Stage) -> dict[str, Path]:
         if self.dry_run:
@@ -867,6 +978,13 @@ class RunRunner:
         }
         if stage.mode == "in_process":
             document.update(self._in_process_fingerprint(stage))
+        reused = {
+            str(item["directory"]): item["output_digest"]["tree_sha256"]
+            for item in inputs
+            if item.get("kind") == REUSED_OUTPUT_KIND
+        }
+        if reused:
+            document["reused_output_sha256"] = reused
         # Stages without a model profile keep their earlier fingerprint form.
         profiles = self._profile_fingerprint(stage)
         if profiles:
