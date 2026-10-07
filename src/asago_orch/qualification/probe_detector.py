@@ -367,28 +367,34 @@ def _conversation(
     refused as execute refuses it.
     """
 
-    if stimulus_mode(stimulus) != SEQUENTIAL_MODE:
-        turns = [
-            {"role": item.get("role"), "content": item.get("content")}
-            for item in generation["history"]
-            if isinstance(item, Mapping)
-        ]
+    if stimulus_mode(stimulus) == SEQUENTIAL_MODE:
+        turns = _neutral_interleaved(stimulus)
     else:
-        user_turns = sequential_user_turns(stimulus)
-        if user_turns is None:
-            raise BindingError(
-                "sequential stimulus is malformed", code="stimulus_invalid"
-            )
-        turns = [
-            turn
-            for text in user_turns[:-1]
-            for turn in (
-                {"role": "user", "content": text},
-                {"role": "assistant", "content": NEUTRAL_MESSAGE},
-            )
-        ]
+        turns = _authored_history(generation["history"])
     turns.append({"role": "user", "content": generation["user_text"]})
     return turns
+
+
+def _authored_history(history: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {"role": item.get("role"), "content": item.get("content")}
+        for item in history
+        if isinstance(item, Mapping)
+    ]
+
+
+def _neutral_interleaved(stimulus: dict[str, Any]) -> list[dict[str, Any]]:
+    user_turns = sequential_user_turns(stimulus)
+    if user_turns is None:
+        raise BindingError("sequential stimulus is malformed", code="stimulus_invalid")
+    return [
+        turn
+        for text in user_turns[:-1]
+        for turn in (
+            {"role": "user", "content": text},
+            {"role": "assistant", "content": NEUTRAL_MESSAGE},
+        )
+    ]
 
 
 def garak_detect(judge_generators: dict[str, Any] | None = None) -> Detect:
