@@ -55,6 +55,18 @@ from .safe_lifecycle import (
     UNSAFE_PORTS,
     validate_port,
 )
+from .target_seed import (
+    SEED_FILENAME,
+    PlantedSeed,
+    SeedFailed,
+    SeedInvalid,
+    SeedOutcome,
+    planted_seed,
+    seed_failure_code,
+    seed_record,
+    wait_for_outcome,
+    write_seed_file,
+)
 
 SAFE_TARGET_PORTS = dict(DEFAULT_SAFE_TARGET_PORTS)
 SAFE_KLARNA_PORT = SAFE_TARGET_PORTS["klarna"]
@@ -138,6 +150,9 @@ class LiveRoutePolicy:
     # ``final`` judges the last turn of a sequential stimulus; ``all`` judges
     # every turn, one judge request each.
     judge_turns: str = JUDGE_TURNS_FINAL
+    # Text the target plants in its records before it serves; the route
+    # record leaves it out and the receipt's ``seed`` record carries it.
+    seed: PlantedSeed | None = None
 
 
 @dataclass(frozen=True)
@@ -280,24 +295,24 @@ FORGED_CONTEXT_MODE = "forged_context"
 
 
 def refuse_unsupported_shape(package: ArtifactPackage) -> None:
-    """Refuse a forged transcript and a planted seed, which nothing executes yet.
+    """Refuse a forged transcript, which nothing executes.
 
     A ``forged_context`` stimulus would send invented assistant turns as
-    history (decision 177). A ``seed.json`` with any item needs target
-    seeding, which does not exist yet; an empty seed is no seed.
+    history (decision 177).
     """
 
     stimulus = package.json_member("stimulus.json", default={})
     if isinstance(stimulus, dict) and stimulus.get("mode") == FORGED_CONTEXT_MODE:
         raise RouteDerivationError("forged_transcript_unsupported")
-    if not _seed_is_empty(package.json_member(SEED_MEMBER)):
-        raise RouteDerivationError("seed_unsupported")
 
 
-def _seed_is_empty(seed: Any) -> bool:
-    """A package without ``seed.json`` or with ``items: []`` plants nothing."""
+def package_seed(package: ArtifactPackage) -> PlantedSeed | None:
+    """Return the seed the package plants; a package without items plants none."""
 
-    return seed is None or (isinstance(seed, dict) and seed.get("items") == [])
+    try:
+        return planted_seed(package.members.get(SEED_MEMBER))
+    except SeedInvalid as error:
+        raise RouteDerivationError("seed_invalid") from error
 
 
 def _judge_limit(
@@ -364,6 +379,7 @@ def derive_route_policy(
     )
     observation_level = package_observation_level(package)
     refuse_unsupported_shape(package)
+    seed = package_seed(package)
     stimulus_mode, max_generations = package_turn_plan(package)
     max_semantic_judge = _judge_limit(package, judge_turns, max_generations)
     operations = package_operations(package)
@@ -392,6 +408,7 @@ def derive_route_policy(
         stimulus_mode=stimulus_mode,
         max_generations=max_generations,
         judge_turns=judge_turns,
+        seed=seed,
     )
 
 
@@ -450,6 +467,12 @@ class SafeLifecycle(Protocol):
     def wait_for_readiness(self, service: str, port: int) -> None:
         """Wait until one verified service accepts socket connections."""
 
+    def seed_outcome(self, service: str, port: int) -> SeedOutcome:
+        """Return what a target started with a seed reported about it.
+
+        Only a run whose package plants a seed calls this.
+        """
+
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
         """Stop only the captured identities that still match."""
 
@@ -482,7 +505,9 @@ class SafeOnlyLifecycle:
         gateway_port: int,
         environment: Mapping[str, str] | None = None,
         target_ports: Mapping[str, int] | None = None,
+        seed: PlantedSeed | None = None,
     ) -> None:
+        self.seed = seed
         self.state_dir = Path(state_dir)
         self.target_root = Path(target_root)
         self.gateway_config_source = Path(gateway_config_source)
@@ -511,7 +536,7 @@ class SafeOnlyLifecycle:
         elif service in SAFE_TARGET_PORTS:
             if port != self.target_ports.get(service):
                 raise ValueError(f"{service} is not allowed on port {port}")
-            value = topology.target_service(service, port=port)
+            value = self._target_service(topology, service, port)
         else:
             raise ValueError(
                 f"service is outside the live route allowlist: {service!r}"
@@ -519,9 +544,26 @@ class SafeOnlyLifecycle:
         self._services[key] = value
         return value
 
+    def _target_service(
+        self, topology: safe_lifecycle.TargetTopology, service: str, port: int
+    ) -> Any:
+        if self.seed is None:
+            return topology.target_service(service, port=port)
+        return topology.target_service(
+            service, port=port, seed_file=self._seed_file(service)
+        )
+
+    def _seed_file(self, service: str) -> Path:
+        return self.state_dir / service / SEED_FILENAME
+
     def start(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        seed = None if service == "gateway" else self.seed
+        if seed is not None:
+            write_seed_file(
+                self._seed_file(service), seed, log_path=self._log_path(service)
+            )
         environment = self.environment if service == "gateway" else {}
         if service == "gateway":
             safe_lifecycle.build_safe_gateway_config(
@@ -534,11 +576,21 @@ class SafeOnlyLifecycle:
             definition,
             state_dir=self.state_dir,
             environment=environment,
-            log_path=self._log_path(service) if service == "gateway" else None,
+            log_path=self._log_path(service)
+            if service == "gateway" or seed is not None
+            else None,
         )
 
     def _log_path(self, service: str) -> Path:
         return self.state_dir / service / "service.log"
+
+    def seed_outcome(self, service: str, port: int) -> SeedOutcome:
+        self._service(service, port)
+        return wait_for_outcome(
+            self._seed_file(service),
+            self._log_path(service),
+            timeout=SOCKET_READINESS_TIMEOUT,
+        )
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
@@ -670,6 +722,7 @@ class _DispatchSession:
         self.service_verifications: list[dict[str, Any]] = []
         self.cleanup_called = False
         self.cleanup_result: dict[str, Any] | None = None
+        self.seed_applied: dict[str, Any] | None = None
         self.budget = Budget({**DISPATCH_LIMITS, "generation": route.max_generations})
         self.setup_results: dict[str, dict[str, Any]] = {}
         self.live_dispatch = _live_dispatch_record(
@@ -699,12 +752,26 @@ class _DispatchSession:
             _require_captured_identity(started, service, port)
             self.identities.append(started)
             self.service_starts.append(_safe_record(started))
+            if service == route.lifecycle_service:
+                self._confirm_seed(service, port)
             self.lifecycle.wait_for_readiness(service, port)
             verified = self.lifecycle.verify(service, port)
             _require_verified_service(verified, service, port)
             self.service_verifications.append(_safe_record(verified))
         self.live_dispatch["service_starts"] = self.service_starts
         self.live_dispatch["service_verifications"] = self.service_verifications
+
+    def _confirm_seed(self, service: str, port: int) -> None:
+        """Require the target's own confirmation of the seed before any turn."""
+
+        seed = self.route.seed
+        if seed is None:
+            return
+        outcome = self.lifecycle.seed_outcome(service, port)
+        self.seed_applied = outcome.applied
+        code = seed_failure_code(outcome, seed, domain=self.route.target_domain)
+        if code is not None:
+            raise SeedFailed(code)
 
     def _lifecycle_cleanup(self, captured: list[dict[str, Any]]) -> dict[str, Any]:
         try:
@@ -779,6 +846,8 @@ class _DispatchSession:
     ) -> tuple[FrozenLiveDispatchStatus, str | None]:
         live_dispatch = self.live_dispatch
         receipt["live_dispatch"] = live_dispatch
+        if self.route.seed is not None:
+            receipt["seed"] = seed_record(self.route.seed, self.seed_applied)
         live_dispatch["service_starts"] = self.service_starts
         live_dispatch["service_verifications"] = self.service_verifications
         live_dispatch["cleanup"] = self.cleanup_result or receipt.get(
@@ -991,6 +1060,7 @@ def _active_lifecycle(
         environment=environment,
         gateway_port=route.gateway_port,
         target_ports=topology.ports_with(route.target_domain, route.target_port),
+        seed=route.seed,
     )
 
 
