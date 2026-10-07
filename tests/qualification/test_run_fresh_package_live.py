@@ -1459,6 +1459,8 @@ def _capture(
         route=SimpleNamespace(
             observation_level=observation_level,
             max_semantic_judge=max_semantic_judge,
+            stimulus_mode="single",
+            max_generations=1,
         ),
         profile={
             "model": "judge-model",

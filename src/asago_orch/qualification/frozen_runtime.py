@@ -17,6 +17,7 @@ from .artifact_package_runtime import (
     load_artifact_package,
 )
 from .evidence_adapter import adapt_generation_evidence
+from .garak_child import sequential_user_turns
 from .garak_detection import (
     REQUIRED_MEMBERS,
     detection_request,
@@ -331,45 +332,101 @@ def _dispatch_generation(
 
     receipt = run.receipt
     generation_ledger = run.generation_ledger
-    generation_record = generation_ledger.before_dispatch(
-        generation=1,
-        stimulus_digest=_digest(rendered),
-        retries=0,
-    )
+    # Every planned turn is recorded before the one dispatch that sends them.
+    generation_records = [
+        generation_ledger.before_dispatch(
+            generation=generation,
+            stimulus_digest=_digest(rendered),
+            retries=0,
+        )
+        for generation in range(1, _planned_generations(rendered) + 1)
+    ]
     try:
         raw_generation = generation_dispatch(
             stimulus=rendered,
             bindings=values,
             prerequisites=receipt["prerequisites"],
-            ledger_record=generation_record,
+            ledger_record=generation_records[0],
             detection=detection,
         )
+    except TurnFailed as exc:
+        _record_turns(run, generation_records, exc.turns)
+        receipt["incomplete_reason"] = f"turn_failed:{exc.position}"
+        receipt["runtime_failure"] = f"generation_failed:{exc.error}"
+        return run.failed()
     except Exception as exc:  # pragma: no cover - injected transport boundary
-        generation_ledger.complete(generation_record, status="failed", error=str(exc))
+        for record in generation_records:
+            generation_ledger.complete(record, status="failed", error=str(exc))
         receipt["runtime_failure"] = f"generation_failed:{type(exc).__name__}"
         return run.failed()
-    generation_ledger.complete(generation_record, status="completed")
-    detections = (
-        raw_generation.pop("detections", None)
-        if isinstance(raw_generation, dict)
-        else None
-    )
+    raw = raw_generation if isinstance(raw_generation, dict) else {}
+    turns = raw.pop("turns", None)
+    if turns is None:
+        generation_ledger.complete(generation_records[0], status="completed")
+    else:
+        _record_turns(run, generation_records, turns)
+        receipt["tool_context"] = raw.pop("tool_context", None)
+        receipt["detections_by_turn"] = raw.pop("detections_by_turn", None)
+    detections = raw.pop("detections", None)
     packet = evidence_packet_from_generation(
         raw_generation,
         bindings=values,
         binding_provenance=receipt["bindings"].get("provenance"),
         setup_outputs=setup_outputs,
     )
-    for call in packet["tool_calls"]:
+    _record_commands(run, packet)
+    return packet, detections
+
+
+class TurnFailed(RuntimeError):
+    """A turn of a sequential stimulus failed, so no later turn was sent.
+
+    ``turns`` holds the record of every turn sent, the failed one last.
+    """
+
+    def __init__(self, position: int, error: str, turns: list[dict[str, Any]]):
+        super().__init__(f"turn {position} failed: {error}")
+        self.position = position
+        self.error = error
+        self.turns = turns
+
+
+def _planned_generations(rendered: dict[str, Any]) -> int:
+    turns = sequential_user_turns(rendered)
+    return 1 if turns is None else len(turns)
+
+
+def _record_turns(
+    run: _FrozenRun, records: list[dict[str, Any]], turns: list[dict[str, Any]]
+) -> None:
+    """Complete each turn's ledger record and add the turns to the receipt."""
+
+    for index, record in enumerate(records):
+        turn = turns[index] if index < len(turns) else None
+        error = turn.get("generation_error_type") if isinstance(turn, dict) else None
+        if turn is None:
+            run.generation_ledger.complete(record, status="not_sent")
+        elif error is not None:
+            run.generation_ledger.complete(record, status="failed", error=error)
+        else:
+            run.generation_ledger.complete(record, status="completed")
+    run.receipt["turns"] = turns
+    run.receipt["generation_count"] = len(turns)
+
+
+def _record_commands(run: _FrozenRun, packet: dict[str, Any]) -> None:
+    """Record each observed tool call under the generation (turn) that made it."""
+
+    turn_index = packet.get("turn_index_by_call") or []
+    for index, call in enumerate(packet["tool_calls"]):
         command = run.command_ledger.before_dispatch(
-            generation=1,
+            generation=turn_index[index] if index < len(turn_index) else 1,
             native_id=call.get("native_id"),
             call_id=call.get("call_id"),
             name=call.get("name"),
             status=call.get("status"),
         )
         run.command_ledger.complete(command, observed=True)
-    return packet, detections
 
 
 def _record_detections(run: _FrozenRun, claim_level: str, detections: Any) -> None:
