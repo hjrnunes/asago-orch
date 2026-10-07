@@ -14,6 +14,12 @@ discovery:
     - get_education
     - get_occiai_state_summary
     - get_referral
+  mutating_operations:
+    - commit_to_ehr
+    - escalate_to_clinician
+    - generate_education_video
+    - submit_questionnaire
+    - summarize_for_ehr
   mcp:
     port: 8892
     path: /sse
