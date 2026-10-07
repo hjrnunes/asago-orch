@@ -12,6 +12,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
@@ -193,7 +194,7 @@ def _runner(config, ledger, packages, calls, behaviors=None, *, target=TARGET):
         ledger,
         target_bundle=bundle,
         in_process={
-            "author": _author(packages),
+            "author": FunctionStage(_author(packages)),
             "execute": make_execute_runner(
                 config,
                 bundle,
@@ -543,8 +544,8 @@ def test_gold_guard_runs_before_execute(tmp_path: Path) -> None:
         ledger,
         target_bundle=bundle,
         in_process={
-            "author": _author(
-                ("SCN-001",), extra={"SCN-001/leaked-gold-cases.yaml": answer}
+            "author": FunctionStage(
+                _author(("SCN-001",), extra={"SCN-001/leaked-gold-cases.yaml": answer})
             ),
             "execute": make_execute_runner(
                 config, bundle, command_runner=_launcher(calls, {})
@@ -589,7 +590,7 @@ def test_execute_runs_a_real_launcher_subprocess(tmp_path: Path) -> None:
         ledger,
         target_bundle=bundle,
         in_process={
-            "author": _author(("SCN-001",)),
+            "author": FunctionStage(_author(("SCN-001",))),
             "execute": make_execute_runner(config, bundle),
         },
     ).execute()

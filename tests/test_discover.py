@@ -11,6 +11,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRunner
@@ -483,7 +484,7 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
         config,
         resumed,
         target_bundle=target,
-        in_process={"generate": lambda _stage, ledger: None},
+        in_process={"generate": FunctionStage()},
     ).execute(from_stage="generate", to_stage="generate", reuse=source.path)
 
     assert result.reused == ("discover",)

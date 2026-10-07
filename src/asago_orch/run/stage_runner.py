@@ -121,77 +121,8 @@ class StageDefaults:
         return None
 
 
-class LegacyStage:
-    """Run a stage that still reports through the run record and probed hooks.
-
-    Each stage that moves onto the protocol drops out of this adapter; it
-    goes away with the last one.
-    """
-
-    def __init__(self, function: Any) -> None:
-        self.function = function
-
-    @property
-    def fingerprint_repositories(self) -> tuple[str, ...]:
-        return getattr(self.function, "fingerprint_repositories", ())
-
-    @property
-    def plan_note(self) -> str:
-        return getattr(self.function, "plan_note", None) or ""
-
-    def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...] | None:
-        planner = getattr(self.function, "plan_argv", None)
-        return None if planner is None else tuple(planner(stage, ledger))
-
-    def fingerprint_inputs(self, stage: Stage) -> Mapping[str, Any] | None:
-        declared = getattr(self.function, "fingerprint_inputs", None)
-        return declared(stage) if callable(declared) else None
-
-    def fingerprint_profiles(self, stage: Stage) -> Mapping[str, tuple[str, Path]]:
-        declared = getattr(self.function, "fingerprint_profiles", None)
-        return declared(stage) if callable(declared) else {}
-
-    def reuse_output(self, stage: Stage) -> tuple[str, str] | None:
-        declared = getattr(self.function, "reuse_output", None)
-        return declared(stage) if callable(declared) else None
-
-    def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
-        def recorded() -> Any:
-            return ledger.stage(stage.id)
-
-        try:
-            self.function(stage, ledger)
-        except StageInterrupted as exc:
-            items = getattr(exc, "items", None) or recorded().items
-            raise StageFailure(
-                StageResult(
-                    items=tuple(items), subprocesses=tuple(recorded().subprocesses)
-                ),
-                interrupted=exc,
-            ) from exc
-        except Exception as exc:  # noqa: BLE001 - stage boundary
-            raise StageFailure(
-                StageResult(
-                    subprocesses=tuple(recorded().subprocesses),
-                    failure=failure_from_exception(exc),
-                )
-            ) from exc
-        return StageResult(
-            items=tuple(recorded().items),
-            subprocesses=tuple(recorded().subprocesses),
-        )
-
-
-def as_stage_runner(entry: Any) -> StageRunner:
-    """Return ``entry`` if it is a stage runner, else adapt a legacy function."""
-
-    return entry if isinstance(entry, StageRunner) else LegacyStage(entry)
-
-
 __all__ = [
     "Failure",
-    "LegacyStage",
-    "as_stage_runner",
     "StageDefaults",
     "StageFailure",
     "StageResult",

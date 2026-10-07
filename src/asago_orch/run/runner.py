@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from glob import glob
 from pathlib import Path, PurePosixPath
@@ -18,8 +18,6 @@ from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
 from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import git_diff_sha256
-from asago_orch.run.discover import make_discover_runner
-from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.handoff import (
     DEFAULT_ITEM_FILTERS,
     ItemFilter,
@@ -47,7 +45,6 @@ from asago_orch.run.stage_runner import (
     StageFailure,
     StageResult,
     StageRunner,
-    as_stage_runner,
     failure_from_exception,
 )
 from asago_orch.run.status import (
@@ -62,8 +59,7 @@ from asago_orch.run.status import (
 )
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 
-StageFunction = Callable[[Stage, RunRecord], None]
-
+DEFAULT_STAGE_TIMEOUT = 3600.0
 REUSED_OUTPUT_KIND = "reused_output"
 REUSED_OUTPUT_DIRNAME = "reused-output"
 
@@ -403,12 +399,13 @@ class RunRunner:
 
     config: ProjectsConfig
     ledger: RunRecord
-    in_process: Mapping[str, StageRunner | StageFunction] = field(default_factory=dict)
+    # Maps each in-process stage id to the runner that executes it.
+    in_process: Mapping[str, StageRunner] = field(default_factory=dict)
     extra_argv: Mapping[str, Sequence[str]] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
     # None reads os.environ each time a stage is checked or started.
     inherited_env: Mapping[str, str] | None = field(default=None, repr=False)
-    stage_timeout: float = 3600.0
+    stage_timeout: float = DEFAULT_STAGE_TIMEOUT
     dry_run: bool = False
     retry: bool = False
     target_bundle: TargetBundle | None = None
@@ -417,43 +414,6 @@ class RunRunner:
     item_filters: Mapping[str, ItemFilter] = field(
         default_factory=lambda: dict(DEFAULT_ITEM_FILTERS)
     )
-
-    def __post_init__(self) -> None:
-        """Register the hub-owned discover and execute seams when configured."""
-
-        registered = dict(self.in_process)
-        if self.config.has_stage("discover") and "discover" not in registered:
-            registered["discover"] = make_discover_runner(
-                self.config,
-                self.target_bundle,
-                extra_argv=self.extra_argv.get("discover", ()),
-                timeout=self.stage_timeout,
-            )
-        if (
-            self.config.has_stage("execute")
-            and self.config.stage("execute").mode == "in_process"
-            and "execute" not in registered
-        ):
-            registered["execute"] = make_execute_runner(
-                self.config,
-                self.target_bundle,
-                extra_argv=self.extra_argv.get("execute", ()),
-            )
-        if (
-            self.config.has_stage("score")
-            and self.config.stage("score").mode == "in_process"
-            and "score" not in registered
-        ):
-            from asago_orch.run.score import make_score_runner
-
-            registered["score"] = make_score_runner(
-                self.config,
-                self.target_bundle,
-                extra_argv=self.extra_argv.get("score", ()),
-            )
-        self.in_process = {
-            stage_id: as_stage_runner(entry) for stage_id, entry in registered.items()
-        }
 
     def select_range(
         self,
@@ -1644,6 +1604,7 @@ class RunRunner:
 
 
 __all__ = [
+    "DEFAULT_STAGE_TIMEOUT",
     "RunResult",
     "RunRunner",
     "StageOutcome",

@@ -12,6 +12,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRecord, RunRunner
@@ -2180,8 +2181,7 @@ def _writer(builder):
         builder(ledger.stage_output_dir(stage_record.id))
 
     # The runner asks an in-process discover stage for its planned commands.
-    stage.plan_argv = lambda _stage, _ledger: ()  # type: ignore[attr-defined]
-    return stage
+    return FunctionStage(stage, plan=lambda _stage, _ledger: ())
 
 
 def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
