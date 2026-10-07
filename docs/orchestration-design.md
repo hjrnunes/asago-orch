@@ -212,6 +212,9 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 - For an in-process stage that runs other repositories' code (`execute`), the
   same state for each of those repositories (producer and target) and the
   configured tool revisions.
+- For a stage that reuses saved files from the `--reuse` source run (`score`,
+  when it judges reply probes), the tree digest of the verified copy. Without
+  such a copy, the fingerprint keeps its earlier form.
 - For a stage that takes a model profile, each resolved profile name with a
   SHA-256 of its profile entry. Subprocess stages take the last value of each
   `--*-profile` flag (except `--target-profile`) and the `--profiles-file`
@@ -284,7 +287,8 @@ records the three observations separately:
 execute receipts of matched packages, and `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
 failures. The stage fingerprint includes the producer pin, every gold file
-digest, the Garak revision, the Garak detector names, and the reply driver. [Scoring](scoring.md) describes the checks and the report shape.
+digest, the Garak revision, the Garak detector names, the reply driver, and the
+digest of the reused judge replies. [Scoring](scoring.md) describes the checks and the report shape.
 
 ## Next
 

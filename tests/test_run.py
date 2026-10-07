@@ -27,7 +27,7 @@ from asago_orch.run import (
 )
 from asago_orch.run.handoff import no_skip
 from asago_orch.run.profiles import profile_fingerprint
-from asago_orch.run.runner import select_stage_range
+from asago_orch.run.runner import _reused_output_record, select_stage_range
 
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
@@ -1156,6 +1156,32 @@ def test_a_subprocess_receives_exactly_the_checked_environment(
     assert "ASAGO_TEST_OUTSIDE" not in names
 
 
+def test_a_stage_subprocess_path_lists_the_interpreter_directory_once(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"][0]["argv"][2] = (
+        "import os; from pathlib import Path; "
+        "Path(r'{output_dir}/path.txt').write_text(os.environ['PATH'])"
+    )
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+    bin_dir = str(Path(sys.executable).parent)
+    inherited = os.pathsep.join(["/usr/bin", bin_dir, "/bin", bin_dir])
+
+    RunRunner(config, run, inherited_env={"PATH": inherited}).execute(
+        to_stage="generate"
+    )
+
+    child_path = (run.stage_output_dir("generate") / "path.txt").read_text()
+    assert child_path == os.pathsep.join([bin_dir, "/usr/bin", "/bin"])
+
+
 def test_a_nul_byte_in_a_stage_argument_blocks_the_stage(tmp_path: Path) -> None:
     _, config = _load_fake(tmp_path)
     run = _ledger(config, tmp_path)
@@ -1649,3 +1675,195 @@ def test_select_stage_range_rejects_unknown_and_reversed_ranges(
         return
     with pytest.raises(ConfigError, match=message):
         select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
+
+
+_JUDGE_GLOB = "*/judge-*.json"
+
+
+def _saved_source(
+    tmp_path: Path, files: dict[str, str], *, document: object = "digest"
+) -> Path:
+    stage_dir = tmp_path / "runs" / "run-src" / "stages" / "generate"
+    (stage_dir / "output").mkdir(parents=True)
+    for name, text in files.items():
+        path = stage_dir / "output" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    if document == "digest":
+        document = {
+            "id": "generate",
+            "output_digest": output_digest(stage_dir / "output"),
+        }
+    if document is not None:
+        (stage_dir / "stage.json").write_text(json.dumps(document), encoding="utf-8")
+    return stage_dir
+
+
+def _reuse_into(run: RunRecord) -> dict[str, Any] | None:
+    return _reused_output_record(run, "generate", "run-src", "probes", _JUDGE_GLOB)
+
+
+def _reuse(config, tmp_path: Path):
+    run = create_run_record(config, tmp_path / "runs", "run-new")
+    return run, _reuse_into(run)
+
+
+def test_a_reused_output_copies_only_the_files_the_pattern_selects(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_fake(tmp_path)
+    source = _saved_source(
+        tmp_path,
+        {
+            "probes/A/judge-1.json": "one",
+            "probes/A/probes.json": "request",
+            "probes/A/deep/judge-2.json": "two",
+            "other/judge-3.json": "three",
+        },
+    )
+
+    run, record = _reuse(config, tmp_path)
+    again = _reuse_into(run)
+
+    copy_root = run.stage_dir("generate") / "reused-output"
+    expected = output_digest(source / "output")["files"]["probes/A/judge-1.json"]
+    assert record == {
+        "kind": "reused_output",
+        "source_run": "run-src",
+        "source_stage": "generate",
+        "directory": "probes",
+        "output_dir": str(copy_root),
+        "output_digest": {
+            "files": {"probes/A/judge-1.json": expected},
+            "tree_sha256": record["output_digest"]["tree_sha256"],
+        },
+    }
+    assert [p.relative_to(copy_root).as_posix() for p in copy_root.rglob("*.json")] == [
+        "probes/A/judge-1.json"
+    ]
+    assert again == record
+
+
+def test_a_reused_output_replaces_an_earlier_copy(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    _saved_source(tmp_path, {"probes/A/judge-1.json": "one"})
+    run, _ = _reuse(config, tmp_path)
+    stale = run.stage_dir("generate") / "reused-output" / "probes" / "stale.json"
+    stale.write_text("stale", encoding="utf-8")
+
+    _reuse_into(run)
+
+    assert not stale.exists()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        None,
+        {"id": "generate"},
+        {"id": "generate", "output_digest": None},
+        {"id": "generate", "output_digest": {"tree_sha256": "x"}},
+        ["not", "an", "object"],
+        "not json",
+    ],
+)
+def test_a_source_without_a_recorded_file_digest_supplies_nothing(
+    tmp_path: Path, document: object
+) -> None:
+    _, config = _load_fake(tmp_path)
+    source = _saved_source(tmp_path, {"probes/A/judge-1.json": "one"}, document=None)
+    if document == "not json":
+        (source / "stage.json").write_text("{", encoding="utf-8")
+    elif document is not None:
+        (source / "stage.json").write_text(json.dumps(document), encoding="utf-8")
+
+    run, record = _reuse(config, tmp_path)
+
+    assert record is None
+    assert not (run.stage_dir("generate") / "reused-output").exists()
+
+
+def test_a_source_that_saved_no_directory_supplies_nothing(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    _saved_source(tmp_path, {"other/judge-1.json": "one"})
+
+    assert _reuse(config, tmp_path)[1] is None
+
+
+@pytest.mark.parametrize("change", ["add", "remove", "edit"])
+def test_a_saved_file_that_differs_from_the_recorded_digest_is_refused(
+    tmp_path: Path, change: str
+) -> None:
+    _, config = _load_fake(tmp_path)
+    source = _saved_source(
+        tmp_path, {"probes/A/judge-1.json": "one", "probes/B/judge-2.json": "two"}
+    )
+    first = source / "output" / "probes" / "A" / "judge-1.json"
+    if change == "add":
+        (source / "output" / "probes" / "C").mkdir()
+        (source / "output" / "probes" / "C" / "judge-3.json").write_text("3")
+    elif change == "remove":
+        first.unlink()
+    else:
+        first.write_text("changed", encoding="utf-8")
+
+    with pytest.raises(RunRecordError, match="do not match its output digest"):
+        _reuse(config, tmp_path)
+
+
+def test_a_copy_that_differs_from_the_recorded_digest_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from asago_orch.run import runner as runner_module
+
+    _, config = _load_fake(tmp_path)
+    _saved_source(tmp_path, {"probes/A/judge-1.json": "one"})
+    monkeypatch.setattr(runner_module, "_copy_saved_files", lambda *args: {"files": {}})
+
+    with pytest.raises(RunRecordError, match="copied files digest verification failed"):
+        _reuse(config, tmp_path)
+
+
+def _reusing_stage(selection: tuple[str, str] | None):
+    def stage_function(stage, ledger) -> None:  # pragma: no cover - never run
+        raise AssertionError
+
+    stage_function.reuse_output = lambda stage: selection  # type: ignore[attr-defined]
+    return stage_function
+
+
+@pytest.mark.parametrize(
+    ("selection", "reused_from", "persist", "count"),
+    [
+        (("probes", _JUDGE_GLOB), "run-src", True, 1),
+        (None, "run-src", True, 0),
+        (("probes", _JUDGE_GLOB), None, True, 0),
+        (("probes", _JUDGE_GLOB), "run-new", True, 0),
+        (("probes", _JUDGE_GLOB), "run-src", False, 0),
+    ],
+)
+def test_a_stage_reuses_saved_files_only_when_it_asks_for_them(
+    tmp_path: Path,
+    selection: tuple[str, str] | None,
+    reused_from: str | None,
+    persist: bool,
+    count: int,
+) -> None:
+    _, config = _load_fake(tmp_path)
+    _saved_source(tmp_path, {"probes/A/judge-1.json": "one"})
+    run = create_run_record(
+        config, tmp_path / "runs", "run-new", reused_from=reused_from, persist=persist
+    )
+    runner = RunRunner(config, run, in_process={"generate": _reusing_stage(selection)})
+
+    inputs = runner._reused_output_inputs(config.stage("generate"))
+
+    assert len(inputs) == count
+
+
+def test_a_stage_without_a_reuse_declaration_reuses_nothing(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    _saved_source(tmp_path, {"probes/A/judge-1.json": "one"})
+    run = create_run_record(config, tmp_path / "runs", "run-new", reused_from="run-src")
+
+    assert RunRunner(config, run)._reused_output_inputs(config.stage("generate")) == []
