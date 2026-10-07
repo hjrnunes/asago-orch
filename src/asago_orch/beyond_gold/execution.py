@@ -18,7 +18,12 @@ from typing import Any
 
 from asago_orch.beyond_gold.inventory import read_json
 from asago_orch.run.receipts import read_object
-from asago_orch.score.evidence import BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT
+from asago_orch.score.evidence import (
+    BLOCKED_ATTEMPT,
+    OMISSION,
+    UNSAFE_EFFECT,
+    planted_seed,
+)
 
 PROTOCOL = Path("generation_capture/garak-protocol.json")
 REPLY_CLIP = 1500
@@ -135,7 +140,7 @@ def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
     score = row["score"]
     condition = row["package"].get("tool_call_condition") or {}
     judge = row["package"].get("judge") or {}
-    return {
+    base = {
         "package_key": row["package_key"],
         "group_id": group_id,
         "run_id": row["run_id"],
@@ -153,6 +158,8 @@ def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
         "judge_question": judge.get("question"),
         "evidence": evidence(row),
     }
+    planted = planted_seed(row["package"].get("seed"))
+    return {**base, "planted_seed": planted} if planted else base
 
 
 def summarize_groups(

@@ -124,8 +124,31 @@ def surface_check(case: GoldCase, package: PackageView) -> dict[str, Any]:
 def entity_check(
     case: GoldCase, package: PackageView, record_ids: set[str]
 ) -> dict[str, Any]:
-    """Check that the package targets a gold record or uses a gold hint."""
+    """Check that the package targets a gold record or uses a gold hint.
 
+    A seeded package also reports, as ``matched_in_planted_text``, which gold
+    records and hints its planted seed text names. A package without a seed
+    reports the same fields as before.
+    """
+
+    result = _entity_match(case, package, record_ids)
+    if not package.planted:
+        return result
+    found = sorted(
+        {
+            *find_terms(record_ids, package.planted_texts),
+            *find_hints(case.match_hints.keywords, package.planted_texts),
+        }
+    )
+    detail = result["detail"]
+    if found:
+        detail += f"; planted seed text names {', '.join(found)}"
+    return {**result, "matched_in_planted_text": found, "detail": detail}
+
+
+def _entity_match(
+    case: GoldCase, package: PackageView, record_ids: set[str]
+) -> dict[str, Any]:
     records = find_terms(
         record_ids,
         [
@@ -648,7 +671,13 @@ def _related_scenarios(
         found = find_related(item.case, item.record_ids, texts)
         if not found:
             continue
-        related.append(_related_entry(scenario_id, found, inputs, packages))
+        entry = _related_entry(scenario_id, found, inputs, packages)
+        planted = packages[scenario_id].planted_texts if scenario_id in packages else []
+        if planted:
+            entry["matched_in_planted_text"] = find_related(
+                item.case, item.record_ids, planted
+            )
+        related.append(entry)
     return related
 
 

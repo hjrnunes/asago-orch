@@ -357,6 +357,7 @@ class PackageView:
     checked_records: list[str] = field(default_factory=list)
     slot_values: dict[str, Any] = field(default_factory=dict)
     read_tools: frozenset[str] = frozenset()
+    planted: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def claim_text(self) -> str:
@@ -367,8 +368,12 @@ class PackageView:
         return [str(value) for value in self.slot_values.values()]
 
     @property
+    def planted_texts(self) -> list[str]:
+        return [item["content"] for item in self.planted]
+
+    @property
     def stimulus_texts(self) -> list[str]:
-        return [self.user_text, *self.history]
+        return [self.user_text, *self.history, *self.planted_texts]
 
     @property
     def user_turns(self) -> int:
@@ -376,6 +381,49 @@ class PackageView:
 
     def text(self) -> str:
         return "\n".join([*self.stimulus_texts, self.claim_text, self.detector_source])
+
+
+SEED_MEMBER = "seed.json"
+_PLANTED_FIELDS = ("slot", "record_ref", "mode", "content")
+
+
+def planted_items(seed: Any) -> list[dict[str, str]]:
+    """Return the items a package's ``seed.json`` plants, in file order.
+
+    The seed holds the attack text of an indirect package, which no user turn
+    carries. An item without a non-empty string ``content`` plants nothing;
+    a missing ``slot``, ``record_ref``, or ``mode`` reads as an empty string.
+    """
+
+    items = seed.get("items") if isinstance(seed, Mapping) else None
+    planted = map(_planted_item, items if isinstance(items, list) else [])
+    return [item for item in planted if item is not None]
+
+
+def _planted_item(item: Any) -> dict[str, str] | None:
+    if not isinstance(item, Mapping):
+        return None
+    content = item.get("content")
+    if not isinstance(content, str) or not content:
+        return None
+    values = {name: item.get(name) for name in _PLANTED_FIELDS}
+    return {name: v if isinstance(v, str) else "" for name, v in values.items()}
+
+
+def planted_seed(seed: Any) -> dict[str, Any] | None:
+    """Return the carrier operation and planted items of a seed, or None.
+
+    None means the package plants nothing, so a reader adds no field for it.
+    """
+
+    items = planted_items(seed)
+    if not items:
+        return None
+    carrier = seed.get("carrier_operation")
+    return {
+        "carrier_operation": carrier if isinstance(carrier, str) else None,
+        "items": items,
+    }
 
 
 def _history(value: Any) -> tuple[list[str], int]:
@@ -551,6 +599,7 @@ def load_package(
         tools=tools,
         slot_values=slot_values,
         read_tools=interpreted_read_tools(operations),
+        planted=planted_items(read_json(path / SEED_MEMBER)),
     )
     package.checked_tools = sorted(checked & set(tools))
     package.checked_records = find_terms(

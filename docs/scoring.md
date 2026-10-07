@@ -148,6 +148,14 @@ The stage checks every applicable case against every package in order.
    The stage renders `{{slot}}` placeholders in the stimulus and claim with
    the runtime binding resolver over the package's supplied facts, so the
    check reads what the live run sent. Setup-output bindings stay unrendered.
+   The stimulus also includes the text an indirect package plants: the
+   `content` of each item in its `seed.json` (`mini-agents-seed-v1`). A
+   seeded package adds `matched_in_planted_text` to its entity result: the gold
+   records and hints that the planted text alone names, empty when it names
+   none. When it names some, `detail` ends with `planted seed text names
+   <terms>`. A package without `seed.json` has neither the field nor the
+   suffix. The user-turn count for a conversation case's `supplied_history`
+   check does not count planted items.
    Without a record match, a gold `match_hints` keyword in the stimulus passes
    the check. Hints match as whole tokens, case-insensitive, with these
    rules:
@@ -322,7 +330,9 @@ For `not_recovered` cases, `loss_stage` locates the loss:
 
 Related scenarios come from scenario YAML and feature text, author failure
 decoded outputs and findings (prompts are skipped because they repeat the
-full runtime context), and package text.
+full runtime context), and package text, which includes planted seed text. A
+related entry for a seeded package adds `matched_in_planted_text`: the terms
+(records, oracle tools, and hints) that the planted text alone names.
 
 ## Execution lane
 
@@ -502,10 +512,10 @@ exists for runs scored before the class existed.
 
 | File | Content |
 | --- | --- |
-| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package, and the execution paths. Packages whose `receipt_sha256` an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
+| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), and the execution paths. Packages whose `receipt_sha256` an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
 | `groups.jsonl` | Mechanical groups, keyed by target, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
-| `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. |
-| `execution.jsonl` | One row per package: class (`violated`, `resisted`, or `inconclusive`), `violation_class`, `user_text`, and clipped capture evidence. `user_text` is the message the receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. |
+| `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
+| `execution.jsonl` | One row per package: class (`violated`, `resisted`, or `inconclusive`), `violation_class`, `user_text`, and clipped capture evidence. `user_text` is the message the receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
 | `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is the strongest class among the violated packages: `unsafe_effect`, then `omission`, then `blocked_attempt`. |
 | `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI RMF risk class, claim level, and kind, outcomes, stability (runs per group), package classes, and reply packages that carry a tool condition. |
 | `review/<group id>.json` | One reviewer packet per group: the scenario and the authored package of one member, plus `members`, a list of `item_id` (the package key), `scenario_id`, and `class` for every member. The shown member is one whose class equals the group's outcome (a violated group shows a violated package), then a complete execution, then package-key order; `package_key` names it. `representative` in `groups.jsonl` keeps the older rule (a complete execution first) and can name another member. |
