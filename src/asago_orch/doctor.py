@@ -13,12 +13,14 @@ from asago_orch.config import (
     ContractFile,
     ProjectsConfig,
     SharedContract,
+    TargetDiscoverySettings,
     Tool,
 )
 from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import sha256_file
 from asago_orch.run import abandoned
+from asago_orch.target_operations import ExposedOperationsError, exposed_operations
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ def check(
     yield from check_contract_parity(config)
     yield from check_tools(config)
     yield from check_target_bundle(config, target_id)
+    yield from check_target_operations(config, target_id)
     if runs_dir is not None:
         yield from check_abandoned(runs_dir)
 
@@ -130,6 +133,66 @@ def check_target_bundle(
         yield _line(
             f"gold guard: clean ({len(guard.corpus_files)} answer files checked)"
         )
+
+
+def check_target_operations(
+    config: ProjectsConfig, target_id: str | None
+) -> Iterator[Finding]:
+    """Compare operation lists with the operations the target checkout exposes.
+
+    The check covers the selected bundle, or every bundle. A missing checkout
+    or an unloadable selected bundle is already a problem in the repository and
+    bundle checks, so this check stays silent on both.
+    """
+
+    target = config.repositories.get("target")
+    root = config.target_bundle_root
+    if target is None or not target.path.is_dir() or not root.is_dir():
+        return
+    keys = (
+        [target_id]
+        if target_id
+        else sorted(path.parent.name for path in root.glob("*/target.yaml"))
+    )
+    for key in keys:
+        try:
+            discovery = config.target_bundle(key).discovery
+        except ConfigError as exc:
+            if not target_id:
+                yield _problem(str(exc))
+            continue
+        yield from _compare_operations(key, discovery, target.path)
+
+
+def _compare_operations(
+    key: str, discovery: TargetDiscoverySettings, checkout: Path
+) -> Iterator[Finding]:
+    try:
+        exposed = exposed_operations(checkout, key)
+    except ExposedOperationsError as exc:
+        yield _problem(f"target '{key}': {exc}")
+        return
+    lists = {
+        "read_only_operations": discovery.read_only_operations,
+        "mutating_operations": discovery.mutating_operations,
+    }
+    listed = {name for names in lists.values() for name in names}
+    for name in sorted(exposed - listed):
+        yield _problem(
+            f"target '{key}': operation '{name}' is exposed but listed in "
+            "neither read_only_operations nor mutating_operations"
+        )
+    for field, names in lists.items():
+        for name in sorted(set(names) - exposed):
+            yield _problem(
+                f"target '{key}': {field} lists '{name}', "
+                "which the target does not expose"
+            )
+    yield _line(
+        f"target operations: {key} {len(exposed)} exposed "
+        f"({len(lists['read_only_operations'])} read-only, "
+        f"{len(lists['mutating_operations'])} mutating)"
+    )
 
 
 def check_abandoned(runs_dir: Path) -> Iterator[Finding]:

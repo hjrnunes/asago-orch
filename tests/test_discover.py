@@ -50,6 +50,7 @@ def _config(tmp_path: Path, *, port: int = 8888):
                     "target_id": "mini-demo",
                     "authorization_scope_id": "demo-safe-local",
                     "read_only_operations": ["get_item"],
+                    "mutating_operations": ["set_item"],
                     "mcp": {"port": port, "path": "/sse"},
                     "capture": {"query_source": "use_case"},
                 },
