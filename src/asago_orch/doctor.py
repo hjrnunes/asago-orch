@@ -23,6 +23,7 @@ from asago_orch.run import abandoned
 from asago_orch.runtime_contract import runtime_contract_drift
 from asago_orch.target_manifest import (
     TargetEntry,
+    TargetManifest,
     TargetManifestError,
     mirrored_manifest_path,
     read_manifest,
@@ -194,26 +195,13 @@ def check_runtime_contracts(
     bundle check, and an absent manifest in the operations check.
     """
 
-    root = config.target_bundle_root
-    path = mirrored_manifest_path(config.contracts)
-    if path is None or not (root / "shared" / "runtime-contract.json").is_file():
+    manifest = _contract_manifest(config)
+    if manifest is None:
         return
-    try:
-        manifest = read_manifest(path)
-    except TargetManifestError:
-        return
-    keys = (
-        [target_id]
-        if target_id
-        else sorted(path.parent.name for path in root.glob("*/target.yaml"))
+    files = _contract_files(config, target_id)
+    problems = runtime_contract_drift(
+        config.target_bundle_root / "shared", manifest, files
     )
-    files = {}
-    for key in keys:
-        try:
-            files[key] = config.target_bundle(key).file("runtime_contract")
-        except ConfigError:
-            continue
-    problems = runtime_contract_drift(root / "shared", manifest, files)
     yield from map(_problem, problems)
     for key in files:
         entry = manifest.targets.get(key)
@@ -225,6 +213,37 @@ def check_runtime_contracts(
             )
 
 
+def _contract_manifest(config: ProjectsConfig) -> TargetManifest | None:
+    path = mirrored_manifest_path(config.contracts)
+    if (
+        path is None
+        or not (config.target_bundle_root / "shared" / _CONTRACT_FILE).is_file()
+    ):
+        return None
+    try:
+        return read_manifest(path)
+    except TargetManifestError:
+        return None
+
+
+def _contract_files(config: ProjectsConfig, target_id: str | None) -> dict[str, Path]:
+    keys = (
+        [target_id]
+        if target_id
+        else sorted(
+            path.parent.name for path in config.target_bundle_root.glob("*/target.yaml")
+        )
+    )
+    files = {}
+    for key in keys:
+        try:
+            files[key] = config.target_bundle(key).file("runtime_contract")
+        except ConfigError:
+            continue
+    return files
+
+
+_CONTRACT_FILE = "runtime-contract.json"
 _ACCESS_LIST = {"read": "read_only_operations", "write": "mutating_operations"}
 
 

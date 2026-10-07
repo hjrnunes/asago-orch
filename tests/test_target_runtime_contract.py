@@ -247,3 +247,39 @@ def test_doctor_reports_each_target_contract_as_current() -> None:
     assert [f.kind for f in findings] == ["line"] * 3
     assert findings[0].text == "runtime contract: airbnb ok (2 seed slots)"
     assert [f.text.split()[2] for f in findings] == ["airbnb", "klarna", "occiai"]
+
+
+def test_doctor_checks_only_the_named_target() -> None:
+    config = load_config(REPO_ROOT / "config" / "projects.yaml")
+
+    findings = list(doctor.check_runtime_contracts(config, "klarna"))
+
+    assert [f.text for f in findings] == ["runtime contract: klarna ok (2 seed slots)"]
+
+
+def test_doctor_skips_a_bundle_root_without_the_shared_contract(
+    tmp_path: Path,
+) -> None:
+    config = load_config(REPO_ROOT / "config" / "projects.yaml")
+    shifted = dataclasses.replace(config, target_bundle_root=tmp_path)
+
+    assert list(doctor.check_runtime_contracts(shifted, None)) == []
+
+
+def test_doctor_leaves_an_unreadable_manifest_to_the_operations_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = load_config(REPO_ROOT / "config" / "projects.yaml")
+
+    def unreadable(path: Path) -> None:
+        raise doctor.TargetManifestError("unreadable")
+
+    monkeypatch.setattr(doctor, "read_manifest", unreadable)
+
+    assert list(doctor.check_runtime_contracts(config, None)) == []
+
+
+def test_doctor_skips_a_target_whose_bundle_does_not_load() -> None:
+    config = load_config(REPO_ROOT / "config" / "projects.yaml")
+
+    assert list(doctor.check_runtime_contracts(config, "no-such-target")) == []
