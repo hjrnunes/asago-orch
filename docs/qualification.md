@@ -103,10 +103,10 @@ producer profile file. It invokes the producer interpreter's
 text-search operation produces no observations; the diagnostic codes appear in
 the discover failure detail. `discover.settings.capture_query_profile` selects
 the planner. `discover.settings.gateway_profile` separately selects the
-profile used to configure the target gateway; it defaults to `gemma4-oc`.
-Before `gateway_profile` existed, `capture_query_profile` selected both, and
-that behavior remains the fallback for custom configurations that omit the
-new setting.
+profile used to configure the target gateway. Before `gateway_profile`
+existed, `capture_query_profile` selected both, and that behavior remains the
+fallback for custom configurations that omit the new setting. A discover
+profile setting that is absent falls back to `default_profile`.
 
 The shipped configuration keeps `gemma4-oc` for all roles. Pass
 `--profile luna` to `asago-orch run` or `asago-orch plan` to override the
