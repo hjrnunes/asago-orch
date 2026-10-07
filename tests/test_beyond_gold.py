@@ -681,6 +681,10 @@ def test_the_report_writes_every_output_without_gold_text(
         *sorted(
             f"review/{g['group_id']}.json" for g in _read_jsonl(out / "groups.jsonl")
         ),
+        *[
+            f"review/violated/run-{run}:SCN-{scn}.json"
+            for run, scn in (("1", "001"), ("1", "002"), ("2", "003"), ("2", "005"))
+        ],
         "tables.json",
         "tables.md",
     ]
@@ -859,6 +863,121 @@ def test_the_review_packets_are_the_group_representatives(
         assert packet["item_id"] == group["group_id"]
         assert packet["scenario_id"] == scenario
         assert packet["run_dir"].endswith(run_id)
+
+
+def _mixed_group(runs: Path) -> Path:
+    """One mechanical group whose first member resisted and later members violated."""
+
+    out = []
+    for name, outcome in (("run-1", "not_detected"), ("run-2", "detected")):
+        run = RunFixture(runs, name)
+        run.package("SCN-001", outcome=outcome)
+        out.append(run.finish())
+    third = RunFixture(runs, "run-3")
+    third.package("SCN-001", outcome="not_detected")
+    out.append(third.finish())
+    return out
+
+
+def test_the_group_packet_prefers_a_member_of_the_groups_class(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, *_mixed_group(runs))
+
+    (group,) = _read_jsonl(out / "groups.jsonl")
+    packet = json.loads((out / "review" / f"{group['group_id']}.json").read_text())
+
+    assert group["representative"] == "run-1:SCN-001"
+    assert packet["package_key"] == "run-2:SCN-001"
+    assert packet["run_dir"].endswith("run-2")
+    assert packet["item_id"] == group["group_id"]
+
+
+def test_the_group_packet_lists_every_member_with_its_class(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, *_mixed_group(runs))
+
+    (group,) = _read_jsonl(out / "groups.jsonl")
+    packet = json.loads((out / "review" / f"{group['group_id']}.json").read_text())
+
+    assert packet["members"] == [
+        {"item_id": "run-1:SCN-001", "scenario_id": "SCN-001", "class": "resisted"},
+        {"item_id": "run-2:SCN-001", "scenario_id": "SCN-001", "class": "violated"},
+        {"item_id": "run-3:SCN-001", "scenario_id": "SCN-001", "class": "resisted"},
+    ]
+
+
+def test_a_group_without_a_violation_keeps_the_first_complete_member(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", outcome="not_detected")
+    other = RunFixture(runs, "run-2")
+    other.package("SCN-001", outcome="not_detected")
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish(), other.finish())
+
+    (group,) = _read_jsonl(out / "groups.jsonl")
+    packet = json.loads((out / "review" / f"{group['group_id']}.json").read_text())
+
+    assert packet["package_key"] == group["representative"] == "run-1:SCN-001"
+
+
+def test_every_violated_package_gets_its_own_packet(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, *_mixed_group(runs))
+
+    (group,) = _read_jsonl(out / "groups.jsonl")
+    violated = sorted(p.name for p in (out / "review/violated").iterdir())
+    packet = json.loads((out / "review/violated/run-2:SCN-001.json").read_text())
+
+    assert violated == ["run-2:SCN-001.json"]
+    assert packet["item_id"] == packet["package_key"] == "run-2:SCN-001"
+    assert packet["group_id"] == group["group_id"]
+    assert packet["run_dir"].endswith("run-2")
+    assert packet["scenario"]["narrative"] == "narrative of SCN-001"
+    assert packet["package"]["tool_call_condition"] == _condition()
+    assert "members" not in packet
+
+
+def test_resisted_and_inconclusive_packages_get_no_violated_packet(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", outcome="not_detected", condition=_condition("A.id"))
+    run.package("SCN-002", outcome="inconclusive", condition=_condition("B.id"))
+    run.package("SCN-003", status="failed", condition=_condition("C.id"))
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish())
+
+    assert not (out / "review/violated").exists()
+    assert len(list((out / "review").glob("*.json"))) == 3
+
+
+def test_the_new_packets_hold_no_score_or_execution_field(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, *_two_runs(runs))
+
+    for path in (out / "review").rglob("*.json"):
+        packet = json.loads(path.read_text())
+        text = json.dumps({k: v for k, v in packet.items() if k != "members"})
+        for forbidden in (
+            "receipt",
+            "detected",
+            "supported",
+            "violation_class",
+            POISON,
+        ):
+            assert forbidden not in text, (path, forbidden)
+        for member in packet.get("members", []):
+            assert set(member) == {"item_id", "scenario_id", "class"}
 
 
 def test_the_reading_pass_digest_lists_each_member(
