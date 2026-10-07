@@ -362,3 +362,160 @@ def test_doctor_fails_when_no_lock_lists_a_file(tmp_path: Path) -> None:
 
     assert line == "contract kit: DIFFERS"
     assert problems == ["kit: no lock lists a contract file"]
+
+
+# --- the pinned Garak checkout's copy of the condition vectors --------------
+
+VECTORS = {
+    "tool-call-condition-v1/schema.json": b"{}\n",
+    "tool-call-condition-v1/vectors/evaluate.json": b'{"vectors": [1, 2]}\n',
+    "tool-call-condition-v1/vectors/validate.json": b'{"vectors": [3]}\n',
+}
+COPY_DIR = Path("tests/_assets/detectors/tool_call_condition")
+
+
+def _garak_config(
+    tmp_path: Path, *, copies: dict[str, bytes] | None, locked=VECTORS, **overrides
+) -> SimpleNamespace:
+    """Build a config whose Garak checkout holds *copies* (None: no checkout)."""
+
+    root = tmp_path / "producer/data/contracts/tool-call-condition"
+    _kit(root, {}, locked)
+    checkout = tmp_path / "garak"
+    if copies is not None:
+        for name, data in copies.items():
+            (checkout / COPY_DIR / name).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / COPY_DIR / name).write_bytes(data)
+        checkout.mkdir(exist_ok=True)
+    endpoint = SimpleNamespace(root=root, lock=root / "CONTRACT.lock")
+    contract = SimpleNamespace(
+        id="tool-call-condition", authority=endpoint, mirror=endpoint
+    )
+    return _config(
+        tmp_path,
+        contracts=(contract,),
+        tools={"garak": _tool(tmp_path, checkout=checkout)},
+        **overrides,
+    )
+
+
+def _garak_vectors(config: SimpleNamespace) -> tuple[list[str], list[str]]:
+    findings = list(doctor.check_garak_vectors(config))
+    return (
+        [f.text for f in findings if f.kind == "line"],
+        [f.text for f in findings if f.kind == "problem"],
+    )
+
+
+def _copies(**changes: bytes | None) -> dict[str, bytes]:
+    base = {
+        "evaluate.json": VECTORS["tool-call-condition-v1/vectors/evaluate.json"],
+        "validate.json": VECTORS["tool-call-condition-v1/vectors/validate.json"],
+    }
+    base.update(changes)
+    return {name: data for name, data in base.items() if data is not None}
+
+
+def test_doctor_accepts_a_garak_checkout_holding_the_locked_vectors(
+    tmp_path: Path,
+) -> None:
+    config = _garak_config(tmp_path, copies=_copies())
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [
+        f"garak vectors: ok (2 files match the producer lock in {tmp_path / 'garak'})"
+    ]
+    assert problems == []
+
+
+def test_doctor_fails_when_a_garak_vector_copy_differs_from_the_lock(
+    tmp_path: Path,
+) -> None:
+    stale = b'{"vectors": [1]}\n'
+    config = _garak_config(tmp_path, copies=_copies(**{"evaluate.json": stale}))
+
+    lines, problems = _garak_vectors(config)
+
+    recorded = _sha(VECTORS["tool-call-condition-v1/vectors/evaluate.json"])
+    assert lines == ["garak vectors: DIFFERS"]
+    assert problems == [
+        f"garak vectors: evaluate.json differs from the producer lock "
+        f"(recorded {recorded}, checkout {_sha(stale)}): "
+        f"{tmp_path / 'garak' / COPY_DIR / 'evaluate.json'}"
+    ]
+
+
+def test_doctor_fails_when_a_garak_vector_copy_is_missing(tmp_path: Path) -> None:
+    config = _garak_config(tmp_path, copies=_copies(**{"validate.json": None}))
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == ["garak vectors: DIFFERS"]
+    assert problems == [
+        "garak vectors: validate.json is missing from the checkout: "
+        f"{tmp_path / 'garak' / COPY_DIR / 'validate.json'}"
+    ]
+
+
+def test_doctor_skips_garak_vectors_when_the_checkout_is_absent(
+    tmp_path: Path,
+) -> None:
+    config = _garak_config(tmp_path, copies=None)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [
+        f"garak vectors: not checked (no checkout at {tmp_path / 'garak'})"
+    ]
+    assert problems == []
+
+
+def test_doctor_skips_garak_vectors_when_the_producer_lock_is_unusable(
+    tmp_path: Path,
+) -> None:
+    config = _garak_config(tmp_path, copies=_copies())
+    config.contracts[0].authority.lock.unlink()
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == ["garak vectors: not checked (the producer lock is unusable)"]
+    assert problems == []
+
+
+def test_doctor_fails_when_the_producer_lock_lists_no_vector_file(
+    tmp_path: Path,
+) -> None:
+    schema_only = {"tool-call-condition-v1/schema.json": b"{}\n"}
+    config = _garak_config(tmp_path, copies=_copies(), locked=schema_only)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == ["garak vectors: DIFFERS"]
+    assert problems == ["garak vectors: the producer lock lists no vector file"]
+
+
+@pytest.mark.parametrize("missing", ["contract", "tool"])
+def test_doctor_reports_nothing_without_the_contract_or_the_garak_tool(
+    tmp_path: Path, missing: str
+) -> None:
+    config = _garak_config(tmp_path, copies=_copies())
+    if missing == "contract":
+        config.contracts = ()
+    else:
+        config.tools = {}
+
+    assert list(doctor.check_garak_vectors(config)) == []
+
+
+def test_check_runs_the_garak_vector_check_after_the_tool_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = Finding("line", "garak vectors marker")
+    monkeypatch.setattr(doctor, "check_garak_vectors", lambda config: iter([marker]))
+    config = _config(tmp_path, tools={"x": _tool(tmp_path)})
+
+    texts = [f.text for f in doctor.check(config, None, None)]
+
+    tool_line = next(i for i, text in enumerate(texts) if text.startswith("tool x"))
+    assert texts[tool_line + 1] == "garak vectors marker"

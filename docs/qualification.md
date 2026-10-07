@@ -340,6 +340,14 @@ checkout's `src/mini_agents/` byte for byte (the manifest, its schema, and the
 seed and seed-applied schemas). mini-agents keeps no lock, so doctor compares
 the live authority file's digest with the mirror's `CONTRACT.lock`.
 
+The Garak fork keeps its own copy of the `tool-call-condition` vector files
+under `tests/_assets/detectors/tool_call_condition/`. Doctor compares each file
+that the producer's `CONTRACT.lock` lists under `vectors/` with the
+same-named file in the pinned Garak checkout (`tools.garak.checkout`), by
+digest, and fails on a differing or missing file. It skips the comparison and
+reports "not checked" when the checkout is absent; the tool check warns about
+that case already.
+
 ## Validation
 
 Run deterministic checks from the orch checkout:
