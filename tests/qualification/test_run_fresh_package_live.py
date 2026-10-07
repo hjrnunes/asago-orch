@@ -548,6 +548,7 @@ def test_preflight_admits_the_package_through_admit(
             "gateway_port": request.gateway_port,
             "target_url": f"http://127.0.0.1:{request.target_port}/sse",
             "model_url": f"http://127.0.0.1:{request.gateway_port}/v1/",
+            "judge_turns": "final",
         }
     ]
     assert validation.route.target_port == request.target_port
@@ -1459,6 +1460,8 @@ def _capture(
         route=SimpleNamespace(
             observation_level=observation_level,
             max_semantic_judge=max_semantic_judge,
+            stimulus_mode="single",
+            max_generations=1,
         ),
         profile={
             "model": "judge-model",
