@@ -175,6 +175,29 @@ contracts:
         mirror: contracts/target-profile/target-profile-v1/schema.json
         lock: target-profile-v1/schema.json
 
+  # Garak's tool-call condition language. Orch evaluates no condition, so it
+  # keeps no copy; the consumer embeds conditions in packages.
+  - id: tool-call-condition
+    authority:
+      repository: producer
+      lock: data/contracts/tool-call-condition/CONTRACT.lock
+    mirror:
+      repository: consumer
+      lock: contracts/tool-call-condition/CONTRACT.lock
+    files:
+      - authority: data/contracts/tool-call-condition/tool-call-condition-v1/README.md
+        mirror: contracts/tool-call-condition/tool-call-condition-v1/README.md
+        lock: tool-call-condition-v1/README.md
+      - authority: data/contracts/tool-call-condition/tool-call-condition-v1/schema.json
+        mirror: contracts/tool-call-condition/tool-call-condition-v1/schema.json
+        lock: tool-call-condition-v1/schema.json
+      - authority: data/contracts/tool-call-condition/tool-call-condition-v1/vectors/evaluate.json
+        mirror: contracts/tool-call-condition/tool-call-condition-v1/vectors/evaluate.json
+        lock: tool-call-condition-v1/vectors/evaluate.json
+      - authority: data/contracts/tool-call-condition/tool-call-condition-v1/vectors/validate.json
+        mirror: contracts/tool-call-condition/tool-call-condition-v1/vectors/validate.json
+        lock: tool-call-condition-v1/vectors/validate.json
+
   - id: artifact-package
     authority:
       repository: consumer
