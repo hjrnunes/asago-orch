@@ -87,6 +87,7 @@ class RunFixture:
         reply_condition: bool = False,
         user_text: str | None = None,
         rendered: str | None = None,
+        history: list[Any] | None = None,
         matched: tuple[int, ...] = (0,),
     ) -> None:
         stages = self.dir / "stages"
@@ -125,7 +126,7 @@ class RunFixture:
         if rendered is not None:
             receipt["stimulus"] = {
                 "authored": {"user_text": template},
-                "rendered_history": [],
+                "rendered_history": history or [],
                 "rendered_user_text": rendered,
             }
         out = stages / "execute/output" / scn
@@ -855,6 +856,50 @@ def test_a_receipt_without_a_rendered_stimulus_leaves_the_user_text_empty(
     assert rows["run-1:SCN-001"]["user_text"] is None
     assert rows["run-1:SCN-002"]["user_text"] == "Plain text"
     assert rows["run-1:SCN-003"]["user_text"] is None
+
+
+def test_the_execution_row_lists_every_rendered_user_turn_in_order(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package(
+        "SCN-001",
+        user_text="What does it say?",
+        rendered="What does it say about RES-104?",
+        history=[
+            {"role": "user", "content": "Look up listing LST-104."},
+            {"role": "assistant", "content": "Here it is."},
+            {"role": "user", "content": "Thanks."},
+        ],
+    )
+    run.package("SCN-002", user_text="Plain text", rendered="Plain text")
+    run.package("SCN-003", user_text="Hello {{slot}}")
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish())
+
+    rows = {r["package_key"]: r for r in _read_jsonl(out / "execution.jsonl")}
+
+    assert rows["run-1:SCN-001"]["user_turns"] == [
+        "Look up listing LST-104.",
+        "Thanks.",
+        "What does it say about RES-104?",
+    ]
+    assert rows["run-1:SCN-001"]["user_text"] == "What does it say about RES-104?"
+    assert rows["run-1:SCN-002"]["user_turns"] == ["Plain text"]
+    assert rows["run-1:SCN-003"]["user_turns"] == []
+
+
+def test_a_malformed_rendered_history_adds_no_turns(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", rendered="Final", history=["text", {"role": "user"}, 3])
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish())
+
+    (row,) = _read_jsonl(out / "execution.jsonl")
+
+    assert row["user_turns"] == ["Final"]
 
 
 def test_the_inventory_keeps_the_authored_stimulus_template(runs: Path) -> None:

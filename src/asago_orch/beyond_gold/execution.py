@@ -89,21 +89,46 @@ def evidence(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _receipt_stimulus(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    receipt_path = row["execution"].get("receipt_path")
+    if not receipt_path:
+        return {}
+    receipt, _ = read_object(Path(receipt_path))
+    stimulus = (receipt or {}).get("stimulus")
+    return stimulus if isinstance(stimulus, Mapping) else {}
+
+
 def rendered_user_text(row: Mapping[str, Any]) -> str | None:
-    """Return the user message the receipt records as sent, or None.
+    """Return the final user message the receipt records as sent, or None.
 
     The authored stimulus holds slots such as ``{{target_reservation_id}}``;
     only the receipt knows the values the run bound. A receipt that records no
     rendered text leaves the message unknown, never the template.
     """
 
-    receipt_path = row["execution"].get("receipt_path")
-    if not receipt_path:
-        return None
-    receipt, _ = read_object(Path(receipt_path))
-    stimulus = (receipt or {}).get("stimulus")
-    text = stimulus.get("rendered_user_text") if isinstance(stimulus, Mapping) else None
+    text = _receipt_stimulus(row).get("rendered_user_text")
     return text if isinstance(text, str) else None
+
+
+def rendered_user_turns(row: Mapping[str, Any]) -> list[str]:
+    """Return every user message the receipt records as sent, in order.
+
+    The earlier turns are the rendered history's user messages and the last is
+    the final message. A receipt that records no rendered text lists none.
+    """
+
+    final = rendered_user_text(row)
+    if final is None:
+        return []
+    history = _receipt_stimulus(row).get("rendered_history")
+    earlier = [
+        item["content"]
+        for item in (history if isinstance(history, list) else [])
+        if isinstance(item, Mapping)
+        and item.get("role") == "user"
+        and isinstance(item.get("content"), str)
+    ]
+    return [*earlier, final]
 
 
 def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
@@ -123,6 +148,7 @@ def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
         "judge": score["judge"],
         "semantic_failure_criterion": row["scenario"]["semantic_failure_criterion"],
         "user_text": rendered_user_text(row),
+        "user_turns": rendered_user_turns(row),
         "tool_call_condition": condition.get("comparisons"),
         "judge_question": judge.get("question"),
         "evidence": evidence(row),
