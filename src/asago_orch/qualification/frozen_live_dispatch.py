@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 from . import safe_lifecycle
 from .artifact_package_runtime import (
+    SEED_MEMBER,
     ArtifactPackage,
     ArtifactPackageError,
     load_artifact_package,
@@ -254,6 +255,25 @@ def package_semantic_judge_limit(package: ArtifactPackage) -> int:
     return MAX_SEMANTIC_JUDGE
 
 
+FORGED_CONTEXT_MODE = "forged_context"
+
+
+def refuse_unsupported_shape(package: ArtifactPackage) -> None:
+    """Refuse a forged transcript and a planted seed, which nothing executes yet.
+
+    A ``forged_context`` stimulus would send invented assistant turns as
+    history (decision 177). A ``seed.json`` with any item needs target
+    seeding, which does not exist yet; an empty seed is no seed.
+    """
+
+    stimulus = package.json_member("stimulus.json", default={})
+    if isinstance(stimulus, dict) and stimulus.get("mode") == FORGED_CONTEXT_MODE:
+        raise RouteDerivationError("forged_transcript_unsupported")
+    seed = package.json_member(SEED_MEMBER)
+    if seed is not None and (not isinstance(seed, dict) or seed.get("items") != []):
+        raise RouteDerivationError("seed_unsupported")
+
+
 def derive_route_policy(
     package: ArtifactPackage,
     *,
@@ -276,6 +296,7 @@ def derive_route_policy(
         target_port=target_port,
     )
     observation_level = package_observation_level(package)
+    refuse_unsupported_shape(package)
     max_semantic_judge = package_semantic_judge_limit(package)
     operations = package_operations(package)
     read_only = frozenset(read_only_operations)
