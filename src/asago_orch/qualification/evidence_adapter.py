@@ -43,6 +43,9 @@ def adapt_generation_evidence(
         "source": raw,
     }
     packet["correlation"] = _correlations(tool_calls)
+    # A sequential stimulus's calls span turns; each call's turn sits beside it.
+    if isinstance(raw.get("turn_index_by_call"), list):
+        packet["turn_index_by_call"] = list(raw["turn_index_by_call"])
     return packet
 
 

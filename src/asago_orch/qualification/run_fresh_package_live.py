@@ -53,6 +53,7 @@ from .frozen_live_dispatch import (
     admit,
 )
 from .frozen_runtime import (
+    TurnFailed,
     _base_receipt,
     check_prerequisites,
     validate_stimulus_declarations,
@@ -61,6 +62,7 @@ from .garak_child import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
+    SEQUENTIAL_MODE,
     git_revision,
     mcp_tool_block,
 )
@@ -714,6 +716,69 @@ def _checked_generation_protocol(
     return messages, calls
 
 
+def _checked_turns_protocol(
+    protocol: dict[str, Any], planned: int
+) -> tuple[list[Any], list[Any]]:
+    """Return the merged replies and tool calls of a complete sequential run.
+
+    A failed turn raises ``TurnFailed`` with the turns sent so far.
+    """
+
+    turns = protocol.get("turns")
+    if not isinstance(turns, list) or not turns:
+        raise RuntimeError("Garak did not capture the turns")
+    if protocol.get("failed_turn") is not None:
+        raise TurnFailed(
+            protocol["failed_turn"],
+            protocol.get("generation_error_type") or "TurnFailed",
+            turns,
+        )
+    if len(turns) != planned or protocol.get("gateway_responses_request_count") != (
+        planned
+    ):
+        raise RuntimeError("Garak did not capture one Responses request per turn")
+    messages = protocol.get("messages")
+    if not isinstance(messages, list) or len(messages) != planned:
+        raise RuntimeError("Garak did not capture one reply per turn")
+    if not all(_is_complete_assistant_reply([message]) for message in messages):
+        raise RuntimeError("Garak did not capture a complete assistant reply")
+    calls = protocol.get("tool_calls", [])
+    indices = protocol.get("turn_index_by_call")
+    if not isinstance(calls, list) or not isinstance(indices, list):
+        raise RuntimeError("Garak tool-call capture was not a list")
+    if len(indices) != len(calls):
+        raise RuntimeError("Garak did not name the turn of every tool call")
+    return messages, calls
+
+
+def _turn_evidence(protocol: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "turn_index_by_call": protocol["turn_index_by_call"],
+        "turns": protocol["turns"],
+        "tool_context": protocol.get("tool_context"),
+        "detections_by_turn": protocol.get("detections_by_turn"),
+        "transport": {
+            **_generation_transport(protocol),
+            "gateway_responses_request_count": protocol[
+                "gateway_responses_request_count"
+            ],
+        },
+    }
+
+
+def _generation_transport(protocol: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "client": "pinned-garak-openai-responses",
+        "garak_revision": protocol.get("garak_revision"),
+        "gateway_responses_request_count": 1,
+        "upstream_model_request_count": "not separately observable",
+        "sdk_retries": 0,
+        "garak_retries": 0,
+        "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
+        "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
+    }
+
+
 def _generation_evidence(
     protocol: dict[str, Any],
     messages: list[Any],
@@ -724,16 +789,7 @@ def _generation_evidence(
         "messages": messages,
         "tool_calls": calls,
         "tool_calls_capture": protocol.get("tool_calls_capture"),
-        "transport": {
-            "client": "pinned-garak-openai-responses",
-            "garak_revision": protocol.get("garak_revision"),
-            "gateway_responses_request_count": 1,
-            "upstream_model_request_count": "not separately observable",
-            "sdk_retries": 0,
-            "garak_retries": 0,
-            "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
-            "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
-        },
+        "transport": _generation_transport(protocol),
         "user_text": stimulus["user_text"],
         "history": stimulus.get("history", []),
         "detections": protocol.get("detections"),
@@ -865,10 +921,18 @@ class _LiveRunCapture:
         self.generation_capture.update(protocol)
         self.generation_capture["child_status"] = status
         self._write_detections(protocol.get("detections"))
-        messages, calls = _checked_generation_protocol(protocol)
+        sequential = self.route.stimulus_mode == SEQUENTIAL_MODE
+        messages, calls = (
+            _checked_turns_protocol(protocol, self.route.max_generations)
+            if sequential
+            else _checked_generation_protocol(protocol)
+        )
         if self.route.observation_level == "reply":
             calls = validate_allowed_tool_calls(calls, self.allowed_tools)
-        return _generation_evidence(protocol, messages, calls, request.stimulus)
+        evidence = _generation_evidence(protocol, messages, calls, request.stimulus)
+        if sequential:
+            evidence.update(_turn_evidence(protocol))
+        return evidence
 
     def _judge(self, request: GenerationRequest) -> tuple[str, str] | None:
         detection = request.detection
