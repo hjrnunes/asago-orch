@@ -293,7 +293,7 @@ def _prepare_frozen_stimulus(
             return run.incomplete(reason)
         rendered = _render_stimulus(members.stimulus, values, declarations)
     except BindingError as exc:
-        return run.incomplete(_binding_reason(str(exc)))
+        return run.incomplete(_binding_reason(exc))
     except SetupError as exc:
         return run.incomplete("setup_failed", error=str(exc))
     return setup_outputs, values, rendered
@@ -802,12 +802,11 @@ def build_receipt(
     }
 
 
-def _binding_reason(message: str) -> str:
-    if "mistyped" in message:
-        return "binding_mistyped"
-    if "missing" in message or "not found" in message or "selector" in message:
-        return "binding_missing"
-    return "binding_invalid"
+_RECORDED_BINDING_CODES = frozenset({"binding_missing", "binding_mistyped"})
+
+
+def _binding_reason(error: BindingError) -> str:
+    return error.code if error.code in _RECORDED_BINDING_CODES else "binding_invalid"
 
 
 def _write_receipt(path: str | Path | None, receipt: dict[str, Any]) -> None:
