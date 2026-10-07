@@ -29,6 +29,7 @@ from asago_orch.run import (
 from asago_orch.run.handoff import no_skip
 from asago_orch.run.profiles import profile_fingerprint
 from asago_orch.run.runner import _reused_output_record, select_stage_range
+from asago_orch.run.status import plan_exit_code
 
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
@@ -1025,7 +1026,7 @@ def test_an_injected_environment_value_into_gold_blocks_the_stage(
     result = RunRunner(config, run, env=env).execute(to_stage="generate")
 
     assert planned[0].failure == {
-        "kind": "config",
+        "kind": "gold_leak",
         "detail": _env_leak_detail("generate", "LEAK"),
     }
     assert result.blocked == ("generate",)
@@ -1871,3 +1872,35 @@ def test_a_stage_without_a_reuse_declaration_reuses_nothing(tmp_path: Path) -> N
     run = create_run_record(config, tmp_path / "runs", "run-new", reused_from="run-src")
 
     assert RunRunner(config, run)._reused_output_inputs(config.stage("generate")) == []
+
+
+def test_plan_records_the_kind_an_error_carries_and_still_exits_one(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "discover", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+
+    def discover(stage, ledger):
+        raise AssertionError("plan must not start a stage")
+
+    def unreadable(stage, ledger):
+        raise RunRecordError("input is unreadable")
+
+    discover.plan_argv = unreadable  # type: ignore[attr-defined]
+    run = _ledger(config, tmp_path)
+
+    planned = RunRunner(config, run, in_process={"discover": discover}).plan()
+
+    assert planned[0].failure == {
+        "kind": "dependency",
+        "detail": "input is unreadable",
+    }
+    assert plan_exit_code(planned) == 1

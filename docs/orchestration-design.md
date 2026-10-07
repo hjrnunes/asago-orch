@@ -161,7 +161,9 @@ record.
 A run directory is never reused
 or edited to represent a new attempt. `runs/legacy/` is read-only historical
 evidence and is excluded from loop-guard scanning. `plan` resolves commands
-without creating a run directory.
+without creating a run directory. It reports each blocked stage with the same
+failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
+`dependency`) and exits 1 when any of those blocks a stage.
 
 ## Resume by verified copy
 
