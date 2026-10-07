@@ -958,31 +958,43 @@ class RunRunner:
         """Return the fingerprint parts an in-process stage runner declares."""
 
         stage_runner = self.in_process.get(stage.id)
-        document: dict[str, Any] = {}
         if stage_runner is None:
-            return document
+            return {}
+        return {
+            **self._code_repository_fingerprint(stage_runner),
+            **self._extra_inputs_fingerprint(stage_runner, stage),
+        }
+
+    def _code_repository_fingerprint(self, stage_runner: StageRunner) -> dict[str, Any]:
         # Only stages that run another repository's code declare this, so
         # fingerprints of every other stage keep their earlier form.
         code_repositories = stage_runner.fingerprint_repositories
-        if code_repositories:
-            document["code_repositories"] = {
+        if not code_repositories:
+            return {}
+        return {
+            "code_repositories": {
                 key: self._repository_state(key) for key in code_repositories
-            }
-            document["tools"] = {
+            },
+            "tools": {
                 key: {"repository": tool.repository, "revision": tool.revision}
                 for key, tool in sorted(self.config.tools.items())
-            }
+            },
+        }
+
+    @staticmethod
+    def _extra_inputs_fingerprint(
+        stage_runner: StageRunner, stage: Stage
+    ) -> dict[str, Any]:
         # Stages that read files outside the run (score reads gold) declare
         # them here so a gold change makes an otherwise identical attempt new.
         try:
             extra_inputs = stage_runner.fingerprint_inputs(stage)
         except ConfigError as exc:
             # The stage run reports the same error as a config failure.
-            document["extra_inputs"] = {"error": str(exc)}
-        else:
-            if extra_inputs is not None:
-                document["extra_inputs"] = extra_inputs
-        return document
+            return {"extra_inputs": {"error": str(exc)}}
+        if extra_inputs is None:
+            return {}
+        return {"extra_inputs": extra_inputs}
 
     def _argv_template(self, stage: Stage) -> list[str]:
         return [

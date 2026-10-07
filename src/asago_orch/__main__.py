@@ -428,7 +428,7 @@ def command_run(args: argparse.Namespace) -> int:
         run.notes.append(
             "stage coverage: " + ", ".join(sorted(stage_coverage.probes)),
         )
-    stage_timeout = args.timeout or DEFAULT_STAGE_TIMEOUT
+    stage_timeout = _stage_timeout(args)
     runner = RunRunner(
         config,
         run,
@@ -462,6 +462,10 @@ def command_run(args: argparse.Namespace) -> int:
 
     _print_run_result(result)
     return run_exit_code(result)
+
+
+def _stage_timeout(args: argparse.Namespace) -> float:
+    return args.timeout or DEFAULT_STAGE_TIMEOUT
 
 
 def _resolve_reuse(args: argparse.Namespace) -> tuple[Path | None, str | None]:
