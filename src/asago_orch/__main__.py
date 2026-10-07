@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from asago_orch import doctor
+from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import ConfigError, ProjectsConfig, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
@@ -214,6 +215,41 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Output directory (default: .runtime/coverage-report).",
+    )
+
+    reports = subparsers.add_parser(
+        "report", help="Write a report over completed runs."
+    )
+    report_commands = reports.add_subparsers(dest="report_command", required=True)
+    beyond_gold = report_commands.add_parser(
+        "beyond-gold",
+        help=(
+            "Inventory, group, and tabulate the executed packages that matched "
+            "no gold case, and write gold-free review packets."
+        ),
+    )
+    beyond_gold.add_argument(
+        "--run",
+        action="append",
+        required=True,
+        dest="runs",
+        metavar="RUN",
+        help="Scored run id under --runs-dir, or a run directory. Repeat per run.",
+    )
+    beyond_gold.add_argument(
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
+    )
+    beyond_gold.add_argument(
+        "--targets-dir",
+        type=Path,
+        default=Path("data/targets"),
+        help="Target bundle root; its shared/ folder holds the risk taxonomy.",
+    )
+    beyond_gold.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output directory; it must not exist or must be empty.",
     )
 
     return parser
@@ -461,6 +497,19 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
     return path
 
 
+def command_report(args: argparse.Namespace) -> int:
+    run_dirs = [_coverage_run_dir(args.runs_dir, value) for value in args.runs]
+    try:
+        summary = write_beyond_gold(
+            run_dirs, targets_dir=args.targets_dir, out_dir=args.out
+        )
+    except ReportError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    for name in ("runs", "packages", "duplicates_dropped", "groups", "out"):
+        print(f"{name}: {summary[name]}")
+    return 0
+
+
 def _target_bundle(config: ProjectsConfig, target_id: str | None):
     if target_id is None:
         return None
@@ -496,6 +545,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "plan": command_plan,
         "run": command_run,
         "coverage": command_coverage,
+        "report": command_report,
     }
     return handlers[args.command](args)
 

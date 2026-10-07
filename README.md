@@ -167,6 +167,16 @@ running stage's child process group, records the stage and run as
 `130` for SIGINT). Configuration and usage errors also exit nonzero
 (`argparse` uses `2`).
 
+Report on the executed packages that matched no gold case, after `score`:
+
+```bash
+uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] --out <dir>
+```
+
+The command reads gold-free fields only, writes an inventory, groups,
+execution classes, tables, and reviewer packets to `--out`, and never writes
+under `runs/`. See [Beyond-gold report](docs/scoring.md#beyond-gold-report).
+
 ## Stage coverage
 
 Add `--coverage` to `run` to record which producer and consumer code the run
