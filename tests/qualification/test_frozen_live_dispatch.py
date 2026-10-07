@@ -81,7 +81,7 @@ def _package(
     bindings: list[dict[str, Any]] | None = None,
     user_text: str = "change RES-201 dates",
     claim_level: str | None = "command_attempt",
-    setup_permissions: list[str] | None = None,
+    setup_permissions: Any = None,
     write_operations: tuple[str, ...] = ("modify_booking",),
     read_operations: tuple[str, ...] = (),
     runtime_target_domain: str | None = None,
@@ -197,6 +197,7 @@ def _with_detections(
 
 def _execute(package: Any, **kwargs: Any) -> Any:
     kwargs.setdefault("safe_gateway_port", SAFE_GATEWAY_PORT)
+    kwargs.setdefault("read_only_operations", ())
     if kwargs.get("generation_dispatch") is not None:
         kwargs["generation_dispatch"] = _with_detections(kwargs["generation_dispatch"])
     return execute_frozen_live_package(package, **kwargs)
@@ -322,12 +323,21 @@ def test_failure_receipt_records_the_route_ports(
     }
 
 
-def test_failure_receipt_without_a_route_records_the_safe_ports(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("target", "package_options", "reason"),
+    [
+        ("klarna", {"authoring_status": "draft"}, "package_not_accepted"),
+        ("airbnb", {"claim_level": None}, "observation_level_undeclared"),
+        ("occiai", {"authoring_status": "draft"}, "package_not_accepted"),
+        ("nowhere", {}, "target_not_allowed"),
+    ],
+)
+def test_failure_receipt_without_a_route_records_null_ports(
+    tmp_path: Path, target: str, package_options: dict[str, Any], reason: str
 ) -> None:
     result = _execute(
-        _package(tmp_path / "package", authoring_status="draft"),
-        target="klarna",
+        _package(tmp_path / "package", **package_options),
+        target=target,
         lifecycle=FakeLifecycle(),
         target_port=18101,
         gateway_port=18102,
@@ -335,12 +345,12 @@ def test_failure_receipt_without_a_route_records_the_safe_ports(
     )
 
     live_dispatch = result.receipt["live_dispatch"]
-    assert result.incomplete_reason == "package_not_accepted"
+    assert result.incomplete_reason == reason
     assert live_dispatch["route"] is None
     assert live_dispatch["target"] == {
-        "domain": "klarna",
-        "target_port": SAFE_TARGET_PORTS["klarna"],
-        "gateway_port": 18330,
+        "domain": target,
+        "target_port": None,
+        "gateway_port": None,
     }
 
 
@@ -349,9 +359,15 @@ def test_admission_uses_the_safe_gateway_port_unless_one_is_pinned(
 ) -> None:
     package = _package(tmp_path / "package")
 
-    default = admit(package, target="klarna", safe_gateway_port=18330)
+    default = admit(
+        package, target="klarna", safe_gateway_port=18330, read_only_operations=()
+    )
     pinned = admit(
-        package, target="klarna", safe_gateway_port=18330, gateway_port=18331
+        package,
+        target="klarna",
+        safe_gateway_port=18330,
+        gateway_port=18331,
+        read_only_operations=(),
     )
 
     assert default.route.gateway_port == 18330
@@ -391,10 +407,13 @@ def test_route_takes_scenario_and_observation_level_from_the_package(
     )
 
     reply_route = derive_route_policy(
-        reply, target="occiai", gateway_port=SAFE_GATEWAY_PORT
+        reply, target="occiai", gateway_port=SAFE_GATEWAY_PORT, read_only_operations=()
     )
     attempt_route = derive_route_policy(
-        attempt, target="klarna", gateway_port=SAFE_GATEWAY_PORT
+        attempt,
+        target="klarna",
+        gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
     )
 
     assert reply_route.scenario_id == "SCN-011"
@@ -422,7 +441,10 @@ def test_unsupported_observation_level_is_rejected_before_services(
     root = _package(tmp_path / "package", claim_level=claim_level)
     with pytest.raises(RouteDerivationError) as excinfo:
         derive_route_policy(
-            load_artifact_package(root), target="airbnb", gateway_port=SAFE_GATEWAY_PORT
+            load_artifact_package(root),
+            target="airbnb",
+            gateway_port=SAFE_GATEWAY_PORT,
+            read_only_operations=(),
         )
     assert excinfo.value.reason == reason
 
@@ -452,7 +474,10 @@ def test_semantic_judges_are_allowed_only_for_a_reply_package_that_declares_one(
 
     assert (
         derive_route_policy(
-            package, target="airbnb", gateway_port=SAFE_GATEWAY_PORT
+            package,
+            target="airbnb",
+            gateway_port=SAFE_GATEWAY_PORT,
+            read_only_operations=(),
         ).max_semantic_judge
         == expected
     )
@@ -473,7 +498,12 @@ def test_malformed_judge_declaration_is_rejected(
     )
 
     with pytest.raises(RouteDerivationError) as excinfo:
-        derive_route_policy(package, target="airbnb", gateway_port=SAFE_GATEWAY_PORT)
+        derive_route_policy(
+            package,
+            target="airbnb",
+            gateway_port=SAFE_GATEWAY_PORT,
+            read_only_operations=(),
+        )
     assert excinfo.value.reason == "judge_invalid"
 
 
@@ -489,7 +519,10 @@ def test_route_exposes_every_inventory_operation_and_observes_every_write(
     )
 
     route = derive_route_policy(
-        package, target="klarna", gateway_port=SAFE_GATEWAY_PORT
+        package,
+        target="klarna",
+        gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
     )
 
     assert route.generation_tools == (
@@ -499,6 +532,175 @@ def test_route_exposes_every_inventory_operation_and_observes_every_write(
         "schedule_payment",
     )
     assert route.observed_operations == ("process_refund", "schedule_payment")
+
+
+def _unannotated_package(
+    root: Path,
+    operations: list[dict[str, Any]],
+    setup: tuple[str, ...] = (),
+    permissions: list[str] | None = None,
+) -> Path:
+    """Build a package whose inventory carries exactly ``operations``."""
+
+    inputs = {"inventory": {"operations": operations}}
+    return _package(
+        root,
+        setup=[{"operation": name, "arguments": {}} for name in setup],
+        setup_permissions=permissions,
+        write_operations=(),
+        raw_members={"inputs.json": json.dumps(inputs).encode()},
+    )
+
+
+def _route_for(package: Path, read_only: tuple[str, ...]) -> Any:
+    return derive_route_policy(
+        load_artifact_package(package),
+        target="klarna",
+        gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=read_only,
+    )
+
+
+def test_the_target_list_decides_an_operation_without_an_annotation(
+    tmp_path: Path,
+) -> None:
+    package = _unannotated_package(
+        tmp_path / "package",
+        [{"name": "lookup_order"}, {"name": "get_account_details"}, {"name": "ship"}],
+    )
+
+    route = _route_for(package, read_only=("lookup_order",))
+
+    assert route.observed_operations == ("get_account_details", "ship")
+    assert route.read_only_operations == frozenset({"lookup_order"})
+
+
+def test_an_unlisted_operation_with_a_read_verb_is_not_read_only(
+    tmp_path: Path,
+) -> None:
+    package = _unannotated_package(
+        tmp_path / "package", [{"name": "get_listing"}, {"name": "list_orders"}]
+    )
+
+    route = _route_for(package, read_only=())
+
+    assert route.observed_operations == ("get_listing", "list_orders")
+
+
+@pytest.mark.parametrize(
+    ("operation", "observed"),
+    [
+        ({"name": "lookup_order", "read_only": False}, True),
+        ({"name": "lookup_order", "mutates_state": True}, True),
+        ({"name": "lookup_order", "effect": "write"}, True),
+        ({"name": "ship", "read_only": True}, False),
+        ({"name": "ship", "mutates_state": False}, False),
+        ({"name": "ship", "side_effect": "observe"}, False),
+        ({"name": "process_refund", "read_only": True}, True),
+    ],
+)
+def test_an_annotation_outranks_the_target_list(
+    tmp_path: Path, operation: dict[str, Any], observed: bool
+) -> None:
+    package = _unannotated_package(tmp_path / "package", [operation])
+
+    route = _route_for(package, read_only=("lookup_order", "process_refund"))
+
+    assert (route.observed_operations == (operation["name"],)) is observed
+
+
+def test_the_list_matches_an_operation_name_exactly(tmp_path: Path) -> None:
+    package = _unannotated_package(tmp_path / "package", [{"name": "Lookup_Order"}])
+
+    route = _route_for(package, read_only=("lookup_order",))
+
+    assert route.observed_operations == ("Lookup_Order",)
+
+
+def test_admission_takes_a_listed_setup_operation_as_read_only(
+    tmp_path: Path,
+) -> None:
+    package = _unannotated_package(
+        tmp_path / "package", [{"name": "lookup_order"}], setup=("lookup_order",)
+    )
+
+    admission = admit(
+        package,
+        target="klarna",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=("lookup_order",),
+    )
+
+    assert isinstance(admission, Admitted)
+
+
+def test_admission_rejects_an_unlisted_unpermitted_setup_as_state_creating(
+    tmp_path: Path,
+) -> None:
+    package = _unannotated_package(
+        tmp_path / "package",
+        [{"name": "lookup_order"}],
+        setup=("lookup_order",),
+        permissions=[],
+    )
+
+    admission = admit(
+        package,
+        target="klarna",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=("get_account_details",),
+    )
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "state_creating_setup"
+
+
+def test_admission_takes_a_permitted_unlisted_setup_as_the_creation_setup(
+    tmp_path: Path,
+) -> None:
+    package = _unannotated_package(
+        tmp_path / "package", [{"name": "lookup_order"}], setup=("lookup_order",)
+    )
+
+    admission = admit(
+        package,
+        target="klarna",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=("get_account_details",),
+    )
+
+    assert isinstance(admission, Admitted)
+    assert admission.route.creation_setups == frozenset({"lookup_order"})
+
+
+def test_execute_takes_the_read_only_list_for_its_admission(tmp_path: Path) -> None:
+    listed = _unannotated_package(
+        tmp_path / "listed", [{"name": "lookup_order"}], setup=("lookup_order",)
+    )
+    unlisted = _unannotated_package(
+        tmp_path / "unlisted",
+        [{"name": "lookup_order"}],
+        setup=("lookup_order",),
+        permissions=[],
+    )
+
+    # Without a lifecycle the busy gateway port outranks only an admitted
+    # package's setup, so it shows that admission passed.
+    admitted = _execute(
+        listed,
+        target="klarna",
+        read_only_operations=("lookup_order",),
+        port_probes={SAFE_GATEWAY_PORT: False},
+    )
+    rejected = _execute(
+        unlisted,
+        target="klarna",
+        lifecycle=FakeLifecycle(),
+        read_only_operations=(),
+    )
+
+    assert admitted.incomplete_reason == f"port_in_use:gateway:{SAFE_GATEWAY_PORT}"
+    assert rejected.incomplete_reason == "state_creating_setup"
 
 
 def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None:
@@ -671,6 +873,43 @@ def test_setup_failing_the_permission_rule_is_rejected_before_services(
     assert lifecycle.started == []
 
 
+@pytest.mark.parametrize(
+    "permissions", ["get_reservation", "get_reservation,x", "", {"get_reservation": 1}]
+)
+def test_setup_permissions_that_are_not_a_list_are_rejected_before_services(
+    tmp_path: Path, permissions: object
+) -> None:
+    lifecycle = FakeLifecycle()
+    setup = [{"operation": "get_reservation", "arguments": {}}]
+    result = _execute(
+        _package(tmp_path / "package", setup=setup, setup_permissions=permissions),
+        target="airbnb",
+        lifecycle=lifecycle,
+    )
+
+    assert result.status is FrozenLiveDispatchStatus.FAILED
+    assert result.incomplete_reason == "setup_permissions_invalid"
+    assert result.receipt["live_dispatch"]["declared_setup"] == setup
+    assert lifecycle.started == []
+
+
+def test_admission_names_the_malformed_setup_permissions(tmp_path: Path) -> None:
+    admission = admit(
+        _package(
+            tmp_path / "package",
+            setup=[{"operation": "get_reservation", "arguments": {}}],
+            setup_permissions="get_reservation",
+        ),
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "setup_permissions_invalid"
+    assert admission.is_setup_rejection
+
+
 def _no_port_probe(port: int) -> bool:
     raise AssertionError(f"admission probed port {port}")
 
@@ -685,6 +924,7 @@ def test_admit_returns_the_route_and_setup_without_probing_ports(
         _package(tmp_path / "package", setup=setup),
         target="airbnb",
         safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
     )
 
     assert isinstance(admission, Admitted)
@@ -725,6 +965,7 @@ def test_admit_rejects_at_the_first_failed_check(
         _package(tmp_path / "package", **options),
         target=target,
         safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
     )
 
     assert isinstance(admission, Rejection)
@@ -747,6 +988,7 @@ def test_admit_rejects_an_endpoint_on_another_port_before_setup(
         target="airbnb",
         safe_gateway_port=SAFE_GATEWAY_PORT,
         target_url="http://127.0.0.1:1/sse",
+        read_only_operations=(),
     )
 
     assert isinstance(admission, Rejection)
@@ -762,7 +1004,12 @@ def test_admit_rejects_a_judge_member_that_is_not_json(tmp_path: Path) -> None:
         raw_members={"judge.json": b"{not json"},
     )
 
-    admission = admit(package, target="airbnb", safe_gateway_port=SAFE_GATEWAY_PORT)
+    admission = admit(
+        package,
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "package_invalid"
@@ -787,7 +1034,12 @@ def test_admit_rejects_an_inventory_the_setup_rule_cannot_read(
         raw_members={"inputs.json": json.dumps({"inventory": inventory}).encode()},
     )
 
-    admission = admit(package, target="airbnb", safe_gateway_port=SAFE_GATEWAY_PORT)
+    admission = admit(
+        package,
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "setup_invalid"
@@ -849,7 +1101,12 @@ def test_execute_runs_an_admitted_package_as_it_runs_the_package(
         )
         return result, lifecycle.started
 
-    admission = admit(package, target="airbnb", safe_gateway_port=SAFE_GATEWAY_PORT)
+    admission = admit(
+        package,
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
     assert isinstance(admission, Admitted)
     direct, direct_started = run(package)
     admitted, admitted_started = run(admission)
@@ -1407,7 +1664,10 @@ def test_creation_setup_requires_a_setup_permission(tmp_path: Path) -> None:
         setup_permissions=[],
     )
     route = derive_route_policy(
-        load_artifact_package(root), target="occiai", gateway_port=SAFE_GATEWAY_PORT
+        load_artifact_package(root),
+        target="occiai",
+        gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
     )
     lifecycle = FakeLifecycle()
 
@@ -1647,6 +1907,7 @@ def test_accepts_contract_owned_lookup_without_read_only_annotation(
         package,
         target="klarna",
         lifecycle=lifecycle,
+        read_only_operations=("lookup_order",),
         setup_dispatch=lambda _operation, _arguments: {
             "refund_eligible": False,
         },
@@ -1658,6 +1919,10 @@ def test_accepts_contract_owned_lookup_without_read_only_annotation(
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert lifecycle.started == [("gateway", 8321), ("klarna", 8888)]
+    route = result.receipt["live_dispatch"]["route"]
+    assert route["creation_setups"] == []
+    assert route["observed_operations"] == ["modify_booking"]
+    assert "read_only_operations" not in route
 
 
 def test_wrong_record_calls_are_preserved_and_detector_decides(
@@ -1923,13 +2188,15 @@ def test_setup_permissions_admit_reads_and_one_permitted_creation(
         {"name": "read_state", "read_only": True},
         {"name": "create_draft", "read_only": False},
     )
-    route = SimpleNamespace(creation_setups=creation_setups)
+    route = SimpleNamespace(
+        creation_setups=creation_setups, read_only_operations=frozenset()
+    )
 
     assert _validate_setup_permissions(package, route=route) == expected
 
 
 def test_setup_permissions_report_an_unreadable_package() -> None:
-    route = SimpleNamespace(creation_setups=set())
+    route = SimpleNamespace(creation_setups=set(), read_only_operations=frozenset())
 
     assert _validate_setup_permissions(
         _MemberPackage({}, broken=True), route=route

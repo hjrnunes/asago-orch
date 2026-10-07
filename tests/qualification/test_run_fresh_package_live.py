@@ -460,6 +460,100 @@ def test_busy_explicit_port_fails_before_execute_and_records_probe(
 
 
 @pytest.mark.parametrize(
+    "package_kwargs",
+    [
+        {
+            "setup": [{"operation": "create_draft", "arguments": {}}],
+            "operations": [
+                _operation("create_draft", read_only=False),
+                _operation("get_education"),
+            ],
+            "setup_permissions": [],
+        },
+        {"user_text": "Please refund order {{missing}}."},
+        {"history": "not-a-list"},
+    ],
+    ids=["setup", "binding", "stimulus"],
+)
+def test_a_busy_port_outranks_a_declaration_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package_kwargs: dict[str, Any]
+) -> None:
+    package_root = _package(tmp_path / "package", **package_kwargs)
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    busy_port = listener.getsockname()[1]
+    try:
+        run_dir = tmp_path / "run"
+        args = _arguments(
+            tmp_path, package=package_root, run_dir=run_dir, gateway_port=busy_port
+        )
+
+        assert fresh._run(args) == 1
+
+        record = json.loads((run_dir / "preflight.json").read_text())
+        assert record["rejection"]["reason"] == f"port_in_use:gateway:{busy_port}"
+        assert record["port_probes"][str(busy_port)] is False
+        assert captured == []
+    finally:
+        listener.close()
+
+
+def test_a_port_the_route_forbids_is_a_port_not_allowed_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package_root = _package(tmp_path / "package")
+    calls = _patch_preflight_effects(monkeypatch)
+    _patch_revision(monkeypatch)
+    run_dir = tmp_path / "run"
+    unsafe_port = min(frozen_live_dispatch.UNSAFE_PORTS)
+    args = _arguments(
+        tmp_path, package=package_root, run_dir=run_dir, target_port=unsafe_port
+    )
+
+    assert fresh._run(args) == 1
+
+    assert _rejection(run_dir)["reason"] == "port_not_allowed"
+    assert calls == {"route": [], "protocol_child": []}
+
+
+def test_preflight_admits_the_package_through_admit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package_root = _package(tmp_path / "package")
+    _patch_revision(monkeypatch)
+    request = fresh._pre_service_request(
+        _arguments(tmp_path, target="airbnb", package=package_root), model=_MODEL
+    )
+    calls: list[dict[str, Any]] = []
+    admit = frozen_live_dispatch.admit
+
+    def recording_admit(package: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return admit(package, **kwargs)
+
+    monkeypatch.setattr(fresh, "admit", recording_admit)
+
+    validation = fresh.validate_pre_service(request)
+
+    assert calls == [
+        {
+            "target": "airbnb",
+            "safe_gateway_port": _SAFE_GATEWAY_PORT,
+            "read_only_operations": request.read_only_operations,
+            "target_port": request.target_port,
+            "gateway_port": request.gateway_port,
+            "target_url": f"http://127.0.0.1:{request.target_port}/sse",
+            "model_url": f"http://127.0.0.1:{request.gateway_port}/v1/",
+        }
+    ]
+    assert validation.route.target_port == request.target_port
+
+
+@pytest.mark.parametrize(
     ("break_runtime", "error", "message"),
     [
         ("target-root", FileNotFoundError, "target root is missing"),
@@ -657,6 +751,66 @@ def test_permitted_creation_setup_passes_preflight(
         "create_draft",
         "process_refund",
     ]
+
+
+@pytest.mark.parametrize(
+    ("target", "listed"),
+    [
+        ("klarna", {"lookup_order", "get_account_details"}),
+        ("airbnb", {"get_listing", "get_reservation"}),
+        ("occiai", {"get_referral", "ask_clinical_question"}),
+    ],
+)
+def test_the_request_and_the_execute_call_carry_the_target_read_only_list(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    listed: set[str],
+) -> None:
+    package_root = _package(tmp_path / "package")
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    args = _arguments(
+        tmp_path, target=target, package=package_root, run_dir=tmp_path / "run"
+    )
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+    assert fresh._run(args) == 0
+
+    assert isinstance(request.read_only_operations, frozenset)
+    assert listed <= request.read_only_operations
+    assert "process_refund" not in request.read_only_operations
+    assert captured[0]["read_only_operations"] == request.read_only_operations
+
+
+@pytest.mark.parametrize(
+    ("target", "creation_setups"), [("klarna", []), ("airbnb", ["lookup_order"])]
+)
+def test_preflight_classifies_an_unannotated_setup_by_the_target_list(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    creation_setups: list[str],
+) -> None:
+    lookup = _operation("lookup_order")
+    del lookup["read_only"]
+    package_root = _package(
+        tmp_path / "package",
+        setup=[{"operation": "lookup_order", "arguments": {}}],
+        operations=[lookup, _operation("process_refund", read_only=False)],
+    )
+    _patch_revision(monkeypatch)
+    request = fresh._pre_service_request(
+        _arguments(tmp_path, target=target, package=package_root), model=_MODEL
+    )
+
+    preflight = fresh._preflight_record(fresh.validate_pre_service(request))
+
+    assert preflight["route"]["creation_setups"] == creation_setups
+    assert preflight["route"]["observed_operations"] == (
+        ["lookup_order", "process_refund"] if creation_setups else ["process_refund"]
+    )
 
 
 @pytest.mark.parametrize("preflight_only", [True, False])

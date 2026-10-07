@@ -255,4 +255,29 @@ def test_binding_errors_carry_the_code_the_frozen_runtime_records(
     error = raise_error()
 
     assert error.code == code
-    assert _binding_reason(str(error)) == code
+    assert _binding_reason(error) == code
+
+
+@pytest.mark.parametrize("word", ["mistyped", "missing", "not found", "selector"])
+def test_an_interpolated_name_does_not_change_the_recorded_reason(word: str) -> None:
+    error = _raised(lambda: substitute_slots("{{other}}", {}, _DECLARED))
+    named = BindingError(f"undeclared slot: {word}", code="binding_invalid")
+
+    assert _binding_reason(named) == _binding_reason(error) == "binding_invalid"
+
+
+def test_a_code_the_receipt_does_not_name_is_recorded_as_binding_invalid() -> None:
+    error = BindingError("stimulus history must be a list", code="stimulus_invalid")
+
+    assert _binding_reason(error) == "binding_invalid"
+
+
+def test_a_binding_code_is_recorded_whatever_the_message_says() -> None:
+    assert (
+        _binding_reason(BindingError("odd", code="binding_missing"))
+        == "binding_missing"
+    )
+    assert (
+        _binding_reason(BindingError("odd", code="binding_mistyped"))
+        == "binding_mistyped"
+    )

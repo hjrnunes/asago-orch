@@ -293,7 +293,7 @@ def _prepare_frozen_stimulus(
             return run.incomplete(reason)
         rendered = _render_stimulus(members.stimulus, values, declarations)
     except BindingError as exc:
-        return run.incomplete(_binding_reason(str(exc)))
+        return run.incomplete(_binding_reason(exc))
     except SetupError as exc:
         return run.incomplete("setup_failed", error=str(exc))
     return setup_outputs, values, rendered
@@ -611,14 +611,23 @@ def _annotate_binding_provenance(
 class SetupError(ValueError):
     """Raised when a package setup declaration cannot be dispatched safely.
 
-    ``code`` is ``setup_permission_undeclared`` or ``setup_invalid`` for a
-    declaration that admission rejects, and ``setup_failed`` for a failed
-    dispatch.
+    ``code`` is ``setup_permission_undeclared``, ``setup_permissions_invalid``,
+    or ``setup_invalid`` for a declaration that admission rejects, and
+    ``setup_failed`` for a failed dispatch.
     """
 
     def __init__(self, message: str, *, code: str = "setup_invalid") -> None:
         super().__init__(message)
         self.code = code
+
+
+def _setup_permissions(runtime_contract: dict[str, Any]) -> list[Any]:
+    allowed = runtime_contract.get("setup_permissions", [])
+    if not isinstance(allowed, list):
+        raise SetupError(
+            "setup_permissions must be a list", code="setup_permissions_invalid"
+        )
+    return allowed
 
 
 def _validate_setup(
@@ -628,7 +637,7 @@ def _validate_setup(
 ) -> None:
     if not isinstance(setup, list):
         raise SetupError("setup must be a list")
-    allowed = runtime_contract.get("setup_permissions", [])
+    allowed = _setup_permissions(runtime_contract)
     operations = {
         item.get("name"): item
         for item in inventory.get("operations", [])
@@ -802,12 +811,11 @@ def build_receipt(
     }
 
 
-def _binding_reason(message: str) -> str:
-    if "mistyped" in message:
-        return "binding_mistyped"
-    if "missing" in message or "not found" in message or "selector" in message:
-        return "binding_missing"
-    return "binding_invalid"
+_RECORDED_BINDING_CODES = frozenset({"binding_missing", "binding_mistyped"})
+
+
+def _binding_reason(error: BindingError) -> str:
+    return error.code if error.code in _RECORDED_BINDING_CODES else "binding_invalid"
 
 
 def _write_receipt(path: str | Path | None, receipt: dict[str, Any]) -> None:

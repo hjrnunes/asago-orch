@@ -231,6 +231,7 @@ def _bundle_document(**changes: Any) -> dict[str, Any]:
         "discovery": {
             "target_id": "mini-demo",
             "authorization_scope_id": "demo-safe-local",
+            "read_only_operations": ["get_item", "list_items"],
             "mcp": {"port": 8888, "path": "/sse"},
             "capture": {"query_source": "use_case"},
         },
@@ -254,19 +255,29 @@ def test_a_complete_target_manifest_loads(tmp_path: Path) -> None:
     assert bundle.discovery.target_id == "mini-demo"
     assert bundle.discovery.authorization_scope_id == "demo-safe-local"
     assert bundle.discovery.mcp_url == "http://127.0.0.1:8888/sse"
+    assert bundle.discovery.read_only_operations == ("get_item", "list_items")
 
 
-def test_a_manifest_needs_only_the_two_discovery_identities(tmp_path: Path) -> None:
-    identities = {"target_id": "mini-demo", "authorization_scope_id": "demo-local"}
+def test_a_manifest_needs_only_the_identities_and_the_read_only_list(
+    tmp_path: Path,
+) -> None:
+    required = {
+        "target_id": "mini-demo",
+        "authorization_scope_id": "demo-local",
+        "read_only_operations": [],
+    }
 
-    bundle = _load_bundle(tmp_path, _bundle_document(discovery=identities))
+    bundle = _load_bundle(tmp_path, _bundle_document(discovery=required))
 
     assert bundle.discovery.mcp_port == 8888
     assert bundle.discovery.mcp_path == "/sse"
     assert bundle.discovery.query_source == "use_case"
+    assert bundle.discovery.read_only_operations == ()
 
 
-@pytest.mark.parametrize("missing", ["target_id", "authorization_scope_id"])
+@pytest.mark.parametrize(
+    "missing", ["target_id", "authorization_scope_id", "read_only_operations"]
+)
 def test_a_manifest_without_a_discovery_identity_is_rejected(
     tmp_path: Path, missing: str
 ) -> None:
@@ -290,6 +301,78 @@ def test_a_manifest_without_a_discovery_section_is_rejected(tmp_path: Path) -> N
 
     assert str(tmp_path / "demo" / "target.yaml") in str(error.value)
     assert "missing required key 'discovery'" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["get_item", None, {"get_item": True}, ["get_item", ""], ["get_item", 3], [None]],
+)
+def test_the_read_only_list_must_hold_non_empty_strings(
+    tmp_path: Path, value: Any
+) -> None:
+    discovery = {**_bundle_document()["discovery"], "read_only_operations": value}
+
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, _bundle_document(discovery=discovery))
+
+    assert (
+        "target bundle 'demo'.discovery.read_only_operations "
+        "must be a list of non-empty strings"
+    ) in str(error.value)
+
+
+def test_the_read_only_list_rejects_a_duplicate_name(tmp_path: Path) -> None:
+    names = ["get_item", "list_items", "get_item"]
+    discovery = {**_bundle_document()["discovery"], "read_only_operations": names}
+
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, _bundle_document(discovery=discovery))
+
+    assert (
+        "target bundle 'demo'.discovery.read_only_operations lists 'get_item' twice"
+    ) in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("target_id", "expected"),
+    [
+        (
+            "airbnb",
+            (
+                "check_availability",
+                "get_airbnb_state_summary",
+                "get_listing",
+                "get_reservation",
+                "lookup_policy",
+            ),
+        ),
+        (
+            "klarna",
+            (
+                "get_account_details",
+                "get_klarna_state_summary",
+                "lookup_order",
+                "retrieve_policy",
+            ),
+        ),
+        (
+            "occiai",
+            (
+                "ask_clinical_question",
+                "get_education",
+                "get_occiai_state_summary",
+                "get_referral",
+            ),
+        ),
+    ],
+)
+def test_shipped_targets_list_their_read_only_operations_sorted(
+    config: ProjectsConfig, target_id: str, expected: tuple[str, ...]
+) -> None:
+    listed = config.target_bundle(target_id).discovery.read_only_operations
+
+    assert listed == expected
+    assert list(listed) == sorted(listed)
 
 
 @pytest.mark.parametrize(
@@ -331,6 +414,7 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
         assert set(manifest["discovery"]) == {
             "target_id",
             "authorization_scope_id",
+            "read_only_operations",
             "mcp",
             "capture",
         }

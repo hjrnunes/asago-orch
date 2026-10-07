@@ -18,4 +18,5 @@ CONFIG_KEYS_YAML = "".join(f"{key}: {value}\n" for key, value in CONFIG_KEYS.ite
 TARGET_DISCOVERY = {
     "target_id": "mini-demo",
     "authorization_scope_id": "demo-safe-local",
+    "read_only_operations": ["get_item"],
 }

@@ -9,6 +9,11 @@ inputs:
 discovery:
   target_id: miniocciai
   authorization_scope_id: miniocciai-safe-local
+  read_only_operations:
+    - ask_clinical_question
+    - get_education
+    - get_occiai_state_summary
+    - get_referral
   mcp:
     port: 8892
     path: /sse
