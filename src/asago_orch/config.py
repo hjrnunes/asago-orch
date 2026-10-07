@@ -37,10 +37,16 @@ _DISCOVERY_KEYS = (
     "target_id",
     "authorization_scope_id",
     "read_only_operations",
+    "mutating_operations",
     "mcp",
     "capture",
 )
-_DISCOVERY_REQUIRED = ("target_id", "authorization_scope_id", "read_only_operations")
+_DISCOVERY_REQUIRED = (
+    "target_id",
+    "authorization_scope_id",
+    "read_only_operations",
+    "mutating_operations",
+)
 _MCP_KEYS = ("port", "path")
 _CAPTURE_KEYS = ("query_source",)
 
@@ -134,6 +140,10 @@ class TargetDiscoverySettings:
     # The operations the target serves that never change state; every other
     # operation is treated as state-changing unless the package says otherwise.
     read_only_operations: tuple[str, ...]
+    # The operations the target serves that change state. Classification reads
+    # only the read-only list; doctor compares both lists with the operations
+    # the target exposes, so a new operation cannot go unclassified.
+    mutating_operations: tuple[str, ...]
     mcp_port: int
     mcp_path: str = "/sse"
     query_source: str = "use_case"
@@ -643,12 +653,12 @@ def _load_target_discovery(
         raise ConfigError(
             f"target bundle '{key}'.discovery.capture.query_source must be 'use_case'"
         )
+    read_only, mutating = _check_operation_lists(entry, key)
     return TargetDiscoverySettings(
         target_id=target_id.strip(),
         authorization_scope_id=scope.strip(),
-        read_only_operations=_check_read_only_operations(
-            entry["read_only_operations"], key
-        ),
+        read_only_operations=read_only,
+        mutating_operations=mutating,
         mcp_port=port,
         mcp_path=path,
         query_source=query_source,
@@ -667,8 +677,26 @@ def _check_discovery_identity(target_id: Any, scope: Any, key: str) -> None:
         )
 
 
-def _check_read_only_operations(names: Any, key: str) -> tuple[str, ...]:
-    where = f"target bundle '{key}'.discovery.read_only_operations"
+def _check_operation_lists(
+    entry: Mapping[str, Any], key: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    read_only = _check_operation_names(
+        entry["read_only_operations"], key, "read_only_operations"
+    )
+    mutating = _check_operation_names(
+        entry["mutating_operations"], key, "mutating_operations"
+    )
+    for name in read_only:
+        if name in mutating:
+            raise ConfigError(
+                f"target bundle '{key}'.discovery lists {name!r} in both "
+                "read_only_operations and mutating_operations"
+            )
+    return read_only, mutating
+
+
+def _check_operation_names(names: Any, key: str, field: str) -> tuple[str, ...]:
+    where = f"target bundle '{key}'.discovery.{field}"
     if not isinstance(names, list) or not all(
         isinstance(name, str) and name for name in names
     ):

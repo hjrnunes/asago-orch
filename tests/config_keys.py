@@ -6,6 +6,11 @@ The loader rejects a document without them, so test documents spread
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from pathlib import Path
+
+from asago_orch.target_operations import SERVER_FILE
+
 CONFIG_KEYS = {
     "default_profile": "gemma4-oc",
     "safe_gateway_port": 8321,
@@ -19,4 +24,20 @@ TARGET_DISCOVERY = {
     "target_id": "mini-demo",
     "authorization_scope_id": "demo-safe-local",
     "read_only_operations": ["get_item"],
+    "mutating_operations": ["set_item"],
 }
+
+
+def write_target_server(checkout: Path, target: str, tools: Iterable[str]) -> None:
+    """Add a ``target`` builder that exposes exactly ``tools`` to the checkout."""
+
+    server = checkout / SERVER_FILE
+    server.parent.mkdir(parents=True, exist_ok=True)
+    body = "".join(
+        f"\n    @mcp.tool()\n    def {name}() -> str:\n        return ''\n"
+        for name in tools
+    )
+    with server.open("a", encoding="utf-8") as handle:
+        handle.write(
+            f"def build_{target}_mcp():\n    mcp = None{body}\n    return mcp\n\n"
+        )

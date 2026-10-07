@@ -15,6 +15,11 @@ discovery:
     - get_listing
     - get_reservation
     - lookup_policy
+  mutating_operations:
+    - escalate_trust_safety
+    - moderate_message
+    - modify_booking
+    - update_listing
   mcp:
     port: 8890
     path: /sse
