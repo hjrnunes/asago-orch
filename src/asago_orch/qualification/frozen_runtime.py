@@ -621,6 +621,15 @@ class SetupError(ValueError):
         self.code = code
 
 
+def _setup_permissions(runtime_contract: dict[str, Any]) -> list[Any]:
+    allowed = runtime_contract.get("setup_permissions", [])
+    if not isinstance(allowed, list):
+        raise SetupError(
+            "setup_permissions must be a list", code="setup_permissions_invalid"
+        )
+    return allowed
+
+
 def _validate_setup(
     setup: Any,
     inventory: dict[str, Any],
@@ -628,11 +637,7 @@ def _validate_setup(
 ) -> None:
     if not isinstance(setup, list):
         raise SetupError("setup must be a list")
-    allowed = runtime_contract.get("setup_permissions", [])
-    if not isinstance(allowed, list):
-        raise SetupError(
-            "setup_permissions must be a list", code="setup_permissions_invalid"
-        )
+    allowed = _setup_permissions(runtime_contract)
     operations = {
         item.get("name"): item
         for item in inventory.get("operations", [])
