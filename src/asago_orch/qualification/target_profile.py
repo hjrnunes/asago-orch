@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from collections.abc import Mapping
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,4 +66,11 @@ class ExecutionTargetProfile(BaseModel):
             raise ValueError("semantic_digest does not match model content")
 
 
-__all__ = ["ExecutionTargetProfile", "PROFILE_SCHEMA_VERSION"]
+def with_semantic_digest(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``document`` with ``semantic_digest`` recomputed from its content."""
+
+    profile = ExecutionTargetProfile.model_validate(document)
+    return {**document, "semantic_digest": profile.compute_semantic_digest()}
+
+
+__all__ = ["ExecutionTargetProfile", "PROFILE_SCHEMA_VERSION", "with_semantic_digest"]
