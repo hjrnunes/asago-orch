@@ -611,9 +611,9 @@ def _annotate_binding_provenance(
 class SetupError(ValueError):
     """Raised when a package setup declaration cannot be dispatched safely.
 
-    ``code`` is ``setup_permission_undeclared`` or ``setup_invalid`` for a
-    declaration that admission rejects, and ``setup_failed`` for a failed
-    dispatch.
+    ``code`` is ``setup_permission_undeclared``, ``setup_permissions_invalid``,
+    or ``setup_invalid`` for a declaration that admission rejects, and
+    ``setup_failed`` for a failed dispatch.
     """
 
     def __init__(self, message: str, *, code: str = "setup_invalid") -> None:
@@ -629,6 +629,10 @@ def _validate_setup(
     if not isinstance(setup, list):
         raise SetupError("setup must be a list")
     allowed = runtime_contract.get("setup_permissions", [])
+    if not isinstance(allowed, list):
+        raise SetupError(
+            "setup_permissions must be a list", code="setup_permissions_invalid"
+        )
     operations = {
         item.get("name"): item
         for item in inventory.get("operations", [])

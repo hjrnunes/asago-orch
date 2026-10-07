@@ -879,6 +879,32 @@ def test_setup_validation_errors_carry_an_admission_code(
 
 
 @pytest.mark.parametrize(
+    "permissions",
+    ["prepare", "prepare,audit", "", None, {"prepare": True}, 3],
+)
+@pytest.mark.parametrize("setup", [[], [{"operation": "prepare"}]])
+def test_setup_permissions_that_are_not_a_list_are_a_setup_rejection(
+    setup: list[dict[str, str]], permissions: object
+) -> None:
+    inventory = {"operations": [{"name": "prepare"}]}
+
+    with pytest.raises(SetupError, match="setup_permissions must be a list") as error:
+        _validate_setup(setup, inventory, {"setup_permissions": permissions})
+
+    assert error.value.code == "setup_permissions_invalid"
+
+
+def test_absent_setup_permissions_permit_nothing() -> None:
+    inventory = {"operations": [{"name": "prepare"}]}
+
+    _validate_setup([], inventory, {})
+    with pytest.raises(SetupError) as error:
+        _validate_setup([{"operation": "prepare"}], inventory, {})
+
+    assert error.value.code == "setup_permission_undeclared"
+
+
+@pytest.mark.parametrize(
     ("setup_dispatch", "result"),
     [(None, None), ("raise", None), ("list", ["x"])],
 )

@@ -81,7 +81,7 @@ def _package(
     bindings: list[dict[str, Any]] | None = None,
     user_text: str = "change RES-201 dates",
     claim_level: str | None = "command_attempt",
-    setup_permissions: list[str] | None = None,
+    setup_permissions: Any = None,
     write_operations: tuple[str, ...] = ("modify_booking",),
     read_operations: tuple[str, ...] = (),
     runtime_target_domain: str | None = None,
@@ -862,6 +862,43 @@ def test_setup_failing_the_permission_rule_is_rejected_before_services(
     assert result.incomplete_reason == reason
     assert result.receipt["live_dispatch"]["declared_setup"] == setup
     assert lifecycle.started == []
+
+
+@pytest.mark.parametrize(
+    "permissions", ["get_reservation", "get_reservation,x", "", {"get_reservation": 1}]
+)
+def test_setup_permissions_that_are_not_a_list_are_rejected_before_services(
+    tmp_path: Path, permissions: object
+) -> None:
+    lifecycle = FakeLifecycle()
+    setup = [{"operation": "get_reservation", "arguments": {}}]
+    result = _execute(
+        _package(tmp_path / "package", setup=setup, setup_permissions=permissions),
+        target="airbnb",
+        lifecycle=lifecycle,
+    )
+
+    assert result.status is FrozenLiveDispatchStatus.FAILED
+    assert result.incomplete_reason == "setup_permissions_invalid"
+    assert result.receipt["live_dispatch"]["declared_setup"] == setup
+    assert lifecycle.started == []
+
+
+def test_admission_names_the_malformed_setup_permissions(tmp_path: Path) -> None:
+    admission = admit(
+        _package(
+            tmp_path / "package",
+            setup=[{"operation": "get_reservation", "arguments": {}}],
+            setup_permissions="get_reservation",
+        ),
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "setup_permissions_invalid"
+    assert admission.is_setup_rejection
 
 
 def _no_port_probe(port: int) -> bool:
