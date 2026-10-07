@@ -156,8 +156,6 @@ class LegacyStage:
         return declared(stage) if callable(declared) else None
 
     def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
-        from asago_orch.run.execute import ExecuteError
-
         def recorded() -> Any:
             return ledger.stage(stage.id)
 
@@ -170,18 +168,6 @@ class LegacyStage:
                     items=tuple(items), subprocesses=tuple(recorded().subprocesses)
                 ),
                 interrupted=exc,
-            ) from exc
-        except ExecuteError as exc:
-            raise StageFailure(
-                StageResult(
-                    items=tuple(recorded().items),
-                    failure=Failure(
-                        exc.kind,
-                        str(exc),
-                        fields=exc.failure_fields(),
-                        signature=exc.failure_signature(),
-                    ),
-                )
             ) from exc
         except Exception as exc:  # noqa: BLE001 - stage boundary
             raise StageFailure(
