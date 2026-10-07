@@ -32,6 +32,11 @@ TARGET_INPUT_KEYS = (
     "runtime_contract",
 )
 
+_MANIFEST_KEYS = ("schema_version", "target", "inputs", "discovery")
+_DISCOVERY_KEYS = ("target_id", "authorization_scope_id", "mcp", "capture")
+_MCP_KEYS = ("port", "path")
+_CAPTURE_KEYS = ("query_source",)
+
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
 
@@ -150,7 +155,7 @@ class TargetBundle:
         manifest = bundle_root / "target.yaml"
         entry = _read_target_manifest(manifest, key)
         raw_inputs = _as_mapping(entry.get("inputs"), f"target bundle '{key}'.inputs")
-        _check_target_input_keys(raw_inputs, key)
+        _check_target_input_keys(raw_inputs, key, manifest)
         inputs = {
             input_key: _target_input_path(root, raw_inputs[input_key], key, input_key)
             for input_key in TARGET_INPUT_KEYS
@@ -158,6 +163,7 @@ class TargetBundle:
         discovery = _load_target_discovery(
             entry.get("discovery"),
             key=key,
+            manifest=manifest,
         )
         return cls(
             key=key,
@@ -525,20 +531,44 @@ def _read_target_manifest(manifest: Path, key: str) -> dict[str, Any]:
         raise ConfigError(
             f"target bundle '{key}' manifest target does not match its id"
         )
+    _reject_unknown_keys(entry, _MANIFEST_KEYS, "top level", key, manifest)
     return entry
 
 
-def _check_target_input_keys(raw_inputs: Mapping[str, Any], key: str) -> None:
+def _reject_unknown_keys(
+    section: Mapping[str, Any],
+    allowed: Iterable[str],
+    where: str,
+    key: str,
+    manifest: Path,
+) -> None:
+    """Fail on the first key of one manifest section that the schema omits."""
+
+    unknown = sorted(set(section) - set(allowed))
+    if unknown:
+        raise ConfigError(
+            f"target bundle '{key}' ({manifest}): unknown key {unknown[0]!r} in {where}"
+        )
+
+
+def _require_key(
+    section: Mapping[str, Any], name: str, path: str, key: str, manifest: Path
+) -> None:
+    if name not in section:
+        raise ConfigError(
+            f"target bundle '{key}' ({manifest}): missing required key {path!r}"
+        )
+
+
+def _check_target_input_keys(
+    raw_inputs: Mapping[str, Any], key: str, manifest: Path
+) -> None:
     missing = [name for name in TARGET_INPUT_KEYS if name not in raw_inputs]
     if missing:
         raise ConfigError(
             f"target bundle '{key}' is missing inputs: {', '.join(missing)}"
         )
-    unknown = sorted(set(raw_inputs) - set(TARGET_INPUT_KEYS))
-    if unknown:
-        raise ConfigError(
-            f"target bundle '{key}' has unknown inputs: {', '.join(unknown)}"
-        )
+    _reject_unknown_keys(raw_inputs, TARGET_INPUT_KEYS, "inputs", key, manifest)
 
 
 def _target_input_path(root: Path, raw_path: Any, key: str, input_key: str) -> Path:
@@ -567,20 +597,19 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     return value
 
 
-def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
+def _load_target_discovery(
+    raw: Any, *, key: str, manifest: Path
+) -> TargetDiscoverySettings:
     """Load and validate one target's non-secret discovery settings."""
 
-    defaults = {
-        "target_id": f"mini{key}",
-        "authorization_scope_id": (
-            "local-test" if key == "klarna" else f"mini{key}-safe-local"
-        ),
-        "mcp_port": SAFE_TARGET_PORTS.get(key),
-    }
-    entry = _as_mapping(
-        raw if raw is not None else {},
-        f"target bundle '{key}'.discovery",
-    )
+    if raw is None:
+        raise ConfigError(
+            f"target bundle '{key}' ({manifest}): missing required key 'discovery'"
+        )
+    entry = _as_mapping(raw, f"target bundle '{key}'.discovery")
+    _reject_unknown_keys(entry, _DISCOVERY_KEYS, "discovery", key, manifest)
+    for name in ("target_id", "authorization_scope_id"):
+        _require_key(entry, name, f"discovery.{name}", key, manifest)
     mcp = _as_mapping(
         entry.get("mcp", {}),
         f"target bundle '{key}'.discovery.mcp",
@@ -590,9 +619,11 @@ def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
         f"target bundle '{key}'.discovery.capture",
     )
 
-    target_id = entry.get("target_id", defaults["target_id"])
-    scope = entry.get("authorization_scope_id", defaults["authorization_scope_id"])
-    port = mcp.get("port", defaults["mcp_port"] or 8888)
+    _reject_unknown_keys(mcp, _MCP_KEYS, "discovery.mcp", key, manifest)
+    _reject_unknown_keys(capture, _CAPTURE_KEYS, "discovery.capture", key, manifest)
+    target_id = entry["target_id"]
+    scope = entry["authorization_scope_id"]
+    port = mcp.get("port", SAFE_TARGET_PORTS.get(key, 8888))
     path = mcp.get("path", "/sse")
     query_source = capture.get("query_source", "use_case")
     _check_discovery_identity(target_id, scope, key)
