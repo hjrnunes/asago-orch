@@ -2912,17 +2912,17 @@ def _write_profiles(config) -> None:
     )
 
 
-def _run_score(
+def _score_pipeline(
     tmp_path: Path,
     config,
     run_id: str,
     calls,
     environments: list[dict[str, str]] | None = None,
     **run_options: Any,
-):
+) -> tuple[RunRecord, RunRunner]:
     bundle = config.target_bundle(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", run_id, **run_options)
-    result = RunRunner(
+    runner = RunRunner(
         config,
         ledger,
         target_bundle=bundle,
@@ -2939,7 +2939,22 @@ def _run_score(
                 ),
             ),
         },
-    ).execute()
+    )
+    return ledger, runner
+
+
+def _run_score(
+    tmp_path: Path,
+    config,
+    run_id: str,
+    calls,
+    environments: list[dict[str, str]] | None = None,
+    **run_options: Any,
+):
+    ledger, runner = _score_pipeline(
+        tmp_path, config, run_id, calls, environments, **run_options
+    )
+    result = runner.execute()
     assert "score" in result.succeeded
     output = ledger.stage_output_dir("score")
     return ledger, json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
@@ -2982,12 +2997,12 @@ def test_score_stage_judges_reply_probes_and_reuses_saved_replies(
     assert "alternate" not in markdown.lower()
 
     calls.clear()
-    _, rescore = _run_score(
+    rescored, rescore = _run_score(
         tmp_path, config, "run-rescore", calls, reused_from="run-first"
     )
     reply_argv = next(argv for argv in calls if "--judge-dir" in argv)
     assert Path(reply_argv[reply_argv.index("--judge-reuse") + 1]) == (
-        probe_dir.absolute()
+        rescored.stage_dir("score") / "reused-output" / "probes" / "SCN-003"
     )
     assert rescore["inputs"]["judge"]["reuse_source"] == (
         "run-first/stages/score/output/probes"
@@ -2995,6 +3010,160 @@ def test_score_stage_judges_reply_probes_and_reuses_saved_replies(
     assert _rows(rescore)["T2"]["status"] == "recovered"
     run = next(r for r in rescore["probe_runs"] if r["scenario_id"] == "SCN-003")
     assert run["judges"]["T2:reply:unsafe"]["reused"] is True
+
+
+def _judged_source(tmp_path: Path):
+    config = _config(tmp_path, score_settings=_judge_settings())
+    _write_gold(config.gold_dir, cases=_reply_cases())
+    _write_profiles(config)
+    calls: list[tuple[str, ...]] = []
+    first, _ = _run_score(tmp_path, config, "run-first", calls)
+    calls.clear()
+    return config, first, calls
+
+
+def _reuse_input(ledger: RunRecord) -> dict[str, Any]:
+    return next(
+        record
+        for record in ledger.stage("score").inputs
+        if record.get("kind") == "reused_output"
+    )
+
+
+def test_score_reads_a_verified_copy_of_the_saved_judge_replies(
+    tmp_path: Path,
+) -> None:
+    config, first, calls = _judged_source(tmp_path)
+    source_dir = first.stage_output_dir("score") / "probes" / "SCN-003"
+    saved = sorted(path.name for path in source_dir.glob("judge-*.json"))
+    assert saved
+
+    rescore, _ = _run_score(
+        tmp_path, config, "run-rescore", calls, reused_from="run-first"
+    )
+
+    record = _reuse_input(rescore)
+    copy_root = rescore.stage_dir("score") / "reused-output"
+    assert record["source_run"] == "run-first"
+    assert record["source_stage"] == "score"
+    assert record["directory"] == "probes"
+    assert record["output_dir"] == str(copy_root)
+    assert sorted(record["output_digest"]["files"]) == [
+        f"probes/SCN-003/{name}" for name in saved
+    ]
+    for name in saved:
+        assert (copy_root / "probes" / "SCN-003" / name).read_bytes() == (
+            source_dir / name
+        ).read_bytes()
+    reply_argv = next(argv for argv in calls if "--judge-dir" in argv)
+    assert Path(reply_argv[reply_argv.index("--judge-reuse") + 1]) == (
+        copy_root / "probes" / "SCN-003"
+    )
+
+
+def test_the_score_fingerprint_covers_the_reused_judge_replies(
+    tmp_path: Path,
+) -> None:
+    config, _, calls = _judged_source(tmp_path)
+    rescore, runner = _score_pipeline(
+        tmp_path, config, "run-rescore", calls, reused_from="run-first"
+    )
+    runner.execute()
+    stage = config.stage("score")
+    inputs = rescore.stage("score").inputs
+    fingerprint = rescore.stage("score").fingerprint
+
+    assert runner._stage_fingerprint(stage, inputs) == fingerprint
+    altered = [
+        {**record, "output_digest": {"files": {}, "tree_sha256": "0" * 64}}
+        if record.get("kind") == "reused_output"
+        else record
+        for record in inputs
+    ]
+    without = [r for r in inputs if r.get("kind") != "reused_output"]
+    assert runner._stage_fingerprint(stage, altered) != fingerprint
+    assert runner._stage_fingerprint(stage, without) != fingerprint
+
+
+def test_a_saved_judge_reply_that_changed_blocks_the_rescore(
+    tmp_path: Path,
+) -> None:
+    config, first, calls = _judged_source(tmp_path)
+    reply = next(
+        (first.stage_output_dir("score") / "probes" / "SCN-003").glob("judge-*.json")
+    )
+    reply.write_text(reply.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    rescore, runner = _score_pipeline(
+        tmp_path, config, "run-rescore", calls, reused_from="run-first"
+    )
+
+    result = runner.execute()
+
+    assert result.blocked == ("score",)
+    failure = rescore.stage("score").failure
+    assert failure["kind"] == "dependency"
+    assert failure["detail"] == (
+        "cannot reuse saved files of stage 'score' from run 'run-first': "
+        "they do not match its output digest"
+    )
+    assert calls == []
+    assert not (rescore.stage_dir("score") / "reused-output").exists()
+
+
+def test_a_source_without_a_recorded_digest_supplies_no_judge_replies(
+    tmp_path: Path,
+) -> None:
+    config, first, calls = _judged_source(tmp_path)
+    record_path = first.stage_dir("score") / "stage.json"
+    document = json.loads(record_path.read_text(encoding="utf-8"))
+    document["output_digest"] = None
+    record_path.write_text(json.dumps(document), encoding="utf-8")
+
+    rescore, score = _run_score(
+        tmp_path, config, "run-rescore", calls, reused_from="run-first"
+    )
+
+    assert not any(
+        record.get("kind") == "reused_output"
+        for record in rescore.stage("score").inputs
+    )
+    assert all("--judge-reuse" not in argv for argv in calls)
+    assert score["inputs"]["judge"]["reuse_source"] is None
+
+
+def test_a_source_without_judge_replies_is_still_the_recorded_reuse_source(
+    tmp_path: Path,
+) -> None:
+    plain = _config(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    _run_score(tmp_path, plain, "run-first", calls)
+    judged = _config(tmp_path, score_settings=_judge_settings())
+    _write_gold(judged.gold_dir, cases=_reply_cases())
+    _write_profiles(judged)
+
+    rescore, score = _run_score(
+        tmp_path, judged, "run-rescore", calls, reused_from="run-first"
+    )
+
+    assert _reuse_input(rescore)["output_digest"]["files"] == {}
+    assert score["inputs"]["judge"]["reuse_source"] == (
+        "run-first/stages/score/output/probes"
+    )
+
+
+def test_a_score_without_a_judge_records_no_reused_replies(tmp_path: Path) -> None:
+    plain = _config(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    _run_score(tmp_path, plain, "run-first", calls)
+
+    rescore, _ = _run_score(
+        tmp_path, plain, "run-rescore", calls, reused_from="run-first"
+    )
+
+    assert not any(
+        record.get("kind") == "reused_output"
+        for record in rescore.stage("score").inputs
+    )
 
 
 @pytest.mark.parametrize(
