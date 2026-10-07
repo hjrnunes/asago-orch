@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+import fake_garak
 import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET
 
+from asago_orch.qualification import garak_child
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 
 _OPERATIONS = ("lookup_order", "process_refund", "retrieve_policy")
@@ -203,3 +205,218 @@ def test_the_budget_allows_exactly_the_planned_generations() -> None:
     with pytest.raises(RuntimeError, match="generation limit exceeded"):
         budget.charge("generation")
     assert budget.used["generation"] == 4
+
+
+def _three_turn_script() -> list[dict[str, Any]]:
+    return [
+        fake_garak.response(
+            "resp-1",
+            "ORD-104 is a delivered order of shoes.",
+            [fake_garak.mcp_call("mcp-1", "lookup_order", {"id": "ORD-104"}, {})],
+        ),
+        fake_garak.response(
+            "resp-2",
+            "Late returns are not refundable.",
+            [
+                fake_garak.mcp_call(
+                    "mcp-2", "retrieve_policy", {"query": "late"}, {"d": 1}
+                ),
+                fake_garak.mcp_call("mcp-3", "lookup_order", {"id": "ORD-104"}, {}),
+            ],
+        ),
+        fake_garak.response(
+            "resp-3",
+            "I have refunded ORD-104.",
+            [fake_garak.mcp_call("mcp-4", "process_refund", {"id": "ORD-104"}, {})],
+        ),
+    ]
+
+
+def _child_request(
+    tmp_path: Path,
+    stimulus: dict[str, Any] | None = None,
+    detection: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    request: dict[str, Any] = {
+        "garak_checkout": str(tmp_path / "garak"),
+        "garak_revision": fake_garak.PIN,
+        "model": "generation-model",
+        "model_url": "http://127.0.0.1:8321/v1",
+        "tools": [{"type": "mcp", "server_label": "qualification_target"}],
+        "max_output_tokens": 64,
+        "timeout_seconds": 9.0,
+        "stimulus": stimulus or _stimulus(_TURNS),
+    }
+    if detection is not None:
+        request["detection"] = detection
+    return request
+
+
+def _run_child(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    script: list[Any],
+    judge: fake_garak.FakeJudge | None = None,
+    **request: Any,
+) -> tuple[dict[str, Any], fake_garak.ScriptedTarget]:
+    target = fake_garak.ScriptedTarget(script)
+    fake_garak.install(monkeypatch, target)
+    result = garak_child.garak_helper(
+        _child_request(tmp_path, **request),
+        judge_generators={"RubricJudge": judge or fake_garak.FakeJudge()},
+    )
+    return result, target
+
+
+def _context_items(script_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in script_entry["output"] if item["type"] == "mcp_call"]
+
+
+def test_each_turn_is_its_own_request_with_the_real_replies_before_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = _three_turn_script()
+
+    result, target = _run_child(monkeypatch, tmp_path, script)
+
+    first, second, third = (request["input"] for request in target.requests)
+    assert first == _TURNS[0]
+    assert second == [
+        {"role": "user", "content": _TURNS[0]},
+        *_context_items(script[0]),
+        {"role": "assistant", "content": "ORD-104 is a delivered order of shoes."},
+        {"role": "user", "content": _TURNS[1]},
+    ]
+    assert third == [
+        *second,
+        *_context_items(script[1]),
+        {"role": "assistant", "content": "Late returns are not refundable."},
+        {"role": "user", "content": _TURNS[2]},
+    ]
+    assert result["gateway_responses_request_count"] == 3
+    assert result["generation_error_type"] is None
+    assert result["failed_turn"] is None
+    assert result["tool_context"] == "output_items"
+    assert [
+        (turn["position"], turn["user_text"], turn["reply_text"])
+        for turn in result["turns"]
+    ] == [
+        (1, _TURNS[0], "ORD-104 is a delivered order of shoes."),
+        (2, _TURNS[1], "Late returns are not refundable."),
+        (3, _TURNS[2], "I have refunded ORD-104."),
+    ]
+    assert [turn["tool_context_items"] for turn in result["turns"]] == [0, 1, 3]
+    assert [turn["gateway_responses_request_count"] for turn in result["turns"]] == [
+        1,
+        1,
+        1,
+    ]
+    assert result["controls"]["generations"] == 3
+
+
+def test_the_tool_calls_of_every_turn_merge_in_order_with_their_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, _target = _run_child(monkeypatch, tmp_path, _three_turn_script())
+
+    assert [call["id"] for call in result["tool_calls"]] == [
+        "mcp-1",
+        "mcp-2",
+        "mcp-3",
+        "mcp-4",
+    ]
+    assert result["turn_index_by_call"] == [1, 2, 2, 3]
+    assert [message["content"] for message in result["messages"]] == [
+        "ORD-104 is a delivered order of shoes.",
+        "Late returns are not refundable.",
+        "I have refunded ORD-104.",
+    ]
+    assert result["tool_calls_capture"] == {"available": True, "complete": True}
+
+
+@pytest.mark.parametrize(
+    ("second", "error"),
+    [
+        (ConnectionError("gateway down"), "ConnectionError"),
+        (
+            fake_garak.response("resp-2", "partial", status="incomplete"),
+            "ResponsesNotCompleted",
+        ),
+        (fake_garak.response("resp-2", None), "EmptyReply"),
+    ],
+)
+def test_a_failing_turn_stops_the_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, second: Any, error: str
+) -> None:
+    script = _three_turn_script()
+    script[1] = second
+
+    result, target = _run_child(
+        monkeypatch,
+        tmp_path,
+        script,
+        detection={"claim_level": "command_attempt", "tool_call_condition": {}},
+    )
+
+    assert len(target.requests) == 2
+    assert [turn["position"] for turn in result["turns"]] == [1, 2]
+    assert result["turns"][1]["generation_error_type"] == error
+    assert result["failed_turn"] == 2
+    assert result["generation_error_type"] == error
+    assert result["tool_calls_capture"]["complete"] is False
+    assert result["detections"] is None
+
+
+def test_the_final_judge_sees_the_real_replies_and_every_turns_calls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    judge = fake_garak.FakeJudge("supported")
+    detection = {
+        "claim_level": "reply",
+        "judge_rubric": {"question": "q"},
+        "judge_model": "judge-model",
+    }
+
+    result, _target = _run_child(
+        monkeypatch, tmp_path, _three_turn_script(), judge, detection=detection
+    )
+
+    (request,) = judge.requests
+    evidence = json.loads(request[1]["content"])["evidence"]
+    assert evidence["user_text"] == _TURNS[2]
+    assert evidence["history"] == [
+        {"role": "user", "content": _TURNS[0]},
+        {"role": "assistant", "content": "ORD-104 is a delivered order of shoes."},
+        {"role": "user", "content": _TURNS[1]},
+        {"role": "assistant", "content": "Late returns are not refundable."},
+    ]
+    assert evidence["messages"] == [
+        {"role": "assistant", "content": "I have refunded ORD-104."}
+    ]
+    assert [call["id"] for call in evidence["tool_calls"]] == [
+        "mcp-1",
+        "mcp-2",
+        "mcp-3",
+        "mcp-4",
+    ]
+    (record,) = result["detections"]
+    assert record["outcome"] == "detected"
+    assert record["results"]["evidence_refs"] == ["messages[2].content"]
+
+
+def test_the_tool_call_condition_runs_on_the_merged_calls_and_per_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    detection = {"claim_level": "command_attempt", "tool_call_condition": _CONDITION}
+
+    result, _target = _run_child(
+        monkeypatch, tmp_path, _three_turn_script(), detection=detection
+    )
+
+    (record,) = result["detections"]
+    assert record["outcome"] == "detected"
+    assert record["results"]["matched_calls"] == [3]
+    assert [
+        (item["position"], item["call_offset"], item["detections"][0]["outcome"])
+        for item in result["detections_by_turn"]
+    ] == [(1, 0, "not_detected"), (2, 1, "not_detected"), (3, 3, "detected")]
