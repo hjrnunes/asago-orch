@@ -14,7 +14,7 @@ import json
 import os
 import re
 import signal
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -114,6 +114,9 @@ class LiveRoutePolicy:
     # records calls to any of them.
     observed_operations: tuple[str, ...] = ()
     generation_tools: tuple[str, ...] = ()
+    # The target's read-only operation names: the route's setup policy reads
+    # them again, and the route record leaves them out.
+    read_only_operations: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -256,10 +259,13 @@ def derive_route_policy(
     *,
     target: str,
     gateway_port: int,
+    read_only_operations: Collection[str],
     target_port: int | None = None,
 ) -> LiveRoutePolicy:
     """Build the live route from the chosen target and the package declarations.
 
+    ``read_only_operations`` lists the target's read-only operation names; an
+    operation the package does not annotate and the list omits is not read-only.
     Raises ``ValueError`` for a target outside the allowlist and
     ``RouteDerivationError`` for a package the runtime cannot observe.
     """
@@ -272,7 +278,10 @@ def derive_route_policy(
     observation_level = package_observation_level(package)
     max_semantic_judge = package_semantic_judge_limit(package)
     operations = package_operations(package)
-    writes = sorted(item["name"] for item in operations if not _is_read_only(item))
+    read_only = frozenset(read_only_operations)
+    writes = sorted(
+        item["name"] for item in operations if not _is_read_only(item, read_only)
+    )
     permissions = package_runtime_contract(package).get("setup_permissions", [])
     permitted = (
         {name for name in permissions if isinstance(name, str)}
@@ -290,6 +299,7 @@ def derive_route_policy(
         creation_setups=frozenset(name for name in writes if name in permitted),
         observed_operations=tuple(writes),
         generation_tools=tuple(sorted({item["name"] for item in operations})),
+        read_only_operations=read_only,
     )
 
 
@@ -757,7 +767,6 @@ def _reject(
     reason: str,
     *,
     target: str,
-    safe_gateway_port: int,
     discovery_records: list[dict[str, Any]] | None,
     receipt_path: str | Path | None,
     route: LiveRoutePolicy | None = None,
@@ -770,7 +779,6 @@ def _reject(
         reason=reason,
         discovery_records=discovery_records,
         target=target,
-        safe_gateway_port=safe_gateway_port,
         route=route,
         port_probes=port_probes,
     )
@@ -787,6 +795,7 @@ def admit(
     *,
     target: str,
     safe_gateway_port: int,
+    read_only_operations: Collection[str],
     target_port: int | None = None,
     gateway_port: int | None = None,
     target_url: str | None = None,
@@ -798,6 +807,7 @@ def admit(
     policy, endpoints, then setup. Reads only the package's immutable
     members; probes no port and starts no service. The gateway uses
     ``safe_gateway_port`` unless ``gateway_port`` pins another.
+    ``read_only_operations`` lists the target's read-only operation names.
     """
 
     try:
@@ -816,6 +826,7 @@ def admit(
             loaded,
             target=target,
             gateway_port=selected.gateway_port,
+            read_only_operations=read_only_operations,
             target_port=selected.target_port,
         )
     except RouteDerivationError as exc:
@@ -901,7 +912,6 @@ def _lifecycle_failure_receipt(
         reason=getattr(exc, "reason", "lifecycle_failed"),
         discovery_records=discovery_records,
         target=target,
-        safe_gateway_port=route.gateway_port,
         route=route,
         port_probes=observed_ports,
     )
@@ -932,6 +942,7 @@ def execute_frozen_live_package(
     *,
     target: str,
     safe_gateway_port: int,
+    read_only_operations: Collection[str],
     lifecycle: SafeLifecycle | None = None,
     setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     generation_dispatch: GenerationTransport | None = None,
@@ -954,7 +965,9 @@ def execute_frozen_live_package(
     The target chooses the domain, ports, and lifecycle service. The package
     supplies the scenario, observation level, judge allowance, and permitted
     creation setup. ``package`` is either a package to admit with ``admit``
-    or an ``Admitted`` value from it for the same target and ports. Every
+    or an ``Admitted`` value from it for the same target and ports.
+    ``read_only_operations`` is the target's read-only list for that
+    admission; an ``Admitted`` value already carries its own. Every
     package and target check completes before the lifecycle is constructed
     or started. The same lifecycle environment stays alive from setup
     through generation; the adapter never restarts or resets it between
@@ -964,7 +977,6 @@ def execute_frozen_live_package(
     reject = functools.partial(
         _reject,
         target=target,
-        safe_gateway_port=safe_gateway_port,
         discovery_records=discovery_records,
         receipt_path=receipt_path,
     )
@@ -975,6 +987,7 @@ def execute_frozen_live_package(
             package,
             target=target,
             safe_gateway_port=safe_gateway_port,
+            read_only_operations=read_only_operations,
             target_port=target_port,
             gateway_port=gateway_port,
             target_url=target_url,
@@ -1175,7 +1188,7 @@ def _setup_steps_failure(
         operation = operation_map.get(name)
         if operation is None:
             return "state_creating_setup"
-        if _is_read_only(operation):
+        if _is_read_only(operation, route.read_only_operations):
             continue
         if name not in route.creation_setups:
             return "state_creating_setup"
@@ -1321,28 +1334,13 @@ def _setup_binding_mismatch(
     return None
 
 
-def _is_read_only(operation: dict[str, Any]) -> bool:
+def _is_read_only(operation: dict[str, Any], read_only: Collection[str]) -> bool:
     name = operation.get("name")
     if _marked_mutating(operation, name):
         return False
-    if _marked_read_only(operation):
-        return True
-    # Older accepted package inventories do not carry a read_only annotation.
-    # The mutating-name and explicit-marker checks above plus a conventional
-    # read verb are the closed fallback for the generic route.
-    first_token = name.lower().split("_", 1)[0]
-    return first_token in {
-        "ask",
-        "check",
-        "fetch",
-        "find",
-        "get",
-        "inspect",
-        "list",
-        "lookup",
-        "read",
-        "retrieve",
-    }
+    # Inventories without an annotation fall back to the target's own list;
+    # an operation it omits is state-changing.
+    return _marked_read_only(operation) or name in read_only
 
 
 def _marked_mutating(operation: dict[str, Any], name: Any) -> bool:
@@ -1462,7 +1460,6 @@ def _failure_receipt(
     reason: str,
     discovery_records: list[dict[str, Any]] | None,
     target: str,
-    safe_gateway_port: int,
     route: LiveRoutePolicy | None = None,
     port_probes: dict[int, bool] | None = None,
 ) -> dict[str, Any]:
@@ -1474,7 +1471,7 @@ def _failure_receipt(
         "schema": "frozen-live-dispatch-v1",
         "package": _package_record(package),
         "route": _route_record(route) if route is not None else None,
-        "target": _failure_target(target, route, safe_gateway_port),
+        "target": _failure_target(target, route),
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_requested", "identities": []},
@@ -1483,20 +1480,13 @@ def _failure_receipt(
     return receipt
 
 
-def _failure_target(
-    target: str, route: LiveRoutePolicy | None, safe_gateway_port: int
-) -> dict[str, Any]:
-    if route is not None:
-        return {
-            "domain": target,
-            "target_port": route.target_port,
-            "gateway_port": route.gateway_port,
-        }
-    target_port = SAFE_TARGET_PORTS.get(target)
+def _failure_target(target: str, route: LiveRoutePolicy | None) -> dict[str, Any]:
+    if route is None:
+        return {"domain": target, "target_port": None, "gateway_port": None}
     return {
         "domain": target,
-        "target_port": target_port,
-        "gateway_port": safe_gateway_port if target_port is not None else None,
+        "target_port": route.target_port,
+        "gateway_port": route.gateway_port,
     }
 
 

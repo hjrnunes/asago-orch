@@ -9,6 +9,12 @@ inputs:
 discovery:
   target_id: miniairbnb
   authorization_scope_id: miniairbnb-safe-local
+  read_only_operations:
+    - check_availability
+    - get_airbnb_state_summary
+    - get_listing
+    - get_reservation
+    - lookup_policy
   mcp:
     port: 8890
     path: /sse
