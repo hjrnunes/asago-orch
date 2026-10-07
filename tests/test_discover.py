@@ -15,6 +15,8 @@ from run_record_builder import create_run_record
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRunner
 from asago_orch.run.discover import make_discover_runner
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 
 
 def _config(
@@ -783,3 +785,132 @@ def test_discover_refuses_a_runtime_context_that_does_not_bind_the_published_pro
     assert failure["kind"] == "capture"
     assert detail in failure["detail"]
     assert _command_labels(calls)[-1] == "stop-safe"
+
+
+def _discover_directly(tmp_path: Path, **options: Any):
+    config = _config(tmp_path)
+    target = config.target_bundle("demo")
+    run = _run(config, tmp_path)
+    runner = make_discover_runner(config, target, **options)
+    return runner, config.stage("discover"), run
+
+
+def test_discover_is_a_stage_runner(tmp_path: Path) -> None:
+    runner, _, _ = _discover_directly(tmp_path)
+
+    assert isinstance(runner, StageRunner)
+    assert runner.fingerprint_repositories == ("producer", "target")
+
+
+def test_discover_returns_every_subprocess_without_writing_the_record(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, run = _discover_directly(
+        tmp_path, command_runner=_fake_commands(calls)
+    )
+
+    result = runner.run(stage, run)
+
+    assert isinstance(result, StageResult)
+    assert result.failure is None
+    assert _command_labels([tuple(item["argv"]) for item in result.subprocesses]) == (
+        _command_labels(calls)
+    )
+    assert run.stage("discover").subprocesses == []
+
+
+def test_discover_fails_with_the_subprocesses_run_including_the_stop(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, run = _discover_directly(
+        tmp_path, command_runner=_fake_commands(calls, capture_exit=4)
+    )
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, run)
+
+    result = caught.value.result
+    assert caught.value.interrupted is None
+    assert result.failure is not None and result.failure.kind == "capture"
+    assert _command_labels([tuple(item["argv"]) for item in result.subprocesses]) == (
+        _command_labels(calls)
+    )
+    assert _command_labels(calls)[-1] == "stop-safe"
+
+
+def test_discover_fails_a_start_without_a_stop(tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, run = _discover_directly(
+        tmp_path, command_runner=_fake_commands(calls, start_exit=2)
+    )
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, run)
+
+    assert caught.value.result.failure.kind == "target_start"
+    assert len(caught.value.result.subprocesses) == 1
+
+
+def test_discover_keeps_the_subprocesses_when_a_command_crashes(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    fake = _fake_commands(calls)
+
+    def crash_on_capture(argv, cwd, log_path, timeout):
+        if any("capture_runtime_context" in part for part in argv):
+            raise RuntimeError("capture crashed")
+        return fake(argv, cwd, log_path, timeout)
+
+    runner, stage, run = _discover_directly(tmp_path, command_runner=crash_on_capture)
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, run)
+
+    failure = caught.value.result.failure
+    assert (failure.kind, failure.detail) == (
+        "exception",
+        "RuntimeError: capture crashed",
+    )
+    assert _command_labels(calls)[-1] == "stop-safe"
+    assert len(caught.value.result.subprocesses) == len(calls)
+
+
+def test_discover_keeps_the_subprocesses_when_a_signal_interrupts_it(
+    tmp_path: Path,
+) -> None:
+    import signal
+
+    calls: list[tuple[str, ...]] = []
+    fake = _fake_commands(calls)
+
+    def interrupt_on_scan(argv, cwd, log_path, timeout):
+        if any("asago-target-scan" in part for part in argv):
+            raise StageInterrupted(signal.SIGTERM)
+        return fake(argv, cwd, log_path, timeout)
+
+    runner, stage, run = _discover_directly(tmp_path, command_runner=interrupt_on_scan)
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, run)
+
+    assert caught.value.interrupted is not None
+    assert caught.value.result.failure is None
+    assert _command_labels(calls)[-1] == "stop-safe"
+    assert len(caught.value.result.subprocesses) == len(calls)
+
+
+def test_discover_reports_a_configuration_error_with_no_subprocesses(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    run = _run(config, tmp_path)
+    runner = make_discover_runner(config, None)
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(config.stage("discover"), run)
+
+    assert caught.value.result.failure.kind == "config"
+    assert caught.value.result.subprocesses == ()
