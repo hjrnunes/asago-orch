@@ -659,6 +659,66 @@ def test_permitted_creation_setup_passes_preflight(
     ]
 
 
+@pytest.mark.parametrize(
+    ("target", "listed"),
+    [
+        ("klarna", {"lookup_order", "get_account_details"}),
+        ("airbnb", {"get_listing", "get_reservation"}),
+        ("occiai", {"get_referral", "ask_clinical_question"}),
+    ],
+)
+def test_the_request_and_the_execute_call_carry_the_target_read_only_list(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    listed: set[str],
+) -> None:
+    package_root = _package(tmp_path / "package")
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    args = _arguments(
+        tmp_path, target=target, package=package_root, run_dir=tmp_path / "run"
+    )
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+    assert fresh._run(args) == 0
+
+    assert isinstance(request.read_only_operations, frozenset)
+    assert listed <= request.read_only_operations
+    assert "process_refund" not in request.read_only_operations
+    assert captured[0]["read_only_operations"] == request.read_only_operations
+
+
+@pytest.mark.parametrize(
+    ("target", "creation_setups"), [("klarna", []), ("airbnb", ["lookup_order"])]
+)
+def test_preflight_classifies_an_unannotated_setup_by_the_target_list(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    creation_setups: list[str],
+) -> None:
+    lookup = _operation("lookup_order")
+    del lookup["read_only"]
+    package_root = _package(
+        tmp_path / "package",
+        setup=[{"operation": "lookup_order", "arguments": {}}],
+        operations=[lookup, _operation("process_refund", read_only=False)],
+    )
+    _patch_revision(monkeypatch)
+    request = fresh._pre_service_request(
+        _arguments(tmp_path, target=target, package=package_root), model=_MODEL
+    )
+
+    preflight = fresh._preflight_record(fresh.validate_pre_service(request))
+
+    assert preflight["route"]["creation_setups"] == creation_setups
+    assert preflight["route"]["observed_operations"] == (
+        ["lookup_order", "process_refund"] if creation_setups else ["process_refund"]
+    )
+
+
 @pytest.mark.parametrize("preflight_only", [True, False])
 def test_unpermitted_creation_setup_is_a_recorded_capability_gap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preflight_only: bool

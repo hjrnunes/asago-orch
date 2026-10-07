@@ -9,6 +9,11 @@ inputs:
 discovery:
   target_id: miniklarna
   authorization_scope_id: local-test
+  read_only_operations:
+    - get_account_details
+    - get_klarna_state_summary
+    - lookup_order
+    - retrieve_policy
   mcp:
     port: 8888
     path: /sse

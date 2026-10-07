@@ -92,8 +92,13 @@ and `occiai`. Each manifest maps the producer's use case, risk extraction,
 shared SSSOM, qualification facts, and consumer runtime contract. The producer
 continues to derive loss analysis and capability profiles. A manifest accepts
 only the keys `schema_version`, `target`, `inputs`, and `discovery`;
-`discovery` requires `target_id` and `authorization_scope_id` and accepts
-`mcp` (`port`, `path`) and `capture` (`query_source`). The loader rejects a
+`discovery` requires `target_id`, `authorization_scope_id`, and
+`read_only_operations` and accepts `mcp` (`port`, `path`) and `capture`
+(`query_source`). `read_only_operations` is a list of unique, non-empty
+operation names that the target serves without changing state. When a package
+inventory carries no read-only annotation for an operation, execute treats the
+operation as read-only only if the target lists its exact name; execute treats
+every other unannotated operation as state-changing. The loader rejects a
 missing required key or an unknown key and names the manifest file and the key.
 `--target <id>`
 resolves `{target:<key>}` placeholders to absolute bundle paths, and `run.json`

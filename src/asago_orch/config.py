@@ -33,7 +33,14 @@ TARGET_INPUT_KEYS = (
 )
 
 _MANIFEST_KEYS = ("schema_version", "target", "inputs", "discovery")
-_DISCOVERY_KEYS = ("target_id", "authorization_scope_id", "mcp", "capture")
+_DISCOVERY_KEYS = (
+    "target_id",
+    "authorization_scope_id",
+    "read_only_operations",
+    "mcp",
+    "capture",
+)
+_DISCOVERY_REQUIRED = ("target_id", "authorization_scope_id", "read_only_operations")
 _MCP_KEYS = ("port", "path")
 _CAPTURE_KEYS = ("query_source",)
 
@@ -124,6 +131,9 @@ class TargetDiscoverySettings:
 
     target_id: str
     authorization_scope_id: str
+    # The operations the target serves that never change state; every other
+    # operation is treated as state-changing unless the package says otherwise.
+    read_only_operations: tuple[str, ...]
     mcp_port: int
     mcp_path: str = "/sse"
     query_source: str = "use_case"
@@ -608,7 +618,7 @@ def _load_target_discovery(
         )
     entry = _as_mapping(raw, f"target bundle '{key}'.discovery")
     _reject_unknown_keys(entry, _DISCOVERY_KEYS, "discovery", key, manifest)
-    for name in ("target_id", "authorization_scope_id"):
+    for name in _DISCOVERY_REQUIRED:
         _require_key(entry, name, f"discovery.{name}", key, manifest)
     mcp = _as_mapping(
         entry.get("mcp", {}),
@@ -636,6 +646,9 @@ def _load_target_discovery(
     return TargetDiscoverySettings(
         target_id=target_id.strip(),
         authorization_scope_id=scope.strip(),
+        read_only_operations=_check_read_only_operations(
+            entry["read_only_operations"], key
+        ),
         mcp_port=port,
         mcp_path=path,
         query_source=query_source,
@@ -652,6 +665,18 @@ def _check_discovery_identity(target_id: Any, scope: Any, key: str) -> None:
             "target bundle "
             f"'{key}'.discovery.authorization_scope_id must be a non-empty string"
         )
+
+
+def _check_read_only_operations(names: Any, key: str) -> tuple[str, ...]:
+    where = f"target bundle '{key}'.discovery.read_only_operations"
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) and name for name in names
+    ):
+        raise ConfigError(f"{where} must be a list of non-empty strings")
+    for index, name in enumerate(names):
+        if name in names[:index]:
+            raise ConfigError(f"{where} lists {name!r} twice")
+    return tuple(names)
 
 
 def _check_discovery_port(port: Any, key: str) -> None:
