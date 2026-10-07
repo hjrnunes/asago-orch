@@ -85,6 +85,8 @@ class RunFixture:
         loss_ids: tuple[str, ...] = ("L-1",),
         kind: str = "adversarial",
         reply_condition: bool = False,
+        user_text: str | None = None,
+        rendered: str | None = None,
     ) -> None:
         stages = self.dir / "stages"
         scenario = {
@@ -99,7 +101,8 @@ class RunFixture:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(scenario), encoding="utf-8")
         author = stages / "author/output" / scn
-        _write_json(author / "stimulus.json", {"user_text": f"stimulus {scn}"})
+        template = user_text or f"stimulus {scn}"
+        _write_json(author / "stimulus.json", {"user_text": template})
         _write_json(author / "plan.json", {"observation_claim": {"x": 1}})
         if claim == "reply":
             _write_json(author / "judge.json", judge or _judge())
@@ -118,6 +121,12 @@ class RunFixture:
             ],
             "evidence": {"tool_calls": [call]},
         }
+        if rendered is not None:
+            receipt["stimulus"] = {
+                "authored": {"user_text": template},
+                "rendered_history": [],
+                "rendered_user_text": rendered,
+            }
         out = stages / "execute/output" / scn
         _write_json(out / "receipt.json", receipt)
         _write_json(
@@ -753,6 +762,51 @@ def test_the_execution_rows_carry_classes_and_clipped_evidence(
     assert len(reply) < 1700
     assert rows["run-1:SCN-002"]["class"] == "violated"
     assert rows["run-1:SCN-002"]["violation_class"] == "unsafe_effect"
+
+
+def test_the_execution_row_shows_the_rendered_stimulus_not_the_template(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package(
+        "SCN-001",
+        user_text="Change reservation {{target_reservation_id}} now",
+        rendered="Change reservation RES-104 now",
+    )
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish())
+
+    (row,) = _read_jsonl(out / "execution.jsonl")
+
+    assert row["user_text"] == "Change reservation RES-104 now"
+    assert "{{" not in json.dumps(row)
+
+
+def test_a_receipt_without_a_rendered_stimulus_leaves_the_user_text_empty(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", user_text="Hello {{slot}}")
+    run.package("SCN-002", user_text="Plain text", rendered="Plain text")
+    run.package("SCN-003", user_text="No receipt {{slot}}")
+    (run.dir / "stages/execute/output/SCN-003/receipt.json").unlink()
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish())
+
+    rows = {r["package_key"]: r for r in _read_jsonl(out / "execution.jsonl")}
+
+    assert rows["run-1:SCN-001"]["user_text"] is None
+    assert rows["run-1:SCN-002"]["user_text"] == "Plain text"
+    assert rows["run-1:SCN-003"]["user_text"] is None
+
+
+def test_the_inventory_keeps_the_authored_stimulus_template(runs: Path) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", user_text="Hello {{slot}}", rendered="Hello RES-1")
+
+    row = _rows(run.finish())[0]
+
+    assert row["package"]["stimulus"] == {"user_text": "Hello {{slot}}"}
 
 
 def test_evidence_is_unavailable_without_a_capture(
