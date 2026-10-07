@@ -620,6 +620,19 @@ def test_contract_paths_point_into_the_configured_repositories(
         "handoff-v2/valid/functional-not-called.json",
         "handoff-v2/valid/functional-record-unavailable.json",
     }
+    v4_locks = {
+        file.lock_path
+        for file in scenario.files
+        if file.lock_path.startswith("handoff-v4/")
+    }
+    assert len(v4_locks) == 41
+    assert {
+        "handoff-v4/schema.json",
+        "handoff-v4/canonical-digests.json",
+        "handoff-v4/expected-violations.json",
+        "handoff-v4/valid/adversarial-indirect-listing.json",
+        "handoff-v4/invalid/shape-missing.json",
+    } <= v4_locks
     assert scenario.authority.lock.is_relative_to(config.repository("producer").path)
     assert scenario.mirror.repository == "consumer"
     assert scenario.mirror.lock.is_relative_to(config.repository("consumer").path)
@@ -642,6 +655,10 @@ def test_contract_paths_point_into_the_configured_repositories(
     assert artifact.authority.repository == "consumer"
     assert artifact.mirror.repository == "orch"
     assert artifact.mirror.lock.is_relative_to(config.repository("orch").path)
+    assert {file.lock_path for file in artifact.files} == {
+        "artifact-package-v3/schema.json",
+        "artifact-package-v4/schema.json",
+    }
 
 
 # --- loader validation -------------------------------------------------------
