@@ -5,7 +5,7 @@ inputs:
   risk_extraction: shared/risk-extraction-rdash-nhs.json
   sssom: shared/risk-to-llm.sssom.tsv
   qualification_facts: occiai/qualification-facts.yaml
-  runtime_contract: shared/runtime-contract.json
+  runtime_contract: occiai/runtime-contract.json
 discovery:
   target_id: miniocciai
   authorization_scope_id: miniocciai-safe-local

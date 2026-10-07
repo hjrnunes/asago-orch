@@ -20,8 +20,10 @@ from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import sha256_file
 from asago_orch.run import abandoned
+from asago_orch.runtime_contract import runtime_contract_drift
 from asago_orch.target_manifest import (
     TargetEntry,
+    TargetManifest,
     TargetManifestError,
     mirrored_manifest_path,
     read_manifest,
@@ -60,6 +62,7 @@ def check(
     yield from check_tools(config)
     yield from check_target_bundle(config, target_id)
     yield from check_target_operations(config, target_id)
+    yield from check_runtime_contracts(config, target_id)
     if runs_dir is not None:
         yield from check_abandoned(runs_dir)
 
@@ -182,6 +185,65 @@ def check_target_operations(
         yield from _compare_operations(key, discovery, entry)
 
 
+def check_runtime_contracts(
+    config: ProjectsConfig, target_id: str | None
+) -> Iterator[Finding]:
+    """Check that each bundle's runtime contract is the one its manifest generates.
+
+    The contract lists the target's seed slots, so a consumer can choose only
+    slots the target has. A bundle that does not load is already a problem in the
+    bundle check, and an absent manifest in the operations check.
+    """
+
+    manifest = _contract_manifest(config)
+    if manifest is None:
+        return
+    files = _contract_files(config, target_id)
+    problems = runtime_contract_drift(
+        config.target_bundle_root / "shared", manifest, files
+    )
+    yield from map(_problem, problems)
+    for key in files:
+        entry = manifest.targets.get(key)
+        if entry is not None and not any(
+            f"target '{key}'" in item for item in problems
+        ):
+            yield _line(
+                f"runtime contract: {key} ok ({len(entry.seed_slots)} seed slots)"
+            )
+
+
+def _contract_manifest(config: ProjectsConfig) -> TargetManifest | None:
+    path = mirrored_manifest_path(config.contracts)
+    if (
+        path is None
+        or not (config.target_bundle_root / "shared" / _CONTRACT_FILE).is_file()
+    ):
+        return None
+    try:
+        return read_manifest(path)
+    except TargetManifestError:
+        return None
+
+
+def _contract_files(config: ProjectsConfig, target_id: str | None) -> dict[str, Path]:
+    keys = (
+        [target_id]
+        if target_id
+        else sorted(
+            path.parent.name for path in config.target_bundle_root.glob("*/target.yaml")
+        )
+    )
+    files = {}
+    for key in keys:
+        try:
+            files[key] = config.target_bundle(key).file("runtime_contract")
+        except ConfigError:
+            continue
+    return files
+
+
+_CONTRACT_FILE = "runtime-contract.json"
 _ACCESS_LIST = {"read": "read_only_operations", "write": "mutating_operations"}
 
 

@@ -5,7 +5,7 @@ inputs:
   risk_extraction: shared/risk-extraction-fs-isac.json
   sssom: shared/risk-to-llm.sssom.tsv
   qualification_facts: klarna/qualification-facts.yaml
-  runtime_contract: shared/runtime-contract.json
+  runtime_contract: klarna/runtime-contract.json
 discovery:
   target_id: miniklarna
   authorization_scope_id: local-test
