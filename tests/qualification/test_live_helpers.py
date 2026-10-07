@@ -429,6 +429,9 @@ class _GarakScenario:
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         scenario = self
+        # Like Garak, the fake generator reads its key from the environment,
+        # and offline gates run with every credential variable unset.
+        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
         class Responses:
             def create(self, **kwargs: object) -> _Dumpable:
