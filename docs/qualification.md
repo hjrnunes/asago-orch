@@ -121,7 +121,16 @@ The orch model runtime accepts these optional profile fields:
 - `reasoning_effort` and `service_tier` become top-level OpenAI request fields.
 - `service_tier_fallback` retries once on `openai.RateLimitError` when a
   service tier is set; the selected tier and fallback attempt are recorded in
-  call evidence. No other retry occurs.
+  call evidence. The only other retry is the transport retry below.
+- Transport retry: a judge request that fails with an HTTP 5xx or a connection
+  error that is not a timeout is sent once more after a fixed delay of at most
+  2 seconds. The judge exchange then records `dispatch_count: 2` (one request
+  and its retry; `dispatched` stays `true`) and `transport_retries`:
+  `[{"attempt": 2, "retry_of": {"type": <error class>, "status_code": <HTTP
+  status or null>}}]`. A judge that fails twice reports the second error, and
+  a judge timeout, 4xx (429 included), or invalid reply is never retried. A
+  reused reply makes no request and no retry. The target generation client
+  never retries.
 - `sampling_controls: false` omits temperature, top-p, top-k, seed, and
   `chat_template_kwargs`; the default `true` preserves existing requests.
 - `strict_json_schema: true` adapts Pydantic schemas to OpenAI strict form and
