@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS
+from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 from run_record_builder import create_run_record
 
 from asago_orch.config import ConfigError, load_config
@@ -2038,6 +2038,7 @@ def _write_bundle(root: Path) -> None:
             {
                 "schema_version": "target-bundle-v1",
                 "target": TARGET,
+                "discovery": TARGET_DISCOVERY,
                 "inputs": {key: f"{TARGET}/{name}" for key, name in names.items()},
             }
         ),

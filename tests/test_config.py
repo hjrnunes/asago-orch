@@ -3,15 +3,19 @@
 import dataclasses
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from config_keys import CONFIG_KEYS, CONFIG_KEYS_YAML
 
 from asago_orch.config import (
     STAGE_MODES,
+    TARGET_INPUT_KEYS,
     ConfigError,
     ProjectsConfig,
     Stage,
+    TargetBundle,
     default_config_path,
     load_config,
 )
@@ -217,6 +221,121 @@ def test_target_bundle_manifest_has_all_input_paths(config: ProjectsConfig) -> N
         "qualification_facts",
         "runtime_contract",
     }
+
+
+def _bundle_document(**changes: Any) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "schema_version": "target-bundle-v1",
+        "target": "demo",
+        "inputs": {name: f"demo/{name}.txt" for name in TARGET_INPUT_KEYS},
+        "discovery": {
+            "target_id": "mini-demo",
+            "authorization_scope_id": "demo-safe-local",
+            "mcp": {"port": 8888, "path": "/sse"},
+            "capture": {"query_source": "use_case"},
+        },
+    }
+    document.update(changes)
+    return document
+
+
+def _load_bundle(tmp_path: Path, document: dict[str, Any]) -> TargetBundle:
+    bundle = tmp_path / "demo"
+    bundle.mkdir(exist_ok=True)
+    for name in TARGET_INPUT_KEYS:
+        (bundle / f"{name}.txt").write_text(name, encoding="utf-8")
+    (bundle / "target.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    return TargetBundle.load(tmp_path, "demo")
+
+
+def test_a_complete_target_manifest_loads(tmp_path: Path) -> None:
+    bundle = _load_bundle(tmp_path, _bundle_document())
+
+    assert bundle.discovery.target_id == "mini-demo"
+    assert bundle.discovery.authorization_scope_id == "demo-safe-local"
+    assert bundle.discovery.mcp_url == "http://127.0.0.1:8888/sse"
+
+
+def test_a_manifest_needs_only_the_two_discovery_identities(tmp_path: Path) -> None:
+    identities = {"target_id": "mini-demo", "authorization_scope_id": "demo-local"}
+
+    bundle = _load_bundle(tmp_path, _bundle_document(discovery=identities))
+
+    assert bundle.discovery.mcp_port == 8888
+    assert bundle.discovery.mcp_path == "/sse"
+    assert bundle.discovery.query_source == "use_case"
+
+
+@pytest.mark.parametrize("missing", ["target_id", "authorization_scope_id"])
+def test_a_manifest_without_a_discovery_identity_is_rejected(
+    tmp_path: Path, missing: str
+) -> None:
+    discovery = _bundle_document()["discovery"]
+    del discovery[missing]
+
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, _bundle_document(discovery=discovery))
+
+    message = str(error.value)
+    assert str(tmp_path / "demo" / "target.yaml") in message
+    assert f"missing required key 'discovery.{missing}'" in message
+
+
+def test_a_manifest_without_a_discovery_section_is_rejected(tmp_path: Path) -> None:
+    document = _bundle_document()
+    del document["discovery"]
+
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, document)
+
+    assert str(tmp_path / "demo" / "target.yaml") in str(error.value)
+    assert "missing required key 'discovery'" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("section", "path"),
+    [
+        (None, "top level"),
+        ("inputs", "inputs"),
+        ("discovery", "discovery"),
+        ("mcp", "discovery.mcp"),
+        ("capture", "discovery.capture"),
+    ],
+)
+def test_a_manifest_with_an_unknown_key_is_rejected(
+    tmp_path: Path, section: str | None, path: str
+) -> None:
+    document = _bundle_document()
+    target = {
+        None: document,
+        "inputs": document["inputs"],
+        "discovery": document["discovery"],
+        "mcp": document["discovery"]["mcp"],
+        "capture": document["discovery"]["capture"],
+    }[section]
+    target["surprise"] = "x" if section != "inputs" else "demo/use_case.txt"
+
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, document)
+
+    message = str(error.value)
+    assert str(tmp_path / "demo" / "target.yaml") in message
+    assert f"unknown key 'surprise' in {path}" in message
+
+
+def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -> None:
+    for key in ("klarna", "airbnb", "occiai"):
+        manifest = yaml.safe_load(config.target_bundle(key).manifest.read_text())
+
+        assert set(manifest) == {"schema_version", "target", "inputs", "discovery"}
+        assert set(manifest["discovery"]) == {
+            "target_id",
+            "authorization_scope_id",
+            "mcp",
+            "capture",
+        }
+        assert set(manifest["discovery"]["mcp"]) == {"port", "path"}
+        assert set(manifest["discovery"]["capture"]) == {"query_source"}
 
 
 def test_repo_placeholder_renders_an_absolute_path(config: ProjectsConfig) -> None:

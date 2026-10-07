@@ -13,3 +13,9 @@ CONFIG_KEYS = {
     "generation_model": "gemma-4-26b-a4b-it",
 }
 CONFIG_KEYS_YAML = "".join(f"{key}: {value}\n" for key, value in CONFIG_KEYS.items())
+
+# The discovery section every test target manifest needs next to its inputs.
+TARGET_DISCOVERY = {
+    "target_id": "mini-demo",
+    "authorization_scope_id": "demo-safe-local",
+}
