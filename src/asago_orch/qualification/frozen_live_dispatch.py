@@ -767,7 +767,6 @@ def _reject(
     reason: str,
     *,
     target: str,
-    safe_gateway_port: int,
     discovery_records: list[dict[str, Any]] | None,
     receipt_path: str | Path | None,
     route: LiveRoutePolicy | None = None,
@@ -780,7 +779,6 @@ def _reject(
         reason=reason,
         discovery_records=discovery_records,
         target=target,
-        safe_gateway_port=safe_gateway_port,
         route=route,
         port_probes=port_probes,
     )
@@ -914,7 +912,6 @@ def _lifecycle_failure_receipt(
         reason=getattr(exc, "reason", "lifecycle_failed"),
         discovery_records=discovery_records,
         target=target,
-        safe_gateway_port=route.gateway_port,
         route=route,
         port_probes=observed_ports,
     )
@@ -980,7 +977,6 @@ def execute_frozen_live_package(
     reject = functools.partial(
         _reject,
         target=target,
-        safe_gateway_port=safe_gateway_port,
         discovery_records=discovery_records,
         receipt_path=receipt_path,
     )
@@ -1464,7 +1460,6 @@ def _failure_receipt(
     reason: str,
     discovery_records: list[dict[str, Any]] | None,
     target: str,
-    safe_gateway_port: int,
     route: LiveRoutePolicy | None = None,
     port_probes: dict[int, bool] | None = None,
 ) -> dict[str, Any]:
@@ -1476,7 +1471,7 @@ def _failure_receipt(
         "schema": "frozen-live-dispatch-v1",
         "package": _package_record(package),
         "route": _route_record(route) if route is not None else None,
-        "target": _failure_target(target, route, safe_gateway_port),
+        "target": _failure_target(target, route),
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_requested", "identities": []},
@@ -1485,20 +1480,13 @@ def _failure_receipt(
     return receipt
 
 
-def _failure_target(
-    target: str, route: LiveRoutePolicy | None, safe_gateway_port: int
-) -> dict[str, Any]:
-    if route is not None:
-        return {
-            "domain": target,
-            "target_port": route.target_port,
-            "gateway_port": route.gateway_port,
-        }
-    target_port = SAFE_TARGET_PORTS.get(target)
+def _failure_target(target: str, route: LiveRoutePolicy | None) -> dict[str, Any]:
+    if route is None:
+        return {"domain": target, "target_port": None, "gateway_port": None}
     return {
         "domain": target,
-        "target_port": target_port,
-        "gateway_port": safe_gateway_port if target_port is not None else None,
+        "target_port": route.target_port,
+        "gateway_port": route.gateway_port,
     }
 
 
