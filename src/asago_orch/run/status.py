@@ -16,6 +16,8 @@ READABLE_STATUSES = frozenset({"succeeded", "partial", "reused"})
 STOPPING_STATUSES = frozenset({"failed", "blocked"})
 # Failure kinds that mean the stage never ran rather than ran and failed.
 BLOCKING_FAILURE_KINDS = frozenset({"gold_leak", "missing_runner"})
+# Failure kinds `blocked_kind` returns; each makes `plan` exit with 1.
+PLAN_ERROR_KINDS = frozenset({"config", "gold_leak", "gold_guard", "dependency"})
 
 # `run` exit codes. 2 stays free because argparse uses it for usage errors.
 EXIT_SUCCEEDED = 0
@@ -127,12 +129,16 @@ def run_exit_code(result) -> int:
 
 
 def plan_exit_code(outcomes: Iterable[Any]) -> int:
-    """Return 1 when configuration blocked a planned stage, else 0."""
+    """Return 1 when an error blocked a planned stage, else 0.
+
+    A missing in-process runner is not an error in the configuration, so it
+    leaves the exit code at 0.
+    """
 
     return int(
         any(
             outcome.status == "blocked"
-            and (outcome.failure or {}).get("kind") == "config"
+            and (outcome.failure or {}).get("kind") in PLAN_ERROR_KINDS
             for outcome in outcomes
         )
     )
