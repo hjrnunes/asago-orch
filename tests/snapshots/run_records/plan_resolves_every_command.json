@@ -1,0 +1,66 @@
+{
+  "fingerprints": [],
+  "plan": [
+    {
+      "argv": [
+        "<PYTHON> -m asago_orch.qualification.run_recipe start-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/planned/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
+        "<PYTHON> -m asago_orch.qualification.run_recipe verify-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/planned/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
+        "<PYTHON-BIN>/asago-target-scan mcp --server-url http://127.0.0.1:8888/sse --target-id mini-demo --authorization-scope demo-safe-local --output-dir <ROOT>/runs/planned/stages/discover/output/discovery --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --mode schema_only --interpretation-batch-size 8",
+        "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/planned/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/targets/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/planned/stages/discover/output/capture",
+        "<PYTHON> -m asago_orch.qualification.run_recipe stop-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/planned/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml"
+      ],
+      "failure": null,
+      "log_path": null,
+      "output_digest": null,
+      "stage_id": "discover",
+      "status": "not_attempted"
+    },
+    {
+      "argv": [
+        "<PYTHON>",
+        "-c",
+        "from pathlib import Path; scenarios=Path(r'<ROOT>/runs/planned/stages/generate/output')/'scenarios'; scenarios.mkdir(parents=True); (scenarios / 'A.yaml').write_text('A'); (scenarios / 'B.yaml').write_text('B'); (scenarios / 'C.yaml').write_text('C'); (scenarios / 'D.yaml').write_text('observation:\\n  assessment:\\n    disposition: analytical_only\\n    reason: no_observable_outcome\\n'); (scenarios / 'A.feature').write_text('Feature: A'); (scenarios / 'B.feature').write_text('Feature: B'); (scenarios / 'C.feature').write_text('Feature: C'); (scenarios / 'D.feature').write_text('Feature: D')"
+      ],
+      "failure": null,
+      "log_path": null,
+      "output_digest": null,
+      "stage_id": "generate",
+      "status": "not_attempted"
+    },
+    {
+      "argv": [
+        "<PYTHON>",
+        "-c",
+        "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'<ROOT>/runs/planned/stages/author/output')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+        "{item}"
+      ],
+      "failure": null,
+      "log_path": null,
+      "output_digest": null,
+      "stage_id": "author",
+      "status": "not_attempted"
+    },
+    {
+      "argv": [
+        "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/planned/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/planned/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+      ],
+      "failure": null,
+      "log_path": null,
+      "output_digest": null,
+      "stage_id": "execute",
+      "status": "not_attempted"
+    },
+    {
+      "argv": [
+        "stand-in",
+        "<SCN-ID>"
+      ],
+      "failure": null,
+      "log_path": null,
+      "output_digest": null,
+      "stage_id": "score",
+      "status": "not_attempted"
+    }
+  ],
+  "runs": {}
+}

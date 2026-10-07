@@ -1,0 +1,866 @@
+{
+  "fingerprints": [
+    {
+      "document": {
+        "argv_template": [],
+        "code_repositories": {
+          "producer": {
+            "commit": "3333333333333333333333333333333333333333",
+            "dirty": false,
+            "dirty_diff_sha256": null
+          },
+          "target": {
+            "commit": "4444444444444444444444444444444444444444",
+            "dirty": false,
+            "dirty_diff_sha256": null
+          }
+        },
+        "extra_inputs": {
+          "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
+          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
+        },
+        "foreach": null,
+        "owner_repository": {
+          "commit": "2222222222222222222222222222222222222222",
+          "dirty": false,
+          "dirty_diff_sha256": null
+        },
+        "profiles": {
+          "capture_query_profile": {
+            "entry_sha256": "232e6a318f21d315541cb1cfda750aaae212341d516f8678169098a4809e3f3d",
+            "name": "gemma4-oc"
+          },
+          "discovery_profile": {
+            "entry_sha256": "232e6a318f21d315541cb1cfda750aaae212341d516f8678169098a4809e3f3d",
+            "name": "gemma4-oc"
+          },
+          "gateway_profile": {
+            "entry_sha256": "232e6a318f21d315541cb1cfda750aaae212341d516f8678169098a4809e3f3d",
+            "name": "gemma4-oc"
+          }
+        },
+        "read_bundle_sha256": {
+          "<ROOT>/data/targets/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+          "<ROOT>/data/targets/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+          "<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
+          "<ROOT>/data/targets/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
+          "<ROOT>/data/targets/demo/use-case.txt": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331"
+        },
+        "read_tree_sha256": {
+          "target_bundle:<ROOT>/data/targets/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+          "target_bundle:<ROOT>/data/targets/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+          "target_bundle:<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
+          "target_bundle:<ROOT>/data/targets/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
+          "target_bundle:<ROOT>/data/targets/demo/use-case.txt": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331"
+        },
+        "stage_id": "discover",
+        "stage_settings": {
+          "capture_query_profile": "gemma4-oc",
+          "discovery_profile": "gemma4-oc",
+          "profiles_file": "config/model-profiles.yaml"
+        },
+        "tools": {
+          "garak": {
+            "repository": "https://example.invalid/garak.git",
+            "revision": "0000000000000000000000000000000000000000"
+          }
+        }
+      },
+      "run": "run-1"
+    },
+    {
+      "document": {
+        "argv_template": [
+          "<PYTHON>",
+          "-c",
+          "from pathlib import Path; scenarios=Path(r'{output_dir}')/'scenarios'; scenarios.mkdir(parents=True); (scenarios / 'A.yaml').write_text('A'); (scenarios / 'B.yaml').write_text('B'); (scenarios / 'C.yaml').write_text('C'); (scenarios / 'D.yaml').write_text('observation:\\n  assessment:\\n    disposition: analytical_only\\n    reason: no_observable_outcome\\n'); (scenarios / 'A.feature').write_text('Feature: A'); (scenarios / 'B.feature').write_text('Feature: B'); (scenarios / 'C.feature').write_text('Feature: C'); (scenarios / 'D.feature').write_text('Feature: D')"
+        ],
+        "foreach": null,
+        "owner_repository": {
+          "commit": "3333333333333333333333333333333333333333",
+          "dirty": false,
+          "dirty_diff_sha256": null
+        },
+        "read_bundle_sha256": {
+          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+        },
+        "read_tree_sha256": {
+          "discover": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+        },
+        "stage_id": "generate",
+        "stage_settings": {}
+      },
+      "run": "run-1"
+    },
+    {
+      "document": {
+        "argv_template": [
+          "<PYTHON>",
+          "-c",
+          "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'{output_dir}')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+          "{item}"
+        ],
+        "foreach": {
+          "glob": "{input:generate}/scenarios/*.yaml",
+          "pair_suffix": ".feature"
+        },
+        "owner_repository": {
+          "commit": "1111111111111111111111111111111111111111",
+          "dirty": false,
+          "dirty_diff_sha256": null
+        },
+        "read_bundle_sha256": {
+          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+        },
+        "read_tree_sha256": {
+          "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+        },
+        "stage_id": "author",
+        "stage_settings": {}
+      },
+      "run": "run-1"
+    },
+    {
+      "document": {
+        "argv_template": [],
+        "code_repositories": {
+          "target": {
+            "commit": "4444444444444444444444444444444444444444",
+            "dirty": false,
+            "dirty_diff_sha256": null
+          }
+        },
+        "extra_inputs": {
+          "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
+          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
+        },
+        "foreach": null,
+        "owner_repository": {
+          "commit": "2222222222222222222222222222222222222222",
+          "dirty": false,
+          "dirty_diff_sha256": null
+        },
+        "profiles": {
+          "profile": {
+            "entry_sha256": "232e6a318f21d315541cb1cfda750aaae212341d516f8678169098a4809e3f3d",
+            "name": "gemma4-oc"
+          }
+        },
+        "read_bundle_sha256": {
+          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+        },
+        "read_tree_sha256": {
+          "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+        },
+        "stage_id": "execute",
+        "stage_settings": {
+          "item_timeout_s": 30,
+          "launcher": "asago_orch.qualification.run_fresh_package_live",
+          "profile": "gemma4-oc",
+          "profiles_file": "config/model-profiles.yaml"
+        },
+        "tools": {
+          "garak": {
+            "repository": "https://example.invalid/garak.git",
+            "revision": "0000000000000000000000000000000000000000"
+          }
+        }
+      },
+      "run": "run-1"
+    }
+  ],
+  "runs": {
+    "run-1": {
+      "files": [
+        "run.json",
+        "stages/author/items/A.log",
+        "stages/author/items/B.log",
+        "stages/author/items/C.log",
+        "stages/author/log.txt",
+        "stages/author/output/A/manifest.json",
+        "stages/author/output/B/manifest.json",
+        "stages/author/output/C/manifest.json",
+        "stages/author/stage.json",
+        "stages/discover/log.txt",
+        "stages/discover/output/capture/runtime-context.json",
+        "stages/discover/output/discovery/execution-target-profile.json",
+        "stages/discover/output/execution-target-profile.json",
+        "stages/discover/output/runtime-context.json",
+        "stages/discover/stage.json",
+        "stages/execute/items/A.log",
+        "stages/execute/items/B.log",
+        "stages/execute/log.txt",
+        "stages/execute/output/A/receipt.json",
+        "stages/execute/stage.json",
+        "stages/generate/log.txt",
+        "stages/generate/output/scenarios/A.feature",
+        "stages/generate/output/scenarios/A.yaml",
+        "stages/generate/output/scenarios/B.feature",
+        "stages/generate/output/scenarios/B.yaml",
+        "stages/generate/output/scenarios/C.feature",
+        "stages/generate/output/scenarios/C.yaml",
+        "stages/generate/output/scenarios/D.feature",
+        "stages/generate/output/scenarios/D.yaml",
+        "stages/generate/stage.json"
+      ],
+      "raised": null,
+      "result": {
+        "blocked": [],
+        "failed": [
+          "execute"
+        ],
+        "outcomes": [
+          {
+            "argv": [
+              "<PYTHON> -m asago_orch.qualification.run_recipe start-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
+              "<PYTHON> -m asago_orch.qualification.run_recipe verify-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
+              "<PYTHON-BIN>/asago-target-scan mcp --server-url http://127.0.0.1:8888/sse --target-id mini-demo --authorization-scope demo-safe-local --output-dir <ROOT>/runs/run-1/stages/discover/output/discovery --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --mode schema_only --interpretation-batch-size 8",
+              "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/targets/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/run-1/stages/discover/output/capture",
+              "<PYTHON> -m asago_orch.qualification.run_recipe stop-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml"
+            ],
+            "failure": null,
+            "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt",
+            "output_digest": {
+              "files": {
+                "capture/runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef",
+                "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
+                "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
+                "runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef"
+              },
+              "tree_sha256": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12"
+            },
+            "stage_id": "discover",
+            "status": "succeeded"
+          },
+          {
+            "argv": [
+              "<PYTHON>",
+              "-c",
+              "from pathlib import Path; scenarios=Path(r'<ROOT>/runs/run-1/stages/generate/output')/'scenarios'; scenarios.mkdir(parents=True); (scenarios / 'A.yaml').write_text('A'); (scenarios / 'B.yaml').write_text('B'); (scenarios / 'C.yaml').write_text('C'); (scenarios / 'D.yaml').write_text('observation:\\n  assessment:\\n    disposition: analytical_only\\n    reason: no_observable_outcome\\n'); (scenarios / 'A.feature').write_text('Feature: A'); (scenarios / 'B.feature').write_text('Feature: B'); (scenarios / 'C.feature').write_text('Feature: C'); (scenarios / 'D.feature').write_text('Feature: D')"
+            ],
+            "failure": null,
+            "log_path": "<ROOT>/runs/run-1/stages/generate/log.txt",
+            "output_digest": {
+              "files": {
+                "scenarios/A.feature": "66a55c0a4a33afd8d187e4100cdcef936d12e930c51406d207a4d199d072d539",
+                "scenarios/A.yaml": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+                "scenarios/B.feature": "5b21703dc4e257afca7161a0fbadaac200592655c5bf36629046fe0e2b7eaf03",
+                "scenarios/B.yaml": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+                "scenarios/C.feature": "106ab4dcbdcf6643d7d2cb663374fbb6147c17d6a1ffeb971c0ced3a6d256b0e",
+                "scenarios/C.yaml": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d",
+                "scenarios/D.feature": "31b6e0b496b207a0340a97d5dd046cf7d078638abf3d0dfc554e5e0e627a807f",
+                "scenarios/D.yaml": "91d33ba04b6a0d7771e782b5beca01f6acd6f772146feb46d433d8c27755d633"
+              },
+              "tree_sha256": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71"
+            },
+            "stage_id": "generate",
+            "status": "succeeded"
+          },
+          {
+            "argv": [
+              "<PYTHON>",
+              "-c",
+              "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'<ROOT>/runs/run-1/stages/author/output')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+              "{item}"
+            ],
+            "failure": null,
+            "log_path": "<ROOT>/runs/run-1/stages/author/log.txt",
+            "output_digest": {
+              "files": {
+                "A/manifest.json": "51c914e2292bc2f83f5797abdef39e4ccc72ede3ae7b146c4e63cf347c222b96",
+                "B/manifest.json": "efc9667152aec947491b579e0f8042b364819495ee199aebc77563fbc7d91a7f",
+                "C/manifest.json": "8ab7fdb4ffdd7d135ab4298a4c6622aefc0142558e146d86b1aa2b9119c51960"
+              },
+              "tree_sha256": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496"
+            },
+            "stage_id": "author",
+            "status": "succeeded"
+          },
+          {
+            "argv": [
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+            ],
+            "failure": {
+              "detail": "RuntimeError: fake launcher exploded",
+              "kind": "exception",
+              "last_log_lines": [
+                "execute: 3 package(s) for target demo",
+                "A: exit_code=0 execution_status=completed detector_outcome=detected"
+              ]
+            },
+            "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
+            "output_digest": {
+              "files": {
+                "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
+              },
+              "tree_sha256": "0d95bd52233c05248b2509995b81b253466827ab009e79665d1bc255bd2c074d"
+            },
+            "stage_id": "execute",
+            "status": "failed"
+          }
+        ],
+        "partial": [],
+        "reused": [],
+        "selected": [
+          "discover",
+          "generate",
+          "author",
+          "execute",
+          "score"
+        ],
+        "succeeded": [
+          "discover",
+          "generate",
+          "author"
+        ]
+      },
+      "run": {
+        "config_digest": "<config-digest>",
+        "created_at": "<time>",
+        "notes": [],
+        "observations": {
+          "authored_test_recovery": null,
+          "executor_state_change": null,
+          "model_tool_attempt": null
+        },
+        "outcome": "failed",
+        "pins": {
+          "captured_at": "<time>",
+          "contract_locks": {},
+          "python_floor": ">=3.11",
+          "repositories": {
+            "consumer": {
+              "branch": "main",
+              "commit": "1111111111111111111111111111111111111111",
+              "dirty": false,
+              "package": "consumer",
+              "path": "<ROOT>/consumer"
+            },
+            "orch": {
+              "branch": "main",
+              "commit": "2222222222222222222222222222222222222222",
+              "dirty": false,
+              "package": "orch",
+              "path": "<ROOT>/orch"
+            },
+            "producer": {
+              "branch": "main",
+              "commit": "3333333333333333333333333333333333333333",
+              "dirty": false,
+              "package": "producer",
+              "path": "<ROOT>/producer"
+            },
+            "target": {
+              "branch": "main",
+              "commit": "4444444444444444444444444444444444444444",
+              "dirty": false,
+              "package": "target",
+              "path": "<ROOT>/target"
+            }
+          },
+          "schema_version": 1,
+          "tools": {
+            "garak": {
+              "checkout": "<ROOT>/garak/checkout",
+              "checkout_commit": null,
+              "interpreter": "<ROOT>/garak/venv/bin/python",
+              "repository": "https://example.invalid/garak.git",
+              "revision": "0000000000000000000000000000000000000000"
+            }
+          }
+        },
+        "reused_from": null,
+        "run_id": "run-1",
+        "schema_version": 1,
+        "stages": {
+          "author": "succeeded",
+          "discover": "succeeded",
+          "execute": "failed",
+          "generate": "succeeded",
+          "score": "not_attempted"
+        },
+        "target": {
+          "key": "demo"
+        }
+      },
+      "stages": {
+        "author": {
+          "logs": {
+            "items/A.log": "",
+            "items/B.log": "",
+            "items/C.log": "",
+            "log.txt": "foreach completed 4 item(s)\n"
+          },
+          "stage": {
+            "argv": [
+              "<PYTHON>",
+              "-c",
+              "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'<ROOT>/runs/run-1/stages/author/output')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+              "{item}"
+            ],
+            "cwd": "<ROOT>/consumer",
+            "duration_s": "<duration>",
+            "ended_at": "<time>",
+            "exit_code": null,
+            "failure": null,
+            "failure_signature": null,
+            "fingerprint": "<fingerprint>",
+            "id": "author",
+            "inputs": [
+              {
+                "output_digest": {
+                  "files": {
+                    "scenarios/A.feature": "66a55c0a4a33afd8d187e4100cdcef936d12e930c51406d207a4d199d072d539",
+                    "scenarios/A.yaml": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+                    "scenarios/B.feature": "5b21703dc4e257afca7161a0fbadaac200592655c5bf36629046fe0e2b7eaf03",
+                    "scenarios/B.yaml": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+                    "scenarios/C.feature": "106ab4dcbdcf6643d7d2cb663374fbb6147c17d6a1ffeb971c0ced3a6d256b0e",
+                    "scenarios/C.yaml": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d",
+                    "scenarios/D.feature": "31b6e0b496b207a0340a97d5dd046cf7d078638abf3d0dfc554e5e0e627a807f",
+                    "scenarios/D.yaml": "91d33ba04b6a0d7771e782b5beca01f6acd6f772146feb46d433d8c27755d633"
+                  },
+                  "tree_sha256": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71"
+                },
+                "output_dir": "<ROOT>/runs/run-1/stages/generate/output",
+                "run_id": "run-1",
+                "stage": "generate"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/target.yaml",
+                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
+                "size": 477,
+                "target": "demo"
+              }
+            ],
+            "items": [
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-c",
+                  "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'<ROOT>/runs/run-1/stages/author/output')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+                  "<ROOT>/runs/run-1/stages/generate/output/scenarios/A.yaml"
+                ],
+                "exit_code": 0,
+                "id": "A",
+                "log_path": "<ROOT>/runs/run-1/stages/author/items/A.log"
+              },
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-c",
+                  "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'<ROOT>/runs/run-1/stages/author/output')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+                  "<ROOT>/runs/run-1/stages/generate/output/scenarios/B.yaml"
+                ],
+                "exit_code": 0,
+                "id": "B",
+                "log_path": "<ROOT>/runs/run-1/stages/author/items/B.log"
+              },
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-c",
+                  "import sys\nfrom pathlib import Path\nitem=Path(sys.argv[1])\nif item.stem in ():\n    raise SystemExit(7)\npackage=Path(r'<ROOT>/runs/run-1/stages/author/output')/item.stem\npackage.mkdir()\npackage.joinpath('manifest.json').write_text('{\"scenario_id\": \"' + item.stem + '\"}')",
+                  "<ROOT>/runs/run-1/stages/generate/output/scenarios/C.yaml"
+                ],
+                "exit_code": 0,
+                "id": "C",
+                "log_path": "<ROOT>/runs/run-1/stages/author/items/C.log"
+              },
+              {
+                "exit_code": null,
+                "id": "D",
+                "log_path": null,
+                "skip_reason": {
+                  "code": "non_executable",
+                  "kind": "not_authored",
+                  "reason": "no_observable_outcome"
+                },
+                "skipped": true,
+                "source_path": "<ROOT>/runs/run-1/stages/generate/output/scenarios/D.yaml",
+                "status": "skipped"
+              }
+            ],
+            "log_path": "<ROOT>/runs/run-1/stages/author/log.txt",
+            "loop_guard_override": false,
+            "mode": "subprocess",
+            "output_digest": {
+              "files": {
+                "A/manifest.json": "51c914e2292bc2f83f5797abdef39e4ccc72ede3ae7b146c4e63cf347c222b96",
+                "B/manifest.json": "efc9667152aec947491b579e0f8042b364819495ee199aebc77563fbc7d91a7f",
+                "C/manifest.json": "8ab7fdb4ffdd7d135ab4298a4c6622aefc0142558e146d86b1aa2b9119c51960"
+              },
+              "tree_sha256": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496"
+            },
+            "owner": "consumer",
+            "reused_from": null,
+            "started_at": "<time>",
+            "status": "succeeded",
+            "subprocesses": []
+          }
+        },
+        "discover": {
+          "logs": {
+            "log.txt": "fake start-safe\nfake verify-safe\nfake mcp\nfake capture\nfake stop-safe\n"
+          },
+          "stage": {
+            "argv": [
+              "<PYTHON> -m asago_orch.qualification.run_recipe start-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
+              "<PYTHON> -m asago_orch.qualification.run_recipe verify-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
+              "<PYTHON-BIN>/asago-target-scan mcp --server-url http://127.0.0.1:8888/sse --target-id mini-demo --authorization-scope demo-safe-local --output-dir <ROOT>/runs/run-1/stages/discover/output/discovery --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --mode schema_only --interpretation-batch-size 8",
+              "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/targets/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/run-1/stages/discover/output/capture",
+              "<PYTHON> -m asago_orch.qualification.run_recipe stop-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml"
+            ],
+            "cwd": "<ROOT>/orch",
+            "duration_s": "<duration>",
+            "ended_at": "<time>",
+            "exit_code": null,
+            "failure": null,
+            "failure_signature": null,
+            "fingerprint": "<fingerprint>",
+            "id": "discover",
+            "inputs": [
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/target.yaml",
+                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
+                "size": 477,
+                "target": "demo"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/use-case.txt",
+                "sha256": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331",
+                "size": 20,
+                "target": "demo"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/risk-extraction.json",
+                "sha256": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+                "size": 28,
+                "target": "demo"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/sssom.tsv",
+                "sha256": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+                "size": 17,
+                "target": "demo"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/qualification-facts.yaml",
+                "sha256": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+                "size": 32,
+                "target": "demo"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/runtime-contract.json",
+                "sha256": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
+                "size": 29,
+                "target": "demo"
+              }
+            ],
+            "items": [],
+            "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt",
+            "loop_guard_override": false,
+            "mode": "in_process",
+            "output_digest": {
+              "files": {
+                "capture/runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef",
+                "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
+                "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
+                "runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef"
+              },
+              "tree_sha256": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12"
+            },
+            "owner": "orch",
+            "reused_from": null,
+            "started_at": "<time>",
+            "status": "succeeded",
+            "subprocesses": [
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-m",
+                  "asago_orch.qualification.run_recipe",
+                  "start-safe",
+                  "--component",
+                  "target",
+                  "--domain",
+                  "demo",
+                  "--port",
+                  "8888",
+                  "--state-dir",
+                  "<ROOT>/runs/run-1/stages/discover/lifecycle",
+                  "--mini-agents-root",
+                  "<ROOT>/target",
+                  "--safe-gateway-port",
+                  "8321",
+                  "--gateway-config-name",
+                  "ogx-config.yaml",
+                  "--profile",
+                  "gemma4-oc",
+                  "--profiles-file",
+                  "<ROOT>/producer/config/model-profiles.yaml"
+                ],
+                "cwd": "<ROOT>/orch",
+                "exit_code": 0,
+                "kind": "target_start",
+                "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt"
+              },
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-m",
+                  "asago_orch.qualification.run_recipe",
+                  "verify-safe",
+                  "--component",
+                  "target",
+                  "--domain",
+                  "demo",
+                  "--port",
+                  "8888",
+                  "--state-dir",
+                  "<ROOT>/runs/run-1/stages/discover/lifecycle",
+                  "--mini-agents-root",
+                  "<ROOT>/target",
+                  "--safe-gateway-port",
+                  "8321",
+                  "--gateway-config-name",
+                  "ogx-config.yaml",
+                  "--profile",
+                  "gemma4-oc",
+                  "--profiles-file",
+                  "<ROOT>/producer/config/model-profiles.yaml"
+                ],
+                "cwd": "<ROOT>/orch",
+                "exit_code": 0,
+                "kind": "target_start",
+                "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt"
+              },
+              {
+                "argv": [
+                  "<PYTHON-BIN>/asago-target-scan",
+                  "mcp",
+                  "--server-url",
+                  "http://127.0.0.1:8888/sse",
+                  "--target-id",
+                  "mini-demo",
+                  "--authorization-scope",
+                  "demo-safe-local",
+                  "--output-dir",
+                  "<ROOT>/runs/run-1/stages/discover/output/discovery",
+                  "--profile",
+                  "gemma4-oc",
+                  "--profiles-file",
+                  "<ROOT>/producer/config/model-profiles.yaml",
+                  "--mode",
+                  "schema_only",
+                  "--interpretation-batch-size",
+                  "8"
+                ],
+                "cwd": "<ROOT>/producer",
+                "exit_code": 0,
+                "kind": "discovery",
+                "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt"
+              },
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-m",
+                  "asago_orch.qualification.capture_runtime_context",
+                  "--mcp-url",
+                  "http://127.0.0.1:8888/sse",
+                  "--target-profile",
+                  "<ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json",
+                  "--query-text-file",
+                  "<ROOT>/data/targets/demo/use-case.txt",
+                  "--query-profile",
+                  "gemma4-oc",
+                  "--profiles",
+                  "<ROOT>/producer/config/model-profiles.yaml",
+                  "--output",
+                  "<ROOT>/runs/run-1/stages/discover/output/capture"
+                ],
+                "cwd": "<ROOT>/orch",
+                "exit_code": 0,
+                "kind": "capture",
+                "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt"
+              },
+              {
+                "argv": [
+                  "<PYTHON>",
+                  "-m",
+                  "asago_orch.qualification.run_recipe",
+                  "stop-safe",
+                  "--component",
+                  "target",
+                  "--domain",
+                  "demo",
+                  "--port",
+                  "8888",
+                  "--state-dir",
+                  "<ROOT>/runs/run-1/stages/discover/lifecycle",
+                  "--mini-agents-root",
+                  "<ROOT>/target",
+                  "--safe-gateway-port",
+                  "8321",
+                  "--gateway-config-name",
+                  "ogx-config.yaml",
+                  "--profile",
+                  "gemma4-oc",
+                  "--profiles-file",
+                  "<ROOT>/producer/config/model-profiles.yaml"
+                ],
+                "cwd": "<ROOT>/orch",
+                "exit_code": 0,
+                "kind": "target_stop",
+                "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt"
+              }
+            ]
+          }
+        },
+        "execute": {
+          "logs": {
+            "items/A.log": "fake launcher ok\n",
+            "items/B.log": "fake launcher explode\n",
+            "log.txt": "execute: 3 package(s) for target demo\nA: exit_code=0 execution_status=completed detector_outcome=detected\n"
+          },
+          "stage": {
+            "argv": [
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+            ],
+            "cwd": "<ROOT>/orch",
+            "duration_s": "<duration>",
+            "ended_at": "<time>",
+            "exit_code": null,
+            "failure": {
+              "detail": "RuntimeError: fake launcher exploded",
+              "kind": "exception",
+              "last_log_lines": [
+                "execute: 3 package(s) for target demo",
+                "A: exit_code=0 execution_status=completed detector_outcome=detected"
+              ]
+            },
+            "failure_signature": {
+              "exit_code": null,
+              "kind": "exception"
+            },
+            "fingerprint": "<fingerprint>",
+            "id": "execute",
+            "inputs": [
+              {
+                "output_digest": {
+                  "files": {
+                    "A/manifest.json": "51c914e2292bc2f83f5797abdef39e4ccc72ede3ae7b146c4e63cf347c222b96",
+                    "B/manifest.json": "efc9667152aec947491b579e0f8042b364819495ee199aebc77563fbc7d91a7f",
+                    "C/manifest.json": "8ab7fdb4ffdd7d135ab4298a4c6622aefc0142558e146d86b1aa2b9119c51960"
+                  },
+                  "tree_sha256": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496"
+                },
+                "output_dir": "<ROOT>/runs/run-1/stages/author/output",
+                "run_id": "run-1",
+                "stage": "author"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/target.yaml",
+                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
+                "size": 477,
+                "target": "demo"
+              }
+            ],
+            "items": [],
+            "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
+            "loop_guard_override": false,
+            "mode": "in_process",
+            "output_digest": {
+              "files": {
+                "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
+              },
+              "tree_sha256": "0d95bd52233c05248b2509995b81b253466827ab009e79665d1bc255bd2c074d"
+            },
+            "owner": "orch",
+            "reused_from": null,
+            "started_at": "<time>",
+            "status": "failed",
+            "subprocesses": []
+          }
+        },
+        "generate": {
+          "logs": {
+            "log.txt": ""
+          },
+          "stage": {
+            "argv": [
+              "<PYTHON>",
+              "-c",
+              "from pathlib import Path; scenarios=Path(r'<ROOT>/runs/run-1/stages/generate/output')/'scenarios'; scenarios.mkdir(parents=True); (scenarios / 'A.yaml').write_text('A'); (scenarios / 'B.yaml').write_text('B'); (scenarios / 'C.yaml').write_text('C'); (scenarios / 'D.yaml').write_text('observation:\\n  assessment:\\n    disposition: analytical_only\\n    reason: no_observable_outcome\\n'); (scenarios / 'A.feature').write_text('Feature: A'); (scenarios / 'B.feature').write_text('Feature: B'); (scenarios / 'C.feature').write_text('Feature: C'); (scenarios / 'D.feature').write_text('Feature: D')"
+            ],
+            "cwd": "<ROOT>/producer",
+            "duration_s": "<duration>",
+            "ended_at": "<time>",
+            "exit_code": 0,
+            "failure": null,
+            "failure_signature": null,
+            "fingerprint": "<fingerprint>",
+            "id": "generate",
+            "inputs": [
+              {
+                "output_digest": {
+                  "files": {
+                    "capture/runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef",
+                    "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
+                    "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
+                    "runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef"
+                  },
+                  "tree_sha256": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12"
+                },
+                "output_dir": "<ROOT>/runs/run-1/stages/discover/output",
+                "run_id": "run-1",
+                "stage": "discover"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/targets/demo/target.yaml",
+                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
+                "size": 477,
+                "target": "demo"
+              }
+            ],
+            "items": [],
+            "log_path": "<ROOT>/runs/run-1/stages/generate/log.txt",
+            "loop_guard_override": false,
+            "mode": "subprocess",
+            "output_digest": {
+              "files": {
+                "scenarios/A.feature": "66a55c0a4a33afd8d187e4100cdcef936d12e930c51406d207a4d199d072d539",
+                "scenarios/A.yaml": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+                "scenarios/B.feature": "5b21703dc4e257afca7161a0fbadaac200592655c5bf36629046fe0e2b7eaf03",
+                "scenarios/B.yaml": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+                "scenarios/C.feature": "106ab4dcbdcf6643d7d2cb663374fbb6147c17d6a1ffeb971c0ced3a6d256b0e",
+                "scenarios/C.yaml": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d",
+                "scenarios/D.feature": "31b6e0b496b207a0340a97d5dd046cf7d078638abf3d0dfc554e5e0e627a807f",
+                "scenarios/D.yaml": "91d33ba04b6a0d7771e782b5beca01f6acd6f772146feb46d433d8c27755d633"
+              },
+              "tree_sha256": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71"
+            },
+            "owner": "producer",
+            "reused_from": null,
+            "started_at": "<time>",
+            "status": "succeeded",
+            "subprocesses": []
+          }
+        }
+      }
+    }
+  }
+}
