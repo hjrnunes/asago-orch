@@ -426,6 +426,28 @@ contracts:
         mirror: contracts/artifact-package/artifact-package-v4/schema.json
         lock: artifact-package-v4/schema.json
 
+  # The target owns its tool manifest and the seed schemas but ships no lock,
+  # so doctor reads each authority file's digest from the file itself.
+  - id: target-manifest
+    authority:
+      repository: target
+    mirror:
+      repository: orch
+      lock: contracts/target-manifest/CONTRACT.lock
+    files:
+      - authority: src/mini_agents/seed-applied.schema.json
+        mirror: contracts/target-manifest/seed-applied.schema.json
+        lock: seed-applied.schema.json
+      - authority: src/mini_agents/seed.schema.json
+        mirror: contracts/target-manifest/seed.schema.json
+        lock: seed.schema.json
+      - authority: src/mini_agents/tool-manifest.json
+        mirror: contracts/target-manifest/tool-manifest.json
+        lock: tool-manifest.json
+      - authority: src/mini_agents/tool-manifest.schema.json
+        mirror: contracts/target-manifest/tool-manifest.schema.json
+        lock: tool-manifest.schema.json
+
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
 
