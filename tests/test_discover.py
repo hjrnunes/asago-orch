@@ -132,6 +132,7 @@ def _fake_commands(
     start_exit: int = 0,
     capture_evidence: dict[str, Any] | None = None,
     profile: dict[str, Any] | None = None,
+    runtime_text: str | None = None,
 ):
     def invoke(
         argv: tuple[str, ...],
@@ -175,7 +176,9 @@ def _fake_commands(
                 _argument(argv, "--target-profile").read_text(encoding="utf-8")
             )
             (output / "runtime-context.json").write_text(
-                json.dumps(
+                runtime_text
+                if runtime_text is not None
+                else json.dumps(
                     {
                         "state": {"seed": True},
                         "target_profile_digest": captured["semantic_digest"],
@@ -760,3 +763,29 @@ def test_discover_reports_carriers_it_cannot_map_to_a_resource(
     )
     assert evidence["marked"] == ["lookup_order"]
     assert evidence["unmapped"] == ["retrieve_policy"]
+
+
+@pytest.mark.parametrize(
+    ("runtime_text", "detail"),
+    [
+        ("{not json", "capture outputs are not valid JSON"),
+        ("[]", "capture outputs must be JSON objects"),
+        (
+            json.dumps({"target_profile_digest": "other"}),
+            "target_profile_digest does not match",
+        ),
+    ],
+)
+def test_discover_refuses_a_runtime_context_that_does_not_bind_the_published_profile(
+    tmp_path: Path, runtime_text: str, detail: str
+) -> None:
+    config = _config(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(config, tmp_path, "demo", calls, runtime_text=runtime_text)
+
+    assert result.failed == ("discover",)
+    failure = run.stage("discover").failure
+    assert failure["kind"] == "capture"
+    assert detail in failure["detail"]
+    assert _command_labels(calls)[-1] == "stop-safe"
