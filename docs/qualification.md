@@ -93,8 +93,8 @@ A `sequential` stimulus lists its earlier user turns in `history` (each with
 `len(history) + 1`. Any other shape is refused with `stimulus_invalid`. The
 turn count may not exceed `runtime_contract.limits.max_planned_turns`
 (default 4); a longer stimulus is refused with `turn_count_unsupported`. A v4
-package whose `seed.json` has any item is refused with `seed_unsupported`,
-because no runtime seeds a target yet; a seed with `items: []` is admitted.
+package's `seed.json` is planted in the target before turn 1; see
+[Seeding the target](#seeding-the-target).
 
 The Garak helper runs every turn in one child process:
 
@@ -153,6 +153,47 @@ Detection after the turns works this way:
   The judge ledger records each judge request with `evaluation` set to the
   turn it graded.
 
+### Seeding the target
+
+A v4 package whose `seed.json` has at least one item plants text in the safe
+target before the first turn. A package with no `seed.json`, or with
+`items: []`, plants nothing, starts the target as before, and writes a receipt
+with no `seed` key.
+
+Execute seeds a target in this order:
+
+1. Admission reads the items' slots. A `seed.json` that is not valid JSON, is
+   not an object, has no `items` list, or has an item without a `slot` string
+   is refused with `seed_invalid` before any service starts. Orch does not
+   check slots, records, or lengths; the target does.
+2. The lifecycle writes the member's bytes unchanged to
+   `runtime_state/<target>/target-seed.json` (mode 0600) and starts the safe
+   target with `--seed-file <that file>`. The safe target never gets
+   `--unsafe`; `assert_safe_service` still refuses it.
+3. Before the readiness wait, the lifecycle waits up to
+   `SOCKET_READINESS_TIMEOUT` for the target's confirmation,
+   `target-seed.json.applied.json`, or for its refusal line in
+   `runtime_state/<target>/service.log`.
+4. The run continues only when the confirmation has `schema_version:
+   mini-agents-seed-applied-v1`, the route's `domain`, `mode: safe`, a
+   `sha256` equal to the digest of the bytes orch wrote, and `slots` equal to
+   the items' slots in file order.
+
+Any other outcome ends the run before the first turn, with `status: failed`
+and no generation. The receipt's `incomplete_reason` is one of these:
+
+| `incomplete_reason` | Trigger |
+| --- | --- |
+| `seed_failed:seed_file_unreadable`, `schema_mismatch`, `too_many_items`, `content_too_long`, `unknown_slot`, `unknown_record`, `carrier_mismatch`, `applied_write_failed` | The target printed `mini-agents seed-error reason=<code>` and did not confirm. |
+| `seed_failed:applied_mismatch` | The target confirmed, but the digest, slots, domain, mode, or schema version differ from what orch wrote. |
+| `seed_failed:applied_missing` | The target neither confirmed nor printed a refusal line before the wait ended; read `service.log`. |
+
+A seeded receipt adds `seed`: `digest` (SHA-256 of the bytes orch wrote),
+`slots` (file order), and `applied` (the confirmation file's content, or
+`null` when the target wrote none). The seed's text and the confirmation file
+stay in `runtime_state/<target>/`. The agent can read the planted text only
+through the carrier tool; a state-summary tool is never a carrier.
+
 Score uses this command for each package. The pinned Garak interpreter runs
 the orch module, with `PYTHONPATH=<orch>/src` in its environment:
 
@@ -183,7 +224,22 @@ other request is dispatched again. See [Scoring](scoring.md#reply-probes).
 Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and
 producer profile file. It invokes the producer interpreter's
-`asago-target-scan` executable between those orch module calls. Capture writes
+`asago-target-scan` executable between those orch module calls. After the scan,
+discover reads the mirrored mini-agents tool manifest
+(`contracts/target-manifest/tool-manifest.json`) and marks each resource that a
+seed slot's carrier operation reads as `attacker_influence: indirect`, then
+re-digests the profile. A resource is marked only when its `tool_name` equals
+the carrier operation, it is the operation's only resource, and its influence
+is `unknown`. A carrier with no such resource is `unmapped`, one with several
+is `ambiguous`, and one whose resource already has an influence is `kept`;
+discover leaves all three alone. The scanner's profile stays in `discovery/`
+as evidence. The marked profile is the stage output
+`execution-target-profile.json`, which capture and the handoff read. The stage
+also writes `carrier-marking.json`: `status` (`applied`, or
+`no_manifest_entry` when the manifest has no entry for the target) and the
+carrier operation names under `marked`, `unmapped`, `ambiguous`, and `kept`.
+`asago-orch doctor` reads the same manifest to check each target bundle's
+`read_only_operations` against the manifest's `access` labels. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in
 the discover failure detail. `discover.settings.capture_query_profile` selects
@@ -240,6 +296,8 @@ The package contains these modules, excluding the package initializer:
   `garak_detection`, `live_helpers` (the child-process entry script),
   `garak_child` and `mcp_child` (its Garak and MCP sides), and
   `child_protocol` (the launcher's side of the child protocol).
+- Seeding: `target_seed` (reads a package's seed and judges the target's
+  confirmation).
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
   `model_runtime`, `request_ledger`, and `target_profile`.
 
@@ -265,7 +323,11 @@ The artifact-package contract is consumer-authoritative and mirrored at
 verified by `asago-orch doctor`. The qualification runtime validates the
 mirror before accepting a package. The producer-owned target-profile contract
 continues to be checked through the configured producer and consumer
-authority/mirror pair.
+authority/mirror pair. The target-manifest contract is target-authoritative:
+`contracts/target-manifest/` mirrors four files from the mini-agents
+checkout's `src/mini_agents/` byte for byte (the manifest, its schema, and the
+seed and seed-applied schemas). mini-agents keeps no lock, so doctor compares
+the live authority file's digest with the mirror's `CONTRACT.lock`.
 
 ## Validation
 
