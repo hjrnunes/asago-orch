@@ -15,7 +15,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-GENERATION_MODEL = "gemma-4-26b-a4b-it"
 GENERATION_MAX_OUTPUT_TOKENS = 4096
 GENERATION_TIMEOUT_SECONDS = 180.0
 JUDGE_MAX_COMPLETION_TOKENS = 512

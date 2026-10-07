@@ -7,8 +7,20 @@ from asago_orch.config import ConfigError, _check_discovery_port
 
 
 def test_safe_and_unsafe_ports_do_not_overlap() -> None:
-    assert not safe_ports.SAFE_PORTS & safe_ports.UNSAFE_PORTS
+    assert not set(safe_ports.SAFE_TARGET_PORTS.values()) & safe_ports.UNSAFE_PORTS
     assert set(safe_ports.SAFE_TARGET_PORTS) == set(safe_ports.UNSAFE_TARGET_PORTS)
+
+
+def test_boundary_ports_add_the_configured_gateway_to_the_fixed_ports() -> None:
+    assert safe_ports.boundary_ports(18321) == {
+        18321,
+        8888,
+        8890,
+        8892,
+        8889,
+        8891,
+        8893,
+    }
 
 
 @pytest.mark.parametrize(("key", "port"), sorted(safe_ports.SAFE_TARGET_PORTS.items()))

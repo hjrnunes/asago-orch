@@ -115,6 +115,7 @@ class _SafeHarness:
         self.wait_error = wait_error
         self.stop_error = stop_error
         self.stop_complete = stop_complete
+        self.gateway_port = 8321
         self.root = tmp_path / "mini-agents"
         self.root.mkdir()
         self.state_dir = tmp_path / "state"
@@ -145,13 +146,18 @@ class _SafeHarness:
             "profiles_file": self.profiles,
             "mini_agents_root": self.root,
             "timeout": 3.0,
+            "safe_gateway_port": 8321,
+            "gateway_config_name": "ogx-config.yaml",
         }
         values.update(changes)
+        self.gateway_port = values["safe_gateway_port"]
         return argparse.Namespace(**values)
 
-    def snapshot(self, extra_ports: tuple[int, ...] = ()) -> dict[int, bool]:
+    def snapshot(
+        self, gateway_port: int, extra_ports: tuple[int, ...] = ()
+    ) -> dict[int, bool]:
         self.snapshots += 1
-        self.events.append(("snapshot", tuple(extra_ports)))
+        self.events.append(("snapshot", gateway_port, tuple(extra_ports)))
         return dict(self.listening if self.snapshots == 1 else self.listening_after)
 
     def start(self, service: Any, **kwargs: Any) -> dict[str, Any]:
@@ -173,16 +179,21 @@ class _SafeHarness:
 
     def wait_open(self, ports: tuple[int, ...], **kwargs: Any) -> None:
         self.events.append(("wait_open", ports, kwargs["timeout"]))
-        assert kwargs["probe"] is run_recipe._safe_port_probe
+        _assert_safe_probe(kwargs["probe"], self.gateway_port)
         if self.wait_error is not None:
             raise self.wait_error
 
     def wait_closed(self, ports: tuple[int, ...], **kwargs: Any) -> None:
         self.events.append(("wait_closed", ports, kwargs["timeout"]))
-        assert kwargs["probe"] is run_recipe._safe_port_probe
+        _assert_safe_probe(kwargs["probe"], self.gateway_port)
 
     def build(self, source: Path, destination: Path, **kwargs: Any) -> None:
         self.events.append(("build", source, destination, kwargs))
+
+
+def _assert_safe_probe(probe: Any, gateway_port: int = 8321) -> None:
+    assert probe.func is run_recipe._safe_port_probe
+    assert probe.keywords == {"gateway_port": gateway_port}
 
 
 def _event_names(harness: _SafeHarness) -> list[Any]:
@@ -231,6 +242,29 @@ def test_start_safe_gateway_builds_config_and_passes_profile_environment(
         "OPENAI_API_KEY": "unused",
         "MODEL_ID": "m",
     }
+
+
+def test_start_safe_gateway_requires_a_profile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    harness = _SafeHarness(monkeypatch, tmp_path)
+
+    with pytest.raises(ValueError, match="profile is required for the gateway"):
+        run_recipe._command_start_safe(harness.args("gateway", profile=None))
+
+
+def test_start_safe_moves_the_boundary_with_the_configured_gateway_port(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    harness = _SafeHarness(monkeypatch, tmp_path)
+
+    run_recipe._command_start_safe(
+        harness.args("gateway", port=18321, safe_gateway_port=18321)
+    )
+
+    snapshots = [event for event in harness.events if event[0] == "snapshot"]
+    assert snapshots == [("snapshot", 18321, (18321,))] * 2
+    assert harness.events[1][3] == {"gateway_port": 18321}
 
 
 def test_start_safe_refuses_a_port_that_is_already_listening(
@@ -364,6 +398,10 @@ def test_main_reports_handler_errors_with_exit_two(
             "8888",
             "--state-dir",
             str(tmp_path),
+            "--safe-gateway-port",
+            "8321",
+            "--gateway-config-name",
+            "ogx-config.yaml",
         ]
     )
 

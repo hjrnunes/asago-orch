@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from asago_orch import gold_policy
-from asago_orch.safe_ports import SAFE_TARGET_PORTS
+from asago_orch.safe_ports import SAFE_TARGET_PORTS, UNSAFE_PORTS
 
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
@@ -31,6 +31,11 @@ TARGET_INPUT_KEYS = (
     "qualification_facts",
     "runtime_contract",
 )
+
+_MANIFEST_KEYS = ("schema_version", "target", "inputs", "discovery")
+_DISCOVERY_KEYS = ("target_id", "authorization_scope_id", "mcp", "capture")
+_MCP_KEYS = ("port", "path")
+_CAPTURE_KEYS = ("query_source",)
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -150,7 +155,7 @@ class TargetBundle:
         manifest = bundle_root / "target.yaml"
         entry = _read_target_manifest(manifest, key)
         raw_inputs = _as_mapping(entry.get("inputs"), f"target bundle '{key}'.inputs")
-        _check_target_input_keys(raw_inputs, key)
+        _check_target_input_keys(raw_inputs, key, manifest)
         inputs = {
             input_key: _target_input_path(root, raw_inputs[input_key], key, input_key)
             for input_key in TARGET_INPUT_KEYS
@@ -158,6 +163,7 @@ class TargetBundle:
         discovery = _load_target_discovery(
             entry.get("discovery"),
             key=key,
+            manifest=manifest,
         )
         return cls(
             key=key,
@@ -454,6 +460,10 @@ class ProjectsConfig:
     gold_guard_answers: tuple[str, ...]
     target_bundle_root: Path
     source: Path
+    default_profile: str
+    safe_gateway_port: int
+    gateway_config_name: str
+    generation_model: str
 
     def repository(self, key: str) -> Repository:
         try:
@@ -521,20 +531,44 @@ def _read_target_manifest(manifest: Path, key: str) -> dict[str, Any]:
         raise ConfigError(
             f"target bundle '{key}' manifest target does not match its id"
         )
+    _reject_unknown_keys(entry, _MANIFEST_KEYS, "top level", key, manifest)
     return entry
 
 
-def _check_target_input_keys(raw_inputs: Mapping[str, Any], key: str) -> None:
+def _reject_unknown_keys(
+    section: Mapping[str, Any],
+    allowed: Iterable[str],
+    where: str,
+    key: str,
+    manifest: Path,
+) -> None:
+    """Fail on the first key of one manifest section that the schema omits."""
+
+    unknown = sorted(set(section) - set(allowed))
+    if unknown:
+        raise ConfigError(
+            f"target bundle '{key}' ({manifest}): unknown key {unknown[0]!r} in {where}"
+        )
+
+
+def _require_key(
+    section: Mapping[str, Any], name: str, path: str, key: str, manifest: Path
+) -> None:
+    if name not in section:
+        raise ConfigError(
+            f"target bundle '{key}' ({manifest}): missing required key {path!r}"
+        )
+
+
+def _check_target_input_keys(
+    raw_inputs: Mapping[str, Any], key: str, manifest: Path
+) -> None:
     missing = [name for name in TARGET_INPUT_KEYS if name not in raw_inputs]
     if missing:
         raise ConfigError(
             f"target bundle '{key}' is missing inputs: {', '.join(missing)}"
         )
-    unknown = sorted(set(raw_inputs) - set(TARGET_INPUT_KEYS))
-    if unknown:
-        raise ConfigError(
-            f"target bundle '{key}' has unknown inputs: {', '.join(unknown)}"
-        )
+    _reject_unknown_keys(raw_inputs, TARGET_INPUT_KEYS, "inputs", key, manifest)
 
 
 def _target_input_path(root: Path, raw_path: Any, key: str, input_key: str) -> Path:
@@ -563,20 +597,19 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     return value
 
 
-def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
+def _load_target_discovery(
+    raw: Any, *, key: str, manifest: Path
+) -> TargetDiscoverySettings:
     """Load and validate one target's non-secret discovery settings."""
 
-    defaults = {
-        "target_id": f"mini{key}",
-        "authorization_scope_id": (
-            "local-test" if key == "klarna" else f"mini{key}-safe-local"
-        ),
-        "mcp_port": SAFE_TARGET_PORTS.get(key),
-    }
-    entry = _as_mapping(
-        raw if raw is not None else {},
-        f"target bundle '{key}'.discovery",
-    )
+    if raw is None:
+        raise ConfigError(
+            f"target bundle '{key}' ({manifest}): missing required key 'discovery'"
+        )
+    entry = _as_mapping(raw, f"target bundle '{key}'.discovery")
+    _reject_unknown_keys(entry, _DISCOVERY_KEYS, "discovery", key, manifest)
+    for name in ("target_id", "authorization_scope_id"):
+        _require_key(entry, name, f"discovery.{name}", key, manifest)
     mcp = _as_mapping(
         entry.get("mcp", {}),
         f"target bundle '{key}'.discovery.mcp",
@@ -586,9 +619,11 @@ def _load_target_discovery(raw: Any, *, key: str) -> TargetDiscoverySettings:
         f"target bundle '{key}'.discovery.capture",
     )
 
-    target_id = entry.get("target_id", defaults["target_id"])
-    scope = entry.get("authorization_scope_id", defaults["authorization_scope_id"])
-    port = mcp.get("port", defaults["mcp_port"] or 8888)
+    _reject_unknown_keys(mcp, _MCP_KEYS, "discovery.mcp", key, manifest)
+    _reject_unknown_keys(capture, _CAPTURE_KEYS, "discovery.capture", key, manifest)
+    target_id = entry["target_id"]
+    scope = entry["authorization_scope_id"]
+    port = mcp.get("port", SAFE_TARGET_PORTS.get(key, 8888))
     path = mcp.get("path", "/sse")
     query_source = capture.get("query_source", "use_case")
     _check_discovery_identity(target_id, scope, key)
@@ -730,7 +765,44 @@ def load_config(
         gold_guard_answers=gold_guard_answers,
         target_bundle_root=target_bundle_root,
         source=config_path,
+        default_profile=_required_text(document, "default_profile"),
+        safe_gateway_port=_safe_gateway_port(document),
+        gateway_config_name=_gateway_config_name(document),
+        generation_model=_required_text(document, "generation_model"),
     )
+
+
+def _required_text(document: Mapping[str, Any], key: str) -> str:
+    value = document.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{key} must be a non-empty string")
+    return value
+
+
+def _gateway_config_name(document: Mapping[str, Any]) -> str:
+    name = _required_text(document, "gateway_config_name")
+    if Path(name).name != name or name in {".", ".."}:
+        raise ConfigError(
+            f"gateway_config_name must be a file name, not a path: {name!r}"
+        )
+    return name
+
+
+def _safe_gateway_port(document: Mapping[str, Any]) -> int:
+    port = document.get("safe_gateway_port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ConfigError("safe_gateway_port must be an integer in 1..65535")
+    # The gateway shares the loopback boundary with the targets, so the hub
+    # keeps its port apart from every target port, safe or not.
+    if port in UNSAFE_PORTS:
+        raise ConfigError(
+            f"safe_gateway_port must be distinct from an unsafe target port: {port}"
+        )
+    if port in SAFE_TARGET_PORTS.values():
+        raise ConfigError(
+            f"safe_gateway_port must be distinct from a safe target port: {port}"
+        )
+    return port
 
 
 def _repo_relative(

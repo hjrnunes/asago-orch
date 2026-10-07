@@ -90,7 +90,12 @@ that their qualification subprocesses read.
 `data/targets/` contains gold-free, pinned input bundles for `klarna`, `airbnb`,
 and `occiai`. Each manifest maps the producer's use case, risk extraction,
 shared SSSOM, qualification facts, and consumer runtime contract. The producer
-continues to derive loss analysis and capability profiles. `--target <id>`
+continues to derive loss analysis and capability profiles. A manifest accepts
+only the keys `schema_version`, `target`, `inputs`, and `discovery`;
+`discovery` requires `target_id` and `authorization_scope_id` and accepts
+`mcp` (`port`, `path`) and `capture` (`query_source`). The loader rejects a
+missing required key or an unknown key and names the manifest file and the key.
+`--target <id>`
 resolves `{target:<key>}` placeholders to absolute bundle paths, and `run.json`
 records the selected target and every bundle-file digest.
 
