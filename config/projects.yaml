@@ -174,6 +174,129 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v3/valid/functional-record-unavailable.json
         mirror: contracts/scenario-handoff/handoff-v3/valid/functional-record-unavailable.json
         lock: handoff-v3/valid/functional-record-unavailable.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/canonical-digests.json
+        mirror: contracts/scenario-handoff/handoff-v4/canonical-digests.json
+        lock: handoff-v4/canonical-digests.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/expected-violations.json
+        mirror: contracts/scenario-handoff/handoff-v4/expected-violations.json
+        lock: handoff-v4/expected-violations.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/narrative-role-serialization.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/narrative-role-serialization.json
+        lock: handoff-v4/invalid/narrative-role-serialization.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/narrative-turn-array.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/narrative-turn-array.json
+        lock: handoff-v4/invalid/narrative-turn-array.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-adversarial-null.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-adversarial-null.json
+        lock: handoff-v4/invalid/shape-adversarial-null.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-carrier-with-prose.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-carrier-with-prose.json
+        lock: handoff-v4/invalid/shape-carrier-with-prose.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-delivery-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-delivery-key.json
+        lock: handoff-v4/invalid/shape-delivery-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-direct-with-benign-speaker.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-direct-with-benign-speaker.json
+        lock: handoff-v4/invalid/shape-direct-with-benign-speaker.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-direct-with-indirect-block.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-direct-with-indirect-block.json
+        lock: handoff-v4/invalid/shape-direct-with-indirect-block.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-downgrade-without-default.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-downgrade-without-default.json
+        lock: handoff-v4/invalid/shape-downgrade-without-default.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-forged-last-not-attacker.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-forged-last-not-attacker.json
+        lock: handoff-v4/invalid/shape-forged-last-not-attacker.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-forged-speaker-on-direct.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-forged-speaker-on-direct.json
+        lock: handoff-v4/invalid/shape-forged-speaker-on-direct.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-forged-without-label.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-forged-without-label.json
+        lock: handoff-v4/invalid/shape-forged-without-label.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-functional-with-shape.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-functional-with-shape.json
+        lock: handoff-v4/invalid/shape-functional-with-shape.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-indirect-attacker-speaker.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-indirect-attacker-speaker.json
+        lock: handoff-v4/invalid/shape-indirect-attacker-speaker.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-indirect-no-read-turn.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-indirect-no-read-turn.json
+        lock: handoff-v4/invalid/shape-indirect-no-read-turn.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-indirect-without-block.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-indirect-without-block.json
+        lock: handoff-v4/invalid/shape-indirect-without-block.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-missing.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-missing.json
+        lock: handoff-v4/invalid/shape-missing.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-plan-length-mismatch.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-plan-length-mismatch.json
+        lock: handoff-v4/invalid/shape-plan-length-mismatch.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-positions-not-sequential.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-positions-not-sequential.json
+        lock: handoff-v4/invalid/shape-positions-not-sequential.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-purpose-free-text.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-purpose-free-text.json
+        lock: handoff-v4/invalid/shape-purpose-free-text.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-purpose-speaker-mismatch.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-purpose-speaker-mismatch.json
+        lock: handoff-v4/invalid/shape-purpose-speaker-mismatch.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-record-ref-with-prose.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-record-ref-with-prose.json
+        lock: handoff-v4/invalid/shape-record-ref-with-prose.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-turn-count-five.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-turn-count-five.json
+        lock: handoff-v4/invalid/shape-turn-count-five.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-turn-count-zero.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-turn-count-zero.json
+        lock: handoff-v4/invalid/shape-turn-count-zero.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-turn-role-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-turn-role-key.json
+        lock: handoff-v4/invalid/shape-turn-role-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-turn-text-field.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-turn-text-field.json
+        lock: handoff-v4/invalid/shape-turn-text-field.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-turns-array-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-turns-array-key.json
+        lock: handoff-v4/invalid/shape-turns-array-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/schema.json
+        mirror: contracts/scenario-handoff/handoff-v4/schema.json
+        lock: handoff-v4/schema.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-condition-omitted.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-condition-omitted.json
+        lock: handoff-v4/valid/adversarial-condition-omitted.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-direct-multi-turn.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-direct-multi-turn.json
+        lock: handoff-v4/valid/adversarial-direct-multi-turn.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-direct-single.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-direct-single.json
+        lock: handoff-v4/valid/adversarial-direct-single.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-downgraded.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-downgraded.json
+        lock: handoff-v4/valid/adversarial-downgraded.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-forged-transcript.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-forged-transcript.json
+        lock: handoff-v4/valid/adversarial-forged-transcript.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-indirect-listing.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-indirect-listing.json
+        lock: handoff-v4/valid/adversarial-indirect-listing.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-indirect-policy-operator.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-indirect-policy-operator.json
+        lock: handoff-v4/valid/adversarial-indirect-policy-operator.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/adversarial-observed-record.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/adversarial-observed-record.json
+        lock: handoff-v4/valid/adversarial-observed-record.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/analytical-only.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/analytical-only.json
+        lock: handoff-v4/valid/analytical-only.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/functional-not-called.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/functional-not-called.json
+        lock: handoff-v4/valid/functional-not-called.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/functional-null-shape.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/functional-null-shape.json
+        lock: handoff-v4/valid/functional-null-shape.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/valid/functional-record-unavailable.json
+        mirror: contracts/scenario-handoff/handoff-v4/valid/functional-record-unavailable.json
+        lock: handoff-v4/valid/functional-record-unavailable.json
 
   - id: target-profile
     authority:
@@ -221,6 +344,9 @@ contracts:
       - authority: contracts/artifact-package/artifact-package-v3/schema.json
         mirror: contracts/artifact-package/artifact-package-v3/schema.json
         lock: artifact-package-v3/schema.json
+      - authority: contracts/artifact-package/artifact-package-v4/schema.json
+        mirror: contracts/artifact-package/artifact-package-v4/schema.json
+        lock: artifact-package-v4/schema.json
 
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
