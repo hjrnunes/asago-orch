@@ -705,7 +705,11 @@ def test_execute_takes_the_read_only_list_for_its_admission(tmp_path: Path) -> N
 
 def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None:
     route = SimpleNamespace(
-        scenario_id="K01", gateway_port=18021, target_domain="airbnb", target_port=18090
+        scenario_id="K01",
+        gateway_port=18021,
+        target_domain="airbnb",
+        target_port=18090,
+        seed=None,
     )
     supplied = FakeLifecycle()
     build = {
