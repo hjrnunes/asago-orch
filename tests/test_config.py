@@ -514,9 +514,9 @@ def test_missing_repository_reports_the_missing_interpreter(
 
 def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     garak = config.tools["garak"]
-    assert garak.revision == "877932916b7b3e1148171a49b97eeb75a44c9b39"
+    assert garak.revision == "87b48d3dfec983fddd1abb1b2696451410db4c73"
     assert "hjrnunes/garak" in garak.repository
-    assert garak.ref == "refs/heads/feat/rubric-judge"
+    assert garak.ref == "refs/heads/w3/garak-fork"
 
 
 def test_garak_tool_names_the_stage_that_needs_it(config: ProjectsConfig) -> None:

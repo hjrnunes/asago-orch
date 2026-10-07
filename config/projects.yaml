@@ -58,11 +58,14 @@ repositories:
 tools:
   garak:
     repository: https://github.com/hjrnunes/garak.git
-    # The revision is the head of feat/rubric-judge on the hjrnunes/garak fork:
-    # the ToolCallCondition and RubricJudge detectors, stacked on
-    # trustyai-explainability/garak pull request 11 (06aba1a2).
-    ref: refs/heads/feat/rubric-judge
-    revision: 877932916b7b3e1148171a49b97eeb75a44c9b39
+    # The revision is the head of w3/garak-fork on the hjrnunes/garak fork:
+    # the ToolCallCondition and RubricJudge detectors (trustyai-explainability/
+    # garak pull request 11, 06aba1a2), the tool-call-condition fixes, and the
+    # OpenAI generator options orch uses (max_retries, retry_condition,
+    # client_options, error notes, output_items). Push the branch to the fork
+    # before pushing orch.
+    ref: refs/heads/w3/garak-fork
+    revision: 87b48d3dfec983fddd1abb1b2696451410db4c73
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
