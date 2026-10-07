@@ -10,7 +10,9 @@ report; they never fail the stage.
 With a ``judge`` setting, reply probes for response oracles go to the Garak
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
 ``--reuse`` reuses the judge replies the source run's score stage saved, so a
-rescore of the same packages makes no new judge calls.
+rescore of the same packages makes no new judge calls. The runner checks those
+replies against the source stage's output digest and copies them into this
+run before the stage starts; the stage reads only the copy.
 """
 
 from __future__ import annotations
@@ -69,6 +71,8 @@ DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
 GARAK_DETECTORS = (TOOL_CALL_CONDITION, RUBRIC_JUDGE)
+JUDGE_REPLY_DIRECTORY = "probes"
+JUDGE_REPLY_GLOB = "*/judge-*.json"
 _PLAN_ITEM = "<SCN-ID>"
 _PLAN_JUDGE_MODEL = "<judge-model>"
 
@@ -278,6 +282,16 @@ class ScoreRunner:
         assert probe.judge_profile is not None and probe.profiles_file is not None
         return {"judge": (probe.judge_profile, probe.profiles_file)}
 
+    def reuse_output(self, stage: Stage) -> tuple[str, str] | None:
+        """Return the saved directory and glob this stage reuses from a source run.
+
+        Those are the judge replies, when reply probes are judged.
+        """
+
+        if not self.settings(stage).probe.judge_enabled:
+            return None
+        return JUDGE_REPLY_DIRECTORY, JUDGE_REPLY_GLOB
+
     def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         settings = self.settings(stage)
         work = (
@@ -312,7 +326,12 @@ class ScoreRunner:
             f"revision {settings.gold.revision}, {len(packages)} package(s)\n",
             encoding="utf-8",
         )
-        reuse_root = _judge_reuse_root(ledger) if settings.probe.judge_enabled else None
+        reuse = _judge_reuse(ledger, stage.id) if settings.probe.judge_enabled else None
+        reuse_root = (
+            Path(reuse["output_dir"]) / reuse["directory"]
+            if reuse is not None
+            else None
+        )
         launcher = _ProbeLauncher(
             settings.probe,
             ledger,
@@ -344,7 +363,7 @@ class ScoreRunner:
             probe_command=_recorded_probe_command(settings.probe),
             producer_pin=_pin_record(producer_pin),
             skipped=skipped,
-            judge=_judge_record(settings.probe, reuse_root, ledger, judge_access),
+            judge=_judge_record(settings.probe, reuse, judge_access),
         )
         plan = plan_score(score_inputs)
         runs = execute_plan(plan, score_inputs, launcher)
@@ -420,8 +439,7 @@ def _pin_record(pin: Any) -> dict[str, Any] | None:
 
 def _judge_record(
     probe: ProbeCommand,
-    reuse_root: Path | None,
-    ledger: RunRecord,
+    reuse: Mapping[str, Any] | None,
     access: JudgeAccess | None,
 ) -> dict[str, Any] | None:
     if not probe.judge_enabled:
@@ -433,8 +451,9 @@ def _judge_record(
         "detectors": [RUBRIC_JUDGE],
         "garak_revision": probe.garak_revision,
         "reuse_source": (
-            str(reuse_root.relative_to(ledger.path.parent))
-            if reuse_root is not None
+            f"{reuse['source_run']}/stages/{reuse['source_stage']}"
+            f"/output/{reuse['directory']}"
+            if reuse is not None
             else None
         ),
     }
@@ -477,17 +496,21 @@ def _record_observations(
     ledger.observations.executor_state_change = {"status": "not_observed"}
 
 
-def _judge_reuse_root(ledger: RunRecord) -> Path | None:
-    """Return the source run's saved probe directory for a ``--reuse`` run.
+def _judge_reuse(ledger: RunRecord, stage_id: str) -> Mapping[str, Any] | None:
+    """Return the verified copy of the source run's saved judge replies.
 
-    The source run must live in the same runs directory as this run.
+    The runner records the copy in the stage's inputs after it checks the
+    files against the source stage's output digest.
     """
 
-    if not ledger.reused_from or ledger.reused_from == ledger.run_id:
-        return None
-    root = ledger.path.parent / ledger.reused_from / "stages" / "score"
-    probes = root / "output" / "probes"
-    return probes if probes.is_dir() else None
+    return next(
+        (
+            record
+            for record in ledger.stage(stage_id).inputs
+            if isinstance(record, Mapping) and record.get("kind") == "reused_output"
+        ),
+        None,
+    )
 
 
 def _input_dirs(ledger: RunRecord, stage_id: str) -> dict[str, Path | None]:

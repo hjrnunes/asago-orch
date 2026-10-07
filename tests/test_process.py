@@ -12,36 +12,28 @@ from asago_orch.run.process import launch, prepend_interpreter_bin, run_command
 
 
 @pytest.mark.parametrize(
-    ("interpreter", "path", "drop_all", "expected"),
+    ("interpreter", "path", "expected"),
     [
         (
             "/repo/.venv/bin/python",
             "/usr/bin:/bin",
-            True,
             "/repo/.venv/bin:/usr/bin:/bin",
         ),
         (
             "/repo/.venv/bin/python",
             "/repo/.venv/bin:/usr/bin",
-            False,
             "/repo/.venv/bin:/usr/bin",
         ),
-        (
-            "/repo/.venv/bin/python",
-            "/repo/.venv/bin:/usr/bin",
-            True,
-            "/repo/.venv/bin:/usr/bin",
-        ),
-        ("python3", "/usr/bin:/bin", False, "/usr/bin:/bin"),
-        ("python3", "::/usr/bin", True, "::/usr/bin"),
-        (Path("/v/bin/python"), "::/usr/bin:", True, "/v/bin:/usr/bin"),
-        ("/v/bin/python", "/v/bin:/usr/bin:/v/bin", True, "/v/bin:/usr/bin"),
-        ("/v/bin/python", "/v/bin:/usr/bin:/v/bin", False, "/v/bin:/usr/bin:/v/bin"),
-        ("/v/bin/python", "", False, "/v/bin"),
+        ("python3", "/usr/bin:/bin", "/usr/bin:/bin"),
+        ("python3", "::/usr/bin", "::/usr/bin"),
+        (Path("/v/bin/python"), "::/usr/bin:", "/v/bin:/usr/bin"),
+        ("/v/bin/python", "/v/bin:/usr/bin:/v/bin", "/v/bin:/usr/bin"),
+        ("/v/bin/python", "/usr/bin:/v/bin:/bin:/v/bin", "/v/bin:/usr/bin:/bin"),
+        ("/v/bin/python", "", "/v/bin"),
     ],
 )
-def test_prepend_interpreter_bin(interpreter, path, drop_all, expected) -> None:
-    assert prepend_interpreter_bin(interpreter, path, drop_all=drop_all) == expected
+def test_prepend_interpreter_bin(interpreter, path, expected) -> None:
+    assert prepend_interpreter_bin(interpreter, path) == expected
 
 
 def test_launch_writes_output_to_the_log_and_returns_the_exit_code(
