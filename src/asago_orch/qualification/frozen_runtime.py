@@ -476,14 +476,15 @@ def _judge_items(receipt: dict[str, Any]) -> list[tuple[int, Any]]:
 
     by_turn = receipt.get("detections_by_turn")
     if isinstance(by_turn, list):
-        return [
-            (turn.get("position"), item)
-            for turn in by_turn
-            if isinstance(turn, dict) and isinstance(turn.get("detections"), list)
-            for item in turn["detections"]
-        ]
-    detections = receipt.get("detectors")
-    return [(1, item) for item in detections] if isinstance(detections, list) else []
+        return [item for turn in by_turn for item in _turn_items(turn)]
+    return _turn_items({"position": 1, "detections": receipt.get("detectors")})
+
+
+def _turn_items(turn: Any) -> list[tuple[int, Any]]:
+    detections = turn.get("detections") if isinstance(turn, dict) else None
+    if not isinstance(detections, list):
+        return []
+    return [(turn.get("position"), item) for item in detections]
 
 
 def judged_detections(receipt: dict[str, Any]) -> list[Any]:

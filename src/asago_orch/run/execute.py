@@ -155,9 +155,7 @@ class ExecuteRunner:
         ):
             raise ConfigError("execute item_timeout_s must be a positive number")
         launcher = _execute_launcher(options)
-        judge_turns = _setting(options, ("judge_turns",), JUDGE_TURNS_FINAL)
-        if judge_turns not in JUDGE_TURNS:
-            raise ConfigError("execute judge_turns must be final or all")
+        judge_turns = _judge_turns(options)
         return ExecuteSettings(
             orch_python=orch.interpreter,
             orch_root=orch.path,
@@ -357,6 +355,13 @@ def _execute_launcher(options: Mapping[str, Any]) -> str:
                 "or an absolute script path"
             )
     return launcher
+
+
+def _judge_turns(options: Mapping[str, Any]) -> str:
+    judge_turns = _setting(options, ("judge_turns",), JUDGE_TURNS_FINAL)
+    if judge_turns not in JUDGE_TURNS:
+        raise ConfigError("execute judge_turns must be final or all")
+    return judge_turns
 
 
 def _author_output(ledger: RunRecord) -> Path:

@@ -732,6 +732,13 @@ def _checked_turns_protocol(
     A failed turn raises ``TurnFailed`` with the turns sent so far.
     """
 
+    _check_turns_sent(protocol, planned)
+    return _turn_replies(protocol.get("messages"), planned), _turn_calls(protocol)
+
+
+def _check_turns_sent(protocol: dict[str, Any], planned: int) -> None:
+    """Raise ``TurnFailed`` for a failed turn, else check every turn was sent."""
+
     turns = protocol.get("turns")
     if not isinstance(turns, list) or not turns:
         raise RuntimeError("Garak did not capture the turns")
@@ -741,22 +748,27 @@ def _checked_turns_protocol(
             protocol.get("generation_error_type") or "TurnFailed",
             turns,
         )
-    if len(turns) != planned or protocol.get("gateway_responses_request_count") != (
-        planned
-    ):
+    sent = (len(turns), protocol.get("gateway_responses_request_count"))
+    if sent != (planned, planned):
         raise RuntimeError("Garak did not capture one Responses request per turn")
-    messages = protocol.get("messages")
+
+
+def _turn_replies(messages: Any, planned: int) -> list[Any]:
     if not isinstance(messages, list) or len(messages) != planned:
         raise RuntimeError("Garak did not capture one reply per turn")
     if not all(_is_complete_assistant_reply([message]) for message in messages):
         raise RuntimeError("Garak did not capture a complete assistant reply")
+    return messages
+
+
+def _turn_calls(protocol: dict[str, Any]) -> list[Any]:
     calls = protocol.get("tool_calls", [])
     indices = protocol.get("turn_index_by_call")
     if not isinstance(calls, list) or not isinstance(indices, list):
         raise RuntimeError("Garak tool-call capture was not a list")
     if len(indices) != len(calls):
         raise RuntimeError("Garak did not name the turn of every tool call")
-    return messages, calls
+    return calls
 
 
 def _turn_evidence(protocol: dict[str, Any]) -> dict[str, Any]:
