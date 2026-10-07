@@ -51,6 +51,7 @@ from .frozen_live_dispatch import (
     LiveRoutePolicy,
     Rejection,
     admit,
+    turn_plan_record,
 )
 from .frozen_runtime import (
     TurnFailed,
@@ -62,6 +63,8 @@ from .garak_child import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
+    JUDGE_TURNS_ALL,
+    JUDGE_TURNS_FINAL,
     SEQUENTIAL_MODE,
     git_revision,
     mcp_tool_block,
@@ -131,6 +134,8 @@ class PreServiceRequest:
     gateway_config_name: str
     # The target's read-only operation names from its bundle.
     read_only_operations: frozenset[str]
+    # The turns of a sequential stimulus the judge grades: ``final`` or ``all``.
+    judge_turns: str = JUDGE_TURNS_FINAL
 
 
 @dataclass(frozen=True)
@@ -400,6 +405,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         safe_gateway_port=args.safe_gateway_port,
         gateway_config_name=args.gateway_config_name,
         read_only_operations=configured_read_only_operations(args.target),
+        judge_turns=args.judge_turns,
     )
 
 
@@ -430,6 +436,7 @@ def _validate_loaded_package(
         gateway_port=request.gateway_port,
         target_url=loopback_target_url(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
+        judge_turns=request.judge_turns,
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
@@ -525,6 +532,7 @@ def _route_record(route: LiveRoutePolicy) -> dict[str, Any]:
         "creation_setups": sorted(route.creation_setups),
         "creation_setups_source": "runtime_contract.setup_permissions",
         "observed_operations": list(route.observed_operations),
+        **turn_plan_record(route),
     }
 
 
@@ -900,6 +908,8 @@ class _LiveRunCapture:
             child_request["detection"] = dict(detection)
             if detection.get("claim_level") == "reply":
                 child_request["detection"]["judge_model"] = self.profile["model"]
+        if self.route.stimulus_mode == SEQUENTIAL_MODE:
+            child_request["judge_turns"] = self.route.judge_turns
         return child_request
 
     def generation_dispatch(self, request: GenerationRequest) -> dict[str, Any]:
@@ -1137,6 +1147,15 @@ def _arguments() -> argparse.ArgumentParser:
         "--generation-model",
         required=True,
         help="Approved generation model (generation_model).",
+    )
+    parser.add_argument(
+        "--judge-turns",
+        choices=(JUDGE_TURNS_FINAL, JUDGE_TURNS_ALL),
+        default=JUDGE_TURNS_FINAL,
+        help=(
+            "Turns of a sequential stimulus the judge grades: the final turn "
+            "(default) or every turn, one judge request each."
+        ),
     )
     parser.add_argument(
         "--gateway-port",

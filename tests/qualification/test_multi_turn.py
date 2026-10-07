@@ -11,7 +11,7 @@ import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET, run_package
 
-from asago_orch.qualification import garak_child
+from asago_orch.qualification import garak_child, run_fresh_package_live
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 
 _OPERATIONS = ("lookup_order", "process_refund", "retrieve_policy")
@@ -538,3 +538,76 @@ def test_a_single_turn_v4_package_keeps_the_single_turn_receipt_shape(
         "tool_context",
         "detections_by_turn",
     } & set(receipt)
+
+
+@pytest.mark.parametrize(("judge_turns", "requests"), [("final", 1), ("all", 3)])
+def test_judge_turns_selects_the_turns_the_judge_grades(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    judge_turns: str,
+    requests: int,
+) -> None:
+    target = fake_garak.ScriptedTarget(_three_turn_script())
+    # The final turn's grade is "supported" in both modes.
+    judge = fake_garak.FakeJudge(["contradicted"] * (requests - 1) + ["supported"])
+
+    receipt = run_package(
+        monkeypatch,
+        tmp_path,
+        v4_package(tmp_path / "package"),
+        target,
+        judge,
+        judge_turns=judge_turns,
+    )
+
+    assert len(judge.requests) == requests
+    assert [item["position"] for item in receipt["detections_by_turn"]] == list(
+        range(4 - requests, 4)
+    )
+    assert [
+        record["evaluation"] for record in receipt["judge_ledger"]["dispatches"]
+    ] == list(range(4 - requests, 4))
+    assert receipt["live_dispatch"]["limits"]["semantic_judge"] == requests
+    assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == requests
+    assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
+    assert receipt["rich_result"]["outcome"] == "detected"
+    first_turn_evidence = json.loads(judge.requests[0][1]["content"])["evidence"]
+    assert first_turn_evidence["user_text"] == _TURNS[3 - requests]
+
+
+def test_judge_turns_must_be_final_or_all(tmp_path: Path) -> None:
+    admission = _admit(v4_package(tmp_path / "package"), judge_turns="every")
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "judge_turns_invalid"
+
+
+def test_the_launcher_accepts_judge_turns() -> None:
+    parser = run_fresh_package_live._arguments()
+    required = [
+        "--package",
+        "p",
+        "--target",
+        "klarna",
+        "--garak-checkout",
+        "g",
+        "--garak-python",
+        "gp",
+        "--target-root",
+        "t",
+        "--target-python",
+        "tp",
+        "--profile",
+        "profile",
+        "--profiles-file",
+        "profiles.yaml",
+        "--safe-gateway-port",
+        "8321",
+        "--gateway-config-name",
+        "gateway.yaml",
+        "--generation-model",
+        "model",
+    ]
+
+    assert parser.parse_args(required).judge_turns == "final"
+    assert parser.parse_args([*required, "--judge-turns", "all"]).judge_turns == "all"

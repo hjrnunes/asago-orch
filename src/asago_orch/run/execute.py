@@ -27,6 +27,8 @@ SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
+JUDGE_TURNS_FINAL = "final"
+JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
 _INPUT_STAGE = "author"
 _PLAN_ITEM = "<SCN-ID>"
 
@@ -88,6 +90,8 @@ class ExecuteSettings:
     safe_gateway_port: int
     gateway_config_name: str
     generation_model: str
+    # Which turns of a sequential stimulus the judge grades: ``final`` or ``all``.
+    judge_turns: str = JUDGE_TURNS_FINAL
 
 
 @dataclass
@@ -151,6 +155,9 @@ class ExecuteRunner:
         ):
             raise ConfigError("execute item_timeout_s must be a positive number")
         launcher = _execute_launcher(options)
+        judge_turns = _setting(options, ("judge_turns",), JUDGE_TURNS_FINAL)
+        if judge_turns not in JUDGE_TURNS:
+            raise ConfigError("execute judge_turns must be final or all")
         return ExecuteSettings(
             orch_python=orch.interpreter,
             orch_root=orch.path,
@@ -175,6 +182,7 @@ class ExecuteRunner:
             safe_gateway_port=self.config.safe_gateway_port,
             gateway_config_name=self.config.gateway_config_name,
             generation_model=self.config.generation_model,
+            judge_turns=judge_turns,
         )
 
     @staticmethod
@@ -219,6 +227,12 @@ class ExecuteRunner:
             settings.gateway_config_name,
             "--generation-model",
             settings.generation_model,
+            # The default adds no flag, so a final-turn argv stays as it was.
+            *(
+                ("--judge-turns", settings.judge_turns)
+                if settings.judge_turns != JUDGE_TURNS_FINAL
+                else ()
+            ),
         )
 
     def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:

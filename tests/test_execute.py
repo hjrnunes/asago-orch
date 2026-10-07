@@ -705,3 +705,35 @@ def test_execute_settings_require_a_complete_garak_tool(
 
     with pytest.raises(ConfigError, match=message):
         runner.settings(config.stage("execute"))
+
+
+def test_execute_judges_the_final_turn_by_default_and_passes_no_flag(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, settings=_settings_with())
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    settings = runner.settings(config.stage("execute"))
+
+    assert settings.judge_turns == "final"
+    assert "--judge-turns" not in runner.item_argv(settings, "pkg", "out")
+
+
+def test_execute_passes_judge_turns_all_to_the_launcher(tmp_path: Path) -> None:
+    config = _config(tmp_path, settings=_settings_with(judge_turns="all"))
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    settings = runner.settings(config.stage("execute"))
+
+    assert runner.item_argv(settings, "pkg", "out")[-2:] == ("--judge-turns", "all")
+
+
+@pytest.mark.parametrize("value", ["every", "", 3, None])
+def test_execute_rejects_an_unknown_judge_turns_setting(
+    tmp_path: Path, value: Any
+) -> None:
+    config = _config(tmp_path, settings=_settings_with(judge_turns=value))
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    with pytest.raises(ConfigError, match="execute judge_turns must be final or all"):
+        runner.settings(config.stage("execute"))
