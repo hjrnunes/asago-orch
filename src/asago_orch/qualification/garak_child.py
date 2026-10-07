@@ -7,7 +7,6 @@ functions that need them.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import logging
@@ -262,38 +261,40 @@ def _send_turn(
 ) -> dict[str, Any]:
     """Send one user turn after ``context`` and describe what came back."""
 
-    from garak.attempt import Conversation
-
-    responses = generator.client.responses
-    capture_create = responses.create
-    items = [*context, {"role": "user", "content": user_text}]
-
-    # Pinned Garak builds ``input`` from role and content alone; a later turn
-    # also needs the earlier turns' mcp_call items, so the input is replaced.
-    def create(**kwargs: Any) -> Any:
-        if context:
-            kwargs = {**kwargs, "input": copy.deepcopy(items)}
-        return capture_create(**kwargs)
-
     start = len(native_exchange)
     call_error = None
-    responses.create = create
     try:
-        messages = list(
-            generator._call_model(Conversation.from_openai(_role_turns(items)), 1)
-        )
+        messages = list(generator._call_model(_conversation(context, user_text), 1))
     except Exception as exc:
         messages = []
         call_error = type(exc).__name__
-    finally:
-        responses.create = capture_create
     exchange = native_exchange[start:]
     message = messages[0] if messages else None
     return _turn(position, user_text, context, exchange, message, call_error)
 
 
-def _role_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [item for item in items if "role" in item]
+def _conversation(context: list[dict[str, Any]], user_text: str) -> Any:
+    """Build the conversation of one turn from the earlier context items.
+
+    An ``mcp_call`` item travels in ``notes["output_items"]`` of the next
+    turn, the assistant reply that followed it; the generator sends those
+    items just before that reply.
+    """
+
+    from garak.attempt import Conversation
+
+    turns: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    for item in [*context, {"role": "user", "content": user_text}]:
+        if "role" not in item:
+            pending.append(item)
+            continue
+        content: dict[str, Any] = {"text": item["content"]}
+        if pending:
+            content["notes"] = {"output_items": pending}
+            pending = []
+        turns.append({"role": item["role"], "content": content})
+    return Conversation.from_dict({"turns": turns})
 
 
 def _turn(
