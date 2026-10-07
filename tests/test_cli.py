@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from config_keys import CONFIG_KEYS, TARGET_DISCOVERY, write_target_server
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
@@ -372,10 +372,21 @@ GOLD_TEXT = "\n".join(
 )
 
 
-def _bundle_config(tmp_path: Path, *, leak: bool = False, tools: bool = False) -> Path:
-    """Write a contract config with one target bundle, a gold set, and a tool."""
+def _bundle_config(
+    tmp_path: Path,
+    *,
+    leak: bool = False,
+    tools: bool = False,
+    exposed: tuple[str, ...] = ("get_item", "set_item"),
+) -> Path:
+    """Write a contract config with one target bundle, a gold set, and a tool.
+
+    The target checkout's MCP server exposes ``exposed``; the bundle classifies
+    ``get_item`` as read-only and ``set_item`` as mutating.
+    """
 
     config_path = _contract_config(tmp_path)
+    write_target_server(tmp_path / "target", "demo", exposed)
     document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     bundle = tmp_path / "data" / "targets" / "demo"
     bundle.mkdir(parents=True)
@@ -444,6 +455,35 @@ def test_doctor_checks_the_selected_target_bundle(tmp_path: Path, capsys) -> Non
     output = capsys.readouterr().out
     assert "target bundle: demo (6 files)" in output
     assert "gold guard: clean (1 answer files checked)" in output
+    assert "target operations: demo 2 exposed (1 read-only, 1 mutating)" in output
+
+
+def test_doctor_names_an_exposed_operation_that_no_list_classifies(
+    tmp_path: Path, capsys
+) -> None:
+    config_path = _bundle_config(tmp_path, exposed=("get_item", "set_item", "wipe"))
+
+    assert _doctor(config_path, tmp_path, "--target", "demo") == 1
+
+    output = capsys.readouterr().out
+    assert (
+        "target 'demo': operation 'wipe' is exposed but listed in neither "
+        "read_only_operations nor mutating_operations"
+    ) in output
+
+
+def test_doctor_names_a_listed_operation_the_target_does_not_expose(
+    tmp_path: Path, capsys
+) -> None:
+    config_path = _bundle_config(tmp_path, exposed=("set_item",))
+
+    assert _doctor(config_path, tmp_path) == 1
+
+    output = capsys.readouterr().out
+    assert (
+        "target 'demo': read_only_operations lists 'get_item', "
+        "which the target does not expose"
+    ) in output
 
 
 def test_doctor_reports_an_unknown_target(tmp_path: Path, capsys) -> None:

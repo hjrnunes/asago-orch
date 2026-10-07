@@ -92,14 +92,21 @@ and `occiai`. Each manifest maps the producer's use case, risk extraction,
 shared SSSOM, qualification facts, and consumer runtime contract. The producer
 continues to derive loss analysis and capability profiles. A manifest accepts
 only the keys `schema_version`, `target`, `inputs`, and `discovery`;
-`discovery` requires `target_id`, `authorization_scope_id`, and
-`read_only_operations` and accepts `mcp` (`port`, `path`) and `capture`
-(`query_source`). `read_only_operations` is a list of unique, non-empty
-operation names that the target serves without changing state. When a package
+`discovery` requires `target_id`, `authorization_scope_id`,
+`read_only_operations`, and `mutating_operations` and accepts `mcp` (`port`,
+`path`) and `capture` (`query_source`). Each operation list holds unique,
+non-empty operation names, sorted; the two lists share no name.
+`read_only_operations` names the operations that the target serves without
+changing state, and `mutating_operations` names the rest. When a package
 inventory carries no read-only annotation for an operation, execute treats the
-operation as read-only only if the target lists its exact name; execute treats
-every other unannotated operation as state-changing. The loader rejects a
-missing required key or an unknown key and names the manifest file and the key.
+operation as read-only only if the target lists its exact name in
+`read_only_operations`; execute treats every other unannotated operation as
+state-changing and never reads `mutating_operations`. `asago-orch doctor`
+parses the target checkout's MCP server (`build_<target>_mcp` in
+`src/mini_agents/kernel/mcp_server.py`) and fails, naming the target and the
+operation, when an exposed operation is in neither list or a listed operation
+is not exposed. The loader rejects a missing required key or an unknown key and
+names the manifest file and the key.
 `--target <id>`
 resolves `{target:<key>}` placeholders to absolute bundle paths, and `run.json`
 records the selected target and every bundle-file digest.
