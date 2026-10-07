@@ -17,6 +17,8 @@ from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 
 TARGET = "klarna"
 
@@ -737,3 +739,95 @@ def test_execute_rejects_an_unknown_judge_turns_setting(
 
     with pytest.raises(ConfigError, match="execute judge_turns must be final or all"):
         runner.settings(config.stage("execute"))
+
+
+def _authored(tmp_path: Path, packages: tuple[str, ...], launcher):
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    _author(packages)(config.stage("author"), ledger)
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), command_runner=launcher
+    )
+    return runner, config.stage("execute"), ledger
+
+
+def test_execute_is_a_stage_runner(tmp_path: Path) -> None:
+    runner, _, _ = _authored(tmp_path, (), _launcher([], {}))
+
+    assert isinstance(runner, StageRunner)
+    assert runner.fingerprint_repositories == ("target",)
+    assert runner.plan_note == "runs once per author package directory (<SCN-ID>)"
+
+
+def test_execute_returns_its_items_without_writing_the_record(tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, ledger = _authored(
+        tmp_path, ("SCN-002", "SCN-001"), _launcher(calls, {})
+    )
+
+    result = runner.run(stage, ledger)
+
+    assert isinstance(result, StageResult)
+    assert result.failure is None
+    assert [item["id"] for item in result.items] == ["SCN-001", "SCN-002"]
+    assert ledger.stage("execute").items == []
+
+
+def test_execute_fails_with_every_item_and_the_failed_ones_named(
+    tmp_path: Path,
+) -> None:
+    behaviors = {"SCN-002": ("crash", 2)}
+    runner, stage, ledger = _authored(
+        tmp_path, ("SCN-001", "SCN-002"), _launcher([], behaviors)
+    )
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, ledger)
+
+    result = caught.value.result
+    failure = result.failure
+    assert caught.value.interrupted is None
+    assert [item["id"] for item in result.items] == ["SCN-001", "SCN-002"]
+    assert failure.kind == "item_failures"
+    assert failure.detail == "stage 'execute' failed for items: SCN-002 (exit_code=2)"
+    assert failure.fields["failed_ids"] == ["SCN-002"]
+    assert failure.fields["failed_items"][0]["exit_code"] == 2
+    assert failure.signature == {
+        "kind": "item_failures",
+        "failed_items": [{"id": "SCN-002", "exit_code": 2}],
+    }
+    assert (ledger.stage_output_dir("execute") / SUMMARY_FILENAME).is_file()
+
+
+def test_execute_keeps_the_finished_items_when_a_signal_interrupts_it(
+    tmp_path: Path,
+) -> None:
+    import signal
+
+    fake = _launcher([], {})
+
+    def interrupt_on_second(argv, cwd, log_path, timeout):
+        if "SCN-002" in " ".join(argv):
+            raise StageInterrupted(signal.SIGTERM)
+        return fake(argv, cwd, log_path, timeout)
+
+    runner, stage, ledger = _authored(
+        tmp_path, ("SCN-001", "SCN-002", "SCN-003"), interrupt_on_second
+    )
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, ledger)
+
+    assert caught.value.interrupted is not None
+    assert caught.value.result.failure is None
+    assert [item["id"] for item in caught.value.result.items] == ["SCN-001"]
+
+
+def test_execute_lets_an_unexpected_exception_propagate(tmp_path: Path) -> None:
+    def explode(argv, cwd, log_path, timeout):
+        raise RuntimeError("launcher exploded")
+
+    runner, stage, ledger = _authored(tmp_path, ("SCN-001",), explode)
+
+    with pytest.raises(RuntimeError, match="launcher exploded"):
+        runner.run(stage, ledger)
