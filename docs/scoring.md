@@ -259,7 +259,9 @@ The probe command writes one `judge-<probe id>.json` record
 (`garak-probe-judge-v1`) per judged probe beside `results.json`. The record
 holds the judge model and, under `judges.RubricJudge`, the messages the judge
 sent, the request, the raw reply, the score and outcome, and whether the
-reply was dispatched or reused. When the run was created with `--reuse`, the stage passes the
+reply was dispatched or reused, how many requests the judge call took
+(`dispatch_count`, 2 after a transport retry) and the `transport_retries` that
+explain a count of 2. When the run was created with `--reuse`, the stage passes the
 verified copy of the source run's probe directory as `--judge-reuse`; `score.json` still names the
 source run's directory as `inputs.judge.reuse_source`. A judge request takes a saved raw
 reply without a model call only when a saved exchange from the same model has
