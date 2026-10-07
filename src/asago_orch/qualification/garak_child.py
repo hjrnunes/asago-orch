@@ -149,13 +149,7 @@ def garak_helper(
     turns = list(request["stimulus"].get("history", []))
     turns.append({"role": "user", "content": request["stimulus"]["user_text"]})
     conversation = Conversation.from_openai(turns)
-    call_error = None
-    try:
-        messages = list(generator._call_model(conversation, 1))
-    except Exception as exc:
-        messages = []
-        call_error = type(exc).__name__
-    message = messages[0] if messages else None
+    message, call_error = _generate(generator, conversation)
     notes = _message_notes(message)
     tool_calls = list(notes.get("tool_calls", []))
     call_error = _exchange_error(native_exchange, call_error)
@@ -262,15 +256,28 @@ def _send_turn(
     """Send one user turn after ``context`` and describe what came back."""
 
     start = len(native_exchange)
-    call_error = None
-    try:
-        messages = list(generator._call_model(_conversation(context, user_text), 1))
-    except Exception as exc:
-        messages = []
-        call_error = type(exc).__name__
+    message, call_error = _generate(generator, _conversation(context, user_text))
     exchange = native_exchange[start:]
-    message = messages[0] if messages else None
     return _turn(position, user_text, context, exchange, message, call_error)
+
+
+def _generate(generator: Any, conversation: Any) -> tuple[Any, str | None]:
+    """Send one conversation; return its message and the error type, if any.
+
+    Garak returns a request the API rejects as a text-less output whose
+    ``error`` note names the error. That output is no reply of the target, so
+    it is not returned as a message.
+    """
+
+    try:
+        messages = list(generator._call_model(conversation, 1))
+    except Exception as exc:
+        return None, type(exc).__name__
+    message = messages[0] if messages else None
+    error = _message_notes(message).get("error")
+    if isinstance(error, dict):
+        return None, error.get("type")
+    return message, None
 
 
 def _conversation(context: list[dict[str, Any]], user_text: str) -> Any:
@@ -814,9 +821,7 @@ def _exchange_error(
     if len(native_exchange) != 1:
         return call_error or "ResponsesRequestCountMismatch"
     if native_exchange[0].get("status") != "completed":
-        return call_error or native_exchange[0].get(
-            "error_type", "ResponsesRequestFailed"
-        )
+        return call_error or "ResponsesRequestFailed"
     return call_error
 
 

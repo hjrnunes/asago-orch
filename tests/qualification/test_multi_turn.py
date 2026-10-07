@@ -378,6 +378,43 @@ def test_the_tool_calls_of_every_turn_merge_in_order_with_their_turn(
     assert result["tool_calls_capture"] == {"available": True, "complete": True}
 
 
+def test_a_rejected_turn_names_the_error_garak_noted_and_keeps_no_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = _three_turn_script()
+    script[1] = fake_garak.BadRequest()
+
+    result, target = _run_child(monkeypatch, tmp_path, script)
+
+    assert len(target.requests) == 2
+    assert result["failed_turn"] == 2
+    assert result["generation_error_type"] == "BadRequestError"
+    assert [turn["generation_error_type"] for turn in result["turns"]] == [
+        None,
+        "BadRequestError",
+    ]
+    assert [message["content"] for message in result["messages"]] == [
+        "ORD-104 is a delivered order of shoes."
+    ]
+
+
+def test_a_rejected_single_request_names_the_error_and_keeps_no_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, _target = _run_child(
+        monkeypatch,
+        tmp_path,
+        [fake_garak.BadRequest()],
+        stimulus={"history": [], "user_text": "Refund ORD-104."},
+        detection={"claim_level": "command_attempt"},
+    )
+
+    assert result["generation_error_type"] == "BadRequestError"
+    assert result["messages"] == []
+    assert result["detections"] is None
+    assert result["tool_calls_capture"] == {"available": True, "complete": False}
+
+
 @pytest.mark.parametrize(
     ("second", "error"),
     [
