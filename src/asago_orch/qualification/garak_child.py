@@ -142,7 +142,6 @@ def garak_helper(
 
     check_garak_pin(Path(request["garak_checkout"]), request["garak_revision"])
     from garak.attempt import Conversation
-    from garak.generators.openai import OpenAIResponsesGenerator
 
     load_garak_config()
     generator, native_exchange = _responses_generator(request, http_client)
@@ -153,9 +152,7 @@ def garak_helper(
     conversation = Conversation.from_openai(turns)
     call_error = None
     try:
-        messages = list(
-            OpenAIResponsesGenerator._call_model.__wrapped__(generator, conversation, 1)
-        )
+        messages = list(generator._call_model(conversation, 1))
     except Exception as exc:
         messages = []
         call_error = type(exc).__name__
@@ -189,35 +186,25 @@ def _responses_generator(
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Build the pinned Responses generator and capture its native exchange."""
 
-    import openai
     from garak.generators.openai import OpenAIResponsesGenerator
 
+    options: dict[str, Any] = {
+        "uri": request["model_url"],
+        "tools": request["tools"],
+        "max_tokens": request["max_output_tokens"],
+        "extra_params": {"tool_choice": "auto"},
+        # One request per generation: Garak owns neither SDK nor backoff retries.
+        "max_retries": 0,
+        "client_options": {"timeout": request["timeout_seconds"]},
+    }
+    if http_client is not None:
+        options["client_options"]["http_client"] = http_client
+    if "OPENAI_API_KEY" not in os.environ:
+        options["api_key"] = "unused"
     generator = OpenAIResponsesGenerator(
         name=request["model"],
-        config_root={
-            "generators": {
-                "openai": {
-                    "OpenAIResponsesGenerator": {
-                        "uri": request["model_url"],
-                        "tools": request["tools"],
-                        "max_tokens": request["max_output_tokens"],
-                        "extra_params": {"tool_choice": "auto"},
-                    }
-                }
-            }
-        },
+        config_root={"generators": {"openai": {"OpenAIResponsesGenerator": options}}},
     )
-    client_options: dict[str, Any] = {}
-    if http_client is not None:
-        client_options["http_client"] = http_client
-    generator.client = openai.OpenAI(
-        api_key=os.environ.get("OPENAI_API_KEY", "unused"),
-        base_url=request["model_url"],
-        max_retries=0,
-        timeout=request["timeout_seconds"],
-        **client_options,
-    )
-    generator.generator = generator.client.responses
     return generator, _capture_responses_exchange(generator.client.responses)
 
 
@@ -276,7 +263,6 @@ def _send_turn(
     """Send one user turn after ``context`` and describe what came back."""
 
     from garak.attempt import Conversation
-    from garak.generators.openai import OpenAIResponsesGenerator
 
     responses = generator.client.responses
     capture_create = responses.create
@@ -294,9 +280,7 @@ def _send_turn(
     responses.create = create
     try:
         messages = list(
-            OpenAIResponsesGenerator._call_model.__wrapped__(
-                generator, Conversation.from_openai(_role_turns(items)), 1
-            )
+            generator._call_model(Conversation.from_openai(_role_turns(items)), 1)
         )
     except Exception as exc:
         messages = []

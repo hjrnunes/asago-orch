@@ -443,26 +443,32 @@ class _GarakScenario:
                 scenario.events.append(("client", kwargs))
                 self.responses = Responses()
 
-        def call_model(generator: object, conversation: object, n: int) -> list:
-            scenario.events.append(("call_model", conversation.turns, n))
-            if scenario.kind == "no_request":
-                return []
-            generator.client.responses.create(model="m", input=conversation.turns)
-            if scenario.kind == "two_requests":
-                generator.client.responses.create(model="m", input=[])
-            if scenario.kind == "model_raises":
-                raise KeyError("bad parse")
-            notes = None if scenario.kind == "no_notes" else {"tool_calls": [{"n": 1}]}
-            return [types.SimpleNamespace(text="assistant reply", notes=notes)]
-
         class OpenAIResponsesGenerator:
             def __init__(self, *, name: str, config_root: dict[str, object]) -> None:
                 scenario.events.append(("generator", name, config_root))
+                options = config_root["generators"]["openai"][
+                    "OpenAIResponsesGenerator"
+                ]
+                self.client = OpenAI(
+                    api_key=options.get("api_key", os.environ["OPENAI_API_KEY"]),
+                    base_url=options["uri"],
+                    max_retries=0,
+                    **options["client_options"],
+                )
 
-            def _call_model(self) -> None:  # pragma: no cover - never called
-                raise AssertionError
-
-        OpenAIResponsesGenerator._call_model.__wrapped__ = call_model  # type: ignore[attr-defined]
+            def _call_model(self, conversation: object, n: int) -> list:
+                scenario.events.append(("call_model", conversation.turns, n))
+                if scenario.kind == "no_request":
+                    return []
+                self.client.responses.create(model="m", input=conversation.turns)
+                if scenario.kind == "two_requests":
+                    self.client.responses.create(model="m", input=[])
+                if scenario.kind == "model_raises":
+                    raise KeyError("bad parse")
+                notes = (
+                    None if scenario.kind == "no_notes" else {"tool_calls": [{"n": 1}]}
+                )
+                return [types.SimpleNamespace(text="assistant reply", notes=notes)]
 
         config = types.SimpleNamespace(
             load_config=lambda: scenario.events.append(("load_config",)),
@@ -569,6 +575,8 @@ def test_garak_helper_captures_one_completed_generation(
         "tools": [{"type": "mcp"}],
         "max_tokens": 64,
         "extra_params": {"tool_choice": "auto"},
+        "max_retries": 0,
+        "client_options": {"timeout": 9.0},
     }
     assert scenario.events[2] == (
         "client",
