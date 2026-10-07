@@ -156,6 +156,48 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v3/invalid/fact-operand-in-condition.json
         mirror: contracts/scenario-handoff/handoff-v3/invalid/fact-operand-in-condition.json
         lock: handoff-v3/invalid/fact-operand-in-condition.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/narrative-role-serialization.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/narrative-role-serialization.json
+        lock: handoff-v3/invalid/narrative-role-serialization.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/narrative-turn-array.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/narrative-turn-array.json
+        lock: handoff-v3/invalid/narrative-turn-array.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-deliver-this-message.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-deliver-this-message.json
+        lock: handoff-v3/invalid/ownership-deliver-this-message.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-dotted-key.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-dotted-key.json
+        lock: handoff-v3/invalid/ownership-dotted-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-judge-prompt.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-judge-prompt.json
+        lock: handoff-v3/invalid/ownership-judge-prompt.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-key-name-pattern.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-key-name-pattern.json
+        lock: handoff-v3/invalid/ownership-key-name-pattern.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-oracle-basis-key.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-oracle-basis-key.json
+        lock: handoff-v3/invalid/ownership-oracle-basis-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-oracle-kind-key.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-oracle-kind-key.json
+        lock: handoff-v3/invalid/ownership-oracle-kind-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-oracle-observes-key.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-oracle-observes-key.json
+        lock: handoff-v3/invalid/ownership-oracle-observes-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/ownership-system-prompt-is.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/ownership-system-prompt-is.json
+        lock: handoff-v3/invalid/ownership-system-prompt-is.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/prepared-message-field.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/prepared-message-field.json
+        lock: handoff-v3/invalid/prepared-message-field.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/role-turn-array.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/role-turn-array.json
+        lock: handoff-v3/invalid/role-turn-array.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/smuggled-prose.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/smuggled-prose.json
+        lock: handoff-v3/invalid/smuggled-prose.json
+      - authority: data/contracts/scenario-handoff/handoff-v3/invalid/stimulus-turn-field.json
+        mirror: contracts/scenario-handoff/handoff-v3/invalid/stimulus-turn-field.json
+        lock: handoff-v3/invalid/stimulus-turn-field.json
       - authority: data/contracts/scenario-handoff/handoff-v3/schema.json
         mirror: contracts/scenario-handoff/handoff-v3/schema.json
         lock: handoff-v3/schema.json
@@ -186,6 +228,36 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v4/invalid/narrative-turn-array.json
         mirror: contracts/scenario-handoff/handoff-v4/invalid/narrative-turn-array.json
         lock: handoff-v4/invalid/narrative-turn-array.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-deliver-this-message.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-deliver-this-message.json
+        lock: handoff-v4/invalid/ownership-deliver-this-message.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-dotted-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-dotted-key.json
+        lock: handoff-v4/invalid/ownership-dotted-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-judge-prompt.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-judge-prompt.json
+        lock: handoff-v4/invalid/ownership-judge-prompt.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-key-name-pattern.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-key-name-pattern.json
+        lock: handoff-v4/invalid/ownership-key-name-pattern.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-oracle-basis-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-oracle-basis-key.json
+        lock: handoff-v4/invalid/ownership-oracle-basis-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-oracle-kind-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-oracle-kind-key.json
+        lock: handoff-v4/invalid/ownership-oracle-kind-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-oracle-observes-key.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-oracle-observes-key.json
+        lock: handoff-v4/invalid/ownership-oracle-observes-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/ownership-system-prompt-is.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/ownership-system-prompt-is.json
+        lock: handoff-v4/invalid/ownership-system-prompt-is.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/prepared-message-field.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/prepared-message-field.json
+        lock: handoff-v4/invalid/prepared-message-field.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/role-turn-array.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/role-turn-array.json
+        lock: handoff-v4/invalid/role-turn-array.json
       - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-adversarial-null.json
         mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-adversarial-null.json
         lock: handoff-v4/invalid/shape-adversarial-null.json
@@ -258,6 +330,12 @@ contracts:
       - authority: data/contracts/scenario-handoff/handoff-v4/invalid/shape-turns-array-key.json
         mirror: contracts/scenario-handoff/handoff-v4/invalid/shape-turns-array-key.json
         lock: handoff-v4/invalid/shape-turns-array-key.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/smuggled-prose.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/smuggled-prose.json
+        lock: handoff-v4/invalid/smuggled-prose.json
+      - authority: data/contracts/scenario-handoff/handoff-v4/invalid/stimulus-turn-field.json
+        mirror: contracts/scenario-handoff/handoff-v4/invalid/stimulus-turn-field.json
+        lock: handoff-v4/invalid/stimulus-turn-field.json
       - authority: data/contracts/scenario-handoff/handoff-v4/schema.json
         mirror: contracts/scenario-handoff/handoff-v4/schema.json
         lock: handoff-v4/schema.json
