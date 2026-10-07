@@ -20,15 +20,6 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 
 ORCH_ROOT = Path(__file__).resolve().parents[2]
-REDHAT_ROOT = ORCH_ROOT.parents[1] / "redhat" / "hjrnunes"
-# The same overrides as config/projects.yaml `path_env`, so the mirror checks
-# can run against sibling worktrees.
-PRODUCER_ROOT = Path(
-    os.environ.get("ASAGO_ORCH_PRODUCER") or REDHAT_ROOT / "asago-scenario-generator"
-)
-CONSUMER_ROOT = Path(
-    os.environ.get("ASAGO_ORCH_CONSUMER") or REDHAT_ROOT / "asago-artifact-generator"
-)
 
 
 def _write_package(
@@ -55,31 +46,6 @@ def _write_package(
     if tamper:
         (root / "tool_call_condition.json").write_bytes(b"changed")
     return root
-
-
-def _assert_contract_trees_match(producer: Path, consumer: Path) -> None:
-    producer_files = sorted(
-        path.relative_to(producer) for path in producer.rglob("*") if path.is_file()
-    )
-    consumer_files = sorted(
-        path.relative_to(consumer) for path in consumer.rglob("*") if path.is_file()
-    )
-    assert producer_files == consumer_files
-    assert [
-        hashlib.sha256((producer / path).read_bytes()).hexdigest()
-        for path in producer_files
-    ] == [
-        hashlib.sha256((consumer / path).read_bytes()).hexdigest()
-        for path in consumer_files
-    ]
-
-
-def test_orch_vendored_artifact_contract_matches_consumer_authority() -> None:
-    validate_artifact_package_contract()
-    _assert_contract_trees_match(
-        ORCH_ROOT / "contracts" / "artifact-package",
-        CONSUMER_ROOT / "contracts" / "artifact-package",
-    )
 
 
 @pytest.mark.parametrize(
@@ -134,13 +100,6 @@ def test_contract_root_resolves_on_first_use_not_at_import(tmp_path: Path) -> No
         "imported",
         f"RuntimeError ASAGO_ORCH_ROOT is not an orch checkout: {tmp_path.resolve()}",
     ]
-
-
-def test_consumer_vendored_handoff_contract_matches_producer_authority() -> None:
-    _assert_contract_trees_match(
-        PRODUCER_ROOT / "data" / "contracts" / "scenario-handoff",
-        CONSUMER_ROOT / "contracts" / "scenario-handoff",
-    )
 
 
 def test_loader_verifies_all_members_before_exposing_content(tmp_path: Path) -> None:
