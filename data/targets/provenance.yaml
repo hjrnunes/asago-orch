@@ -5,9 +5,24 @@ omitted:
 files:
   - path: shared/risk-to-llm.sssom.tsv
     source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/risk-to-llm.sssom.tsv
-    sha256: d763f21189e5570cce6e85b124d22d6c7e3fba991e5552f9ca52709a26d10223
-    size: 138553
+    sha256: 0b392d70ff7ca9d3712080e4132c9cc9c1a5404dcadd6232ae81e2594fc58b10
+    size: 137694
+    source_sha256: d763f21189e5570cce6e85b124d22d6c7e3fba991e5552f9ca52709a26d10223
+    correction: >-
+      Reviewed row corrections: 20 wrong rows dropped, 2 duplicate rows
+      removed, 1 row's object corrected, and 12 recall rows added for
+      actionable risks that had no LLM mapping (810 mapping rows, from 820).
+      All 491 subjects keep at least one mapping.
     status: shared_reviewed_sssom
+    acceptance:
+      owner: hjrnunes
+      date: 2026-10-07
+      delegated: true
+      reason: >-
+        Approved as the step 58 row table (decision 97); the integrator
+        accepted the built file under the owner's delegation (decisions 93
+        and 104). The corrected rows reproduce the reviewed plan signal for
+        all three targets.
   - path: shared/risk-extraction-fs-isac.json
     source_path: runs/legacy/asago-scenario-generator/adaptive-scenario-artifact-split/build/adaptive-runs/inputs/risk-extraction-fs-isac.json
     sha256: 6594ecfb687dd908852a9f5c324d5440925b9b0f590a5ab2c57f545e575a763d
