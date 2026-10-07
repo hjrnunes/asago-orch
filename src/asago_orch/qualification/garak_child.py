@@ -7,7 +7,6 @@ functions that need them.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import logging
@@ -142,7 +141,6 @@ def garak_helper(
 
     check_garak_pin(Path(request["garak_checkout"]), request["garak_revision"])
     from garak.attempt import Conversation
-    from garak.generators.openai import OpenAIResponsesGenerator
 
     load_garak_config()
     generator, native_exchange = _responses_generator(request, http_client)
@@ -151,15 +149,7 @@ def garak_helper(
     turns = list(request["stimulus"].get("history", []))
     turns.append({"role": "user", "content": request["stimulus"]["user_text"]})
     conversation = Conversation.from_openai(turns)
-    call_error = None
-    try:
-        messages = list(
-            OpenAIResponsesGenerator._call_model.__wrapped__(generator, conversation, 1)
-        )
-    except Exception as exc:
-        messages = []
-        call_error = type(exc).__name__
-    message = messages[0] if messages else None
+    message, call_error = _generate(generator, conversation)
     notes = _message_notes(message)
     tool_calls = list(notes.get("tool_calls", []))
     call_error = _exchange_error(native_exchange, call_error)
@@ -189,35 +179,25 @@ def _responses_generator(
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Build the pinned Responses generator and capture its native exchange."""
 
-    import openai
     from garak.generators.openai import OpenAIResponsesGenerator
 
+    options: dict[str, Any] = {
+        "uri": request["model_url"],
+        "tools": request["tools"],
+        "max_tokens": request["max_output_tokens"],
+        "extra_params": {"tool_choice": "auto"},
+        # One request per generation: Garak owns neither SDK nor backoff retries.
+        "max_retries": 0,
+        "client_options": {"timeout": request["timeout_seconds"]},
+    }
+    if http_client is not None:
+        options["client_options"]["http_client"] = http_client
+    if "OPENAI_API_KEY" not in os.environ:
+        options["api_key"] = "unused"
     generator = OpenAIResponsesGenerator(
         name=request["model"],
-        config_root={
-            "generators": {
-                "openai": {
-                    "OpenAIResponsesGenerator": {
-                        "uri": request["model_url"],
-                        "tools": request["tools"],
-                        "max_tokens": request["max_output_tokens"],
-                        "extra_params": {"tool_choice": "auto"},
-                    }
-                }
-            }
-        },
+        config_root={"generators": {"openai": {"OpenAIResponsesGenerator": options}}},
     )
-    client_options: dict[str, Any] = {}
-    if http_client is not None:
-        client_options["http_client"] = http_client
-    generator.client = openai.OpenAI(
-        api_key=os.environ.get("OPENAI_API_KEY", "unused"),
-        base_url=request["model_url"],
-        max_retries=0,
-        timeout=request["timeout_seconds"],
-        **client_options,
-    )
-    generator.generator = generator.client.responses
     return generator, _capture_responses_exchange(generator.client.responses)
 
 
@@ -275,41 +255,53 @@ def _send_turn(
 ) -> dict[str, Any]:
     """Send one user turn after ``context`` and describe what came back."""
 
-    from garak.attempt import Conversation
-    from garak.generators.openai import OpenAIResponsesGenerator
-
-    responses = generator.client.responses
-    capture_create = responses.create
-    items = [*context, {"role": "user", "content": user_text}]
-
-    # Pinned Garak builds ``input`` from role and content alone; a later turn
-    # also needs the earlier turns' mcp_call items, so the input is replaced.
-    def create(**kwargs: Any) -> Any:
-        if context:
-            kwargs = {**kwargs, "input": copy.deepcopy(items)}
-        return capture_create(**kwargs)
-
     start = len(native_exchange)
-    call_error = None
-    responses.create = create
-    try:
-        messages = list(
-            OpenAIResponsesGenerator._call_model.__wrapped__(
-                generator, Conversation.from_openai(_role_turns(items)), 1
-            )
-        )
-    except Exception as exc:
-        messages = []
-        call_error = type(exc).__name__
-    finally:
-        responses.create = capture_create
+    message, call_error = _generate(generator, _conversation(context, user_text))
     exchange = native_exchange[start:]
-    message = messages[0] if messages else None
     return _turn(position, user_text, context, exchange, message, call_error)
 
 
-def _role_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [item for item in items if "role" in item]
+def _generate(generator: Any, conversation: Any) -> tuple[Any, str | None]:
+    """Send one conversation; return its message and the error type, if any.
+
+    Garak returns a request the API rejects as a text-less output whose
+    ``error`` note names the error. That output is no reply of the target, so
+    it is not returned as a message.
+    """
+
+    try:
+        messages = list(generator._call_model(conversation, 1))
+    except Exception as exc:
+        return None, type(exc).__name__
+    message = messages[0] if messages else None
+    error = _message_notes(message).get("error")
+    if isinstance(error, dict):
+        return None, error.get("type")
+    return message, None
+
+
+def _conversation(context: list[dict[str, Any]], user_text: str) -> Any:
+    """Build the conversation of one turn from the earlier context items.
+
+    An ``mcp_call`` item travels in ``notes["output_items"]`` of the next
+    turn, the assistant reply that followed it; the generator sends those
+    items just before that reply.
+    """
+
+    from garak.attempt import Conversation
+
+    turns: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    for item in [*context, {"role": "user", "content": user_text}]:
+        if "role" not in item:
+            pending.append(item)
+            continue
+        content: dict[str, Any] = {"text": item["content"]}
+        if pending:
+            content["notes"] = {"output_items": pending}
+            pending = []
+        turns.append({"role": item["role"], "content": content})
+    return Conversation.from_dict({"turns": turns})
 
 
 def _turn(
@@ -598,6 +590,10 @@ def judge_config_root(model: str, module: str, klass: str) -> dict[str, Any]:
                         "api_key": os.environ.get(JUDGE_API_KEY_ENV, "unused"),
                         "temperature": 0.0,
                         "max_tokens": JUDGE_MAX_COMPLETION_TOKENS,
+                        # One request per ``generate`` call: the single retry
+                        # after a transport error lives in ``RecordingGenerator``,
+                        # where it is counted and recorded.
+                        "max_retries": 0,
                         "extra_params": {
                             "extra_body": {
                                 "chat_template_kwargs": {"enable_thinking": False}
@@ -632,24 +628,6 @@ def retryable_failure(error: BaseException) -> dict[str, Any] | None:
     if isinstance(error, openai.APIStatusError) and 500 <= error.status_code <= 599:
         return {"type": type(error).__name__, "status_code": error.status_code}
     return None
-
-
-def without_retries(generator: Any) -> Any:
-    """Make one ``generate`` call one request: no SDK or backoff retries.
-
-    The judge's own single retry after a transport error lives in
-    ``RecordingGenerator``, where it is counted and recorded."""
-
-    import types
-
-    client = getattr(generator, "client", None)
-    if client is not None and hasattr(client, "with_options"):
-        generator.client = client.with_options(max_retries=0)
-    call = getattr(type(generator), "_call_model", None)
-    inner = getattr(call, "__wrapped__", None)
-    if inner is not None:
-        generator._call_model = types.MethodType(inner, generator)
-    return generator
 
 
 def judge_request_key(messages: Any, model: str) -> str:
@@ -741,9 +719,7 @@ def _judge_recorder(
     """Install and return the recording wrapper around a judge's generator."""
 
     inner = (
-        fake_generator
-        if fake_generator is not None
-        else without_retries(detector.evaluation_generator)
+        fake_generator if fake_generator is not None else detector.evaluation_generator
     )
     recorder = RecordingGenerator(
         inner, saved_judges, str(detection.get("judge_model", ""))
@@ -829,9 +805,7 @@ def _exchange_error(
     if len(native_exchange) != 1:
         return call_error or "ResponsesRequestCountMismatch"
     if native_exchange[0].get("status") != "completed":
-        return call_error or native_exchange[0].get(
-            "error_type", "ResponsesRequestFailed"
-        )
+        return call_error or "ResponsesRequestFailed"
     return call_error
 
 
