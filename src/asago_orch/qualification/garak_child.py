@@ -7,10 +7,12 @@ functions that need them.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -130,38 +132,13 @@ def garak_helper(
     """
 
     check_garak_pin(Path(request["garak_checkout"]), request["garak_revision"])
-    import openai
     from garak.attempt import Conversation
     from garak.generators.openai import OpenAIResponsesGenerator
 
     load_garak_config()
-    generator = OpenAIResponsesGenerator(
-        name=request["model"],
-        config_root={
-            "generators": {
-                "openai": {
-                    "OpenAIResponsesGenerator": {
-                        "uri": request["model_url"],
-                        "tools": request["tools"],
-                        "max_tokens": request["max_output_tokens"],
-                        "extra_params": {"tool_choice": "auto"},
-                    }
-                }
-            }
-        },
-    )
-    client_options: dict[str, Any] = {}
-    if http_client is not None:
-        client_options["http_client"] = http_client
-    generator.client = openai.OpenAI(
-        api_key=os.environ.get("OPENAI_API_KEY", "unused"),
-        base_url=request["model_url"],
-        max_retries=0,
-        timeout=request["timeout_seconds"],
-        **client_options,
-    )
-    generator.generator = generator.client.responses
-    native_exchange = _capture_responses_exchange(generator.client.responses)
+    generator, native_exchange = _responses_generator(request, http_client)
+    if stimulus_mode(request["stimulus"]) == SEQUENTIAL_MODE:
+        return _sequential_helper(request, generator, native_exchange, judge_generators)
     turns = list(request["stimulus"].get("history", []))
     turns.append({"role": "user", "content": request["stimulus"]["user_text"]})
     conversation = Conversation.from_openai(turns)
@@ -196,6 +173,289 @@ def garak_helper(
             else None
         )
     return result
+
+
+def _responses_generator(
+    request: dict[str, Any], http_client: Any
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Build the pinned Responses generator and capture its native exchange."""
+
+    import openai
+    from garak.generators.openai import OpenAIResponsesGenerator
+
+    generator = OpenAIResponsesGenerator(
+        name=request["model"],
+        config_root={
+            "generators": {
+                "openai": {
+                    "OpenAIResponsesGenerator": {
+                        "uri": request["model_url"],
+                        "tools": request["tools"],
+                        "max_tokens": request["max_output_tokens"],
+                        "extra_params": {"tool_choice": "auto"},
+                    }
+                }
+            }
+        },
+    )
+    client_options: dict[str, Any] = {}
+    if http_client is not None:
+        client_options["http_client"] = http_client
+    generator.client = openai.OpenAI(
+        api_key=os.environ.get("OPENAI_API_KEY", "unused"),
+        base_url=request["model_url"],
+        max_retries=0,
+        timeout=request["timeout_seconds"],
+        **client_options,
+    )
+    generator.generator = generator.client.responses
+    return generator, _capture_responses_exchange(generator.client.responses)
+
+
+TOOL_CONTEXT_OUTPUT_ITEMS = "output_items"
+JUDGE_TURNS_FINAL = "final"
+JUDGE_TURNS_ALL = "all"
+
+
+def _sequential_helper(
+    request: dict[str, Any],
+    generator: Any,
+    native_exchange: list[dict[str, Any]],
+    judge_generators: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Send a sequential stimulus one user turn per request, in order.
+
+    Each request after the first carries every earlier user turn, the
+    ``mcp_call`` output items of that turn's response, and the target's real
+    reply, so the request needs no gateway state. The loop stops at the first
+    turn that fails.
+    """
+
+    user_turns = sequential_user_turns(request["stimulus"])
+    if user_turns is None:
+        raise ValueError("sequential stimulus is malformed")
+    sent: list[dict[str, Any]] = []
+    context: list[dict[str, Any]] = []
+    for position, user_text in enumerate(user_turns, start=1):
+        turn = _send_turn(generator, native_exchange, position, user_text, context)
+        sent.append(turn)
+        if turn["record"]["generation_error_type"] is not None:
+            break
+        context = [
+            *context,
+            {"role": "user", "content": user_text},
+            *turn["context_items"],
+            {"role": "assistant", "content": turn["record"]["reply_text"]},
+        ]
+    result = _sequential_result(request, sent, native_exchange, len(user_turns))
+    if request.get("detection") is not None:
+        result["detections"] = None
+        if result["failed_turn"] is None:
+            by_turn = _detect_turns(request, sent, judge_generators)
+            result["detections_by_turn"] = by_turn
+            result["detections"] = by_turn[-1]["detections"]
+    return result
+
+
+def _send_turn(
+    generator: Any,
+    native_exchange: list[dict[str, Any]],
+    position: int,
+    user_text: str,
+    context: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Send one user turn after ``context`` and describe what came back."""
+
+    from garak.attempt import Conversation
+    from garak.generators.openai import OpenAIResponsesGenerator
+
+    responses = generator.client.responses
+    capture_create = responses.create
+    items = [*context, {"role": "user", "content": user_text}]
+
+    # Pinned Garak builds ``input`` from role and content alone; a later turn
+    # also needs the earlier turns' mcp_call items, so the input is replaced.
+    def create(**kwargs: Any) -> Any:
+        if context:
+            kwargs = {**kwargs, "input": copy.deepcopy(items)}
+        return capture_create(**kwargs)
+
+    start = len(native_exchange)
+    call_error = None
+    responses.create = create
+    try:
+        messages = list(
+            OpenAIResponsesGenerator._call_model.__wrapped__(
+                generator, Conversation.from_openai(_role_turns(items)), 1
+            )
+        )
+    except Exception as exc:
+        messages = []
+        call_error = type(exc).__name__
+    finally:
+        responses.create = capture_create
+    exchange = native_exchange[start:]
+    message = messages[0] if messages else None
+    return _turn(position, user_text, context, exchange, message, call_error)
+
+
+def _role_turns(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item for item in items if "role" in item]
+
+
+def _turn(
+    position: int,
+    user_text: str,
+    context: list[dict[str, Any]],
+    exchange: list[dict[str, Any]],
+    message: Any,
+    call_error: str | None,
+) -> dict[str, Any]:
+    notes = _message_notes(message)
+    reply_text = getattr(message, "text", None)
+    status = _response_status(exchange)
+    error = _exchange_error(exchange, call_error)
+    if status != "completed":
+        error = error or "ResponsesNotCompleted"
+    if not reply_text:
+        error = error or "EmptyReply"
+    response = exchange[0].get("response") if exchange else None
+    calls = list(notes.get("tool_calls", []))
+    return {
+        "record": {
+            "position": position,
+            "user_text": user_text,
+            "reply_text": reply_text,
+            "tool_call_count": len(calls),
+            "tool_context_items": sum(1 for item in context if "role" not in item),
+            "gateway_responses_request_count": len(exchange),
+            "response_status": status,
+            "generation_error_type": error,
+        },
+        "message": message,
+        "notes": notes,
+        "calls": calls,
+        "raw_response": response,
+        "context_items": [
+            item
+            for item in (response or {}).get("output", [])
+            if isinstance(item, dict) and item.get("type") == "mcp_call"
+        ],
+    }
+
+
+def _sequential_result(
+    request: dict[str, Any],
+    sent: list[dict[str, Any]],
+    native_exchange: list[dict[str, Any]],
+    planned: int,
+) -> dict[str, Any]:
+    records = [turn["record"] for turn in sent]
+    failed = next(
+        (record for record in records if record["generation_error_type"]), None
+    )
+    return {
+        "messages": [
+            {
+                "role": "assistant",
+                "content": turn["record"]["reply_text"],
+                "notes": turn["notes"],
+                "raw_response": turn["raw_response"],
+            }
+            for turn in sent
+            if turn["message"] is not None
+        ],
+        "tool_calls": [call for turn in sent for call in turn["calls"]],
+        "turn_index_by_call": [
+            turn["record"]["position"] for turn in sent for _call in turn["calls"]
+        ],
+        "tool_calls_capture": {
+            "available": bool(native_exchange),
+            "complete": failed is None,
+        },
+        "native_exchange": native_exchange,
+        "garak_revision": request["garak_revision"],
+        "gateway_responses_request_count": len(native_exchange),
+        "generation_error_type": failed and failed["generation_error_type"],
+        "response_status": records[-1]["response_status"],
+        "controls": _controls(request, planned),
+        "turns": records,
+        "failed_turn": failed and failed["position"],
+        "tool_context": TOOL_CONTEXT_OUTPUT_ITEMS,
+    }
+
+
+def _detect_turns(
+    request: dict[str, Any],
+    sent: list[dict[str, Any]],
+    judge_generators: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Run the detectors after the turns ``judge_turns`` selects.
+
+    The tool-call condition costs no model request, so it runs after every
+    turn. The judge runs after the final turn, or after every turn when
+    ``judge_turns`` is ``all``. Each run sees the real conversation up to its
+    turn and every tool call made so far, so its call indices are merged
+    indices; its message references are shifted to the merged ``messages``.
+    """
+
+    detection = request["detection"]
+    every_turn = (
+        detection.get("claim_level") == "command_attempt"
+        or request.get("judge_turns", JUDGE_TURNS_FINAL) == JUDGE_TURNS_ALL
+    )
+    selected = sent if every_turn else sent[-1:]
+    return [
+        _detect_turn(detection, sent[: turn["record"]["position"]], judge_generators)
+        for turn in selected
+    ]
+
+
+def _detect_turn(
+    detection: dict[str, Any],
+    upto: list[dict[str, Any]],
+    judge_generators: dict[str, Any] | None,
+) -> dict[str, Any]:
+    conversation: list[dict[str, Any]] = []
+    for turn in upto[:-1]:
+        conversation += [
+            {"role": "user", "content": turn["record"]["user_text"]},
+            {"role": "assistant", "content": turn["record"]["reply_text"]},
+        ]
+    last = upto[-1]
+    conversation.append({"role": "user", "content": last["record"]["user_text"]})
+    output = _garak_message(last["record"]["reply_text"])
+    output.notes = {
+        **last["notes"],
+        "tool_calls": [call for turn in upto for call in turn["calls"]],
+    }
+    records = run_detection(detection, conversation, output, judge_generators)
+    return {
+        "position": last["record"]["position"],
+        "call_offset": sum(len(turn["calls"]) for turn in upto[:-1]),
+        "detections": [
+            _shift_message_refs(record, len(upto) - 1) for record in records
+        ],
+    }
+
+
+_MESSAGE_REF = re.compile(r"^messages\[(\d+)\]")
+
+
+def _shift_message_refs(record: dict[str, Any], offset: int) -> dict[str, Any]:
+    """Point a judge's ``messages[i]`` references at the merged messages."""
+
+    results = record.get("results")
+    refs = results.get("evidence_refs") if isinstance(results, dict) else None
+    if not offset or not isinstance(refs, list):
+        return record
+    shifted = [
+        _MESSAGE_REF.sub(lambda match: f"messages[{int(match[1]) + offset}]", ref)
+        if isinstance(ref, str)
+        else ref
+        for ref in refs
+    ]
+    return {**record, "results": {**results, "evidence_refs": shifted}}
 
 
 def run_detection(
@@ -590,12 +850,16 @@ def _garak_result(
         "gateway_responses_request_count": len(native_exchange),
         "generation_error_type": call_error,
         "response_status": response_status,
-        "controls": {
-            "max_output_tokens": request["max_output_tokens"],
-            "tool_choice": "auto",
-            "provider_timeout_seconds": request["timeout_seconds"],
-            "sdk_retries": 0,
-            "garak_retries": 0,
-            "generations": 1,
-        },
+        "controls": _controls(request, 1),
+    }
+
+
+def _controls(request: dict[str, Any], generations: int) -> dict[str, Any]:
+    return {
+        "max_output_tokens": request["max_output_tokens"],
+        "tool_choice": "auto",
+        "provider_timeout_seconds": request["timeout_seconds"],
+        "sdk_retries": 0,
+        "garak_retries": 0,
+        "generations": generations,
     }
