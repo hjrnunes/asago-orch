@@ -104,6 +104,8 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "scenario-handoff:mirror",
         "target-profile:authority",
         "target-profile:mirror",
+        "tool-call-condition:authority",
+        "tool-call-condition:mirror",
         "artifact-package:authority",
         "artifact-package:mirror",
     }

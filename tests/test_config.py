@@ -332,6 +332,7 @@ def test_contract_paths_point_into_the_configured_repositories(
     assert [contract.id for contract in config.contracts] == [
         "scenario-handoff",
         "target-profile",
+        "tool-call-condition",
         "artifact-package",
     ]
     assert all(
@@ -367,7 +368,16 @@ def test_contract_paths_point_into_the_configured_repositories(
         "target-profile-v1",
         "schema.json",
     )
-    artifact = config.contracts[2]
+    condition = config.contracts[2]
+    assert condition.authority.repository == "producer"
+    assert condition.mirror.repository == "consumer"
+    assert {file.lock_path for file in condition.files} == {
+        "tool-call-condition-v1/README.md",
+        "tool-call-condition-v1/schema.json",
+        "tool-call-condition-v1/vectors/evaluate.json",
+        "tool-call-condition-v1/vectors/validate.json",
+    }
+    artifact = config.contracts[3]
     assert artifact.authority.repository == "consumer"
     assert artifact.mirror.repository == "orch"
     assert artifact.mirror.lock.is_relative_to(config.repository("orch").path)
