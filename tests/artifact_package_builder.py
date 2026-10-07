@@ -7,6 +7,8 @@ from typing import Any
 
 V2 = "artifact-package-v2"
 V3 = "artifact-package-v3"
+V4 = "artifact-package-v4"
+_INPUT_KINDS = {V3: "scenario-handoff-v3", V4: "scenario-handoff-v4"}
 
 
 def write_artifact_package(
@@ -18,10 +20,12 @@ def write_artifact_package(
     authoring: dict[str, Any] | None = None,
     creation_model: dict[str, Any] | None = None,
     schema_version: str = V3,
+    input_kind: str | None = None,
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    A v3 manifest names a v3 handoff. A v2 manifest, which every loader now
+    A v3 manifest names a v3 handoff and a v4 manifest a v4 handoff unless
+    ``input_kind`` names another. A v2 manifest, which every loader now
     rejects, carries ``detector_interface`` and a v1 handoff input kind.
     """
 
@@ -40,16 +44,15 @@ def write_artifact_package(
         "schema_version": schema_version,
         "package_id": package_id,
         "scenario_id": scenario_id,
-        "input_kind": "scenario-handoff-v3"
-        if schema_version == V3
-        else "scenario-handoff-v1",
+        "input_kind": input_kind
+        or _INPUT_KINDS.get(schema_version, "scenario-handoff-v1"),
         "source_digests": {"input": "a" * 64},
         "members": records,
         "authoring": {"attempts": 1} if authoring is None else authoring,
         "runtime_capabilities": {},
         "creation_model": {} if creation_model is None else creation_model,
     }
-    if schema_version != V3:
+    if schema_version not in _INPUT_KINDS:
         manifest["detector_interface"] = "evaluate(evidence: dict) -> dict"
     manifest["manifest_digest"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
