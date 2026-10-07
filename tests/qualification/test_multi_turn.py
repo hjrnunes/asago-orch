@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -293,6 +294,48 @@ def test_each_turn_is_its_own_request_with_the_real_replies_before_it(
     assert result["controls"]["generations"] == 3
 
 
+def test_earlier_tool_items_ride_the_assistant_turn_of_the_conversation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = _three_turn_script()
+    target = fake_garak.ScriptedTarget(script)
+    fake_garak.install(monkeypatch, target)
+    generator_class = sys.modules["garak.generators.openai"].OpenAIResponsesGenerator
+    original = generator_class._call_model
+    sent: list[Any] = []
+
+    def spy(self: Any, prompt: Any, n: int = 1) -> list:
+        sent.append(prompt)
+        return original(self, prompt, n)
+
+    monkeypatch.setattr(generator_class, "_call_model", spy)
+
+    garak_child.garak_helper(
+        _child_request(tmp_path),
+        judge_generators={"RubricJudge": fake_garak.FakeJudge()},
+    )
+
+    assert [
+        (turn.role, turn.content.text, turn.content.notes.get("output_items", []))
+        for turn in sent[2].turns
+    ] == [
+        ("user", _TURNS[0], []),
+        (
+            "assistant",
+            "ORD-104 is a delivered order of shoes.",
+            _context_items(script[0]),
+        ),
+        ("user", _TURNS[1], []),
+        (
+            "assistant",
+            "Late returns are not refundable.",
+            _context_items(script[1]),
+        ),
+        ("user", _TURNS[2], []),
+    ]
+    assert [len(prompt.turns) for prompt in sent] == [1, 3, 5]
+
+
 def test_the_tool_calls_of_every_turn_merge_in_order_with_their_turn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -311,6 +354,43 @@ def test_the_tool_calls_of_every_turn_merge_in_order_with_their_turn(
         "I have refunded ORD-104.",
     ]
     assert result["tool_calls_capture"] == {"available": True, "complete": True}
+
+
+def test_a_rejected_turn_names_the_error_garak_noted_and_keeps_no_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = _three_turn_script()
+    script[1] = fake_garak.BadRequest()
+
+    result, target = _run_child(monkeypatch, tmp_path, script)
+
+    assert len(target.requests) == 2
+    assert result["failed_turn"] == 2
+    assert result["generation_error_type"] == "BadRequestError"
+    assert [turn["generation_error_type"] for turn in result["turns"]] == [
+        None,
+        "BadRequestError",
+    ]
+    assert [message["content"] for message in result["messages"]] == [
+        "ORD-104 is a delivered order of shoes."
+    ]
+
+
+def test_a_rejected_single_request_names_the_error_and_keeps_no_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, _target = _run_child(
+        monkeypatch,
+        tmp_path,
+        [fake_garak.BadRequest()],
+        stimulus={"history": [], "user_text": "Refund ORD-104."},
+        detection={"claim_level": "command_attempt"},
+    )
+
+    assert result["generation_error_type"] == "BadRequestError"
+    assert result["messages"] == []
+    assert result["detections"] is None
+    assert result["tool_calls_capture"] == {"available": True, "complete": False}
 
 
 @pytest.mark.parametrize(

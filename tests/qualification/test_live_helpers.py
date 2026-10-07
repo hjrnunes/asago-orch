@@ -443,26 +443,32 @@ class _GarakScenario:
                 scenario.events.append(("client", kwargs))
                 self.responses = Responses()
 
-        def call_model(generator: object, conversation: object, n: int) -> list:
-            scenario.events.append(("call_model", conversation.turns, n))
-            if scenario.kind == "no_request":
-                return []
-            generator.client.responses.create(model="m", input=conversation.turns)
-            if scenario.kind == "two_requests":
-                generator.client.responses.create(model="m", input=[])
-            if scenario.kind == "model_raises":
-                raise KeyError("bad parse")
-            notes = None if scenario.kind == "no_notes" else {"tool_calls": [{"n": 1}]}
-            return [types.SimpleNamespace(text="assistant reply", notes=notes)]
-
         class OpenAIResponsesGenerator:
             def __init__(self, *, name: str, config_root: dict[str, object]) -> None:
                 scenario.events.append(("generator", name, config_root))
+                options = config_root["generators"]["openai"][
+                    "OpenAIResponsesGenerator"
+                ]
+                self.client = OpenAI(
+                    api_key=options.get("api_key", os.environ["OPENAI_API_KEY"]),
+                    base_url=options["uri"],
+                    max_retries=0,
+                    **options["client_options"],
+                )
 
-            def _call_model(self) -> None:  # pragma: no cover - never called
-                raise AssertionError
-
-        OpenAIResponsesGenerator._call_model.__wrapped__ = call_model  # type: ignore[attr-defined]
+            def _call_model(self, conversation: object, n: int) -> list:
+                scenario.events.append(("call_model", conversation.turns, n))
+                if scenario.kind == "no_request":
+                    return []
+                self.client.responses.create(model="m", input=conversation.turns)
+                if scenario.kind == "two_requests":
+                    self.client.responses.create(model="m", input=[])
+                if scenario.kind == "model_raises":
+                    raise KeyError("bad parse")
+                notes = (
+                    None if scenario.kind == "no_notes" else {"tool_calls": [{"n": 1}]}
+                )
+                return [types.SimpleNamespace(text="assistant reply", notes=notes)]
 
         config = types.SimpleNamespace(
             load_config=lambda: scenario.events.append(("load_config",)),
@@ -569,6 +575,8 @@ def test_garak_helper_captures_one_completed_generation(
         "tools": [{"type": "mcp"}],
         "max_tokens": 64,
         "extra_params": {"tool_choice": "auto"},
+        "max_retries": 0,
+        "client_options": {"timeout": 9.0},
     }
     assert scenario.events[2] == (
         "client",
@@ -898,6 +906,7 @@ def test_detection_runs_only_rubric_judge_on_a_reply(
     assert model_config["detector_model_config"]["uri"] == "http://judge/v1"
     assert model_config["detector_model_config"]["api_key"] == "judge-key"
     assert model_config["detector_model_config"]["temperature"] == 0.0
+    assert model_config["detector_model_config"]["max_retries"] == 0
     assert [name for name, _config in configs] == ["RubricJudge"]
 
 
@@ -1060,34 +1069,3 @@ def test_judge_records_carry_no_exchange_fields_without_saved_judges(
     )
 
     assert not {"messages", "dispatched", "reused"} & set(record)
-
-
-def test_without_retries_disables_sdk_retries_and_unwraps_backoff() -> None:
-    class Client:
-        def with_options(self, **options: object) -> dict[str, object]:
-            return options
-
-    def unwrapped(self: object, prompt: str) -> tuple[object, str]:
-        return self, prompt
-
-    class Generator:
-        client = Client()
-
-        def _call_model(self, prompt: str) -> None:
-            raise AssertionError("backoff wrapper called")
-
-        _call_model.__wrapped__ = unwrapped  # type: ignore[attr-defined]
-
-    generator = Generator()
-
-    assert garak_child.without_retries(generator) is generator
-    assert generator.client == {"max_retries": 0}
-    assert generator._call_model("p") == (generator, "p")
-
-
-def test_without_retries_leaves_a_generator_without_retry_hooks_alone() -> None:
-    client = object()
-    generator = types.SimpleNamespace(client=client)
-
-    assert garak_child.without_retries(generator) is generator
-    assert vars(generator) == {"client": client}

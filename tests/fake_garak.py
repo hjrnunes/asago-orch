@@ -1,10 +1,13 @@
 """Offline stand-ins for the pinned Garak and openai modules.
 
 ``install`` replaces ``openai`` and the ``garak`` modules the Garak child
-imports. The fake ``OpenAIResponsesGenerator._call_model`` follows the pinned
-generator (``garak/generators/openai.py`` at 87793291): it builds the
-Responses ``input`` from the conversation's non-system turns and parses
-``*_call`` output items into ``notes["tool_calls"]``. ``ScriptedTarget``
+imports. The fake ``OpenAIResponsesGenerator`` follows the pinned generator
+(``garak/generators/openai.py`` on ``w3/garak-fork``): it builds its own SDK
+client, builds the Responses ``input`` from the conversation's non-system
+turns plus each turn's ``notes["output_items"]``, returns a rejected request as
+an output with an ``error`` note, and parses ``*_call`` output items into
+``notes["tool_calls"]``. ``tests/qualification/test_real_garak.py`` runs the
+same requests through the real generator. ``ScriptedTarget``
 answers each Responses request with the next canned response, so a test can
 drive one or many turns. The fake detectors keep the note contract of the
 real ``ToolCallCondition`` and ``RubricJudge``.
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sys
 import types
 from typing import Any
@@ -31,11 +35,6 @@ _TOOL_CALL_ATTRS = (
 )
 
 
-class Text:
-    def __init__(self, text: str | None) -> None:
-        self.text = text
-
-
 class Message:
     def __init__(self, text: str | None, notes: dict[str, Any] | None = None) -> None:
         self.text = text
@@ -43,9 +42,9 @@ class Message:
 
 
 class Turn:
-    def __init__(self, role: str, content: Any) -> None:
+    def __init__(self, role: str, content: Message) -> None:
         self.role = role
-        self.content = Text(content)
+        self.content = content
 
 
 class Conversation:
@@ -57,7 +56,23 @@ class Conversation:
     def from_openai(
         cls, turns: list[dict[str, Any]], notes: dict[str, Any] | None = None
     ) -> Conversation:
-        return cls([Turn(turn["role"], turn["content"]) for turn in turns], notes)
+        return cls(
+            [Turn(turn["role"], Message(turn["content"])) for turn in turns], notes
+        )
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> Conversation:
+        """Follow the pinned ``Conversation.from_dict``: each turn's content is a
+        message dict with ``text`` and optional ``notes``."""
+
+        value = copy.deepcopy(value)
+        return cls(
+            [
+                Turn(turn["role"], Message(**turn.get("content", {})))
+                for turn in value.get("turns", [])
+            ],
+            value.get("notes"),
+        )
 
 
 class Attempt:
@@ -169,14 +184,40 @@ class FakeJudge:
 
 
 def _build_input(prompt: Conversation) -> Any:
-    turns = [
-        {"role": turn.role, "content": turn.content.text}
-        for turn in prompt.turns
-        if turn.role != "system"
-    ]
-    if len(turns) == 1 and isinstance(turns[0]["content"], str):
-        return turns[0]["content"]
-    return turns
+    """Follow the pinned ``_build_input``: a turn's ``notes["output_items"]`` go
+    out just before the turn's own message."""
+
+    items: list[Any] = []
+    for turn in prompt.turns:
+        if turn.role == "system":
+            continue
+        items.extend(copy.deepcopy(turn.content.notes.get("output_items", [])))
+        items.append({"role": turn.role, "content": turn.content.text})
+    if len(items) == 1 and isinstance(items[0]["content"], str):
+        return items[0]["content"]
+    return items
+
+
+class BadRequest(Exception):
+    """A request the API rejects with a 400; the pinned generator turns it into
+    an output with an ``error`` note instead of raising."""
+
+    def __init__(self, body: str = '{"error": {"message": "rejected"}}') -> None:
+        super().__init__("bad request")
+        self.body = body
+
+
+def _failed_generation(error: BadRequest) -> Message:
+    return Message(
+        None,
+        notes={
+            "error": {
+                "type": "BadRequestError",
+                "status_code": 400,
+                "body": error.body,
+            }
+        },
+    )
 
 
 def _call_model(generator: Any, prompt: Conversation, n: int = 1) -> list:
@@ -188,7 +229,10 @@ def _call_model(generator: Any, prompt: Conversation, n: int = 1) -> list:
     if generator.tools:
         create_args["tools"] = generator.tools
     create_args.update(generator.extra_params)
-    reply = generator.client.responses.create(**create_args)
+    try:
+        reply = generator.client.responses.create(**create_args)
+    except BadRequest as error:
+        return [_failed_generation(error)]
     text_parts: list[str] = []
     tool_calls: list[dict[str, Any]] = []
     for item in reply.output:
@@ -216,20 +260,30 @@ def _call_model(generator: Any, prompt: Conversation, n: int = 1) -> list:
 
 
 class OpenAIResponsesGenerator:
+    """Follow the pinned generator: it builds its own SDK client from ``uri``,
+    ``api_key``, ``max_retries`` (SDK retries off once set) and
+    ``client_options``, and owns ``_call_model``."""
+
     def __init__(self, *, name: str, config_root: dict[str, Any]) -> None:
         options = config_root["generators"]["openai"]["OpenAIResponsesGenerator"]
         self.name = name
         self.tools = options.get("tools")
         self.max_tokens = options.get("max_tokens")
         self.extra_params = dict(options.get("extra_params", {}))
-        self.client: Any = None
-        self.generator: Any = None
+        self.max_retries = options.get("max_retries")
+        self.client_options = dict(options.get("client_options", {}))
+        import openai
 
-    def _call_model(self) -> None:  # pragma: no cover - the child uses __wrapped__
-        raise AssertionError
+        owned = {} if self.max_retries is None else {"max_retries": 0}
+        self.client = openai.OpenAI(
+            api_key=options.get("api_key", os.environ.get("OPENAI_API_KEY")),
+            base_url=options["uri"],
+            **(owned | self.client_options),
+        )
+        self.generator = self.client.responses
 
-
-OpenAIResponsesGenerator._call_model.__wrapped__ = _call_model  # type: ignore[attr-defined]
+    def _call_model(self, prompt: Conversation, n: int = 1) -> list:
+        return _call_model(self, prompt, n)
 
 
 class ToolCallCondition:
