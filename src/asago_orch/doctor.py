@@ -20,7 +20,12 @@ from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import sha256_file
 from asago_orch.run import abandoned
-from asago_orch.target_operations import ExposedOperationsError, exposed_operations
+from asago_orch.target_manifest import (
+    TargetEntry,
+    TargetManifestError,
+    mirrored_manifest_path,
+    read_manifest,
+)
 
 
 @dataclass(frozen=True)
@@ -138,16 +143,25 @@ def check_target_bundle(
 def check_target_operations(
     config: ProjectsConfig, target_id: str | None
 ) -> Iterator[Finding]:
-    """Compare operation lists with the operations the target checkout exposes.
+    """Compare operation lists with the mirrored target tool manifest.
 
-    The check covers the selected bundle, or every bundle. A missing checkout
-    or an unloadable selected bundle is already a problem in the repository and
-    bundle checks, so this check stays silent on both.
+    The check covers the selected bundle, or every bundle. It reads the mirror
+    under ``contracts/target-manifest/``; the contract-parity check compares that
+    mirror with the target checkout. An unloadable selected bundle is already a
+    problem in the bundle check, so this check stays silent on it.
     """
 
-    target = config.repositories.get("target")
     root = config.target_bundle_root
-    if target is None or not target.path.is_dir() or not root.is_dir():
+    if not root.is_dir():
+        return
+    path = mirrored_manifest_path(config.contracts)
+    if path is None:
+        yield _problem("no target-manifest contract configured")
+        return
+    try:
+        manifest = read_manifest(path)
+    except TargetManifestError as exc:
+        yield _problem(f"target manifest: {exc}")
         return
     keys = (
         [target_id]
@@ -161,17 +175,21 @@ def check_target_operations(
             if not target_id:
                 yield _problem(str(exc))
             continue
-        yield from _compare_operations(key, discovery, target.path)
+        entry = manifest.targets.get(key)
+        if entry is None:
+            yield _problem(f"target '{key}': the target manifest has no entry for it")
+            continue
+        yield from _compare_operations(key, discovery, entry)
+
+
+_ACCESS_LIST = {"read": "read_only_operations", "write": "mutating_operations"}
 
 
 def _compare_operations(
-    key: str, discovery: TargetDiscoverySettings, checkout: Path
+    key: str, discovery: TargetDiscoverySettings, entry: TargetEntry
 ) -> Iterator[Finding]:
-    try:
-        exposed = exposed_operations(checkout, key)
-    except ExposedOperationsError as exc:
-        yield _problem(f"target '{key}': {exc}")
-        return
+    access = entry.access
+    exposed = set(access)
     lists = {
         "read_only_operations": discovery.read_only_operations,
         "mutating_operations": discovery.mutating_operations,
@@ -188,6 +206,12 @@ def _compare_operations(
                 f"target '{key}': {field} lists '{name}', "
                 "which the target does not expose"
             )
+        for name in sorted(set(names) & exposed):
+            if _ACCESS_LIST[access[name]] != field:
+                yield _problem(
+                    f"target '{key}': operation '{name}' is labelled "
+                    f"'{access[name]}' by the target manifest but listed in {field}"
+                )
     yield _line(
         f"target operations: {key} {len(exposed)} exposed "
         f"({len(lists['read_only_operations'])} read-only, "
@@ -273,8 +297,12 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
 
     for contract in config.contracts:
         problems: list[str] = []
-        authority_document = _read_contract_lock(
-            contract.authority.lock, f"{contract.id} authority", problems
+        authority_document = (
+            None
+            if contract.authority.lock is None
+            else _read_contract_lock(
+                contract.authority.lock, f"{contract.id} authority", problems
+            )
         )
         mirror_document = _read_contract_lock(
             contract.mirror.lock, f"{contract.id} mirror", problems
@@ -298,13 +326,11 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
 def _check_contract_file(
     contract: SharedContract,
     file: ContractFile,
-    authority_document: dict[str, object],
+    authority_document: dict[str, object] | None,
     mirror_document: dict[str, object],
     problems: list[str],
 ) -> None:
-    authority_digest = _lock_file_digest(
-        authority_document, file.lock_path, f"{contract.id} authority", problems
-    )
+    authority_digest = _authority_digest(contract, file, authority_document, problems)
     mirror_digest = _lock_file_digest(
         mirror_document, file.lock_path, f"{contract.id} mirror", problems
     )
@@ -335,6 +361,21 @@ def _check_contract_file(
             f"{contract.id}: mirror lock digest differs for "
             f"{file.lock_path}: {authority_digest} vs {mirror_digest}"
         )
+
+
+def _authority_digest(
+    contract: SharedContract,
+    file: ContractFile,
+    document: dict[str, object] | None,
+    problems: list[str],
+) -> str | None:
+    """Return the recorded digest, or the live one when the authority has no lock."""
+
+    if document is not None:
+        return _lock_file_digest(
+            document, file.lock_path, f"{contract.id} authority", problems
+        )
+    return sha256_file(file.authority) if file.authority.is_file() else None
 
 
 def _read_contract_lock(
