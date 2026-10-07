@@ -40,6 +40,9 @@ _EXCHANGE_FIELDS = (
     "dispatched",
     "reused",
 )
+# Kept only when the detection reports them, so a record written without a
+# retry keeps its earlier format.
+_OPTIONAL_EXCHANGE_FIELDS = ("dispatch_count", "transport_retries")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _VERDICTS = {"detected": "supported", "not_detected": "contradicted"}
 
@@ -50,13 +53,21 @@ def judge_record_path(directory: Path, probe_id: str) -> Path:
     return directory / f"{JUDGE_RECORD_PREFIX}{_UNSAFE_NAME.sub('-', probe_id)}.json"
 
 
+def _exchange(item: Mapping[str, Any]) -> dict[str, Any]:
+    exchange = {name: item.get(name) for name in _EXCHANGE_FIELDS}
+    exchange.update(
+        {name: item[name] for name in _OPTIONAL_EXCHANGE_FIELDS if name in item}
+    )
+    return exchange
+
+
 def judge_record(
     probe_id: str, model: str, detections: Iterable[Any]
 ) -> dict[str, Any] | None:
     """Return the judge record for one probe, or None when no judge ran."""
 
     judges = {
-        item["detector"]: {name: item.get(name) for name in _EXCHANGE_FIELDS}
+        item["detector"]: _exchange(item)
         for item in detections
         if isinstance(item, Mapping) and item.get("detector") in JUDGE_DETECTORS
     }

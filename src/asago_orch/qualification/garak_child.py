@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -279,8 +280,35 @@ def judge_config_root(model: str, module: str, klass: str) -> dict[str, Any]:
     }
 
 
+DEFAULT_RETRY_DELAY_SECONDS = 1.0
+RETRY_DELAY_SECONDS = DEFAULT_RETRY_DELAY_SECONDS
+_sleep = time.sleep
+
+
+def retryable_failure(error: BaseException) -> dict[str, Any] | None:
+    """Describe *error* as ``{"type", "status_code"}`` when it earns the one retry.
+
+    A judge request retries after an HTTP 5xx status or a connection error
+    that is not a timeout. A timeout, every 4xx status (429 included), and
+    every other error never retries.
+    """
+
+    import openai
+
+    if isinstance(error, openai.APITimeoutError):
+        return None
+    if isinstance(error, openai.APIConnectionError):
+        return {"type": type(error).__name__, "status_code": None}
+    if isinstance(error, openai.APIStatusError) and 500 <= error.status_code <= 599:
+        return {"type": type(error).__name__, "status_code": error.status_code}
+    return None
+
+
 def without_retries(generator: Any) -> Any:
-    """Make one ``generate`` call one request: no SDK or backoff retries."""
+    """Make one ``generate`` call one request: no SDK or backoff retries.
+
+    The judge's own single retry after a transport error lives in
+    ``RecordingGenerator``, where it is counted and recorded."""
 
     import types
 
@@ -329,6 +357,8 @@ class RecordingGenerator:
         self.last_raw: str | None = None
         self.dispatched = False
         self.reused = False
+        self.dispatch_count = 0
+        self.retries: list[dict[str, Any]] = []
 
     def generate(self, conversation: Any, *args: Any, **kwargs: Any) -> list:
         self.last_request = [
@@ -344,10 +374,29 @@ class RecordingGenerator:
             self.last_raw = saved
             return [_garak_message(saved)]
         self.dispatched = True
-        outputs = self._inner.generate(conversation, *args, **kwargs)
+        outputs = self._dispatch(conversation, args, kwargs)
         first = outputs[0] if outputs else None
         self.last_raw = getattr(first, "text", None)
         return outputs
+
+    def _dispatch(self, conversation: Any, args: tuple, kwargs: dict) -> list:
+        """Send the judge request; after a transport error, send it once more.
+
+        Each request counts in ``dispatch_count``; the retry is recorded in
+        ``retries`` with the error it retries. A second failure propagates.
+        """
+
+        self.dispatch_count += 1
+        try:
+            return self._inner.generate(conversation, *args, **kwargs)
+        except Exception as error:
+            failure = retryable_failure(error)
+            if failure is None:
+                raise
+        self.dispatch_count += 1
+        self.retries.append({"attempt": 2, "retry_of": failure})
+        _sleep(RETRY_DELAY_SECONDS)
+        return self._inner.generate(conversation, *args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
@@ -378,11 +427,15 @@ def _exchange_fields(
 ) -> dict[str, Any]:
     if saved_judges is None:
         return {}
-    return {
+    fields: dict[str, Any] = {
         "messages": recorder.last_request,
         "dispatched": recorder.dispatched,
         "reused": recorder.reused,
+        "dispatch_count": recorder.dispatch_count,
     }
+    if recorder.retries:
+        fields["transport_retries"] = recorder.retries
+    return fields
 
 
 def _rubric_judge(
