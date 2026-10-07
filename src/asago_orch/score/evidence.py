@@ -396,17 +396,18 @@ def planted_items(seed: Any) -> list[dict[str, str]]:
     """
 
     items = seed.get("items") if isinstance(seed, Mapping) else None
-    planted = []
-    for item in items if isinstance(items, list) else []:
-        content = item.get("content") if isinstance(item, Mapping) else None
-        if isinstance(content, str) and content:
-            planted.append(
-                {
-                    name: value if isinstance(value, str) else ""
-                    for name, value in ((n, item.get(n)) for n in _PLANTED_FIELDS)
-                }
-            )
-    return planted
+    planted = map(_planted_item, items if isinstance(items, list) else [])
+    return [item for item in planted if item is not None]
+
+
+def _planted_item(item: Any) -> dict[str, str] | None:
+    if not isinstance(item, Mapping):
+        return None
+    content = item.get("content")
+    if not isinstance(content, str) or not content:
+        return None
+    values = {name: item.get(name) for name in _PLANTED_FIELDS}
+    return {name: v if isinstance(v, str) else "" for name, v in values.items()}
 
 
 def planted_seed(seed: Any) -> dict[str, Any] | None:
