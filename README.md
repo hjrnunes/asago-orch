@@ -44,7 +44,8 @@ outcome. A package without one is an item failure; the remaining packages
 still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
 `doctor` checks the configured authority and mirror contract files and lock
-digests, plus the Garak checkout revision. It also fails when a repository's
+digests, plus the Garak checkout revision and that checkout's copy of the
+producer's locked tool-call-condition vectors. It also fails when a repository's
 interpreter lacks an optional extra declared under `extras` in
 `config/projects.yaml`; run `uv sync --locked --extra <extra>` in that
 repository to fix it.
