@@ -10,7 +10,7 @@ import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET
 
-from asago_orch.qualification.frozen_live_dispatch import Rejection, admit
+from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 
 _OPERATIONS = ("lookup_order", "process_refund", "retrieve_policy")
 _JUDGE = {
@@ -131,3 +131,75 @@ def test_an_empty_seed_is_admitted(tmp_path: Path) -> None:
     admission = _admit(v4_package(tmp_path / "package", seed=seed))
 
     assert not isinstance(admission, Rejection)
+
+
+def test_a_sequential_package_may_spend_one_generation_per_turn(
+    tmp_path: Path,
+) -> None:
+    admission = _admit(v4_package(tmp_path / "package"))
+
+    assert admission.route.max_generations == 3
+    assert admission.route.stimulus_mode == "sequential"
+
+
+def test_a_single_turn_package_keeps_one_generation(tmp_path: Path) -> None:
+    stimulus = {"user_text": "Refund ORD-104.", "history": [], "mode": "single"}
+
+    admission = _admit(v4_package(tmp_path / "package", stimulus=stimulus))
+
+    assert admission.route.max_generations == 1
+    assert admission.route.stimulus_mode == "single"
+
+
+@pytest.mark.parametrize(
+    ("turns", "limits", "admitted"),
+    [
+        (("a", "b", "c", "d"), None, True),
+        (("a", "b", "c", "d", "e"), None, False),
+        (("a", "b", "c"), {"max_planned_turns": 2, "max_turns": 8}, False),
+        (("a", "b", "c"), {"max_planned_turns": 3, "max_turns": 8}, True),
+    ],
+)
+def test_turn_count_is_capped_at_max_planned_turns(
+    tmp_path: Path,
+    turns: tuple[str, ...],
+    limits: dict[str, int] | None,
+    admitted: bool,
+) -> None:
+    package = v4_package(tmp_path / "package", stimulus=_stimulus(turns), limits=limits)
+
+    admission = _admit(package)
+
+    if admitted:
+        assert admission.route.max_generations == len(turns)
+    else:
+        assert isinstance(admission, Rejection)
+        assert admission.reason == "turn_count_unsupported"
+
+
+@pytest.mark.parametrize(
+    "stimulus",
+    [
+        _stimulus(_TURNS, turn_count=2),
+        _stimulus(_TURNS, turn_count="3"),
+        _stimulus(_TURNS, history=[{"role": "assistant", "content": "x"}]),
+        _stimulus(_TURNS, mode="interleaved"),
+    ],
+)
+def test_a_malformed_sequential_stimulus_is_refused(
+    tmp_path: Path, stimulus: dict[str, Any]
+) -> None:
+    admission = _admit(v4_package(tmp_path / "package", stimulus=stimulus))
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "stimulus_invalid"
+
+
+def test_the_budget_allows_exactly_the_planned_generations() -> None:
+    budget = Budget({"setup_capture": 4, "generation": 3})
+    for _ in range(3):
+        budget.charge("generation")
+
+    with pytest.raises(RuntimeError, match="generation limit exceeded"):
+        budget.charge("generation")
+    assert budget.used["generation"] == 4

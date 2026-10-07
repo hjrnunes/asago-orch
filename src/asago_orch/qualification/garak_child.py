@@ -27,6 +27,46 @@ JUDGE_API_KEY_ENV = "ASAGO_JUDGE_API_KEY"
 GARAK_LOG_FILE_ENV = "GARAK_LOG_FILE"
 DETECTION_OUTCOMES = {1.0: "detected", 0.0: "not_detected", None: "inconclusive"}
 MCP_SERVER_LABEL = "qualification_target"
+SINGLE_MODE = "single"
+SEQUENTIAL_MODE = "sequential"
+
+
+def stimulus_mode(stimulus: Any) -> Any:
+    """Return a stimulus's ``mode``; a stimulus without one is ``single``.
+
+    A stimulus that is not an object is ``single`` too: the single-turn
+    stimulus checks refuse it with their own reason.
+    """
+
+    return (
+        stimulus.get("mode", SINGLE_MODE) if isinstance(stimulus, dict) else SINGLE_MODE
+    )
+
+
+def sequential_user_turns(stimulus: Any) -> list[str] | None:
+    """Return a sequential stimulus's user turns in order, or None if malformed.
+
+    The turns are the ``history`` items, each a user message, then
+    ``user_text``; ``turn_count`` must count them.
+    """
+
+    history = stimulus.get("history", []) if isinstance(stimulus, dict) else None
+    if stimulus_mode(stimulus) != SEQUENTIAL_MODE or not isinstance(history, list):
+        return None
+    texts = [
+        item.get("content")
+        for item in history
+        if isinstance(item, dict) and item.get("role") == "user"
+    ] + [stimulus.get("user_text")]
+    count = stimulus.get("turn_count")
+    if (
+        len(texts) != len(history) + 1
+        or not all(isinstance(text, str) and text.strip() for text in texts)
+        or isinstance(count, bool)
+        or count != len(texts)
+    ):
+        return None
+    return texts
 
 
 def mcp_tool_block(server_url: str, allowed_tools: list[str]) -> dict[str, Any]:

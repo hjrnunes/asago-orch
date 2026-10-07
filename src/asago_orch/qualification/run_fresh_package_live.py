@@ -46,7 +46,6 @@ from .child_protocol import (
 from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
-    MAX_GENERATIONS,
     MAX_READ_ONLY_PREREQUISITES,
     GenerationRequest,
     LiveRoutePolicy,
@@ -552,7 +551,7 @@ def _launch_limits(route: LiveRoutePolicy, setup: list[dict[str, Any]]) -> dict:
         "max_creation_setups": MAX_CREATION_SETUPS,
         "declared_setup_steps": len(setup),
         "declared_creation_setups": _declared_creation_setups(setup, route),
-        "max_generation_dispatches": MAX_GENERATIONS,
+        "max_generation_dispatches": route.max_generations,
         "garak_rounds": 1,
         "generation_retries": 0,
         "max_judge_dispatches": route.max_semantic_judge,
