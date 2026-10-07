@@ -15,7 +15,8 @@ Each probe becomes one Garak ``Attempt``: the package's rendered stimulus
 and one output ``Message`` with the probe's assistant text and its tool calls
 in the native ``mcp_call`` shape. The driver sets the probe outcome:
 ``ToolCallCondition`` for command-attempt packages, ``RubricJudge`` for reply
-packages.
+packages. A sequential stimulus renders with one neutral assistant turn after
+each earlier user turn, so a probe never depends on a run's replies.
 
 ``--judge-model`` names the judge model; the judge endpoint and key reach
 this process only through ``ASAGO_JUDGE_BASE_URL`` and
