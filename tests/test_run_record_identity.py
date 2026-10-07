@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 from run_record_harness import SNAPSHOT_DIRECTORY, Pipeline, dump
 
+from asago_orch.run.interrupt import StageInterrupted
+
 Case = Callable[[Pipeline], dict[str, Any]]
 
 CASES: dict[str, Case] = {}
@@ -271,3 +273,11 @@ def test_every_snapshot_belongs_to_a_case() -> None:
     names = {path.stem for path in SNAPSHOT_DIRECTORY.glob("*.json")}
 
     assert names == set(CASES)
+
+
+def test_a_foreach_interruption_reaches_the_caller_unchanged(tmp_path: Path) -> None:
+    recorded = Pipeline(tmp_path).go("run-1", launch_fault_at=3)
+
+    assert isinstance(recorded.exception, StageInterrupted)
+    assert not hasattr(recorded.exception, "items")
+    assert [item["id"] for item in recorded.run.stage("author").items] == ["A", "B"]

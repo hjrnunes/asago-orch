@@ -463,6 +463,7 @@ class Recorded:
     run: RunRecord
     result: Any = None
     raised: str | None = None
+    exception: BaseException | None = None
 
 
 class Pipeline:
@@ -553,6 +554,7 @@ class Pipeline:
                 recorded.result = runner.execute(**execute_options)
             except BaseException as exc:  # noqa: BLE001 - the case records it
                 recorded.raised = f"{type(exc).__name__}: {exc}"
+                recorded.exception = exc
         self.recorded.append(recorded)
         return recorded
 
