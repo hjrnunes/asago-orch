@@ -587,103 +587,29 @@ def test_gold_directory_defaults_and_score_placeholder_resolves(
     assert str(config.gold_dir) in score
 
 
-def test_contract_paths_point_into_the_configured_repositories(
+def test_contract_roots_point_into_the_configured_repositories(
     config: ProjectsConfig,
 ) -> None:
-    assert [contract.id for contract in config.contracts] == [
-        "scenario-handoff",
-        "target-profile",
-        "tool-call-condition",
-        "artifact-package",
-        "target-manifest",
-    ]
-    assert all(
-        file.authority.is_file() and file.mirror.is_file()
+    pairs = {
+        contract.id: (contract.authority.repository, contract.mirror.repository)
         for contract in config.contracts
-        for file in contract.files
-    )
-    scenario = config.contracts[0]
-    assert scenario.authority.repository == "producer"
-    v2_locks = {
-        file.lock_path
-        for file in scenario.files
-        if file.lock_path.startswith("handoff-v2/")
     }
-    assert v2_locks == {
-        "handoff-v2/canonical-digests.json",
-        "handoff-v2/expected-violations.json",
-        "handoff-v2/invalid/observed-selection-without-record-path.json",
-        "handoff-v2/invalid/unknown-operand-source.json",
-        "handoff-v2/schema.json",
-        "handoff-v2/valid/adversarial-condition-omitted.json",
-        "handoff-v2/valid/adversarial-observed-record.json",
-        "handoff-v2/valid/analytical-only.json",
-        "handoff-v2/valid/functional-not-called.json",
-        "handoff-v2/valid/functional-record-unavailable.json",
+    assert pairs == {
+        "scenario-handoff": ("producer", "consumer"),
+        "target-profile": ("producer", "consumer"),
+        "tool-call-condition": ("producer", "consumer"),
+        "artifact-package": ("consumer", "orch"),
+        "target-manifest": ("target", "orch"),
     }
-    v4_locks = {
-        file.lock_path
-        for file in scenario.files
-        if file.lock_path.startswith("handoff-v4/")
-    }
-    assert len(v4_locks) == 53
-    ownership_cases = {
-        "narrative-role-serialization",
-        "narrative-turn-array",
-        "ownership-deliver-this-message",
-        "ownership-dotted-key",
-        "ownership-judge-prompt",
-        "ownership-key-name-pattern",
-        "ownership-oracle-basis-key",
-        "ownership-oracle-kind-key",
-        "ownership-oracle-observes-key",
-        "ownership-system-prompt-is",
-        "prepared-message-field",
-        "role-turn-array",
-        "smuggled-prose",
-        "stimulus-turn-field",
-    }
-    v3_locks = {
-        file.lock_path
-        for file in scenario.files
-        if file.lock_path.startswith("handoff-v3/")
-    }
-    assert len(v3_locks) == 24
-    assert {f"handoff-v3/invalid/{name}.json" for name in ownership_cases} <= v3_locks
-    assert {f"handoff-v4/invalid/{name}.json" for name in ownership_cases} <= v4_locks
-    assert {
-        "handoff-v4/schema.json",
-        "handoff-v4/canonical-digests.json",
-        "handoff-v4/expected-violations.json",
-        "handoff-v4/valid/adversarial-indirect-listing.json",
-        "handoff-v4/invalid/shape-missing.json",
-    } <= v4_locks
-    assert scenario.authority.lock.is_relative_to(config.repository("producer").path)
-    assert scenario.mirror.repository == "consumer"
-    assert scenario.mirror.lock.is_relative_to(config.repository("consumer").path)
-    target_profile = config.contracts[1]
-    assert target_profile.files[0].authority.parts[-3:] == (
-        "target-profile",
-        "target-profile-v1",
-        "schema.json",
-    )
-    condition = config.contracts[2]
-    assert condition.authority.repository == "producer"
-    assert condition.mirror.repository == "consumer"
-    assert {file.lock_path for file in condition.files} == {
-        "tool-call-condition-v1/README.md",
-        "tool-call-condition-v1/schema.json",
-        "tool-call-condition-v1/vectors/evaluate.json",
-        "tool-call-condition-v1/vectors/validate.json",
-    }
-    artifact = config.contracts[3]
-    assert artifact.authority.repository == "consumer"
-    assert artifact.mirror.repository == "orch"
-    assert artifact.mirror.lock.is_relative_to(config.repository("orch").path)
-    assert {file.lock_path for file in artifact.files} == {
-        "artifact-package-v3/schema.json",
-        "artifact-package-v4/schema.json",
-    }
+    for contract in config.contracts:
+        for endpoint in (contract.authority, contract.mirror):
+            repository = config.repository(endpoint.repository).path
+            assert endpoint.root.is_relative_to(repository), contract.id
+            assert endpoint.root.is_dir(), endpoint.root
+            if endpoint.lock is not None:
+                assert endpoint.lock == endpoint.root / "CONTRACT.lock"
+    manifest = next(c for c in config.contracts if c.id == "target-manifest")
+    assert manifest.authority.lock is None
 
 
 # --- loader validation -------------------------------------------------------
@@ -886,14 +812,12 @@ def test_rejects_a_contract_path_of_the_wrong_type(tmp_path: Path) -> None:
 CONTRACT_ENTRY = """  - id: shared
     authority:
       repository: producer
-      lock: CONTRACT.lock
+      root: kit
+      lock: kit/CONTRACT.lock
     mirror:
       repository: consumer
-      lock: CONTRACT.lock
-    files:
-      - authority: a.json
-        mirror: a.json
-        lock: a.json
+      root: vendored/kit
+      lock: vendored/kit/CONTRACT.lock
 """
 
 
@@ -901,9 +825,15 @@ def test_loads_a_contract_pair(tmp_path: Path) -> None:
     loaded = load_config(_write(tmp_path, MINIMAL + "contracts:\n" + CONTRACT_ENTRY))
 
     (contract,) = loaded.contracts
+    producer = loaded.repository("producer").path
+    consumer = loaded.repository("consumer").path
     assert contract.id == "shared"
-    assert contract.files[0].lock_path == "a.json"
-    assert contract.files[0].mirror == loaded.repository("consumer").path / "a.json"
+    assert contract.authority.root == producer / "kit"
+    assert contract.mirror.lock == consumer / "vendored/kit/CONTRACT.lock"
+    pair = contract.file("v1/a.json")
+    assert pair.lock_path == "v1/a.json"
+    assert pair.authority == producer / "kit/v1/a.json"
+    assert pair.mirror == consumer / "vendored/kit/v1/a.json"
 
 
 @pytest.mark.parametrize(
@@ -927,21 +857,19 @@ def test_loads_a_contract_pair(tmp_path: Path) -> None:
         (
             MINIMAL
             + "contracts:\n"
-            + CONTRACT_ENTRY.split("    files:")[0]
-            + "    files: []\n",
-            r"contracts\[0\].files must be a non-empty list",
+            + CONTRACT_ENTRY.replace("      root: vendored/kit\n", ""),
+            r"contracts\[0\].mirror.root must be a non-empty string",
+        ),
+        (
+            MINIMAL + "contracts:\n" + CONTRACT_ENTRY.replace("root: kit", "root: 7"),
+            r"contracts\[0\].authority.root must be a non-empty string",
         ),
         (
             MINIMAL
             + "contracts:\n"
-            + CONTRACT_ENTRY.replace("mirror: a.json", "mirror: 7"),
-            r"files\[0\].mirror must be a non-empty string",
-        ),
-        (
-            MINIMAL
-            + "contracts:\n"
-            + CONTRACT_ENTRY.replace("lock: a.json", "lock: ''"),
-            r"files\[0\].lock must be a non-empty string",
+            + CONTRACT_ENTRY
+            + "    files:\n      - lock: a.json\n",
+            r"contracts\[0\].files is no longer read",
         ),
     ],
 )

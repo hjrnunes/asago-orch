@@ -103,11 +103,8 @@ def mirrored_manifest_path(contracts: Iterable[Any]) -> Path | None:
     """Return the orch mirror of the manifest from the configured contracts."""
 
     for contract in contracts:
-        if contract.id != MANIFEST_CONTRACT_ID:
-            continue
-        for file in contract.files:
-            if file.lock_path == MANIFEST_FILE:
-                return file.mirror  # type: ignore[no-any-return]
+        if contract.id == MANIFEST_CONTRACT_ID:
+            return contract.file(MANIFEST_FILE).mirror  # type: ignore[no-any-return]
     return None
 
 

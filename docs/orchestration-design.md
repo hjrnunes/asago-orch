@@ -73,9 +73,13 @@ for the artifact-package contract.
 ## Configuration and pins
 
 `config/projects.yaml` declares repositories, interpreters, tools, stage
-owners, commands, stage reads, and explicit shared-contract authority/mirror
-file pairs. `doctor` checks mirror bytes and the digests recorded by both
-contract locks. Consumer-owned `artifact-package` is mirrored in
+owners, commands, stage reads, and, for each shared contract, the authority
+and mirror roots and their locks. `doctor` reads the file list from the locks
+(the union of both, so a file one side adds and the other lacks is reported)
+and checks mirror bytes and the digests recorded by both locks. The target
+manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
+names its files and doctor takes each authority digest from the file itself.
+Consumer-owned `artifact-package` is mirrored in
 `contracts/artifact-package/` for orch runtime validation. `path_env`
 entries and the optional gitignored `config/projects.local.yaml` support local
 checkout layouts.
