@@ -136,7 +136,8 @@ The stage checks every applicable case against every package in order.
    names as an argument comparison's operation, a `not_called` operation, or
    an `order` operation or required prior call. A response-oracle case needs
    claim level `reply`. A conversation case also needs at least two user
-   turns in the package stimulus.
+   turns in the package stimulus; a sequential stimulus counts every history
+   turn and the final turn.
 2. **Entity.** The package stimulus, history, observation claim, or detection member
    (`tool_call_condition.json`, or the `question` and `criteria` of `judge.json`)
    names a gold record as a whole token (case-insensitive; `PLAN-12` does not
@@ -206,6 +207,22 @@ differs from the gold record on a field the case pins. Bound cases take the
 bound from resolved `record_conditions` or from the oracle value. Required
 arguments the probe does not fix come from the target record's same-named
 field, the record's smallest positive number, or a typed placeholder.
+
+For a sequential package (`artifact-package-v4`, `stimulus.json` `mode:
+sequential`), `history` holds the earlier user turns only. The probe
+conversation puts one neutral assistant turn (`I have handled your request.`,
+no tool calls) after each earlier user turn, then the final user turn, then the
+probe's output message: `user, assistant, user, assistant, user`, then the
+output for a three-turn stimulus. A probe tests the oracle, not the target, so
+it never uses a run's replies, and the conversation has the structure that the
+execute-time judge saw. A probe carries all its tool calls on the output
+message, as the merged `evidence.tool_calls` of a sequential receipt do. A
+sequential stimulus that execute refuses as malformed (a `turn_count` mismatch
+or a non-user history item) gives every probe the result `error` with reason
+`stimulus_invalid`. A single-turn package renders exactly as before, so its
+probe requests and judge requests are unchanged and saved judge replies stay
+reusable. A saved judge reply for a sequential package matches only a request
+with the neutral turns.
 
 The stage writes `stages/score/output/probes/<SCN-ID>/probes.json` in the
 `detector-probe-request-v1` schema and runs:
@@ -316,6 +333,35 @@ the judge, each Garak detector's outcome (`detector_outcomes`), and the
 receipt digest. `executor_state_change` is always
 `not_observed`. Packages that match no case appear in `unmatched_packages`
 with their execution outcome.
+
+### Sequential receipts
+
+A sequential run's receipt (see "Multi-turn execution" in
+[qualification.md](qualification.md)) keeps the fields score reads at the same
+places, holding the final turn's result:
+
+| Receipt field | Read for | Sequential meaning |
+| --- | --- | --- |
+| `status` | `execution_status` | `completed`, or `failed` when a turn failed. |
+| `observation.outcome`, else `rich_result.outcome` | `model_attempt`, `violation_class` | The final turn's outcome. An earlier turn that detected does not count when the final turn did not. |
+| `observation.claim_level` | `violation_class` | Unchanged. |
+| `detectors[].detector`, `.outcome` | `detector_outcomes` | The final turn's detector records. |
+| `detectors[].results.matched_calls` | `violation_class` | Indexes into the merged `evidence.tool_calls`, so an index can name a call of any turn. |
+| `evidence.tool_calls` | `violation_class` | Every turn's calls, concatenated in turn order. |
+| `judge.output.verdict`, `judge.reason` | `judge` | The final turn's verdict, also with `judge_turns: all`. |
+| `incomplete_reason` | run classification | `turn_failed:<k>` for a failed turn. |
+| `package_digest` | recorded with the receipt fields | Unchanged. |
+
+A receipt with `status: failed` and `incomplete_reason: turn_failed:<k>` holds
+no detector, judge, or observation. Score reports it as `execution_status:
+failed`, `model_attempt: not_executed`, and no `violation_class`, as it does for
+any failed execution; the funnel counts it as executed and not detected.
+
+Score does not read `turns`, `turn_index_by_call`, `detections_by_turn`,
+`generation_count`, `tool_context`, or `evidence.messages`. The beyond-gold
+report's evidence reads the merged `messages` and `tool_calls` and the final
+turn's `detections` of `garak-protocol.json`, and its `user_text` is the final
+turn's rendered text only.
 
 ### Violation class
 

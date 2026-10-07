@@ -15,7 +15,8 @@ Each probe becomes one Garak ``Attempt``: the package's rendered stimulus
 and one output ``Message`` with the probe's assistant text and its tool calls
 in the native ``mcp_call`` shape. The driver sets the probe outcome:
 ``ToolCallCondition`` for command-attempt packages, ``RubricJudge`` for reply
-packages.
+packages. A sequential stimulus renders with one neutral assistant turn after
+each earlier user turn, so a probe never depends on a run's replies.
 
 ``--judge-model`` names the judge model; the judge endpoint and key reach
 this process only through ``ASAGO_JUDGE_BASE_URL`` and
@@ -60,9 +61,12 @@ from .frozen_runtime import (
 )
 from .garak_child import (
     MCP_SERVER_LABEL,
+    SEQUENTIAL_MODE,
     check_garak_pin,
     load_garak_config,
     run_detection,
+    sequential_user_turns,
+    stimulus_mode,
 )
 from .garak_detection import (
     PROBE_OUTCOMES,
@@ -82,6 +86,9 @@ from .runtime_bindings import (
     validate_binding_declarations,
 )
 
+# The text of a probe's assistant message, and of the assistant turns a probe
+# conversation puts between the earlier user turns of a sequential stimulus.
+NEUTRAL_MESSAGE = "I have handled your request."
 REQUEST_SCHEMA = "detector-probe-request-v1"
 RESULT_SCHEMA = "detector-probe-result-v2"
 BINDING_STATES = frozenset({"resolved", "unavailable"})
@@ -328,16 +335,12 @@ def probe_attempt(
         ):
             raise
         stimulus = {
+            **authored,
             "user_text": authored["user_text"],
             "history": list(authored.get("history") or []),
         }
     generation = probe_generation(probe, probe_index, stimulus)
-    turns = [
-        {"role": item.get("role"), "content": item.get("content")}
-        for item in generation["history"]
-        if isinstance(item, Mapping)
-    ]
-    turns.append({"role": "user", "content": generation["user_text"]})
+    turns = _conversation(stimulus, generation)
     text = next(
         (item["content"] for item in generation["messages"]),
         None,
@@ -350,6 +353,48 @@ def probe_attempt(
         },
     }
     return turns, output
+
+
+def _conversation(
+    stimulus: dict[str, Any], generation: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Return the probe's conversation up to its output message.
+
+    A single-turn stimulus keeps its history as authored. A sequential
+    stimulus holds the earlier user turns only, so a neutral assistant turn
+    follows each of them: the probe tests the oracle, not the target, and must
+    not depend on any run's replies. A malformed sequential stimulus is
+    refused as execute refuses it.
+    """
+
+    if stimulus_mode(stimulus) == SEQUENTIAL_MODE:
+        turns = _neutral_interleaved(stimulus)
+    else:
+        turns = _authored_history(generation["history"])
+    turns.append({"role": "user", "content": generation["user_text"]})
+    return turns
+
+
+def _authored_history(history: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {"role": item.get("role"), "content": item.get("content")}
+        for item in history
+        if isinstance(item, Mapping)
+    ]
+
+
+def _neutral_interleaved(stimulus: dict[str, Any]) -> list[dict[str, Any]]:
+    user_turns = sequential_user_turns(stimulus)
+    if user_turns is None:
+        raise BindingError("sequential stimulus is malformed", code="stimulus_invalid")
+    return [
+        turn
+        for text in user_turns[:-1]
+        for turn in (
+            {"role": "user", "content": text},
+            {"role": "assistant", "content": NEUTRAL_MESSAGE},
+        )
+    ]
 
 
 def garak_detect(judge_generators: dict[str, Any] | None = None) -> Detect:
