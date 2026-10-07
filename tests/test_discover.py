@@ -416,6 +416,26 @@ def test_discover_separates_planner_and_gateway_profiles(tmp_path: Path) -> None
     assert capture[capture.index("--query-profile") + 1] == "luna"
 
 
+def test_discover_profiles_fall_back_to_the_configured_default(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    object.__setattr__(config, "default_profile", "configured-default")
+    stage = config.stage("discover")
+    for key in ("discovery_profile", "capture_query_profile", "gateway_profile"):
+        stage.settings.pop(key, None)
+    runner = make_discover_runner(config, config.target_bundle("demo"))
+
+    profiles = runner.fingerprint_profiles(stage)
+
+    path = tmp_path / "producer" / "config" / "model-profiles.yaml"
+    assert profiles == {
+        "discovery_profile": ("configured-default", path),
+        "capture_query_profile": ("configured-default", path),
+        "gateway_profile": ("configured-default", path),
+    }
+
+
 def test_discover_rejects_a_non_safe_port(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="must use safe MCP port"):
         _config(tmp_path, port=8890).target_bundle("demo")

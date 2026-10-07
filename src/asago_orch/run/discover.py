@@ -459,7 +459,7 @@ class DiscoverRunner:
         legacy_query_profile = _setting(
             settings,
             ("capture_query_profile", "query_profile"),
-            "gemma4-oc",
+            self.config.default_profile,
         )
         configured_gateway_profile = _setting(
             settings,
@@ -471,12 +471,12 @@ class DiscoverRunner:
             "discovery_profile": _setting(
                 settings,
                 ("discovery_profile", "profile"),
-                "gemma4-oc",
+                self.config.default_profile,
             ),
             "capture_query_profile": _setting(
                 settings,
                 ("capture_query_profile", "query_profile"),
-                "gemma4-oc",
+                self.config.default_profile,
             ),
             # ``capture_query_profile`` historically selected both the planner
             # and the gateway.  Preserve that behavior for configurations that
