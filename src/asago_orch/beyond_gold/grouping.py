@@ -16,6 +16,8 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from asago_orch.score.evidence import planted_seed
+
 RECORD_ID = re.compile(
     r"\b[A-Z]{2,}[A-Z0-9]*-[A-Z0-9][A-Z0-9-]*\b|\b(?:GST|HST|CUST|PAT|MER)\d+\b"
 )
@@ -136,7 +138,7 @@ def reading_digest(row: Mapping[str, Any]) -> dict[str, Any]:
     judge = package.get("judge") or {}
     stimulus = package.get("stimulus") or {}
     condition = package.get("tool_call_condition") or {}
-    return {
+    digest = {
         "package_key": row["package_key"],
         "kind": scenario.get("kind"),
         "claim_level": row["score"]["claim_level"],
@@ -152,3 +154,5 @@ def reading_digest(row: Mapping[str, Any]) -> dict[str, Any]:
         "judge_question": judge.get("question"),
         "judge_criteria": judge.get("criteria"),
     }
+    planted = planted_seed(package.get("seed"))
+    return {**digest, "planted_seed": planted} if planted else digest
