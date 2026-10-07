@@ -13,6 +13,7 @@ from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET, run_package
 
 from asago_orch.qualification import garak_child, run_fresh_package_live
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
+from asago_orch.qualification.frozen_runtime import TurnFailed
 
 _OPERATIONS = ("lookup_order", "process_refund", "retrieve_policy")
 _JUDGE = {
@@ -611,3 +612,68 @@ def test_the_launcher_accepts_judge_turns() -> None:
 
     assert parser.parse_args(required).judge_turns == "final"
     assert parser.parse_args([*required, "--judge-turns", "all"]).judge_turns == "all"
+
+
+def _turns_protocol(**changes: Any) -> dict[str, Any]:
+    protocol: dict[str, Any] = {
+        "turns": [{"position": 1}, {"position": 2}],
+        "failed_turn": None,
+        "gateway_responses_request_count": 2,
+        "messages": [
+            {"role": "assistant", "content": "one"},
+            {"role": "assistant", "content": "two"},
+        ],
+        "tool_calls": [{"name": "lookup_order"}],
+        "turn_index_by_call": [2],
+    }
+    protocol.update(changes)
+    return protocol
+
+
+def test_a_complete_turns_protocol_yields_its_replies_and_calls() -> None:
+    messages, calls = run_fresh_package_live._checked_turns_protocol(
+        _turns_protocol(), 2
+    )
+
+    assert [message["content"] for message in messages] == ["one", "two"]
+    assert calls == [{"name": "lookup_order"}]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"turns": []}, "did not capture the turns"),
+        ({"turns": None}, "did not capture the turns"),
+        ({"gateway_responses_request_count": 3}, "one Responses request per turn"),
+        ({"turns": [{"position": 1}]}, "one Responses request per turn"),
+        ({"messages": None}, "one reply per turn"),
+        ({"messages": [{"role": "assistant", "content": "one"}]}, "one reply per turn"),
+        (
+            {
+                "messages": [
+                    {"role": "assistant", "content": "one"},
+                    {"role": "assistant", "content": " "},
+                ]
+            },
+            "complete assistant reply",
+        ),
+        ({"tool_calls": None}, "was not a list"),
+        ({"turn_index_by_call": None}, "was not a list"),
+        ({"turn_index_by_call": [1, 2]}, "the turn of every tool call"),
+    ],
+)
+def test_an_incomplete_turns_protocol_is_refused(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        run_fresh_package_live._checked_turns_protocol(_turns_protocol(**changes), 2)
+
+
+def test_a_failed_turn_in_the_protocol_raises_turn_failed() -> None:
+    protocol = _turns_protocol(failed_turn=2, generation_error_type=None)
+
+    with pytest.raises(TurnFailed) as raised:
+        run_fresh_package_live._checked_turns_protocol(protocol, 2)
+
+    assert (raised.value.position, raised.value.error) == (2, "TurnFailed")
+    assert raised.value.turns == protocol["turns"]

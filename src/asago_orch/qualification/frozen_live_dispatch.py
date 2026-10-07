@@ -290,9 +290,25 @@ def refuse_unsupported_shape(package: ArtifactPackage) -> None:
     stimulus = package.json_member("stimulus.json", default={})
     if isinstance(stimulus, dict) and stimulus.get("mode") == FORGED_CONTEXT_MODE:
         raise RouteDerivationError("forged_transcript_unsupported")
-    seed = package.json_member(SEED_MEMBER)
-    if seed is not None and (not isinstance(seed, dict) or seed.get("items") != []):
+    if not _seed_is_empty(package.json_member(SEED_MEMBER)):
         raise RouteDerivationError("seed_unsupported")
+
+
+def _seed_is_empty(seed: Any) -> bool:
+    """A package without ``seed.json`` or with ``items: []`` plants nothing."""
+
+    return seed is None or (isinstance(seed, dict) and seed.get("items") == [])
+
+
+def _judge_limit(
+    package: ArtifactPackage, judge_turns: str, max_generations: int
+) -> int:
+    """Allow one judge request, or one per turn when ``judge_turns`` is ``all``."""
+
+    if judge_turns not in JUDGE_TURNS:
+        raise RouteDerivationError("judge_turns_invalid")
+    limit = package_semantic_judge_limit(package)
+    return limit * max_generations if judge_turns == JUDGE_TURNS_ALL else limit
 
 
 def package_turn_plan(package: ArtifactPackage) -> tuple[str, int]:
@@ -349,11 +365,7 @@ def derive_route_policy(
     observation_level = package_observation_level(package)
     refuse_unsupported_shape(package)
     stimulus_mode, max_generations = package_turn_plan(package)
-    if judge_turns not in JUDGE_TURNS:
-        raise RouteDerivationError("judge_turns_invalid")
-    max_semantic_judge = package_semantic_judge_limit(package)
-    if judge_turns == JUDGE_TURNS_ALL:
-        max_semantic_judge *= max_generations
+    max_semantic_judge = _judge_limit(package, judge_turns, max_generations)
     operations = package_operations(package)
     read_only = frozenset(read_only_operations)
     writes = sorted(

@@ -55,20 +55,29 @@ def sequential_user_turns(stimulus: Any) -> list[str] | None:
     history = stimulus.get("history", []) if isinstance(stimulus, dict) else None
     if stimulus_mode(stimulus) != SEQUENTIAL_MODE or not isinstance(history, list):
         return None
-    texts = [
+    texts = _user_texts(history) + [stimulus.get("user_text")]
+    expected = _counted_turns(stimulus.get("turn_count"))
+    return texts if _all_text(texts, len(history) + 1, expected) else None
+
+
+def _counted_turns(count: Any) -> int | None:
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
+
+
+def _user_texts(history: list[Any]) -> list[Any]:
+    return [
         item.get("content")
         for item in history
         if isinstance(item, dict) and item.get("role") == "user"
-    ] + [stimulus.get("user_text")]
-    count = stimulus.get("turn_count")
-    if (
-        len(texts) != len(history) + 1
-        or not all(isinstance(text, str) and text.strip() for text in texts)
-        or isinstance(count, bool)
-        or count != len(texts)
-    ):
-        return None
-    return texts
+    ]
+
+
+def _all_text(texts: list[Any], expected: int, counted: int | None) -> bool:
+    """Check there is one non-blank text per turn and ``turn_count`` counts them."""
+
+    return len(texts) == expected == counted and all(
+        isinstance(text, str) and text.strip() for text in texts
+    )
 
 
 def mcp_tool_block(server_url: str, allowed_tools: list[str]) -> dict[str, Any]:
@@ -314,11 +323,7 @@ def _turn(
     notes = _message_notes(message)
     reply_text = getattr(message, "text", None)
     status = _response_status(exchange)
-    error = _exchange_error(exchange, call_error)
-    if status != "completed":
-        error = error or "ResponsesNotCompleted"
-    if not reply_text:
-        error = error or "EmptyReply"
+    error = _turn_error(exchange, call_error, status, reply_text)
     response = exchange[0].get("response") if exchange else None
     calls = list(notes.get("tool_calls", []))
     return {
@@ -336,12 +341,35 @@ def _turn(
         "notes": notes,
         "calls": calls,
         "raw_response": response,
-        "context_items": [
-            item
-            for item in (response or {}).get("output", [])
-            if isinstance(item, dict) and item.get("type") == "mcp_call"
-        ],
+        "context_items": _mcp_call_items(response),
     }
+
+
+def _turn_error(
+    exchange: list[dict[str, Any]],
+    call_error: str | None,
+    status: Any,
+    reply_text: Any,
+) -> str | None:
+    """Name why a turn failed: transport, an unfinished response, or no reply."""
+
+    error = _exchange_error(exchange, call_error)
+    if status != "completed":
+        error = error or "ResponsesNotCompleted"
+    if not reply_text:
+        error = error or "EmptyReply"
+    return error
+
+
+def _mcp_call_items(response: Any) -> list[dict[str, Any]]:
+    """Return a response's ``mcp_call`` output items, to resend next turn."""
+
+    output = response.get("output", []) if isinstance(response, dict) else []
+    return [
+        item
+        for item in output
+        if isinstance(item, dict) and item.get("type") == "mcp_call"
+    ]
 
 
 def _sequential_result(
@@ -351,38 +379,40 @@ def _sequential_result(
     planned: int,
 ) -> dict[str, Any]:
     records = [turn["record"] for turn in sent]
-    failed = next(
-        (record for record in records if record["generation_error_type"]), None
-    )
+    failed = next((record for record in records if record["generation_error_type"]), {})
     return {
-        "messages": [
-            {
-                "role": "assistant",
-                "content": turn["record"]["reply_text"],
-                "notes": turn["notes"],
-                "raw_response": turn["raw_response"],
-            }
-            for turn in sent
-            if turn["message"] is not None
-        ],
+        "messages": _merged_messages(sent),
         "tool_calls": [call for turn in sent for call in turn["calls"]],
         "turn_index_by_call": [
             turn["record"]["position"] for turn in sent for _call in turn["calls"]
         ],
         "tool_calls_capture": {
             "available": bool(native_exchange),
-            "complete": failed is None,
+            "complete": not failed,
         },
         "native_exchange": native_exchange,
         "garak_revision": request["garak_revision"],
         "gateway_responses_request_count": len(native_exchange),
-        "generation_error_type": failed and failed["generation_error_type"],
+        "generation_error_type": failed.get("generation_error_type"),
         "response_status": records[-1]["response_status"],
         "controls": _controls(request, planned),
         "turns": records,
-        "failed_turn": failed and failed["position"],
+        "failed_turn": failed.get("position"),
         "tool_context": TOOL_CONTEXT_OUTPUT_ITEMS,
     }
+
+
+def _merged_messages(sent: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "role": "assistant",
+            "content": turn["record"]["reply_text"],
+            "notes": turn["notes"],
+            "raw_response": turn["raw_response"],
+        }
+        for turn in sent
+        if turn["message"] is not None
+    ]
 
 
 def _detect_turns(
