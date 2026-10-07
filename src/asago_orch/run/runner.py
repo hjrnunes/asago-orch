@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from glob import glob
 from pathlib import Path, PurePosixPath
@@ -18,8 +18,6 @@ from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
 from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import git_diff_sha256
-from asago_orch.run.discover import DiscoveryError, make_discover_runner
-from asago_orch.run.execute import ExecuteError, make_execute_runner
 from asago_orch.run.handoff import (
     DEFAULT_ITEM_FILTERS,
     ItemFilter,
@@ -42,6 +40,13 @@ from asago_orch.run.record import (
     read_run,
     sha256_file,
 )
+from asago_orch.run.stage_runner import (
+    Failure,
+    StageFailure,
+    StageResult,
+    StageRunner,
+    failure_from_exception,
+)
 from asago_orch.run.status import (
     LOOP_GUARD_STATUSES,
     READABLE_STATUSES,
@@ -54,8 +59,7 @@ from asago_orch.run.status import (
 )
 from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 
-StageFunction = Callable[[Stage, RunRecord], None]
-
+DEFAULT_STAGE_TIMEOUT = 3600.0
 REUSED_OUTPUT_KIND = "reused_output"
 REUSED_OUTPUT_DIRNAME = "reused-output"
 
@@ -395,12 +399,13 @@ class RunRunner:
 
     config: ProjectsConfig
     ledger: RunRecord
-    in_process: Mapping[str, StageFunction] = field(default_factory=dict)
+    # Maps each in-process stage id to the runner that executes it.
+    in_process: Mapping[str, StageRunner] = field(default_factory=dict)
     extra_argv: Mapping[str, Sequence[str]] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
     # None reads os.environ each time a stage is checked or started.
     inherited_env: Mapping[str, str] | None = field(default=None, repr=False)
-    stage_timeout: float = 3600.0
+    stage_timeout: float = DEFAULT_STAGE_TIMEOUT
     dry_run: bool = False
     retry: bool = False
     target_bundle: TargetBundle | None = None
@@ -409,41 +414,6 @@ class RunRunner:
     item_filters: Mapping[str, ItemFilter] = field(
         default_factory=lambda: dict(DEFAULT_ITEM_FILTERS)
     )
-
-    def __post_init__(self) -> None:
-        """Register the hub-owned discover and execute seams when configured."""
-
-        registered = dict(self.in_process)
-        if self.config.has_stage("discover") and "discover" not in registered:
-            registered["discover"] = make_discover_runner(
-                self.config,
-                self.target_bundle,
-                extra_argv=self.extra_argv.get("discover", ()),
-                timeout=self.stage_timeout,
-            )
-        if (
-            self.config.has_stage("execute")
-            and self.config.stage("execute").mode == "in_process"
-            and "execute" not in registered
-        ):
-            registered["execute"] = make_execute_runner(
-                self.config,
-                self.target_bundle,
-                extra_argv=self.extra_argv.get("execute", ()),
-            )
-        if (
-            self.config.has_stage("score")
-            and self.config.stage("score").mode == "in_process"
-            and "score" not in registered
-        ):
-            from asago_orch.run.score import make_score_runner
-
-            registered["score"] = make_score_runner(
-                self.config,
-                self.target_bundle,
-                extra_argv=self.extra_argv.get("score", ()),
-            )
-        self.in_process = registered
 
     def select_range(
         self,
@@ -646,15 +616,15 @@ class RunRunner:
         """
 
         source_run = self.ledger.reused_from
-        selector = getattr(self.in_process.get(stage.id), "reuse_output", None)
+        stage_runner = self.in_process.get(stage.id)
         if (
-            not callable(selector)
+            stage_runner is None
             or not source_run
             or source_run == self.ledger.run_id
             or not self.ledger.persist
         ):
             return []
-        selection = selector(stage)
+        selection = stage_runner.reuse_output(stage)
         if selection is None:
             return []
         record = _reused_output_record(self.ledger, stage.id, source_run, *selection)
@@ -883,7 +853,8 @@ class RunRunner:
         attempt = _StageAttempt()
         try:
             if stage.mode == "in_process":
-                self._attempt_in_process(stage, attempt, log_path)
+                result = self._run_in_process(stage)
+                self._apply_result(attempt, result, log_path)
             elif stage.foreach is not None:
                 attempt.failure, attempt.items, attempt.failure_signature = (
                     self._run_foreach(stage, argv, inputs, log_path)
@@ -894,57 +865,43 @@ class RunRunner:
                     argv,
                     log_path,
                 )
+        except StageFailure as error:
+            self._apply_result(attempt, error.result, log_path)
+            if error.interrupted is not None:
+                self._apply_interrupted(attempt, error.interrupted, log_path)
         except StageInterrupted as exc:
-            self._attempt_interrupted(stage, attempt, exc, log_path)
-        except DiscoveryError as exc:
-            subprocesses = list(self.ledger.stage(stage.id).subprocesses)
-            attempt.subprocesses = subprocesses or list(exc.subprocesses)
-            attempt.failure = self._failure(exc.kind, str(exc), log_path)
-        except ExecuteError as exc:
-            attempt.items = list(self.ledger.stage(stage.id).items)
-            failure = self._failure(exc.kind, str(exc), log_path)
-            failure.update(exc.failure_fields())
-            attempt.failure = failure
-            attempt.failure_signature = exc.failure_signature()
-        except ConfigError as exc:
-            attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
-            attempt.failure = self._failure("config", str(exc), log_path)
+            self._apply_interrupted(attempt, exc, log_path)
         except Exception as exc:  # noqa: BLE001 - stage boundary
-            attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
-            attempt.failure = self._failure(
-                "exception",
-                f"{type(exc).__name__}: {exc}",
-                log_path,
-            )
+            failure = failure_from_exception(exc)
+            self._apply_result(attempt, StageResult(failure=failure), log_path)
         return attempt
 
-    def _attempt_in_process(
-        self, stage: Stage, attempt: _StageAttempt, log_path: Path
-    ) -> None:
-        function = self.in_process.get(stage.id)
-        if function is None:
-            attempt.failure = self._failure(
-                "missing_runner",
-                self._missing_runner_detail(stage),
-                log_path,
-            )
-            return
-        function(stage, self.ledger)
-        attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
-        attempt.items = list(self.ledger.stage(stage.id).items)
+    def _run_in_process(self, stage: Stage) -> StageResult:
+        stage_runner = self.in_process.get(stage.id)
+        if stage_runner is None:
+            failure = Failure("missing_runner", self._missing_runner_detail(stage))
+            return StageResult(failure=failure)
+        return stage_runner.run(stage, self.ledger)
 
-    def _attempt_interrupted(
-        self,
-        stage: Stage,
-        attempt: _StageAttempt,
-        exc: StageInterrupted,
-        log_path: Path,
+    def _apply_result(
+        self, attempt: _StageAttempt, result: StageResult, log_path: Path
+    ) -> None:
+        attempt.subprocesses = [dict(item) for item in result.subprocesses]
+        attempt.items = [dict(item) for item in result.items]
+        failure = result.failure
+        if failure is None:
+            return
+        attempt.failure = {
+            **self._failure(failure.kind, failure.detail, log_path),
+            **failure.fields,
+        }
+        if failure.signature is not None:
+            attempt.failure_signature = dict(failure.signature)
+
+    def _apply_interrupted(
+        self, attempt: _StageAttempt, exc: StageInterrupted, log_path: Path
     ) -> None:
         attempt.interrupted = exc
-        attempt.subprocesses = list(self.ledger.stage(stage.id).subprocesses)
-        attempt.items = list(
-            getattr(exc, "items", None) or self.ledger.stage(stage.id).items
-        )
         failure = self._failure(
             "interrupted",
             f"orch received {exc.signal_name}; the stage child was stopped",
@@ -1000,29 +957,44 @@ class RunRunner:
     def _in_process_fingerprint(self, stage: Stage) -> dict[str, Any]:
         """Return the fingerprint parts an in-process stage runner declares."""
 
-        function = self.in_process.get(stage.id)
-        document: dict[str, Any] = {}
+        stage_runner = self.in_process.get(stage.id)
+        if stage_runner is None:
+            return {}
+        return {
+            **self._code_repository_fingerprint(stage_runner),
+            **self._extra_inputs_fingerprint(stage_runner, stage),
+        }
+
+    def _code_repository_fingerprint(self, stage_runner: StageRunner) -> dict[str, Any]:
         # Only stages that run another repository's code declare this, so
         # fingerprints of every other stage keep their earlier form.
-        code_repositories = getattr(function, "fingerprint_repositories", ())
-        if code_repositories:
-            document["code_repositories"] = {
+        code_repositories = stage_runner.fingerprint_repositories
+        if not code_repositories:
+            return {}
+        return {
+            "code_repositories": {
                 key: self._repository_state(key) for key in code_repositories
-            }
-            document["tools"] = {
+            },
+            "tools": {
                 key: {"repository": tool.repository, "revision": tool.revision}
                 for key, tool in sorted(self.config.tools.items())
-            }
+            },
+        }
+
+    @staticmethod
+    def _extra_inputs_fingerprint(
+        stage_runner: StageRunner, stage: Stage
+    ) -> dict[str, Any]:
         # Stages that read files outside the run (score reads gold) declare
         # them here so a gold change makes an otherwise identical attempt new.
-        extra_inputs = getattr(function, "fingerprint_inputs", None)
-        if callable(extra_inputs):
-            try:
-                document["extra_inputs"] = extra_inputs(stage)
-            except ConfigError as exc:
-                # The stage run reports the same error as a config failure.
-                document["extra_inputs"] = {"error": str(exc)}
-        return document
+        try:
+            extra_inputs = stage_runner.fingerprint_inputs(stage)
+        except ConfigError as exc:
+            # The stage run reports the same error as a config failure.
+            return {"extra_inputs": {"error": str(exc)}}
+        if extra_inputs is None:
+            return {}
+        return {"extra_inputs": extra_inputs}
 
     def _argv_template(self, stage: Stage) -> list[str]:
         return [
@@ -1031,11 +1003,11 @@ class RunRunner:
         ]
 
     def _in_process_profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
-        selector = getattr(self.in_process.get(stage.id), "fingerprint_profiles", None)
-        if not callable(selector):
+        stage_runner = self.in_process.get(stage.id)
+        if stage_runner is None:
             return {}
         try:
-            return profile_fingerprint(selector(stage))
+            return profile_fingerprint(stage_runner.fingerprint_profiles(stage))
         except ConfigError as exc:
             return {"error": str(exc)}
 
@@ -1271,10 +1243,14 @@ class RunRunner:
         input_dirs: Mapping[str, Path],
     ) -> tuple[str, ...]:
         if stage.mode == "in_process":
-            function = self.in_process.get(stage.id)
-            planner = getattr(function, "plan_argv", None)
-            if planner is not None:
-                return tuple(planner(stage, self.ledger))
+            stage_runner = self.in_process.get(stage.id)
+            planned = (
+                stage_runner.plan(stage, self.ledger)
+                if stage_runner is not None
+                else None
+            )
+            if planned is not None:
+                return planned
             if stage.id == "discover":
                 raise ConfigError("discover stage runner cannot resolve its commands")
         argv = list(
@@ -1459,8 +1435,9 @@ class RunRunner:
                     "log_path": str(item_log_path),
                 }
             )
-            exc.items = item_records
-            raise
+            raise StageFailure(
+                StageResult(items=tuple(item_records)), interrupted=exc
+            ) from exc
         item_record = {
             "id": item_id,
             "argv": item_argv,
@@ -1639,6 +1616,7 @@ class RunRunner:
 
 
 __all__ = [
+    "DEFAULT_STAGE_TIMEOUT",
     "RunResult",
     "RunRunner",
     "StageOutcome",

@@ -14,6 +14,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 
 from asago_orch import __main__ as cli
 from asago_orch.config import load_config
@@ -152,7 +153,9 @@ def _in_process_config(tmp_path: Path):
 def test_interrupted_stage_is_recorded_and_the_run_reraises(tmp_path: Path) -> None:
     config = _in_process_config(tmp_path)
     ledger = _ledger(config, tmp_path, "first")
-    runner = RunRunner(config, ledger, in_process={"generate": _interrupting_stage})
+    runner = RunRunner(
+        config, ledger, in_process={"generate": FunctionStage(_interrupting_stage)}
+    )
 
     with pytest.raises(StageInterrupted):
         runner.execute()
@@ -170,12 +173,16 @@ def test_interrupted_attempts_do_not_feed_the_loop_guard(tmp_path: Path) -> None
         ledger = _ledger(config, tmp_path, run_id)
         with pytest.raises(StageInterrupted):
             RunRunner(
-                config, ledger, in_process={"generate": _interrupting_stage}
+                config,
+                ledger,
+                in_process={"generate": FunctionStage(_interrupting_stage)},
             ).execute()
 
     third = _ledger(config, tmp_path, "third")
     with pytest.raises(StageInterrupted):
-        RunRunner(config, third, in_process={"generate": _interrupting_stage}).execute()
+        RunRunner(
+            config, third, in_process={"generate": FunctionStage(_interrupting_stage)}
+        ).execute()
     assert third.stage("generate").status == "interrupted"
 
 
@@ -271,7 +278,7 @@ def test_running_stage_record_names_the_runner_pid(tmp_path: Path) -> None:
         path = run.stage_dir(stage.id) / "stage.json"
         seen.append(json.loads(path.read_text(encoding="utf-8")))
 
-    RunRunner(config, ledger, in_process={"generate": observe}).execute(
+    RunRunner(config, ledger, in_process={"generate": FunctionStage(observe)}).execute(
         to_stage="generate"
     )
 

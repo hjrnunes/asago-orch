@@ -33,6 +33,7 @@ from asago_orch.qualification.garak_detection import (
 from asago_orch.qualification.model_profiles import read_profile_settings
 from asago_orch.run.discover import _setting
 from asago_orch.run.record import RunRecord, output_digest
+from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
     PackageView,
@@ -191,7 +192,7 @@ def _probe_timeout(options: Mapping[str, Any]) -> float:
 
 
 @dataclass
-class ScoreRunner:
+class ScoreRunner(StageDefaults):
     """Score one run's outputs against the target's gold set."""
 
     config: ProjectsConfig
@@ -204,9 +205,6 @@ class ScoreRunner:
     # detectors are in ``fingerprint_inputs``.
     fingerprint_repositories: tuple[str, ...] = ()
     plan_note: str = "probes each matched author package's Garak detectors (<SCN-ID>)"
-
-    def __call__(self, stage: Stage, ledger: RunRecord) -> None:
-        self.run(stage, ledger)
 
     def settings(self, stage: Stage) -> ScoreSettings:
         if not stage.reads_gold:
@@ -292,7 +290,7 @@ class ScoreRunner:
             return None
         return JUDGE_REPLY_DIRECTORY, JUDGE_REPLY_GLOB
 
-    def plan_argv(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
+    def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         settings = self.settings(stage)
         work = (
             (ledger.stage_dir(stage.id) / "output").absolute() / "probes" / _PLAN_ITEM
@@ -304,7 +302,7 @@ class ScoreRunner:
         )
         return (shlex.join(template),)
 
-    def run(self, stage: Stage, ledger: RunRecord) -> None:
+    def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
         settings = self.settings(stage)
         garak = self.config.tools["garak"]
         garak.require()
@@ -389,9 +387,9 @@ class ScoreRunner:
         (output_dir / SCORE_MARKDOWN).write_text(
             render_markdown(score), encoding="utf-8"
         )
-        ledger.stage(stage.id).items = [
+        items = tuple(
             launcher.item(scenario_id, run) for scenario_id, run in runs.items()
-        ]
+        )
         _record_observations(ledger, stage.id, settings.gold, score)
         with stage_log.open("a", encoding="utf-8") as log:
             log.write(
@@ -399,6 +397,7 @@ class ScoreRunner:
                 f"findings={score['leakage']['finding_count']} "
                 f"flagged={score['leakage']['flagged_count']}\n"
             )
+        return StageResult(items=items)
 
 
 def _skipped_items(
