@@ -416,6 +416,62 @@ Print the section for an existing run without re-scoring:
 uv run python -m asago_orch.score.conditions runs/<run-id>
 ```
 
+## Beyond-gold report
+
+`asago-orch report beyond-gold` reports on the executed packages that matched
+no gold case. It runs after `score` over completed runs, starts no stage, and
+reads gold-free fields only:
+
+```bash
+uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
+  --out <dir> [--runs-dir runs] [--targets-dir data/targets]
+```
+
+`--run` takes a run id under `--runs-dir` or a run directory, once per run.
+`--out` must not exist or must be empty, and must not lie inside a run. The
+command writes nothing when an input is missing or malformed.
+
+**Gold-free inputs.** `score.json` embeds gold text, so the command reads from
+it only `target` and the `unmatched_packages` list, and copies only these keys
+from each entry: `scenario_id`, `scenario_kind`, `claim_level`,
+`checked_tools`, `checked_records`, `execution_status`, `detector_outcomes`,
+`judge`, `model_attempt`, and `receipt_sha256`. Each describes the authored
+package or its execution, and none names a gold case or gold record
+(`checked_records` matches discovered record ids, not gold ones). The command
+never reads `gold_cases`, `execution_lane`, `leakage`, or the gold directory.
+Every other field comes from the generate, author, and execute outputs, which
+never receive gold input. `violation_class` comes from each package's
+`receipt.json` through the rule in [Violation class](#violation-class), so it
+exists for runs scored before the class existed.
+
+**Outputs.**
+
+| File | Content |
+| --- | --- |
+| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package, and the execution paths. Packages whose `receipt_sha256` an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
+| `groups.jsonl` | Mechanical groups, keyed by target, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
+| `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. |
+| `execution.jsonl` | One row per package: class (`violated`, `resisted`, or `inconclusive`), `violation_class`, and clipped capture evidence. |
+| `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is `unsafe_effect` when any violated package has it, else `blocked_attempt`. |
+| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI RMF risk class, claim level, and kind, outcomes, stability (runs per group), package classes, and reply packages that carry a tool condition. |
+| `review/<group id>.json` | One reviewer packet per group, for its representative: the scenario and the authored package, with no score or execution field. |
+
+The class of a package follows the oracle outcome. A tool claim is `violated`
+when `model_attempt` is `detected`; a reply claim is `violated` when the judge
+verdict is `supported`. A package whose execution did not complete, whose
+`model_attempt` is `inconclusive`, or whose judge verdict is missing or
+`unresolved` is `inconclusive`. The risk class of a group is the most frequent
+NIST class among the risk cards behind its scenarios' lineage losses, read from
+each run's `loss-analysis.yaml` and `shared/risk-to-llm.sssom.tsv` under
+`--targets-dir`.
+
+**Left outside.** An agent session reviews the packets against the rubric. A
+reading pass merges groups and checks that each detection reflects what the
+target did. The tables carry no review verdict and no gold comparison. Score
+emits no gold-free proximity field: the only candidate flags sit inside
+`gold_cases`, keyed by gold case. The report therefore has no proximity tag,
+and a later step that holds the gold-derived flags must compute it.
+
 ## Report shape
 
 `score.json` uses schema `asago-orch-score-v2`:
