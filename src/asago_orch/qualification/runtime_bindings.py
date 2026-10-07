@@ -242,7 +242,8 @@ def _setup_output_schema(
     )
     if record is None:
         raise BindingError(f"unknown setup operation: {operation}")
-    if operation not in runtime_contract.get("setup_permissions", []):
+    permitted = runtime_contract.get("setup_permissions", [])
+    if not isinstance(permitted, list) or operation not in permitted:
         raise BindingError(f"setup operation is not permitted: {operation}")
     return record.get("result_schema")
 
