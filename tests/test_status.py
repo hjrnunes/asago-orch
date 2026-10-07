@@ -196,9 +196,12 @@ def _planned(status: str, kind: str | None = None) -> SimpleNamespace:
     [
         ([], 0),
         ([_planned("not_attempted")], 0),
-        ([_planned("blocked", "dependency")], 0),
+        ([_planned("blocked", "dependency")], 1),
         ([_planned("blocked")], 0),
         ([_planned("not_attempted"), _planned("blocked", "config")], 1),
+        ([_planned("blocked", "gold_leak")], 1),
+        ([_planned("blocked", "gold_guard")], 1),
+        ([_planned("blocked", "missing_runner")], 0),
     ],
 )
 def test_plan_exit_code(planned: list, expected: int) -> None:

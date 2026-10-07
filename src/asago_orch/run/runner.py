@@ -480,7 +480,7 @@ class RunRunner:
                     StageOutcome(
                         stage_id=stage.id,
                         status="blocked",
-                        failure={"kind": "config", "detail": str(exc)},
+                        failure={"kind": blocked_kind(exc), "detail": str(exc)},
                     )
                 )
             else:

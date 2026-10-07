@@ -14,7 +14,7 @@ comes from the execute receipt, and executor state change is not observed.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -817,6 +817,21 @@ def _class_counts(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _tally(values: Iterable[str]) -> dict[str, int]:
+    return dict(sorted(Counter(values).items()))
+
+
+def _lane_counts(lane: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
+    """Count the execution outcomes and violation classes of matched packages."""
+
+    return {
+        "model_attempt": _tally(entry["model_attempt"] for entry in lane),
+        "violation_class": _tally(
+            entry["violation_class"] for entry in lane if entry["violation_class"]
+        ),
+    }
+
+
 def _counts(
     rows: Sequence[Mapping[str, Any]],
     inputs: ScoreInputs,
@@ -840,9 +855,7 @@ def _counts(
         "unscored": _unscored(all_rows),
         "observations": {
             "authored_test_recovery": by_class,
-            "model_attempt": dict(
-                sorted(Counter(entry["model_attempt"] for entry in lane).items())
-            ),
+            **_lane_counts(lane),
             "executor_state_change": "not_observed",
         },
         "funnel": _funnel(inputs),
@@ -940,6 +953,13 @@ def _gold_table_row(row: Mapping[str, Any]) -> str:
     )
 
 
+def _violation_lines(classes: Mapping[str, int]) -> list[str]:
+    if not classes:
+        return []
+    listed = ", ".join(f"{key} {value}" for key, value in classes.items())
+    return [f"Violation class on matched packages: {listed}."]
+
+
 def render_markdown(score: Mapping[str, Any]) -> str:
     """Return a short human summary of a score document."""
 
@@ -978,6 +998,7 @@ def render_markdown(score: Mapping[str, Any]) -> str:
         "Model attempt on matched packages: "
         + (", ".join(f"{key} {value}" for key, value in lane.items()) or "none")
         + ". Executor state change: not observed.",
+        *_violation_lines(score["counts"]["observations"]["violation_class"]),
         f"Unmatched packages: {len(score['unmatched_packages'])}.",
         f"Leakage: {score['leakage']['leakage']} "
         f"({score['leakage']['flagged_count']} flagged of "
