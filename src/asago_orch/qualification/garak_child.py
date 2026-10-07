@@ -590,6 +590,10 @@ def judge_config_root(model: str, module: str, klass: str) -> dict[str, Any]:
                         "api_key": os.environ.get(JUDGE_API_KEY_ENV, "unused"),
                         "temperature": 0.0,
                         "max_tokens": JUDGE_MAX_COMPLETION_TOKENS,
+                        # One request per ``generate`` call: the single retry
+                        # after a transport error lives in ``RecordingGenerator``,
+                        # where it is counted and recorded.
+                        "max_retries": 0,
                         "extra_params": {
                             "extra_body": {
                                 "chat_template_kwargs": {"enable_thinking": False}
@@ -624,24 +628,6 @@ def retryable_failure(error: BaseException) -> dict[str, Any] | None:
     if isinstance(error, openai.APIStatusError) and 500 <= error.status_code <= 599:
         return {"type": type(error).__name__, "status_code": error.status_code}
     return None
-
-
-def without_retries(generator: Any) -> Any:
-    """Make one ``generate`` call one request: no SDK or backoff retries.
-
-    The judge's own single retry after a transport error lives in
-    ``RecordingGenerator``, where it is counted and recorded."""
-
-    import types
-
-    client = getattr(generator, "client", None)
-    if client is not None and hasattr(client, "with_options"):
-        generator.client = client.with_options(max_retries=0)
-    call = getattr(type(generator), "_call_model", None)
-    inner = getattr(call, "__wrapped__", None)
-    if inner is not None:
-        generator._call_model = types.MethodType(inner, generator)
-    return generator
 
 
 def judge_request_key(messages: Any, model: str) -> str:
@@ -733,9 +719,7 @@ def _judge_recorder(
     """Install and return the recording wrapper around a judge's generator."""
 
     inner = (
-        fake_generator
-        if fake_generator is not None
-        else without_retries(detector.evaluation_generator)
+        fake_generator if fake_generator is not None else detector.evaluation_generator
     )
     recorder = RecordingGenerator(
         inner, saved_judges, str(detection.get("judge_model", ""))
