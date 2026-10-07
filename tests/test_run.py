@@ -27,8 +27,15 @@ from asago_orch.run import (
     read_run,
 )
 from asago_orch.run.handoff import no_skip
+from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.profiles import profile_fingerprint
 from asago_orch.run.runner import _reused_output_record, select_stage_range
+from asago_orch.run.stage_runner import (
+    Failure,
+    StageDefaults,
+    StageFailure,
+    StageResult,
+)
 from asago_orch.run.status import plan_exit_code
 
 
@@ -1904,3 +1911,115 @@ def test_plan_records_the_kind_an_error_carries_and_still_exits_one(
         "detail": "input is unreadable",
     }
     assert plan_exit_code(planned) == 1
+
+
+class _EndsWith(StageDefaults):
+    """A protocol stage that writes into the run record only through its result."""
+
+    def __init__(self, outcome) -> None:
+        self.outcome = outcome
+
+    def run(self, stage, ledger) -> StageResult:
+        ledger.stage_log_path(stage.id).write_text("ran\n", encoding="utf-8")
+        return self.outcome()
+
+
+def _probe_run(tmp_path: Path, stage_runner):
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "probe", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+    runner = RunRunner(config, run, in_process={"probe": stage_runner})
+    return run, runner
+
+
+def test_a_stage_result_is_recorded_without_the_stage_touching_the_record(
+    tmp_path: Path,
+) -> None:
+    result = StageResult(
+        items=({"id": "A", "exit_code": 0},),
+        subprocesses=({"kind": "probe", "exit_code": 0},),
+    )
+    run, runner = _probe_run(tmp_path, _EndsWith(lambda: result))
+
+    outcome = runner.execute()
+
+    assert outcome.succeeded == ("probe",)
+    assert run.stage("probe").items == [{"id": "A", "exit_code": 0}]
+    assert run.stage("probe").subprocesses == [{"kind": "probe", "exit_code": 0}]
+
+
+def test_a_stage_failure_is_recorded_with_its_fields_and_signature(
+    tmp_path: Path,
+) -> None:
+    failure = Failure(
+        "item_failures",
+        "item A failed",
+        fields={"failed_ids": ["A"]},
+        signature={"kind": "item_failures", "failed_items": [{"id": "A"}]},
+    )
+
+    def fail() -> StageResult:
+        raise StageFailure(StageResult(items=({"id": "A"},), failure=failure))
+
+    run, runner = _probe_run(tmp_path, _EndsWith(fail))
+
+    outcome = runner.execute()
+
+    record = run.stage("probe")
+    assert outcome.failed == ("probe",)
+    assert record.items == [{"id": "A"}]
+    assert record.failure == {
+        "kind": "item_failures",
+        "detail": "item A failed",
+        "last_log_lines": ["ran"],
+        "failed_ids": ["A"],
+    }
+    assert record.failure_signature == failure.signature
+
+
+def test_an_interruption_in_a_stage_failure_is_recorded_then_raised(
+    tmp_path: Path,
+) -> None:
+    import signal
+
+    def interrupt() -> StageResult:
+        raise StageFailure(
+            StageResult(items=({"id": "A"},)),
+            interrupted=StageInterrupted(signal.SIGTERM),
+        )
+
+    run, runner = _probe_run(tmp_path, _EndsWith(interrupt))
+
+    with pytest.raises(StageInterrupted):
+        runner.execute()
+
+    record = run.stage("probe")
+    assert record.status == "interrupted"
+    assert record.items == [{"id": "A"}]
+    assert record.failure_signature == {"kind": "interrupted", "signal": "SIGTERM"}
+
+
+def test_an_unexpected_exception_records_no_items_even_after_the_stage_wrote_some(
+    tmp_path: Path,
+) -> None:
+    def crash() -> StageResult:
+        raise RuntimeError("boom")
+
+    stage = _EndsWith(crash)
+    run, runner = _probe_run(tmp_path, stage)
+    run.stage("probe").items = [{"id": "stale"}]
+
+    runner.execute()
+
+    record = run.stage("probe")
+    assert record.items == []
+    assert record.failure["kind"] == "exception"
+    assert record.failure["detail"] == "RuntimeError: boom"
