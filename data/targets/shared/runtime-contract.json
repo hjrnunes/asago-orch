@@ -6,11 +6,13 @@
     "target": "unavailable"
   },
   "delivery": [
-    "direct_user_message"
+    "direct_user_message",
+    "sequential_user_turns"
   ],
   "limits": {
     "detector_timeout_seconds": 10,
     "generation_timeout_seconds": 180,
+    "max_planned_turns": 4,
     "max_turns": 8
   },
   "observation": {
@@ -31,7 +33,7 @@
       "outcome": "preserve_success_or_error"
     }
   },
-  "schema_version": "artifact-runtime-contract-v1",
+  "schema_version": "artifact-runtime-contract-v2",
   "setup_permissions": [],
   "target_access": "downstream_only"
 }
