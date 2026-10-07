@@ -3,7 +3,8 @@
 The class comes from the oracle outcome that execute recorded: the detector
 outcome for a tool claim, the judge verdict for a reply claim. A detected
 violation also carries score's ``violation_class``, which tells a tool call
-that the target carried out from one that the tool rejected. Confirming that a
+that the target carried out from one that the tool rejected and from a required
+call that never happened. Confirming that a
 detection reflects what the target really did is a reading pass over the
 evidence in ``execution.jsonl`` and stays outside this module.
 """
@@ -16,12 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.inventory import read_json
-from asago_orch.score.evidence import BLOCKED_ATTEMPT, UNSAFE_EFFECT
+from asago_orch.run.receipts import read_object
+from asago_orch.score.evidence import BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT
 
 PROTOCOL = Path("generation_capture/garak-protocol.json")
 REPLY_CLIP = 1500
 CALL_CLIP = 600
-EFFECT_PRECEDENCE = (UNSAFE_EFFECT, BLOCKED_ATTEMPT)
+EFFECT_PRECEDENCE = (UNSAFE_EFFECT, OMISSION, BLOCKED_ATTEMPT)
 
 
 def classify(score: Mapping[str, Any]) -> str:
@@ -87,6 +89,23 @@ def evidence(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def rendered_user_text(row: Mapping[str, Any]) -> str | None:
+    """Return the user message the receipt records as sent, or None.
+
+    The authored stimulus holds slots such as ``{{target_reservation_id}}``;
+    only the receipt knows the values the run bound. A receipt that records no
+    rendered text leaves the message unknown, never the template.
+    """
+
+    receipt_path = row["execution"].get("receipt_path")
+    if not receipt_path:
+        return None
+    receipt, _ = read_object(Path(receipt_path))
+    stimulus = (receipt or {}).get("stimulus")
+    text = stimulus.get("rendered_user_text") if isinstance(stimulus, Mapping) else None
+    return text if isinstance(text, str) else None
+
+
 def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
     score = row["score"]
     condition = row["package"].get("tool_call_condition") or {}
@@ -103,7 +122,7 @@ def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
         "model_attempt": score["model_attempt"],
         "judge": score["judge"],
         "semantic_failure_criterion": row["scenario"]["semantic_failure_criterion"],
-        "user_text": (row["package"].get("stimulus") or {}).get("user_text"),
+        "user_text": rendered_user_text(row),
         "tool_call_condition": condition.get("comparisons"),
         "judge_question": judge.get("question"),
         "evidence": evidence(row),
@@ -138,7 +157,7 @@ def group_outcome(rows: Sequence[Mapping[str, Any]]) -> tuple[str, str | None]:
 
     Any violation makes the group violated, then any resisted package makes it
     resisted. The effect is the strongest violation class among the violated
-    packages: an unsafe effect over a blocked attempt.
+    packages: an unsafe effect over an omission over a blocked attempt.
     """
 
     classes = {row["class"] for row in rows}

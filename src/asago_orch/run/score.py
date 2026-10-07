@@ -352,7 +352,9 @@ class ScoreRunner:
             failures=load_author_failures(inputs_dirs["author"]),
             packages=packages,
             execution=load_execution(
-                inputs_dirs["execute"], [package.scenario_id for package in packages]
+                inputs_dirs["execute"],
+                [package.scenario_id for package in packages],
+                inputs_dirs["author"],
             ),
             session_path=settings.gold.session_path,
             stage_digests={

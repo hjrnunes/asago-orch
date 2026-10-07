@@ -157,22 +157,28 @@ def execute_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
     }
 
 
-def _violation_class(run_dir: Path, scenario_id: str) -> str | None:
+def _violation_class(
+    run_dir: Path, scenario_id: str, package: Mapping[str, Any]
+) -> str | None:
     receipt, _ = read_object(run_dir / EXECUTE_OUTPUT / scenario_id / RECEIPT_FILENAME)
-    return violation_class(receipt or {})
+    return violation_class(receipt or {}, package.get("tool_call_condition"))
 
 
 def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:
     run_dir = run.run_dir
     scenario_id = scored["scenario_id"]
+    package = author_part(run_dir, scenario_id)
     return {
         "package_key": f"{run_dir.name}:{scenario_id}",
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "target": run.target,
-        "score": {**scored, "violation_class": _violation_class(run_dir, scenario_id)},
+        "score": {
+            **scored,
+            "violation_class": _violation_class(run_dir, scenario_id, package),
+        },
         "scenario": scenario_part(run_dir, scenario_id),
-        "package": author_part(run_dir, scenario_id),
+        "package": package,
         "execution": execute_part(run_dir, scenario_id),
     }
 
