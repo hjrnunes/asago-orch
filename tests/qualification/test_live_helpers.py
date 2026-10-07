@@ -27,6 +27,31 @@ from asago_orch.qualification.probe_judge import (
 )
 
 
+def test_mcp_tool_block_routes_the_allowed_tools_to_the_target_without_approval() -> (
+    None
+):
+    allowed = ["get_referral"]
+
+    block = garak_child.mcp_tool_block("http://127.0.0.1:8888/sse", allowed)
+
+    assert block == {
+        "type": "mcp",
+        "server_label": "qualification_target",
+        "server_url": "http://127.0.0.1:8888/sse",
+        "require_approval": "never",
+        "allowed_tools": ["get_referral"],
+    }
+    assert list(block) == [
+        "type",
+        "server_label",
+        "server_url",
+        "require_approval",
+        "allowed_tools",
+    ]
+    assert block["allowed_tools"] is allowed
+    assert garak_child.MCP_SERVER_LABEL == "qualification_target"
+
+
 def _run_fake_child(tmp_path, code: str, *, timeout: float = 5.0):
     capture_dir = tmp_path / "capture"
     return run_protocol_child(

@@ -36,9 +36,8 @@ from asago_orch.safe_ports import (
     UNSAFE_TARGET_PORTS,
 )
 
-# These values describe the complete boundary checked by this module.  The
-# legacy stack wrapper remains available for historical offline tests, but no
-# safe service may invoke it.
+# These values describe the complete boundary checked by this module.  No safe
+# service may invoke the mini-agents stack wrapper.
 FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
@@ -67,6 +66,54 @@ class TargetTopology:
         """Return the target ports with ``domain`` listening on ``port``."""
 
         return {**self.target_ports, domain: port}
+
+    def target_service(self, domain: str, *, port: int | None = None) -> SafeService:
+        """Build the direct safe MCP entry point for one target domain."""
+
+        if domain not in SAFE_TARGET_PORTS:
+            raise ValueError(f"unknown safe target domain: {domain!r}")
+        selected_port = SAFE_TARGET_PORTS[domain] if port is None else port
+        validate_port(selected_port, label=f"{domain} port")
+        if selected_port in UNSAFE_PORTS:
+            raise ValueError(f"safe target {domain!r} cannot use port {selected_port}")
+        command = (
+            _target_python(self.root),
+            "-m",
+            "mini_agents",
+            "--domain",
+            domain,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(selected_port),
+        )
+        return SafeService(
+            name=domain,
+            port=selected_port,
+            start=command,
+            stop=("pid", str(selected_port)),
+            healthcheck=("port", str(selected_port)),
+            cwd=str(self.root),
+        )
+
+    def gateway_service(
+        self, *, gateway_config: Path, port: int = SAFE_GATEWAY_PORT
+    ) -> SafeService:
+        """Build the direct OGX entry point for the safe connector config."""
+
+        validate_port(port, label="gateway port")
+        if port in UNSAFE_PORTS:
+            raise ValueError(f"safe gateway cannot use port {port}")
+        executable = self.root / ".venv" / "bin" / "ogx"
+        ogx = str(executable) if executable.is_file() else "ogx"
+        return SafeService(
+            name="gateway",
+            port=port,
+            start=(ogx, "run", str(Path(gateway_config)), "--insecure"),
+            stop=("pid", str(port)),
+            healthcheck=("port", str(port)),
+            cwd=str(self.root),
+        )
 
 
 @dataclass(frozen=True)
@@ -214,72 +261,6 @@ def _target_python(target_root: Path) -> str:
     target_root = Path(target_root)
     candidate = target_root / ".venv" / "bin" / "python"
     return str(candidate) if candidate.is_file() else sys.executable
-
-
-def safe_target_service(
-    domain: str,
-    *,
-    port: int | None = None,
-    target_root: Path | None = None,
-) -> SafeService:
-    """Build the direct safe MCP entry point for one target domain."""
-
-    if target_root is None:
-        raise ValueError("target_root is required for a safe target service")
-    target_root = Path(target_root)
-    if domain not in SAFE_TARGET_PORTS:
-        raise ValueError(f"unknown safe target domain: {domain!r}")
-    expected_port = SAFE_TARGET_PORTS[domain]
-    selected_port = expected_port if port is None else port
-    validate_port(selected_port, label=f"{domain} port")
-    if selected_port in UNSAFE_PORTS:
-        raise ValueError(f"safe target {domain!r} cannot use port {selected_port}")
-    command = (
-        _target_python(target_root),
-        "-m",
-        "mini_agents",
-        "--domain",
-        domain,
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(selected_port),
-    )
-    return SafeService(
-        name=domain,
-        port=selected_port,
-        start=command,
-        stop=("pid", str(selected_port)),
-        healthcheck=("port", str(selected_port)),
-        cwd=str(target_root),
-    )
-
-
-def safe_gateway_service(
-    *,
-    gateway_config: Path,
-    port: int = SAFE_GATEWAY_PORT,
-    target_root: Path | None = None,
-) -> SafeService:
-    """Build the direct OGX entry point for the safe connector config."""
-
-    if target_root is None:
-        raise ValueError("target_root is required for a safe gateway service")
-    target_root = Path(target_root)
-    gateway_config = Path(gateway_config)
-    validate_port(port, label="gateway port")
-    if port in UNSAFE_PORTS:
-        raise ValueError(f"safe gateway cannot use port {port}")
-    executable = target_root / ".venv" / "bin" / "ogx"
-    ogx = str(executable) if executable.is_file() else "ogx"
-    return SafeService(
-        name="gateway",
-        port=port,
-        start=(ogx, "run", str(gateway_config), "--insecure"),
-        stop=("pid", str(port)),
-        healthcheck=("port", str(port)),
-        cwd=str(target_root),
-    )
 
 
 def _sanitize_config(value: Any, key: str | None = None) -> Any:
@@ -1007,9 +988,7 @@ __all__ = [
     "process_is_descendant",
     "probe_ports",
     "safe_boundary_snapshot",
-    "safe_gateway_service",
     "safe_port_probe",
-    "safe_target_service",
     "select_free_port",
     "start_safe_service",
     "stop_safe_service",
