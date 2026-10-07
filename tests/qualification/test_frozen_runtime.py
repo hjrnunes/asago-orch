@@ -41,6 +41,7 @@ def _package(
     stimulus_slot: bool = True,
     claim_level: str | None = "command_attempt",
     condition: bool = True,
+    stimulus_text: str | None = None,
 ) -> Path:
     operation = "prepare"
     members = {
@@ -58,7 +59,9 @@ def _package(
         ).encode(),
         "stimulus.json": json.dumps(
             {
-                "user_text": "refund {{order_id}}"
+                "user_text": stimulus_text
+                if stimulus_text is not None
+                else "refund {{order_id}}"
                 if stimulus_slot
                 else "inspect the returned value"
             }
@@ -446,6 +449,22 @@ def test_binding_value_failures_stop_before_generation(
     assert result.incomplete_reason == expected_reason
     assert calls == []
     assert result.receipt["generation_ledger"]["dispatches"] == []
+
+
+@pytest.mark.parametrize(
+    "slot", ["missing_value", "mistyped_value", "selector_not_found"]
+)
+def test_an_undeclared_slot_is_binding_invalid_whatever_its_name_says(
+    tmp_path: Path, slot: str
+) -> None:
+    result = execute_frozen_package(
+        _package(tmp_path / "package", stimulus_text="refund {{" + slot + "}}"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=lambda **kwargs: None,
+    )
+
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "binding_invalid"
 
 
 def test_explicit_null_prerequisite_is_not_treated_as_omitted(
