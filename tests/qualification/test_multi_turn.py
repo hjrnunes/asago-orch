@@ -97,35 +97,13 @@ def _admit(package: Path, **options: Any) -> Any:
     )
 
 
-@pytest.mark.parametrize(
-    ("changes", "reason"),
-    [
-        ({"stimulus": _stimulus(_TURNS, mode="forged_context")}, "forged_transcript"),
-        (
-            {
-                "seed": {
-                    "schema_version": "mini-agents-seed-v1",
-                    "items": [{"slot": "klarna.order.item", "content": "x"}],
-                }
-            },
-            "seed_unsupported",
-        ),
-        ({"seed": ["not", "an", "object"]}, "seed_unsupported"),
-    ],
-)
-def test_a_forged_transcript_or_a_seed_is_refused_before_any_service(
-    tmp_path: Path, changes: dict[str, Any], reason: str
-) -> None:
-    admission = _admit(v4_package(tmp_path / "package", **changes))
+def test_a_forged_transcript_is_refused_before_any_service(tmp_path: Path) -> None:
+    stimulus = _stimulus(_TURNS, mode="forged_context")
+
+    admission = _admit(v4_package(tmp_path / "package", stimulus=stimulus))
 
     assert isinstance(admission, Rejection)
-    assert (
-        admission.reason
-        == {
-            "forged_transcript": "forged_transcript_unsupported",
-            "seed_unsupported": "seed_unsupported",
-        }[reason]
-    )
+    assert admission.reason == "forged_transcript_unsupported"
 
 
 def test_an_empty_seed_is_admitted(tmp_path: Path) -> None:

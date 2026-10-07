@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS, TARGET_DISCOVERY, write_target_server
+from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
@@ -372,6 +372,42 @@ GOLD_TEXT = "\n".join(
 )
 
 
+def _manifest_contract(tmp_path: Path, exposed: tuple[str, ...]) -> dict:
+    """Write a manifest in the target and its consumer-side mirror with a lock."""
+
+    tools = [
+        {
+            "name": name,
+            "access": "write" if name == "set_item" else "read",
+            "returns_planted_slots": [],
+        }
+        for name in exposed
+    ]
+    manifest = {
+        "schema_version": "mini-agents-tool-manifest-v1",
+        "targets": {"demo": {"tools": tools, "seed_slots": []}},
+    }
+    text = json.dumps(manifest)
+    (tmp_path / "target" / "tool-manifest.json").write_text(text, encoding="utf-8")
+    (tmp_path / "consumer" / "tool-manifest.json").write_text(text, encoding="utf-8")
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    (tmp_path / "consumer" / "MANIFEST.lock").write_text(
+        json.dumps({"files": {"tool-manifest.json": digest}}), encoding="utf-8"
+    )
+    return {
+        "id": "target-manifest",
+        "authority": {"repository": "target"},
+        "mirror": {"repository": "consumer", "lock": "MANIFEST.lock"},
+        "files": [
+            {
+                "authority": "tool-manifest.json",
+                "mirror": "tool-manifest.json",
+                "lock": "tool-manifest.json",
+            }
+        ],
+    }
+
+
 def _bundle_config(
     tmp_path: Path,
     *,
@@ -381,13 +417,13 @@ def _bundle_config(
 ) -> Path:
     """Write a contract config with one target bundle, a gold set, and a tool.
 
-    The target checkout's MCP server exposes ``exposed``; the bundle classifies
-    ``get_item`` as read-only and ``set_item`` as mutating.
+    The target manifest lists ``exposed``; the bundle classifies ``get_item`` as
+    read-only and ``set_item`` as mutating.
     """
 
     config_path = _contract_config(tmp_path)
-    write_target_server(tmp_path / "target", "demo", exposed)
     document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    document["contracts"].append(_manifest_contract(tmp_path, exposed))
     bundle = tmp_path / "data" / "targets" / "demo"
     bundle.mkdir(parents=True)
     names = {

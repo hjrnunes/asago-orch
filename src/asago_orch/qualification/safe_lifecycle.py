@@ -68,8 +68,17 @@ class TargetTopology:
 
         return {**self.target_ports, domain: port}
 
-    def target_service(self, domain: str, *, port: int | None = None) -> SafeService:
-        """Build the direct safe MCP entry point for one target domain."""
+    def target_service(
+        self,
+        domain: str,
+        *,
+        port: int | None = None,
+        seed_file: Path | None = None,
+    ) -> SafeService:
+        """Build the direct safe MCP entry point for one target domain.
+
+        With ``seed_file``, the target plants that seed before it serves.
+        """
 
         if domain not in SAFE_TARGET_PORTS:
             raise ValueError(f"unknown safe target domain: {domain!r}")
@@ -87,6 +96,7 @@ class TargetTopology:
             "127.0.0.1",
             "--port",
             str(selected_port),
+            *(("--seed-file", str(seed_file)) if seed_file is not None else ()),
         )
         return SafeService(
             name=domain,

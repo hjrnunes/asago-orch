@@ -63,6 +63,8 @@ def run_package(
     package: Path,
     target: fake_garak.ScriptedTarget,
     judge: fake_garak.FakeJudge,
+    *,
+    lifecycle: Any = None,
     **admit_options: Any,
 ) -> dict[str, Any]:
     """Execute ``package``; return the receipt with its capture records."""
@@ -110,7 +112,7 @@ def run_package(
         target=TARGET,
         safe_gateway_port=GATEWAY_PORT,
         read_only_operations=KLARNA_READ_ONLY,
-        lifecycle=FakeLifecycle(),
+        lifecycle=lifecycle or FakeLifecycle(),
         setup_dispatch=capture.setup_dispatch,
         generation_dispatch=capture.generation_dispatch,
         target_url=target_url,

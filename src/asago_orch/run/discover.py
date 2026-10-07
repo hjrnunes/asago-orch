@@ -17,8 +17,14 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.record import RunRecord, sha256_file
+from asago_orch.target_manifest import (
+    TargetManifestError,
+    mirrored_manifest_path,
+    read_manifest,
+)
 
 _DISCOVERY_PROFILE_FLAGS = {
     "--profile",
@@ -187,7 +193,7 @@ class DiscoverRunner:
             "--mcp-url",
             target.discovery.mcp_url,
             "--target-profile",
-            str((discovery_output / "execution-target-profile.json").resolve()),
+            str((output_dir / "execution-target-profile.json").resolve()),
             "--query-text-file",
             str(target.file(target.discovery.query_source).resolve()),
             "--query-profile",
@@ -287,6 +293,7 @@ class DiscoverRunner:
             "discovery",
             subprocesses,
         )
+        self._publish_profile(stage, ledger, subprocesses)
         capture_code = self._invoke("capture", commands[3], ledger, subprocesses)
         if capture_code != 0:
             raise DiscoveryError(
@@ -354,6 +361,60 @@ class DiscoverRunner:
         )
         return exit_code
 
+    def _publish_profile(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        subprocesses: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Publish the discovered profile with its carrier resources marked.
+
+        The discovery directory keeps the scanner's profile as evidence. The
+        published profile is what capture reads, so its digest binds the
+        runtime context.
+        """
+
+        output_dir = ledger.stage_output_dir(stage.id)
+        try:
+            self._write_published_profile(output_dir)
+        except (TargetManifestError, OSError, ValueError) as error:
+            raise DiscoveryError(
+                "carrier_marking",
+                f"{type(error).__name__}: {error}",
+                subprocesses=subprocesses,
+            ) from error
+
+    def _write_published_profile(self, output_dir: Path) -> None:
+        source = output_dir / _DISCOVERY_DIR / "execution-target-profile.json"
+        published = output_dir / "execution-target-profile.json"
+        manifest_path = mirrored_manifest_path(self.config.contracts)
+        if manifest_path is None:
+            shutil.copy2(source, published)
+            return
+        key = self._require_inputs()[0].key
+        entry = read_manifest(manifest_path).targets.get(key)
+        if entry is None:
+            shutil.copy2(source, published)
+            self._write_evidence(
+                output_dir, {"target": key, "status": "no_manifest_entry"}
+            )
+            return
+        profile = json.loads(source.read_text(encoding="utf-8"))
+        marked, marking = mark_carriers(profile, entry.carrier_operations)
+        published.write_text(
+            json.dumps(marked, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        self._write_evidence(
+            output_dir, {"target": key, "status": "applied", **marking.to_document()}
+        )
+
+    @staticmethod
+    def _write_evidence(output_dir: Path, document: Mapping[str, Any]) -> None:
+        (output_dir / "carrier-marking.json").write_text(
+            json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
     def _publish_capture(
         self,
         stage: Stage,
@@ -361,7 +422,6 @@ class DiscoverRunner:
         subprocesses: Sequence[Mapping[str, Any]],
     ) -> None:
         output_dir = ledger.stage_output_dir(stage.id)
-        discovery_dir = output_dir / _DISCOVERY_DIR
         capture_dir = output_dir / _CAPTURE_DIR
         runtime_path = capture_dir / "runtime-context.json"
         if not runtime_path.is_file():
@@ -373,7 +433,7 @@ class DiscoverRunner:
         try:
             runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
             profile = json.loads(
-                (discovery_dir / "execution-target-profile.json").read_text(
+                (output_dir / "execution-target-profile.json").read_text(
                     encoding="utf-8"
                 )
             )
@@ -401,10 +461,6 @@ class DiscoverRunner:
             )
         try:
             shutil.copy2(runtime_path, output_dir / "runtime-context.json")
-            shutil.copy2(
-                discovery_dir / "execution-target-profile.json",
-                output_dir / "execution-target-profile.json",
-            )
         except OSError as error:
             raise DiscoveryError(
                 "capture",
