@@ -186,6 +186,7 @@ def _load_foreach_fake(
     analytical_only_items: tuple[str, ...] = (),
     duplicate_items: dict[str, str] | None = None,
     include_execute: bool = True,
+    schema_versions: dict[str, str] | None = None,
 ):
     root = tmp_path / "repo"
     root.mkdir()
@@ -224,6 +225,12 @@ def _load_foreach_fake(
         )
         for name, canonical in duplicate_items.items()
     }
+    duplicate_payloads.update(
+        {
+            name: repr(yaml.safe_dump({"schema_version": version}))
+            for name, version in (schema_versions or {}).items()
+        }
+    )
     yaml_writes = [
         (
             f"(scenarios / '{name}.yaml').write_text({analytical_payload})"
@@ -592,6 +599,44 @@ def test_foreach_reuses_a_saved_author_output(tmp_path: Path) -> None:
         Path(item["log_path"]).is_file() for item in resumed.stage("author").items
     )
     assert (resumed.stage_output_dir("author") / "A" / "source.txt").read_text() == "A"
+
+
+def test_resume_refuses_a_generate_stage_with_pre_v4_handoffs(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        schema_versions={"A": "scenario-handoff-v3", "B": "scenario-handoff-v4"},
+    )
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute(to_stage="author")
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    with pytest.raises(RunRecordError) as raised:
+        RunRunner(config, resumed).execute(from_stage="author", reuse=source.path)
+
+    assert str(raised.value) == (
+        "cannot reuse stage 'generate' from run 'source': 1 of 3 handoffs are "
+        "scenario-handoff-v3; authoring reads only scenario-handoff-v4. "
+        "Start a new run from generate."
+    )
+    assert not (resumed.stage_dir("generate") / "stage.json").exists()
+    assert not any(resumed.stage_output_dir("generate").iterdir())
+
+
+def test_resume_reuses_a_generate_stage_with_v4_handoffs(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        schema_versions={name: "scenario-handoff-v4" for name in ("A", "B", "C")},
+    )
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute(to_stage="author")
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    result = RunRunner(config, resumed).execute(
+        from_stage="author", to_stage="author", reuse=source.path
+    )
+
+    assert result.reused == ("generate",)
+    assert result.succeeded == ("author",)
 
 
 def test_execute_records_dependencies_outputs_and_digests(tmp_path: Path) -> None:

@@ -1,11 +1,13 @@
-"""Item filters that read the producer's scenario handoff before a foreach item.
+"""Checks that read the producer's scenario handoff for the runner.
 
 The producer marks a scenario it does not want authored in the handoff
 YAML: ``observation.assessment.disposition: analytical_only`` (with an
 optional ``reason``), or ``deduplication.status: duplicate`` (with
-``duplicate_of`` and an optional ``key``). This module owns those fields.
-The runner applies the filter registered for a stage to each matched item
-and records the returned skip; it knows nothing about the fields.
+``duplicate_of`` and an optional ``key``). Each handoff also names its
+``schema_version``. This module owns those fields. The runner applies the
+item filter registered for a stage to each matched item and records the
+returned skip, and it runs the reuse check registered for a stage before
+it copies that stage from a saved run; it knows nothing about the fields.
 """
 
 from __future__ import annotations
@@ -113,12 +115,51 @@ def _section(document: Any, *path: str) -> Mapping[str, Any] | None:
 # Stages whose items pass through a handoff filter before they run.
 DEFAULT_ITEM_FILTERS: Mapping[str, ItemFilter] = {"author": author_skip}
 
+ReuseCheck = Callable[[Path], str | None]
+
+_HANDOFF_SCHEMA_VERSION = "scenario-handoff-v4"
+
+
+def pre_v4_handoffs(output: Path) -> str | None:
+    """Refuse a saved generate output that holds a pre-v4 handoff.
+
+    Only a handoff that names another ``schema_version`` counts; a YAML file
+    without one (or not a mapping) is left for the author stage to judge.
+    """
+
+    items = sorted((output / "scenarios").glob("*.yaml"))
+    versions = [_schema_version(_load(item)) for item in items]
+    retired = sorted(
+        {v for v in versions if v is not None and v != _HANDOFF_SCHEMA_VERSION}
+    )
+    if not retired:
+        return None
+    count = sum(1 for v in versions if v in retired)
+    return (
+        f"{count} of {len(items)} handoffs are {', '.join(retired)}; authoring "
+        f"reads only {_HANDOFF_SCHEMA_VERSION}. Start a new run from generate."
+    )
+
+
+def _schema_version(document: Any) -> str | None:
+    if not isinstance(document, Mapping):
+        return None
+    version = document.get("schema_version")
+    return version if isinstance(version, str) else None
+
+
+# Stages whose saved output is checked before another run reuses it.
+DEFAULT_REUSE_CHECKS: Mapping[str, ReuseCheck] = {"generate": pre_v4_handoffs}
+
 __all__ = [
     "DEFAULT_ITEM_FILTERS",
+    "DEFAULT_REUSE_CHECKS",
     "ItemFilter",
     "ItemSkip",
+    "ReuseCheck",
     "author_skip",
     "duplicate_of",
     "no_skip",
     "non_executable_reason",
+    "pre_v4_handoffs",
 ]
