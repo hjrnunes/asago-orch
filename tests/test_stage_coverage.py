@@ -451,7 +451,12 @@ def _report_request(
     return request
 
 
-def test_report_writes_per_file_line_coverage_in_process(tmp_path: Path) -> None:
+def test_report_writes_per_file_line_coverage_in_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A caller's COVERAGE_FILE (pytest-cov runs set one) must not redirect
+    # the worker away from the run's data files.
+    monkeypatch.setenv("COVERAGE_FILE", str(tmp_path / "outer.coverage"))
     # With no tool directory the worker uses the coverage already installed.
     assert worker._load_coverage(None) is coverage
     checkout, package = _toy_checkout(tmp_path)
