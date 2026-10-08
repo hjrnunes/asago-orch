@@ -23,7 +23,7 @@ provides the local evaluation targets. The orch-owned
 live package execution, and offline Garak detector probing. The producer retains
 target scanning and the model-profile file.
 
-The current pipeline is `discover → generate → author → execute → score`.
+The current pipeline is `discover → generate → author → adapt → execute → score`.
 `discover` starts only the selected safe target through
 `python -m asago_orch.qualification.run_recipe`, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
@@ -33,6 +33,13 @@ the target. It writes discovery and capture evidence plus top-level
 come from the producer-owned profiles file.
 `author` fans out one consumer invocation per sorted
 `scenarios/<SCN-ID>.yaml` handoff and requires its matching `.feature` file.
+`adapt` runs the selected tool's consumer adapter (`tools.<id>.adapter`)
+once per author package and writes the tool's template to
+`stages/adapt/output/<tool>/<SCN-ID>/`. A package the tool cannot express
+becomes a `capability_gap` item: the stage still succeeds, `execute` runs
+nothing for the package, and `run` prints the executed and gap counts.
+Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
+it, `default_tools` in `config/projects.yaml` applies.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
 once per author package (`<SCN-ID>/manifest.json`, in name order) against the
 selected target, with the pinned Garak runtime. The launcher starts and stops
@@ -160,7 +167,9 @@ Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
 Pass the same `--target` as the reused run; its author stage must be reusable
-(see Run records).
+(see Run records). A run saved before the `adapt` stage resumes with
+`--from adapt --reuse <run-id>` or `--from score --reuse <run-id>`; `--from
+execute` fails and names the first command.
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
@@ -195,7 +204,8 @@ uv run asago-orch coverage report <run-id> [<run-id> ...] [--out DIR]
 ```
 
 Without the flag nothing changes: commands, environment, records, and
-fingerprints stay as they were.
+fingerprints stay as they were. `--coverage` does not measure `adapt`: the
+consumer's adapter runs as an orch-started command, not as a coverage worker.
 
 - **Set-up.** The producer environment already has coverage.py through its dev
   group. For an interpreter that cannot import it (the consumer), run
@@ -251,6 +261,9 @@ A stage status is `not_attempted`, `running`, `succeeded`, `partial`,
 `failed`, `blocked`, `reused`, or `interrupted`. Item-based stages (foreach stages and
 `execute`) are `succeeded` when every item succeeds, `partial` when at least
 one item succeeds and at least one fails, and `failed` when every item fails.
+A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
+gaps alone is `succeeded`; its record adds `counts` of executed, gap, and
+failed items.
 A stage with zero items keeps its earlier behavior: foreach fails with
 `no_items`, and `execute` succeeds. A `partial` stage keeps the same
 `item_failures` failure, `failed_ids`, `failed_items`, and failure signature as
