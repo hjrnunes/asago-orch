@@ -1,0 +1,373 @@
+"""Compile every authored package into a tool template, once per package.
+
+The consumer owns the compile step: its adapter for a tool (``adapter`` in
+``tools.<id>``) reads one package and writes the tool's template. This stage
+runs the adapter for each package and selected tool and lays the results out
+as ``output/<tool>/<SCN-ID>/``. A package the tool cannot express (the
+adapter exits 3 with a capability-gap record) becomes a ``capability_gap``
+item and a ``capability-gap.json`` beside where its template would be; the
+stage still succeeds. Execute reads these directories instead of compiling.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import shutil
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.run.discover import _setting
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.record import RunRecord
+from asago_orch.run.stage_runner import (
+    Failure,
+    StageDefaults,
+    StageFailure,
+    StageResult,
+)
+from asago_orch.run.status import CAPABILITY_GAP
+
+SUMMARY_FILENAME = "summary.json"
+SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
+GAP_FILENAME = "capability-gap.json"
+BUNDLE_MANIFEST = "bundle.json"
+PACKAGE_MANIFEST = "manifest.json"
+# The adapter's exit code for a package the tool cannot express.
+EXIT_CAPABILITY_GAP = 3
+DEFAULT_ITEM_TIMEOUT_S = 120.0
+_INPUT_STAGE = "author"
+_PLAN_ITEM = "<SCN-ID>"
+_DETAIL_LIMIT = 500
+
+AdapterRunner = Callable[..., subprocess.CompletedProcess]
+
+
+def author_packages(author_output: Path) -> tuple[Path, ...]:
+    """Return package directories in name order; other entries are skipped."""
+
+    if not author_output.is_dir():
+        return ()
+    return tuple(
+        sorted(
+            (
+                path
+                for path in author_output.iterdir()
+                if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
+            ),
+            key=lambda path: path.name,
+        )
+    )
+
+
+def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
+    """Return where the adapter's output for one package and tool lives."""
+
+    return adapt_output / tool / scenario_id
+
+
+@dataclass
+class AdaptRunner(StageDefaults):
+    """Run each selected tool's adapter once per authored package."""
+
+    config: ProjectsConfig
+    target_bundle: TargetBundle | None
+    tools: Sequence[str] = ()
+    extra_argv: Sequence[str] = ()
+    adapter_runner: AdapterRunner | None = None
+
+    # The adapter is the consumer's code; the owner (orch) is already hashed.
+    fingerprint_repositories: tuple[str, ...] = ("consumer",)
+    plan_note: str = "runs once per author package directory and selected tool"
+
+    def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
+        """Return each selected tool's configured adapter and target mode."""
+
+        return {
+            "tools": {
+                key: {
+                    "adapter": self.config.tools[key].adapter,
+                    "target_mode": self.config.tools[key].target_mode,
+                }
+                for key in self._selection()
+            }
+        }
+
+    def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
+        """Return one command template per tool; packages are not known yet."""
+
+        author = ledger.stage_dir(_INPUT_STAGE).absolute() / "output"
+        output = ledger.stage_dir(stage.id).absolute() / "output"
+        return tuple(
+            shlex.join(
+                self._argv(
+                    tool, author / _PLAN_ITEM, template_dir(output, tool, _PLAN_ITEM)
+                )
+            )
+            for tool in self._selection()
+        )
+
+    def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
+        """Compile every package for every selected tool, continuing after failures."""
+
+        if self.extra_argv:
+            raise ConfigError("adapt stage accepts no --stage-arg values")
+        if _INPUT_STAGE not in stage.reads:
+            raise ConfigError(f"adapt stage must read '{_INPUT_STAGE}'")
+        tools = self._selection()
+        timeout = _item_timeout(stage.settings)
+        output_dir = ledger.stage_output_dir(stage.id)
+        packages = author_packages(ledger.stage_dir(_INPUT_STAGE) / "output")
+        stage_log = ledger.stage_log_path(stage.id)
+        stage_log.write_text(
+            f"adapt: {len(packages)} package(s) for {', '.join(tools)}\n",
+            encoding="utf-8",
+        )
+        items: list[dict[str, Any]] = []
+        for tool in tools:
+            for package in packages:
+                try:
+                    item = self._adapt(
+                        stage, ledger, tool, package, output_dir, timeout
+                    )
+                except StageInterrupted as interrupted:
+                    raise StageFailure(
+                        StageResult(items=tuple(items)), interrupted=interrupted
+                    ) from interrupted
+                items.append(item)
+                with stage_log.open("a", encoding="utf-8") as log:
+                    log.write(_log_line(item))
+        (output_dir / SUMMARY_FILENAME).write_text(
+            json.dumps(_summary(tools, items), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        failed = [item for item in items if _failed(item)]
+        if failed:
+            failure = _item_failures(stage, failed)
+            with stage_log.open("a", encoding="utf-8") as log:
+                log.write(failure.detail + "\n")
+            raise StageFailure(StageResult(items=tuple(items), failure=failure))
+        return StageResult(items=tuple(items))
+
+    def _selection(self) -> tuple[str, ...]:
+        tools = tuple(dict.fromkeys(self.tools)) or self.config.select_tools(())
+        if not tools:
+            raise ConfigError("adapt requires a tool: name one with --tool")
+        for key in tools:
+            self.config.adapter_tool(key)
+        return tools
+
+    def _argv(self, tool: str, package: Path, out: Path) -> tuple[str, ...]:
+        adapter = self.config.adapter_for(tool)
+        return (str(adapter), "compile", str(package), "--out", str(out))
+
+    def _adapt(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        tool: str,
+        package: Path,
+        output_dir: Path,
+        timeout: float,
+    ) -> dict[str, Any]:
+        out = template_dir(output_dir, tool, package.name)
+        argv = self._argv(tool, package, out)
+        item_id = f"{tool}/{package.name}"
+        log_path = ledger.stage_item_log_path(stage.id, item_id)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        record: dict[str, Any] = {
+            "id": item_id,
+            "tool": tool,
+            "argv": list(argv),
+            "exit_code": None,
+            "executed": False,
+            "log_path": str(log_path),
+            "package_dir": str(package),
+            "template_dir": str(out),
+        }
+        runner = self.adapter_runner or subprocess.run
+        try:
+            completed = runner(
+                list(argv),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except OSError as error:
+            record["failure_reason"] = f"adapter could not start: {error}"
+        except subprocess.TimeoutExpired:
+            record["failure_reason"] = f"adapter timed out after {timeout:g}s"
+        else:
+            record["exit_code"] = completed.returncode
+            _write_item_log(log_path, argv, completed)
+            self._classify(tool, out, completed, record)
+        if record.get("failure_reason") is not None:
+            shutil.rmtree(out, ignore_errors=True)
+        return record
+
+    def _classify(
+        self,
+        tool: str,
+        out: Path,
+        completed: subprocess.CompletedProcess,
+        record: dict[str, Any],
+    ) -> None:
+        """Set the item's outcome from the adapter's exit code and files."""
+
+        if completed.returncode == 0:
+            reason = _template_problem(out, self.config.tools[tool].target_mode, tool)
+            if reason is None:
+                record["executed"] = True
+            else:
+                record["failure_reason"] = reason
+        elif completed.returncode == EXIT_CAPABILITY_GAP:
+            gap = _gap_record(completed.stdout)
+            if gap is None:
+                record["failure_reason"] = (
+                    f"adapter exited {EXIT_CAPABILITY_GAP} without a "
+                    "capability-gap record"
+                )
+                return
+            out.mkdir(parents=True, exist_ok=True)
+            (out / GAP_FILENAME).write_text(
+                json.dumps(gap, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            record["kind"] = CAPABILITY_GAP
+            record["gap"] = gap
+        else:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            record["failure_reason"] = (
+                f"adapter exited {completed.returncode}: {detail[:_DETAIL_LIMIT]}"
+            ).rstrip()
+
+
+def _item_timeout(settings: Mapping[str, Any]) -> float:
+    timeout = _setting(settings, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise ConfigError("adapt item_timeout_s must be a positive number")
+    return float(timeout)
+
+
+def _gap_record(stdout: str | None) -> dict[str, Any] | None:
+    try:
+        record = json.loads(stdout or "")
+    except json.JSONDecodeError:
+        return None
+    if isinstance(record, dict) and record.get("kind") == CAPABILITY_GAP:
+        return record
+    return None
+
+
+def _template_problem(out: Path, target_mode: str, tool: str) -> str | None:
+    """Return why the adapter's output is not a usable template, or None."""
+
+    try:
+        manifest = json.loads((out / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return f"adapter wrote no {BUNDLE_MANIFEST}"
+    if not isinstance(manifest, dict):
+        return f"{BUNDLE_MANIFEST} is not a JSON object"
+    if manifest.get("target_mode") != target_mode:
+        return (
+            f"{BUNDLE_MANIFEST} target_mode is {manifest.get('target_mode')!r}; "
+            f"tools.{tool}.target_mode is {target_mode!r}"
+        )
+    templates = manifest.get("templates")
+    for name in templates.values() if isinstance(templates, dict) else ():
+        if not isinstance(name, str) or not (out / name).is_file():
+            return f"{BUNDLE_MANIFEST} names {name}, which the adapter did not write"
+    return None
+
+
+def _write_item_log(
+    log_path: Path, argv: Sequence[str], completed: subprocess.CompletedProcess
+) -> None:
+    with log_path.open("w", encoding="utf-8") as log:
+        log.write(f"$ {shlex.join(argv)}\n")
+        log.write(f"exit code: {completed.returncode}\n")
+        for label, text in (("stdout", completed.stdout), ("stderr", completed.stderr)):
+            if text:
+                log.write(f"{label}:\n{text.rstrip()[: _DETAIL_LIMIT * 4]}\n")
+
+
+def _failed(item: Mapping[str, Any]) -> bool:
+    return not item["executed"] and item.get("kind") != CAPABILITY_GAP
+
+
+def _log_line(item: Mapping[str, Any]) -> str:
+    if item.get("kind") == CAPABILITY_GAP:
+        outcome = f"capability_gap: {item['gap'].get('reason')}"
+    elif item["executed"]:
+        outcome = "template written"
+    else:
+        outcome = f"failed: {item['failure_reason']}"
+    return f"{item['id']}: {outcome}\n"
+
+
+def _summary(
+    tools: Sequence[str], items: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    gaps = sum(item.get("kind") == CAPABILITY_GAP for item in items)
+    executed = sum(bool(item["executed"]) for item in items)
+    return {
+        "schema": SUMMARY_SCHEMA,
+        "tools": list(tools),
+        "counts": {
+            "packages": len(items),
+            "executed": executed,
+            CAPABILITY_GAP: gaps,
+            "failed": len(items) - executed - gaps,
+        },
+    }
+
+
+def _item_failures(stage: Stage, failed: Sequence[Mapping[str, Any]]) -> Failure:
+    failed_items = [
+        {
+            "id": str(item["id"]),
+            "exit_code": item["exit_code"],
+            "reason": item["failure_reason"],
+        }
+        for item in failed
+    ]
+    detail = f"stage '{stage.id}' failed for items: " + ", ".join(
+        f"{item['id']} (exit_code={item['exit_code']})" for item in failed
+    )
+    return Failure(
+        "item_failures",
+        detail,
+        fields={
+            "failed_ids": [item["id"] for item in failed_items],
+            "failed_items": failed_items,
+        },
+        signature={
+            "kind": "item_failures",
+            "failed_items": [
+                {"id": item["id"], "exit_code": item["exit_code"]}
+                for item in failed_items
+            ],
+        },
+    )
+
+
+make_adapt_runner = AdaptRunner
+
+
+__all__ = [
+    "AdaptRunner",
+    "GAP_FILENAME",
+    "SUMMARY_FILENAME",
+    "author_packages",
+    "make_adapt_runner",
+    "template_dir",
+]

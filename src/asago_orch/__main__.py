@@ -12,6 +12,7 @@ from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import ConfigError, ProjectsConfig, TargetBundle, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
+from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
@@ -349,10 +350,15 @@ def default_registry(
     *,
     extra_argv: Mapping[str, Sequence[str]],
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
+    tools: Sequence[str] = (),
 ) -> dict[str, StageRunner]:
     """Return the runners of the hub-owned in-process stages the config declares."""
 
     registry: dict[str, StageRunner] = {}
+    if config.has_stage("adapt"):
+        registry["adapt"] = make_adapt_runner(
+            config, target_bundle, tools=tools, extra_argv=extra_argv.get("adapt", ())
+        )
     if config.has_stage("discover"):
         registry["discover"] = make_discover_runner(
             config,
@@ -388,7 +394,9 @@ def command_plan(args: argparse.Namespace) -> int:
     runner = RunRunner(
         config,
         run,
-        in_process=default_registry(config, target_bundle, extra_argv=extra_argv),
+        in_process=default_registry(
+            config, target_bundle, extra_argv=extra_argv, tools=tools
+        ),
         extra_argv=extra_argv,
         target_bundle=target_bundle,
     )
@@ -469,7 +477,11 @@ def command_run(args: argparse.Namespace) -> int:
         config,
         run,
         in_process=default_registry(
-            config, target_bundle, extra_argv=extra_argv, stage_timeout=stage_timeout
+            config,
+            target_bundle,
+            extra_argv=extra_argv,
+            stage_timeout=stage_timeout,
+            tools=tools,
         ),
         dry_run=args.dry_run,
         retry=args.retry,
