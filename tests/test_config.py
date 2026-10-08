@@ -599,6 +599,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "target-profile": ("producer", "consumer"),
         "tool-call-condition": ("producer", "consumer"),
         "artifact-package": ("consumer", "orch"),
+        "execution-receipt": ("orch", "consumer"),
         "target-manifest": ("target", "orch"),
     }
     for contract in config.contracts:

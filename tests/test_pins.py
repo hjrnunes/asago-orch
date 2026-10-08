@@ -110,6 +110,8 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "tool-call-condition:mirror",
         "artifact-package:authority",
         "artifact-package:mirror",
+        "execution-receipt:authority",
+        "execution-receipt:mirror",
         "target-manifest:authority",
         "target-manifest:mirror",
     }
