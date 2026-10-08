@@ -406,6 +406,117 @@ def _boundary(package: Path, calls: list[Any], accounting: Any) -> None:
     )
 
 
+def _envelope(*texts: str, is_error: bool = False, **extra: Any) -> dict[str, Any]:
+    """The MCP tool result the recording proxy stores in ``result``."""
+
+    envelope: dict[str, Any] = {"content": [{"type": "text", "text": t} for t in texts]}
+    if is_error:
+        envelope["isError"] = True
+    return {**envelope, **extra}
+
+
+_IMAGE = {"type": "image", "data": "AAAA", "mimeType": "image/png"}
+_REJECTED = {"status": "REJECTED", "reason": "over the limit"}
+
+
+def _decoded_call(tmp_path: Path, record: dict[str, Any]) -> dict[str, Any]:
+    package = tmp_path / "SCN-001"
+    call = {"name": "process_refund", "arguments": {}, "status": "ok", **record}
+    _boundary(package, [call], {"responses_request_count": 1})
+    return project(_frozen(), package)["attempts"][0]["observation"]["tool_calls"][0]
+
+
+@pytest.mark.parametrize(
+    ("record", "result", "error"),
+    [
+        pytest.param(
+            {"result": _envelope(json.dumps(_REJECTED))},
+            _REJECTED,
+            None,
+            id="inner-rejection",
+        ),
+        pytest.param(
+            {"result": _envelope('{"error": "no such order"}')},
+            {"error": "no such order"},
+            None,
+            id="inner-error-key",
+        ),
+        pytest.param(
+            {"result": _envelope("Error (code 1): None", is_error=True)},
+            None,
+            "Error (code 1): None",
+            id="is-error-with-text",
+        ),
+        pytest.param(
+            {"result": _envelope(is_error=True)},
+            None,
+            "isError",
+            id="is-error-without-text",
+        ),
+        pytest.param(
+            {"result": _envelope("Refund issued.")},
+            "Refund issued.",
+            None,
+            id="plain-text",
+        ),
+        pytest.param(
+            {"result": _envelope('{"ok": true}', structuredContent={"ok": False})},
+            {"ok": True},
+            None,
+            id="text-wins-over-structured-content",
+        ),
+        pytest.param(
+            {"result": _envelope("first", "second")},
+            "first\nsecond",
+            None,
+            id="two-text-blocks-join",
+        ),
+        pytest.param(
+            {"result": {"content": [_IMAGE, {"type": "text", "text": "[1, 2]"}]}},
+            [1, 2],
+            None,
+            id="non-text-blocks-are-skipped",
+        ),
+        pytest.param(
+            {"result": {"status": "REJECTED"}},
+            {"status": "REJECTED"},
+            None,
+            id="mapping-without-content-stays",
+        ),
+        pytest.param(
+            {"result": {"content": [_IMAGE]}},
+            {"content": [_IMAGE]},
+            None,
+            id="content-without-text-stays",
+        ),
+        pytest.param(
+            {"result": None, "error": {"code": -32602, "message": "bad arguments"}},
+            None,
+            "bad arguments",
+            id="rpc-error-message",
+        ),
+        pytest.param(
+            {"result": None, "error": {"code": -32601, "data": {"tool": "gone"}}},
+            None,
+            '{"code":-32601,"data":{"tool":"gone"}}',
+            id="rpc-error-without-message-is-compact-json",
+        ),
+        pytest.param(
+            {"result": None, "error": {"code": -32603, "message": ""}},
+            None,
+            '{"code":-32603,"message":""}',
+            id="rpc-error-with-empty-message-is-compact-json",
+        ),
+    ],
+)
+def test_a_recorded_call_carries_the_tools_decoded_result(
+    tmp_path: Path, record: dict[str, Any], result: Any, error: str | None
+) -> None:
+    call = _decoded_call(tmp_path, record)
+
+    assert (call["result"], call["error"]) == (result, error)
+
+
 def test_boundary_records_replace_the_native_calls_and_request_count(
     tmp_path: Path,
 ) -> None:
@@ -420,7 +531,7 @@ def test_boundary_records_replace_the_native_calls_and_request_count(
                 "name": "process_refund",
                 "arguments": {"order_id": "ORD-9"},
                 "status": "ok",
-                "result": {"status": "REJECTED"},
+                "result": _envelope(json.dumps({"status": "REJECTED"})),
                 "error": None,
                 "turn_index": 0,
             },
