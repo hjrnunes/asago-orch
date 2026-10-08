@@ -84,7 +84,7 @@ def test_model_stages_invoke_each_component_generate_command(
 def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     ids = [stage.id for stage in config.stages]
     assert len(ids) == len(set(ids))
-    assert ids == ["discover", "generate", "author", "execute", "score"]
+    assert ids == ["discover", "generate", "author", "adapt", "execute", "score"]
     assert config.stage("discover").owner == "orch"
     assert config.stage("discover").mode == "in_process"
     assert config.stage("author").owner == "consumer"
