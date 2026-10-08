@@ -18,7 +18,7 @@ from asago_orch.qualification.boundary.judge_proxy import (
 from asago_orch.qualification.garak_child import judge_request_key, retryable_failure
 
 _UPSTREAM = "https://judge.example.test/v1"
-_KEY = "sk-planted-judge-key-0123456789"
+_KEY = "planted-judge-credential-0000"
 _MODEL = "judge-model"
 _MESSAGES = [
     {"role": "system", "content": "You judge."},

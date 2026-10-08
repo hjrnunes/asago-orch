@@ -46,13 +46,15 @@ class FakeMcpServer:
         self,
         tools: list[types.Tool],
         script: dict[str, list[types.CallToolResult]],
+        *,
+        port: int = 0,
     ) -> None:
         self.tools = tools
         self.script = {name: list(results) for name, results in script.items()}
         self.received: list[tuple[str, dict[str, Any]]] = []
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._socket.bind(("127.0.0.1", 0))
+        self._socket.bind(("127.0.0.1", port))
         self.port = self._socket.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}/sse"
         self._server = uvicorn.Server(
