@@ -8,7 +8,7 @@ import os
 import shutil
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from glob import glob
 from pathlib import Path, PurePosixPath
@@ -518,7 +518,9 @@ class RunRunner:
         if reuse is not None:
             if from_stage is None:
                 raise RunRecordError("--reuse requires --from")
-            copied = self.reuse_stage_outputs(reuse, stages[0].id)
+            copied = self.reuse_stage_outputs(
+                reuse, stages[0].id, running=[stage.id for stage in stages]
+            )
         else:
             copied = ()
 
@@ -667,8 +669,18 @@ class RunRunner:
         self.ledger.record(record)
         return StageOutcome(stage_id=stage.id, status="not_attempted", argv=argv)
 
-    def reuse_stage_outputs(self, source_run: Path, from_stage: str) -> tuple[str, ...]:
-        """Copy and verify source outputs for stages before ``from_stage``."""
+    def reuse_stage_outputs(
+        self,
+        source_run: Path,
+        from_stage: str,
+        *,
+        running: Iterable[str],
+    ) -> tuple[str, ...]:
+        """Copy and verify source outputs for stages before ``from_stage``.
+
+        ``running`` names the stages the new run executes; a reuse check applies
+        only when its reader is one of them.
+        """
 
         source_run = Path(source_run)
         source_document = read_run(source_run)
@@ -684,11 +696,12 @@ class RunRunner:
         except StopIteration as exc:
             raise ConfigError(f"unknown stage '{from_stage}'") from exc
 
+        running_ids = frozenset(running)
         input_dirs: dict[str, Path] = {}
         copied: list[str] = []
         for stage in stages[:boundary]:
             input_dirs[stage.id] = self._reuse_stage(
-                stage, source_root, source_document, input_dirs
+                stage, source_root, source_document, input_dirs, running_ids
             )
             copied.append(stage.id)
         return tuple(copied)
@@ -699,6 +712,7 @@ class RunRunner:
         source_root: Path,
         source_document: Mapping[str, Any],
         input_dirs: Mapping[str, Path],
+        running: frozenset[str],
     ) -> Path:
         """Copy, verify, and record one source stage; return its new output."""
 
@@ -707,7 +721,7 @@ class RunRunner:
         source_output, expected = _verified_source_output(
             stage.id, source_stage_dir, source_stage
         )
-        self._check_reusable_output(stage.id, source_output, source_document)
+        self._check_reusable_output(stage.id, source_output, source_document, running)
 
         destination_output = _stage_output_path(self.ledger, stage.id)
         _replace_tree(source_output, destination_output)
@@ -755,12 +769,21 @@ class RunRunner:
         return destination_output
 
     def _check_reusable_output(
-        self, stage_id: str, output: Path, source_document: Mapping[str, Any]
+        self,
+        stage_id: str,
+        output: Path,
+        source_document: Mapping[str, Any],
+        running: frozenset[str],
     ) -> None:
-        """Raise when the check registered for ``stage_id`` refuses ``output``."""
+        """Raise when the check for ``stage_id`` refuses ``output``.
+
+        A check applies only when its reader is among the ``running`` stages.
+        """
 
         check = self.reuse_checks.get(stage_id)
-        refusal = check(output) if check is not None else None
+        if check is None or check.reader not in running:
+            return
+        refusal = check.refuse(output)
         if refusal is not None:
             raise RunRecordError(
                 f"cannot reuse stage '{stage_id}' from run "

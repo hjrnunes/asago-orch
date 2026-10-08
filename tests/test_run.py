@@ -186,6 +186,7 @@ def _load_foreach_fake(
     analytical_only_items: tuple[str, ...] = (),
     duplicate_items: dict[str, str] | None = None,
     include_execute: bool = True,
+    include_score: bool = False,
     schema_versions: dict[str, str] | None = None,
 ):
     root = tmp_path / "repo"
@@ -307,6 +308,21 @@ def _load_foreach_fake(
                 "mode": "subprocess",
                 "reads": ["author"],
                 "argv": [python, "-c", execute_script, "{input:author}"],
+            }
+        )
+    if include_score:
+        stages.append(
+            {
+                "id": "score",
+                "owner": "orch",
+                "mode": "subprocess",
+                "reads": ["generate", "author", "execute"],
+                "argv": [
+                    python,
+                    "-c",
+                    "from pathlib import Path; "
+                    "Path(r'{output_dir}/score.txt').write_text('scored')",
+                ],
             }
         )
     document = {
@@ -620,6 +636,40 @@ def test_resume_refuses_a_generate_stage_with_pre_v4_handoffs(tmp_path: Path) ->
     )
     assert not (resumed.stage_dir("generate") / "stage.json").exists()
     assert not any(resumed.stage_output_dir("generate").iterdir())
+
+
+def test_resume_from_execute_reuses_a_generate_stage_with_pre_v4_handoffs(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path, schema_versions={"A": "scenario-handoff-v3"}
+    )
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute(to_stage="author")
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    result = RunRunner(config, resumed).execute(from_stage="execute", reuse=source.path)
+
+    assert result.reused == ("generate", "author")
+    assert result.succeeded == ("execute",)
+
+
+def test_rescoring_reuses_a_generate_stage_with_pre_v4_handoffs(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path, include_score=True, schema_versions={"A": "scenario-handoff-v3"}
+    )
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute(to_stage="execute")
+
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+    result = RunRunner(config, resumed).execute(
+        from_stage="score", to_stage="score", reuse=source.path
+    )
+
+    assert result.reused == ("generate", "author", "execute")
+    assert result.succeeded == ("score",)
 
 
 def test_resume_reuses_a_generate_stage_with_v4_handoffs(tmp_path: Path) -> None:
