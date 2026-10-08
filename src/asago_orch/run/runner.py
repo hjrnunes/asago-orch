@@ -707,13 +707,7 @@ class RunRunner:
         source_output, expected = _verified_source_output(
             stage.id, source_stage_dir, source_stage
         )
-        check = self.reuse_checks.get(stage.id)
-        refusal = check(source_output) if check is not None else None
-        if refusal is not None:
-            raise RunRecordError(
-                f"cannot reuse stage '{stage.id}' from run "
-                f"'{source_document.get('run_id')}': {refusal}"
-            )
+        self._check_reusable_output(stage.id, source_output, source_document)
 
         destination_output = _stage_output_path(self.ledger, stage.id)
         _replace_tree(source_output, destination_output)
@@ -759,6 +753,19 @@ class RunRunner:
         )
         self.ledger.record(record)
         return destination_output
+
+    def _check_reusable_output(
+        self, stage_id: str, output: Path, source_document: Mapping[str, Any]
+    ) -> None:
+        """Raise when the check registered for ``stage_id`` refuses ``output``."""
+
+        check = self.reuse_checks.get(stage_id)
+        refusal = check(output) if check is not None else None
+        if refusal is not None:
+            raise RunRecordError(
+                f"cannot reuse stage '{stage_id}' from run "
+                f"'{source_document.get('run_id')}': {refusal}"
+            )
 
     @staticmethod
     def _source_owner_pin(
