@@ -141,13 +141,7 @@ class ExecuteRunner(StageDefaults):
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or timeout <= 0
-        ):
-            raise ConfigError("execute item_timeout_s must be a positive number")
+        timeout = _item_timeout(options)
         launcher = _execute_launcher(options)
         judge_turns = _judge_turns(options)
         return ExecuteSettings(
@@ -170,7 +164,7 @@ class ExecuteRunner(StageDefaults):
             garak_checkout=garak.checkout,
             garak_python=garak.interpreter,
             garak_revision=garak.revision,
-            item_timeout_s=float(timeout),
+            item_timeout_s=timeout,
             safe_gateway_port=self.config.safe_gateway_port,
             gateway_config_name=self.config.gateway_config_name,
             generation_model=self.config.generation_model,
@@ -485,11 +479,26 @@ def _log_line(item: Mapping[str, Any]) -> str:
     )
 
 
+def _item_timeout(options: Mapping[str, Any]) -> float:
+    timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise ConfigError("execute item_timeout_s must be a positive number")
+    return float(timeout)
+
+
 def _producer_path(producer_root: Path, value: Any, name: str) -> Path:
     if not isinstance(value, str) or not value:
         raise ConfigError(f"execute {name} must be a non-empty string")
     path = Path(value).expanduser()
     return path if path.is_absolute() else producer_root / path
+
+
+def _tally(items: Sequence[Mapping[str, Any]], key: str) -> dict[str, int]:
+    return dict(sorted(Counter(item[key] or "unknown" for item in items).items()))
 
 
 def _summary(
@@ -508,20 +517,8 @@ def _summary(
             "executed": len(executed),
             "failed": len(items) - len(executed) - len(gaps),
             **gap_counts,
-            "execution_status": dict(
-                sorted(
-                    Counter(
-                        item["execution_status"] or "unknown" for item in executed
-                    ).items()
-                )
-            ),
-            "detector_outcome": dict(
-                sorted(
-                    Counter(
-                        item["detector_outcome"] or "unknown" for item in executed
-                    ).items()
-                )
-            ),
+            "execution_status": _tally(executed, "execution_status"),
+            "detector_outcome": _tally(executed, "detector_outcome"),
         },
         "failed_ids": [str(item["id"]) for item in items if _failed(item)],
         "items": [dict(item) for item in items],
