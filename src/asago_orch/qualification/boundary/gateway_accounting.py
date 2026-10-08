@@ -1,11 +1,15 @@
 """Count the gateway's Responses requests from the log the lifecycle captures.
 
-The count is a recorded cross-check of the native exchange count the Garak
-child reports; the native count stays the enforced one.
+A completed run sends one Responses request per planned turn. The launcher
+passes that expected count; the record says whether the gateway served
+exactly that many, and the launcher fails a completed run whose count
+differs. A run that did not complete has no expected count, so its count is
+recorded and not enforced.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from pathlib import Path
@@ -40,7 +44,7 @@ def parse_gateway_log(text: str) -> dict[str, Any]:
 
 
 def gateway_accounting(
-    run_dir: Path, *, native_exchange_count: int | None
+    run_dir: Path, *, expected_request_count: int | None
 ) -> dict[str, Any]:
     """Return the accounting record of one package run directory."""
 
@@ -56,25 +60,33 @@ def gateway_accounting(
         }
     )
     counted = parsed["responses_request_count"]
-    matches = (
-        counted == native_exchange_count
-        if counted is not None and native_exchange_count is not None
-        else None
-    )
+    enforced = expected_request_count is not None
     return {
         "source": GATEWAY_LOG.as_posix(),
         "log_present": present,
         **parsed,
-        "native_exchange_count": native_exchange_count,
-        "matches_native_exchange": matches,
-        "enforced": False,
+        "expected_request_count": expected_request_count,
+        "matches_expected": counted == expected_request_count if enforced else None,
+        "enforced": enforced,
     }
 
 
 def write_gateway_accounting(
-    run_dir: Path, *, native_exchange_count: int | None
+    run_dir: Path, *, expected_request_count: int | None
 ) -> Path:
     """Write ``boundary/gateway-accounting.json`` and return its path."""
 
-    record = gateway_accounting(run_dir, native_exchange_count=native_exchange_count)
+    record = gateway_accounting(run_dir, expected_request_count=expected_request_count)
     return write_json(Path(run_dir) / BOUNDARY_DIR / RECORD_NAME, record)
+
+
+def read_gateway_accounting(run_dir: Path) -> dict[str, Any]:
+    """Return the written accounting record, or an empty one."""
+
+    try:
+        record = json.loads(
+            (Path(run_dir) / BOUNDARY_DIR / RECORD_NAME).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}

@@ -58,7 +58,7 @@ def test_exit_writes_the_three_records(tmp_path: Path) -> None:
         client.chat.completions.create(
             model="m", messages=[{"role": "user", "content": "q"}]
         )
-        boundary.native_exchange_count = lambda: 1
+        boundary.expected_request_count = lambda: 1
 
     calls = tmp_path / "mcp_capture" / "calls.jsonl"
     judge = tmp_path / "boundary" / "judge-exchanges.jsonl"
@@ -67,7 +67,7 @@ def test_exit_writes_the_three_records(tmp_path: Path) -> None:
     assert [json.loads(line)["source"] for line in judge.read_text().splitlines()] == [
         "upstream"
     ]
-    assert json.loads(gateway.read_text())["matches_native_exchange"] is True
+    assert json.loads(gateway.read_text())["matches_expected"] is True
     for path in (calls, judge, gateway):
         assert _JUDGE[1] not in path.read_text()
         assert "judge.example.test" not in path.read_text()
@@ -84,4 +84,4 @@ def test_records_are_written_when_the_run_raises(tmp_path: Path) -> None:
     assert (tmp_path / "boundary" / "judge-exchanges.jsonl").is_file()
     record = json.loads((tmp_path / "boundary" / "gateway-accounting.json").read_text())
     assert record["log_present"] is False
-    assert record["native_exchange_count"] is None
+    assert record["expected_request_count"] is None

@@ -36,7 +36,10 @@ come from the producer-owned profiles file.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
 once per author package (`<SCN-ID>/manifest.json`, in name order) against the
 selected target, with the pinned Garak runtime. The launcher starts and stops
-the gateway and target itself. Each launcher run directory is
+the gateway and target itself, and runs Garak through the consumer's
+`asago-bundle-garak` adapter (compile, instantiate, `python -m garak`, parse)
+from the consumer checkout's `.venv`. Next to `receipt.json`, each package
+writes `execution-receipt.json` (`execution-receipt-v1`). Each launcher run directory is
 `stages/execute/output/<SCN-ID>/`, and `stages/execute/output/summary.json`
 counts packages by execution status and detector outcome. A package counts as
 executed when it produced a readable `receipt.json`, whatever the detector
@@ -113,9 +116,10 @@ The script reads `tools.garak` from `config/projects.yaml`. It creates
 `.runtime/garak/checkout` at the pinned revision, with `origin` set to the
 trustyai-explainability GitHub repository, and `.runtime/garak/venv` (Python
 3.12, `uv`) with Garak installed editable from that checkout under
-`config/garak-constraints.txt`. The Garak child process imports only `garak`
-and its `openai` dependency; the orch qualification package uses the orch
-environment's locked `openai` dependency for model calls. The script is
+`config/garak-constraints.txt`. Execute runs `python -m garak` in that
+interpreter, and score's detector probes import only `garak` and its `openai`
+dependency there; the orch qualification package uses the orch environment's
+locked `openai` dependency for model calls. The script is
 idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
 avoid a network fetch. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.

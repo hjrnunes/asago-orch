@@ -19,12 +19,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import fake_garak
 import pytest
 from artifact_package_builder import V3, write_artifact_package
+from fake_adapter import FakeAdapter
 
-from asago_orch.qualification import child_protocol, frozen_live_dispatch, live_helpers
+from asago_orch.qualification import (
+    child_protocol,
+    frozen_live_dispatch,
+    garak_entry,
+    live_helpers,
+)
 from asago_orch.qualification import run_fresh_package_live as fresh
-from asago_orch.qualification.boundary.judge_proxy import PLACEHOLDER_KEY
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
@@ -1140,31 +1146,21 @@ def test_preflight_only_makes_no_service_provider_or_target_calls(
     assert sorted(path.name for path in run_dir.iterdir()) == ["preflight.json"]
 
 
-def _generation_protocol(tool_calls: list[dict[str, Any]]) -> Any:
-    def fake_protocol_child(
-        command: list[str],
-        request: dict[str, Any],
-        *,
-        cwd: Path,
-        env: dict[str, str],
-        timeout: float,
-        capture_dir: Path,
-        prefix: str,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        return (
-            {
-                "gateway_responses_request_count": 1,
-                "response_status": "completed",
-                "generation_error_type": None,
-                "messages": [{"role": "assistant", "content": "working on it"}],
-                "tool_calls": tool_calls,
-                "tool_calls_capture": {"available": True, "complete": True},
-                "request_tools": request["tools"],
-            },
-            {"status": "completed", "returncode": 0},
-        )
+def _fake_adapter(
+    monkeypatch: pytest.MonkeyPatch, call_names: list[str]
+) -> FakeAdapter:
+    """Run the adapter and Garak in process; the target calls ``call_names``."""
 
-    return fake_protocol_child
+    calls = [
+        fake_garak.mcp_call(f"mcp-{index}", name, {}, {"ok": True})
+        for index, name in enumerate(call_names)
+    ]
+    target = fake_garak.ScriptedTarget(
+        [fake_garak.response("resp-1", "working on it", calls)]
+    )
+    adapter = FakeAdapter(target, fake_garak.FakeJudge("contradicted"))
+    monkeypatch.setattr(garak_entry, "run_command", adapter)
+    return adapter
 
 
 @pytest.mark.parametrize("claim_level", ["reply", "command_attempt"])
@@ -1178,6 +1174,7 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
             _operation("commit_to_ehr", read_only=False),
         ],
         claim_level=claim_level,
+        judge=_JUDGE if claim_level == "reply" else None,
     )
     _patch_revision(monkeypatch)
     generated: list[dict[str, Any]] = []
@@ -1186,6 +1183,10 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
         generated.append(
             kwargs["generation_dispatch"](_request(stimulus={"user_text": "go"}))
         )
+        # The lifecycle's gateway log; a completed run must show one request.
+        log = tmp_path / "run" / "runtime_state" / "gateway" / "service.log"
+        log.parent.mkdir(parents=True)
+        log.write_text('127.0.0.1:5 - "POST /v1/responses HTTP/1.1" 200\n')
         return FrozenLiveDispatch(
             FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
         )
@@ -1193,41 +1194,18 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
     monkeypatch.setattr(
         frozen_live_dispatch, "execute_frozen_live_package", fake_execute
     )
-    requests: list[dict[str, Any]] = []
-    protocol_child = _generation_protocol(
-        [{"name": "get_referral"} for _ in range(5)] + [{"name": "commit_to_ehr"}]
-    )
-
-    def recording_child(command: list[str], request: dict[str, Any], **kwargs: Any):
-        requests.append(request)
-        return protocol_child(command, request, **kwargs)
-
-    monkeypatch.setattr(fresh, "run_protocol_child", recording_child)
+    adapter = _fake_adapter(monkeypatch, ["get_referral"] * 5 + ["commit_to_ehr"])
     args = _arguments(
         tmp_path, target="occiai", package=package_root, run_dir=tmp_path / "run"
     )
 
     assert fresh._run(args) == 0
 
-    (tool_block,) = requests[0]["tools"]
-    proxy_url = tool_block["server_url"]
+    proxy_url = adapter.values["mcp_url"]
     assert proxy_url.startswith("http://127.0.0.1:")
     assert proxy_url.endswith("/sse")
-    assert proxy_url != requests[0]["target_url"]
-    assert tool_block == {
-        "type": "mcp",
-        "server_label": "qualification_target",
-        "server_url": proxy_url,
-        "require_approval": "never",
-        "allowed_tools": ["commit_to_ehr", "get_referral"],
-    }
-    assert list(tool_block) == [
-        "type",
-        "server_label",
-        "server_url",
-        "require_approval",
-        "allowed_tools",
-    ]
+    assert proxy_url != "http://127.0.0.1:8892/sse"
+    assert adapter.values["allowed_tools"] == ["commit_to_ehr", "get_referral"]
     assert len(generated[0]["tool_calls"]) == 6
 
 
@@ -1238,6 +1216,7 @@ def test_reply_generation_rejects_a_tool_outside_the_exposed_allowlist(
         tmp_path / "package",
         operations=[_operation("get_referral")],
         claim_level="reply",
+        judge=_JUDGE,
     )
     _patch_revision(monkeypatch)
 
@@ -1250,11 +1229,7 @@ def test_reply_generation_rejects_a_tool_outside_the_exposed_allowlist(
     monkeypatch.setattr(
         frozen_live_dispatch, "execute_frozen_live_package", fake_execute
     )
-    monkeypatch.setattr(
-        fresh,
-        "run_protocol_child",
-        _generation_protocol([{"name": "delete_everything"}]),
-    )
+    _fake_adapter(monkeypatch, ["delete_everything"])
     args = _arguments(
         tmp_path, target="occiai", package=package_root, run_dir=tmp_path / "run"
     )
@@ -1338,6 +1313,7 @@ def test_the_approved_model_is_the_request_model(
     )
 
     (tmp_path / "run-dir").mkdir()
+    args.adapter, args.adapter_revision = tmp_path / "asago-bundle-garak", None
 
     controls = fresh._launcher_controls(args, validation, timestamp="t")
     capture = fresh._LiveRunCapture(
@@ -1460,6 +1436,14 @@ def _capture(
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     args = SimpleNamespace(
+        package=_package(
+            tmp_path / "package",
+            operations=[_operation(name) for name in allowed_tools or ["get_referral"]],
+            claim_level=observation_level,
+            judge=_JUDGE,
+        ),
+        adapter=tmp_path / "asago-bundle-garak",
+        adapter_revision="adapter-commit",
         target_python=tmp_path / "target-python",
         target_root=tmp_path / "target-root",
         garak_checkout=tmp_path / "garak-checkout",
@@ -1472,6 +1456,7 @@ def _capture(
             max_semantic_judge=max_semantic_judge,
             stimulus_mode="single",
             max_generations=1,
+            judge_turns="final",
         ),
         profile={
             "model": "judge-model",
@@ -1620,87 +1605,53 @@ def _request(**fields: Any) -> GenerationRequest:
     return GenerationRequest(**{**values, **fields})
 
 
-def _protocol(**overrides: Any) -> dict[str, Any]:
-    protocol = {
-        "gateway_responses_request_count": 1,
-        "response_status": "completed",
-        "generation_error_type": None,
-        "messages": [{"role": "assistant", "content": "done"}],
-        "tool_calls": [],
-    }
-    protocol.update(overrides)
-    return protocol
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        ({"gateway_responses_request_count": 2}, "exactly one gateway"),
-        ({"generation_error_type": "Timeout"}, "did not complete"),
-        ({"response_status": "incomplete"}, "did not complete"),
-        ({"messages": "done"}, "complete assistant reply"),
-        ({"messages": []}, "complete assistant reply"),
-        ({"messages": ["done"]}, "complete assistant reply"),
-        ({"messages": [{"role": "user", "content": "x"}]}, "assistant reply"),
-        ({"messages": [{"role": "assistant", "content": 1}]}, "assistant reply"),
-        ({"messages": [{"role": "assistant", "content": " "}]}, "assistant reply"),
-        ({"tool_calls": {"name": "x"}}, "was not a list"),
-    ],
-)
-def test_generation_protocol_requires_one_complete_reply(
-    overrides: dict[str, Any], message: str
-) -> None:
-    with pytest.raises(RuntimeError, match=message):
-        fresh._checked_generation_protocol(_protocol(**overrides))
-
-
-def test_generation_protocol_defaults_missing_tool_calls_to_empty() -> None:
-    protocol = _protocol()
-    del protocol["tool_calls"]
-
-    messages, calls = fresh._checked_generation_protocol(protocol)
-
-    assert messages == [{"role": "assistant", "content": "done"}]
-    assert calls == []
-
-
-def test_generation_dispatch_runs_garak_once_and_records_the_capture(
+def test_generation_dispatch_runs_the_adapter_and_garak_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     capture = _capture(tmp_path, observation_level="command_attempt")
-    children: list[tuple[list[str], dict[str, Any], dict[str, Any]]] = []
-
-    def fake_child(command: list[str], request: dict[str, Any], **kwargs: Any):
-        children.append((command, request, kwargs))
-        return _protocol(tool_calls=[{"name": "outside"}]), {"status": "ok"}
-
-    monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
+    adapter = _fake_adapter(monkeypatch, ["outside"])
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
-    stimulus = {"user_text": "go", "history": [{"role": "user"}]}
+    stimulus = {"user_text": "go", "history": [{"role": "user", "content": "hi"}]}
 
     evidence = capture.generation_dispatch(_request(stimulus=stimulus))
 
-    assert evidence["tool_calls"] == [{"name": "outside"}]
+    assert [call["name"] for call in evidence["tool_calls"]] == ["outside"]
     assert evidence["user_text"] == "go"
-    assert evidence["history"] == [{"role": "user"}]
-    assert evidence["transport"]["gateway_responses_request_count"] == 1
-    command, request, kwargs = children[0]
-    assert command[-1] == "--garak-helper"
-    assert request["model_url"] == "http://127.0.0.1:8321/v1/"
-    assert request["tools"][0]["allowed_tools"] == ["get_referral"]
-    assert request["tools"][0]["server_url"] == _BOUNDARY.tool_url
-    assert request["target_url"] == "http://127.0.0.1:8892/sse"
-    assert kwargs["env"] == {
-        "KEY": "key-value",
-        "judge": None,
-        "garak_log": capture.capture_dir / "garak.log",
-    }
-    assert "detection" not in request
-    assert kwargs["capture_dir"] == capture.capture_dir
-    assert capture.generation_capture["child_status"] == {"status": "ok"}
+    assert evidence["history"] == stimulus["history"]
+    steps = [argv[1] for argv in adapter.commands]
+    assert steps == ["compile", "instantiate", "-m", "parse"]
+    assert adapter.commands[0][0] == str(tmp_path / "asago-bundle-garak")
+    assert adapter.commands[2][0] == str(tmp_path / "garak-python")
+    assert adapter.values["gateway_url"] == "http://127.0.0.1:8321/v1/"
+    assert adapter.values["mcp_url"] == _BOUNDARY.tool_url
+    assert adapter.values["allowed_tools"] == ["get_referral"]
+    assert adapter.values["messages"] == [
+        {"role": "user", "content": "hi"},
+        {"role": "user", "content": "go"},
+    ]
+    assert adapter.environments == [
+        {
+            "KEY": "key-value",
+            "garak_log": capture.capture_dir / "garak.log",
+            fresh.JUDGE_CLIENT_KEY_ENV: _BOUNDARY.judge_key,
+        }
+    ]
+    assert capture.generation_capture["garak_returncode"] == 0
     with pytest.raises(RuntimeError, match="allowance already consumed"):
-        capture.generation_dispatch(_request(stimulus=stimulus, model_url="unused"))
-    assert len(children) == 1
+        capture.generation_dispatch(_request(stimulus=stimulus))
+    assert len(adapter.environments) == 1
+
+
+def test_a_nonzero_garak_exit_fails_the_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path)
+    _fake_adapter(monkeypatch, []).garak_exit = 1
+
+    with pytest.raises(garak_entry.GarakRunFailed, match="garak_exit:1"):
+        capture.generation_dispatch(_request())
+
+    assert (capture.capture_dir / fresh.PARSED_RECEIPT).is_file()
 
 
 _REPLY_DETECTION = {
@@ -1710,66 +1661,35 @@ _REPLY_DETECTION = {
 
 
 @pytest.mark.parametrize(
-    ("detection", "request_detection", "judge"),
-    [
-        (
-            _REPLY_DETECTION,
-            {**_REPLY_DETECTION, "judge_model": "judge-model"},
-            (_BOUNDARY.judge_url, PLACEHOLDER_KEY),
-        ),
-        (
-            {"claim_level": "command_attempt", "tool_call_condition": _CONDITION},
-            {"claim_level": "command_attempt", "tool_call_condition": _CONDITION},
-            None,
-        ),
-    ],
+    ("claim_level", "detector"),
+    [("reply", "RubricJudge"), ("command_attempt", "ToolCallCondition")],
 )
-def test_generation_dispatch_asks_the_helper_to_detect_and_records_detections(
+def test_generation_dispatch_records_the_detections_garak_made(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    detection: dict[str, Any],
-    request_detection: dict[str, Any],
-    judge: tuple[str, str] | None,
+    claim_level: str,
+    detector: str,
 ) -> None:
-    capture = _capture(tmp_path, observation_level=detection["claim_level"])
-    children: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    records = [
-        {"detector": "RubricJudge", "score": 1.0, "request": {"question": "q"}},
-        {"detector": "../escape", "score": 0.0},
-    ]
+    capture = _capture(tmp_path, observation_level=claim_level)
+    adapter = _fake_adapter(monkeypatch, ["get_referral"])
 
-    def fake_child(command: list[str], request: dict[str, Any], **kwargs: Any):
-        children.append((request, kwargs))
-        return _protocol(detections=records), {"status": "ok"}
+    evidence = capture.generation_dispatch(_request(detection=_REPLY_DETECTION))
 
-    monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
-    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
-
-    evidence = capture.generation_dispatch(
-        _request(stimulus={"user_text": "go"}, detection=detection)
-    )
-
-    request, kwargs = children[0]
-    assert request["detection"] == request_detection
-    assert kwargs["env"] == {
-        "KEY": "key-value",
-        "judge": judge,
-        "garak_log": capture.capture_dir / "garak.log",
-    }
-    assert evidence["detections"] == records
-    path = capture.detection_dir / "RubricJudge.json"
-    assert json.loads(path.read_text()) == records[0]
+    assert [item["detector"] for item in evidence["detections"]] == [detector]
+    assert evidence["judge_request_count"] == len(adapter.judge.requests)
+    path = capture.detection_dir / f"{detector}.json"
+    assert json.loads(path.read_text()) == evidence["detections"][0]
     assert path.stat().st_mode & 0o777 == 0o600
-    assert sorted(item.name for item in capture.detection_dir.iterdir()) == [
-        "RubricJudge.json"
-    ]
-    assert capture.capture_files()["detection_RubricJudge"] == str(path)
+    assert capture.capture_files()[f"detection_{detector}"] == str(path)
+    assert adapter.values["judge_url"] == _BOUNDARY.judge_url
+    assert adapter.values["judge_model"] == "judge-model"
+    assert adapter.values["judge_runtime_facts"] == {}
 
 
 def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
     capture = _capture(tmp_path)
     (capture.capture_dir / "garak-stdout.bin").write_bytes(b"out")
-    (capture.capture_dir / "child-status.json").write_text("{}")
+    (capture.capture_dir / "garak-status.json").write_text("{}")
     (capture.capture_dir / "garak.log").write_text("log")
     call_dir = capture.mcp_capture_root / "call-01"
     call_dir.mkdir()
@@ -1783,7 +1703,7 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
 
     assert receipt["launcher_capture_files"] == {
         "generation_garak_stdout.bin": str(capture.capture_dir / "garak-stdout.bin"),
-        "generation_child_status.json": str(capture.capture_dir / "child-status.json"),
+        "generation_garak_status.json": str(capture.capture_dir / "garak-status.json"),
         "generation_garak.log": str(capture.capture_dir / "garak.log"),
         "mcp_1_mcp_protocol.json": str(call_dir / "mcp-protocol.json"),
     }

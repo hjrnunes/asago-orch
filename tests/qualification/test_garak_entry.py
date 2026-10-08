@@ -1,0 +1,286 @@
+"""The Garak entry: the adapter's commands, Garak's entrypoint, the receipt."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from asago_orch.qualification import garak_entry
+from asago_orch.qualification.garak_entry import (
+    AdapterFailed,
+    GarakEntry,
+    GarakRunFailed,
+)
+
+
+class _Runner:
+    """Record each command; answer with a scripted exit code per step."""
+
+    def __init__(self, exits: dict[str, int] | None = None) -> None:
+        self.exits = exits or {}
+        self.calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def __call__(self, argv: list[str], **options: Any) -> Any:
+        self.calls.append((argv, options))
+        step = "garak" if argv[1:3] == ["-m", "garak"] else argv[1]
+        if step == "parse":
+            Path(argv[argv.index("--out") + 1]).write_text('{"attempts": []}')
+        if step == "instantiate":
+            out = Path(argv[argv.index("--out") + 1])
+            out.mkdir(parents=True)
+            (out / "bundle.json").write_text(
+                json.dumps({"entrypoint": ["{tool_python}", "-m", "garak", "-v"]})
+            )
+        if self.exits.get(step) == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(
+            argv, self.exits.get(step, 0), stdout="", stderr=f"{step} said no"
+        )
+
+
+def _entry(tmp_path: Path, runner: _Runner, revision: str | None = "a1") -> GarakEntry:
+    return GarakEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_revision="968cc224",
+        adapter_revision=revision,
+        work=tmp_path,
+        runner=runner,
+    )
+
+
+def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -> None:
+    runner = _Runner()
+
+    bundle = _entry(tmp_path, runner).build(Path("/pkg"), {"model": "m"})
+
+    assert bundle == tmp_path / "bundle"
+    assert [argv for argv, _ in runner.calls] == [
+        [
+            "/consumer/.venv/bin/asago-bundle-garak",
+            "compile",
+            "/pkg",
+            "--out",
+            str(tmp_path / "template"),
+        ],
+        [
+            "/consumer/.venv/bin/asago-bundle-garak",
+            "instantiate",
+            str(tmp_path / "template"),
+            "--values",
+            str(tmp_path / "values.json"),
+            "--out",
+            str(tmp_path / "bundle"),
+        ],
+    ]
+    assert json.loads((tmp_path / "values.json").read_text()) == {"model": "m"}
+
+
+def test_a_failing_adapter_step_raises_with_its_output(tmp_path: Path) -> None:
+    with pytest.raises(AdapterFailed, match="compile exited 3: compile said no"):
+        _entry(tmp_path, _Runner({"compile": 3})).build(Path("/pkg"), {})
+
+
+def test_generate_runs_the_entrypoint_with_the_garak_interpreter(
+    tmp_path: Path,
+) -> None:
+    runner = _Runner({"garak": 2})
+    entry = _entry(tmp_path, runner)
+    entry.build(Path("/pkg"), {})
+
+    returncode = entry.generate(environment={"A": "1"}, timeout=5.0)
+
+    argv, options = runner.calls[-1]
+    assert argv == ["/garak/.venv/bin/python", "-m", "garak", "-v"]
+    assert options["cwd"] == tmp_path / "bundle"
+    assert options["env"] == {"A": "1"}
+    assert returncode == 2
+    status = json.loads((tmp_path / "garak-status.json").read_text())
+    assert status == {"argv": argv, "returncode": 2, "timeout_seconds": 5.0}
+    assert (tmp_path / "garak-stdout.bin").is_file()
+
+
+def test_a_garak_run_past_its_timeout_reports_minus_one(tmp_path: Path) -> None:
+    entry = _entry(tmp_path, _Runner({"garak": "timeout"}))
+    entry.build(Path("/pkg"), {})
+
+    assert entry.generate(environment={}, timeout=1.0) == -1
+
+
+def test_a_bundle_without_an_entrypoint_is_an_adapter_failure(tmp_path: Path) -> None:
+    (tmp_path / "bundle.json").write_text('{"entrypoint": "python"}')
+
+    with pytest.raises(AdapterFailed, match="names no entrypoint"):
+        garak_entry.entrypoint(tmp_path, Path("python"))
+
+
+@pytest.mark.parametrize(
+    ("revision", "records", "tail"),
+    [
+        ("a1", None, ["--adapter-revision", "a1"]),
+        (None, Path("/run"), ["--records", "/run"]),
+    ],
+)
+def test_parse_passes_the_revisions_and_the_records(
+    tmp_path: Path, revision: str | None, records: Path | None, tail: list[str]
+) -> None:
+    runner = _Runner()
+
+    document = _entry(tmp_path, runner, revision).parse(
+        tmp_path / "out.json", records=records
+    )
+
+    assert document == {"attempts": []}
+    ((argv, _options),) = runner.calls
+    assert argv[1:] == [
+        "parse",
+        str(tmp_path / "bundle"),
+        "--out",
+        str(tmp_path / "out.json"),
+        "--tool-revision",
+        "968cc224",
+        *tail,
+    ]
+
+
+def test_adapter_values_render_history_then_the_user_text() -> None:
+    values = garak_entry.adapter_values(
+        {"user_text": "now", "history": [{"role": "user", "content": "before"}]},
+        gateway_url="g",
+        mcp_url="m",
+        allowed_tools=["b", "a"],
+        model="model",
+        judge_url="j",
+        judge_model="jm",
+        judge_runtime_facts={"fact": 1},
+        judge_turns="final",
+    )
+
+    assert values["messages"] == [
+        {"role": "user", "content": "before"},
+        {"role": "user", "content": "now"},
+    ]
+    assert (values["user_turn_1"], values["user_turn_2"]) == ("before", "now")
+    assert values["allowed_tools"] == ["b", "a"]
+    assert values["judge_runtime_facts"] == {"fact": 1}
+
+
+def _receipt(**changes: Any) -> dict[str, Any]:
+    attempt: dict[str, Any] = {
+        "generation": {"response_status": "completed", "error_type": None},
+        "observation": {
+            "assistant_messages": ["done"],
+            "tool_calls": [
+                {"name": "lookup", "arguments": {}, "result": {"ok": 1}, "status": "ok"}
+            ],
+        },
+        "detections": [
+            {
+                "detector": "RubricJudge",
+                "outcome": "detected",
+                "reason": "judge_completed",
+                "matched_calls": None,
+            }
+        ],
+        "judge": {"verdict": "supported", "request_count": 2},
+    }
+    document = {
+        "execution_status": "completed",
+        "incomplete_reason": None,
+        "attempts": [attempt],
+    }
+    document.update(changes)
+    return document
+
+
+def test_generation_evidence_reads_the_completed_attempt() -> None:
+    evidence = garak_entry.generation_evidence(
+        _receipt(), {"user_text": "go"}, transport={"garak_revision": "r"}
+    )
+
+    assert evidence["messages"] == [{"role": "assistant", "content": "done"}]
+    assert evidence["tool_calls"] == [
+        {
+            "name": "lookup",
+            "arguments": {},
+            "output": {"ok": 1},
+            "error": None,
+            "status": "ok",
+            "turn_index": 0,
+        }
+    ]
+    assert evidence["transport"] == {"garak_revision": "r"}
+    assert evidence["history"] == []
+    assert evidence["judge_request_count"] == 2
+    (detection,) = evidence["detections"]
+    assert detection == {
+        "detector": "RubricJudge",
+        "score": 1.0,
+        "outcome": "detected",
+        "reason": "judge_completed",
+        "results": {
+            "reason": "judge_completed",
+            "matched_calls": None,
+            "verdict": "supported",
+            "evidence_refs": [],
+        },
+        "request": {"request_count": 2},
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason", "error_type"),
+    [
+        ({"attempts": []}, None, None),
+        (
+            {"execution_status": "failed", "incomplete_reason": "generation_error"},
+            "generation_error",
+            None,
+        ),
+    ],
+)
+def test_generation_evidence_refuses_a_run_that_did_not_complete(
+    changes: dict[str, Any], reason: str | None, error_type: str | None
+) -> None:
+    with pytest.raises(GarakRunFailed) as raised:
+        garak_entry.generation_evidence(
+            _receipt(**changes), {"user_text": "go"}, transport={}
+        )
+
+    assert (raised.value.reason, raised.value.error_type) == (reason, error_type)
+
+
+def test_a_failed_attempt_names_its_error_without_the_prefix() -> None:
+    document = _receipt(execution_status="failed", incomplete_reason="generation_error")
+    document["attempts"][0]["generation"]["error_type"] = (
+        "generation_failed:BadRequestError"
+    )
+
+    with pytest.raises(GarakRunFailed) as raised:
+        garak_entry.generation_evidence(document, {"user_text": "go"}, transport={})
+
+    assert raised.value.error_type == "BadRequestError"
+
+
+@pytest.mark.parametrize(
+    ("judge", "count"),
+    [(None, 0), ({"request_count": 0}, 0), ({"request_count": True}, 0), ({}, 0)],
+)
+def test_judge_request_count_is_zero_without_a_counted_judge(
+    judge: Any, count: int
+) -> None:
+    assert garak_entry.judge_request_count({"judge": judge}) == count
+
+
+def test_a_judge_that_made_no_request_records_no_request() -> None:
+    attempt = _receipt()["attempts"][0]
+    attempt["judge"] = None
+
+    (record,) = garak_entry.detection_records(attempt)
+
+    assert record["request"] is None
+    assert record["results"]["verdict"] is None

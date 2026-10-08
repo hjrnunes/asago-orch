@@ -63,17 +63,20 @@ tools:
     # garak pull request 11, 06aba1a2), the tool-call-condition fixes, and the
     # OpenAI generator options orch uses (max_retries, retry_condition,
     # client_options, error notes, output_items), and the contract's evaluate
-    # vectors (437 to 438, doctor compares them with the producer lock). Push
-    # the branch to the fork before pushing orch.
+    # vectors (437 to 438, doctor compares them with the producer lock), and
+    # probes/injection.SequentialInjection, which sends a sequential
+    # package's user turns one request each. Push the branch to the fork
+    # before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 1c2918aedb737d1aed19300d26fe63a7f7acd83f
+    revision: 968cc22418160415f1d712f5c7cb54fbb9592098
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
     interpreter_env: ASAGO_ORCH_GARAK_PYTHON
     note: >-
-      The qualification runner needs this exact PR revision, which adds
-      conversation_source to probes/injection.IndirectInjection. Garak pins
+      Execute runs this revision through the consumer's Garak adapter
+      (asago-bundle-garak): IndirectInjection with conversation_source for a
+      single-turn package, SequentialInjection for a sequential one. Garak pins
       openai>=2.0,<3.0, so a shared environment downgrades the producer's
       openai 3.x.
 

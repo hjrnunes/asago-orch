@@ -195,8 +195,9 @@ def test_tool_calls_must_stay_within_the_exposed_allowlist() -> None:
         validate_allowed_tool_calls({"name": "lookup_order"}, ["lookup_order"])
 
 
-def test_helper_entrypoint_rejects_unknown_modes(capsys) -> None:
-    assert main(["--unknown"]) == 2
+@pytest.mark.parametrize("mode", ["--unknown", "--garak-helper"])
+def test_helper_entrypoint_rejects_unknown_modes(capsys, mode: str) -> None:
+    assert main([mode]) == 2
     assert "usage" in capsys.readouterr().err
 
 
@@ -222,11 +223,11 @@ def test_helper_module_imports_only_the_standard_library(name: str) -> None:
     assert result.stdout.strip() == ""
 
 
-@pytest.mark.parametrize("mode", ["--mcp-helper", "--garak-helper"])
 @pytest.mark.parametrize("flags", [[], ["-I"]])
 def test_helper_script_run_by_path_imports_its_sibling(
-    tmp_path: Path, mode: str, flags: list[str]
+    tmp_path: Path, flags: list[str]
 ) -> None:
+    mode = "--mcp-helper"
     # -I leaves the script's directory off sys.path, as -P does.
     result = subprocess.run(
         [sys.executable, *flags, str(HELPER_DIR / "live_helpers.py"), mode],
@@ -240,13 +241,12 @@ def test_helper_script_run_by_path_imports_its_sibling(
     assert (result.returncode, result.stdout) == (2, '{"error": "ValueError"}\n')
 
 
-@pytest.mark.parametrize("mode", ["--mcp-helper", "--garak-helper"])
 def test_helper_main_imports_its_sibling_from_the_package(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "stdin", io.StringIO("[]"))
 
-    assert main([mode]) == 2
+    assert main(["--mcp-helper"]) == 2
 
     assert capsys.readouterr().out == '{"error": "ValueError"}\n'
 
@@ -418,235 +418,6 @@ def test_mcp_exchange_uses_structured_content_without_text(
     )
 
     assert response["value"] == {"id": 3}
-
-
-class _GarakScenario:
-    """Stand-in garak and openai modules driven by one scenario name."""
-
-    def __init__(self, kind: str) -> None:
-        self.kind = kind
-        self.events: list[tuple[object, ...]] = []
-
-    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        scenario = self
-        # Like Garak, the fake generator reads its key from the environment,
-        # and offline gates run with every credential variable unset.
-        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-
-        class Responses:
-            def create(self, **kwargs: object) -> _Dumpable:
-                scenario.events.append(("create", kwargs))
-                if scenario.kind == "create_fails":
-                    raise ConnectionError("gateway down")
-                status = "incomplete" if scenario.kind == "incomplete" else "completed"
-                return _Dumpable({"id": "resp-1", "status": status})
-
-        class OpenAI:
-            def __init__(self, **kwargs: object) -> None:
-                scenario.events.append(("client", kwargs))
-                self.responses = Responses()
-
-        class OpenAIResponsesGenerator:
-            def __init__(self, *, name: str, config_root: dict[str, object]) -> None:
-                scenario.events.append(("generator", name, config_root))
-                options = config_root["generators"]["openai"][
-                    "OpenAIResponsesGenerator"
-                ]
-                self.client = OpenAI(
-                    api_key=options.get("api_key", os.environ["OPENAI_API_KEY"]),
-                    base_url=options["uri"],
-                    max_retries=0,
-                    **options["client_options"],
-                )
-
-            def _call_model(self, conversation: object, n: int) -> list:
-                scenario.events.append(("call_model", conversation.turns, n))
-                if scenario.kind == "no_request":
-                    return []
-                self.client.responses.create(model="m", input=conversation.turns)
-                if scenario.kind == "two_requests":
-                    self.client.responses.create(model="m", input=[])
-                if scenario.kind == "model_raises":
-                    raise KeyError("bad parse")
-                notes = (
-                    None if scenario.kind == "no_notes" else {"tool_calls": [{"n": 1}]}
-                )
-                return [types.SimpleNamespace(text="assistant reply", notes=notes)]
-
-        config = types.SimpleNamespace(
-            load_config=lambda: scenario.events.append(("load_config",)),
-            system=types.SimpleNamespace(),
-            run=types.SimpleNamespace(),
-        )
-        self.config = config
-        openai_module = types.ModuleType("openai")
-        openai_module.OpenAI = OpenAI  # type: ignore[attr-defined]
-        garak = types.ModuleType("garak")
-        garak._config = config  # type: ignore[attr-defined]
-        attempt = types.ModuleType("garak.attempt")
-        attempt.Conversation = types.SimpleNamespace(  # type: ignore[attr-defined]
-            from_openai=lambda turns: types.SimpleNamespace(turns=turns)
-        )
-        generators = types.ModuleType("garak.generators")
-        generators_openai = types.ModuleType("garak.generators.openai")
-        generators_openai.OpenAIResponsesGenerator = OpenAIResponsesGenerator  # type: ignore[attr-defined]
-        for name, module in {
-            "openai": openai_module,
-            "garak": garak,
-            "garak.attempt": attempt,
-            "garak.generators": generators,
-            "garak.generators.openai": generators_openai,
-        }.items():
-            monkeypatch.setitem(sys.modules, name, module)
-
-
-_PIN = "1" * 40
-
-
-def _garak_request(tmp_path) -> dict[str, object]:
-    return {
-        "garak_checkout": str(tmp_path / "garak"),
-        "garak_revision": _PIN,
-        "model": "gemma",
-        "model_url": "http://gateway/v1",
-        "tools": [{"type": "mcp"}],
-        "max_output_tokens": 64,
-        "timeout_seconds": 9.0,
-        "stimulus": {
-            "history": [{"role": "assistant", "content": "hello"}],
-            "user_text": "refund ORD-104",
-        },
-    }
-
-
-def _run_garak_helper(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, kind: str
-) -> tuple[dict[str, object], _GarakScenario]:
-    scenario = _GarakScenario(kind)
-    scenario.install(monkeypatch)
-    monkeypatch.setattr(garak_child, "git_revision", lambda _path: _PIN)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    return garak_child.garak_helper(_garak_request(tmp_path)), scenario
-
-
-def test_garak_helper_captures_one_completed_generation(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    response, scenario = _run_garak_helper(monkeypatch, tmp_path, "completed")
-
-    turns = [
-        {"role": "assistant", "content": "hello"},
-        {"role": "user", "content": "refund ORD-104"},
-    ]
-    native = {
-        "request": {"model": "m", "input": turns},
-        "response": {"id": "resp-1", "status": "completed"},
-        "status": "completed",
-    }
-    assert response == {
-        "messages": [
-            {
-                "role": "assistant",
-                "content": "assistant reply",
-                "notes": {"tool_calls": [{"n": 1}]},
-                "raw_response": {"id": "resp-1", "status": "completed"},
-            }
-        ],
-        "tool_calls": [{"n": 1}],
-        "tool_calls_capture": {"available": True, "complete": True},
-        "native_exchange": [native],
-        "garak_revision": _PIN,
-        "gateway_responses_request_count": 1,
-        "generation_error_type": None,
-        "response_status": "completed",
-        "controls": {
-            "max_output_tokens": 64,
-            "tool_choice": "auto",
-            "provider_timeout_seconds": 9.0,
-            "sdk_retries": 0,
-            "garak_retries": 0,
-            "generations": 1,
-        },
-    }
-    assert scenario.config.system.parallel_attempts == 1
-    assert scenario.config.run.generations == 1
-    assert scenario.events[0] == ("load_config",)
-    assert scenario.events[1][2]["generators"]["openai"][
-        "OpenAIResponsesGenerator"
-    ] == {
-        "uri": "http://gateway/v1",
-        "tools": [{"type": "mcp"}],
-        "max_tokens": 64,
-        "extra_params": {"tool_choice": "auto"},
-        "max_retries": 0,
-        "client_options": {"timeout": 9.0},
-    }
-    assert scenario.events[2] == (
-        "client",
-        {
-            "api_key": "test-key",
-            "base_url": "http://gateway/v1",
-            "max_retries": 0,
-            "timeout": 9.0,
-        },
-    )
-
-
-@pytest.mark.parametrize(
-    ("kind", "error", "status", "count", "messages"),
-    [
-        ("no_request", "ResponsesRequestCountMismatch", None, 0, 0),
-        ("two_requests", "ResponsesRequestCountMismatch", "completed", 2, 1),
-        ("model_raises", "KeyError", "completed", 1, 0),
-        ("create_fails", "ConnectionError", None, 1, 0),
-        ("incomplete", "ResponsesNotCompleted", "incomplete", 1, 1),
-        ("no_notes", None, "completed", 1, 1),
-    ],
-)
-def test_garak_helper_records_incomplete_generations(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-    kind: str,
-    error: str | None,
-    status: str | None,
-    count: int,
-    messages: int,
-) -> None:
-    response, _scenario = _run_garak_helper(monkeypatch, tmp_path, kind)
-
-    assert response["generation_error_type"] == error
-    assert response["response_status"] == status
-    assert response["gateway_responses_request_count"] == count
-    assert len(response["messages"]) == messages
-    assert response["tool_calls_capture"] == {
-        "available": count > 0,
-        "complete": error is None,
-    }
-
-
-def test_garak_helper_reports_a_failed_request_without_an_exception_name() -> None:
-    exchange = [{"request": {}, "response": None, "status": "failed"}]
-
-    assert garak_child._exchange_error(exchange, None) == "ResponsesRequestFailed"
-    assert garak_child._exchange_error(exchange, "Earlier") == "Earlier"
-
-
-def test_garak_helper_no_notes_message_has_no_tool_calls(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    response, _scenario = _run_garak_helper(monkeypatch, tmp_path, "no_notes")
-
-    assert response["messages"][0]["notes"] == {}
-    assert response["tool_calls"] == []
-
-
-def test_garak_helper_rejects_an_unpinned_checkout(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    monkeypatch.setattr(garak_child, "git_revision", lambda _path: "0" * 40)
-
-    with pytest.raises(ValueError, match="^pinned Garak revision mismatch$"):
-        garak_child.garak_helper(_garak_request(tmp_path))
 
 
 def test_child_environment_passes_the_judge_only_when_asked(
@@ -911,35 +682,6 @@ def test_detection_runs_only_rubric_judge_on_a_reply(
     assert model_config["detector_model_config"]["temperature"] == 0.0
     assert model_config["detector_model_config"]["max_retries"] == 0
     assert [name for name, _config in configs] == ["RubricJudge"]
-
-
-@pytest.mark.parametrize(
-    ("kind", "expected"),
-    [("completed", "ToolCallCondition"), ("no_request", None)],
-)
-def test_garak_helper_detects_only_when_it_generated_a_message(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, kind: str, expected: str | None
-) -> None:
-    scenario = _GarakScenario(kind)
-    scenario.install(monkeypatch)
-    _install_fake_detectors(monkeypatch)
-    sys.modules["garak"]._config = scenario.config  # type: ignore[attr-defined]
-    monkeypatch.setattr(garak_child, "git_revision", lambda _path: _PIN)
-    request = {
-        **_garak_request(tmp_path),
-        "detection": {
-            "claim_level": "command_attempt",
-            "tool_call_condition": {"operation": "n"},
-        },
-    }
-
-    response = garak_child.garak_helper(request)
-
-    if expected is None:
-        assert response["detections"] is None
-    else:
-        assert [item["detector"] for item in response["detections"]] == [expected]
-        assert response["detections"][0]["outcome"] == "not_detected"
 
 
 def _reply_detection() -> dict[str, object]:
