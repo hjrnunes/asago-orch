@@ -84,6 +84,21 @@ def _add_target_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--tool",
+        action="append",
+        default=None,
+        metavar="ID",
+        dest="tools",
+        help=(
+            "Run the tool with this id (a tool in projects.yaml that has an "
+            "adapter). Repeat the flag for several tools. Without it, the "
+            "run uses default_tools."
+        ),
+    )
+
+
 def parse_stage_args(
     values: Sequence[str] | None, config: ProjectsConfig
 ) -> dict[str, list[str]]:
@@ -136,6 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
     plan.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     _add_stage_arg_flag(plan)
+    _add_tool_flag(plan)
     _add_profile_override_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -163,6 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Copy and verify stages before --from from an existing run.",
     )
     _add_stage_arg_flag(run)
+    _add_tool_flag(run)
     _add_profile_override_flag(run)
     run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -295,6 +312,7 @@ def _new_run(
     reused_from: str | None = None,
     target_bundle=None,
     persist: bool = True,
+    tools: Sequence[str] = (),
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -308,9 +326,19 @@ def _new_run(
             notes=["plan only"] if getattr(args, "dry_run", False) else [],
             target=_target_document(target_bundle),
             persist=persist,
+            tools=tools,
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         raise SystemExit(f"could not create run record: {exc}") from exc
+
+
+def _selected_tools(
+    args: argparse.Namespace, config: ProjectsConfig
+) -> tuple[str, ...]:
+    try:
+        return config.select_tools(getattr(args, "tools", None) or ())
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 def default_registry(
@@ -347,9 +375,13 @@ def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
-    run = _new_run(config, args, target_bundle=target_bundle, persist=False)
+    tools = _selected_tools(args, config)
+    run = _new_run(
+        config, args, target_bundle=target_bundle, persist=False, tools=tools
+    )
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
+    _print_tools(run)
 
     runner = RunRunner(
         config,
@@ -412,6 +444,7 @@ def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
+    tools = _selected_tools(args, config)
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     reuse_path, reused_from = _resolve_reuse(args)
@@ -423,6 +456,7 @@ def command_run(args: argparse.Namespace) -> int:
         args,
         reused_from=reused_from,
         target_bundle=target_bundle,
+        tools=tools,
     )
     if stage_coverage is not None:
         run.notes.append(
@@ -502,9 +536,15 @@ def _prepare_stage_coverage(config: ProjectsConfig, args: argparse.Namespace):
         raise SystemExit(f"error: {exc}") from exc
 
 
+def _print_tools(run: RunRecord) -> None:
+    if run.tools:
+        print(f"tools: {', '.join(run.tools)}")
+
+
 def _print_run_result(result) -> None:
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
+    _print_tools(result.ledger)
     document = read_run(result.ledger.path)
     for stage_id, status in document["stages"].items():
         record = result.ledger.stage(stage_id)
