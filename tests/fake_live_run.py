@@ -16,6 +16,7 @@ from typing import Any
 import fake_garak
 
 from asago_orch.qualification import garak_child, run_fresh_package_live
+from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import (
     Admitted,
     admit,
@@ -106,6 +107,7 @@ def run_package(
             request=types.SimpleNamespace(garak_revision=fake_garak.PIN, model=MODEL),
         ),
         target_url=target_url,
+        boundary=BoundaryEndpoints(tool_url=target_url, judge_url="unused"),
     )
     result = execute_frozen_live_package(
         admission,
