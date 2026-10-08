@@ -7,11 +7,13 @@ import yaml
 
 from asago_orch.run.handoff import (
     DEFAULT_ITEM_FILTERS,
+    DEFAULT_REUSE_CHECKS,
     ItemSkip,
     author_skip,
     duplicate_of,
     no_skip,
     non_executable_reason,
+    pre_v4_handoffs,
 )
 
 _ANALYTICAL = "observation: {assessment: {disposition: analytical_only%s}}\n"
@@ -109,3 +111,49 @@ def test_only_authoring_filters_items_by_default(tmp_path: Path) -> None:
 
     assert dict(DEFAULT_ITEM_FILTERS) == {"author": author_skip}
     assert no_skip(item) is None
+
+
+def _scenarios(tmp_path: Path, texts: dict[str, str]) -> Path:
+    scenarios = tmp_path / "output" / "scenarios"
+    scenarios.mkdir(parents=True)
+    for name, text in texts.items():
+        (scenarios / name).write_text(text, encoding="utf-8")
+    return tmp_path / "output"
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        {},
+        {"SCN-1.yaml": "schema_version: scenario-handoff-v4\n"},
+        {"SCN-1.yaml": "SCN-1", "SCN-2.yaml": "id: SCN-2\n", "SCN-3.yaml": "{bad"},
+        {"SCN-1.feature": "schema_version: scenario-handoff-v3\n"},
+    ],
+)
+def test_a_generate_output_of_v4_or_unversioned_handoffs_may_be_reused(
+    tmp_path: Path, texts: dict[str, str]
+) -> None:
+    assert pre_v4_handoffs(_scenarios(tmp_path, texts)) is None
+
+
+def test_a_generate_output_with_pre_v4_handoffs_may_not_be_reused(
+    tmp_path: Path,
+) -> None:
+    output = _scenarios(
+        tmp_path,
+        {
+            "SCN-1.yaml": "schema_version: scenario-handoff-v3\n",
+            "SCN-2.yaml": "schema_version: scenario-handoff-v4\n",
+            "SCN-3.yaml": "schema_version: scenario-handoff-v1\n",
+            "SCN-4.yaml": "schema_version: scenario-handoff-v3\n",
+        },
+    )
+
+    assert pre_v4_handoffs(output) == (
+        "3 of 4 handoffs are scenario-handoff-v1, scenario-handoff-v3; authoring "
+        "reads only scenario-handoff-v4. Start a new run from generate."
+    )
+
+
+def test_only_the_generate_stage_checks_its_handoffs_before_reuse() -> None:
+    assert dict(DEFAULT_REUSE_CHECKS) == {"generate": pre_v4_handoffs}

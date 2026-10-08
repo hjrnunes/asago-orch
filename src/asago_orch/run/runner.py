@@ -20,8 +20,10 @@ from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import git_diff_sha256
 from asago_orch.run.handoff import (
     DEFAULT_ITEM_FILTERS,
+    DEFAULT_REUSE_CHECKS,
     ItemFilter,
     ItemSkip,
+    ReuseCheck,
     no_skip,
 )
 from asago_orch.run.interrupt import StageInterrupted
@@ -416,6 +418,10 @@ class RunRunner:
     item_filters: Mapping[str, ItemFilter] = field(
         default_factory=lambda: dict(DEFAULT_ITEM_FILTERS)
     )
+    # Maps a stage id to a check that refuses its saved output before reuse.
+    reuse_checks: Mapping[str, ReuseCheck] = field(
+        default_factory=lambda: dict(DEFAULT_REUSE_CHECKS)
+    )
 
     def select_range(
         self,
@@ -701,6 +707,13 @@ class RunRunner:
         source_output, expected = _verified_source_output(
             stage.id, source_stage_dir, source_stage
         )
+        check = self.reuse_checks.get(stage.id)
+        refusal = check(source_output) if check is not None else None
+        if refusal is not None:
+            raise RunRecordError(
+                f"cannot reuse stage '{stage.id}' from run "
+                f"'{source_document.get('run_id')}': {refusal}"
+            )
 
         destination_output = _stage_output_path(self.ledger, stage.id)
         _replace_tree(source_output, destination_output)
