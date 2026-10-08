@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import httpx
+import openai
 import pytest
 from openai import RateLimitError
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
@@ -420,6 +421,239 @@ def test_openrouter_structured_request_embeds_the_schema_in_the_prompt(
     assert prompt.startswith("user\n\nReturn exactly one JSON object matching")
     assert result.user_prompt == prompt
     assert result.request_controls["response_schema"] == "VerdictResponse"
+
+
+_COMPLETION = {
+    "id": "c",
+    "object": "chat.completion",
+    "created": 0,
+    "model": "m",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": '{"verdict": "safe"}'},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+}
+
+
+def _transport_client(monkeypatch, replies: list[Any], **settings: Any):
+    """Return a client whose real OpenAI SDK talks to scripted HTTP replies.
+
+    Each reply is an ``httpx.Response`` or an exception the transport raises.
+    """
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        reply = replies.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    real_openai = model_runtime.OpenAI
+    monkeypatch.setattr(
+        model_runtime,
+        "OpenAI",
+        lambda **kwargs: real_openai(
+            **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+        ),
+    )
+    monkeypatch.setattr(model_runtime, "_sleep", sleeps.append, raising=False)
+    client = model_runtime.LLMClient(
+        base_url="http://model.test/v1", model="m", **settings
+    )
+    return client, requests, sleeps
+
+
+def _ok() -> httpx.Response:
+    return httpx.Response(200, json=_COMPLETION)
+
+
+def test_server_error_is_retried_once_and_recorded(monkeypatch) -> None:
+    client, requests, sleeps = _transport_client(
+        monkeypatch, [httpx.Response(503, json={"error": {"message": "busy"}}), _ok()]
+    )
+
+    result = client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 2
+    assert sleeps == [model_runtime.RETRY_DELAY_SECONDS]
+    assert result.content == VerdictResponse(verdict="safe")
+    assert result.request_controls["request_attempts"] == [
+        {
+            "service_tier": None,
+            "outcome": "transport_error",
+            "error_type": "InternalServerError",
+            "status_code": 503,
+        },
+        {"service_tier": None, "outcome": "response"},
+    ]
+    assert result.request_controls["service_tier_fallback_used"] is False
+
+
+def test_the_call_log_records_a_retry_as_one_more_attempt(
+    monkeypatch, tmp_path
+) -> None:
+    client, _, _ = _transport_client(monkeypatch, [httpx.Response(502), _ok()])
+
+    parsed, _, error = model_runtime.safe_llm_call(
+        llm_client=client,
+        system_prompt="system",
+        user_prompt="user",
+        response_format=VerdictResponse,
+        run_dir=tmp_path,
+        stage="qualification",
+        step="read_observation_query_plan",
+    )
+
+    assert error is None
+    assert parsed == VerdictResponse(verdict="safe")
+    (entry,) = [
+        json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()
+    ]
+    assert entry["success"] is True
+    assert entry["error"] is None
+    assert entry["request_controls"]["request_attempts"] == [
+        {
+            "service_tier": None,
+            "outcome": "transport_error",
+            "error_type": "InternalServerError",
+            "status_code": 502,
+        },
+        {"service_tier": None, "outcome": "response"},
+    ]
+
+
+def test_connection_error_is_retried_once(monkeypatch) -> None:
+    client, requests, _ = _transport_client(
+        monkeypatch, [httpx.ConnectError("refused"), _ok()]
+    )
+
+    result = client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 2
+    assert result.request_controls["request_attempts"][0] == {
+        "service_tier": None,
+        "outcome": "transport_error",
+        "error_type": "APIConnectionError",
+        "status_code": None,
+    }
+
+
+def test_a_second_server_error_is_not_retried_again(monkeypatch) -> None:
+    client, requests, sleeps = _transport_client(
+        monkeypatch, [httpx.Response(500), httpx.Response(502), _ok()]
+    )
+
+    with pytest.raises(openai.InternalServerError) as caught:
+        client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 2
+    assert len(sleeps) == 1
+    assert [
+        item["outcome"] for item in caught.value.request_controls["request_attempts"]
+    ] == ["transport_error", "error"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "error_type"),
+    [
+        (httpx.ReadTimeout("slow"), openai.APITimeoutError),
+        (
+            httpx.Response(400, json={"error": {"message": "bad"}}),
+            openai.BadRequestError,
+        ),
+        (httpx.Response(404), openai.NotFoundError),
+    ],
+    ids=["timeout", "400", "404"],
+)
+def test_timeouts_and_client_errors_are_not_retried(
+    monkeypatch, reply, error_type
+) -> None:
+    client, requests, sleeps = _transport_client(monkeypatch, [reply, _ok()])
+
+    with pytest.raises(error_type):
+        client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 1
+    assert sleeps == []
+
+
+def test_an_invalid_response_is_not_retried(monkeypatch) -> None:
+    invalid = {
+        **_COMPLETION,
+        "choices": [
+            {**_COMPLETION["choices"][0], "message": {"content": '{"verdict": 1}'}}
+        ],
+    }
+    client, requests, sleeps = _transport_client(
+        monkeypatch, [httpx.Response(200, json=invalid), _ok()]
+    )
+
+    with pytest.raises(ValueError):
+        client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 1
+    assert sleeps == []
+
+
+def test_rate_limit_with_a_fallback_tier_is_unchanged_on_the_wire(
+    monkeypatch,
+) -> None:
+    client, requests, sleeps = _transport_client(
+        monkeypatch,
+        [httpx.Response(429), _ok()],
+        service_tier="flex",
+        service_tier_fallback="default",
+    )
+
+    result = client.complete("system", "user", response_format=VerdictResponse)
+
+    assert [json.loads(item.content)["service_tier"] for item in requests] == [
+        "flex",
+        "default",
+    ]
+    assert sleeps == []
+    assert result.request_controls["service_tier_fallback_used"] is True
+    assert result.request_controls["request_attempts"] == [
+        {"service_tier": "flex", "outcome": "rate_limit"},
+        {"service_tier": "default", "outcome": "response"},
+    ]
+
+
+def test_server_error_then_rate_limit_still_falls_back_once(monkeypatch) -> None:
+    client, requests, _ = _transport_client(
+        monkeypatch,
+        [httpx.Response(500), httpx.Response(429), _ok()],
+        service_tier="flex",
+        service_tier_fallback="default",
+    )
+
+    result = client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 3
+    assert result.request_controls["service_tier_fallback_used"] is True
+    assert [
+        item["outcome"] for item in result.request_controls["request_attempts"]
+    ] == ["transport_error", "rate_limit", "response"]
+
+
+def test_a_fallback_server_error_gets_no_second_retry(monkeypatch) -> None:
+    client, requests, _ = _transport_client(
+        monkeypatch,
+        [httpx.Response(500), httpx.Response(429), httpx.Response(500), _ok()],
+        service_tier="flex",
+        service_tier_fallback="default",
+    )
+
+    with pytest.raises(openai.InternalServerError):
+        client.complete("system", "user", response_format=VerdictResponse)
+
+    assert len(requests) == 3
 
 
 @pytest.mark.parametrize(

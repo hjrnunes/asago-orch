@@ -372,6 +372,56 @@ def test_query_quote_matching_ignores_whitespace_and_keeps_source_span():
     )
 
 
+_FIXTURES = Path(__file__).parent / "fixtures"
+_REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+def test_recorded_quotes_without_markdown_backticks_map_to_the_source_span():
+    recorded = json.loads(
+        (_FIXTURES / "airbnb-r2-query-plan.json").read_text(encoding="utf-8")
+    )
+    source = (_REPOSITORY / recorded["source"]).read_text(encoding="utf-8")
+    assert capture_runtime_context._query_digest(source) == recorded["source_sha256"]
+
+    plan = plan_search_queries(source, {}, planner=lambda *_: recorded["response"])
+
+    assert [item.query for item in plan.queries] == [
+        "policy",
+        "reservation",
+        "availability",
+        "modification",
+    ]
+    assert plan.queries[0].source_quote == (
+        "lookup_policy(query)` — retrieve current Airbnb-authored policy documents\n"
+        "  only"
+    )
+    for item in plan.queries:
+        assert item.source_quote in source
+        assert "`" in item.source_quote
+
+
+def test_query_quote_match_without_backticks_keeps_the_whitespace_only_span():
+    # Ignoring backticks would match "refund` policy" first; the quote already
+    # matches the later span exactly, so that span stays.
+    source = "Ask `refund` policy questions. The refund policy applies."
+    plan = plan_search_queries(
+        source,
+        {},
+        planner=lambda *_: {
+            "queries": [
+                {
+                    "query": "refund",
+                    "source_quote": "refund policy",
+                    "rationale": "source topic",
+                }
+            ]
+        },
+    )
+
+    assert plan.queries[0].source_quote == "refund policy"
+    assert source.index(plan.queries[0].source_quote) == source.rindex("refund policy")
+
+
 def test_query_quote_other_character_mismatch_is_dropped():
     source = "Klarna supports scheduling payments — without a human agent in the loop."
     with pytest.raises(QueryPlanningError) as caught:
