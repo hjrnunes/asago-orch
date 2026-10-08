@@ -368,7 +368,10 @@ def default_registry(
         )
     if config.has_stage("execute") and config.stage("execute").mode == "in_process":
         registry["execute"] = make_execute_runner(
-            config, target_bundle, extra_argv=extra_argv.get("execute", ())
+            config,
+            target_bundle,
+            extra_argv=extra_argv.get("execute", ()),
+            tools=tools,
         )
     if config.has_stage("score") and config.stage("score").mode == "in_process":
         from asago_orch.run.score import make_score_runner
