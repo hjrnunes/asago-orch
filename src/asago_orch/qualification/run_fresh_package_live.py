@@ -765,6 +765,7 @@ class _LiveRunCapture:
             tool_revision=self.garak_revision,
             adapter_revision=getattr(args, "adapter_revision", None),
             work=self.capture_dir,
+            template=getattr(args, "template", None),
         )
         self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
@@ -1150,6 +1151,15 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--target", choices=list(LIVE_TARGETS), required=True)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--expected-package-digest")
+    parser.add_argument(
+        "--template",
+        type=Path,
+        default=None,
+        help=(
+            "The adapter's template for this package, compiled earlier by the "
+            "adapt stage; otherwise the launcher compiles the package itself."
+        ),
+    )
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--profile", required=True)
