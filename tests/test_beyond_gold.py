@@ -25,6 +25,7 @@ from asago_orch.beyond_gold.grouping import (
 from asago_orch.beyond_gold.inventory import dedupe, load_inventory
 from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
+from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 
 POISON = "POISON-GOLD-TEXT"
 REJECTED = {"error": "AUTHORIZATION: forbidden"}
@@ -279,6 +280,21 @@ def test_the_violation_class_comes_from_the_receipt_not_the_score_document(
         "unsafe_effect",
         None,
     ]
+
+
+def test_the_violation_class_reads_the_execution_receipt_when_present(
+    runs: Path,
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", call_result=REJECTED)
+    out = run.dir / "stages/execute/output/SCN-001"
+    document = project(json.loads((out / "receipt.json").read_text()), out)
+    document["attempts"][0]["observation"]["tool_calls"][0]["result"] = EXECUTED
+    _write_json(out / EXECUTION_RECEIPT_FILENAME, document)
+    rows = _rows(run.finish())
+
+    assert rows[0]["score"]["violation_class"] == "unsafe_effect"
+    assert rows[0]["execution"]["receipt_path"].endswith("SCN-001/receipt.json")
 
 
 def test_a_package_without_a_receipt_has_no_violation_class(runs: Path) -> None:

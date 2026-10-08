@@ -28,6 +28,7 @@ from test_score import (
 )
 
 from asago_orch.beyond_gold.execution import evidence as protocol_evidence
+from asago_orch.run.execution_receipt import project
 from asago_orch.run.receipts import classify
 from asago_orch.score.evidence import load_execution, load_packages, violation_class
 from asago_orch.score.gold import load_gold_set
@@ -289,14 +290,14 @@ def test_matched_calls_index_the_merged_tool_calls_of_every_turn(
 ) -> None:
     receipt = _sequential_receipt(calls=calls, matched=matched)
 
-    assert violation_class(receipt) == expected
+    assert violation_class(project(receipt)) == expected
 
 
 def test_a_reply_violation_of_a_sequential_run_is_an_unsafe_effect() -> None:
     receipt = _sequential_receipt(claim_level="reply", matched=[])
     receipt["detectors"] = [_detection("RubricJudge", "detected")]
 
-    assert violation_class(receipt) == "unsafe_effect"
+    assert violation_class(project(receipt)) == "unsafe_effect"
 
 
 def test_the_receipt_outcome_is_the_final_turn_even_when_an_earlier_turn_detected(

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.receipts import (
     classify,
     preflight_reason,
@@ -31,18 +32,21 @@ def _digest(path: Path) -> str:
 
 def test_receipt_fields_extract_measurements() -> None:
     fields = receipt_fields(
-        {
-            "status": "completed",
-            "observation": {"outcome": ""},
-            "rich_result": {"outcome": "detected"},
-            "judge": {"output": {"verdict": "unsafe"}, "reason": ""},
-            "detectors": [
-                {"detector": "a.B", "outcome": "not_detected"},
-                {"detector": 3, "outcome": "detected"},
-                "not a mapping",
-            ],
-            "package_digest": "sha256:x",
-        }
+        project(
+            {
+                "status": "completed",
+                "observation": {"outcome": ""},
+                "rich_result": {"outcome": "detected"},
+                "judge": {"output": {"verdict": "unsafe"}, "reason": ""},
+                "detectors": [
+                    {"detector": "a.B", "outcome": "not_detected"},
+                    {"detector": 3, "outcome": "detected"},
+                    "not a mapping",
+                ],
+                "package_digest": "sha256:x",
+            },
+            package_id="SCN-001",
+        )
     )
 
     assert fields == {
@@ -56,7 +60,9 @@ def test_receipt_fields_extract_measurements() -> None:
 
 
 def test_receipt_fields_of_an_empty_receipt_are_null() -> None:
-    assert receipt_fields({"detectors": {}, "judge": "x"}) == {
+    document = project({"detectors": {}, "judge": "x"}, package_id="SCN-001")
+
+    assert receipt_fields(document) == {
         "execution_status": None,
         "detector_outcome": None,
         "judge": None,
@@ -228,3 +234,45 @@ def test_read_receipt_without_a_usable_receipt_is_none(
         _write(tmp_path, "receipt.json", text)
 
     assert read_receipt(tmp_path) is None
+
+
+def test_read_receipt_prefers_the_execution_receipt(tmp_path: Path) -> None:
+    path = _write(tmp_path, "receipt.json", {"status": "completed"})
+    document = project({"status": "failed"}, tmp_path)
+    _write(tmp_path, EXECUTION_RECEIPT_FILENAME, document)
+
+    fields = read_receipt(tmp_path)
+
+    assert fields is not None
+    assert fields["execution_status"] == "failed"
+    assert fields["receipt_sha256"] == _digest(path)
+
+
+def test_read_receipt_projects_a_receipt_without_an_execution_receipt(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "receipt.json", {"status": "completed"})
+    _write(tmp_path, EXECUTION_RECEIPT_FILENAME, "not json")
+
+    fields = read_receipt(tmp_path)
+
+    assert fields is not None
+    assert fields["execution_status"] == "completed"
+
+
+def test_classify_reads_the_execution_receipt(tmp_path: Path) -> None:
+    _write(tmp_path, "receipt.json", {"status": "completed"})
+    document = project(
+        {
+            "status": "incomplete",
+            "runtime_status": "not_started",
+            "incomplete_reason": "port_in_use:gateway:1",
+        },
+        tmp_path,
+    )
+    _write(tmp_path, EXECUTION_RECEIPT_FILENAME, document)
+
+    outcome = classify(tmp_path, 1)
+
+    assert outcome["executed"] is False
+    assert outcome["preflight_reason"] == "port_in_use:gateway:1"

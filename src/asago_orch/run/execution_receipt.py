@@ -76,11 +76,13 @@ def _result(frozen: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _detection(item: Any) -> dict[str, Any] | None:
-    if not isinstance(item, Mapping) or not isinstance(item.get("detector"), str):
+    # A detector without a text name still names offending calls, so it stays.
+    if not isinstance(item, Mapping):
         return None
     matched = _mapping(item.get("results")).get("matched_calls")
+    detector = item.get("detector")
     return {
-        "detector": item["detector"],
+        "detector": detector if isinstance(detector, str) else None,
         "outcome": _text(item.get("outcome")),
         "reason": _text(item.get("reason")),
         "matched_calls": matched if isinstance(matched, list) else None,
@@ -324,6 +326,22 @@ def _read_object(path: Path) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
+def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the attempt that holds a package's measurement, or an empty one.
+
+    Today's tools make one attempt per package; readers measure the first.
+    """
+
+    attempts = document.get("attempts")
+    return _mapping(attempts[0]) if isinstance(attempts, list) and attempts else {}
+
+
+def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
+    """Return the written ``execution-receipt.json``, or None when it is unusable."""
+
+    return _read_object(package_dir / EXECUTION_RECEIPT_FILENAME)
+
+
 def load_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
     """Return the package's execution receipt, or None without any receipt.
 
@@ -331,7 +349,7 @@ def load_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
     its document is projected in memory, so every reader sees one shape.
     """
 
-    written = _read_object(package_dir / EXECUTION_RECEIPT_FILENAME)
+    written = read_execution_receipt(package_dir)
     if written is not None:
         return written
     frozen = _read_object(package_dir / FROZEN_RECEIPT_FILENAME)
@@ -364,7 +382,9 @@ __all__ = [
     "EXECUTION_RECEIPT_FILENAME",
     "FROZEN_RECEIPT_FILENAME",
     "SCHEMA_VERSION",
+    "first_attempt",
     "load_execution_receipt",
     "project",
+    "read_execution_receipt",
     "write_execution_receipt",
 ]
