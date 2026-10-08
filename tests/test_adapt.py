@@ -1,0 +1,310 @@
+"""Offline tests for the adapt stage."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+
+import pytest
+from adapt_support import (
+    GAP_RECORD,
+    TEMPLATE_FILES,
+    FakeCompile,
+    adapt_config,
+    ledger_with_packages,
+)
+
+from asago_orch.config import ConfigError
+from asago_orch.run.adapt import SUMMARY_FILENAME, make_adapt_runner
+from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.stage_runner import StageFailure
+from asago_orch.run.status import attempt_status, item_succeeded
+
+
+def _setup(tmp_path: Path, packages=("SCN-1", "SCN-2"), **script):
+    config = adapt_config(tmp_path)
+    ledger = ledger_with_packages(config, tmp_path, packages)
+    compile_command = FakeCompile(script)
+    runner = make_adapt_runner(
+        config, None, tools=("garak",), adapter_runner=compile_command
+    )
+    return config, ledger, compile_command, runner
+
+
+def _summary(ledger) -> dict:
+    return json.loads((ledger.stage_output_dir("adapt") / SUMMARY_FILENAME).read_text())
+
+
+def test_each_package_compiles_into_a_template_under_its_tool(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner = _setup(tmp_path)
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    output = ledger.stage_output_dir("adapt")
+    for package in ("SCN-1", "SCN-2"):
+        for name in TEMPLATE_FILES:
+            assert (output / "garak" / package / name).is_file()
+    assert [item["id"] for item in result.items] == ["garak/SCN-1", "garak/SCN-2"]
+    assert all(item["executed"] and item["exit_code"] == 0 for item in result.items)
+    assert result.failure is None
+    assert result.items[0]["template_dir"] == str(output / "garak" / "SCN-1")
+    author = ledger.stage_dir("author") / "output"
+    assert compile_command.commands[0] == [
+        str(config.adapter_for("garak")),
+        "compile",
+        str(author / "SCN-1"),
+        "--out",
+        str(output / "garak" / "SCN-1"),
+    ]
+    assert result.items[0]["argv"] == compile_command.commands[0]
+
+
+def test_the_summary_counts_the_packages_that_compiled(tmp_path: Path) -> None:
+    config, ledger, _, runner = _setup(tmp_path)
+
+    runner.run(config.stage("adapt"), ledger)
+
+    assert _summary(ledger) == {
+        "schema": "asago-orch-adapt-summary-v1",
+        "tools": ["garak"],
+        "counts": {"packages": 2, "executed": 2, "capability_gap": 0, "failed": 0},
+    }
+
+
+def test_the_adapter_runs_with_a_bounded_wait(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner = _setup(tmp_path, ("SCN-1",))
+
+    runner.run(config.stage("adapt"), ledger)
+
+    assert compile_command.options[0]["timeout"] == 120.0
+    assert compile_command.options[0]["capture_output"] is True
+
+
+def test_the_wait_comes_from_the_stage_settings(tmp_path: Path) -> None:
+    config = adapt_config(tmp_path, settings={"item_timeout_s": 7})
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+    compile_command = FakeCompile()
+    runner = make_adapt_runner(config, None, adapter_runner=compile_command)
+
+    runner.run(config.stage("adapt"), ledger)
+
+    assert compile_command.options[0]["timeout"] == 7.0
+
+
+def test_a_package_the_adapter_cannot_express_is_a_gap_item(tmp_path: Path) -> None:
+    config, ledger, _, runner = _setup(tmp_path, **{"SCN-2": "gap"})
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    gap = result.items[1]
+    assert gap["id"] == "garak/SCN-2"
+    assert gap["kind"] == "capability_gap"
+    assert gap["tool"] == "garak"
+    assert gap["exit_code"] == 3
+    assert gap["executed"] is False
+    assert gap["gap"] == {**GAP_RECORD, "scenario_id": "SCN-2"}
+    assert item_succeeded(gap) is False
+    assert result.failure is None
+    written = ledger.stage_output_dir("adapt") / "garak" / "SCN-2"
+    assert json.loads((written / "capability-gap.json").read_text()) == gap["gap"]
+    assert [path.name for path in written.iterdir()] == ["capability-gap.json"]
+
+
+def test_a_stage_of_gaps_alone_still_succeeds(tmp_path: Path) -> None:
+    config, ledger, _, runner = _setup(tmp_path, **{"SCN-1": "gap", "SCN-2": "gap"})
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    assert result.failure is None
+    assert attempt_status(None, None, result.items, False) == "succeeded"
+    assert _summary(ledger)["counts"] == {
+        "packages": 2,
+        "executed": 0,
+        "capability_gap": 2,
+        "failed": 0,
+    }
+
+
+def test_an_adapter_error_fails_its_item_and_removes_partial_output(
+    tmp_path: Path,
+) -> None:
+    config, ledger, _, runner = _setup(tmp_path, **{"SCN-2": "error"})
+
+    with pytest.raises(StageFailure) as raised:
+        runner.run(config.stage("adapt"), ledger)
+
+    result = raised.value.result
+    failed = result.items[1]
+    assert failed["exit_code"] == 1
+    assert failed["executed"] is False
+    assert failed["failure_reason"] == "adapter exited 1: package cannot be loaded"
+    assert result.failure.kind == "item_failures"
+    assert result.failure.fields["failed_ids"] == ["garak/SCN-2"]
+    assert not (ledger.stage_output_dir("adapt") / "garak" / "SCN-2").exists()
+    assert attempt_status(
+        {"kind": "item_failures"}, None, list(result.items), False
+    ) == ("partial")
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        ("missing-binary", "adapter could not start"),
+        ("timeout", "adapter timed out after 120s"),
+        ("gap-unreadable", "adapter exited 3 without a capability-gap record"),
+        ("silent", "adapter wrote no bundle.json"),
+    ],
+)
+def test_an_item_that_cannot_produce_a_template_fails(
+    tmp_path: Path, mode: str, reason: str
+) -> None:
+    config, ledger, _, runner = _setup(tmp_path, ("SCN-1",), **{"SCN-1": mode})
+
+    with pytest.raises(StageFailure) as raised:
+        runner.run(config.stage("adapt"), ledger)
+
+    item = raised.value.result.items[0]
+    assert item["executed"] is False
+    assert item["failure_reason"].startswith(reason)
+    assert item_succeeded(item) is False
+
+
+def test_a_template_that_names_a_missing_file_fails(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner = _setup(tmp_path, ("SCN-1",))
+    original = compile_command._write
+
+    def drop_run_template(out: Path) -> None:
+        original(out)
+        (out / "run.template.json").unlink()
+
+    compile_command._write = drop_run_template
+
+    with pytest.raises(StageFailure) as raised:
+        runner.run(config.stage("adapt"), ledger)
+
+    assert (
+        raised.value.result.items[0]["failure_reason"]
+        == "bundle.json names run.template.json, which the adapter did not write"
+    )
+
+
+def test_a_bundle_hosted_differently_from_the_config_fails(tmp_path: Path) -> None:
+    config = adapt_config(tmp_path)
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+    runner = make_adapt_runner(
+        config,
+        None,
+        tools=("garak",),
+        adapter_runner=FakeCompile(target_mode="tool_hosted"),
+    )
+
+    with pytest.raises(StageFailure) as raised:
+        runner.run(config.stage("adapt"), ledger)
+
+    assert raised.value.result.items[0]["failure_reason"] == (
+        "bundle.json target_mode is 'tool_hosted'; tools.garak.target_mode is "
+        "'orch_hosted'"
+    )
+
+
+def test_only_package_directories_are_compiled(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner = _setup(tmp_path, ("SCN-1",))
+    (ledger.stage_dir("author") / "output" / "SCN-5.blocked.json").write_text("{}")
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    assert [item["id"] for item in result.items] == ["garak/SCN-1"]
+    assert len(compile_command.commands) == 1
+
+
+def test_a_stage_with_no_packages_succeeds_with_an_empty_summary(
+    tmp_path: Path,
+) -> None:
+    config, ledger, _, runner = _setup(tmp_path, ())
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    assert result.items == ()
+    assert _summary(ledger)["counts"]["packages"] == 0
+
+
+def test_an_interruption_returns_the_items_so_far(tmp_path: Path) -> None:
+    config, ledger, _, runner = _setup(tmp_path, **{"SCN-2": "interrupt"})
+
+    with pytest.raises(StageFailure) as raised:
+        runner.run(config.stage("adapt"), ledger)
+
+    assert raised.value.interrupted is not None
+    assert [item["id"] for item in raised.value.result.items] == ["garak/SCN-1"]
+    assert isinstance(raised.value.interrupted, StageInterrupted)
+
+
+def test_every_selected_tool_gets_its_own_directory(tmp_path: Path) -> None:
+    config = adapt_config(tmp_path)
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+    compile_command = FakeCompile()
+    runner = make_adapt_runner(
+        config, None, tools=("garak", "garak"), adapter_runner=compile_command
+    )
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    assert [item["id"] for item in result.items] == ["garak/SCN-1"]
+
+
+def test_the_stage_accepts_no_stage_arguments(tmp_path: Path) -> None:
+    config = adapt_config(tmp_path)
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+    runner = make_adapt_runner(config, None, extra_argv=["--x"])
+
+    with pytest.raises(ConfigError, match="adapt stage accepts no --stage-arg"):
+        runner.run(config.stage("adapt"), ledger)
+
+
+def test_the_stage_must_read_author(tmp_path: Path) -> None:
+    config = adapt_config(tmp_path)
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+    stage = config.stage("adapt")
+    unread = type(stage)(**{**stage.__dict__, "reads": ()})
+
+    with pytest.raises(ConfigError, match="adapt stage must read 'author'"):
+        make_adapt_runner(config, None).run(unread, ledger)
+
+
+def test_the_selection_falls_back_to_the_configured_default(tmp_path: Path) -> None:
+    config = adapt_config(tmp_path)
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+
+    result = make_adapt_runner(config, None, adapter_runner=FakeCompile()).run(
+        config.stage("adapt"), ledger
+    )
+
+    assert [item["tool"] for item in result.items] == ["garak"]
+
+
+def test_the_plan_names_one_command_per_tool(tmp_path: Path) -> None:
+    config, ledger, _, runner = _setup(tmp_path)
+
+    (planned,) = runner.plan(config.stage("adapt"), ledger)
+
+    author = ledger.stage_dir("author") / "output"
+    out = ledger.stage_dir("adapt") / "output"
+    assert shlex.split(planned) == [
+        str(config.adapter_for("garak")),
+        "compile",
+        str(author.absolute() / "<SCN-ID>"),
+        "--out",
+        str(out.absolute() / "garak" / "<SCN-ID>"),
+    ]
+
+
+def test_the_fingerprint_names_the_tools_and_their_adapters(tmp_path: Path) -> None:
+    config, _, _, runner = _setup(tmp_path)
+
+    assert runner.fingerprint_inputs(config.stage("adapt")) == {
+        "tools": {
+            "garak": {"adapter": "asago-bundle-garak", "target_mode": "orch_hosted"}
+        }
+    }
+    assert runner.fingerprint_repositories == ("consumer",)

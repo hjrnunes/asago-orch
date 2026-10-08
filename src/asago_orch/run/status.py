@@ -25,6 +25,37 @@ EXIT_FAILED = 1
 EXIT_PARTIAL = 3
 
 
+CAPABILITY_GAP = "capability_gap"
+
+
+def is_capability_gap(item: Mapping[str, Any]) -> bool:
+    """Return whether a tool cannot express the item's package.
+
+    A gap is neither a success nor a failure: no stage status, failure
+    signature, or loop-guard count follows from it.
+    """
+
+    return item.get("kind") == CAPABILITY_GAP
+
+
+def item_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, int] | None:
+    """Return the executed, gap, and failed item counts, or None without a gap.
+
+    A stage without gap items keeps the record it always had.
+    """
+
+    if not any(is_capability_gap(item) for item in items):
+        return None
+    gaps = sum(is_capability_gap(item) for item in items)
+    executed = sum(item_succeeded(item) for item in items)
+    skipped = sum(item.get("status") == "skipped" for item in items)
+    return {
+        "executed": executed,
+        CAPABILITY_GAP: gaps,
+        "failed": len(items) - executed - gaps - skipped,
+    }
+
+
 def item_succeeded(item: Mapping[str, Any]) -> bool:
     """Return whether one recorded stage item produced its output.
 

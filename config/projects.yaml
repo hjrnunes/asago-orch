@@ -73,12 +73,20 @@ tools:
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
     interpreter_env: ASAGO_ORCH_GARAK_PYTHON
+    # The consumer executable that compiles a package into a Garak template
+    # (a bare name sits beside the consumer interpreter), and who hosts the
+    # target: orch starts it and the gateway (orch_hosted).
+    adapter: asago-bundle-garak
+    target_mode: orch_hosted
     note: >-
       Execute runs this revision through the consumer's Garak adapter
       (asago-bundle-garak): IndirectInjection with conversation_source for a
       single-turn package, SequentialInjection for a sequential one. Garak pins
       openai>=2.0,<3.0, so a shared environment downgrades the producer's
       openai 3.x.
+
+# The tools a run uses when `--tool` names none; each needs an adapter.
+default_tools: [garak]
 
 # Shared contracts. Each endpoint names the contract's root directory in its
 # repository and the lock inside it. Doctor compares every file that either
@@ -282,15 +290,28 @@ stages:
       - "{profile}"
     summary: Author target-free artifacts from the generated handoff.
 
+  # Runs each selected tool's consumer adapter (`tools.<id>.adapter`) once per
+  # author package and writes the tool's template to
+  # `output/<tool>/<SCN-ID>/`. A package the tool cannot express becomes a
+  # `capability_gap` item, which neither fails the stage nor runs in execute.
+  - id: adapt
+    owner: orch
+    mode: in_process
+    reads: [author]
+    settings:
+      item_timeout_s: 120
+    summary: Compile every authored package into the selected tool's template.
+
   # Runs the orch qualification module once per author package
-  # (`<SCN-ID>/manifest.json`). The launcher starts and stops the gateway and
-  # target itself. The model profiles file remains in the producer checkout.
+  # (`<SCN-ID>/manifest.json`) with the template adapt wrote for it. The
+  # launcher starts and stops the gateway and target itself. The model
+  # profiles file remains in the producer checkout.
   # Garak's detectors run in the generation process: ToolCallCondition decides
   # command_attempt packages, and RubricJudge decides reply packages.
   - id: execute
     owner: orch
     mode: in_process
-    reads: [author]
+    reads: [author, adapt]
     settings:
       launcher: asago_orch.qualification.run_fresh_package_live
       profile: gemma4-oc

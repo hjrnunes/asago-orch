@@ -24,6 +24,11 @@ CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess"})
+TARGET_MODE_ORCH_HOSTED = "orch_hosted"
+TARGET_MODE_TOOL_HOSTED = "tool_hosted"
+TARGET_MODES = (TARGET_MODE_ORCH_HOSTED, TARGET_MODE_TOOL_HOSTED)
+# The tool a configuration with an ``adapt`` stage uses when it names none.
+DEFAULT_TOOL = "garak"
 TARGET_INPUT_KEYS = (
     "use_case",
     "risk_extraction",
@@ -103,6 +108,11 @@ class Tool:
     checkout: Path | None = None
     checkout_env: str | None = None
     ref: str = ""
+    # The consumer executable that compiles a package for this tool: a bare
+    # name sits beside the consumer interpreter. Empty for a tool with none.
+    adapter: str = ""
+    # Who hosts the target: orch (``orch_hosted``) or the tool itself.
+    target_mode: str = ""
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -500,6 +510,8 @@ class ProjectsConfig:
     safe_gateway_port: int
     gateway_config_name: str
     generation_model: str
+    # None when the document names no default; ``select_tools`` then decides.
+    default_tools: tuple[str, ...] | None = None
 
     def repository(self, key: str) -> Repository:
         try:
@@ -536,6 +548,45 @@ class ProjectsConfig:
         if not garak.revision:
             raise ConfigError(f"{stage} requires tools.garak.revision")
         return garak
+
+    def select_tools(self, flags: Sequence[str]) -> tuple[str, ...]:
+        """Return the tools a run uses: flags, else the default, else Garak.
+
+        Duplicates collapse and order is kept. A configuration with neither a
+        ``default_tools`` list nor an ``adapt`` stage selects nothing, which
+        keeps run records of such a configuration as they were.
+        """
+
+        if flags:
+            chosen = tuple(dict.fromkeys(flags))
+        elif self.default_tools is not None:
+            chosen = self.default_tools
+        elif self.has_stage("adapt"):
+            chosen = (DEFAULT_TOOL,)
+        else:
+            return ()
+        for key in chosen:
+            self.adapter_tool(key)
+        return chosen
+
+    def adapter_tool(self, key: str) -> Tool:
+        """Return a configured tool that has an adapter, or raise."""
+
+        tool = self.tools.get(key)
+        if tool is None:
+            known = ", ".join(sorted(k for k, t in self.tools.items() if t.adapter))
+            raise ConfigError(f"unknown tool '{key}' (tools with an adapter: {known})")
+        if not tool.adapter:
+            raise ConfigError(f"tool '{key}' has no adapter")
+        return tool
+
+    def adapter_for(self, key: str) -> Path:
+        """Return the adapter executable of a tool."""
+
+        adapter = Path(self.adapter_tool(key).adapter)
+        if adapter.is_absolute():
+            return adapter
+        return self.repository("consumer").interpreter.parent / adapter
 
     def interpreter_for(self, key: str) -> str:
         """Resolve a ``{python:key}`` placeholder for a repository or a tool."""
@@ -838,7 +889,21 @@ def load_config(
         safe_gateway_port=_safe_gateway_port(document),
         gateway_config_name=_gateway_config_name(document),
         generation_model=_required_text(document, "generation_model"),
+        default_tools=_load_default_tools(document.get("default_tools"), tools),
     )
+
+
+def _load_default_tools(raw: Any, tools: Mapping[str, Tool]) -> tuple[str, ...] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(key, str) for key in raw):
+        raise ConfigError("default_tools must be a list of tool ids")
+    for key in raw:
+        if key not in tools:
+            raise ConfigError(f"default_tools names unknown tool '{key}'")
+        if not tools[key].adapter:
+            raise ConfigError(f"default_tools names tool '{key}', which has no adapter")
+    return tuple(dict.fromkeys(raw))
 
 
 def _required_text(document: Mapping[str, Any], key: str) -> str:
@@ -1065,8 +1130,32 @@ def _load_tools(
             ),
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
+            adapter=_tool_adapter(entry, where),
+            target_mode=_tool_target_mode(entry, where),
         )
     return tools
+
+
+def _tool_adapter(entry: Mapping[str, Any], where: str) -> str:
+    if "adapter" not in entry:
+        return ""
+    adapter = entry["adapter"]
+    if not isinstance(adapter, str) or not adapter.strip():
+        raise ConfigError(f"{where}.adapter must be a non-empty string")
+    return adapter
+
+
+def _tool_target_mode(entry: Mapping[str, Any], where: str) -> str:
+    if "target_mode" not in entry:
+        return TARGET_MODE_ORCH_HOSTED if "adapter" in entry else ""
+    if "adapter" not in entry:
+        raise ConfigError(f"{where}.target_mode requires an adapter")
+    mode = entry["target_mode"]
+    if mode not in TARGET_MODES:
+        raise ConfigError(
+            f"{where}.target_mode must be {' or '.join(TARGET_MODES)}, got {mode!r}"
+        )
+    return mode
 
 
 def _tool_path(
