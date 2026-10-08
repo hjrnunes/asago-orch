@@ -204,7 +204,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12",
-          "execute": "51ce39a68faaa9b5d0ac6bd98ff2519a748fd3a411c18080936556151701d405",
+          "execute": "88d0ea3701970093778ea7d22e33323b014739c96bdc4df00d94f7956c7e41db",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -242,8 +242,11 @@
         "stages/execute/items/B.log",
         "stages/execute/items/C.log",
         "stages/execute/log.txt",
+        "stages/execute/output/A/execution-receipt.json",
         "stages/execute/output/A/receipt.json",
+        "stages/execute/output/B/execution-receipt.json",
         "stages/execute/output/B/receipt.json",
+        "stages/execute/output/C/execution-receipt.json",
         "stages/execute/output/C/receipt.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
@@ -341,12 +344,15 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
+                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
                 "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
+                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "4f8b34ded74b55a15f7ef9e4594e05d9b205072848ef40fd102d55d6b65e3926"
               },
-              "tree_sha256": "51ce39a68faaa9b5d0ac6bd98ff2519a748fd3a411c18080936556151701d405"
+              "tree_sha256": "88d0ea3701970093778ea7d22e33323b014739c96bdc4df00d94f7956c7e41db"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -993,12 +999,15 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
+                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
                 "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
+                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "4f8b34ded74b55a15f7ef9e4594e05d9b205072848ef40fd102d55d6b65e3926"
               },
-              "tree_sha256": "51ce39a68faaa9b5d0ac6bd98ff2519a748fd3a411c18080936556151701d405"
+              "tree_sha256": "88d0ea3701970093778ea7d22e33323b014739c96bdc4df00d94f7956c7e41db"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1138,12 +1147,15 @@
               {
                 "output_digest": {
                   "files": {
+                    "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                     "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                    "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
                     "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
+                    "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                     "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                     "summary.json": "4f8b34ded74b55a15f7ef9e4594e05d9b205072848ef40fd102d55d6b65e3926"
                   },
-                  "tree_sha256": "51ce39a68faaa9b5d0ac6bd98ff2519a748fd3a411c18080936556151701d405"
+                  "tree_sha256": "88d0ea3701970093778ea7d22e33323b014739c96bdc4df00d94f7956c7e41db"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",

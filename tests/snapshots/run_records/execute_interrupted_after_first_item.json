@@ -195,6 +195,7 @@
         "stages/execute/items/A.log",
         "stages/execute/items/B.log",
         "stages/execute/log.txt",
+        "stages/execute/output/A/execution-receipt.json",
         "stages/execute/output/A/receipt.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
@@ -727,9 +728,10 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
+                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
               },
-              "tree_sha256": "0d95bd52233c05248b2509995b81b253466827ab009e79665d1bc255bd2c074d"
+              "tree_sha256": "2930b7dbde00564ce899eaf1f48c80e64ee767dbfb5155589e4bcb1c2e550e8b"
             },
             "owner": "orch",
             "reused_from": null,

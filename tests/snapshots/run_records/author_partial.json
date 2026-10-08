@@ -197,7 +197,7 @@
         "read_tree_sha256": {
           "author": "a91e494562ca1029d02872e1b139e0d777c3a285f7328698ef3a7705e1f48eab",
           "discover": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12",
-          "execute": "1a04a818ea1a98ab109bd8721ad0ca1ca3926adf6d9dc25b0c42409d04dbf578",
+          "execute": "2ddce5e891d7487edb8a69988bcdecd5f2f58e2df8e1630b62543b6675206999",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -227,7 +227,9 @@
         "stages/execute/items/A.log",
         "stages/execute/items/C.log",
         "stages/execute/log.txt",
+        "stages/execute/output/A/execution-receipt.json",
         "stages/execute/output/A/receipt.json",
+        "stages/execute/output/C/execution-receipt.json",
         "stages/execute/output/C/receipt.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
@@ -340,11 +342,13 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
+                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "3528b4f51361917e4114ba861e961f6adcc4c6caeeec1d728d898fc3cc042474"
               },
-              "tree_sha256": "1a04a818ea1a98ab109bd8721ad0ca1ca3926adf6d9dc25b0c42409d04dbf578"
+              "tree_sha256": "2ddce5e891d7487edb8a69988bcdecd5f2f58e2df8e1630b62543b6675206999"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -963,11 +967,13 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
+                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "3528b4f51361917e4114ba861e961f6adcc4c6caeeec1d728d898fc3cc042474"
               },
-              "tree_sha256": "1a04a818ea1a98ab109bd8721ad0ca1ca3926adf6d9dc25b0c42409d04dbf578"
+              "tree_sha256": "2ddce5e891d7487edb8a69988bcdecd5f2f58e2df8e1630b62543b6675206999"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1106,11 +1112,13 @@
               {
                 "output_digest": {
                   "files": {
+                    "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
                     "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                    "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                     "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                     "summary.json": "3528b4f51361917e4114ba861e961f6adcc4c6caeeec1d728d898fc3cc042474"
                   },
-                  "tree_sha256": "1a04a818ea1a98ab109bd8721ad0ca1ca3926adf6d9dc25b0c42409d04dbf578"
+                  "tree_sha256": "2ddce5e891d7487edb8a69988bcdecd5f2f58e2df8e1630b62543b6675206999"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",

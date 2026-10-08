@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from jsonschema import Draft202012Validator
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 
@@ -18,10 +19,17 @@ from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
+from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 
 TARGET = "klarna"
+_EXECUTION_RECEIPT_SCHEMA = json.loads(
+    (
+        Path(__file__).resolve().parents[1]
+        / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+    ).read_text(encoding="utf-8")
+)
 
 
 def _write_bundle(root: Path) -> None:
@@ -319,6 +327,40 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
     }
     assert summary["failed_ids"] == []
     assert [item["id"] for item in summary["items"]] == ["SCN-001", "SCN-002"]
+
+
+def test_execute_writes_a_valid_execution_receipt_beside_each_receipt(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    receipt = _receipt(
+        "SCN-001",
+        package_digest="a" * 64,
+        runtime_status="completed",
+        observation={"outcome": "detected", "claim_level": "reply"},
+    )
+    behaviors = {
+        "SCN-001": receipt,
+        "SCN-002": ("preflight", {"reason": "capability_gap"}),
+        "SCN-003": ("raw_receipt", "not json"),
+    }
+
+    _runner(
+        config, ledger, ("SCN-001", "SCN-002", "SCN-003"), calls, behaviors
+    ).execute()
+
+    output = ledger.stage_output_dir("execute")
+    written = json.loads(
+        (output / "SCN-001" / EXECUTION_RECEIPT_FILENAME).read_text(encoding="utf-8")
+    )
+    assert written == project(receipt, (output / "SCN-001").resolve())
+    assert (
+        list(Draft202012Validator(_EXECUTION_RECEIPT_SCHEMA).iter_errors(written)) == []
+    )
+    assert not (output / "SCN-002" / EXECUTION_RECEIPT_FILENAME).exists()
+    assert not (output / "SCN-003" / EXECUTION_RECEIPT_FILENAME).exists()
 
 
 def test_execute_records_missing_receipt_fields_as_null(tmp_path: Path) -> None:

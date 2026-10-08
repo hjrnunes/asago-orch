@@ -3,7 +3,8 @@
 The hub finds every package the author stage wrote and runs its qualification
 launcher once per package. The launcher owns preflight, the gateway and target
 lifecycle, Garak generation, detection, and the receipt; this module composes
-its command lines, records each attempt, and summarizes the receipts.
+its command lines, writes each receipt's ``execution-receipt-v1`` projection
+beside it, records each attempt, and summarizes the receipts.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.discover import _setting
+from asago_orch.run.execution_receipt import write_execution_receipt
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
@@ -300,6 +302,7 @@ class ExecuteRunner(StageDefaults):
             "package_dir": str(package),
             "run_dir": str(run_dir),
         }
+        write_execution_receipt(run_dir)
         record.update(classify(run_dir, exit_code))
         return record
 
