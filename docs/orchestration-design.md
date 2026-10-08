@@ -8,7 +8,7 @@ pipeline boundary without taking ownership of component semantics.
 The configured pipeline is:
 
 ```text
-discover → generate → author → execute → score
+discover → generate → author → adapt → execute → score
 ```
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
@@ -25,7 +25,25 @@ target. It keeps `discovery/` and `capture/` evidence and publishes top-level
 settings are stage configuration.
 `generate` invokes the producer. `author` invokes the consumer once per
 sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
-file. `execute` and `score` belong to the hub.
+file. `adapt`, `execute`, and `score` belong to the hub.
+
+`adapt` is an in-process runner that compiles each author package into the
+selected tool's template. For each package and selected tool it runs the
+consumer's adapter (`tools.<id>.adapter`, a bare name resolved beside the
+consumer interpreter) as `<adapter> compile <package> --out
+stages/adapt/output/<tool>/<SCN-ID>`, in directory-name order, with a per-item
+timeout (`item_timeout_s`, default 120 s). Exit 0 must leave `bundle.json`
+and the template files it names, and the bundle's `target_mode` must equal
+`tools.<id>.target_mode` (`orch_hosted` or `tool_hosted`). Exit 3 is a
+capability gap: the tool cannot express the package. The adapter prints the
+gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
+directory and records a `capability_gap` item. Any other exit, a missing
+adapter, a timeout, or an unusable template fails the item and removes its
+partial output. The stage writes `summary.json` with the counts of packages,
+executed, `capability_gap`, and failed items. Selection of the tool comes from
+`--tool` (repeatable, `run` and `plan`), then `default_tools` in the
+configuration, then `garak` when the configuration has an `adapt` stage; the
+selection lands in `run.json` `tools`.
 
 `execute` is an in-process runner that invokes the orch
 `asago_orch.qualification.run_fresh_package_live` module once per author
@@ -50,6 +68,19 @@ with per-item records and counts by execution status and detector outcome. If
 any package has no receipt, it records `failure.kind=item_failures`; the stage
 is `partial` when at least one package executed and `failed` when none did.
 Zero packages is a success with an empty summary.
+
+When `execute` reads `adapt` (the shipped configuration), it passes the
+launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
+instantiates that template instead of compiling the package itself. Execute
+runs one tool and refuses a `tool_hosted` tool. A package whose adapt item is
+a capability gap becomes an `execute` item `{id, tool, kind: capability_gap,
+executed: false, gap}`: no launcher runs, no service starts, and no run
+directory exists for it. A package with neither a template nor a gap record
+(its adapt item failed) is an item failure that names the missing template.
+`summary.json` adds `counts.capability_gap`; the other counts keep their
+meaning, with a gap neither executed nor failed. A configuration whose
+`execute` does not read `adapt` keeps the launcher compile and the earlier
+summary.
 
 After the launcher returns, execute projects `receipt.json`
 (`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
@@ -147,13 +178,17 @@ The hub writes `run.json` and `stage.json` atomically. A stage record keeps its
 resolved command, declared inputs, output tree digest, timing, status, and
 typed failure. Foreach stages record each item as `{id, argv, exit_code,
 log_path}` and continue after item failures; `execute` items add receipt
-fields and `executed`.
+fields and `executed`. An item with `kind: capability_gap` (adapt and
+execute) is neither a success nor a failure. When any item is a gap, the stage
+record adds `counts: {executed, capability_gap, failed}`, and `run` prints them
+beside the status (`succeeded    execute (1 executed, 2 capability gaps)`).
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. An item-based stage (a foreach
 stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
 least one item succeeds and at least one fails, and `failed` when every item
-fails. A foreach item succeeds with exit code 0; an `execute` item succeeds
+fails; capability-gap items count toward neither side, so a stage of gaps
+alone is `succeeded`. A foreach item succeeds with exit code 0; an `execute` item succeeds
 when it produced a readable receipt. Zero items keeps the earlier behavior:
 foreach fails with `no_items`, and `execute` succeeds. A `partial` record
 carries the same `failure` (`kind=item_failures`, `failed_ids`,
@@ -221,6 +256,18 @@ reader that needs v4 (`ReuseCheck.reader`). `--from execute` and
 before: execute reads the saved packages, and score reads any handoff version.
 A handoff that names no `schema_version` is left to the author stage.
 
+A source run saved before the `adapt` stage has no `adapt` record. Resume
+treats the missing stage by what the new run does with it:
+
+- `--from adapt` copies the stages before it and runs `adapt`, `execute`, and
+  `score`.
+- `--from score` copies the stages before it, leaves `adapt` `not_attempted`
+  with the run note `stage 'adapt' not attempted: source run predates adapt`,
+  and omits `adapt` from the reused `execute` record's inputs.
+- `--from execute` fails because `execute` reads `adapt`: `cannot reuse stage
+  'adapt': the source run predates it and 'execute' reads it; use --from adapt
+  --reuse <run>`.
+
 ## Stage coverage
 
 `run --coverage` is opt-in and changes nothing when absent. It wraps the
@@ -255,8 +302,9 @@ the README section "Stage coverage" for usage.
 An in-process stage is a `StageRunner` (`src/asago_orch/run/stage_runner.py`).
 The caller of `RunRunner` passes a registry that maps each in-process stage id
 to its runner; `RunRunner` builds none. `asago_orch.__main__.default_registry`
-builds the registry for the command line: `discover`, plus `execute` and
-`score` when the configuration runs them in process. A stage with no entry in
+builds the registry for the command line: `discover`, plus `adapt` when the
+configuration declares it, and `execute` and `score` when the configuration
+runs them in process. A stage with no entry in
 the registry is recorded as `blocked` with `failure.kind=missing_runner`.
 
 A runner declares every hook the run loop uses, or inherits the
@@ -303,7 +351,10 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 - The owner repository's commit, dirty flag, and dirty-worktree diff digest.
 - For an in-process stage that runs other repositories' code (`execute`), the
   same state for each of those repositories (producer and target) and the
-  configured tool revisions.
+  configured tool revisions. `adapt` runs the consumer's adapter, so it
+  declares the consumer, and it fingerprints each selected tool with its
+  adapter name and target mode. `execute` adds the selected tool when it reads
+  `adapt`.
 - For a stage that reuses saved files from the `--reuse` source run (`score`,
   when it judges reply probes), the tree digest of the verified copy. Without
   such a copy, the fingerprint keeps its earlier form.
@@ -321,6 +372,14 @@ exit code exists; foreach and `execute` item failures include their sorted
 failed item ids and exit codes.
 The hub scans `runs/*/stages/*/stage.json`, ignores unreadable or historical
 records, and counts only executed `failed` and `partial` attempts.
+
+Adding `adapt` changes the `execute` fingerprint once, for every run:
+`execute` now reads `adapt`, so its fingerprint hashes the `adapt` output
+digest and the selected tool. An `execute` failure recorded before that change
+no longer matches the new fingerprint, so the loop guard starts counting again
+from zero. The `score` fingerprint keeps its form (`score` reads the same four
+stages). A configuration whose `execute` does not read `adapt` keeps every
+fingerprint it had.
 
 If two earlier failed or partial attempts share a fingerprint and failure
 signature, the next attempt is recorded as `blocked` with `failure.kind` set

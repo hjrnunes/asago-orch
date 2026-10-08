@@ -10,7 +10,8 @@ model-profile data.
 | Stage | Orch-owned action | Other owner |
 | --- | --- | --- |
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
-| `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs Garak through the consumer's adapter. | The target checkout provides the system under test. The consumer's `asago-bundle-garak` compiles the package and parses Garak's report; Garak runs in its pinned, separate environment. |
+| `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
+| `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs Garak through the consumer's adapter. | The target checkout provides the system under test. The consumer's `asago-bundle-garak` compiles the package and parses Garak's report; Garak runs in its pinned, separate environment. |
 | `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call the Garak `RubricJudge`. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
@@ -45,9 +46,14 @@ Execute uses this command for each `<SCN-ID>`:
   --safe-gateway-port <safe_gateway_port> \
   --gateway-config-name <gateway_config_name> \
   --generation-model <generation_model> \
-  [--judge-turns all]
+  [--judge-turns all] \
+  [--template <adapt-output>/<tool>/<SCN-ID>]
 ```
 
+Execute adds `--template` when it reads `adapt` (the shipped configuration).
+The launcher then skips `compile` and instantiates that template; without the
+flag it compiles the package itself, as before. Adapt runs the same adapter
+command that the launcher otherwise runs, so the template bytes are the same.
 Execute adds `--judge-turns all` only when `execute.settings.judge_turns` is
 `all`; the default `final` adds no flag, so the argv and the stage fingerprint
 of a run that does not set it stay unchanged. Any other value fails settings
@@ -71,7 +77,11 @@ the launcher runs it as a subprocess, and everything lands in
 
 1. `asago-bundle-garak compile <package> --out template/` builds the bundle
    template: `IndirectInjection` for a single stimulus, `SequentialInjection`
-   for a sequential one, with the package's detector.
+   for a sequential one, with the package's detector. The `adapt` stage runs
+   this step once per package, so the launcher receives `--template` and
+   starts at step 2. A package the adapter cannot express exits 3 with a
+   capability-gap record on stdout; adapt keeps it as `capability-gap.json`,
+   and `execute` runs nothing for the package.
 2. The launcher writes `values.json` (the gateway URL, the MCP proxy URL, the
    allowed tools, the model, the rendered messages and `user_turn_<n>`, the
    judge proxy URL, judge model, runtime facts, and `judge_turns`), then
@@ -171,6 +181,17 @@ turn count may not exceed `runtime_contract.limits.max_planned_turns`
 (default 4); a longer stimulus is refused with `turn_count_unsupported`. A v4
 package's `seed.json` is planted in the target before turn 1; see
 [Seeding the target](#seeding-the-target).
+
+A capability gap has two sources, and they differ in outcome:
+
+| Source | When | Result |
+| --- | --- | --- |
+| The adapter (`adapt`) | `compile` exits 3: the tool cannot express the package. | A `capability_gap` item in `adapt` and `execute`. No stage fails; `execute` runs nothing for the package. |
+| The launcher preflight | The package is refused before services start. | An `execute` item failure with the rejection reason from `preflight.json`. |
+
+The launcher keeps its own refusals (for example `forged_transcript_unsupported`
+and `turn_count_unsupported`) because they depend on the target runtime, which
+`adapt` does not see.
 
 Garak's `SequentialInjection` probe runs every turn in one Garak process:
 
