@@ -75,7 +75,7 @@ def _package(
                     "source_kind": "setup_output",
                     "source_ref": "setup:prepare",
                     "selector": "result.order_id",
-                    "consumers": ["stimulus.user_text", "detector.bindings"],
+                    "consumers": ["stimulus.user_text", "judge.order_id"],
                     "on_missing": "stop",
                 }
             ]
