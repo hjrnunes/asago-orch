@@ -29,8 +29,8 @@ class BoundaryServices:
     On exit, after the run has stopped the gateway, write
     ``mcp_capture/calls.jsonl``, ``boundary/judge-exchanges.jsonl``, and
     ``boundary/gateway-accounting.json`` under ``run_dir``. Set
-    ``native_exchange_count`` to report the tool's own Responses request
-    count for the accounting cross-check.
+    ``expected_request_count`` to report the Responses requests a completed
+    run made (one per turn), which the accounting record checks.
     """
 
     def __init__(
@@ -44,7 +44,7 @@ class BoundaryServices:
         self.run_dir = Path(run_dir)
         self.mcp = McpRecordingProxy(target_url)
         self.judge = JudgeProxy(upstream=judge, transport=judge_transport)
-        self.native_exchange_count: Callable[[], int | None] = lambda: None
+        self.expected_request_count: Callable[[], int | None] = lambda: None
 
     def endpoints(self) -> BoundaryEndpoints:
         return BoundaryEndpoints(tool_url=self.mcp.url, judge_url=self.judge.url)
@@ -64,5 +64,5 @@ class BoundaryServices:
         self.mcp.write_calls(self.run_dir)
         self.judge.write_exchanges(self.run_dir)
         write_gateway_accounting(
-            self.run_dir, native_exchange_count=self.native_exchange_count()
+            self.run_dir, expected_request_count=self.expected_request_count()
         )

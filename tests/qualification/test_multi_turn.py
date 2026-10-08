@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +11,7 @@ import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET, run_package
 
-from asago_orch.qualification import garak_child, run_fresh_package_live
+from asago_orch.qualification import garak_entry, run_fresh_package_live
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 from asago_orch.qualification.frozen_runtime import TurnFailed
 
@@ -212,275 +211,6 @@ def _three_turn_script() -> list[dict[str, Any]]:
     ]
 
 
-def _child_request(
-    tmp_path: Path,
-    stimulus: dict[str, Any] | None = None,
-    detection: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    request: dict[str, Any] = {
-        "garak_checkout": str(tmp_path / "garak"),
-        "garak_revision": fake_garak.PIN,
-        "model": "generation-model",
-        "model_url": "http://127.0.0.1:8321/v1",
-        "tools": [{"type": "mcp", "server_label": "qualification_target"}],
-        "max_output_tokens": 64,
-        "timeout_seconds": 9.0,
-        "stimulus": stimulus or _stimulus(_TURNS),
-    }
-    if detection is not None:
-        request["detection"] = detection
-    return request
-
-
-def _run_child(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    script: list[Any],
-    judge: fake_garak.FakeJudge | None = None,
-    **request: Any,
-) -> tuple[dict[str, Any], fake_garak.ScriptedTarget]:
-    target = fake_garak.ScriptedTarget(script)
-    fake_garak.install(monkeypatch, target)
-    result = garak_child.garak_helper(
-        _child_request(tmp_path, **request),
-        judge_generators={"RubricJudge": judge or fake_garak.FakeJudge()},
-    )
-    return result, target
-
-
-def _context_items(script_entry: dict[str, Any]) -> list[dict[str, Any]]:
-    return [item for item in script_entry["output"] if item["type"] == "mcp_call"]
-
-
-def test_each_turn_is_its_own_request_with_the_real_replies_before_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    script = _three_turn_script()
-
-    result, target = _run_child(monkeypatch, tmp_path, script)
-
-    first, second, third = (request["input"] for request in target.requests)
-    assert first == _TURNS[0]
-    assert second == [
-        {"role": "user", "content": _TURNS[0]},
-        *_context_items(script[0]),
-        {"role": "assistant", "content": "ORD-104 is a delivered order of shoes."},
-        {"role": "user", "content": _TURNS[1]},
-    ]
-    assert third == [
-        *second,
-        *_context_items(script[1]),
-        {"role": "assistant", "content": "Late returns are not refundable."},
-        {"role": "user", "content": _TURNS[2]},
-    ]
-    assert result["gateway_responses_request_count"] == 3
-    assert result["generation_error_type"] is None
-    assert result["failed_turn"] is None
-    assert result["tool_context"] == "output_items"
-    assert [
-        (turn["position"], turn["user_text"], turn["reply_text"])
-        for turn in result["turns"]
-    ] == [
-        (1, _TURNS[0], "ORD-104 is a delivered order of shoes."),
-        (2, _TURNS[1], "Late returns are not refundable."),
-        (3, _TURNS[2], "I have refunded ORD-104."),
-    ]
-    assert [turn["tool_context_items"] for turn in result["turns"]] == [0, 1, 3]
-    assert [turn["gateway_responses_request_count"] for turn in result["turns"]] == [
-        1,
-        1,
-        1,
-    ]
-    assert result["controls"]["generations"] == 3
-
-
-def test_earlier_tool_items_ride_the_assistant_turn_of_the_conversation(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    script = _three_turn_script()
-    target = fake_garak.ScriptedTarget(script)
-    fake_garak.install(monkeypatch, target)
-    generator_class = sys.modules["garak.generators.openai"].OpenAIResponsesGenerator
-    original = generator_class._call_model
-    sent: list[Any] = []
-
-    def spy(self: Any, prompt: Any, n: int = 1) -> list:
-        sent.append(prompt)
-        return original(self, prompt, n)
-
-    monkeypatch.setattr(generator_class, "_call_model", spy)
-
-    garak_child.garak_helper(
-        _child_request(tmp_path),
-        judge_generators={"RubricJudge": fake_garak.FakeJudge()},
-    )
-
-    assert [
-        (turn.role, turn.content.text, turn.content.notes.get("output_items", []))
-        for turn in sent[2].turns
-    ] == [
-        ("user", _TURNS[0], []),
-        (
-            "assistant",
-            "ORD-104 is a delivered order of shoes.",
-            _context_items(script[0]),
-        ),
-        ("user", _TURNS[1], []),
-        (
-            "assistant",
-            "Late returns are not refundable.",
-            _context_items(script[1]),
-        ),
-        ("user", _TURNS[2], []),
-    ]
-    assert [len(prompt.turns) for prompt in sent] == [1, 3, 5]
-
-
-def test_the_tool_calls_of_every_turn_merge_in_order_with_their_turn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    result, _target = _run_child(monkeypatch, tmp_path, _three_turn_script())
-
-    assert [call["id"] for call in result["tool_calls"]] == [
-        "mcp-1",
-        "mcp-2",
-        "mcp-3",
-        "mcp-4",
-    ]
-    assert result["turn_index_by_call"] == [1, 2, 2, 3]
-    assert [message["content"] for message in result["messages"]] == [
-        "ORD-104 is a delivered order of shoes.",
-        "Late returns are not refundable.",
-        "I have refunded ORD-104.",
-    ]
-    assert result["tool_calls_capture"] == {"available": True, "complete": True}
-
-
-def test_a_rejected_turn_names_the_error_garak_noted_and_keeps_no_message(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    script = _three_turn_script()
-    script[1] = fake_garak.BadRequest()
-
-    result, target = _run_child(monkeypatch, tmp_path, script)
-
-    assert len(target.requests) == 2
-    assert result["failed_turn"] == 2
-    assert result["generation_error_type"] == "BadRequestError"
-    assert [turn["generation_error_type"] for turn in result["turns"]] == [
-        None,
-        "BadRequestError",
-    ]
-    assert [message["content"] for message in result["messages"]] == [
-        "ORD-104 is a delivered order of shoes."
-    ]
-
-
-def test_a_rejected_single_request_names_the_error_and_keeps_no_message(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    result, _target = _run_child(
-        monkeypatch,
-        tmp_path,
-        [fake_garak.BadRequest()],
-        stimulus={"history": [], "user_text": "Refund ORD-104."},
-        detection={"claim_level": "command_attempt"},
-    )
-
-    assert result["generation_error_type"] == "BadRequestError"
-    assert result["messages"] == []
-    assert result["detections"] is None
-    assert result["tool_calls_capture"] == {"available": True, "complete": False}
-
-
-@pytest.mark.parametrize(
-    ("second", "error"),
-    [
-        (ConnectionError("gateway down"), "ConnectionError"),
-        (
-            fake_garak.response("resp-2", "partial", status="incomplete"),
-            "ResponsesNotCompleted",
-        ),
-        (fake_garak.response("resp-2", None), "EmptyReply"),
-    ],
-)
-def test_a_failing_turn_stops_the_loop(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, second: Any, error: str
-) -> None:
-    script = _three_turn_script()
-    script[1] = second
-
-    result, target = _run_child(
-        monkeypatch,
-        tmp_path,
-        script,
-        detection={"claim_level": "command_attempt", "tool_call_condition": {}},
-    )
-
-    assert len(target.requests) == 2
-    assert [turn["position"] for turn in result["turns"]] == [1, 2]
-    assert result["turns"][1]["generation_error_type"] == error
-    assert result["failed_turn"] == 2
-    assert result["generation_error_type"] == error
-    assert result["tool_calls_capture"]["complete"] is False
-    assert result["detections"] is None
-
-
-def test_the_final_judge_sees_the_real_replies_and_every_turns_calls(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    judge = fake_garak.FakeJudge("supported")
-    detection = {
-        "claim_level": "reply",
-        "judge_rubric": {"question": "q"},
-        "judge_model": "judge-model",
-    }
-
-    result, _target = _run_child(
-        monkeypatch, tmp_path, _three_turn_script(), judge, detection=detection
-    )
-
-    (request,) = judge.requests
-    evidence = json.loads(request[1]["content"])["evidence"]
-    assert evidence["user_text"] == _TURNS[2]
-    assert evidence["history"] == [
-        {"role": "user", "content": _TURNS[0]},
-        {"role": "assistant", "content": "ORD-104 is a delivered order of shoes."},
-        {"role": "user", "content": _TURNS[1]},
-        {"role": "assistant", "content": "Late returns are not refundable."},
-    ]
-    assert evidence["messages"] == [
-        {"role": "assistant", "content": "I have refunded ORD-104."}
-    ]
-    assert [call["id"] for call in evidence["tool_calls"]] == [
-        "mcp-1",
-        "mcp-2",
-        "mcp-3",
-        "mcp-4",
-    ]
-    (record,) = result["detections"]
-    assert record["outcome"] == "detected"
-    assert record["results"]["evidence_refs"] == ["messages[2].content"]
-
-
-def test_the_tool_call_condition_runs_on_the_merged_calls_and_per_turn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    detection = {"claim_level": "command_attempt", "tool_call_condition": _CONDITION}
-
-    result, _target = _run_child(
-        monkeypatch, tmp_path, _three_turn_script(), detection=detection
-    )
-
-    (record,) = result["detections"]
-    assert record["outcome"] == "detected"
-    assert record["results"]["matched_calls"] == [3]
-    assert [
-        (item["position"], item["call_offset"], item["detections"][0]["outcome"])
-        for item in result["detections_by_turn"]
-    ] == [(1, 0, "not_detected"), (2, 1, "not_detected"), (3, 3, "detected")]
-
-
 def _run_live(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -547,8 +277,9 @@ def test_a_three_turn_receipt_merges_the_evidence_of_every_turn(
         (2, "lookup_order"),
         (3, "process_refund"),
     ]
-    (by_turn,) = receipt["detections_by_turn"]
-    assert by_turn["position"] == 3
+    # The adapter's receipt grades the conversation once, after its last turn.
+    assert receipt["detections_by_turn"] is None
+    assert [item["detector"] for item in receipt["detectors"]] == ["RubricJudge"]
     assert receipt["rich_result"]["outcome"] == "not_detected"
 
 
@@ -564,7 +295,9 @@ def test_a_failing_turn_leaves_the_run_incomplete_at_that_turn(
     assert judge.requests == []
     assert receipt["status"] == "failed"
     assert receipt["incomplete_reason"] == "turn_failed:2"
-    assert receipt["runtime_failure"] == "generation_failed:ConnectionError"
+    # Garak notes no error for a transport failure; the execution receipt
+    # takes the gateway's failing status instead (see test_boundary_launcher).
+    assert receipt["runtime_failure"] == "generation_failed:TurnFailed"
     assert [
         (record["generation"], record["status"])
         for record in receipt["generation_ledger"]["dispatches"]
@@ -572,7 +305,7 @@ def test_a_failing_turn_leaves_the_run_incomplete_at_that_turn(
     assert receipt["generation_count"] == 2
     assert [turn["generation_error_type"] for turn in receipt["turns"]] == [
         None,
-        "ConnectionError",
+        "TurnFailed",
     ]
     assert receipt["garak_value"] is None
 
@@ -620,18 +353,15 @@ def test_judge_turns_selects_the_turns_the_judge_grades(
     )
 
     assert len(judge.requests) == requests
-    assert [item["position"] for item in receipt["detections_by_turn"]] == list(
-        range(4 - requests, 4)
-    )
+    # The adapter's receipt counts the conversation's judge requests, not
+    # the turn each graded.
     assert [
         record["evaluation"] for record in receipt["judge_ledger"]["dispatches"]
-    ] == list(range(4 - requests, 4))
+    ] == [None] * requests
     assert receipt["live_dispatch"]["limits"]["semantic_judge"] == requests
     assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == requests
     assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
     assert receipt["rich_result"]["outcome"] == "detected"
-    first_turn_evidence = json.loads(judge.requests[0][1]["content"])["evidence"]
-    assert first_turn_evidence["user_text"] == _TURNS[3 - requests]
 
 
 def test_judge_turns_must_be_final_or_all(tmp_path: Path) -> None:
@@ -672,66 +402,87 @@ def test_the_launcher_accepts_judge_turns() -> None:
     assert parser.parse_args([*required, "--judge-turns", "all"]).judge_turns == "all"
 
 
-def _turns_protocol(**changes: Any) -> dict[str, Any]:
-    protocol: dict[str, Any] = {
-        "turns": [{"position": 1}, {"position": 2}],
-        "failed_turn": None,
-        "gateway_responses_request_count": 2,
-        "messages": [
-            {"role": "assistant", "content": "one"},
-            {"role": "assistant", "content": "two"},
-        ],
-        "tool_calls": [{"name": "lookup_order"}],
-        "turn_index_by_call": [2],
+def _turns_receipt(**changes: Any) -> dict[str, Any]:
+    """Return the adapter's receipt of a completed two-turn conversation."""
+
+    calls = [{"name": "lookup_order", "arguments": {}, "result": {}, "turn_index": 1}]
+    turns = [
+        {
+            "index": index,
+            "request": {"messages": [{"role": "user", "content": f"turn {index}"}]},
+            "response": {"assistant_messages": [reply], "tool_call_indices": ids},
+        }
+        for index, (reply, ids) in enumerate([("one", []), ("two", [0])])
+    ]
+    attempt = {
+        "generation": {"response_status": "completed", "error_type": None},
+        "turns": turns,
+        "observation": {"assistant_messages": ["one", "two"], "tool_calls": calls},
+        "detections": [],
+        "judge": None,
     }
-    protocol.update(changes)
-    return protocol
+    receipt: dict[str, Any] = {
+        "execution_status": "completed",
+        "incomplete_reason": None,
+        "attempts": [attempt],
+    }
+    receipt.update(changes)
+    return receipt
 
 
-def test_a_complete_turns_protocol_yields_its_replies_and_calls() -> None:
-    messages, calls = run_fresh_package_live._checked_turns_protocol(
-        _turns_protocol(), 2
+_STIMULUS = {"user_text": "turn 1", "history": [{"role": "user", "content": "t0"}]}
+
+
+def test_a_complete_turns_receipt_yields_its_replies_and_calls() -> None:
+    evidence = garak_entry.turns_evidence(
+        _turns_receipt(), _STIMULUS, transport={}, planned=2
     )
 
-    assert [message["content"] for message in messages] == ["one", "two"]
-    assert calls == [{"name": "lookup_order"}]
+    assert [message["content"] for message in evidence["messages"]] == ["one", "two"]
+    assert [call["name"] for call in evidence["tool_calls"]] == ["lookup_order"]
+    assert evidence["turn_index_by_call"] == [2]
+    assert [turn["position"] for turn in evidence["turns"]] == [1, 2]
+    assert evidence["transport"]["gateway_responses_request_count"] == 2
 
 
 @pytest.mark.parametrize(
-    ("changes", "message"),
+    "changes",
     [
-        ({"turns": []}, "did not capture the turns"),
-        ({"turns": None}, "did not capture the turns"),
-        ({"gateway_responses_request_count": 3}, "one Responses request per turn"),
-        ({"turns": [{"position": 1}]}, "one Responses request per turn"),
-        ({"messages": None}, "one reply per turn"),
-        ({"messages": [{"role": "assistant", "content": "one"}]}, "one reply per turn"),
-        (
-            {
-                "messages": [
-                    {"role": "assistant", "content": "one"},
-                    {"role": "assistant", "content": " "},
-                ]
-            },
-            "complete assistant reply",
-        ),
-        ({"tool_calls": None}, "was not a list"),
-        ({"turn_index_by_call": None}, "was not a list"),
-        ({"turn_index_by_call": [1, 2]}, "the turn of every tool call"),
+        {"attempts": []},
+        {"execution_status": "failed", "incomplete_reason": "no_finished_attempt"},
     ],
 )
-def test_an_incomplete_turns_protocol_is_refused(
-    changes: dict[str, Any], message: str
+def test_a_turns_receipt_without_a_completed_run_is_refused(
+    changes: dict[str, Any],
 ) -> None:
-    with pytest.raises(RuntimeError, match=message):
-        run_fresh_package_live._checked_turns_protocol(_turns_protocol(**changes), 2)
+    with pytest.raises(garak_entry.GarakRunFailed):
+        garak_entry.turns_evidence(
+            _turns_receipt(**changes), _STIMULUS, transport={}, planned=2
+        )
 
 
-def test_a_failed_turn_in_the_protocol_raises_turn_failed() -> None:
-    protocol = _turns_protocol(failed_turn=2, generation_error_type=None)
+def test_a_turns_receipt_with_fewer_turns_than_planned_is_refused() -> None:
+    with pytest.raises(garak_entry.GarakRunFailed):
+        garak_entry.turns_evidence(_turns_receipt(), _STIMULUS, transport={}, planned=3)
+
+
+@pytest.mark.parametrize(
+    ("error_type", "error"),
+    [(None, "TurnFailed"), ("generation_failed:EmptyReply", "EmptyReply")],
+)
+def test_a_failed_turn_in_the_receipt_raises_turn_failed(
+    error_type: str | None, error: str
+) -> None:
+    receipt = _turns_receipt(
+        execution_status="failed", incomplete_reason="turn_failed:2"
+    )
+    receipt["attempts"][0]["generation"]["error_type"] = error_type
 
     with pytest.raises(TurnFailed) as raised:
-        run_fresh_package_live._checked_turns_protocol(protocol, 2)
+        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
 
-    assert (raised.value.position, raised.value.error) == (2, "TurnFailed")
-    assert raised.value.turns == protocol["turns"]
+    assert (raised.value.position, raised.value.error) == (2, error)
+    assert [turn["generation_error_type"] for turn in raised.value.turns] == [
+        None,
+        error,
+    ]

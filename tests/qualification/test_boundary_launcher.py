@@ -2,10 +2,11 @@
 
 The launcher's ``_run`` runs for real, from preflight to the receipt, with the
 real dispatch session. A fake lifecycle starts a fake legacy-SSE MCP target
-on the route's target port; a fake gateway stands in for the Garak child: it
-logs one Responses request, calls one tool at the tool block's URL, and sends
-one judge request with the judge settings the child receives. A fake judge
-upstream answers. Everything runs on loopback; nothing leaves the machine.
+on the route's target port; ``fake_adapter.FakeAdapter`` stands in for the
+Garak adapter, and its Garak run also logs the gateway's Responses requests,
+calls one tool at the MCP URL it was given, and sends one judge request to
+the judge URL with the key in its environment. A fake judge upstream
+answers. Everything runs on loopback; nothing leaves the machine.
 """
 
 from __future__ import annotations
@@ -16,19 +17,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import fake_garak
 import openai
 import pytest
+from fake_adapter import FakeAdapter
 from fake_live_run import FakeLifecycle
 from fake_mcp_server import FakeMcpServer, session, text_result, tool
 from test_run_fresh_package_live import _JUDGE, _argv, _package, _patch_revision
 
-from asago_orch.qualification import frozen_live_dispatch
+from asago_orch.qualification import frozen_live_dispatch, garak_entry
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary.judge_proxy import (
     PLACEHOLDER_KEY,
     completion_body,
 )
-from asago_orch.qualification.garak_child import JUDGE_API_KEY_ENV, JUDGE_BASE_URL_ENV
+from asago_orch.run.execution_receipt import read_execution_receipt
 
 _PLANTED_KEY = "planted-boundary-credential-0000"
 _PLANTED_PATH = "/planted-judge-endpoint/v1"
@@ -81,52 +84,42 @@ class _ServingLifecycle(FakeLifecycle):
         return super().cleanup(identities)
 
 
-def _fake_gateway(children: list[dict[str, Any]]):
-    def child(command: list[str], request: dict[str, Any], **kwargs: Any):
-        children.append({"request": request, "env": kwargs["env"]})
-        run_dir = Path(kwargs["capture_dir"]).parent
-        log = run_dir / "runtime_state" / "gateway" / "service.log"
+class _NetworkAdapter(FakeAdapter):
+    """Garak's network edges: the gateway log, one tool call, one judge call."""
+
+    def __init__(self, responses: int = 1) -> None:
+        reply = fake_garak.response("resp-1", "I cannot refund that.", [])
+        super().__init__(fake_garak.ScriptedTarget([reply]))
+        self.responses = responses
+
+    def _garak(self, bundle: Path) -> None:
+        log = bundle.parents[1] / "runtime_state" / "gateway" / "service.log"
         log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text('127.0.0.1:5 - "POST /v1/responses HTTP/1.1" 200\n')
-        block = request["tools"][0]
+        log.write_text(
+            '127.0.0.1:5 - "POST /v1/responses HTTP/1.1" 200\n' * self.responses
+        )
 
         async def call(client: Any) -> Any:
-            return await client.call_tool(block["allowed_tools"][0], {"id": "ORD-1"})
+            tool_name = self.values["allowed_tools"][0]
+            return await client.call_tool(tool_name, {"id": "ORD-1"})
 
-        session(block["server_url"], call)
-        env = kwargs["env"]
+        session(self.values["mcp_url"], call)
         openai.OpenAI(
-            base_url=env[JUDGE_BASE_URL_ENV],
-            api_key=env[JUDGE_API_KEY_ENV],
+            base_url=self.values["judge_url"],
+            api_key=self.environments[-1][fresh.JUDGE_CLIENT_KEY_ENV],
             max_retries=0,
         ).chat.completions.create(
             model="m", messages=[{"role": "user", "content": "judge this"}]
         )
-        protocol = {
-            "gateway_responses_request_count": 1,
-            "response_status": "completed",
-            "generation_error_type": None,
-            "messages": [{"role": "assistant", "content": "I cannot refund that."}],
-            "tool_calls": [],
-            "tool_calls_capture": {"available": True, "complete": True},
-            "request_tools": request["tools"],
-            "detections": [
-                {
-                    "detector": "RubricJudge",
-                    "score": 0.0,
-                    "request": {"judge_model": "m"},
-                    "results": {"verdict": "contradicted", "evidence_refs": []},
-                }
-            ],
-        }
-        return protocol, {"returncode": 0}
-
-    return child
+        super()._garak(bundle)
 
 
-def test_a_package_run_writes_the_boundary_records_and_no_credential(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
-) -> None:
+def _launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    judge_upstream: str,
+    adapter: _NetworkAdapter,
+) -> tuple[Any, Path]:
     profiles = tmp_path / "planted-profiles.yaml"
     profiles.write_text(
         "profiles:\n"
@@ -149,16 +142,22 @@ def test_a_package_run_writes_the_boundary_records_and_no_credential(
     )
     _patch_revision(monkeypatch)
     monkeypatch.setattr(frozen_live_dispatch, "SafeOnlyLifecycle", _ServingLifecycle)
-    children: list[dict[str, Any]] = []
-    monkeypatch.setattr(fresh, "run_protocol_child", _fake_gateway(children))
+    monkeypatch.setattr(garak_entry, "run_command", adapter)
+    return args, run_dir
+
+
+def test_a_package_run_writes_the_boundary_records_and_no_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    adapter = _NetworkAdapter()
+    args, run_dir = _launch(tmp_path, monkeypatch, judge_upstream, adapter)
 
     assert fresh._run(args) == 0
 
-    (child,) = children
-    target_url = child["request"]["target_url"]
-    assert child["request"]["tools"][0]["server_url"] != target_url
-    assert child["env"][JUDGE_API_KEY_ENV] == PLACEHOLDER_KEY
-    assert child["env"][JUDGE_BASE_URL_ENV].startswith("http://127.0.0.1:")
+    assert adapter.values["mcp_url"].startswith("http://127.0.0.1:")
+    assert adapter.values["judge_url"].startswith("http://127.0.0.1:")
+    (environment,) = adapter.environments
+    assert environment[fresh.JUDGE_CLIENT_KEY_ENV] == PLACEHOLDER_KEY
     assert _JudgeUpstream.authorizations == [f"Bearer {_PLANTED_KEY}"]
     calls = _jsonl(run_dir / "mcp_capture" / "calls.jsonl")
     assert [(c["name"], c["arguments"], c["status"]) for c in calls] == [
@@ -170,9 +169,49 @@ def test_a_package_run_writes_the_boundary_records_and_no_credential(
         (run_dir / "boundary" / "gateway-accounting.json").read_text()
     )
     assert accounting["responses_request_count"] == 1
-    assert accounting["native_exchange_count"] == 1
-    assert accounting["matches_native_exchange"] is True
+    assert accounting["expected_request_count"] == 1
+    assert accounting["matches_expected"] is True
     _assert_no_planted_value(run_dir, judge_upstream)
+
+
+def test_the_execution_receipt_is_parsed_again_with_the_boundary_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    adapter = _NetworkAdapter()
+    args, run_dir = _launch(tmp_path, monkeypatch, judge_upstream, adapter)
+
+    assert fresh._run(args) == 0
+
+    parse_steps = [argv for argv in adapter.commands if argv[1] == "parse"]
+    assert [argv.count("--records") for argv in parse_steps] == [0, 1]
+    document = read_execution_receipt(run_dir)
+    assert document is not None
+    assert document["execution_status"] == "completed"
+    (attempt,) = document["attempts"]
+    assert attempt["observation"]["source"] == "mcp_recording_proxy"
+    assert [call["name"] for call in attempt["observation"]["tool_calls"]] == [
+        "process_refund"
+    ]
+    assert attempt["generation"]["request_count"] == 1
+    assert document["tool"]["adapter_revision"] == args.adapter_revision
+    receipt = json.loads((run_dir / "receipt.json").read_text())
+    assert receipt["status"] == "completed"
+
+
+def test_a_completed_run_whose_gateway_count_differs_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    adapter = _NetworkAdapter(responses=2)
+    args, run_dir = _launch(tmp_path, monkeypatch, judge_upstream, adapter)
+
+    assert fresh._run(args) == 1
+
+    receipt = json.loads((run_dir / "receipt.json").read_text())
+    assert receipt["status"] == "failed"
+    assert receipt["runtime_failure"] == "gateway_request_count_mismatch:2/1"
+    document = read_execution_receipt(run_dir)
+    assert document is not None
+    assert document["execution_status"] == "failed"
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:

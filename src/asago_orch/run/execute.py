@@ -19,7 +19,10 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.discover import _setting
-from asago_orch.run.execution_receipt import write_execution_receipt
+from asago_orch.run.execution_receipt import (
+    read_execution_receipt,
+    write_execution_receipt,
+)
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
@@ -302,7 +305,10 @@ class ExecuteRunner(StageDefaults):
             "package_dir": str(package),
             "run_dir": str(run_dir),
         }
-        write_execution_receipt(run_dir)
+        # The launcher writes the execution receipt; a launcher that stopped
+        # before writing one leaves its receipt.json to project.
+        if read_execution_receipt(run_dir) is None:
+            write_execution_receipt(run_dir)
         record.update(classify(run_dir, exit_code))
         return record
 

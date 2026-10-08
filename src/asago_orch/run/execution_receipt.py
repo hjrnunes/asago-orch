@@ -1,11 +1,14 @@
-"""Project a frozen Garak receipt to the tool-neutral ``execution-receipt-v1``.
+"""Write and read the tool-neutral ``execution-receipt-v1`` of each package.
 
-The Garak launcher writes ``receipt.json`` (``frozen-execution-receipt-v1``).
+The launcher writes ``receipt.json`` (``frozen-execution-receipt-v1``) and,
+beside it, ``execution-receipt.json``: ``compose`` joins the tool adapter's
+parsed receipt with the launcher's execution status. Every reader of
+execution evidence reads that document. A run that never reached the tool,
+or predates the adapter, has its ``receipt.json`` projected instead:
 ``project`` maps it, plus the package's capture files, to the contract in
-``contracts/execution-receipt/``; execute writes the result beside it as
-``execution-receipt.json``, and every reader of execution evidence reads that
-document. The mapping is pure: it never raises on a malformed receipt, and the
-schema, not the projection, decides whether the result is valid.
+``contracts/execution-receipt/``. The mapping is pure: it never raises on a
+malformed receipt, and the schema, not the projection, decides whether the
+result is valid.
 
 Today's Garak path makes one attempt per package, so the projection writes one.
 When the boundary services recorded the package (``mcp_capture/calls.jsonl``
@@ -330,6 +333,62 @@ def project(
     }
 
 
+def _gateway_error(package_dir: Path) -> str | None:
+    """Name the gateway's failing status, when it answered any request with one."""
+
+    accounting = _mapping(_read_json(package_dir / GATEWAY_ACCOUNTING))
+    failing = sorted(
+        status
+        for status in _mapping(accounting.get("responses_status_counts"))
+        if not str(status).startswith("2")
+    )
+    return f"generation_failed:gateway_status_{failing[-1]}" if failing else None
+
+
+def compose(
+    parsed: Mapping[str, Any],
+    frozen: Mapping[str, Any],
+    package_dir: Path,
+    *,
+    parsed_dir: Path,
+) -> dict[str, Any]:
+    """Return the execution receipt of a package the tool's adapter parsed.
+
+    The adapter's receipt (``parsed``, written in ``parsed_dir``) supplies the
+    tool, bundle, target, attempts, and native files; the launcher's receipt
+    (``frozen``) supplies the execution status and incomplete reason, as the
+    launcher alone knows lifecycle, setup, and cleanup. A failed attempt
+    whose adapter named no error takes the gateway's failing status, else
+    the launcher's runtime failure.
+    """
+
+    document = project(frozen, package_dir)
+    attempts = [
+        dict(attempt) for attempt in _list(parsed.get("attempts")) if _mapping(attempt)
+    ]
+    failed = document["execution_status"] != "completed"
+    for attempt in attempts:
+        generation = dict(_mapping(attempt.get("generation")))
+        if failed and generation.get("error_type") is None:
+            generation["error_type"] = _gateway_error(package_dir) or _text(
+                frozen.get("runtime_failure")
+            )
+        attempt["generation"] = generation
+    prefix = Path(parsed_dir).relative_to(package_dir).as_posix()
+    document.update(
+        tool=parsed.get("tool"),
+        bundle_digest=parsed.get("bundle_digest"),
+        target=parsed.get("target"),
+        attempts=attempts,
+        native=[
+            {**item, "path": f"{prefix}/{item['path']}"}
+            for item in _list(parsed.get("native"))
+            if isinstance(item, Mapping)
+        ],
+    )
+    return document
+
+
 def _read_object(path: Path) -> dict[str, Any] | None:
     document = _read_json(path)
     return document if isinstance(document, dict) else None
@@ -389,6 +448,7 @@ def write_execution_receipt(package_dir: Path) -> Path | None:
 
 __all__ = [
     "EXECUTION_RECEIPT_FILENAME",
+    "compose",
     "FROZEN_RECEIPT_FILENAME",
     "SCHEMA_VERSION",
     "first_attempt",

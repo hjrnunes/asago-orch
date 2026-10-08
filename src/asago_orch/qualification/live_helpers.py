@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Entry script that the fresh-package launcher runs in a child process.
 
-The launcher runs this file twice as a standalone script: once under the
-target's Python (``--mcp-helper``) for MCP setup calls, and once under the
-pinned Garak Python (``--garak-helper``) for the single generation. Neither
-interpreter has ``asago_orch`` installed, so the helper imports its sibling
-module by file name: ``mcp_child`` or ``garak_child``. Both siblings keep
-top-level imports in the standard library; ``mcp``, ``garak``, and ``openai``
-load only inside the helper that needs them.
+The launcher runs this file as a standalone script under the target's Python
+(``--mcp-helper``) for MCP setup calls. That interpreter has no
+``asago_orch`` installed, so the helper imports its sibling module
+``mcp_child`` by file name; the sibling keeps top-level imports in the
+standard library, and ``mcp`` loads only inside the helper.
 """
 
 from __future__ import annotations
@@ -58,9 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments == ["--mcp-helper"]:
         mcp_exchange = _sibling("mcp_child").mcp_exchange
         return _helper_main(lambda request: asyncio.run(mcp_exchange(request)))
-    if arguments == ["--garak-helper"]:
-        return _helper_main(_sibling("garak_child").garak_helper)
-    sys.stderr.write("usage: live_helpers.py --mcp-helper | --garak-helper\n")
+    sys.stderr.write("usage: live_helpers.py --mcp-helper\n")
     return 2
 
 

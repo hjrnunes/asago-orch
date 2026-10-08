@@ -3,9 +3,14 @@
 The tool sends judge requests to a loopback URL with a placeholder key; the
 proxy holds the judge endpoint and key. It counts and records every exchange
 and serves a saved reply for a request whose ``judge_request_key`` it holds.
-It never retries: an upstream status passes back unchanged, and an upstream
-transport failure closes the tool's connection unanswered, so the tool's own
-retry rule sees the same error class it would see without the proxy.
+
+The proxy owns the judge's one retry; the tool's judge client makes none.
+After an upstream HTTP 5xx status, or a transport error that is not a
+timeout, the proxy sends the request once more, and records both exchanges
+(``attempt`` 1 and 2). A timeout, every 4xx status (429 included), and a
+failed retry pass back as the tool would see them without the proxy: the
+upstream status unchanged, or a transport failure as a connection closed
+unanswered.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from __future__ import annotations
 import copy
 import json
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +33,7 @@ from .records import BOUNDARY_DIR, write_jsonl
 
 PLACEHOLDER_KEY = "asago-judge-proxy-placeholder"
 RECORD_NAME = "judge-exchanges.jsonl"
+RETRY_DELAY_SECONDS = 1.0
 # Longer than the OpenAI SDK's default read timeout (600 s), so the tool's
 # own timeout fires first, as it did without the proxy.
 UPSTREAM_TIMEOUT = httpx.Timeout(660.0, connect=5.0)
@@ -40,6 +47,16 @@ _DROPPED_HEADERS = {
     "transfer-encoding",
     "accept-encoding",
 }
+
+
+def retryable(status: int | None, error: BaseException | None) -> bool:
+    """Return whether an upstream answer earns the one retry."""
+
+    if error is not None:
+        return isinstance(error, httpx.TransportError) and not isinstance(
+            error, httpx.TimeoutException
+        )
+    return status is not None and 500 <= status <= 599
 
 
 def completion_body(content: str, model: Any) -> dict[str, Any]:
@@ -118,8 +135,10 @@ class JudgeProxy(LoopbackService):
         upstream: tuple[str, str] | None = None,
         saved: Mapping[str, str] | None = None,
         transport: httpx.BaseTransport | None = None,
+        retry_delay: float = RETRY_DELAY_SECONDS,
     ) -> None:
         super().__init__()
+        self._retry_delay = retry_delay
         self._upstream = upstream
         self._saved = dict(saved or {})
         self._client = (
@@ -151,14 +170,21 @@ class JudgeProxy(LoopbackService):
         saved = self._saved.get(key) if key is not None else None
         if saved is not None:
             record.update(source="replay", status=200, reply=saved)
-            answer = (200, "application/json", self._encode(saved, model))
-        elif self._client is None:
+            self._append(record, attempt=1)
+            return 200, "application/json", self._encode(saved, model)
+        if self._client is None:
             record.update(source="miss", status=404)
-            answer = (404, "application/json", b'{"error":{"message":"no reply"}}')
-        else:
-            record["source"] = "upstream"
-            answer = self._forward(path, body, headers, record)
-        self._append(record)
+            self._append(record, attempt=1)
+            return 404, "application/json", b'{"error":{"message":"no reply"}}'
+        record["source"] = "upstream"
+        answer, error = self._forward(path, body, headers, record)
+        self._append(record, attempt=1)
+        if not retryable(answer[0] if answer else None, error):
+            return answer
+        time.sleep(self._retry_delay)
+        retry = {**record, "status": None, "reply": None, "error": None}
+        answer, _error = self._forward(path, body, headers, retry)
+        self._append(retry, attempt=2)
         return answer
 
     @staticmethod
@@ -167,7 +193,9 @@ class JudgeProxy(LoopbackService):
 
     def _forward(
         self, path: str, body: bytes, headers: dict[str, str], record: dict[str, Any]
-    ) -> tuple[int, str, bytes] | None:
+    ) -> tuple[tuple[int, str, bytes] | None, httpx.HTTPError | None]:
+        """Send the request upstream; return the answer, or None and the error."""
+
         assert self._client is not None and self._upstream is not None
         base_url, api_key = self._upstream
         forwarded = {
@@ -182,14 +210,16 @@ class JudgeProxy(LoopbackService):
             )
         except httpx.HTTPError as error:
             record["error"] = type(error).__name__
-            return None
+            return None, error
         record.update(status=response.status_code, reply=_reply_text(response.content))
         content_type = response.headers.get("content-type", "application/json")
-        return response.status_code, content_type, response.content
+        return (response.status_code, content_type, response.content), None
 
-    def _append(self, record: dict[str, Any]) -> None:
+    def _append(self, record: dict[str, Any], *, attempt: int) -> None:
         with self._lock:
-            self._exchanges.append({"sequence": len(self._exchanges) + 1, **record})
+            self._exchanges.append(
+                {"sequence": len(self._exchanges) + 1, **record, "attempt": attempt}
+            )
 
     def exchanges(self) -> list[dict[str, Any]]:
         with self._lock:

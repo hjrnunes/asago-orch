@@ -123,7 +123,7 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
 def test_capture_records_the_pinned_garak_revision(config) -> None:
     pins = capture_pins(config)
     assert pins.tools["garak"]["revision"] == (
-        "1c2918aedb737d1aed19300d26fe63a7f7acd83f"
+        "968cc22418160415f1d712f5c7cb54fbb9592098"
     )
 
 
