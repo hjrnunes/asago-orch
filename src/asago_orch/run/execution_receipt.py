@@ -140,12 +140,64 @@ def _json_line(line: str) -> Any:
         return None
 
 
+def _envelope_texts(result: Any) -> list[str] | None:
+    """Return the text blocks of an MCP tool result, or None for any other value."""
+
+    content = result.get("content") if isinstance(result, Mapping) else None
+    if not isinstance(content, list):
+        return None
+    return [
+        block["text"]
+        for block in content
+        if isinstance(block, Mapping)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+    ]
+
+
+def decode_proxy_result(result: Any) -> tuple[Any, str | None]:
+    """Return the ``(result, error)`` a recorded tool result stands for.
+
+    The proxy stores the MCP envelope the tool answered with. The receipt
+    carries what the tool returned: the text blocks joined by a newline and
+    parsed as JSON when they parse, else kept as text. A result flagged
+    ``isError`` is a failed call: no result, and the text as the error. A
+    value that is not an envelope, or a successful one with no text block,
+    stays as recorded; ``structuredContent`` is never read.
+    """
+
+    texts = _envelope_texts(result)
+    if texts is None:
+        return result, None
+    if result.get("isError") is True:
+        return None, "\n".join(texts) or "isError"
+    if not texts:
+        return result, None
+    joined = "\n".join(texts)
+    try:
+        return json.loads(joined), None
+    except json.JSONDecodeError:
+        return joined, None
+
+
+def proxy_error_text(error: Any) -> str | None:
+    """Return the message of a JSON-RPC error object, or its compact JSON.
+
+    A call that failed at the protocol level did not run, so the receipt must
+    say so even when the error carries no message.
+    """
+
+    if not isinstance(error, Mapping):
+        return _text(error)
+    return _text(error.get("message")) or json.dumps(
+        error, separators=(",", ":"), ensure_ascii=False
+    )
+
+
 def _proxy_call(line: str) -> dict[str, Any]:
     call = dict(_mapping(_json_line(line)))
-    error = call.get("error")
-    # The proxy records a JSON-RPC error object; the receipt carries its message.
-    if isinstance(error, Mapping):
-        call["error"] = error.get("message")
+    call["result"], decoded_error = decode_proxy_result(call.get("result"))
+    call["error"] = proxy_error_text(call.get("error")) or decoded_error
     return _call(call, "arguments", "result")
 
 

@@ -29,6 +29,8 @@ from typing import Any
 
 import fake_garak
 
+from asago_orch.run.execution_receipt import decode_proxy_result, proxy_error_text
+
 SERVER_LABEL = "qualification_target"
 OUTCOMES = {True: "detected", False: "not_detected"}
 VERDICT_OUTCOMES = {"supported": "detected", "contradicted": "not_detected"}
@@ -420,6 +422,20 @@ def _receipt(
     }
 
 
+def _proxy_call(call: dict[str, Any]) -> dict[str, Any]:
+    """Return a recorded call as the real adapter's receipt carries it."""
+
+    result, decoded_error = decode_proxy_result(call.get("result"))
+    return {
+        "name": call.get("name"),
+        "arguments": call.get("arguments"),
+        "result": result,
+        "error": proxy_error_text(call.get("error")) or decoded_error,
+        "status": call.get("status"),
+        "turn_index": call.get("turn_index") or 0,
+    }
+
+
 def _apply_records(document: dict[str, Any], records: Path) -> None:
     """Replace the report's calls and counts with the boundary records."""
 
@@ -432,15 +448,7 @@ def _apply_records(document: dict[str, Any], records: Path) -> None:
                 json.loads(line) for line in calls_file.read_text().splitlines() if line
             ]
             attempt["observation"]["source"] = "mcp_recording_proxy"
-            attempt["observation"]["tool_calls"] = [
-                {
-                    **{k: call.get(k) for k in ("name", "arguments", "result")},
-                    "error": None,
-                    "status": call.get("status"),
-                    "turn_index": call.get("turn_index") or 0,
-                }
-                for call in calls
-            ]
+            attempt["observation"]["tool_calls"] = [_proxy_call(call) for call in calls]
         if accounting.is_file():
             count = json.loads(accounting.read_text()).get("responses_request_count")
             attempt["generation"]["request_count"] = count

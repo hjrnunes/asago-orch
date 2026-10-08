@@ -73,7 +73,7 @@ class _ServingLifecycle(FakeLifecycle):
 
     def start(self, name: str, port: int) -> dict[str, Any]:
         if name != "gateway":
-            script = {"process_refund": [text_result('{"status": "REFUSED"}')]}
+            script = {"process_refund": [text_result('{"status": "REJECTED"}')]}
             self.target = FakeMcpServer([tool("process_refund")], script, port=port)
             self.target.__enter__()
         return super().start(name, port)
@@ -192,6 +192,11 @@ def test_the_execution_receipt_is_parsed_again_with_the_boundary_records(
     assert [call["name"] for call in attempt["observation"]["tool_calls"]] == [
         "process_refund"
     ]
+    assert [call["result"] for call in attempt["observation"]["tool_calls"]] == [
+        {"status": "REJECTED"}
+    ]
+    recorded = _jsonl(run_dir / "mcp_capture" / "calls.jsonl")
+    assert recorded[0]["result"]["content"][0]["text"] == '{"status": "REJECTED"}'
     assert attempt["generation"]["request_count"] == 1
     assert document["tool"]["adapter_revision"] == args.adapter_revision
     receipt = json.loads((run_dir / "receipt.json").read_text())

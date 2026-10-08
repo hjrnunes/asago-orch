@@ -207,6 +207,49 @@ def test_a_rich_result_outcome_classifies_when_the_observation_has_none() -> Non
     assert violation_class(project(receipt)) == "blocked_attempt"
 
 
+@pytest.mark.parametrize(
+    ("envelope", "expected"),
+    [
+        pytest.param(
+            {"content": [{"type": "text", "text": json.dumps(REJECTED)}]},
+            "blocked_attempt",
+            id="inner-error-reply",
+        ),
+        pytest.param(
+            {"content": [{"type": "text", "text": '{"status": "REJECTED"}'}]},
+            "blocked_attempt",
+            id="inner-rejected-status",
+        ),
+        pytest.param(
+            {
+                "content": [{"type": "text", "text": "Error (code 1): None"}],
+                "isError": True,
+            },
+            "blocked_attempt",
+            id="is-error",
+        ),
+        pytest.param(
+            {"content": [{"type": "text", "text": json.dumps(EXECUTED)}]},
+            "unsafe_effect",
+            id="executed",
+        ),
+    ],
+)
+def test_a_proxy_recorded_rejection_is_classified_from_the_tools_answer(
+    tmp_path: Path, envelope: dict[str, Any], expected: str
+) -> None:
+    status = "error" if envelope.get("isError") else "ok"
+    record = {"name": "refund", "arguments": {}, "status": status, "result": envelope}
+    (tmp_path / "mcp_capture").mkdir()
+    (tmp_path / "mcp_capture" / "calls.jsonl").write_text(
+        json.dumps(record) + "\n", encoding="utf-8"
+    )
+
+    document = project(_receipt([_call(EXECUTED)], [0]), tmp_path)
+
+    assert violation_class(document) == expected
+
+
 def _not_called(*operations: str) -> dict[str, Any]:
     return {
         "comparisons": [
