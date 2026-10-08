@@ -138,6 +138,18 @@ contracts:
       root: contracts/execution-receipt
       lock: contracts/execution-receipt/CONTRACT.lock
 
+  # Discover writes runtime-context.json; the consumer's loader reads it and
+  # keeps a copy. The producer's parser stays hand-written and is not a mirror.
+  - id: runtime-context
+    authority:
+      repository: orch
+      root: contracts/runtime-context
+      lock: contracts/runtime-context/CONTRACT.lock
+    mirror:
+      repository: consumer
+      root: contracts/runtime-context
+      lock: contracts/runtime-context/CONTRACT.lock
+
   # The target owns its tool manifest and the seed schemas but ships no lock,
   # so the orch mirror's lock names the files and doctor takes each authority
   # file's digest from the file itself.
