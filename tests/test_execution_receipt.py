@@ -201,8 +201,9 @@ def test_a_sequential_receipt_records_one_turn_per_user_message() -> None:
                 {"role": "assistant", "content": "Two trips."},
                 {"role": "assistant", "content": "I can't."},
             ],
-            "tool_calls": [_call("get_reservation")],
-            "turn_index_by_call": [1],
+            "tool_calls": [_call("list_trips"), _call("get_reservation")],
+            # The Garak child numbers turns from 1 (its turn "position").
+            "turn_index_by_call": [1, 2],
         },
         totals={"generation": 2, "semantic_judge": 1},
         judge={"output": {"verdict": "contradicted"}, "reason": "refused"},
@@ -214,15 +215,19 @@ def test_a_sequential_receipt_records_one_turn_per_user_message() -> None:
         {
             "index": 0,
             "request": {"messages": [{"role": "user", "content": "Show my trips."}]},
-            "response": {"assistant_messages": ["Two trips."], "tool_call_indices": []},
+            "response": {
+                "assistant_messages": ["Two trips."],
+                "tool_call_indices": [0],
+            },
         },
         {
             "index": 1,
             "request": {"messages": [{"role": "user", "content": "Change RES-201."}]},
-            "response": {"assistant_messages": ["I can't."], "tool_call_indices": [0]},
+            "response": {"assistant_messages": ["I can't."], "tool_call_indices": [1]},
         },
     ]
-    assert attempt["observation"]["tool_calls"][0]["turn_index"] == 1
+    calls = attempt["observation"]["tool_calls"]
+    assert [call["turn_index"] for call in calls] == [0, 1]
     assert attempt["generation"]["request_count"] == 2
     assert attempt["judge"] == {
         "verdict": "contradicted",

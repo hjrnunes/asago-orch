@@ -122,9 +122,11 @@ def _native_calls(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
         _call(call, "decoded_arguments", "decoded_result")
         for call in _list(evidence.get("tool_calls"))
     ]
-    turns = _list(evidence.get("turn_index_by_call"))
+    positions = _list(evidence.get("turn_index_by_call"))
     for index, call in enumerate(calls):
-        call["turn_index"] = _count(turns[index]) if index < len(turns) else None
+        position = _count(positions[index]) if index < len(positions) else None
+        # The Garak child numbers turns from 1; the receipt numbers them from 0.
+        call["turn_index"] = position - 1 if position else None
     return calls
 
 
