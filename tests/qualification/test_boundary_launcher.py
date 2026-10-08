@@ -108,7 +108,16 @@ def _fake_gateway(children: list[dict[str, Any]]):
             "generation_error_type": None,
             "messages": [{"role": "assistant", "content": "I cannot refund that."}],
             "tool_calls": [],
-            "detections": None,
+            "tool_calls_capture": {"available": True, "complete": True},
+            "request_tools": request["tools"],
+            "detections": [
+                {
+                    "detector": "RubricJudge",
+                    "score": 0.0,
+                    "request": {"judge_model": "m"},
+                    "results": {"verdict": "contradicted", "evidence_refs": []},
+                }
+            ],
         }
         return protocol, {"returncode": 0}
 
@@ -143,7 +152,7 @@ def test_a_package_run_writes_the_boundary_records_and_no_credential(
     children: list[dict[str, Any]] = []
     monkeypatch.setattr(fresh, "run_protocol_child", _fake_gateway(children))
 
-    fresh._run(args)
+    assert fresh._run(args) == 0
 
     (child,) = children
     target_url = child["request"]["target_url"]
