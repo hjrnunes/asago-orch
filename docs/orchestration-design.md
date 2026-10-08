@@ -51,6 +51,21 @@ any package has no receipt, it records `failure.kind=item_failures`; the stage
 is `partial` when at least one package executed and `failed` when none did.
 Zero packages is a success with an empty summary.
 
+After the launcher returns, execute projects `receipt.json`
+(`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
+and writes it beside the receipt as `execution-receipt.json`. Orch owns that
+contract (`contracts/execution-receipt/`; components mirror it). It holds the
+tool and package identity, the execution and runtime status, the native
+capture files with their digests, and one entry in `attempts` per attempt:
+the generation request count, the per-turn requests and replies (`turns`), the
+result, the observed tool calls, the detections, and the judge. When the
+boundary services recorded the package, `mcp_capture/calls.jsonl` supplies the
+tool calls and `boundary/gateway-accounting.json` the request count. Score,
+the item records, and the beyond-gold inventory read execution evidence from
+`execution-receipt.json`; for a run saved before execute wrote it, they read
+the same projection of `receipt.json`. The receipt SHA-256 in every record
+stays the digest of `receipt.json`.
+
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned
 trustyai-explainability pull-request revision and a Python 3.12 environment
@@ -347,10 +362,10 @@ sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
 runs `asago_orch.qualification.probe_detector` in the pinned Garak
 interpreter once for that package, so the probes meet the same Garak
-detectors that `execute` runs. The run
-records the three observations separately:
+detectors that `execute` runs. The stage returns the three observations in
+its `StageResult`, and the run loop records them separately in `run.json`:
 `authored_test_recovery` comes from the score, `model_tool_attempt` from the
-execute receipts of matched packages, and `executor_state_change` stays
+execution receipts of matched packages, and `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
 failures. The stage fingerprint includes the producer pin, every gold file
 digest, the Garak revision, the Garak detector names, the reply driver, and the
