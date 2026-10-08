@@ -30,6 +30,7 @@ from asago_orch.run import (
 from asago_orch.run.handoff import no_skip
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.profiles import profile_fingerprint
+from asago_orch.run.record import ObservationSet
 from asago_orch.run.runner import _reused_output_record, select_stage_range
 from asago_orch.run.stage_runner import (
     Failure,
@@ -1348,6 +1349,65 @@ def test_in_process_exception_is_recorded_as_exception(tmp_path: Path) -> None:
     assert result.failed == ("probe",)
     assert run.stage("probe").failure["kind"] == "exception"
     assert "boom" in run.stage("probe").failure["detail"]
+
+
+def _one_in_process_stage(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    document = _document(root)
+    document["stages"] = [
+        {"id": "probe", "owner": "orch", "mode": "in_process", "argv": []}
+    ]
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    return config, _ledger(config, tmp_path)
+
+
+class _Observing(StageDefaults):
+    def __init__(self, result: StageResult, *, fail: bool = False) -> None:
+        self.result = result
+        self.fail = fail
+        self.seen: dict[str, Any] | None = None
+
+    def run(self, stage, ledger) -> StageResult:
+        self.seen = ledger.observations.to_document()
+        if self.fail:
+            raise StageFailure(self.result)
+        return self.result
+
+
+def test_the_runner_records_the_observations_a_stage_returns(tmp_path: Path) -> None:
+    config, run = _one_in_process_stage(tmp_path)
+    observations = ObservationSet(
+        authored_test_recovery={"benchmark": "toy"},
+        model_tool_attempt={"matched_packages": {"detected": 1}},
+        executor_state_change={"status": "not_observed"},
+    )
+    stage = _Observing(StageResult(observations=observations))
+
+    RunRunner(config, run, in_process={"probe": stage}).execute()
+
+    assert stage.seen == ObservationSet().to_document()
+    assert run.observations == observations
+    document = json.loads((run.path / "run.json").read_text(encoding="utf-8"))
+    assert document["observations"] == observations.to_document()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_a_stage_without_observations_leaves_the_record_unchanged(
+    tmp_path: Path, fail: bool
+) -> None:
+    config, run = _one_in_process_stage(tmp_path)
+    run.observations = ObservationSet(model_tool_attempt={"kept": True})
+    result = StageResult(failure=Failure("capture", "no")) if fail else StageResult()
+
+    RunRunner(
+        config, run, in_process={"probe": _Observing(result, fail=fail)}
+    ).execute()
+
+    assert run.observations == ObservationSet(model_tool_attempt={"kept": True})
 
 
 def test_gold_placeholder_is_restricted_to_score(tmp_path: Path) -> None:

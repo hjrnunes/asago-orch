@@ -33,6 +33,7 @@ from asago_orch.run.profiles import (
 )
 from asago_orch.run.record import (
     STAGE_FILENAME,
+    ObservationSet,
     RunRecord,
     RunRecordError,
     StageRecord,
@@ -177,6 +178,7 @@ class _StageAttempt:
     items: list[dict[str, Any]] = field(default_factory=list)
     failure_signature: dict[str, Any] | None = None
     interrupted: StageInterrupted | None = None
+    observations: ObservationSet | None = None
 
     def status(self) -> str:
         return attempt_status(
@@ -807,6 +809,8 @@ class RunRunner:
         )
         subprocesses = attempt.subprocesses
         items = attempt.items
+        if attempt.observations is not None:
+            self.ledger.observations = attempt.observations
         record = StageRecord(
             id=stage.id,
             owner=stage.owner,
@@ -888,6 +892,7 @@ class RunRunner:
     ) -> None:
         attempt.subprocesses = [dict(item) for item in result.subprocesses]
         attempt.items = [dict(item) for item in result.items]
+        attempt.observations = result.observations
         failure = result.failure
         if failure is None:
             return

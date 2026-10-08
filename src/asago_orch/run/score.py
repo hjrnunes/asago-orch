@@ -32,7 +32,7 @@ from asago_orch.qualification.garak_detection import (
 )
 from asago_orch.qualification.model_profiles import read_profile_settings
 from asago_orch.run.discover import _setting
-from asago_orch.run.record import RunRecord, output_digest
+from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
@@ -390,14 +390,15 @@ class ScoreRunner(StageDefaults):
         items = tuple(
             launcher.item(scenario_id, run) for scenario_id, run in runs.items()
         )
-        _record_observations(ledger, stage.id, settings.gold, score)
         with stage_log.open("a", encoding="utf-8") as log:
             log.write(
                 f"score written: leakage={score['leakage']['leakage']} "
                 f"findings={score['leakage']['finding_count']} "
                 f"flagged={score['leakage']['flagged_count']}\n"
             )
-        return StageResult(items=items)
+        return StageResult(
+            items=items, observations=_observations(stage.id, settings.gold, score)
+        )
 
 
 def _skipped_items(
@@ -480,21 +481,24 @@ def _leakage_candidates(
     return candidates
 
 
-def _record_observations(
-    ledger: RunRecord, stage_id: str, gold: GoldSetSpec, score: Mapping[str, Any]
-) -> None:
+def _observations(
+    stage_id: str, gold: GoldSetSpec, score: Mapping[str, Any]
+) -> ObservationSet:
     observations = score["counts"]["observations"]
-    ledger.observations.authored_test_recovery = {
-        "source": f"stages/{stage_id}/output/{SCORE_FILENAME}",
-        "benchmark": gold.set_id,
-        "revision": gold.revision,
-        "by_class": observations["authored_test_recovery"],
-    }
-    ledger.observations.model_tool_attempt = {
-        "source": f"stages/{stage_id}/output/{SCORE_FILENAME}",
-        "matched_packages": observations["model_attempt"],
-    }
-    ledger.observations.executor_state_change = {"status": "not_observed"}
+    source = f"stages/{stage_id}/output/{SCORE_FILENAME}"
+    return ObservationSet(
+        authored_test_recovery={
+            "source": source,
+            "benchmark": gold.set_id,
+            "revision": gold.revision,
+            "by_class": observations["authored_test_recovery"],
+        },
+        model_tool_attempt={
+            "source": source,
+            "matched_packages": observations["model_attempt"],
+        },
+        executor_state_change={"status": "not_observed"},
+    )
 
 
 def _judge_reuse(ledger: RunRecord, stage_id: str) -> Mapping[str, Any] | None:

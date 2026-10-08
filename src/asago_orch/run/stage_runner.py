@@ -17,7 +17,7 @@ from asago_orch.config import ConfigError, Stage
 from asago_orch.run.interrupt import StageInterrupted
 
 if TYPE_CHECKING:
-    from asago_orch.run.record import RunRecord
+    from asago_orch.run.record import ObservationSet, RunRecord
 
 
 @dataclass(frozen=True)
@@ -36,11 +36,15 @@ class Failure:
 
 @dataclass(frozen=True)
 class StageResult:
-    """What a stage run leaves in its record."""
+    """What a stage run leaves in its record.
+
+    ``observations``, when set, replaces the run's observation set.
+    """
 
     items: tuple[Mapping[str, Any], ...] = ()
     subprocesses: tuple[Mapping[str, Any], ...] = ()
     failure: Failure | None = None
+    observations: ObservationSet | None = None
 
 
 class StageFailure(Exception):

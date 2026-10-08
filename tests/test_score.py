@@ -16,6 +16,7 @@ from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run.record import ObservationSet
 from asago_orch.run.score import (
     SCORE_FILENAME,
     SCORE_MARKDOWN,
@@ -2321,6 +2322,43 @@ def test_score_returns_the_probe_items_it_records(tmp_path: Path) -> None:
     assert [item["id"] for item in score.result.items] == ["SCN-001"]
     assert score.result.failure is None
     assert list(score.result.items) == ledger.stage("score").items
+
+
+def test_score_returns_its_observations_for_the_runner_to_record(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    bundle = config.target_bundle(TARGET)
+    ledger = create_run_record(config, tmp_path / "runs", "run-observations")
+    score = _Capturing(
+        make_score_runner(config, bundle, command_runner=_fake_probe_runner([]))
+    )
+    untouched: list[dict[str, Any]] = []
+    run = score.run
+
+    def run_and_look(stage, record):
+        result = run(stage, record)
+        untouched.append(record.observations.to_document())
+        return result
+
+    score.run = run_and_look
+    RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "execute": _writer(_write_execute),
+            "score": score,
+        },
+    ).execute()
+
+    assert untouched == [ObservationSet().to_document()]
+    assert score.result.observations is not None
+    assert score.result.observations.authored_test_recovery["benchmark"] == "toy"
+    assert ledger.observations == score.result.observations
 
 
 def test_score_reads_the_input_directories_the_runner_recorded(
