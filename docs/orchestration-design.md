@@ -210,6 +210,15 @@ destination digest after copying, so current code and configuration may differ.
 Copied stages receive `reused` records with a source run reference. The hub
 never moves or edits the source outputs.
 
+Before it copies a `generate` output, the hub reads each
+`scenarios/*.yaml` handoff's `schema_version` (`run/handoff.py`,
+`DEFAULT_REUSE_CHECKS`). When any handoff names a version other than
+`scenario-handoff-v4`, resume fails with `cannot reuse stage 'generate' from
+run '<id>'`, the count of retired handoffs, and their versions, and `run`
+exits 1. The refusal applies to every range that copies `generate`, including
+`--from execute` and `--from score`, because the consumer authors only v4.
+A handoff that names no `schema_version` is left to the author stage.
+
 ## Stage coverage
 
 `run --coverage` is opt-in and changes nothing when absent. It wraps the
