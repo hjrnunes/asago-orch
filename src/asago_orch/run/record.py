@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.pins import ProjectPins, sha256_file
+from asago_orch.run.status import item_counts
 
 RUN_SCHEMA_VERSION = 1
 RUN_FILENAME = "run.json"
@@ -108,6 +109,11 @@ class StageRecord:
         # ordinary runs keep their earlier shape.
         if self.coverage is not None:
             document["coverage"] = dict(self.coverage)
+        # Present only when an item is a capability gap, so a reader sees how
+        # many items ran next to how many the tool could not express.
+        counts = item_counts(self.items)
+        if counts is not None:
+            document["counts"] = counts
         return document
 
 
@@ -143,6 +149,8 @@ class RunRecord:
     notes: list[str] = field(default_factory=list)
     target: dict[str, Any] | None = None
     persist: bool = True
+    # The tools the run uses; empty for a configuration that selects none.
+    tools: tuple[str, ...] = ()
 
     @classmethod
     def create(
@@ -157,6 +165,7 @@ class RunRecord:
         notes: Sequence[str] = (),
         target: Mapping[str, Any] | None = None,
         persist: bool = True,
+        tools: Sequence[str] = (),
     ) -> RunRecord:
         """Create a run record, optionally without touching the filesystem."""
 
@@ -186,6 +195,7 @@ class RunRecord:
             notes=list(notes),
             target=dict(target) if target is not None else None,
             persist=persist,
+            tools=tuple(tools),
         )
         if persist:
             run.write()
@@ -254,7 +264,7 @@ class RunRecord:
         return self.stage_dir(stage_id) / "items" / f"{safe_id}.log"
 
     def to_document(self) -> dict[str, Any]:
-        return {
+        document = {
             "schema_version": RUN_SCHEMA_VERSION,
             "run_id": self.run_id,
             "created_at": self.created_at,
@@ -267,6 +277,11 @@ class RunRecord:
             "observations": self.observations.to_document(),
             "notes": list(self.notes),
         }
+        # Present only when the run selected tools, so records of a
+        # configuration that selects none keep their earlier shape.
+        if self.tools:
+            document["tools"] = list(self.tools)
+        return document
 
     def write(self) -> Path:
         """Atomically write ``run.json``."""

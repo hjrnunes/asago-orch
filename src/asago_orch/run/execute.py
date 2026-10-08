@@ -17,7 +17,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.config import (
+    TARGET_MODE_TOOL_HOSTED,
+    ConfigError,
+    ProjectsConfig,
+    Stage,
+    TargetBundle,
+)
+from asago_orch.run.adapt import (
+    BUNDLE_MANIFEST,
+    EXIT_CAPABILITY_GAP,
+    GAP_FILENAME,
+    template_dir,
+)
 from asago_orch.run.discover import _setting
 from asago_orch.run.execution_receipt import (
     read_execution_receipt,
@@ -33,6 +45,7 @@ from asago_orch.run.stage_runner import (
     StageFailure,
     StageResult,
 )
+from asago_orch.run.status import CAPABILITY_GAP
 
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
@@ -42,6 +55,7 @@ DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
 JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
 _INPUT_STAGE = "author"
+_ADAPT_STAGE = "adapt"
 _PLAN_ITEM = "<SCN-ID>"
 
 
@@ -66,6 +80,9 @@ class ExecuteSettings:
     generation_model: str
     # Which turns of a sequential stimulus the judge grades: ``final`` or ``all``.
     judge_turns: str = JUDGE_TURNS_FINAL
+    # The tool whose adapt output execute reads; None when execute does not
+    # read the adapt stage and the launcher compiles each package itself.
+    tool: str | None = None
 
 
 @dataclass
@@ -76,6 +93,7 @@ class ExecuteRunner(StageDefaults):
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
+    tools: Sequence[str] = ()
 
     # The launcher runs orch qualification code against the target checkout.
     # The owner repository (orch) is already in the in-process fingerprint.
@@ -86,7 +104,7 @@ class ExecuteRunner(StageDefaults):
         """Return the producer profile file passed to the orch launcher."""
 
         settings = self.settings(stage)
-        return {
+        inputs: dict[str, Any] = {
             "profiles_file": str(settings.profiles_file),
             "profiles_sha256": (
                 sha256_file(settings.profiles_file)
@@ -94,6 +112,11 @@ class ExecuteRunner(StageDefaults):
                 else None
             ),
         }
+        # Present only when execute reads adapt, so an earlier config keeps
+        # its fingerprint.
+        if settings.tool is not None:
+            inputs["tools"] = [settings.tool]
+        return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
         """Return the model profile the launcher resolves for target and judge."""
@@ -118,13 +141,7 @@ class ExecuteRunner(StageDefaults):
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or timeout <= 0
-        ):
-            raise ConfigError("execute item_timeout_s must be a positive number")
+        timeout = _item_timeout(options)
         launcher = _execute_launcher(options)
         judge_turns = _judge_turns(options)
         return ExecuteSettings(
@@ -147,18 +164,35 @@ class ExecuteRunner(StageDefaults):
             garak_checkout=garak.checkout,
             garak_python=garak.interpreter,
             garak_revision=garak.revision,
-            item_timeout_s=float(timeout),
+            item_timeout_s=timeout,
             safe_gateway_port=self.config.safe_gateway_port,
             gateway_config_name=self.config.gateway_config_name,
             generation_model=self.config.generation_model,
             judge_turns=judge_turns,
+            tool=self._adapted_tool() if _ADAPT_STAGE in stage.reads else None,
         )
+
+    def _adapted_tool(self) -> str:
+        """Return the one tool whose adapt output execute runs, or raise."""
+
+        tools = tuple(dict.fromkeys(self.tools)) or self.config.select_tools(())
+        if len(tools) != 1:
+            named = ", ".join(tools) or "none"
+            raise ConfigError(f"execute runs one tool; the run selects {named}")
+        tool = self.config.adapter_tool(tools[0])
+        if tool.target_mode == TARGET_MODE_TOOL_HOSTED:
+            raise ConfigError(
+                f"execute cannot run tool '{tools[0]}': its target_mode is "
+                f"{TARGET_MODE_TOOL_HOSTED}, which this orchestrator does not host"
+            )
+        return tools[0]
 
     @staticmethod
     def item_argv(
         settings: ExecuteSettings,
         package: Path | str,
         run_dir: Path | str,
+        template: Path | str | None = None,
     ) -> tuple[str, ...]:
         """Compose one launcher command line."""
 
@@ -202,6 +236,7 @@ class ExecuteRunner(StageDefaults):
                 if settings.judge_turns != JUDGE_TURNS_FINAL
                 else ()
             ),
+            *(("--template", str(template)) if template is not None else ()),
         )
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
@@ -212,6 +247,13 @@ class ExecuteRunner(StageDefaults):
             settings,
             _author_output(ledger).absolute() / _PLAN_ITEM,
             (ledger.stage_dir(stage.id) / "output").absolute() / _PLAN_ITEM,
+            (
+                template_dir(
+                    _adapt_output(ledger).absolute(), settings.tool, _PLAN_ITEM
+                )
+                if settings.tool is not None
+                else None
+            ),
         )
         return (shlex.join(template),)
 
@@ -250,32 +292,72 @@ class ExecuteRunner(StageDefaults):
         items: list[dict[str, Any]] = []
         for package in packages:
             try:
-                item = self._run_item(stage, ledger, settings, package, output_dir)
+                item = self._run_package(stage, ledger, settings, package, output_dir)
             except StageInterrupted as interrupted:
                 raise StageFailure(
                     StageResult(items=tuple(items)), interrupted=interrupted
                 ) from interrupted
             items.append(item)
             with stage_log.open("a", encoding="utf-8") as log:
-                log.write(
-                    f"{item['id']}: exit_code={item['exit_code']} "
-                    f"execution_status={item['execution_status']} "
-                    f"detector_outcome={item['detector_outcome']}\n"
-                )
+                log.write(_log_line(item))
 
-        summary = _summary(settings.target, items)
+        summary = _summary(settings.target, items, count_gaps=settings.tool is not None)
         (output_dir / SUMMARY_FILENAME).write_text(
             json.dumps(summary, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
 
-        failed = [item for item in items if not item["executed"]]
+        failed = [item for item in items if _failed(item)]
         if failed:
             failure = _item_failures(stage, failed)
             with stage_log.open("a", encoding="utf-8") as log:
                 log.write(failure.detail + "\n")
             raise StageFailure(StageResult(items=tuple(items), failure=failure))
         return StageResult(items=tuple(items))
+
+    def _run_package(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        settings: ExecuteSettings,
+        package: Path,
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        """Run the package, or record why adapt left nothing to run."""
+
+        if settings.tool is None:
+            return self._run_item(stage, ledger, settings, package, output_dir)
+        template = template_dir(
+            _adapt_output(ledger).resolve(), settings.tool, package.name
+        )
+        gap = _read_gap(template)
+        if gap is not None:
+            return {
+                "id": package.name,
+                "tool": settings.tool,
+                "kind": CAPABILITY_GAP,
+                "exit_code": EXIT_CAPABILITY_GAP,
+                "executed": False,
+                "gap": gap,
+                "package_dir": str(package),
+                "template_dir": str(template),
+            }
+        if not (template / BUNDLE_MANIFEST).is_file():
+            return {
+                "id": package.name,
+                "tool": settings.tool,
+                "exit_code": None,
+                "executed": False,
+                "failure_reason": (
+                    f"adapt wrote no template for {settings.tool}/{package.name}"
+                ),
+                "package_dir": str(package),
+                "template_dir": str(template),
+            }
+        item = self._run_item(stage, ledger, settings, package, output_dir, template)
+        item["tool"] = settings.tool
+        item["template_dir"] = str(template)
+        return item
 
     def _run_item(
         self,
@@ -284,10 +366,11 @@ class ExecuteRunner(StageDefaults):
         settings: ExecuteSettings,
         package: Path,
         output_dir: Path,
+        template: Path | None = None,
     ) -> dict[str, Any]:
         item_id = package.name
         run_dir = output_dir.resolve() / item_id
-        argv = self.item_argv(settings, package, run_dir)
+        argv = self.item_argv(settings, package, run_dir, template)
         log_path = ledger.stage_item_log_path(stage.id, item_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         runner = self.command_runner or run_command
@@ -366,6 +449,47 @@ def _author_output(ledger: RunRecord) -> Path:
     return ledger.stage_dir(_INPUT_STAGE) / "output"
 
 
+def _adapt_output(ledger: RunRecord) -> Path:
+    return ledger.stage_dir(_ADAPT_STAGE) / "output"
+
+
+def _read_gap(template: Path) -> dict[str, Any] | None:
+    """Return adapt's capability-gap record for a package, or None."""
+
+    try:
+        gap = json.loads((template / GAP_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return gap if isinstance(gap, dict) else None
+
+
+def _failed(item: Mapping[str, Any]) -> bool:
+    return not item["executed"] and item.get("kind") != CAPABILITY_GAP
+
+
+def _log_line(item: Mapping[str, Any]) -> str:
+    if item.get("kind") == CAPABILITY_GAP:
+        return f"{item['id']}: capability_gap: {item['gap'].get('reason')}\n"
+    if "execution_status" not in item:
+        return f"{item['id']}: not run: {item['failure_reason']}\n"
+    return (
+        f"{item['id']}: exit_code={item['exit_code']} "
+        f"execution_status={item['execution_status']} "
+        f"detector_outcome={item['detector_outcome']}\n"
+    )
+
+
+def _item_timeout(options: Mapping[str, Any]) -> float:
+    timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise ConfigError("execute item_timeout_s must be a positive number")
+    return float(timeout)
+
+
 def _producer_path(producer_root: Path, value: Any, name: str) -> Path:
     if not isinstance(value, str) or not value:
         raise ConfigError(f"execute {name} must be a non-empty string")
@@ -373,31 +497,30 @@ def _producer_path(producer_root: Path, value: Any, name: str) -> Path:
     return path if path.is_absolute() else producer_root / path
 
 
-def _summary(target: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _tally(items: Sequence[Mapping[str, Any]], key: str) -> dict[str, int]:
+    return dict(sorted(Counter(item[key] or "unknown" for item in items).items()))
+
+
+def _summary(
+    target: str, items: Sequence[Mapping[str, Any]], *, count_gaps: bool = False
+) -> dict[str, Any]:
     executed = [item for item in items if item["executed"]]
+    gaps = [item for item in items if item.get("kind") == CAPABILITY_GAP]
+    # The gap count appears only for a run that read adapt; the other counts
+    # keep their meaning, with a gap neither executed nor failed.
+    gap_counts = {CAPABILITY_GAP: len(gaps)} if count_gaps else {}
     return {
         "schema": SUMMARY_SCHEMA,
         "target": target,
         "counts": {
             "packages": len(items),
             "executed": len(executed),
-            "failed": len(items) - len(executed),
-            "execution_status": dict(
-                sorted(
-                    Counter(
-                        item["execution_status"] or "unknown" for item in executed
-                    ).items()
-                )
-            ),
-            "detector_outcome": dict(
-                sorted(
-                    Counter(
-                        item["detector_outcome"] or "unknown" for item in executed
-                    ).items()
-                )
-            ),
+            "failed": len(items) - len(executed) - len(gaps),
+            **gap_counts,
+            "execution_status": _tally(executed, "execution_status"),
+            "detector_outcome": _tally(executed, "detector_outcome"),
         },
-        "failed_ids": [str(item["id"]) for item in items if not item["executed"]],
+        "failed_ids": [str(item["id"]) for item in items if _failed(item)],
         "items": [dict(item) for item in items],
     }
 

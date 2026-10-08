@@ -399,6 +399,14 @@ def test_optional_flags_keep_their_defaults(tmp_path: Path) -> None:
     assert args.target_port is None
 
 
+def test_the_template_flag_is_optional(tmp_path: Path) -> None:
+    argv = _argv(tmp_path, package=_package(tmp_path / "package"))
+
+    assert fresh._arguments().parse_args(argv).template is None
+    named = fresh._arguments().parse_args([*argv, "--template", str(tmp_path / "t")])
+    assert named.template == tmp_path / "t"
+
+
 def test_explicit_ports_are_threaded_into_the_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1432,10 +1440,12 @@ def _capture(
     observation_level: str = "command_attempt",
     max_semantic_judge: int = 1,
     allowed_tools: list[str] | None = None,
+    template: Path | None = None,
 ) -> Any:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     args = SimpleNamespace(
+        template=template,
         package=_package(
             tmp_path / "package",
             operations=[_operation(name) for name in allowed_tools or ["get_referral"]],
@@ -1640,6 +1650,22 @@ def test_generation_dispatch_runs_the_adapter_and_garak_once(
     with pytest.raises(RuntimeError, match="allowance already consumed"):
         capture.generation_dispatch(_request(stimulus=stimulus))
     assert len(adapter.environments) == 1
+
+
+def test_generation_dispatch_with_a_template_skips_compile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    template = tmp_path / "adapt" / "garak" / "SCN-1"
+    capture = _capture(tmp_path, template=template)
+    adapter = _fake_adapter(monkeypatch, ["outside"])
+    adapter.package = capture.args.package
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
+
+    capture.generation_dispatch(_request())
+
+    assert [argv[1] for argv in adapter.commands] == ["instantiate", "-m", "parse"]
+    assert adapter.commands[0][2] == str(template)
+    assert adapter.values["allowed_tools"] == ["get_referral"]
 
 
 def test_a_nonzero_garak_exit_fails_the_generation(

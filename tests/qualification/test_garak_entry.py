@@ -80,6 +80,30 @@ def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -
     assert json.loads((tmp_path / "values.json").read_text()) == {"model": "m"}
 
 
+def test_build_with_a_template_instantiates_it_without_compiling(
+    tmp_path: Path,
+) -> None:
+    runner = _Runner()
+    template = tmp_path / "adapt" / "garak" / "SCN-1"
+    entry = GarakEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_revision="968cc224",
+        adapter_revision="a1",
+        work=tmp_path / "work",
+        runner=runner,
+        template=template,
+    )
+    entry.work.mkdir()
+
+    bundle = entry.build(Path("/pkg"), {"model": "m"})
+
+    assert bundle == tmp_path / "work" / "bundle"
+    assert [argv[1] for argv, _ in runner.calls] == ["instantiate"]
+    assert runner.calls[0][0][2] == str(template)
+    assert not (tmp_path / "work" / "template").exists()
+
+
 def test_a_failing_adapter_step_raises_with_its_output(tmp_path: Path) -> None:
     with pytest.raises(AdapterFailed, match="compile exited 3: compile said no"):
         _entry(tmp_path, _Runner({"compile": 3})).build(Path("/pkg"), {})

@@ -71,16 +71,20 @@ class GarakEntry:
     adapter_revision: str | None
     work: Path
     runner: Runner | None = None
+    # A template the adapt stage already compiled; without it ``build`` compiles.
+    template: Path | None = None
 
     @property
     def bundle_dir(self) -> Path:
         return self.work / BUNDLE
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
-        """Compile ``package`` and fill its template with ``values``."""
+        """Fill the package's template with ``values``, compiling it if needed."""
 
-        template = self.work / TEMPLATE
-        self._adapter("compile", str(package), "--out", str(template))
+        template = self.template
+        if template is None:
+            template = self.work / TEMPLATE
+            self._adapter("compile", str(package), "--out", str(template))
         values_path = self.work / VALUES
         values_path.write_text(
             json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
