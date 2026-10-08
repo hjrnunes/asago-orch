@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.pins import ProjectPins, sha256_file
+from asago_orch.run.status import item_counts
 
 RUN_SCHEMA_VERSION = 1
 RUN_FILENAME = "run.json"
@@ -108,6 +109,11 @@ class StageRecord:
         # ordinary runs keep their earlier shape.
         if self.coverage is not None:
             document["coverage"] = dict(self.coverage)
+        # Present only when an item is a capability gap, so a reader sees how
+        # many items ran next to how many the tool could not express.
+        counts = item_counts(self.items)
+        if counts is not None:
+            document["counts"] = counts
         return document
 
 

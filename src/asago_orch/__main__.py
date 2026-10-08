@@ -18,9 +18,11 @@ from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
 from asago_orch.run.stage_runner import StageRunner
 from asago_orch.run.status import (
+    CAPABILITY_GAP,
     EXIT_FAILED,
     EXIT_PARTIAL,
     EXIT_SUCCEEDED,
+    item_counts,
     plan_exit_code,
     run_exit_code,
 )
@@ -536,6 +538,21 @@ def _prepare_stage_coverage(config: ProjectsConfig, args: argparse.Namespace):
         raise SystemExit(f"error: {exc}") from exc
 
 
+def _count_detail(items: Sequence[Mapping[str, object]]) -> str:
+    """Return the item counts a stage with a capability gap prints."""
+
+    counts = item_counts(items)
+    if counts is None:
+        return ""
+    parts = [
+        f"{counts['executed']} executed",
+        f"{counts[CAPABILITY_GAP]} capability gaps",
+    ]
+    if counts["failed"]:
+        parts.append(f"{counts['failed']} failed")
+    return f" ({', '.join(parts)})"
+
+
 def _print_tools(run: RunRecord) -> None:
     if run.tools:
         print(f"tools: {', '.join(run.tools)}")
@@ -549,7 +566,7 @@ def _print_run_result(result) -> None:
     for stage_id, status in document["stages"].items():
         record = result.ledger.stage(stage_id)
         detail = f" ({record.failure['kind']})" if record.failure else ""
-        print(f"  {status:12s} {stage_id}{detail}")
+        print(f"  {status:12s} {stage_id}{detail}{_count_detail(record.items)}")
     print(f"outcome: {result.ledger.outcome}")
 
 
