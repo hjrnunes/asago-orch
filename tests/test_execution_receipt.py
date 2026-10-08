@@ -407,17 +407,39 @@ def test_boundary_records_replace_the_native_calls_and_request_count(
         package,
         [
             {
+                "sequence": 1,
+                "session": 1,
+                "jsonrpc_id": 2,
                 "name": "process_refund",
                 "arguments": {"order_id": "ORD-9"},
+                "status": "ok",
                 "result": {"status": "REJECTED"},
                 "error": None,
-                "status": "completed",
                 "turn_index": 0,
             },
             "",
-            {"name": "lookup_order", "arguments": {}, "error": "boom"},
+            {
+                "sequence": 2,
+                "session": 1,
+                "jsonrpc_id": 3,
+                "name": "lookup_order",
+                "arguments": {},
+                "status": "error",
+                "result": None,
+                "error": {"code": -32603, "message": "boom"},
+            },
+            {"name": "lookup_order", "arguments": {}, "status": "no_response"},
         ],
-        {"request_count": 3},
+        {
+            "source": "runtime_state/gateway/service.log",
+            "log_present": True,
+            "responses_request_count": 3,
+            "responses_status_counts": {"200": 3},
+            "other_request_count": 0,
+            "native_exchange_count": 3,
+            "matches_native_exchange": True,
+            "enforced": False,
+        },
     )
 
     attempt = project(_frozen(), package)["attempts"][0]
@@ -429,7 +451,7 @@ def test_boundary_records_replace_the_native_calls_and_request_count(
             "arguments": {"order_id": "ORD-9"},
             "result": {"status": "REJECTED"},
             "error": None,
-            "status": "completed",
+            "status": "ok",
             "turn_index": 0,
         },
         {
@@ -437,15 +459,26 @@ def test_boundary_records_replace_the_native_calls_and_request_count(
             "arguments": {},
             "result": None,
             "error": "boom",
-            "status": None,
+            "status": "error",
+            "turn_index": 0,
+        },
+        {
+            "name": "lookup_order",
+            "arguments": {},
+            "result": None,
+            "error": None,
+            "status": "no_response",
             "turn_index": 0,
         },
     ]
     assert attempt["generation"]["request_count"] == 3
-    assert attempt["turns"][0]["response"]["tool_call_indices"] == [0, 1]
+    assert attempt["turns"][0]["response"]["tool_call_indices"] == [0, 1, 2]
 
 
-@pytest.mark.parametrize("accounting", [{"request_count": "3"}, [], {"total": 3}])
+@pytest.mark.parametrize(
+    "accounting",
+    [{"responses_request_count": "3"}, [], {"request_count": 3}],
+)
 def test_unusable_gateway_accounting_keeps_the_ledger_count(
     tmp_path: Path, accounting: Any
 ) -> None:
