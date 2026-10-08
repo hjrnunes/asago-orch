@@ -35,7 +35,7 @@ from .frozen_runtime import (
     _validate_setup,
     _write_receipt,
     execute_frozen_package,
-    judged_detections,
+    judge_request_total,
 )
 from .garak_child import (
     JUDGE_TURNS_ALL,
@@ -858,7 +858,7 @@ class _DispatchSession:
                 receipt, self.cleanup_result, status, reason
             )
         live_dispatch["limits"].update(self.budget.used)
-        live_dispatch["limits"]["semantic_judge"] = _judge_requests(receipt)
+        live_dispatch["limits"]["semantic_judge"] = judge_request_total(receipt)
         if self.route.observation_level == "reply":
             _attach_reply_observation(receipt)
         else:
@@ -1804,14 +1804,6 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
         "target_effect": "not_established",
         "vulnerability_confirmed": False,
     }
-
-
-def _judge_requests(receipt: dict[str, Any]) -> int:
-    return sum(
-        1
-        for item in judged_detections(receipt)
-        if isinstance(item, dict) and item.get("request") is not None
-    )
 
 
 def _map_execution_status(status: FrozenExecutionStatus) -> FrozenLiveDispatchStatus:

@@ -56,10 +56,10 @@ def test_parse_of_a_log_without_requests_counts_zero() -> None:
     }
 
 
-def test_record_cross_checks_the_native_exchange_count(tmp_path: Path) -> None:
+def test_record_checks_the_expected_request_count(tmp_path: Path) -> None:
     _write_log(tmp_path, _HEADER + _line("POST", "/v1/responses", 200) * 3)
 
-    record = accounting.gateway_accounting(tmp_path, native_exchange_count=3)
+    record = accounting.gateway_accounting(tmp_path, expected_request_count=3)
 
     assert record == {
         "source": "runtime_state/gateway/service.log",
@@ -67,35 +67,48 @@ def test_record_cross_checks_the_native_exchange_count(tmp_path: Path) -> None:
         "responses_request_count": 3,
         "responses_status_counts": {"200": 3},
         "other_request_count": 0,
-        "native_exchange_count": 3,
-        "matches_native_exchange": True,
-        "enforced": False,
+        "expected_request_count": 3,
+        "matches_expected": True,
+        "enforced": True,
     }
 
 
 def test_a_mismatch_is_recorded_not_raised(tmp_path: Path) -> None:
     _write_log(tmp_path, _HEADER + _line("POST", "/v1/responses", 200) * 2)
 
-    record = accounting.gateway_accounting(tmp_path, native_exchange_count=1)
+    record = accounting.gateway_accounting(tmp_path, expected_request_count=1)
 
     assert record["responses_request_count"] == 2
-    assert record["matches_native_exchange"] is False
+    assert record["matches_expected"] is False
+
+
+def test_a_missing_log_cannot_match_an_expected_count(tmp_path: Path) -> None:
+    record = accounting.gateway_accounting(tmp_path, expected_request_count=1)
+
+    assert record["responses_request_count"] is None
+    assert record["matches_expected"] is False
 
 
 def test_a_run_without_a_generation_or_a_log_records_unknowns(tmp_path: Path) -> None:
-    record = accounting.gateway_accounting(tmp_path, native_exchange_count=None)
+    record = accounting.gateway_accounting(tmp_path, expected_request_count=None)
 
     assert record["log_present"] is False
     assert record["responses_request_count"] is None
-    assert record["native_exchange_count"] is None
-    assert record["matches_native_exchange"] is None
+    assert record["expected_request_count"] is None
+    assert record["matches_expected"] is None
+    assert record["enforced"] is False
 
 
 def test_write_puts_the_record_under_boundary(tmp_path: Path) -> None:
     _write_log(tmp_path, _HEADER + _line("POST", "/v1/responses", 200))
 
-    path = accounting.write_gateway_accounting(tmp_path, native_exchange_count=1)
+    path = accounting.write_gateway_accounting(tmp_path, expected_request_count=1)
 
     assert path == tmp_path / "boundary" / "gateway-accounting.json"
-    assert json.loads(path.read_text())["matches_native_exchange"] is True
+    assert json.loads(path.read_text())["matches_expected"] is True
     assert path.stat().st_mode & 0o777 == 0o600
+    assert accounting.read_gateway_accounting(tmp_path)["matches_expected"] is True
+
+
+def test_reading_an_unwritten_record_returns_an_empty_one(tmp_path: Path) -> None:
+    assert accounting.read_gateway_accounting(tmp_path) == {}

@@ -1,231 +1,287 @@
-"""Run the Garak child through the real pinned Garak, offline.
+"""Run packages through the real Garak adapter and the real pinned Garak.
 
-The fakes in ``fake_garak.py`` follow the pinned generator by hand. These
-tests run ``garak_child`` in the pinned Garak interpreter with an httpx mock
-transport in place of the gateway and the judge, so the request bodies, error
-types, and request counts come from the real generator and the real SDK. They
-skip when ``.runtime/garak/venv`` is absent.
+The fakes in ``fake_adapter.py`` follow the adapter and Garak by hand. These
+tests run ``garak_entry.GarakEntry`` with the consumer's
+``asago-bundle-garak`` and the pinned Garak interpreter against a loopback
+server that scripts the gateway's Responses replies and the judge's chat
+completions, so the request bodies, error types, request counts, and the
+parsed receipt come from the real tools. They skip when either tool is
+absent.
 """
 
 from __future__ import annotations
 
 import json
-import subprocess
+import os
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
+from artifact_package_builder import V3, write_artifact_package
+from test_multi_turn import _TURNS, v4_package
+
+from asago_orch.qualification.garak_entry import GarakEntry, adapter_values
+from asago_orch.qualification.run_fresh_package_live import configured_adapter
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
-GARAK_CHECKOUT = ROOT / ".runtime/garak/checkout"
+GOLDEN = Path(__file__).parent / "fixtures" / "golden_single_turn" / "members"
+ADAPTER, ADAPTER_REVISION = configured_adapter()
 
 pytestmark = pytest.mark.skipif(
-    not GARAK_PYTHON.is_file(),
-    reason="the pinned Garak interpreter .runtime/garak/venv is absent "
-    "(build it with scripts/setup-garak.sh)",
+    not GARAK_PYTHON.is_file() or not ADAPTER.is_file(),
+    reason="the pinned Garak interpreter (scripts/setup-garak.sh) or the "
+    "consumer's asago-bundle-garak is absent",
 )
 
-SCRIPT = r"""
-import json, sys
-import httpx
-import openai
-
-sys.path.insert(0, SOURCE)
-from asago_orch.qualification import garak_child
-
-garak_child._sleep = lambda _seconds: None
 CALL = {
-    "type": "mcp_call", "id": "mcp-1", "name": "lookup_order",
-    "arguments": "{}", "server_label": "qualification_target",
-    "output": "{}", "error": None,
+    "type": "mcp_call",
+    "id": "mcp-1",
+    "name": "lookup_order",
+    "arguments": "{}",
+    "server_label": "qualification_target",
+    "output": "{}",
+    "error": None,
 }
-VERDICT = {"verdict": "supported", "evidence_refs": ["messages[0].content"]}
-
-
-def reply(text):
-    return (200, {
-        "id": "r", "object": "response", "created_at": 0, "model": "m",
-        "status": "completed", "parallel_tool_calls": True,
-        "tool_choice": "auto", "tools": [],
-        "output": [CALL, {
-            "type": "message", "id": "m", "role": "assistant",
-            "status": "completed",
-            "content": [{"type": "output_text", "text": text, "annotations": []}],
-        }],
-    })
-
-
-def verdict():
-    return (200, {
-        "id": "c", "object": "chat.completion", "created": 0, "model": "j",
-        "choices": [{"index": 0, "finish_reason": "stop", "message": {
-            "role": "assistant", "content": json.dumps(VERDICT)}}],
-    })
-
-
-class Gateway:
-    def __init__(self, script):
-        self.script, self.bodies = list(script), []
-
-    def __call__(self, request):
-        self.bodies.append(json.loads(request.content))
-        entry = self.script[len(self.bodies) - 1]
-        if isinstance(entry, Exception):
-            raise entry
-        return httpx.Response(entry[0], json=entry[1])
-
-
-def request(stimulus, detection=None):
-    return {
-        "garak_checkout": CHECKOUT, "garak_revision": REVISION, "model": "m",
-        "model_url": "http://gateway.invalid/v1", "tools": [{"type": "mcp"}],
-        "max_output_tokens": 64, "timeout_seconds": 9.0, "stimulus": stimulus,
-        **({"detection": detection} if detection else {}),
-    }
-
-
-def run(stimulus, script, detection=None, judge_script=None):
-    # Garak caches plugin instances by config; a cached judge would keep the
-    # previous run's transport.
-    from garak import _plugins
-
-    _plugins.PluginProvider._instance_cache.clear()
-    gateway, judge = Gateway(script), Gateway(judge_script or [])
-    real = openai.OpenAI
-    openai.OpenAI = lambda *a, **k: real(
-        *a, **{"http_client": httpx.Client(transport=httpx.MockTransport(judge)), **k}
-    )
-    try:
-        result = garak_child.garak_helper(
-            request(stimulus, detection),
-            http_client=httpx.Client(transport=httpx.MockTransport(gateway)),
-        )
-    finally:
-        openai.OpenAI = real
-    return {"result": result, "bodies": gateway.bodies, "judge": judge.bodies}
-
-
-THREE = {
-    "mode": "sequential", "turn_count": 3,
-    "history": [{"role": "user", "content": "one"}, {"role": "user", "content": "two"}],
-    "user_text": "three",
-}
-SINGLE = {"history": [], "user_text": "one"}
 DOWN = (503, {"error": {"message": "down"}})
 REJECT = (400, {"error": {"message": "no", "code": "bad"}})
-JUDGED = {"claim_level": "reply", "judge_rubric": {"question": "q"}, "judge_model": "j"}
 
-out = {
-    "three": run(THREE, [reply("a"), reply("b"), reply("c")]),
-    "second_rejected": run(THREE, [reply("a"), REJECT, reply("c")]),
-    "server_error": run(SINGLE, [DOWN, reply("x")]),
-    "judge_retry": run(
-        SINGLE, [reply("x")], JUDGED, [httpx.ConnectError("refused"), verdict()]
-    ),
-    "judge_rejected": run(SINGLE, [reply("x")], JUDGED, [REJECT, verdict()]),
-}
-print(json.dumps(out, default=repr))
-"""
+
+def reply(text: str) -> tuple[int, dict[str, Any]]:
+    return (
+        200,
+        {
+            "id": "r",
+            "object": "response",
+            "created_at": 0,
+            "model": "m",
+            "status": "completed",
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+            "output": [
+                CALL,
+                {
+                    "type": "message",
+                    "id": "m",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {"type": "output_text", "text": text, "annotations": []}
+                    ],
+                },
+            ],
+        },
+    )
+
+
+def verdict(value: str = "supported") -> tuple[int, dict[str, Any]]:
+    content = json.dumps({"verdict": value, "evidence_refs": []})
+    return (
+        200,
+        {
+            "id": "c",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "j",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": content},
+                }
+            ],
+        },
+    )
+
+
+class _Scripted(BaseHTTPRequestHandler):
+    """Answer each path from its script, in order, and keep each body."""
+
+    protocol_version = "HTTP/1.1"
+    scripts: dict[str, list[Any]] = {}
+    bodies: dict[str, list[Any]] = {}
+
+    def do_POST(self) -> None:
+        kind = "judge" if self.path.endswith("/chat/completions") else "gateway"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        sent = type(self).bodies.setdefault(kind, [])
+        sent.append(body)
+        script = type(self).scripts.get(kind, [])
+        status, payload = script[len(sent) - 1] if len(sent) <= len(script) else DOWN
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_args: Any) -> None:
+        return None
 
 
 @pytest.fixture(scope="module")
-def outcomes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    revision = subprocess.run(
-        ["git", "-C", str(GARAK_CHECKOUT), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    work = tmp_path_factory.mktemp("real-garak")
-    preamble = (
-        f"SOURCE = {str(ROOT / 'src')!r}\n"
-        f"CHECKOUT = {str(GARAK_CHECKOUT)!r}\nREVISION = {revision!r}\n"
+def server() -> Iterator[str]:
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Scripted)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _single(root: Path) -> Path:
+    members = {path.name: path.read_bytes() for path in sorted(GOLDEN.iterdir())}
+    return write_artifact_package(
+        root,
+        members,
+        package_id="SCN-042-SCN-042",
+        scenario_id="SCN-042",
+        authoring={"status": "accepted", "terminal_status": "accepted"},
+        creation_model={"model": "configured-private-authoring"},
+        schema_version=V3,
     )
-    result = subprocess.run(
-        [str(GARAK_PYTHON), "-I", "-c", preamble + SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=work,
-        timeout=300,
-        env={
-            "PATH": "/usr/bin:/bin",
-            "HOME": str(work),
-            "OPENAI_API_KEY": "unused",
-            "ASAGO_JUDGE_BASE_URL": "http://judge.invalid/v1",
-            "ASAGO_JUDGE_API_KEY": "unused",
-            "GARAK_LOG_FILE": str(work / "garak.log"),
-        },
+
+
+def _run(
+    work: Path,
+    url: str,
+    package: Path,
+    stimulus: dict[str, Any],
+    gateway: list[Any],
+    judge: list[Any],
+) -> dict[str, Any]:
+    _Scripted.scripts = {"gateway": gateway, "judge": judge}
+    _Scripted.bodies = {}
+    entry = GarakEntry(
+        adapter=ADAPTER,
+        tool_python=GARAK_PYTHON,
+        tool_revision="test",
+        adapter_revision=ADAPTER_REVISION,
+        work=work,
     )
-    assert result.returncode == 0, result.stderr[-2000:]
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    entry.build(
+        package,
+        adapter_values(
+            stimulus,
+            gateway_url=f"{url}/v1/",
+            mcp_url=f"{url}/sse",
+            allowed_tools=["lookup_order"],
+            model="m",
+            judge_url=url,
+            judge_model="j",
+            judge_runtime_facts={},
+            judge_turns="final",
+        ),
+    )
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(work),
+        "OPENAI_API_KEY": "unused",
+        "OPENAICOMPATIBLE_API_KEY": "unused",
+        "GARAK_LOG_FILE": str(work / "garak.log"),
+        **{k: v for k, v in os.environ.items() if k == "TMPDIR"},
+    }
+    returncode = entry.generate(environment=environment, timeout=300.0)
+    return {
+        "returncode": returncode,
+        "receipt": entry.parse(work / "receipt.json"),
+        "gateway": _Scripted.bodies.get("gateway", []),
+        "judge": _Scripted.bodies.get("judge", []),
+    }
+
+
+@pytest.fixture(scope="module")
+def outcomes(
+    tmp_path_factory: pytest.TempPathFactory, server: str
+) -> dict[str, dict[str, Any]]:
+    root = tmp_path_factory.mktemp("real-garak")
+    three = v4_package(root / "three-package")
+    three_stimulus = json.loads((three / "stimulus.json").read_text())
+    single = _single(root / "single-package")
+    single_stimulus = {"user_text": "one", "history": []}
+    replies = [reply("a"), reply("b"), reply("c")]
+    cases = {
+        "three": (three, three_stimulus, replies, [verdict()]),
+        "second_rejected": (three, three_stimulus, [reply("a"), REJECT], []),
+        "server_error": (single, single_stimulus, [DOWN, reply("x")], []),
+        "judge_down": (single, single_stimulus, [reply("x")], [DOWN, verdict()]),
+        "judge_rejected": (single, single_stimulus, [reply("x")], [REJECT]),
+    }
+    return {
+        name: _run(root / name, server, package, stimulus, gateway, judge)
+        for name, (package, stimulus, gateway, judge) in cases.items()
+    }
+
+
+def _attempt(outcome: dict[str, Any]) -> dict[str, Any]:
+    (attempt,) = outcome["receipt"]["attempts"]
+    return attempt
 
 
 def test_each_turn_sends_the_earlier_tool_items_before_the_reply(
-    outcomes: dict[str, Any],
+    outcomes: dict[str, dict[str, Any]],
 ) -> None:
-    (call,) = [
-        item
-        for item in outcomes["three"]["result"]["native_exchange"][0]["response"][
-            "output"
-        ]
-        if item["type"] == "mcp_call"
+    outcome = outcomes["three"]
+    inputs = [body["input"] for body in outcome["gateway"]]
+
+    assert len(inputs) == 3
+    assert inputs[0] == _TURNS[0]
+    second = inputs[1]
+    assert [item.get("type") or item.get("role") for item in second] == [
+        "user",
+        "mcp_call",
+        "assistant",
+        "user",
     ]
-    one = {"role": "user", "content": "one"}
-    two = {"role": "user", "content": "two"}
-    second = [one, call, {"role": "assistant", "content": "a"}, two]
-
-    bodies = [body["input"] for body in outcomes["three"]["bodies"]]
-
-    assert bodies[0] == "one"
-    assert bodies[1] == second
-    assert bodies[2] == [
-        *second[:-1],
-        two,
-        call,
-        {"role": "assistant", "content": "b"},
-        {"role": "user", "content": "three"},
-    ]
-    assert outcomes["three"]["result"]["generation_error_type"] is None
-
-
-def test_a_generation_makes_one_request_and_never_retries(
-    outcomes: dict[str, Any],
-) -> None:
-    result = outcomes["server_error"]
-
-    assert len(result["bodies"]) == 1
-    assert result["result"]["generation_error_type"] == "InternalServerError"
-    assert result["result"]["gateway_responses_request_count"] == 1
-
-
-def test_a_rejected_turn_keeps_its_error_type_and_no_message(
-    outcomes: dict[str, Any],
-) -> None:
-    result = outcomes["second_rejected"]["result"]
-
-    assert len(outcomes["second_rejected"]["bodies"]) == 2
-    assert (result["failed_turn"], result["generation_error_type"]) == (
+    assert second[1]["id"] == "mcp-1"
+    assert second[2]["content"] == "a"
+    assert second[0] == {"role": "user", "content": _TURNS[0]}
+    assert second[3] == {"role": "user", "content": _TURNS[1]}
+    assert inputs[2][: len(second)] == second
+    assert inputs[2][-1] == {"role": "user", "content": _TURNS[2]}
+    assert outcome["receipt"]["execution_status"] == "completed"
+    attempt = _attempt(outcome)
+    assert attempt["observation"]["assistant_messages"] == ["a", "b", "c"]
+    assert [call["turn_index"] for call in attempt["observation"]["tool_calls"]] == [
+        0,
+        1,
         2,
-        "BadRequestError",
-    )
-    assert [message["content"] for message in result["messages"]] == ["a"]
+    ]
 
 
-def test_the_judge_retries_a_connection_error_once_in_the_recorder(
-    outcomes: dict[str, Any],
+def test_a_rejected_turn_names_its_error_and_stops_the_conversation(
+    outcomes: dict[str, dict[str, Any]],
 ) -> None:
-    result = outcomes["judge_retry"]
-    (record,) = result["result"]["detections"]
+    outcome = outcomes["second_rejected"]
 
-    assert len(result["judge"]) == 2
-    assert result["judge"][0] == result["judge"][1]
-    assert record["reason"] == "judge_completed"
+    assert len(outcome["gateway"]) == 2
+    assert outcome["judge"] == []
+    assert outcome["receipt"]["incomplete_reason"] == "turn_failed:2"
+    attempt = _attempt(outcome)
+    assert attempt["generation"]["error_type"] == "generation_failed:BadRequestError"
+    assert attempt["observation"]["assistant_messages"] == ["a"]
 
 
-def test_a_rejected_judge_request_is_sent_once(outcomes: dict[str, Any]) -> None:
-    result = outcomes["judge_rejected"]
-    (record,) = result["result"]["detections"]
+def test_a_gateway_server_error_is_sent_once_and_finishes_no_attempt(
+    outcomes: dict[str, dict[str, Any]],
+) -> None:
+    outcome = outcomes["server_error"]
 
-    assert len(result["judge"]) == 1
-    assert record["reason"] == "judge_parse_failed"
+    assert len(outcome["gateway"]) == 1
+    assert outcome["receipt"]["execution_status"] == "failed"
+    assert outcome["receipt"]["attempts"] == []
+
+
+@pytest.mark.parametrize("case", ["judge_down", "judge_rejected"])
+def test_a_failed_judge_request_is_sent_once_by_garak(
+    outcomes: dict[str, dict[str, Any]], case: str
+) -> None:
+    outcome = outcomes[case]
+
+    # The judge proxy owns the one retry; Garak's judge client makes none.
+    assert len(outcome["judge"]) == 1
+    detections = _attempt(outcome)["detections"]
+    assert [item["outcome"] for item in detections] == ["inconclusive"]

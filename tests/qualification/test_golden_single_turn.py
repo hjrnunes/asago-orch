@@ -2,9 +2,10 @@
 
 The package members are SCN-042 from the wave 2 end batch (a reply package
 with one direct user message), sealed again without its authoring record.
-The golden file holds the receipt, the gateway request, and the judge
-request, so a change to any of them, including one that would stop a saved
-judge reply from being reused at score, fails here. Set
+The golden file holds the receipt and the gateway request, so a change to
+either fails here. Garak builds the judge request, so the fake adapter's
+judge request proves nothing about orch; ``test_real_garak`` runs the real
+judge prompt. Set
 ``ASAGO_ORCH_WRITE_GOLDEN=1`` to rewrite the golden file deliberately.
 """
 
@@ -69,7 +70,6 @@ def test_a_single_turn_package_matches_the_golden_record(
         {
             "receipt": receipt,
             "gateway_requests": target.requests,
-            "judge_requests": judge.requests,
         },
         tmp_path,
     )

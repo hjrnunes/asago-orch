@@ -1,9 +1,10 @@
 """Run one package through the live launcher path with every edge faked.
 
-The launcher's ``_LiveRunCapture`` builds the Garak child request; the child
-runs in this process (``run_protocol_child`` is replaced) against
-``fake_garak``'s scripted target and judge; ``execute_frozen_live_package``
-runs with a fake lifecycle. No process starts and no socket opens.
+The launcher's ``_LiveRunCapture`` runs the Garak adapter and Garak through
+``fake_adapter.FakeAdapter`` (``garak_entry.run_command`` is replaced),
+against ``fake_garak``'s scripted target and judge;
+``execute_frozen_live_package`` runs with a fake lifecycle. No process starts
+and no socket opens.
 """
 
 from __future__ import annotations
@@ -14,8 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import fake_garak
+from fake_adapter import FakeAdapter
 
-from asago_orch.qualification import garak_child, run_fresh_package_live
+from asago_orch.qualification import garak_entry, run_fresh_package_live
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import (
     Admitted,
@@ -70,16 +72,8 @@ def run_package(
 ) -> dict[str, Any]:
     """Execute ``package``; return the receipt with its capture records."""
 
-    fake_garak.install(monkeypatch, target)
-
-    def in_process_child(argv, request, **_kwargs):
-        assert argv[-1] == "--garak-helper"
-        return (
-            garak_child.garak_helper(request, judge_generators={"RubricJudge": judge}),
-            {"returncode": 0},
-        )
-
-    monkeypatch.setattr(run_fresh_package_live, "run_protocol_child", in_process_child)
+    adapter = FakeAdapter(target, judge)
+    monkeypatch.setattr(garak_entry, "run_command", adapter)
     admission = admit(
         package,
         target=TARGET,
@@ -93,6 +87,9 @@ def run_package(
     run_dir.mkdir()
     capture = run_fresh_package_live._LiveRunCapture(
         types.SimpleNamespace(
+            package=package,
+            adapter=tmp_path / "asago-bundle-garak",
+            adapter_revision="adapter-commit",
             garak_python=tmp_path / "garak-python",
             garak_checkout=tmp_path / "garak",
             target_python=tmp_path / "target-python",
@@ -107,7 +104,7 @@ def run_package(
             request=types.SimpleNamespace(garak_revision=fake_garak.PIN, model=MODEL),
         ),
         target_url=target_url,
-        boundary=BoundaryEndpoints(tool_url=target_url, judge_url="unused"),
+        boundary=BoundaryEndpoints(tool_url=target_url, judge_url="http://unused"),
     )
     result = execute_frozen_live_package(
         admission,

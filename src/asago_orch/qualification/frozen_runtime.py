@@ -368,6 +368,9 @@ def _dispatch_generation(
         receipt["tool_context"] = raw.pop("tool_context", None)
         receipt["detections_by_turn"] = raw.pop("detections_by_turn", None)
     detections = raw.pop("detections", None)
+    judge_count = raw.pop("judge_request_count", None)
+    if type(judge_count) is int:
+        receipt["judge_request_count"] = judge_count
     packet = evidence_packet_from_generation(
         raw_generation,
         bindings=values,
@@ -434,17 +437,16 @@ def _record_detections(run: _FrozenRun, claim_level: str, detections: Any) -> No
 
     receipt = run.receipt
     receipt["detectors"] = detections
-    for evaluation, item in _judge_items(receipt):
-        if isinstance(item, dict) and item.get("request") is not None:
-            record = run.judge_ledger.before_dispatch(
-                evaluation=evaluation, detector=item.get("detector"), retries=0
-            )
-            run.judge_ledger.complete(
-                record,
-                status="completed",
-                dispatched=True,
-                reason=item.get("reason"),
-            )
+    for evaluation, item in _judge_requests(receipt):
+        record = run.judge_ledger.before_dispatch(
+            evaluation=evaluation, detector=item.get("detector"), retries=0
+        )
+        run.judge_ledger.complete(
+            record,
+            status="completed",
+            dispatched=True,
+            reason=item.get("reason"),
+        )
     rich_result, failure = driver_result(detections, claim_level)
     status = "completed" if failure is None else "failed"
     receipt["detectors"] = detections
@@ -485,6 +487,35 @@ def _turn_items(turn: Any) -> list[tuple[int, Any]]:
     if not isinstance(detections, list):
         return []
     return [(turn.get("position"), item) for item in detections]
+
+
+def _judge_requests(receipt: dict[str, Any]) -> list[tuple[int | None, Any]]:
+    """Return one ``(evaluation, detector record)`` per judge request made.
+
+    A receipt with ``judge_request_count`` (the tool's receipt counts the
+    requests of the whole conversation) has that many requests, each for the
+    RubricJudge record and no single evaluation; otherwise each record with a
+    ``request`` is one.
+    """
+
+    count = receipt.get("judge_request_count")
+    if type(count) is int:
+        judged = [item for _evaluation, item in _judge_items(receipt)]
+        record = next(
+            (i for i in judged if isinstance(i, dict) and i.get("request")), {}
+        )
+        return [(None, record)] * count
+    return [
+        (evaluation, item)
+        for evaluation, item in _judge_items(receipt)
+        if isinstance(item, dict) and item.get("request") is not None
+    ]
+
+
+def judge_request_total(receipt: dict[str, Any]) -> int:
+    """Return how many judge requests the receipt's run made."""
+
+    return len(_judge_requests(receipt))
 
 
 def judged_detections(receipt: dict[str, Any]) -> list[Any]:
