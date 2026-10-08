@@ -112,6 +112,13 @@ transport failure) takes `generation_failed:gateway_status_<code>` from the
 gateway's failing status, else the launcher's runtime failure. A package that
 never reached Garak gets the projection of its `receipt.json`.
 
+A proxied call's `result` in the receipt is what the tool returned, not the
+MCP envelope in `calls.jsonl`: the text blocks joined by a newline and parsed
+as JSON when they parse. A result with `isError` becomes `result: null` and
+the text as `error`; a JSON-RPC error without a `message` becomes the compact
+JSON of the error object. The adapter and the projection fallback apply the
+same rule, so `score` classifies a rejected call as a blocked attempt.
+
 ### Boundary services
 
 The launcher records what crosses the tool's boundary with services it owns,
@@ -140,7 +147,7 @@ directory, even when the run fails:
 
 | File | Content |
 | --- | --- |
-| `mcp_capture/calls.jsonl` | One line per `tools/call` the proxy saw: `sequence`, `session` (ordinal of the MCP session, in order of its first call), `jsonrpc_id`, `name`, `arguments`, `status` (`ok`, `error`, or `no_response`), `result`, `error` |
+| `mcp_capture/calls.jsonl` | One line per `tools/call` the proxy saw: `sequence`, `session` (ordinal of the MCP session, in order of its first call), `jsonrpc_id`, `name`, `arguments`, `status` (`ok`, `error`, or `no_response`), `result` (the MCP envelope, as recorded), `error` |
 | `boundary/judge-exchanges.jsonl` | One line per judge request sent: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, or `miss`), `status`, `reply`, `error`, `attempt` (2 for the proxy's retry) |
 | `boundary/gateway-accounting.json` | `POST /v1/responses` lines counted from the scrubbed `runtime_state/gateway/service.log`, by status, beside `expected_request_count` (one per planned turn when Garak's run completed, else null) and `matches_expected` |
 
