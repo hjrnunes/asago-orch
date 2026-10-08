@@ -317,7 +317,15 @@ carrier operation names under `marked`, `unmapped`, `ambiguous`, and `kept`.
 `read_only_operations` against the manifest's `access` labels. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in
-the discover failure detail. The query planner quotes its source for every
+the discover failure detail. `runtime-context.json` follows the
+`runtime-context-v1` schema in `contracts/runtime-context/`. The schema fixes
+the top-level keys, the read count (at most 15), and the types of each read's
+`profile_digest`, `tool_name`, `status`, `result`, and `arguments`. The
+equality of the digests with the target profile and the membership of each
+`tool_name` in that profile stay in the consumer's loader, because they
+compare two documents. `tests/test_runtime_context_contract.py` builds a
+context with the capture module's own functions and validates it, so a writer
+change that leaves the schema fails there. The query planner quotes its source for every
 query; capture keeps a query only when the quote matches a contiguous span of
 the source with whitespace ignored, or, when that fails, with whitespace and
 Markdown backticks ignored. The kept `source_quote` is the matched source text,

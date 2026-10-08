@@ -112,6 +112,8 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "artifact-package:mirror",
         "execution-receipt:authority",
         "execution-receipt:mirror",
+        "runtime-context:authority",
+        "runtime-context:mirror",
         "target-manifest:authority",
         "target-manifest:mirror",
     }

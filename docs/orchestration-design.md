@@ -22,7 +22,11 @@ target repository owns the local mini-agent systems under test.
 `asago_orch.qualification.capture_runtime_context` module before it stops the
 target. It keeps `discovery/` and `capture/` evidence and publishes top-level
 `execution-target-profile.json` and `runtime-context.json`; model profile
-settings are stage configuration.
+settings are stage configuration. Orch owns the `runtime-context-v1` contract
+(`contracts/runtime-context/`; the consumer mirrors it and checks the file
+against the schema before it reads it). The schema carries no
+`schema_version` field, because the producer's parser rejects unknown
+top-level keys; the version lives in the schema file name and the lock.
 `generate` invokes the producer. `author` invokes the consumer once per
 sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
 file. `execute` and `score` belong to the hub.
