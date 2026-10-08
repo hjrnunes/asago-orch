@@ -9,6 +9,7 @@ from asago_orch.run.handoff import (
     DEFAULT_ITEM_FILTERS,
     DEFAULT_REUSE_CHECKS,
     ItemSkip,
+    ReuseCheck,
     author_skip,
     duplicate_of,
     no_skip,
@@ -155,5 +156,7 @@ def test_a_generate_output_with_pre_v4_handoffs_may_not_be_reused(
     )
 
 
-def test_only_the_generate_stage_checks_its_handoffs_before_reuse() -> None:
-    assert dict(DEFAULT_REUSE_CHECKS) == {"generate": pre_v4_handoffs}
+def test_only_the_generate_stage_checks_its_handoffs_and_only_for_authoring() -> None:
+    assert dict(DEFAULT_REUSE_CHECKS) == {
+        "generate": ReuseCheck(reader="author", refuse=pre_v4_handoffs)
+    }

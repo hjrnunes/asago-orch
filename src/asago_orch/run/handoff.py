@@ -115,7 +115,19 @@ def _section(document: Any, *path: str) -> Mapping[str, Any] | None:
 # Stages whose items pass through a handoff filter before they run.
 DEFAULT_ITEM_FILTERS: Mapping[str, ItemFilter] = {"author": author_skip}
 
-ReuseCheck = Callable[[Path], str | None]
+
+@dataclass(frozen=True)
+class ReuseCheck:
+    """A refusal of a saved stage output that matters only to one reader.
+
+    ``refuse`` returns the reason a run may not reuse the output, or None. The
+    runner applies it only when the ``reader`` stage runs in the new run; when
+    the reader is reused as well, its saved output already reflects the input.
+    """
+
+    reader: str
+    refuse: Callable[[Path], str | None]
+
 
 _HANDOFF_SCHEMA_VERSION = "scenario-handoff-v4"
 
@@ -149,7 +161,9 @@ def _schema_version(document: Any) -> str | None:
 
 
 # Stages whose saved output is checked before another run reuses it.
-DEFAULT_REUSE_CHECKS: Mapping[str, ReuseCheck] = {"generate": pre_v4_handoffs}
+DEFAULT_REUSE_CHECKS: Mapping[str, ReuseCheck] = {
+    "generate": ReuseCheck(reader="author", refuse=pre_v4_handoffs)
+}
 
 __all__ = [
     "DEFAULT_ITEM_FILTERS",
