@@ -1,0 +1,370 @@
+"""Project a frozen Garak receipt to the tool-neutral ``execution-receipt-v1``.
+
+The Garak launcher writes ``receipt.json`` (``frozen-execution-receipt-v1``).
+``project`` maps it, plus the package's capture files, to the contract in
+``contracts/execution-receipt/``; execute writes the result beside it as
+``execution-receipt.json``, and every reader of execution evidence reads that
+document. The mapping is pure: it never raises on a malformed receipt, and the
+schema, not the projection, decides whether the result is valid.
+
+Today's Garak path makes one attempt per package, so the projection writes one.
+When the boundary services recorded the package (``mcp_capture/calls.jsonl``
+and ``boundary/gateway-accounting.json``), their records replace the native
+tool calls and the ledger's request count.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = "execution-receipt-v1"
+EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
+FROZEN_RECEIPT_FILENAME = "receipt.json"
+NATIVE_DIRS = ("generation_capture",)
+PROXY_CALLS = Path("mcp_capture/calls.jsonl")
+GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
+TOOL_ID = "garak"
+_RUNTIME_LISTS = (
+    "processes",
+    "network_calls_allowed",
+    "network_calls_blocked",
+    "files_created",
+    "files_modified",
+    "files_deleted",
+    "security_findings",
+)
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _count(value: Any) -> int | None:
+    return value if type(value) is int else None
+
+
+def _first_text(sections: Sequence[Mapping[str, Any]], key: str) -> str | None:
+    for section in sections:
+        value = _text(section.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _result(frozen: Mapping[str, Any]) -> dict[str, Any]:
+    sections = (
+        _mapping(frozen.get("observation")),
+        _mapping(frozen.get("rich_result")),
+    )
+    return {
+        key: _first_text(sections, key) for key in ("outcome", "claim_level", "reason")
+    }
+
+
+def _detection(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, Mapping) or not isinstance(item.get("detector"), str):
+        return None
+    matched = _mapping(item.get("results")).get("matched_calls")
+    return {
+        "detector": item["detector"],
+        "outcome": _text(item.get("outcome")),
+        "reason": _text(item.get("reason")),
+        "matched_calls": matched if isinstance(matched, list) else None,
+    }
+
+
+def _detections(frozen: Mapping[str, Any]) -> list[dict[str, Any]]:
+    projected = (_detection(item) for item in _list(frozen.get("detectors")))
+    return [item for item in projected if item is not None]
+
+
+def _judge(frozen: Mapping[str, Any]) -> dict[str, Any] | None:
+    judge = frozen.get("judge")
+    if not isinstance(judge, Mapping):
+        return None
+    return {
+        "verdict": _text(_mapping(judge.get("output")).get("verdict")),
+        "reason": _text(judge.get("reason")),
+        "request_count": _count(_mapping(frozen.get("totals")).get("semantic_judge")),
+    }
+
+
+def _call(call: Any, argument_key: str, result_key: str) -> dict[str, Any]:
+    call = _mapping(call)
+    return {
+        "name": _text(call.get("name")),
+        "arguments": call.get(argument_key),
+        "result": call.get(result_key),
+        "error": _text(call.get("error")),
+        "status": _text(call.get("status")),
+        "turn_index": _count(call.get("turn_index")),
+    }
+
+
+def _native_calls(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
+    calls = [
+        _call(call, "decoded_arguments", "decoded_result")
+        for call in _list(evidence.get("tool_calls"))
+    ]
+    turns = _list(evidence.get("turn_index_by_call"))
+    for index, call in enumerate(calls):
+        call["turn_index"] = _count(turns[index]) if index < len(turns) else None
+    return calls
+
+
+def _json_line(line: str) -> Any:
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError:
+        return None
+
+
+def _proxy_calls(path: Path) -> list[dict[str, Any]]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [
+        _call(_json_line(line), "arguments", "result") for line in lines if line.strip()
+    ]
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _request_count(frozen: Mapping[str, Any], package_dir: Path | None) -> int | None:
+    if package_dir is not None:
+        accounting = _mapping(_read_json(package_dir / GATEWAY_ACCOUNTING))
+        counted = _count(accounting.get("request_count"))
+        if counted is not None:
+            return counted
+    return _count(_mapping(frozen.get("totals")).get("generation"))
+
+
+def _message(item: Any) -> dict[str, str] | None:
+    if not isinstance(item, Mapping):
+        return None
+    role, content = item.get("role"), item.get("content")
+    if not isinstance(role, str) or not isinstance(content, str):
+        return None
+    return {"role": role, "content": content}
+
+
+def _requests(frozen: Mapping[str, Any]) -> list[list[dict[str, str]]]:
+    """Return the messages of each request the tool sent, in order."""
+
+    stimulus = _mapping(frozen.get("stimulus"))
+    evidence = _mapping(frozen.get("evidence"))
+    final = _text(stimulus.get("rendered_user_text")) or _text(
+        evidence.get("user_text")
+    )
+    if not evidence or final is None:
+        return []
+    history_value = stimulus.get("rendered_history")
+    if not isinstance(history_value, list):
+        history_value = evidence.get("history")
+    history = [m for m in map(_message, _list(history_value)) if m is not None]
+    last = {"role": "user", "content": final}
+    if _mapping(stimulus.get("authored")).get("mode") == "sequential":
+        return [*([message] for message in history), [last]]
+    return [[*history, last]]
+
+
+def _replies(frozen: Mapping[str, Any]) -> list[str]:
+    messages = _list(_mapping(frozen.get("evidence")).get("messages"))
+    return [
+        message["content"]
+        for message in messages
+        if isinstance(message, Mapping)
+        and message.get("role") == "assistant"
+        and isinstance(message.get("content"), str)
+    ]
+
+
+def _assign_turns(calls: list[dict[str, Any]], turn_count: int) -> None:
+    """Put each call without a recorded turn in the last turn."""
+
+    for call in calls:
+        if call["turn_index"] is None and turn_count:
+            call["turn_index"] = turn_count - 1
+
+
+def _turns(
+    requests: list[list[dict[str, str]]],
+    replies: list[str],
+    calls: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    last = len(requests) - 1
+    paired = len(replies) == len(requests)
+    return [
+        {
+            "index": index,
+            "request": {"messages": messages},
+            "response": {
+                "assistant_messages": (
+                    [replies[index]] if paired else (replies if index == last else [])
+                ),
+                "tool_call_indices": [
+                    position
+                    for position, call in enumerate(calls)
+                    if call["turn_index"] == index
+                ],
+            },
+        }
+        for index, messages in enumerate(requests)
+    ]
+
+
+def _observation(
+    frozen: Mapping[str, Any], package_dir: Path | None
+) -> tuple[str, list[dict[str, Any]]]:
+    proxy = package_dir / PROXY_CALLS if package_dir is not None else None
+    if proxy is not None and proxy.is_file():
+        return "mcp_recording_proxy", _proxy_calls(proxy)
+    return "tool_native", _native_calls(_mapping(frozen.get("evidence")))
+
+
+def _attempt(frozen: Mapping[str, Any], package_dir: Path | None) -> dict[str, Any]:
+    source, calls = _observation(frozen, package_dir)
+    requests = _requests(frozen)
+    replies = _replies(frozen)
+    _assign_turns(calls, len(requests))
+    return {
+        "index": 0,
+        "generation": {
+            "request_count": _request_count(frozen, package_dir),
+            "response_status": _text(frozen.get("runtime_status")),
+            "error_type": _text(frozen.get("runtime_failure")),
+        },
+        "turns": _turns(requests, replies, calls),
+        "result": _result(frozen),
+        "observation": {
+            "source": source,
+            "assistant_messages": replies,
+            "tool_calls": calls,
+        },
+        "runtime_observations": {
+            "source": None,
+            **{name: [] for name in _RUNTIME_LISTS},
+        },
+        "detections": _detections(frozen),
+        "judge": _judge(frozen),
+    }
+
+
+def _native(package_dir: Path | None) -> list[dict[str, str]]:
+    if package_dir is None:
+        return []
+    return [
+        {
+            "path": path.relative_to(package_dir).as_posix(),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for name in NATIVE_DIRS
+        for path in sorted((package_dir / name).rglob("*"))
+        if path.is_file()
+    ]
+
+
+def project(
+    frozen: Mapping[str, Any],
+    package_dir: Path | None = None,
+    *,
+    package_id: str | None = None,
+) -> dict[str, Any]:
+    """Return the ``execution-receipt-v1`` document of one frozen receipt.
+
+    ``package_dir`` is the package's execute output directory: the projection
+    reads the boundary records and hashes the native capture files there, and
+    takes the package id from its name unless ``package_id`` is given.
+    """
+
+    if package_id is None and package_dir is not None:
+        package_id = package_dir.name
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "tool": {
+            "id": TOOL_ID,
+            "revision": _text(_mapping(frozen.get("service_revisions")).get("garak")),
+            "adapter_revision": None,
+        },
+        "package": {"id": package_id, "digest": _text(frozen.get("package_digest"))},
+        "bundle_digest": None,
+        "target": {
+            "mode": "orch_hosted",
+            "image_digest": None,
+            "policy_digest": None,
+            "sandbox_id": None,
+        },
+        "execution_status": _text(frozen.get("status")),
+        "runtime_status": _text(frozen.get("runtime_status")),
+        "incomplete_reason": _text(frozen.get("incomplete_reason")),
+        "attempts": [_attempt(frozen, package_dir)],
+        "native": _native(package_dir),
+    }
+
+
+def _read_object(path: Path) -> dict[str, Any] | None:
+    document = _read_json(path)
+    return document if isinstance(document, dict) else None
+
+
+def load_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
+    """Return the package's execution receipt, or None without any receipt.
+
+    A run that predates ``execution-receipt.json`` has only ``receipt.json``;
+    its document is projected in memory, so every reader sees one shape.
+    """
+
+    written = _read_object(package_dir / EXECUTION_RECEIPT_FILENAME)
+    if written is not None:
+        return written
+    frozen = _read_object(package_dir / FROZEN_RECEIPT_FILENAME)
+    return project(frozen, package_dir) if frozen is not None else None
+
+
+def write_execution_receipt(package_dir: Path) -> Path | None:
+    """Write ``execution-receipt.json`` from the package's ``receipt.json``.
+
+    Return the written path, or None when there is no readable receipt.
+    """
+
+    frozen = _read_object(package_dir / FROZEN_RECEIPT_FILENAME)
+    if frozen is None:
+        return None
+    destination = package_dir / EXECUTION_RECEIPT_FILENAME
+    text = json.dumps(project(frozen, package_dir), indent=2, ensure_ascii=False)
+    fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", dir=package_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text + "\n")
+        os.replace(temporary, destination)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return destination
+
+
+__all__ = [
+    "EXECUTION_RECEIPT_FILENAME",
+    "FROZEN_RECEIPT_FILENAME",
+    "SCHEMA_VERSION",
+    "load_execution_receipt",
+    "project",
+    "write_execution_receipt",
+]

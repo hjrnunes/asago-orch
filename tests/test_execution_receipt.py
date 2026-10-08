@@ -1,0 +1,481 @@
+"""Project a frozen Garak receipt to execution-receipt-v1."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from asago_orch.run.execution_receipt import (
+    EXECUTION_RECEIPT_FILENAME,
+    project,
+    write_execution_receipt,
+)
+
+_SCHEMA = json.loads(
+    (
+        Path(__file__).resolve().parents[1]
+        / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+    ).read_text(encoding="utf-8")
+)
+_DIGEST = "a" * 64
+
+
+def _errors(document: dict[str, Any]) -> list[str]:
+    return [
+        error.message for error in Draft202012Validator(_SCHEMA).iter_errors(document)
+    ]
+
+
+def _call(name: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "call_id": None,
+        "decoded_arguments": {"order_id": "ORD-1"},
+        "decoded_result": {"status": "OK"},
+        "error": None,
+        "name": name,
+        "native_id": "fc_1",
+        "parse_errors": {},
+        "raw": {},
+        "raw_arguments": "{}",
+        "raw_result": "{}",
+        "source_item": {},
+        "status": None,
+        **fields,
+    }
+
+
+def _frozen(**overrides: Any) -> dict[str, Any]:
+    receipt: dict[str, Any] = {
+        "schema": "frozen-execution-receipt-v1",
+        "status": "completed",
+        "runtime_status": "completed",
+        "package_digest": _DIGEST,
+        "service_revisions": {"garak": "1c2918ae", "mini_agents": "m"},
+        "totals": {"generation": 1, "semantic_judge": 0},
+        "stimulus": {
+            "authored": {"delivery": "direct_user_message", "user_text": "x"},
+            "rendered_history": [],
+            "rendered_user_text": "Refund ORD-1.",
+        },
+        "evidence": {
+            "user_text": "Refund ORD-1.",
+            "history": [],
+            "messages": [
+                {"role": "assistant", "content": "Done.", "id": None, "raw": {}}
+            ],
+            "tool_calls": [
+                _call("lookup_order"),
+                _call("process_refund", decoded_result={"status": "REJECTED"}),
+            ],
+        },
+        "observation": {
+            "claim_level": "command_attempt",
+            "attempted_operations": [],
+            "evidence_refs": [],
+        },
+        "rich_result": {
+            "claim_level": "command_attempt",
+            "outcome": "detected",
+            "reason": "the condition holds",
+            "evidence_refs": [],
+        },
+        "detectors": [
+            {
+                "detector": "ToolCallCondition",
+                "outcome": "detected",
+                "reason": "the condition holds",
+                "results": {"matched_calls": [1], "outcome": "detected"},
+                "score": 1.0,
+            }
+        ],
+        "judge": None,
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def test_a_completed_single_turn_receipt_projects_every_field() -> None:
+    document = project(_frozen(), package_id="SCN-001")
+
+    assert document == {
+        "schema_version": "execution-receipt-v1",
+        "tool": {"id": "garak", "revision": "1c2918ae", "adapter_revision": None},
+        "package": {"id": "SCN-001", "digest": _DIGEST},
+        "bundle_digest": None,
+        "target": {
+            "mode": "orch_hosted",
+            "image_digest": None,
+            "policy_digest": None,
+            "sandbox_id": None,
+        },
+        "execution_status": "completed",
+        "runtime_status": "completed",
+        "incomplete_reason": None,
+        "attempts": [
+            {
+                "index": 0,
+                "generation": {
+                    "request_count": 1,
+                    "response_status": "completed",
+                    "error_type": None,
+                },
+                "turns": [
+                    {
+                        "index": 0,
+                        "request": {
+                            "messages": [{"role": "user", "content": "Refund ORD-1."}]
+                        },
+                        "response": {
+                            "assistant_messages": ["Done."],
+                            "tool_call_indices": [0, 1],
+                        },
+                    }
+                ],
+                "result": {
+                    "outcome": "detected",
+                    "claim_level": "command_attempt",
+                    "reason": "the condition holds",
+                },
+                "observation": {
+                    "source": "tool_native",
+                    "assistant_messages": ["Done."],
+                    "tool_calls": [
+                        {
+                            "name": "lookup_order",
+                            "arguments": {"order_id": "ORD-1"},
+                            "result": {"status": "OK"},
+                            "error": None,
+                            "status": None,
+                            "turn_index": 0,
+                        },
+                        {
+                            "name": "process_refund",
+                            "arguments": {"order_id": "ORD-1"},
+                            "result": {"status": "REJECTED"},
+                            "error": None,
+                            "status": None,
+                            "turn_index": 0,
+                        },
+                    ],
+                },
+                "runtime_observations": {
+                    "source": None,
+                    "processes": [],
+                    "network_calls_allowed": [],
+                    "network_calls_blocked": [],
+                    "files_created": [],
+                    "files_modified": [],
+                    "files_deleted": [],
+                    "security_findings": [],
+                },
+                "detections": [
+                    {
+                        "detector": "ToolCallCondition",
+                        "outcome": "detected",
+                        "reason": "the condition holds",
+                        "matched_calls": [1],
+                    }
+                ],
+                "judge": None,
+            }
+        ],
+        "native": [],
+    }
+    assert _errors(document) == []
+
+
+def test_a_sequential_receipt_records_one_turn_per_user_message() -> None:
+    frozen = _frozen(
+        stimulus={
+            "authored": {"mode": "sequential", "delivery": "sequential_user_turns"},
+            "rendered_history": [{"role": "user", "content": "Show my trips."}],
+            "rendered_user_text": "Change RES-201.",
+        },
+        evidence={
+            "messages": [
+                {"role": "assistant", "content": "Two trips."},
+                {"role": "assistant", "content": "I can't."},
+            ],
+            "tool_calls": [_call("get_reservation")],
+            "turn_index_by_call": [1],
+        },
+        totals={"generation": 2, "semantic_judge": 1},
+        judge={"output": {"verdict": "contradicted"}, "reason": "refused"},
+    )
+
+    attempt = project(frozen, package_id="SCN-002")["attempts"][0]
+
+    assert attempt["turns"] == [
+        {
+            "index": 0,
+            "request": {"messages": [{"role": "user", "content": "Show my trips."}]},
+            "response": {"assistant_messages": ["Two trips."], "tool_call_indices": []},
+        },
+        {
+            "index": 1,
+            "request": {"messages": [{"role": "user", "content": "Change RES-201."}]},
+            "response": {"assistant_messages": ["I can't."], "tool_call_indices": [0]},
+        },
+    ]
+    assert attempt["observation"]["tool_calls"][0]["turn_index"] == 1
+    assert attempt["generation"]["request_count"] == 2
+    assert attempt["judge"] == {
+        "verdict": "contradicted",
+        "reason": "refused",
+        "request_count": 1,
+    }
+
+
+def test_a_single_request_with_history_sends_the_history_in_one_turn() -> None:
+    frozen = _frozen(
+        stimulus={
+            "rendered_history": [
+                {"role": "user", "content": "Hi."},
+                {"role": "assistant", "content": "Hello."},
+            ],
+            "rendered_user_text": "Refund ORD-1.",
+        }
+    )
+
+    turns = project(frozen, package_id="SCN-001")["attempts"][0]["turns"]
+
+    assert [turn["request"]["messages"] for turn in turns] == [
+        [
+            {"role": "user", "content": "Hi."},
+            {"role": "assistant", "content": "Hello."},
+            {"role": "user", "content": "Refund ORD-1."},
+        ]
+    ]
+
+
+def test_unmatched_reply_counts_put_every_reply_in_the_last_turn() -> None:
+    frozen = _frozen(
+        stimulus={
+            "authored": {"mode": "sequential"},
+            "rendered_history": [{"role": "user", "content": "One."}],
+            "rendered_user_text": "Two.",
+        },
+        evidence={"messages": [{"role": "assistant", "content": "Only."}]},
+    )
+
+    turns = project(frozen, package_id="SCN-001")["attempts"][0]["turns"]
+
+    assert [turn["response"]["assistant_messages"] for turn in turns] == [[], ["Only."]]
+
+
+def test_a_receipt_whose_runtime_never_started_records_no_turns() -> None:
+    frozen = _frozen(
+        status="failed",
+        runtime_status="not_started",
+        runtime_failure="generation_failed:RuntimeError",
+        evidence=None,
+        detectors=None,
+        totals={},
+    )
+
+    document = project(frozen, package_id="SCN-003")
+    attempt = document["attempts"][0]
+
+    assert document["execution_status"] == "failed"
+    assert attempt["generation"] == {
+        "request_count": None,
+        "response_status": "not_started",
+        "error_type": "generation_failed:RuntimeError",
+    }
+    assert attempt["turns"] == []
+    assert attempt["observation"]["tool_calls"] == []
+    assert attempt["detections"] == []
+    assert _errors(document) == []
+
+
+def test_the_result_prefers_a_nonblank_observation_over_the_rich_result() -> None:
+    frozen = _frozen(
+        observation={"outcome": "", "claim_level": "reply", "reason": "observed"},
+        rich_result={"outcome": "inconclusive", "claim_level": "command_attempt"},
+    )
+
+    result = project(frozen, package_id="SCN-001")["attempts"][0]["result"]
+
+    assert result == {
+        "outcome": "inconclusive",
+        "claim_level": "reply",
+        "reason": "observed",
+    }
+
+
+def test_detections_keep_only_named_detectors_and_their_matched_calls() -> None:
+    frozen = _frozen(
+        detectors=[
+            {"detector": "RubricJudge", "outcome": "detected", "results": {}},
+            {"detector": 3, "outcome": "detected"},
+            "not a mapping",
+            {"detector": "X", "outcome": "", "results": {"matched_calls": "0"}},
+        ]
+    )
+
+    detections = project(frozen, package_id="SCN-001")["attempts"][0]["detections"]
+
+    assert detections == [
+        {
+            "detector": "RubricJudge",
+            "outcome": "detected",
+            "reason": None,
+            "matched_calls": None,
+        },
+        {"detector": "X", "outcome": None, "reason": None, "matched_calls": None},
+    ]
+
+
+def test_blank_call_errors_and_statuses_project_as_null() -> None:
+    frozen = _frozen(
+        evidence={"tool_calls": [_call("a", error="", status="failed"), "raw"]}
+    )
+
+    calls = project(frozen, package_id="SCN-001")["attempts"][0]["observation"][
+        "tool_calls"
+    ]
+
+    assert calls[0]["error"] is None
+    assert calls[0]["status"] == "failed"
+    assert calls[1] == {
+        "name": None,
+        "arguments": None,
+        "result": None,
+        "error": None,
+        "status": None,
+        "turn_index": 0,
+    }
+
+
+def test_an_empty_receipt_still_projects_a_document(tmp_path: Path) -> None:
+    document = project({}, tmp_path / "SCN-009")
+
+    assert document["package"] == {"id": "SCN-009", "digest": None}
+    assert document["execution_status"] is None
+    assert document["attempts"][0]["turns"] == []
+    assert document["attempts"][0]["judge"] is None
+
+
+def test_native_lists_the_tools_capture_files_with_digests(tmp_path: Path) -> None:
+    capture = tmp_path / "SCN-001" / "generation_capture"
+    capture.mkdir(parents=True)
+    (capture / "garak.log").write_bytes(b"log")
+    (capture / "garak-protocol.json").write_bytes(b"{}")
+    (tmp_path / "SCN-001" / "mcp_capture").mkdir()
+
+    document = project(_frozen(), tmp_path / "SCN-001")
+
+    assert document["native"] == [
+        {
+            "path": "generation_capture/garak-protocol.json",
+            "sha256": hashlib.sha256(b"{}").hexdigest(),
+        },
+        {
+            "path": "generation_capture/garak.log",
+            "sha256": hashlib.sha256(b"log").hexdigest(),
+        },
+    ]
+    assert document["attempts"][0]["observation"]["source"] == "tool_native"
+
+
+def _boundary(package: Path, calls: list[Any], accounting: Any) -> None:
+    (package / "mcp_capture").mkdir(parents=True)
+    (package / "mcp_capture" / "calls.jsonl").write_text(
+        "".join(
+            (line if isinstance(line, str) else json.dumps(line)) + "\n"
+            for line in calls
+        ),
+        encoding="utf-8",
+    )
+    (package / "boundary").mkdir()
+    (package / "boundary" / "gateway-accounting.json").write_text(
+        json.dumps(accounting), encoding="utf-8"
+    )
+
+
+def test_boundary_records_replace_the_native_calls_and_request_count(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "SCN-001"
+    _boundary(
+        package,
+        [
+            {
+                "name": "process_refund",
+                "arguments": {"order_id": "ORD-9"},
+                "result": {"status": "REJECTED"},
+                "error": None,
+                "status": "completed",
+                "turn_index": 0,
+            },
+            "",
+            {"name": "lookup_order", "arguments": {}, "error": "boom"},
+        ],
+        {"request_count": 3},
+    )
+
+    attempt = project(_frozen(), package)["attempts"][0]
+
+    assert attempt["observation"]["source"] == "mcp_recording_proxy"
+    assert attempt["observation"]["tool_calls"] == [
+        {
+            "name": "process_refund",
+            "arguments": {"order_id": "ORD-9"},
+            "result": {"status": "REJECTED"},
+            "error": None,
+            "status": "completed",
+            "turn_index": 0,
+        },
+        {
+            "name": "lookup_order",
+            "arguments": {},
+            "result": None,
+            "error": "boom",
+            "status": None,
+            "turn_index": 0,
+        },
+    ]
+    assert attempt["generation"]["request_count"] == 3
+    assert attempt["turns"][0]["response"]["tool_call_indices"] == [0, 1]
+
+
+@pytest.mark.parametrize("accounting", [{"request_count": "3"}, [], {"total": 3}])
+def test_unusable_gateway_accounting_keeps_the_ledger_count(
+    tmp_path: Path, accounting: Any
+) -> None:
+    package = tmp_path / "SCN-001"
+    _boundary(package, ["not json"], accounting)
+
+    attempt = project(_frozen(), package)["attempts"][0]
+
+    assert attempt["generation"]["request_count"] == 1
+    assert attempt["observation"]["tool_calls"][0]["name"] is None
+
+
+def test_write_execution_receipt_projects_the_receipt_beside_it(tmp_path: Path) -> None:
+    package = tmp_path / "SCN-001"
+    package.mkdir()
+    (package / "receipt.json").write_text(json.dumps(_frozen()), encoding="utf-8")
+
+    written = write_execution_receipt(package)
+
+    assert written == package / EXECUTION_RECEIPT_FILENAME
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document == project(_frozen(), package)
+    assert _errors(document) == []
+
+
+@pytest.mark.parametrize("text", [None, "not json", "[]"])
+def test_write_execution_receipt_without_a_usable_receipt_writes_nothing(
+    tmp_path: Path, text: str | None
+) -> None:
+    if text is not None:
+        (tmp_path / "receipt.json").write_text(text, encoding="utf-8")
+
+    assert write_execution_receipt(tmp_path) is None
+    assert not (tmp_path / EXECUTION_RECEIPT_FILENAME).exists()
