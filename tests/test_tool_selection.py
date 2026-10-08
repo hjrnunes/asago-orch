@@ -1,0 +1,208 @@
+"""Tests for tool adapters in the configuration and for choosing the tools."""
+
+from pathlib import Path
+
+import pytest
+from config_keys import CONFIG_KEYS_YAML
+
+from asago_orch.config import ConfigError, ProjectsConfig, load_config
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+BASE = (
+    "version: 1\n"
+    + CONFIG_KEYS_YAML
+    + """repositories:
+  producer:
+    package: p
+    path: ../p
+    interpreter: .venv/bin/python
+  consumer:
+    package: c
+    path: ../c
+    interpreter: .venv/bin/python
+  target:
+    package: t
+    path: ../t
+    interpreter: .venv/bin/python
+stages:
+  - id: one
+    owner: producer
+    mode: subprocess
+    argv: ["{python:producer}", "-m", "p"]
+"""
+)
+
+TOOLS = """tools:
+  garak:
+    repository: https://example.invalid/garak.git
+    revision: abc
+    adapter: asago-bundle-garak
+  other:
+    repository: https://example.invalid/other.git
+    revision: def
+    adapter: /opt/other/bin/other-adapter
+    target_mode: tool_hosted
+  bare:
+    repository: https://example.invalid/bare.git
+    revision: ghi
+"""
+
+ADAPT_STAGE = """  - id: adapt
+    owner: orch
+    mode: in_process
+"""
+
+
+def _load(tmp_path: Path, body: str) -> ProjectsConfig:
+    directory = tmp_path / "config"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "projects.yaml"
+    path.write_text(body, encoding="utf-8")
+    return load_config(path, {})
+
+
+def test_shipped_config_declares_the_garak_adapter() -> None:
+    shipped = load_config(REPO_ROOT / "config" / "projects.yaml", {})
+
+    garak = shipped.tools["garak"]
+    assert garak.adapter == "asago-bundle-garak"
+    assert garak.target_mode == "orch_hosted"
+    assert shipped.default_tools == ("garak",)
+
+
+def test_a_tool_without_an_adapter_has_neither_adapter_nor_target_mode(
+    tmp_path: Path,
+) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    assert loaded.tools["bare"].adapter == ""
+    assert loaded.tools["bare"].target_mode == ""
+
+
+def test_an_adapter_defaults_to_orch_hosted_and_accepts_tool_hosted(
+    tmp_path: Path,
+) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    assert loaded.tools["garak"].target_mode == "orch_hosted"
+    assert loaded.tools["other"].target_mode == "tool_hosted"
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ("adapter: 7", r"tools\.t\.adapter must be a non-empty string"),
+        ('adapter: ""', r"tools\.t\.adapter must be a non-empty string"),
+        (
+            "adapter: a\n    target_mode: remote",
+            r"tools\.t\.target_mode must be orch_hosted or tool_hosted",
+        ),
+        ("target_mode: orch_hosted", r"tools\.t\.target_mode requires an adapter"),
+    ],
+)
+def test_rejects_a_malformed_adapter_declaration(
+    tmp_path: Path, entry: str, message: str
+) -> None:
+    body = BASE + f"tools:\n  t:\n    repository: r\n    revision: v\n    {entry}\n"
+
+    with pytest.raises(ConfigError, match=message):
+        _load(tmp_path, body)
+
+
+def test_default_tools_load_as_a_tuple(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS + "default_tools: [garak, other]\n")
+
+    assert loaded.default_tools == ("garak", "other")
+
+
+def test_default_tools_are_absent_when_the_document_has_none(tmp_path: Path) -> None:
+    assert _load(tmp_path, BASE + TOOLS).default_tools is None
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("garak", "default_tools must be a list of tool ids"),
+        ("[7]", "default_tools must be a list of tool ids"),
+        ("[nosuch]", r"default_tools names unknown tool 'nosuch'"),
+        ("[bare]", r"default_tools names tool 'bare', which has no adapter"),
+    ],
+)
+def test_rejects_a_malformed_default_tools(
+    tmp_path: Path, value: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        _load(tmp_path, BASE + TOOLS + f"default_tools: {value}\n")
+
+
+def test_flags_override_the_configured_default(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS + "default_tools: [garak]\n")
+
+    assert loaded.select_tools(["other"]) == ("other",)
+
+
+def test_the_configured_default_applies_without_flags(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS + "default_tools: [other, garak]\n")
+
+    assert loaded.select_tools([]) == ("other", "garak")
+
+
+def test_flags_collapse_duplicates_and_keep_order(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    assert loaded.select_tools(["other", "garak", "other"]) == ("other", "garak")
+
+
+def test_a_config_with_neither_default_nor_adapt_stage_selects_nothing(
+    tmp_path: Path,
+) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    assert loaded.select_tools([]) == ()
+
+
+def test_an_adapt_stage_without_a_default_selects_garak(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + ADAPT_STAGE + TOOLS)
+
+    assert loaded.select_tools([]) == ("garak",)
+
+
+def test_an_unknown_tool_names_the_tools_that_have_an_adapter(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    with pytest.raises(ConfigError) as error:
+        loaded.select_tools(["nosuch"])
+
+    assert str(error.value) == (
+        "unknown tool 'nosuch' (tools with an adapter: garak, other)"
+    )
+
+
+def test_a_tool_without_an_adapter_is_refused(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    with pytest.raises(ConfigError, match="tool 'bare' has no adapter"):
+        loaded.select_tools(["bare"])
+
+
+def test_a_relative_adapter_sits_beside_the_consumer_interpreter(
+    tmp_path: Path,
+) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    expected = loaded.repository("consumer").interpreter.parent / "asago-bundle-garak"
+    assert loaded.adapter_for("garak") == expected
+
+
+def test_an_absolute_adapter_is_kept(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    assert loaded.adapter_for("other") == Path("/opt/other/bin/other-adapter")
+
+
+def test_adapter_for_refuses_a_tool_without_one(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + TOOLS)
+
+    with pytest.raises(ConfigError, match="tool 'bare' has no adapter"):
+        loaded.adapter_for("bare")

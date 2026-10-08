@@ -73,12 +73,20 @@ tools:
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
     interpreter_env: ASAGO_ORCH_GARAK_PYTHON
+    # The consumer executable that compiles a package into a Garak template
+    # (a bare name sits beside the consumer interpreter), and who hosts the
+    # target: orch starts it and the gateway (orch_hosted).
+    adapter: asago-bundle-garak
+    target_mode: orch_hosted
     note: >-
       Execute runs this revision through the consumer's Garak adapter
       (asago-bundle-garak): IndirectInjection with conversation_source for a
       single-turn package, SequentialInjection for a sequential one. Garak pins
       openai>=2.0,<3.0, so a shared environment downgrades the producer's
       openai 3.x.
+
+# The tools a run uses when `--tool` names none; each needs an adapter.
+default_tools: [garak]
 
 # Shared contracts. Each endpoint names the contract's root directory in its
 # repository and the lock inside it. Doctor compares every file that either
