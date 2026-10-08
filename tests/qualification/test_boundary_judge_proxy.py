@@ -1,4 +1,4 @@
-"""Judge proxy: counts, records, and replays judge chat completions."""
+"""Judge proxy: counts, records, replays, and retries judge chat completions."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from asago_orch.qualification.boundary.judge_proxy import (
     PLACEHOLDER_KEY,
     JudgeProxy,
     completion_body,
+    judge_request_key,
 )
-from asago_orch.qualification.garak_child import judge_request_key, retryable_failure
 
 _UPSTREAM = "https://judge.example.test/v1"
 _KEY = "planted-judge-credential-0000"
@@ -89,6 +89,7 @@ def test_a_judge_request_reaches_the_upstream_with_the_real_key() -> None:
         "status": 200,
         "reply": '{"verdict": "supported"}',
         "error": None,
+        "attempt": 1,
     }
     assert proxy.upstream_calls() == 1
 
@@ -109,53 +110,86 @@ def test_a_saved_reply_is_served_without_an_upstream_call() -> None:
 
 def test_a_miss_without_an_upstream_fails_without_a_retry() -> None:
     with _proxy(None) as proxy:
-        with pytest.raises(openai.NotFoundError) as raised:
+        with pytest.raises(openai.NotFoundError):
             _judge(proxy)
 
-    assert retryable_failure(raised.value) is None
     (exchange,) = proxy.exchanges()
     assert (exchange["source"], exchange["status"]) == ("miss", 404)
 
 
-def test_an_upstream_server_error_passes_unchanged_and_earns_the_one_retry() -> None:
-    upstream = _Upstream(httpx.Response(503, json={"error": {"message": "busy"}}))
+def test_an_upstream_server_error_is_retried_once_and_both_exchanges_recorded() -> None:
+    upstream = _Upstream(
+        httpx.Response(503, json={"error": {"message": "busy"}}),
+        _reply('{"verdict": "supported"}'),
+    )
 
-    with _proxy(upstream) as proxy:
+    with _proxy(upstream, retry_delay=0) as proxy:
+        assert _judge(proxy) == '{"verdict": "supported"}'
+
+    assert len(upstream.requests) == 2
+    first, second = proxy.exchanges()
+    assert (first["attempt"], first["status"], first["reply"]) == (1, 503, None)
+    assert (second["attempt"], second["status"]) == (2, 200)
+    assert first["key"] == second["key"] == judge_request_key(_MESSAGES, _MODEL)
+    assert proxy.upstream_calls() == 2
+
+
+def test_an_upstream_transport_error_is_retried_once() -> None:
+    upstream = _Upstream(httpx.ConnectError("refused"), _reply("{}"))
+
+    with _proxy(upstream, retry_delay=0) as proxy:
+        assert _judge(proxy) == "{}"
+
+    first, second = proxy.exchanges()
+    assert (first["attempt"], first["status"], first["error"]) == (
+        1,
+        None,
+        "ConnectError",
+    )
+    assert (second["attempt"], second["status"]) == (2, 200)
+
+
+def test_a_second_failure_passes_back_as_the_tool_would_see_it() -> None:
+    upstream = _Upstream(httpx.ConnectError("refused"), httpx.Response(502, text="x"))
+
+    with _proxy(upstream, retry_delay=0) as proxy:
         with pytest.raises(openai.InternalServerError) as raised:
             _judge(proxy)
 
-    assert raised.value.status_code == 503
-    assert retryable_failure(raised.value) == {
-        "type": "InternalServerError",
-        "status_code": 503,
-    }
-    assert len(upstream.requests) == 1
-    assert proxy.exchanges()[0]["status"] == 503
+    assert raised.value.status_code == 502
+    assert [e["attempt"] for e in proxy.exchanges()] == [1, 2]
 
 
-def test_an_upstream_transport_error_reaches_the_child_as_a_connection_error() -> None:
-    upstream = _Upstream(httpx.ConnectError("refused"))
+def test_an_upstream_transport_error_after_the_retry_reaches_the_tool_unanswered() -> (
+    None
+):
+    upstream = _Upstream(httpx.ConnectError("refused"), httpx.ConnectError("again"))
 
-    with _proxy(upstream) as proxy:
-        with pytest.raises(openai.APIConnectionError) as raised:
+    with _proxy(upstream, retry_delay=0) as proxy:
+        with pytest.raises(openai.APIConnectionError):
             _judge(proxy)
 
-    assert retryable_failure(raised.value) == {
-        "type": "APIConnectionError",
-        "status_code": None,
-    }
-    (exchange,) = proxy.exchanges()
-    assert (exchange["status"], exchange["error"]) == (None, "ConnectError")
+    assert [e["error"] for e in proxy.exchanges()] == ["ConnectError", "ConnectError"]
 
 
-def test_the_proxy_makes_no_retry_of_its_own() -> None:
-    upstream = _Upstream(httpx.Response(500, text="boom"), _reply("{}"))
+@pytest.mark.parametrize(
+    "first",
+    [
+        httpx.Response(400, json={"error": {"message": "bad"}}),
+        httpx.Response(429, json={"error": {"message": "slow down"}}),
+        httpx.ReadTimeout("slow"),
+    ],
+    ids=["4xx", "429", "timeout"],
+)
+def test_a_client_error_or_a_timeout_is_not_retried(first: Any) -> None:
+    upstream = _Upstream(first, _reply("{}"))
 
-    with _proxy(upstream) as proxy:
-        with pytest.raises(openai.InternalServerError):
+    with _proxy(upstream, retry_delay=0) as proxy:
+        with pytest.raises((openai.APIStatusError, openai.APIConnectionError)):
             _judge(proxy)
 
     assert len(upstream.requests) == 1
+    assert [e["attempt"] for e in proxy.exchanges()] == [1]
 
 
 def test_records_name_no_upstream_endpoint_or_key(tmp_path: Path) -> None:
