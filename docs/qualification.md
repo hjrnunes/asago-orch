@@ -253,7 +253,12 @@ carrier operation names under `marked`, `unmapped`, `ambiguous`, and `kept`.
 `read_only_operations` against the manifest's `access` labels. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in
-the discover failure detail. `discover.settings.capture_query_profile` selects
+the discover failure detail. The query planner quotes its source for every
+query; capture keeps a query only when the quote matches a contiguous span of
+the source with whitespace ignored, or, when that fails, with whitespace and
+Markdown backticks ignored. The kept `source_quote` is the matched source text,
+backticks included; a query whose quote matches nowhere is dropped with
+`query_dropped_invalid_quote`. `discover.settings.capture_query_profile` selects
 the planner. `discover.settings.gateway_profile` separately selects the
 profile used to configure the target gateway. Before `gateway_profile`
 existed, `capture_query_profile` selected both, and that behavior remains the
@@ -273,8 +278,19 @@ The orch model runtime accepts these optional profile fields:
 - `reasoning_effort` and `service_tier` become top-level OpenAI request fields.
 - `service_tier_fallback` retries once on `openai.RateLimitError` when a
   service tier is set; the selected tier and fallback attempt are recorded in
-  call evidence. The only other retry is the transport retry below.
-- Transport retry: a judge request that fails with an HTTP 5xx or a connection
+  call evidence. The only other retries are the transport retries below.
+- Planner transport retry: the discover query planner's client sends a
+  request once more, after 1 second, when it fails with an HTTP 5xx or a
+  connection error that is not a timeout; the SDK's own `max_retries` stays 0.
+  One call retries at most once. In `calls.jsonl`, the failed request is one
+  more `request_controls.request_attempts` entry,
+  `{"service_tier": <tier>, "outcome": "transport_error", "error_type": <error
+  class>, "status_code": <HTTP status or null>}`, before the entry of the
+  request that answered; `service_tier_fallback_used` still means a tier
+  fallback only. A timeout, 4xx, or invalid reply gets no transport retry (a
+  429 gets only the tier fallback above), and a call without a retry records
+  the same entry as before.
+- Judge transport retry: a judge request that fails with an HTTP 5xx or a connection
   error that is not a timeout is sent once more after a fixed delay of at most
   2 seconds. The judge exchange then records `dispatch_count: 2` (one request
   and its retry; `dispatched` stays `true`) and `transport_retries`:
