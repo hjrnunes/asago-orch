@@ -115,7 +115,11 @@ class RunFixture:
             _write_json(author / "judge.json", judge or _judge())
         if claim != "reply" or reply_condition:
             _write_json(author / "tool_call_condition.json", condition or _condition())
-        call = {"name": "refund", "decoded_result": call_result}
+        call = {
+            "name": "refund",
+            "decoded_arguments": {"a": 1},
+            "decoded_result": call_result,
+        }
         receipt: dict[str, Any] = {
             "status": status,
             "observation": {"outcome": outcome, "claim_level": claim},
@@ -126,7 +130,10 @@ class RunFixture:
                     "results": {"matched_calls": list(matched)},
                 }
             ],
-            "evidence": {"tool_calls": [call]},
+            "evidence": {
+                "messages": [{"role": "assistant", "content": "reply " + "x" * 2000}],
+                "tool_calls": [call],
+            },
         }
         if rendered is not None:
             receipt["stimulus"] = {
@@ -136,23 +143,6 @@ class RunFixture:
             }
         out = stages / "execute/output" / scn
         _write_json(out / "receipt.json", receipt)
-        _write_json(
-            out / "generation_capture/garak-protocol.json",
-            {
-                "messages": [{"content": "reply " + "x" * 2000}],
-                "tool_calls": [
-                    {"name": "refund", "arguments": {"a": 1}, "output": call_result}
-                ],
-                "detections": [
-                    {
-                        "detector": "ToolCallCondition",
-                        "outcome": outcome,
-                        "reason": "r",
-                        "results": {"matched_calls": [0]},
-                    }
-                ],
-            },
-        )
         if digest == "auto":
             digest = hashlib.sha256(f"{self.dir.name}{scn}".encode()).hexdigest()
         self.unmatched.append(
@@ -1022,24 +1012,70 @@ def test_the_inventory_keeps_the_authored_stimulus_template(runs: Path) -> None:
     assert row["package"]["stimulus"] == {"user_text": "Hello {{slot}}"}
 
 
-def test_evidence_is_unavailable_without_a_capture(
+def test_evidence_is_unavailable_without_a_receipt(
     runs: Path, taxonomy: Path, tmp_path: Path
 ) -> None:
     run = RunFixture(runs, "run-1")
     run.package("SCN-001")
     run.package("SCN-002")
     (run.dir / "stages/execute/output/SCN-001/receipt.json").unlink()
-    (
-        run.dir / "stages/execute/output/SCN-002/generation_capture/garak-protocol.json"
-    ).unlink()
     out = tmp_path / "out"
     _report(runs, taxonomy, out, run.finish())
 
     rows = {r["package_key"]: r for r in _read_jsonl(out / "execution.jsonl")}
 
     assert rows["run-1:SCN-001"]["evidence"] == {"available": False}
-    assert rows["run-1:SCN-002"]["evidence"]["available"] is False
-    assert "protocol_path" not in rows["run-1:SCN-002"]["evidence"]
+    assert rows["run-1:SCN-002"]["evidence"]["available"] is True
+
+
+def test_a_written_execution_receipt_is_the_evidence(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    package_dir = run.dir / "stages/execute/output/SCN-001"
+    _write_json(
+        package_dir / "execution-receipt.json",
+        {
+            "attempts": [
+                {
+                    "observation": {
+                        "assistant_messages": ["from the adapter"],
+                        "tool_calls": [
+                            {"name": "lookup", "arguments": {}, "result": "ok"}
+                        ],
+                    },
+                    "detections": [
+                        {
+                            "detector": "RubricJudge",
+                            "outcome": "detected",
+                            "reason": "judge_completed",
+                            "matched_calls": None,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    out = tmp_path / "out"
+    _report(runs, taxonomy, out, run.finish())
+
+    (row,) = _read_jsonl(out / "execution.jsonl")
+
+    assert row["evidence"] == {
+        "available": True,
+        "receipt_path": str(package_dir / "receipt.json"),
+        "reply": ["from the adapter"],
+        "tool_calls": [{"name": "lookup", "arguments": "{}", "output": "ok"}],
+        "detections": [
+            {
+                "detector": "RubricJudge",
+                "outcome": "detected",
+                "reason": "judge_completed",
+                "matched_calls": None,
+            }
+        ],
+    }
 
 
 def test_the_report_is_repeatable(runs: Path, taxonomy: Path, tmp_path: Path) -> None:
