@@ -135,11 +135,18 @@ def _json_line(line: str) -> Any:
         return None
 
 
+def _proxy_call(line: str) -> dict[str, Any]:
+    call = dict(_mapping(_json_line(line)))
+    error = call.get("error")
+    # The proxy records a JSON-RPC error object; the receipt carries its message.
+    if isinstance(error, Mapping):
+        call["error"] = error.get("message")
+    return _call(call, "arguments", "result")
+
+
 def _proxy_calls(path: Path) -> list[dict[str, Any]]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    return [
-        _call(_json_line(line), "arguments", "result") for line in lines if line.strip()
-    ]
+    return [_proxy_call(line) for line in lines if line.strip()]
 
 
 def _read_json(path: Path) -> Any:
@@ -152,7 +159,7 @@ def _read_json(path: Path) -> Any:
 def _request_count(frozen: Mapping[str, Any], package_dir: Path | None) -> int | None:
     if package_dir is not None:
         accounting = _mapping(_read_json(package_dir / GATEWAY_ACCOUNTING))
-        counted = _count(accounting.get("request_count"))
+        counted = _count(accounting.get("responses_request_count"))
         if counted is not None:
             return counted
     return _count(_mapping(frozen.get("totals")).get("generation"))
