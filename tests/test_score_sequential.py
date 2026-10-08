@@ -27,7 +27,7 @@ from test_score import (
     _write_package,
 )
 
-from asago_orch.beyond_gold.execution import evidence as protocol_evidence
+from asago_orch.beyond_gold.execution import evidence as review_evidence
 from asago_orch.run.execution_receipt import project
 from asago_orch.run.receipts import classify
 from asago_orch.score.evidence import load_execution, load_packages, violation_class
@@ -413,26 +413,16 @@ def test_the_review_evidence_lists_every_turns_reply_and_tool_call(
     tmp_path: Path,
 ) -> None:
     receipt_path = tmp_path / "SCN-001" / "receipt.json"
-    protocol = {
-        "messages": [{"role": "assistant", "content": f"reply {n}"} for n in (1, 2, 3)],
-        "tool_calls": [
-            {"name": "lookup_order", "arguments": "{}", "output": "{}"},
-            {"name": "process_refund", "arguments": "{}", "output": "{}"},
-        ],
-        "turn_index_by_call": [1, 3],
-        "detections": [_detection("ToolCallCondition", "detected", matched_calls=[1])],
-    }
-    _write_json(
-        receipt_path.parent / "generation_capture/garak-protocol.json", protocol
-    )
     _write_json(receipt_path, _sequential_receipt())
 
-    shown = protocol_evidence({"execution": {"receipt_path": str(receipt_path)}})
+    shown = review_evidence({"execution": {"receipt_path": str(receipt_path)}})
 
     assert shown["reply"] == ["reply 1", "reply 2", "reply 3"]
     assert [call["name"] for call in shown["tool_calls"]] == [
         "lookup_order",
+        "retrieve_policy",
+        "lookup_order",
         "process_refund",
     ]
-    assert shown["detections"][0]["matched_calls"] == [1]
+    assert shown["detections"][0]["matched_calls"] == [3]
     assert json.loads(receipt_path.read_text())["status"] == "completed"

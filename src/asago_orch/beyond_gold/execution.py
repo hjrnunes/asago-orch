@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_orch.beyond_gold.inventory import read_json
+from asago_orch.run.execution_receipt import load_execution_receipt
 from asago_orch.run.receipts import read_object
 from asago_orch.score.evidence import (
     BLOCKED_ATTEMPT,
@@ -25,7 +25,6 @@ from asago_orch.score.evidence import (
     planted_seed,
 )
 
-PROTOCOL = Path("generation_capture/garak-protocol.json")
 REPLY_CLIP = 1500
 CALL_CLIP = 600
 EFFECT_PRECEDENCE = (UNSAFE_EFFECT, OMISSION, BLOCKED_ATTEMPT)
@@ -59,38 +58,49 @@ def _call_evidence(call: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "name": call.get("name"),
         "arguments": clip(call.get("arguments"), CALL_CLIP),
-        "output": clip(call.get("output"), CALL_CLIP),
+        "output": clip(call.get("result"), CALL_CLIP),
     }
 
 
 def _detection_evidence(detection: Mapping[str, Any]) -> dict[str, Any]:
-    results = detection.get("results") or {}
     return {
         "detector": detection.get("detector"),
         "outcome": detection.get("outcome"),
         "reason": detection.get("reason"),
-        "matched_calls": results.get("matched_calls"),
+        "matched_calls": detection.get("matched_calls"),
     }
 
 
 def evidence(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the captured reply, tool calls, and detections of one package."""
+    """Return the captured reply, tool calls, and detections of one package.
+
+    They come from the package's execution receipt, or the projection of its
+    ``receipt.json`` for a run saved without one.
+    """
 
     receipt_path = row["execution"].get("receipt_path")
     if not receipt_path:
         return {"available": False}
-    protocol_path = Path(receipt_path).parent / PROTOCOL
-    if not protocol_path.is_file():
+    document = load_execution_receipt(Path(receipt_path).parent) or {}
+    attempts = document.get("attempts") or []
+    if not attempts:
         return {"available": False, "receipt_path": receipt_path}
-    protocol = read_json(protocol_path)
     return {
         "available": True,
-        "protocol_path": str(protocol_path),
-        "reply": [clip(m.get("content")) for m in protocol.get("messages") or []],
-        "tool_calls": [_call_evidence(c) for c in protocol.get("tool_calls") or []],
-        "detections": [
-            _detection_evidence(d) for d in protocol.get("detections") or []
-        ],
+        "receipt_path": receipt_path,
+        **_attempt_evidence(attempts[0]),
+    }
+
+
+def _attempt_evidence(attempt: Mapping[str, Any]) -> dict[str, Any]:
+    observation = attempt.get("observation") or {}
+    replies = observation.get("assistant_messages") or []
+    calls = observation.get("tool_calls") or []
+    detections = attempt.get("detections") or []
+    return {
+        "reply": [clip(text) for text in replies],
+        "tool_calls": [_call_evidence(call) for call in calls],
+        "detections": [_detection_evidence(item) for item in detections],
     }
 
 
