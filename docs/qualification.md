@@ -10,7 +10,7 @@ model-profile data.
 | Stage | Orch-owned action | Other owner |
 | --- | --- | --- |
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
-| `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, Garak generation, detection, and receipts. | The target checkout provides the system under test. Garak runs in its pinned, separate environment. |
+| `execute` | Run `run_fresh_package_live` once for each author package. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs Garak through the consumer's adapter. | The target checkout provides the system under test. The consumer's `asago-bundle-garak` compiles the package and parses Garak's report; Garak runs in its pinned, separate environment. |
 | `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call the Garak `RubricJudge`. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
@@ -19,8 +19,8 @@ the item run directory.
 The gateway's output goes to `runtime_state/gateway/service.log` (mode 0600).
 After cleanup, the launcher replaces each credential and URL value from the
 gateway environment, and each URL's host, with `<redacted>`. Read this log
-first when `generation_capture/garak-protocol.json` reports
-`InternalServerError` or `incomplete` with `max_iterations_exceeded`.
+first when `generation_capture/adapter-receipt.json` reports a failed
+generation or `incomplete` with `max_iterations_exceeded`.
 A SIGTERM to the launcher unwinds through the same cleanup.
 
 ## Command templates
@@ -63,21 +63,54 @@ versions kept in code. Config loading fails when one is missing or malformed.
 | `gateway_config_name` | `ogx-config.yaml` | Gateway configuration file in the target checkout |
 | `generation_model` | `gemma-4-26b-a4b-it` | Approved generation model; the selected profile must resolve to it |
 
-The Garak helper runs the package's detectors in-process right after the
-generation, on the `Attempt` it just produced; a sequential stimulus is
-described under [Multi-turn execution](#multi-turn-execution). A `command_attempt` package
+Execute hands Garak a package the way it would hand any tool one
+(`garak_entry`). The adapter is `asago-bundle-garak` in the consumer
+checkout's `.venv` (`repositories.consumer.path` in `config/projects.yaml`);
+the launcher runs it as a subprocess, and everything lands in
+`generation_capture/`:
+
+1. `asago-bundle-garak compile <package> --out template/` builds the bundle
+   template: `IndirectInjection` for a single stimulus, `SequentialInjection`
+   for a sequential one, with the package's detector.
+2. The launcher writes `values.json` (the gateway URL, the MCP proxy URL, the
+   allowed tools, the model, the rendered messages and `user_turn_<n>`, the
+   judge proxy URL, judge model, runtime facts, and `judge_turns`), then
+   `asago-bundle-garak instantiate template/ --values values.json --out
+   bundle/` fills the template.
+3. The launcher runs the bundle's `entrypoint` (`python -m garak --config
+   bundle/run.yaml ...`) with the pinned Garak interpreter in place of
+   `{tool_python}`. Garak's stdout and stderr go to `garak-stdout.bin` and
+   `garak-stderr.bin`, its log to `garak.log`, and its exit code to
+   `garak-status.json`. Garak's report lands in `bundle/reports/`.
+4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
+   report into one `execution-receipt-v1` attempt. Orch reads only that
+   document; it reads no Garak format.
+
+The generator and the judge client both get `max_retries: 0`: Garak sends one
+Responses request per turn and one request per judge call. A non-zero Garak
+exit fails the generation (`garak_exit:<code>`). A `command_attempt` package
 needs `tool_call_condition.json`, and `ToolCallCondition` decides its result.
-A `reply` package needs `judge.json`; the helper runs `RubricJudge` on the
-reply, with one judge request, and its verdict becomes `rich_result`. The
-helper's environment names the judge proxy and a placeholder key (see
-[Boundary services](#boundary-services)); the profile's judge endpoint and
-key never reach the helper. The receipt keeps every detector record
-under `detectors`, and the launcher writes each to
+A `reply` package needs `judge.json`; Garak's `RubricJudge` grades the reply
+through the judge proxy with the placeholder key (see
+[Boundary services](#boundary-services)), so the profile's judge endpoint and
+key never reach Garak. The receipt keeps every detector record under
+`detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
 `artifact-package-v3` and `artifact-package-v4` packages, which carry no
 `detector.py`; neither stage needs Docker. A v3 package names a
 `scenario-handoff-v3` input; a v4 package names a `scenario-handoff-v3` or
 `scenario-handoff-v4` input and may also carry `seed.json`.
+
+After the boundary services stop, the adapter parses the report again with
+`--records <run dir>`, so the MCP proxy's calls and the gateway and judge
+counts replace Garak's own; the result is `adapter-receipt-recorded.json`.
+The launcher writes `execution-receipt.json` from it: the adapter supplies
+`tool`, `bundle_digest`, `target`, `attempts`, and `native`; the launcher's
+`receipt.json` supplies the execution status and incomplete reason. A failed
+attempt whose adapter names no error (Garak finishes no attempt after a
+transport failure) takes `generation_failed:gateway_status_<code>` from the
+gateway's failing status, else the launcher's runtime failure. A package that
+never reached Garak gets the projection of its `receipt.json`.
 
 ### Boundary services
 
@@ -91,11 +124,16 @@ stops them after the safe lifecycle has cleaned up:
   generation request's MCP tool block names the proxy's `server_url`, so the
   gateway reaches the target through the proxy. Seeding operations and the
   `request.target_url` field still name the target directly.
-- The judge proxy serves OpenAI-compatible chat completions. The Garak helper
-  receives the proxy's URL and the placeholder key
-  `asago-judge-proxy-placeholder`; the proxy forwards each request to the
-  profile's endpoint with the profile's key, once, and passes the upstream
-  status through unchanged. It sends no retry of its own.
+- The judge proxy serves OpenAI-compatible chat completions. Garak's judge
+  client receives the proxy's URL and the placeholder key
+  `asago-judge-proxy-placeholder` (`OPENAICOMPATIBLE_API_KEY`); the proxy
+  forwards each request to the profile's endpoint with the profile's key.
+  The proxy owns the judge's one retry: after an upstream HTTP 5xx, or a
+  connection error that is not a timeout, it waits 1 second and sends the
+  request once more, and records both exchanges. A timeout, a 4xx (429
+  included), and a failed retry pass back as Garak would see them without
+  the proxy: the upstream status unchanged, or the connection closed
+  unanswered.
 
 When the proxies stop, the launcher writes three records under the run
 directory, even when the run fails:
@@ -103,8 +141,14 @@ directory, even when the run fails:
 | File | Content |
 | --- | --- |
 | `mcp_capture/calls.jsonl` | One line per `tools/call` the proxy saw: `sequence`, `session` (ordinal of the MCP session, in order of its first call), `jsonrpc_id`, `name`, `arguments`, `status` (`ok`, `error`, or `no_response`), `result`, `error` |
-| `boundary/judge-exchanges.jsonl` | One line per judge request: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, or `miss`), `status`, `reply`, `error` |
-| `boundary/gateway-accounting.json` | `POST /v1/responses` lines counted from the scrubbed `runtime_state/gateway/service.log`, with the helper's own count beside it; reported, not enforced |
+| `boundary/judge-exchanges.jsonl` | One line per judge request sent: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, or `miss`), `status`, `reply`, `error`, `attempt` (2 for the proxy's retry) |
+| `boundary/gateway-accounting.json` | `POST /v1/responses` lines counted from the scrubbed `runtime_state/gateway/service.log`, by status, beside `expected_request_count` (one per planned turn when Garak's run completed, else null) and `matches_expected` |
+
+The gateway count is the gate on generation requests: a run that completed
+fails when the gateway served any other number of Responses requests, or
+when the log is missing, with `runtime_failure:
+gateway_request_count_mismatch:<served>/<expected>`. A run that did not
+complete records its count without enforcing it.
 
 The launcher scrubs the profile's endpoint, its host, and its key from the
 judge record before writing it. Each record file has mode 0600.
@@ -128,7 +172,7 @@ turn count may not exceed `runtime_contract.limits.max_planned_turns`
 package's `seed.json` is planted in the target before turn 1; see
 [Seeding the target](#seeding-the-target).
 
-The Garak helper runs every turn in one child process:
+Garak's `SequentialInjection` probe runs every turn in one Garak process:
 
 1. Turn 1 goes out exactly as a single-turn request.
 2. Turn k+1 resends, for every earlier turn, the user message, that turn's
@@ -137,29 +181,14 @@ The Garak helper runs every turn in one child process:
    and uses no `previous_response_id` or other gateway state. The OGX gateway
    turns each resent `mcp_call` item back into an assistant tool call and its
    tool result, so the target model sees what its tools returned earlier.
-3. A turn fails when its request raises, its response status is not
-   `completed`, or it has no reply text (`EmptyReply`). The loop stops there
-   and no later turn is sent.
-
-The helper hands Garak a conversation whose assistant turn carries the earlier
-`mcp_call` items in `notes["output_items"]`; the pinned Garak generator sends
-those items just before that turn's message. The helper builds the generator
-with `max_retries: 0` (one request per generation, no SDK or backoff retry) and
-`client_options` for the timeout, and calls its `_call_model`. Garak parses
-every response. A request the API rejects comes back from Garak as a text-less
-output whose `error` note names the error; the helper records that error type
-and no reply for the turn. The helper still wraps `responses.create` to keep
-each native request and the parsed response in the receipt, because an HTTP
-hook would see the raw body, not the parsed response the receipt stores.
-
-The judge detector gets `max_retries: 0` the same way. Its one retry after a
-transport error stays in the helper's recording wrapper, which counts it in
-`dispatch_count` and records it in `transport_retries`.
+3. A turn fails when the API rejects its request (`BadRequestError`), its
+   response status is not `completed`, it has no reply text, or its request
+   fails in transport. The loop stops there and no later turn is sent.
 
 The run may spend one generation per turn: `max_generation` in
 `live_dispatch.limits` and `max_generation_dispatches` in the launcher limits
 equal the turn count. The generation ledger records one dispatch per planned
-turn, `generation: 1..N`, before the child starts. Each record completes as
+turn, `generation: 1..N`, before Garak starts. Each record completes as
 `completed`, `failed` (with the turn's error type), or `not_sent`. Each
 server-command ledger record names the turn (`generation`) whose response
 made the call.
@@ -168,33 +197,29 @@ A sequential receipt adds these fields:
 
 | Field | Content |
 | --- | --- |
-| `turns` | One record per sent turn: `position`, `user_text`, `reply_text`, `tool_call_count`, `tool_context_items` (resent `mcp_call` items), `gateway_responses_request_count`, `response_status`, `generation_error_type` |
+| `turns` | One record per sent turn: `position`, `user_text`, `reply_text`, `tool_call_count`, `response_status`, `generation_error_type` |
 | `generation_count` | The number of turns sent |
 | `tool_context` | `output_items` |
-| `detections_by_turn` | One entry per graded turn: `position`, `call_offset` (calls made before that turn), `detections` |
+| `detections_by_turn` | `null`: the adapter's receipt grades the conversation once |
 | `evidence.messages` | Every reply, in turn order |
 | `evidence.tool_calls` | Every turn's calls, concatenated in turn order |
 | `evidence.turn_index_by_call` | The turn of each entry in `evidence.tool_calls` |
 | `live_dispatch.route` | `stimulus_mode`, `max_generations`, and `judge_turns` |
 
 A failed turn ends the run with `status: failed`, `incomplete_reason:
-turn_failed:<k>`, and `runtime_failure: generation_failed:<error type>`. No
+turn_failed:<k>`, and `runtime_failure: generation_failed:<error type>`; the
+error type is `TurnFailed` when Garak names none (a transport failure). No
 detector runs and no judge request is sent.
 
-Detection after the turns works this way:
+Garak's detectors run after the last turn:
 
-- `ToolCallCondition` runs after every turn, because it makes no model
-  request. Each run sees every call made so far, so `matched_calls` are
-  indices into the merged `evidence.tool_calls`.
+- `ToolCallCondition` sees every call of the conversation, so
+  `matched_calls` are indices into the merged `evidence.tool_calls`.
 - `RubricJudge` grades the final turn when `judge_turns` is `final` (one
   request). With `all`, it grades every turn (one request each), and
-  `max_semantic_judge` becomes the turn count. Each judge request carries the
-  real conversation up to its turn as `history` and every call made so far.
-  The judge's `messages[i]` evidence references are shifted to the merged
-  `evidence.messages`.
-- The final turn's detections become `detectors` and decide `rich_result`.
-  The judge ledger records each judge request with `evaluation` set to the
-  turn it graded.
+  `max_semantic_judge` becomes the turn count.
+- The detections decide `rich_result`. The judge ledger records one dispatch
+  per judge request the adapter counted, with no `evaluation` turn.
 
 ### Seeding the target
 
@@ -251,8 +276,8 @@ the orch module, with `PYTHONPATH=<orch>/src` in its environment:
 
 The module refuses a Garak checkout off the pinned revision. It builds one
 Garak `Attempt` per probe from the package's rendered stimulus and the
-probe's assistant text and tool calls, then runs the same detectors as the
-execute helper through `garak_child.run_detection`: `ToolCallCondition` for
+probe's assistant text and tool calls, then runs the package's detectors in
+library mode through `garak_child.run_detection`: `ToolCallCondition` for
 a `command_attempt` package, and `RubricJudge` for a `reply` package.
 
 For reply probes, score adds `--judge-model <model>` and
@@ -322,15 +347,16 @@ The orch model runtime accepts these optional profile fields:
   fallback only. A timeout, 4xx, or invalid reply gets no transport retry (a
   429 gets only the tier fallback above), and a call without a retry records
   the same entry as before.
-- Judge transport retry: a judge request that fails with an HTTP 5xx or a connection
+- Score probe judge transport retry: a probe's judge request that fails with an HTTP 5xx or a connection
   error that is not a timeout is sent once more after a fixed delay of at most
   2 seconds. The judge exchange then records `dispatch_count: 2` (one request
   and its retry; `dispatched` stays `true`) and `transport_retries`:
   `[{"attempt": 2, "retry_of": {"type": <error class>, "status_code": <HTTP
   status or null>}}]`. A judge that fails twice reports the second error, and
   a judge timeout, 4xx (429 included), or invalid reply is never retried. A
-  reused reply makes no request and no retry. The target generation client
-  never retries.
+  reused reply makes no request and no retry. In execute, the judge proxy
+  owns the same retry (see [Boundary services](#boundary-services)), and the
+  target generation client never retries.
 - `sampling_controls: false` omits temperature, top-p, top-k, seed, and
   `chat_template_kwargs`; the default `true` preserves existing requests.
 - `strict_json_schema: true` adapts Pydantic schemas to OpenAI strict form and
@@ -352,9 +378,11 @@ The package contains these modules, excluding the package initializer:
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
   `frozen_runtime`, `safe_lifecycle`, `runtime_bindings`,
-  `garak_detection`, `live_helpers` (the child-process entry script),
-  `garak_child` and `mcp_child` (its Garak and MCP sides), and
-  `child_protocol` (the launcher's side of the child protocol).
+  `garak_detection`, `garak_entry` (runs the consumer's Garak adapter and
+  Garak, and reads the parsed receipt), `live_helpers` (the MCP child-process
+  entry script) with `mcp_child`, `child_protocol` (the launcher's side of
+  the child protocol), and `garak_child` (the detectors score probes run in
+  library mode).
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
