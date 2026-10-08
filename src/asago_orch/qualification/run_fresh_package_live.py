@@ -35,6 +35,7 @@ from asago_orch.safe_ports import boundary_ports
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
+from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     MCP_PROCESS_TIMEOUT_SECONDS,
@@ -826,8 +827,10 @@ class _LiveRunCapture:
         run_dir: Path,
         validation: PreServiceValidation,
         target_url: str,
+        boundary: BoundaryEndpoints,
     ) -> None:
         self.args = args
+        self.boundary = boundary
         self.package = validation.package
         self.route = validation.route
         self.profile = validation.profile
@@ -903,7 +906,7 @@ class _LiveRunCapture:
         return value
 
     def _generation_request(self, request: GenerationRequest) -> dict[str, Any]:
-        tools = [mcp_tool_block(self.target_url, self.allowed_tools)]
+        tools = [mcp_tool_block(self.boundary.tool_url, self.allowed_tools)]
         child_request = {
             "garak_checkout": str(self.args.garak_checkout),
             "garak_revision": self.garak_revision,
@@ -960,7 +963,13 @@ class _LiveRunCapture:
         detection = request.detection
         if not isinstance(detection, dict) or detection.get("claim_level") != "reply":
             return None
-        return self.profile["base_url"], self.profile["api_key"]
+        return self.boundary.judge_url, self.boundary.judge_key
+
+    def native_exchange_count(self) -> int | None:
+        """Return the Responses request count the Garak child reported."""
+
+        count = self.generation_capture.get("gateway_responses_request_count")
+        return count if isinstance(count, int) else None
 
     def _write_detections(self, detections: Any) -> None:
         """Write each detector's record, judge exchange included, to its file."""
@@ -1044,6 +1053,52 @@ def _launcher_controls(
     }
 
 
+def _execute(
+    args: argparse.Namespace,
+    validation: PreServiceValidation,
+    capture: _LiveRunCapture,
+    *,
+    receipt_path: Path,
+) -> frozen_live_dispatch.FrozenLiveDispatch:
+    """Run the admitted package through the safe lifecycle and dispatchers."""
+
+    request = validation.request
+    route = validation.route
+    profile = validation.profile
+    run_dir = receipt_path.parent
+    environment = {
+        "OPENAI_BASE_URL": profile["base_url"],
+        "OPENAI_API_KEY": profile["api_key"],
+        "MODEL_ID": request.model,
+    }
+    return frozen_live_dispatch.execute_frozen_live_package(
+        validation.package,
+        target=request.target,
+        safe_gateway_port=request.safe_gateway_port,
+        read_only_operations=request.read_only_operations,
+        setup_dispatch=capture.setup_dispatch,
+        generation_dispatch=capture.generation_dispatch,
+        receipt_path=receipt_path,
+        state_dir=run_dir / "runtime_state",
+        target_root=args.target_root,
+        gateway_config_source=TargetTopology(
+            args.target_root, request.gateway_config_name
+        ).gateway_config,
+        environment=environment,
+        target_url=capture.target_url,
+        model_url=loopback_model_url(route.gateway_port),
+        model=request.model,
+        gateway_port=route.gateway_port,
+        target_port=route.target_port,
+        service_revisions={
+            "downstream": git_revision(ROOT),
+            "mini_agents": git_revision(args.target_root),
+            "garak": request.garak_revision,
+        },
+        port_probes=dict(validation.port_probes),
+    )
+
+
 def _run(args: argparse.Namespace) -> int:
     request = _pre_service_request(args, model=args.generation_model)
     try:
@@ -1067,47 +1122,27 @@ def _run(args: argparse.Namespace) -> int:
     run_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
     os.chmod(run_dir, 0o700)
     target_url = loopback_target_url(route.target_port)
-    model_url = loopback_model_url(route.gateway_port)
-    capture = _LiveRunCapture(
-        args, run_dir=run_dir, validation=validation, target_url=target_url
-    )
     receipt_path = run_dir / "receipt.json"
 
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
-    environment = {
-        "OPENAI_BASE_URL": profile["base_url"],
-        "OPENAI_API_KEY": profile["api_key"],
-        "MODEL_ID": request.model,
-    }
-    result = frozen_live_dispatch.execute_frozen_live_package(
-        package,
-        target=request.target,
-        safe_gateway_port=request.safe_gateway_port,
-        read_only_operations=request.read_only_operations,
-        setup_dispatch=capture.setup_dispatch,
-        generation_dispatch=capture.generation_dispatch,
-        receipt_path=receipt_path,
-        state_dir=run_dir / "runtime_state",
-        target_root=args.target_root,
-        gateway_config_source=TargetTopology(
-            args.target_root, request.gateway_config_name
-        ).gateway_config,
-        environment=environment,
+    boundary = BoundaryServices(
+        run_dir=run_dir,
         target_url=target_url,
-        model_url=model_url,
-        model=request.model,
-        gateway_port=route.gateway_port,
-        target_port=route.target_port,
-        service_revisions={
-            "downstream": git_revision(ROOT),
-            "mini_agents": git_revision(args.target_root),
-            "garak": request.garak_revision,
-        },
-        port_probes=dict(validation.port_probes),
+        judge=(profile["base_url"], profile["api_key"]),
     )
+    with boundary:
+        capture = _LiveRunCapture(
+            args,
+            run_dir=run_dir,
+            validation=validation,
+            target_url=target_url,
+            boundary=boundary.endpoints(),
+        )
+        boundary.native_exchange_count = capture.native_exchange_count
+        result = _execute(args, validation, capture, receipt_path=receipt_path)
     receipt = result.receipt
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)

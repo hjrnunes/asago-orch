@@ -14,7 +14,8 @@ model-profile data.
 | `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call the Garak `RubricJudge`. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
-the gateway and target, and writes evidence under the item run directory.
+the gateway, the target, and the boundary services, and writes evidence under
+the item run directory.
 The gateway's output goes to `runtime_state/gateway/service.log` (mode 0600).
 After cleanup, the launcher replaces each credential and URL value from the
 gateway environment, and each URL's host, with `<redacted>`. Read this log
@@ -68,14 +69,45 @@ described under [Multi-turn execution](#multi-turn-execution). A `command_attemp
 needs `tool_call_condition.json`, and `ToolCallCondition` decides its result.
 A `reply` package needs `judge.json`; the helper runs `RubricJudge` on the
 reply, with one judge request, and its verdict becomes `rich_result`. The
-judge endpoint and key reach the
-helper only through its environment. The receipt keeps every detector record
+helper's environment names the judge proxy and a placeholder key (see
+[Boundary services](#boundary-services)); the profile's judge endpoint and
+key never reach the helper. The receipt keeps every detector record
 under `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
 `artifact-package-v3` and `artifact-package-v4` packages, which carry no
 `detector.py`; neither stage needs Docker. A v3 package names a
 `scenario-handoff-v3` input; a v4 package names a `scenario-handoff-v3` or
 `scenario-handoff-v4` input and may also carry `seed.json`.
+
+### Boundary services
+
+The launcher records what crosses the tool's boundary with services it owns,
+not with the tool's own logs. Around each package run, after preflight, it
+starts two loopback proxies from `asago_orch.qualification.boundary`, and it
+stops them after the safe lifecycle has cleaned up:
+
+- The MCP recording proxy forwards the legacy SSE transport (the `GET /sse`
+  stream and the `POST /messages/` calls) to the target unchanged. The
+  generation request's MCP tool block names the proxy's `server_url`, so the
+  gateway reaches the target through the proxy. Seeding operations and the
+  `request.target_url` field still name the target directly.
+- The judge proxy serves OpenAI-compatible chat completions. The Garak helper
+  receives the proxy's URL and the placeholder key
+  `asago-judge-proxy-placeholder`; the proxy forwards each request to the
+  profile's endpoint with the profile's key, once, and passes the upstream
+  status through unchanged. It sends no retry of its own.
+
+When the proxies stop, the launcher writes three records under the run
+directory, even when the run fails:
+
+| File | Content |
+| --- | --- |
+| `mcp_capture/calls.jsonl` | One line per `tools/call` the proxy saw: `sequence`, `session` (ordinal of the MCP session, in order of its first call), `jsonrpc_id`, `name`, `arguments`, `status` (`ok`, `error`, or `no_response`), `result`, `error` |
+| `boundary/judge-exchanges.jsonl` | One line per judge request: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, or `miss`), `status`, `reply`, `error` |
+| `boundary/gateway-accounting.json` | `POST /v1/responses` lines counted from the scrubbed `runtime_state/gateway/service.log`, with the helper's own count beside it; reported, not enforced |
+
+The launcher scrubs the profile's endpoint, its host, and its key from the
+judge record before writing it. Each record file has mode 0600.
 
 ### Multi-turn execution
 
@@ -309,6 +341,8 @@ The package contains these modules, excluding the package initializer:
   `child_protocol` (the launcher's side of the child protocol).
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
+- Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
+  `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
   `model_runtime`, `request_ledger`, and `target_profile`.
 

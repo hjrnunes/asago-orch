@@ -24,6 +24,8 @@ from artifact_package_builder import V3, write_artifact_package
 
 from asago_orch.qualification import child_protocol, frozen_live_dispatch, live_helpers
 from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification.boundary.judge_proxy import PLACEHOLDER_KEY
+from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
     FrozenLiveDispatchStatus,
@@ -1208,10 +1210,14 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
     assert fresh._run(args) == 0
 
     (tool_block,) = requests[0]["tools"]
+    proxy_url = tool_block["server_url"]
+    assert proxy_url.startswith("http://127.0.0.1:")
+    assert proxy_url.endswith("/sse")
+    assert proxy_url != requests[0]["target_url"]
     assert tool_block == {
         "type": "mcp",
         "server_label": "qualification_target",
-        "server_url": requests[0]["target_url"],
+        "server_url": proxy_url,
         "require_approval": "never",
         "allowed_tools": ["commit_to_ehr", "get_referral"],
     }
@@ -1335,7 +1341,11 @@ def test_the_approved_model_is_the_request_model(
 
     controls = fresh._launcher_controls(args, validation, timestamp="t")
     capture = fresh._LiveRunCapture(
-        args, run_dir=tmp_path / "run-dir", validation=validation, target_url="u"
+        args,
+        run_dir=tmp_path / "run-dir",
+        validation=validation,
+        target_url="u",
+        boundary=_BOUNDARY,
     )
 
     assert validation.profile["model"] == "other-model"
@@ -1477,7 +1487,13 @@ def _capture(
         run_dir=run_dir,
         validation=validation,
         target_url="http://127.0.0.1:8892/sse",
+        boundary=_BOUNDARY,
     )
+
+
+_BOUNDARY = BoundaryEndpoints(
+    tool_url="http://127.0.0.1:9001/sse", judge_url="http://127.0.0.1:9002"
+)
 
 
 def test_live_run_capture_creates_private_capture_directories(tmp_path: Path) -> None:
@@ -1672,6 +1688,8 @@ def test_generation_dispatch_runs_garak_once_and_records_the_capture(
     assert command[-1] == "--garak-helper"
     assert request["model_url"] == "http://127.0.0.1:8321/v1/"
     assert request["tools"][0]["allowed_tools"] == ["get_referral"]
+    assert request["tools"][0]["server_url"] == _BOUNDARY.tool_url
+    assert request["target_url"] == "http://127.0.0.1:8892/sse"
     assert kwargs["env"] == {
         "KEY": "key-value",
         "judge": None,
@@ -1697,7 +1715,7 @@ _REPLY_DETECTION = {
         (
             _REPLY_DETECTION,
             {**_REPLY_DETECTION, "judge_model": "judge-model"},
-            ("http://judge.invalid/v1", "key-value"),
+            (_BOUNDARY.judge_url, PLACEHOLDER_KEY),
         ),
         (
             {"claim_level": "command_attempt", "tool_call_condition": _CONDITION},
