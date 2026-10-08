@@ -261,7 +261,13 @@ def _report(args: argparse.Namespace) -> int:
         )
         if not data_files:
             _fail(EXIT_NO_DATA, "no coverage data files in the given directories")
-        analysis = coverage.Coverage(config_file=str(rcfile), messages=False)
+        # An explicit data_file wins over a caller's COVERAGE_FILE, which would
+        # otherwise rename the files combine looks for.
+        analysis = coverage.Coverage(
+            data_file=str(Path(scratch) / ".coverage"),
+            config_file=str(rcfile),
+            messages=False,
+        )
         # keep=True leaves the run records untouched.
         analysis.combine(data_paths=data_dirs, strict=True, keep=True)
         files, errors = _analyse_files(
