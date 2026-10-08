@@ -698,13 +698,47 @@ class RunRunner:
 
         running_ids = frozenset(running)
         input_dirs: dict[str, Path] = {}
+        absent: set[str] = set()
         copied: list[str] = []
         for stage in stages[:boundary]:
+            if stage.id not in source_document.get("stages", {}):
+                self._skip_stage_missing_from_source(
+                    stage, source_run, source_document, running_ids
+                )
+                absent.add(stage.id)
+                continue
             input_dirs[stage.id] = self._reuse_stage(
-                stage, source_root, source_document, input_dirs, running_ids
+                stage, source_root, source_document, input_dirs, running_ids, absent
             )
             copied.append(stage.id)
         return tuple(copied)
+
+    def _skip_stage_missing_from_source(
+        self,
+        stage: Stage,
+        source_run: Path,
+        source_document: Mapping[str, Any],
+        running: frozenset[str],
+    ) -> None:
+        """Leave a stage the source run predates not attempted, or refuse.
+
+        A stage that runs and reads the missing stage has no output to read;
+        resuming from the missing stage itself supplies it.
+        """
+
+        readers = [
+            reader.id
+            for reader in self.config.stages
+            if reader.id in running and stage.id in reader.reads
+        ]
+        if readers:
+            raise RunRecordError(
+                f"cannot reuse stage '{stage.id}': the source run predates it and "
+                f"'{readers[0]}' reads it; use --from {stage.id} --reuse {source_run}"
+            )
+        self.ledger.notes.append(
+            f"stage '{stage.id}' not attempted: source run predates {stage.id}"
+        )
 
     def _reuse_stage(
         self,
@@ -713,6 +747,7 @@ class RunRunner:
         source_document: Mapping[str, Any],
         input_dirs: Mapping[str, Path],
         running: frozenset[str],
+        absent: frozenset[str] | set[str] = frozenset(),
     ) -> Path:
         """Copy, verify, and record one source stage; return its new output."""
 
@@ -740,7 +775,7 @@ class RunRunner:
             _replace_tree(source_items_dir, destination_items_dir)
         reused_items = _reused_items(source_stage, destination_items_dir)
 
-        destination_inputs = self._input_records(stage, input_dirs)
+        destination_inputs = self._input_records(stage, input_dirs, absent)
         self._check_gold_argv(stage)
         source_owner_pin = self._source_owner_pin(source_document, stage.owner)
         source_reference = {
@@ -1254,9 +1289,13 @@ class RunRunner:
         self,
         stage: Stage,
         input_dirs: Mapping[str, Path],
+        absent: frozenset[str] | set[str] = frozenset(),
     ) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         for dependency in stage.reads:
+            # A reused stage never saw a dependency its source run predates.
+            if dependency in absent:
+                continue
             if dependency not in input_dirs:
                 raise RunRecordError(
                     f"stage '{stage.id}' input '{dependency}' is unavailable"

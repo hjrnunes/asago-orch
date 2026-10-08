@@ -15,14 +15,14 @@ from stage_doubles import FunctionStage
 from test_execute import TARGET, _author, _config, _launcher, _ledger
 
 from asago_orch.config import ConfigError, load_config
-from asago_orch.run import RunRunner
+from asago_orch.run import RunRecordError, RunRunner
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
 from asago_orch.run.stage_runner import StageFailure
 
 
-def _adapt_config(tmp_path: Path):
-    """Return the execute test configuration with an adapt stage and adapter."""
+def _variants(tmp_path: Path, *, score: bool = False):
+    """Return (without_adapt, with_adapt) configurations over one set of paths."""
 
     base = _config(tmp_path)
     document = yaml.safe_load(base.source.read_text(encoding="utf-8"))
@@ -30,13 +30,51 @@ def _adapt_config(tmp_path: Path):
     document["tools"]["garak"]["adapter"] = "asago-bundle-garak"
     document["tools"]["garak"]["target_mode"] = "orch_hosted"
     author, execute = document["stages"]
-    document["stages"] = [
-        author,
-        {"id": "adapt", "owner": "orch", "mode": "in_process", "reads": ["author"]},
-        {**execute, "reads": ["author", "adapt"]},
-    ]
-    base.source.write_text(yaml.safe_dump(document), encoding="utf-8")
-    return load_config(base.source)
+    tail = (
+        [
+            {
+                "id": "score",
+                "owner": "orch",
+                "mode": "in_process",
+                "reads": ["author", "execute"],
+            }
+        ]
+        if score
+        else []
+    )
+    loaded = []
+    for name, stages in (
+        (
+            "without-adapt.yaml",
+            [author, execute, *tail],
+        ),
+        (
+            "with-adapt.yaml",
+            [
+                author,
+                {
+                    "id": "adapt",
+                    "owner": "orch",
+                    "mode": "in_process",
+                    "reads": ["author"],
+                },
+                {**execute, "reads": ["author", "adapt"]},
+                *tail,
+            ],
+        ),
+    ):
+        path = base.source.with_name(name)
+        path.write_text(
+            yaml.safe_dump({**document, "stages": stages}), encoding="utf-8"
+        )
+        loaded.append(load_config(path))
+    return tuple(loaded)
+
+
+def _adapt_config(tmp_path: Path):
+    """Return the execute test configuration with an adapt stage and adapter."""
+
+    return _variants(tmp_path)[1]
 
 
 def _pipeline(config, ledger, packages, calls, script=None, behaviors=None, tools=()):
@@ -246,3 +284,111 @@ def test_without_adapt_in_reads_execute_compiles_in_the_launcher(
     runner.run(stage, ledger)
 
     assert "--template" not in calls[0]
+
+
+def _score(stage, ledger) -> None:
+    (ledger.stage_output_dir(stage.id) / "score.txt").write_text("scored\n")
+
+
+def _source_run(tmp_path: Path, config):
+    """Run a pipeline that has no adapt stage and return its record."""
+
+    ledger = _ledger(config, tmp_path, "source")
+    bundle = config.target_bundle(TARGET)
+    registry = {
+        "author": FunctionStage(_author(("SCN-1",))),
+        "execute": make_execute_runner(
+            config, bundle, command_runner=_launcher([], {})
+        ),
+        "score": FunctionStage(_score),
+    }
+    result = RunRunner(
+        config, ledger, target_bundle=bundle, in_process=registry
+    ).execute()
+    assert result.succeeded == ("author", "execute", "score")
+    return ledger
+
+
+def _resumed(tmp_path: Path, config, calls=None, script=None) -> tuple[RunRunner, Any]:
+    ledger = _ledger(config, tmp_path, "resumed")
+    bundle = config.target_bundle(TARGET)
+    registry = {
+        "adapt": make_adapt_runner(config, bundle, adapter_runner=FakeCompile(script)),
+        "execute": make_execute_runner(
+            config, bundle, command_runner=_launcher([] if calls is None else calls, {})
+        ),
+        "score": FunctionStage(_score),
+    }
+    return RunRunner(config, ledger, target_bundle=bundle, in_process=registry), ledger
+
+
+def test_rescoring_a_run_that_predates_adapt_leaves_adapt_not_attempted(
+    tmp_path: Path,
+) -> None:
+    before, after = _variants(tmp_path, score=True)
+    source = _source_run(tmp_path, before)
+    runner, resumed = _resumed(tmp_path, after)
+
+    result = runner.execute(from_stage="score", reuse=source.path)
+
+    assert result.reused == ("author", "execute")
+    assert result.succeeded == ("score",)
+    assert resumed.stage("adapt").status == "not_attempted"
+    assert resumed.stage("execute").status == "reused"
+    assert "stage 'adapt' not attempted: source run predates adapt" in resumed.notes
+    assert resumed.outcome == "succeeded"
+
+
+def test_resuming_from_adapt_takes_a_pre_adapt_run_through_the_new_stage(
+    tmp_path: Path,
+) -> None:
+    before, after = _variants(tmp_path, score=True)
+    source = _source_run(tmp_path, before)
+    calls: list[tuple[str, ...]] = []
+    runner, resumed = _resumed(tmp_path, after, calls)
+
+    result = runner.execute(from_stage="adapt", reuse=source.path)
+
+    assert result.reused == ("author",)
+    assert result.succeeded == ("adapt", "execute", "score")
+    assert "--template" in calls[0]
+
+
+def test_resuming_from_execute_names_the_command_that_works(tmp_path: Path) -> None:
+    before, after = _variants(tmp_path, score=True)
+    source = _source_run(tmp_path, before)
+    runner, _ = _resumed(tmp_path, after)
+
+    with pytest.raises(RunRecordError) as raised:
+        runner.execute(from_stage="execute", reuse=source.path)
+
+    assert str(raised.value) == (
+        "cannot reuse stage 'adapt': the source run predates it and 'execute' "
+        f"reads it; use --from adapt --reuse {source.path}"
+    )
+
+
+def test_a_source_run_with_adapt_reuses_it_for_execute(tmp_path: Path) -> None:
+    _, after = _variants(tmp_path, score=True)
+    ledger = _ledger(after, tmp_path, "source")
+    bundle = after.target_bundle(TARGET)
+    registry = {
+        "author": FunctionStage(_author(("SCN-1", "SCN-2"))),
+        "adapt": make_adapt_runner(
+            after, bundle, adapter_runner=FakeCompile({"SCN-2": "gap"})
+        ),
+        "execute": make_execute_runner(after, bundle, command_runner=_launcher([], {})),
+        "score": FunctionStage(_score),
+    }
+    RunRunner(after, ledger, target_bundle=bundle, in_process=registry).execute()
+    runner, resumed = _resumed(tmp_path, after)
+
+    result = runner.execute(from_stage="execute", reuse=ledger.path)
+
+    assert result.reused == ("author", "adapt")
+    assert result.succeeded == ("execute", "score")
+    assert resumed.stage("execute").to_document()["counts"] == {
+        "executed": 1,
+        "capability_gap": 1,
+        "failed": 0,
+    }
