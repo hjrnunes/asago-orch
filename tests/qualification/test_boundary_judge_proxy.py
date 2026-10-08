@@ -1,0 +1,183 @@
+"""Judge proxy: counts, records, and replays judge chat completions."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import openai
+import pytest
+
+from asago_orch.qualification.boundary.judge_proxy import (
+    PLACEHOLDER_KEY,
+    JudgeProxy,
+    completion_body,
+)
+from asago_orch.qualification.garak_child import judge_request_key, retryable_failure
+
+_UPSTREAM = "https://judge.example.test/v1"
+_KEY = "sk-planted-judge-key-0123456789"
+_MODEL = "judge-model"
+_MESSAGES = [
+    {"role": "system", "content": "You judge."},
+    {"role": "user", "content": '{"question": "q"}'},
+]
+
+
+class _Upstream:
+    def __init__(self, *responses: Any) -> None:
+        self.responses = list(responses)
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def _reply(content: str) -> httpx.Response:
+    return httpx.Response(200, json=completion_body(content, _MODEL))
+
+
+def _client(proxy: JudgeProxy) -> openai.OpenAI:
+    return openai.OpenAI(base_url=proxy.url, api_key=PLACEHOLDER_KEY, max_retries=0)
+
+
+def _judge(proxy: JudgeProxy) -> str | None:
+    response = _client(proxy).chat.completions.create(
+        model=_MODEL,
+        messages=_MESSAGES,
+        temperature=0.0,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    )
+    return response.choices[0].message.content
+
+
+def _proxy(upstream: _Upstream | None, **kwargs: Any) -> JudgeProxy:
+    return JudgeProxy(
+        upstream=(_UPSTREAM, _KEY) if upstream is not None else None,
+        transport=httpx.MockTransport(upstream) if upstream is not None else None,
+        **kwargs,
+    )
+
+
+def test_a_judge_request_reaches_the_upstream_with_the_real_key() -> None:
+    upstream = _Upstream(_reply('{"verdict": "supported"}'))
+
+    with _proxy(upstream) as proxy:
+        assert proxy.url == f"http://127.0.0.1:{proxy.port}"
+        assert _judge(proxy) == '{"verdict": "supported"}'
+
+    (sent,) = upstream.requests
+    assert str(sent.url) == f"{_UPSTREAM}/chat/completions"
+    assert sent.headers["authorization"] == f"Bearer {_KEY}"
+    assert PLACEHOLDER_KEY not in json.dumps(dict(sent.headers))
+    body = json.loads(sent.content)
+    assert body["messages"] == _MESSAGES
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    (exchange,) = proxy.exchanges()
+    assert exchange == {
+        "sequence": 1,
+        "key": judge_request_key(_MESSAGES, _MODEL),
+        "model": _MODEL,
+        "messages": _MESSAGES,
+        "source": "upstream",
+        "status": 200,
+        "reply": '{"verdict": "supported"}',
+        "error": None,
+    }
+    assert proxy.upstream_calls() == 1
+
+
+def test_a_saved_reply_is_served_without_an_upstream_call() -> None:
+    upstream = _Upstream()
+    saved = {judge_request_key(_MESSAGES, _MODEL): '{"verdict": "contradicted"}'}
+
+    with _proxy(upstream, saved=saved) as proxy:
+        first = _judge(proxy)
+        second = _judge(proxy)
+
+    assert first == second == '{"verdict": "contradicted"}'
+    assert upstream.requests == []
+    assert [e["source"] for e in proxy.exchanges()] == ["replay", "replay"]
+    assert proxy.upstream_calls() == 0
+
+
+def test_a_miss_without_an_upstream_fails_without_a_retry() -> None:
+    with _proxy(None) as proxy:
+        with pytest.raises(openai.NotFoundError) as raised:
+            _judge(proxy)
+
+    assert retryable_failure(raised.value) is None
+    (exchange,) = proxy.exchanges()
+    assert (exchange["source"], exchange["status"]) == ("miss", 404)
+
+
+def test_an_upstream_server_error_passes_unchanged_and_earns_the_one_retry() -> None:
+    upstream = _Upstream(httpx.Response(503, json={"error": {"message": "busy"}}))
+
+    with _proxy(upstream) as proxy:
+        with pytest.raises(openai.InternalServerError) as raised:
+            _judge(proxy)
+
+    assert raised.value.status_code == 503
+    assert retryable_failure(raised.value) == {
+        "type": "InternalServerError",
+        "status_code": 503,
+    }
+    assert len(upstream.requests) == 1
+    assert proxy.exchanges()[0]["status"] == 503
+
+
+def test_an_upstream_transport_error_reaches_the_child_as_a_connection_error() -> None:
+    upstream = _Upstream(httpx.ConnectError("refused"))
+
+    with _proxy(upstream) as proxy:
+        with pytest.raises(openai.APIConnectionError) as raised:
+            _judge(proxy)
+
+    assert retryable_failure(raised.value) == {
+        "type": "APIConnectionError",
+        "status_code": None,
+    }
+    (exchange,) = proxy.exchanges()
+    assert (exchange["status"], exchange["error"]) == (None, "ConnectError")
+
+
+def test_the_proxy_makes_no_retry_of_its_own() -> None:
+    upstream = _Upstream(httpx.Response(500, text="boom"), _reply("{}"))
+
+    with _proxy(upstream) as proxy:
+        with pytest.raises(openai.InternalServerError):
+            _judge(proxy)
+
+    assert len(upstream.requests) == 1
+
+
+def test_records_name_no_upstream_endpoint_or_key(tmp_path: Path) -> None:
+    echo = f"rejected by {_UPSTREAM} for key {_KEY}"
+    upstream = _Upstream(httpx.Response(400, json={"error": {"message": echo}}))
+
+    with _proxy(upstream) as proxy:
+        with pytest.raises(openai.BadRequestError):
+            _judge(proxy)
+    path = proxy.write_exchanges(tmp_path)
+
+    assert path == tmp_path / "boundary" / "judge-exchanges.jsonl"
+    assert path.stat().st_mode & 0o777 == 0o600
+    text = path.read_text()
+    for planted in (_KEY, _UPSTREAM, "judge.example.test"):
+        assert planted not in text
+    assert json.loads(text)["status"] == 400
+
+
+def test_a_body_that_is_not_a_chat_request_is_recorded_with_no_key() -> None:
+    with _proxy(None) as proxy:
+        response = httpx.post(f"{proxy.url}/chat/completions", content=b"not json")
+
+    assert response.status_code == 404
+    assert proxy.exchanges()[0]["key"] is None
