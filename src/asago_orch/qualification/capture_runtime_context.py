@@ -992,25 +992,51 @@ def _query_planner_prompts(
     return system_prompt, user_prompt
 
 
+def _ignored_whitespace(character: str) -> bool:
+    return character.isspace()
+
+
+def _ignored_whitespace_or_backtick(character: str) -> bool:
+    return character.isspace() or character == "`"
+
+
+def _matched_source_span(
+    source_text: str,
+    source_quote: str,
+    ignored: Callable[[str], bool],
+) -> str | None:
+    """Return the source span the quote matches when ``ignored`` characters drop."""
+    kept: list[str] = []
+    source_indices: list[int] = []
+    for index, character in enumerate(source_text):
+        if not ignored(character):
+            kept.append(character)
+            source_indices.append(index)
+    quote = "".join(character for character in source_quote if not ignored(character))
+    start = "".join(kept).find(quote)
+    if start < 0:
+        return None
+    end = start + len(quote)
+    return source_text[source_indices[start] : source_indices[end - 1] + 1].strip()
+
+
 def _source_quote_span(
     source_text: str,
     source_quote: str,
 ) -> tuple[str | None, str | None]:
-    """Map a whitespace-insensitive quote back to its source-text span."""
-    source_without_whitespace: list[str] = []
-    source_indices: list[int] = []
-    for index, character in enumerate(source_text):
-        if not character.isspace():
-            source_without_whitespace.append(character)
-            source_indices.append(index)
-    quote_without_whitespace = "".join(
-        character for character in source_quote if not character.isspace()
+    """Map a quote back to its source-text span, ignoring whitespace.
+
+    Models often drop the Markdown backticks around code in the source, so a
+    quote that matches nowhere is matched again with backticks ignored too.
+    Trying whitespace alone first keeps the span of every quote it accepts.
+    """
+    mapped = _matched_source_span(
+        source_text, source_quote, _ignored_whitespace
+    ) or _matched_source_span(
+        source_text, source_quote, _ignored_whitespace_or_backtick
     )
-    start = "".join(source_without_whitespace).find(quote_without_whitespace)
-    if start < 0:
+    if mapped is None:
         return None, "source_quote must be a contiguous source-document span"
-    end = start + len(quote_without_whitespace)
-    mapped = source_text[source_indices[start] : source_indices[end - 1] + 1].strip()
     if len(mapped) > MAX_QUERY_SOURCE_QUOTE_CHARS:
         return (
             None,
