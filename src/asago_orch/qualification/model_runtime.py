@@ -12,10 +12,15 @@ from typing import Any, TypeVar
 from openai import OpenAI, RateLimitError
 from pydantic import BaseModel
 
+from .garak_child import retryable_failure
 from .model_profiles import profile_lookup
 from .strict_json_schema import nullable_optional_fields, to_openai_strict_schema
 
 _T = TypeVar("_T", bound=BaseModel)
+
+RETRY_DELAY_SECONDS = 1.0
+_sleep = time.sleep
+_TRANSPORT_ERROR = "transport_error"
 
 
 class LLMResponseError(RuntimeError):
@@ -89,7 +94,11 @@ class LLMClient:
         temperature: float | None = None,
         allow_unvalidated: bool = False,
     ) -> LLMResult:
-        """Call the provider once and parse the optional Pydantic response."""
+        """Call the provider and parse the optional Pydantic response.
+
+        A call sends one request, plus at most one transport retry and the one
+        permitted service-tier fallback; ``request_attempts`` records each.
+        """
 
         effective_max = self._effective_max(max_completion_tokens)
         effective_temperature = (
@@ -248,7 +257,10 @@ class LLMClient:
             controls["service_tier_used"] = (
                 attempts[-1]["service_tier"] if attempts else self.service_tier
             )
-        controls["service_tier_fallback_used"] = len(attempts) > 1
+        tier_attempts = [
+            item for item in attempts if item["outcome"] != _TRANSPORT_ERROR
+        ]
+        controls["service_tier_fallback_used"] = len(tier_attempts) > 1
         controls["request_attempts"] = attempts
         controls["strict_json_schema"] = self.strict_json_schema
         controls["json_schema_strict"] = self.json_schema_strict
@@ -306,7 +318,7 @@ class LLMClient:
             **kwargs,
         }
         try:
-            response = self._client.chat.completions.create(**request)
+            response = self._create_with_transport_retry(request, attempts)
         except RateLimitError:
             attempts.append(
                 {"service_tier": self.service_tier, "outcome": "rate_limit"}
@@ -318,7 +330,7 @@ class LLMClient:
                 "service_tier": self.service_tier_fallback,
             }
             try:
-                response = self._client.chat.completions.create(**fallback_request)
+                response = self._create_with_transport_retry(fallback_request, attempts)
             except RateLimitError:
                 attempts.append(
                     {
@@ -354,6 +366,34 @@ class LLMClient:
             raise
         attempts.append({"service_tier": self.service_tier, "outcome": "response"})
         return response
+
+    def _create_with_transport_retry(
+        self, request: dict[str, Any], attempts: list[dict[str, Any]]
+    ) -> Any:
+        """Send *request*, repeating it once after a retryable transport failure.
+
+        One retry per ``complete`` call: after an HTTP 5xx or a connection
+        error that is not a timeout, as ``retryable_failure`` decides. The
+        failed request becomes one ``transport_error`` attempt.
+        """
+
+        try:
+            return self._client.chat.completions.create(**request)
+        except Exception as error:
+            failure = retryable_failure(error)
+            spent = any(item["outcome"] == _TRANSPORT_ERROR for item in attempts)
+            if failure is None or spent:
+                raise
+            attempts.append(
+                {
+                    "service_tier": request.get("service_tier"),
+                    "outcome": _TRANSPORT_ERROR,
+                    "error_type": failure["type"],
+                    "status_code": failure["status_code"],
+                }
+            )
+        _sleep(RETRY_DELAY_SECONDS)
+        return self._client.chat.completions.create(**request)
 
 
 def resolve_llm_client_from_profile(
@@ -445,7 +485,11 @@ def safe_llm_call(
     result_validator: Callable[[_T], None] | None = None,
     **_: Any,
 ) -> tuple[_T | None, LLMResult | None, str | None]:
-    """Call, validate, and record one structured completion without retries."""
+    """Call, validate, and record one structured completion.
+
+    Only ``LLMClient.complete`` retries, and only transport failures; an
+    invalid or rejected response is recorded as it came.
+    """
 
     result: LLMResult | None = None
     try:

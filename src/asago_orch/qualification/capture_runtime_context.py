@@ -1099,7 +1099,8 @@ def plan_search_queries(
 
     ``planner`` is an offline test seam. Production callers provide the
     already-resolved named-profile client and a run directory so the existing
-    structured-call logger records the one planner receipt without retries.
+    structured-call logger records the one planner receipt; only a transport
+    failure is retried, once, inside the client.
     """
     if planner is not None:
         dropped_queries: list[dict[str, str]] = []
