@@ -308,11 +308,11 @@ def test_the_result_prefers_a_nonblank_observation_over_the_rich_result() -> Non
     }
 
 
-def test_detections_keep_only_named_detectors_and_their_matched_calls() -> None:
+def test_detections_keep_every_detector_object_and_its_matched_calls() -> None:
     frozen = _frozen(
         detectors=[
             {"detector": "RubricJudge", "outcome": "detected", "results": {}},
-            {"detector": 3, "outcome": "detected"},
+            {"detector": 3, "outcome": "detected", "results": {"matched_calls": [0]}},
             "not a mapping",
             {"detector": "X", "outcome": "", "results": {"matched_calls": "0"}},
         ]
@@ -327,6 +327,7 @@ def test_detections_keep_only_named_detectors_and_their_matched_calls() -> None:
             "reason": None,
             "matched_calls": None,
         },
+        {"detector": None, "outcome": "detected", "reason": None, "matched_calls": [0]},
         {"detector": "X", "outcome": None, "reason": None, "matched_calls": None},
     ]
 

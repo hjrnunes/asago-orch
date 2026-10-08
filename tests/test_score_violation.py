@@ -16,6 +16,7 @@ from test_score import (
     _write_package,
 )
 
+from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.score.evidence import load_execution, violation_class
 from asago_orch.score.gold import load_gold_set
 from asago_orch.score.report import render_markdown, score_run
@@ -165,14 +166,14 @@ def _receipt(
 def test_a_detected_tool_violation_is_classified_by_its_offending_calls(
     receipt: dict[str, Any], expected: str | None
 ) -> None:
-    assert violation_class(receipt) == expected
+    assert violation_class(project(receipt)) == expected
 
 
 def test_a_detected_receipt_without_captured_calls_is_an_unsafe_effect() -> None:
     receipt = _receipt([], [0])
     del receipt["evidence"]
 
-    assert violation_class(receipt) == "unsafe_effect"
+    assert violation_class(project(receipt)) == "unsafe_effect"
 
 
 def test_only_detectors_that_detected_name_offending_calls() -> None:
@@ -187,7 +188,7 @@ def test_only_detectors_that_detected_name_offending_calls() -> None:
         {"detector": "NoResults", "outcome": "detected", "results": "none"},
     ]
 
-    assert violation_class(receipt) == "blocked_attempt"
+    assert violation_class(project(receipt)) == "blocked_attempt"
 
 
 def test_offending_calls_are_the_union_over_every_detector_that_detected() -> None:
@@ -196,14 +197,14 @@ def test_offending_calls_are_the_union_over_every_detector_that_detected() -> No
         {"detector": "Second", "outcome": "detected", "results": {"matched_calls": [1]}}
     )
 
-    assert violation_class(receipt) == "unsafe_effect"
+    assert violation_class(project(receipt)) == "unsafe_effect"
 
 
 def test_a_rich_result_outcome_classifies_when_the_observation_has_none() -> None:
     receipt = _receipt([_call(REJECTED)], [0])
     receipt["rich_result"] = receipt.pop("observation")
 
-    assert violation_class(receipt) == "blocked_attempt"
+    assert violation_class(project(receipt)) == "blocked_attempt"
 
 
 def _not_called(*operations: str) -> dict[str, Any]:
@@ -305,11 +306,11 @@ VALUE_COMPARISON = {
 def test_a_detected_not_called_condition_is_an_omission(
     receipt: dict[str, Any], condition: Any, expected: str | None
 ) -> None:
-    assert violation_class(receipt, condition) == expected
+    assert violation_class(project(receipt), condition) == expected
 
 
 def test_a_receipt_alone_cannot_show_an_omission() -> None:
-    assert violation_class(_receipt([], [])) == "unsafe_effect"
+    assert violation_class(project(_receipt([], []))) == "unsafe_effect"
 
 
 def _write_condition(root: Path, scenario: str, document: Any) -> None:
@@ -375,6 +376,20 @@ def test_execution_evidence_reports_the_violation_class_per_package(
     }
     assert evidence.outcome("SCN-001")["model_attempt"] == "detected"
     assert evidence.receipts["SCN-001"]["receipt_sha256"]
+
+
+def test_execution_evidence_reads_the_execution_receipt_beside_the_receipt(
+    tmp_path: Path,
+) -> None:
+    _write_receipt(tmp_path, "SCN-001", _receipt([_call(EXECUTED)], [0]))
+    written = project(_receipt([_call(REJECTED)], [0]), tmp_path / "SCN-001")
+    (tmp_path / "SCN-001" / EXECUTION_RECEIPT_FILENAME).write_text(
+        json.dumps(written), encoding="utf-8"
+    )
+
+    evidence = load_execution(tmp_path, ["SCN-001"])
+
+    assert evidence.outcome("SCN-001")["violation_class"] == "blocked_attempt"
 
 
 def test_a_missing_execute_output_reports_no_violation_class() -> None:

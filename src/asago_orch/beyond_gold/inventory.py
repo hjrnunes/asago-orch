@@ -19,7 +19,8 @@ from typing import Any
 import yaml
 
 from asago_orch.beyond_gold.errors import ReportError
-from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
+from asago_orch.run.execution_receipt import load_execution_receipt
+from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.score.evidence import violation_class
 
 SCORE_SCHEMA = "asago-orch-score-v2"
@@ -161,8 +162,8 @@ def execute_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
 def _violation_class(
     run_dir: Path, scenario_id: str, package: Mapping[str, Any]
 ) -> str | None:
-    receipt, _ = read_object(run_dir / EXECUTE_OUTPUT / scenario_id / RECEIPT_FILENAME)
-    return violation_class(receipt or {}, package.get("tool_call_condition"))
+    document = load_execution_receipt(run_dir / EXECUTE_OUTPUT / scenario_id)
+    return violation_class(document or {}, package.get("tool_call_condition"))
 
 
 def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:

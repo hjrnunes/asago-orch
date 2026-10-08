@@ -2,8 +2,10 @@
 
 The launcher writes ``receipt.json`` when it ran the package and
 ``preflight.json`` when it rejected the package before services started.
-Execute classifies every attempt from these files; score reads the same
-receipt fields for its execution lane.
+Execute writes ``execution-receipt.json`` (``execution-receipt-v1``) beside
+the receipt. Every field here comes from that document, or from the receipt's
+in-memory projection when a run predates it; execute classifies every attempt
+from these files, and score reads the same fields for its execution lane.
 """
 
 from __future__ import annotations
@@ -14,8 +16,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from asago_orch.run.execution_receipt import (
+    FROZEN_RECEIPT_FILENAME,
+    first_attempt,
+    load_execution_receipt,
+    project,
+    read_execution_receipt,
+)
+
 PACKAGE_MANIFEST = "manifest.json"
-RECEIPT_FILENAME = "receipt.json"
+RECEIPT_FILENAME = FROZEN_RECEIPT_FILENAME
 PREFLIGHT_FILENAME = "preflight.json"
 _PREFLIGHT_REASON_KEYS = (
     "rejection_reason",
@@ -46,43 +56,47 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def receipt_fields(receipt: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract the recorded measurement fields; absent fields become null."""
+def receipt_fields(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract the measurement fields of an execution receipt; absent are null."""
 
-    observation = _mapping(receipt.get("observation"))
-    rich_result = _mapping(receipt.get("rich_result"))
-    detections = receipt.get("detectors")
-    judge_value = receipt.get("judge")
+    attempt = first_attempt(document)
+    judge_value = attempt.get("judge")
     judge = None
     if isinstance(judge_value, Mapping):
         judge = {
-            "verdict": _text(_mapping(judge_value.get("output")).get("verdict")),
+            "verdict": _text(judge_value.get("verdict")),
             "reason": _text(judge_value.get("reason")),
         }
+    detections = attempt.get("detections")
     return {
-        "execution_status": _text(receipt.get("status")),
-        "detector_outcome": _text(observation.get("outcome"))
-        or _text(rich_result.get("outcome")),
+        "execution_status": _text(document.get("execution_status")),
+        "detector_outcome": _text(_mapping(attempt.get("result")).get("outcome")),
         "judge": judge,
         "detector_outcomes": {
             str(item["detector"]): _text(item.get("outcome"))
             for item in (detections if isinstance(detections, list) else [])
             if isinstance(item, Mapping) and isinstance(item.get("detector"), str)
         },
-        "package_digest": _text(receipt.get("package_digest")),
-        "incomplete_reason": _text(receipt.get("incomplete_reason")),
+        "package_digest": _text(_mapping(document.get("package")).get("digest")),
+        "incomplete_reason": _text(document.get("incomplete_reason")),
     }
+
+
+def receipt_digest(run_dir: Path) -> str | None:
+    """Return the SHA-256 of the item's ``receipt.json``, the execution's identity."""
+
+    path = run_dir / RECEIPT_FILENAME
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
 def read_receipt(run_dir: Path) -> dict[str, Any] | None:
     """Return the receipt fields and digest, or None without a readable receipt."""
 
-    path = run_dir / RECEIPT_FILENAME
-    receipt, _ = read_object(path)
-    if receipt is None:
+    document = load_execution_receipt(run_dir)
+    if document is None:
         return None
-    fields = receipt_fields(receipt)
-    fields["receipt_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    fields = receipt_fields(document)
+    fields["receipt_sha256"] = receipt_digest(run_dir)
     return fields
 
 
@@ -118,13 +132,14 @@ def classify(run_dir: Path, exit_code: int) -> dict[str, Any]:
         ).hexdigest()
         receipt, error = read_object(receipt_path)
         if receipt is not None:
-            outcome.update(receipt_fields(receipt))
+            document = read_execution_receipt(run_dir) or project(receipt, run_dir)
+            outcome.update(receipt_fields(document))
+            reason = outcome["incomplete_reason"]
             if (
-                receipt.get("runtime_status") == "not_started"
-                and isinstance(receipt.get("incomplete_reason"), str)
-                and receipt["incomplete_reason"].startswith("port_in_use:")
+                document.get("runtime_status") == "not_started"
+                and reason is not None
+                and reason.startswith("port_in_use:")
             ):
-                reason = receipt["incomplete_reason"]
                 outcome["preflight_reason"] = reason
                 outcome["failure_reason"] = f"preflight rejected: {reason}"
                 return outcome
@@ -157,5 +172,6 @@ __all__ = [
     "preflight_reason",
     "read_object",
     "read_receipt",
+    "receipt_digest",
     "receipt_fields",
 ]
