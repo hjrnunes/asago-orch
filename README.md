@@ -156,9 +156,7 @@ Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
 Pass the same `--target` as the reused run; its author stage must be reusable
-(see Run records), and its generate stage must hold only
-`scenario-handoff-v4` handoffs. Start a new run from `generate` to replace an
-older run.
+(see Run records).
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
@@ -268,8 +266,11 @@ or `reused`, or when it is `failed` with failure kind `item_failures` and at
 least one successful item; the last case covers records written before
 `partial` existed. Reuse verifies tree digests and records the source status,
 config digest, and owner pin, so current code and configuration can differ.
-Reuse refuses a generate stage whose handoffs name a `schema_version` other
-than `scenario-handoff-v4`, for every `--from` range, and `run` exits 1.
+When the new run authors (`--from author`), reuse refuses a generate stage
+whose handoffs name a `schema_version` other than `scenario-handoff-v4`, and
+`run` exits 1; start a new run from `generate` instead. `--from execute` and
+`--from score` reuse the saved author output too, so they copy such a
+generate stage as before.
 
 ## Loop guard
 

@@ -215,8 +215,10 @@ Before it copies a `generate` output, the hub reads each
 `DEFAULT_REUSE_CHECKS`). When any handoff names a version other than
 `scenario-handoff-v4`, resume fails with `cannot reuse stage 'generate' from
 run '<id>'`, the count of retired handoffs, and their versions, and `run`
-exits 1. The refusal applies to every range that copies `generate`, including
-`--from execute` and `--from score`, because the consumer authors only v4.
+exits 1. The refusal applies only when the new run runs `author`, the one
+reader that needs v4 (`ReuseCheck.reader`). `--from execute` and
+`--from score` reuse `author` as well, so they copy the generate output as
+before: execute reads the saved packages, and score reads any handoff version.
 A handoff that names no `schema_version` is left to the author stage.
 
 ## Stage coverage
