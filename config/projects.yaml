@@ -123,6 +123,18 @@ contracts:
       root: contracts/artifact-package
       lock: contracts/artifact-package/CONTRACT.lock
 
+  # Execute writes execution-receipt.json; the consumer's Garak adapter writes
+  # the same document, so the consumer keeps a copy.
+  - id: execution-receipt
+    authority:
+      repository: orch
+      root: contracts/execution-receipt
+      lock: contracts/execution-receipt/CONTRACT.lock
+    mirror:
+      repository: consumer
+      root: contracts/execution-receipt
+      lock: contracts/execution-receipt/CONTRACT.lock
+
   # The target owns its tool manifest and the seed schemas but ships no lock,
   # so the orch mirror's lock names the files and doctor takes each authority
   # file's digest from the file itself.
