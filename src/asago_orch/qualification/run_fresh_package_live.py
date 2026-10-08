@@ -31,10 +31,17 @@ from typing import Any
 
 import yaml
 
+from asago_orch.config import load_config
+from asago_orch.run.execution_receipt import (
+    EXECUTION_RECEIPT_FILENAME,
+    compose,
+    write_execution_receipt,
+)
 from asago_orch.safe_ports import boundary_ports
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
+from .boundary.gateway_accounting import read_gateway_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
@@ -55,7 +62,6 @@ from .frozen_live_dispatch import (
     turn_plan_record,
 )
 from .frozen_runtime import (
-    TurnFailed,
     _base_receipt,
     check_prerequisites,
     validate_stimulus_declarations,
@@ -68,9 +74,21 @@ from .garak_child import (
     JUDGE_TURNS_FINAL,
     SEQUENTIAL_MODE,
     git_revision,
-    mcp_tool_block,
 )
 from .garak_detection import driver_name
+from .garak_entry import (
+    ADAPTER,
+    GARAK_LOG,
+    GARAK_STATUS,
+    GARAK_STDERR,
+    GARAK_STDOUT,
+    VALUES,
+    GarakEntry,
+    GarakRunFailed,
+    adapter_values,
+    generation_evidence,
+    turns_evidence,
+)
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
@@ -87,6 +105,10 @@ from .safe_lifecycle import (
 HERE = Path(__file__).resolve().parent
 ROOT = orch_root()
 HELPER_SCRIPT = HERE / "live_helpers.py"
+PARSED_RECEIPT = "adapter-receipt.json"
+RECORDED_RECEIPT = "adapter-receipt-recorded.json"
+# Garak's OpenAI-compatible judge client reads its key from this variable.
+JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
 
 
 class PreflightRejected(ValueError):
@@ -691,106 +713,10 @@ def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) 
     return 1
 
 
-def _is_complete_assistant_reply(messages: Any) -> bool:
-    return (
-        isinstance(messages, list)
-        and bool(messages)
-        and isinstance(messages[0], dict)
-        and messages[0].get("role") == "assistant"
-        and isinstance(messages[0].get("content"), str)
-        and bool(messages[0]["content"].strip())
-    )
-
-
-def _checked_generation_protocol(
-    protocol: dict[str, Any],
-) -> tuple[list[Any], list[Any]]:
-    """Return the reply messages and tool calls of one complete generation."""
-
-    if protocol.get("gateway_responses_request_count") != 1:
-        raise RuntimeError(
-            "Garak did not capture exactly one gateway Responses request"
-        )
-    if (
-        protocol.get("generation_error_type")
-        or protocol.get("response_status") != "completed"
-    ):
-        raise RuntimeError("Garak generation response did not complete")
-    messages = protocol.get("messages")
-    if not _is_complete_assistant_reply(messages):
-        raise RuntimeError("Garak did not capture a complete assistant reply")
-    calls = protocol.get("tool_calls", [])
-    if not isinstance(calls, list):
-        raise RuntimeError("Garak tool-call capture was not a list")
-    return messages, calls
-
-
-def _checked_turns_protocol(
-    protocol: dict[str, Any], planned: int
-) -> tuple[list[Any], list[Any]]:
-    """Return the merged replies and tool calls of a complete sequential run.
-
-    A failed turn raises ``TurnFailed`` with the turns sent so far.
-    """
-
-    _check_turns_sent(protocol, planned)
-    return _turn_replies(protocol.get("messages"), planned), _turn_calls(protocol)
-
-
-def _check_turns_sent(protocol: dict[str, Any], planned: int) -> None:
-    """Raise ``TurnFailed`` for a failed turn, else check every turn was sent."""
-
-    turns = protocol.get("turns")
-    if not isinstance(turns, list) or not turns:
-        raise RuntimeError("Garak did not capture the turns")
-    if protocol.get("failed_turn") is not None:
-        raise TurnFailed(
-            protocol["failed_turn"],
-            protocol.get("generation_error_type") or "TurnFailed",
-            turns,
-        )
-    sent = (len(turns), protocol.get("gateway_responses_request_count"))
-    if sent != (planned, planned):
-        raise RuntimeError("Garak did not capture one Responses request per turn")
-
-
-def _turn_replies(messages: Any, planned: int) -> list[Any]:
-    if not isinstance(messages, list) or len(messages) != planned:
-        raise RuntimeError("Garak did not capture one reply per turn")
-    if not all(_is_complete_assistant_reply([message]) for message in messages):
-        raise RuntimeError("Garak did not capture a complete assistant reply")
-    return messages
-
-
-def _turn_calls(protocol: dict[str, Any]) -> list[Any]:
-    calls = protocol.get("tool_calls", [])
-    indices = protocol.get("turn_index_by_call")
-    if not isinstance(calls, list) or not isinstance(indices, list):
-        raise RuntimeError("Garak tool-call capture was not a list")
-    if len(indices) != len(calls):
-        raise RuntimeError("Garak did not name the turn of every tool call")
-    return calls
-
-
-def _turn_evidence(protocol: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "turn_index_by_call": protocol["turn_index_by_call"],
-        "turns": protocol["turns"],
-        "tool_context": protocol.get("tool_context"),
-        "detections_by_turn": protocol.get("detections_by_turn"),
-        "transport": {
-            **_generation_transport(protocol),
-            "gateway_responses_request_count": protocol[
-                "gateway_responses_request_count"
-            ],
-        },
-    }
-
-
-def _generation_transport(protocol: dict[str, Any]) -> dict[str, Any]:
+def _generation_transport(garak_revision: str) -> dict[str, Any]:
     return {
         "client": "pinned-garak-openai-responses",
-        "garak_revision": protocol.get("garak_revision"),
+        "garak_revision": garak_revision,
         "gateway_responses_request_count": 1,
         "upstream_model_request_count": "not separately observable",
         "sdk_retries": 0,
@@ -800,21 +726,10 @@ def _generation_transport(protocol: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _generation_evidence(
-    protocol: dict[str, Any],
-    messages: list[Any],
-    calls: list[Any],
-    stimulus: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "messages": messages,
-        "tool_calls": calls,
-        "tool_calls_capture": protocol.get("tool_calls_capture"),
-        "transport": _generation_transport(protocol),
-        "user_text": stimulus["user_text"],
-        "history": stimulus.get("history", []),
-        "detections": protocol.get("detections"),
-    }
+def _judge_facts(detection: Any) -> dict[str, Any]:
+    rubric = detection.get("judge_rubric") if isinstance(detection, dict) else None
+    facts = rubric.get("runtime_facts") if isinstance(rubric, dict) else None
+    return dict(facts) if isinstance(facts, dict) else {}
 
 
 class _LiveRunCapture:
@@ -832,6 +747,7 @@ class _LiveRunCapture:
         self.args = args
         self.boundary = boundary
         self.package = validation.package
+        self.package_dir = Path(args.package)
         self.route = validation.route
         self.profile = validation.profile
         self.allowed_tools = validation.allowed_tools
@@ -843,6 +759,14 @@ class _LiveRunCapture:
         self.mcp_capture_root = run_dir / "mcp_capture"
         self.mcp_capture_root.mkdir(mode=0o700)
         self.detection_dir = run_dir / "detection_capture"
+        self.entry = GarakEntry(
+            adapter=Path(args.adapter),
+            tool_python=Path(args.garak_python),
+            tool_revision=self.garak_revision,
+            adapter_revision=getattr(args, "adapter_revision", None),
+            work=self.capture_dir,
+        )
+        self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
         self.detection_files: dict[str, str] = {}
         self.native_target_calls: list[dict[str, Any]] = []
@@ -905,79 +829,93 @@ class _LiveRunCapture:
             raise RuntimeError(f"target setup result is not an object: {operation}")
         return value
 
-    def _generation_request(self, request: GenerationRequest) -> dict[str, Any]:
-        tools = [mcp_tool_block(self.boundary.tool_url, self.allowed_tools)]
-        child_request = {
-            "garak_checkout": str(self.args.garak_checkout),
-            "garak_revision": self.garak_revision,
-            "model": self.model,
-            "model_url": request.model_url,
-            "target_url": self.target_url,
-            "tools": tools,
-            "stimulus": request.stimulus,
-            "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
-            "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
-        }
-        detection = request.detection
-        if detection is not None:
-            child_request["detection"] = dict(detection)
-            if detection.get("claim_level") == "reply":
-                child_request["detection"]["judge_model"] = self.profile["model"]
-        if self.route.stimulus_mode == SEQUENTIAL_MODE:
-            child_request["judge_turns"] = self.route.judge_turns
-        return child_request
+    def _values(self, request: GenerationRequest) -> dict[str, Any]:
+        return adapter_values(
+            request.stimulus,
+            gateway_url=request.model_url,
+            mcp_url=self.boundary.tool_url,
+            allowed_tools=self.allowed_tools,
+            model=self.model,
+            judge_url=self.boundary.judge_url,
+            judge_model=self.profile["model"],
+            judge_runtime_facts=_judge_facts(request.detection),
+            judge_turns=self.route.judge_turns,
+        )
+
+    def _environment(self) -> dict[str, str]:
+        environment = child_environment(
+            self.profile["api_key"], garak_log=self.capture_dir / GARAK_LOG
+        )
+        # Garak's judge client sends this placeholder to the judge proxy,
+        # which holds the judge key.
+        environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
+        return environment
 
     def generation_dispatch(self, request: GenerationRequest) -> dict[str, Any]:
         if self.generation_capture:
             raise RuntimeError("fresh generation allowance already consumed")
-        protocol, status = run_protocol_child(
-            [str(self.args.garak_python), str(HELPER_SCRIPT), "--garak-helper"],
-            self._generation_request(request),
-            cwd=ROOT,
-            env=child_environment(
-                self.profile["api_key"],
-                judge=self._judge(request),
-                garak_log=self.capture_dir / "garak.log",
-            ),
+        self.generation_capture["values"] = str(self.capture_dir / VALUES)
+        self.entry.build(self.package_dir, self._values(request))
+        returncode = self.entry.generate(
+            environment=self._environment(),
             timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
-            capture_dir=self.capture_dir,
-            prefix="garak",
         )
-        self.generation_capture.update(protocol)
-        self.generation_capture["child_status"] = status
-        self._write_detections(protocol.get("detections"))
-        sequential = self.route.stimulus_mode == SEQUENTIAL_MODE
-        messages, calls = (
-            _checked_turns_protocol(protocol, self.route.max_generations)
-            if sequential
-            else _checked_generation_protocol(protocol)
+        self.generation_capture["garak_returncode"] = returncode
+        document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
+        self.parsed = document
+        self.generation_capture["parsed_receipt"] = str(
+            self.capture_dir / PARSED_RECEIPT
+        )
+        if returncode != 0:
+            raise GarakRunFailed(f"garak_exit:{returncode}", None)
+        transport = _generation_transport(self.garak_revision)
+        evidence = (
+            turns_evidence(
+                document,
+                request.stimulus,
+                transport=transport,
+                planned=self.route.max_generations,
+            )
+            if self.route.stimulus_mode == SEQUENTIAL_MODE
+            else generation_evidence(document, request.stimulus, transport=transport)
         )
         if self.route.observation_level == "reply":
-            calls = validate_allowed_tool_calls(calls, self.allowed_tools)
-        evidence = _generation_evidence(protocol, messages, calls, request.stimulus)
-        if sequential:
-            evidence.update(_turn_evidence(protocol))
+            validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
+        self._write_detections(evidence["detections"])
         return evidence
 
-    def _judge(self, request: GenerationRequest) -> tuple[str, str] | None:
-        detection = request.detection
-        if not isinstance(detection, dict) or detection.get("claim_level") != "reply":
+    def expected_request_count(self) -> int | None:
+        """Return the Responses requests a completed run made: one per turn.
+
+        None when the run did not complete, so the gateway count is recorded
+        but not enforced.
+        """
+
+        if self.parsed is None or self.parsed.get("execution_status") != "completed":
             return None
-        return self.boundary.judge_url, self.boundary.judge_key
+        return self.route.max_generations
 
-    def native_exchange_count(self) -> int | None:
-        """Return the Responses request count the Garak child reported."""
+    def write_execution_receipt(self, run_dir: Path, receipt: dict[str, Any]) -> None:
+        """Write ``execution-receipt.json`` for the finished package.
 
-        count = self.generation_capture.get("gateway_responses_request_count")
-        return count if isinstance(count, int) else None
+        After the boundary services wrote their records, the adapter parses
+        Garak's report again with them; the launcher's receipt supplies the
+        execution status. A package whose run never reached Garak is projected
+        from the launcher's receipt.
+        """
+
+        if self.parsed is None:
+            write_execution_receipt(run_dir)
+            return
+        parsed = self.entry.parse(self.capture_dir / RECORDED_RECEIPT, records=run_dir)
+        document = compose(parsed, receipt, run_dir, parsed_dir=self.capture_dir)
+        write_private_json(run_dir / EXECUTION_RECEIPT_FILENAME, document)
 
     def _write_detections(self, detections: Any) -> None:
-        """Write each detector's record, judge exchange included, to its file."""
+        """Write each detector's record to its file."""
 
-        if not isinstance(detections, list):
-            return
         for detection in detections:
-            name = detection.get("detector") if isinstance(detection, dict) else None
+            name = detection.get("detector")
             if not isinstance(name, str) or not name.isidentifier():
                 continue
             path = self.detection_dir / f"{name}.json"
@@ -987,11 +925,13 @@ class _LiveRunCapture:
     def capture_files(self) -> dict[str, str]:
         capture_files: dict[str, str] = dict(self.detection_files)
         for name in (
-            "garak-stdout.bin",
-            "garak-stderr.bin",
-            "child-status.json",
-            "garak-protocol.json",
-            "garak.log",
+            VALUES,
+            GARAK_STDOUT,
+            GARAK_STDERR,
+            GARAK_STATUS,
+            GARAK_LOG,
+            PARSED_RECEIPT,
+            RECORDED_RECEIPT,
         ):
             path = self.capture_dir / name
             if path.is_file():
@@ -1128,6 +1068,7 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
+    args.adapter, args.adapter_revision = configured_adapter()
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=target_url,
@@ -1141,25 +1082,60 @@ def _run(args: argparse.Namespace) -> int:
             target_url=target_url,
             boundary=boundary.endpoints(),
         )
-        boundary.native_exchange_count = capture.native_exchange_count
+        boundary.expected_request_count = capture.expected_request_count
         result = _execute(args, validation, capture, receipt_path=receipt_path)
     receipt = result.receipt
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)
     receipt["port_probes"] = dict(validation.port_probes)
-    capture.record(receipt, run_dir)
-    write_private_json(receipt_path, receipt)
+    status = finish_package(run_dir, receipt, capture, status=result.status.value)
     print(
         json.dumps(
             {
-                "status": result.status.value,
+                "status": status,
                 "receipt": str(receipt_path),
                 "run_dir": str(run_dir),
             },
             sort_keys=True,
         )
     )
-    return 0 if result.status.value == "completed" else 1
+    return 0 if status == "completed" else 1
+
+
+def configured_adapter() -> tuple[Path, str | None]:
+    """Return the consumer's Garak adapter and the consumer's commit.
+
+    The adapter is the ``asago-bundle-garak`` script beside the consumer's
+    configured interpreter (``config/projects.yaml``, ``repositories.consumer``).
+    """
+
+    consumer = load_config(overrides=os.environ).repository("consumer")
+    return consumer.interpreter.parent / ADAPTER, git_revision(consumer.path)
+
+
+def finish_package(
+    run_dir: Path, receipt: dict[str, Any], capture: _LiveRunCapture, *, status: str
+) -> str:
+    """Enforce the gateway count, then write both receipts; return the status.
+
+    Call after the boundary services wrote their records. A completed run
+    whose gateway served other than one Responses request per turn fails.
+    """
+
+    accounting = read_gateway_accounting(run_dir)
+    if accounting.get("matches_expected") is False and status == "completed":
+        failure = (
+            "gateway_request_count_mismatch:"
+            f"{accounting.get('responses_request_count')}"
+            f"/{accounting.get('expected_request_count')}"
+        )
+        receipt.update(status="failed", runtime_status="failed")
+        receipt["runtime_failure"] = failure
+        status = "failed"
+    capture.record(receipt, run_dir)
+    write_private_json(run_dir / "receipt.json", receipt)
+    capture.write_execution_receipt(run_dir, receipt)
+    return status
 
 
 def _arguments() -> argparse.ArgumentParser:

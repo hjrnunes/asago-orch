@@ -840,27 +840,3 @@ def test_probe_module_imports_in_the_garak_interpreter_without_orch_only_package
     )
 
     assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.skipif(
-    not GARAK_PYTHON.is_file(),
-    reason="the pinned Garak interpreter .runtime/garak/venv is absent "
-    "(build it with scripts/setup-garak.sh)",
-)
-def test_garak_helper_script_runs_by_path_in_the_garak_interpreter(
-    tmp_path: Path,
-) -> None:
-    helper = (
-        Path(__file__).resolve().parents[2]
-        / "src/asago_orch/qualification/live_helpers.py"
-    )
-    result = subprocess.run(
-        [str(GARAK_PYTHON), "-I", str(helper), "--garak-helper"],
-        input="[]",
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        timeout=120,
-    )
-
-    assert (result.returncode, result.stdout) == (2, '{"error": "ValueError"}\n')

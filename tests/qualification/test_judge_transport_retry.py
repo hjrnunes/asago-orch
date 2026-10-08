@@ -178,26 +178,3 @@ def test_a_detection_without_the_new_fields_keeps_the_old_record_format() -> Non
 
     assert "dispatch_count" not in exchange
     assert "transport_retries" not in exchange
-
-
-def test_the_target_generation_client_never_retries(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    from test_live_helpers import _garak_request, _GarakScenario
-
-    scenario = _GarakScenario("create_fails")
-    scenario.install(monkeypatch)
-    monkeypatch.setattr(garak_child, "git_revision", lambda _path: "1" * 40)
-    monkeypatch.setattr(
-        garak_child, "_sleep", lambda _: pytest.fail("target call slept")
-    )
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-
-    response = garak_child.garak_helper(_garak_request(tmp_path))
-
-    creates = [event for event in scenario.events if event[0] == "create"]
-    clients = [event for event in scenario.events if event[0] == "client"]
-    assert len(creates) == 1
-    assert clients[0][1]["max_retries"] == 0
-    assert response["gateway_responses_request_count"] == 1
-    assert response["controls"]["sdk_retries"] == 0

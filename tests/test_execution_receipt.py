@@ -1,4 +1,4 @@
-"""Project a frozen Garak receipt to execution-receipt-v1."""
+"""Write execution-receipt-v1: compose the adapter's receipt, or project one."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ from jsonschema import Draft202012Validator
 
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
+    compose,
     project,
+    read_execution_receipt,
     write_execution_receipt,
 )
 
@@ -441,9 +443,9 @@ def test_boundary_records_replace_the_native_calls_and_request_count(
             "responses_request_count": 3,
             "responses_status_counts": {"200": 3},
             "other_request_count": 0,
-            "native_exchange_count": 3,
-            "matches_native_exchange": True,
-            "enforced": False,
+            "expected_request_count": 3,
+            "matches_expected": True,
+            "enforced": True,
         },
     )
 
@@ -518,3 +520,92 @@ def test_write_execution_receipt_without_a_usable_receipt_writes_nothing(
 
     assert write_execution_receipt(tmp_path) is None
     assert not (tmp_path / EXECUTION_RECEIPT_FILENAME).exists()
+
+
+def _parsed(error_type: str | None = None) -> dict[str, Any]:
+    """Return the adapter's receipt of one attempt, as ``parse`` writes it."""
+
+    return {
+        "schema_version": "execution-receipt-v1",
+        "tool": {"id": "garak", "revision": "968cc224", "adapter_revision": "c1"},
+        "bundle_digest": "b" * 64,
+        "target": {"mode": "orch_hosted"},
+        "execution_status": "completed",
+        "attempts": [
+            {
+                "index": 0,
+                "generation": {"request_count": 1, "error_type": error_type},
+                "observation": {"source": "mcp_recording_proxy", "tool_calls": []},
+            },
+            "not an attempt",
+        ],
+        "native": [{"path": "bundle/reports/garak.report.jsonl", "sha256": _DIGEST}],
+    }
+
+
+def test_compose_takes_the_tool_fields_from_the_adapter_and_status_from_orch(
+    tmp_path: Path,
+) -> None:
+    capture = tmp_path / "generation_capture"
+
+    document = compose(
+        _parsed(), _frozen(status="incomplete"), tmp_path, parsed_dir=capture
+    )
+
+    projected = project(_frozen(status="incomplete"), tmp_path)
+    assert document["execution_status"] == projected["execution_status"]
+    assert document["incomplete_reason"] == projected["incomplete_reason"]
+    assert document["package"] == projected["package"]
+    assert document["tool"] == _parsed()["tool"]
+    assert document["bundle_digest"] == "b" * 64
+    assert document["native"] == [
+        {
+            "path": "generation_capture/bundle/reports/garak.report.jsonl",
+            "sha256": _DIGEST,
+        }
+    ]
+    (attempt,) = document["attempts"]
+    assert attempt["observation"]["source"] == "mcp_recording_proxy"
+
+
+@pytest.mark.parametrize(
+    ("statuses", "error_type"),
+    [
+        ({"200": 1, "502": 1}, "generation_failed:gateway_status_502"),
+        ({"200": 2}, "generation_failed:TurnFailed"),
+    ],
+)
+def test_a_failed_attempt_without_an_error_takes_the_gateway_status(
+    tmp_path: Path, statuses: dict[str, int], error_type: str
+) -> None:
+    (tmp_path / "boundary").mkdir()
+    (tmp_path / "boundary" / "gateway-accounting.json").write_text(
+        json.dumps({"responses_status_counts": statuses}), encoding="utf-8"
+    )
+    frozen = _frozen(status="failed", runtime_failure="generation_failed:TurnFailed")
+
+    document = compose(_parsed(), frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert document["attempts"][0]["generation"]["error_type"] == error_type
+
+
+def test_an_error_the_adapter_named_is_kept(tmp_path: Path) -> None:
+    frozen = _frozen(status="failed", runtime_failure="generation_failed:Other")
+
+    document = compose(
+        _parsed("generation_failed:BadRequestError"),
+        frozen,
+        tmp_path,
+        parsed_dir=tmp_path,
+    )
+
+    assert document["attempts"][0]["generation"]["error_type"] == (
+        "generation_failed:BadRequestError"
+    )
+
+
+def test_read_execution_receipt_returns_the_written_document(tmp_path: Path) -> None:
+    assert read_execution_receipt(tmp_path) is None
+    (tmp_path / EXECUTION_RECEIPT_FILENAME).write_text('{"a": 1}', encoding="utf-8")
+
+    assert read_execution_receipt(tmp_path) == {"a": 1}
