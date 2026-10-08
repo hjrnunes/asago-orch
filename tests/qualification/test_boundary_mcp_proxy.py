@@ -119,6 +119,24 @@ def test_bytes_status_and_type_pass_unchanged(
         assert _RawUpstream.posts == [body, body]
 
 
+def test_a_chunked_request_body_reaches_the_upstream_whole(raw_upstream: int) -> None:
+    pieces = [b'{"jsonrpc":"2.0",', b'"id":7,', b'"method":"ping"}']
+    with McpRecordingProxy(f"http://127.0.0.1:{raw_upstream}/sse") as proxy:
+        connection = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=10)
+        connection.request(
+            "POST",
+            "/messages/?session_id=abc",
+            body=iter(pieces),
+            headers={"Content-Type": "application/json"},
+            encode_chunked=True,
+        )
+        status = connection.getresponse().status
+        connection.close()
+
+    assert status == 202
+    assert _RawUpstream.posts == [b"".join(pieces)]
+
+
 def test_sdk_session_through_the_proxy_sees_what_a_direct_session_sees(
     tmp_path: Path,
 ) -> None:
