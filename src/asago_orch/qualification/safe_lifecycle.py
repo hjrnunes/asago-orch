@@ -472,20 +472,27 @@ def _process_cwd(pid: int) -> str | None:
 
 
 def capture_process_identity(pid: int) -> dict[str, Any]:
-    """Capture stable process fields used to guard a later signal."""
+    """Capture stable process fields used to guard a later signal.
+
+    An exited process that its parent has not reaped still appears in ``ps``
+    with a placeholder command (``<defunct>``, ``(python3.13)``). The record
+    drops that placeholder, sets ``exists`` to ``False``, and leaves the
+    command and working directory empty.
+    """
 
     result = subprocess.run(
-        ["ps", "-o", "pid=,ppid=,user=,command=", "-p", str(pid)],
+        ["ps", "-o", "pid=,ppid=,user=,stat=,command=", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0 or not result.stdout.strip():
         raise RuntimeError(f"process {pid} disappeared before identity capture")
-    fields = result.stdout.strip().split(None, 3)
-    if len(fields) < 4:
+    fields = result.stdout.strip().split(None, 4)
+    if len(fields) < 5:
         raise RuntimeError(f"process {pid} identity output is incomplete")
-    current_pid, parent_pid, owner, command = fields
+    current_pid, parent_pid, owner, state, command = fields
+    exited = state.startswith("Z")
     start_time = subprocess.run(
         ["ps", "-o", "lstart=", "-p", str(pid)],
         capture_output=True,
@@ -496,11 +503,25 @@ def capture_process_identity(pid: int) -> dict[str, Any]:
         "pid": int(current_pid),
         "ppid": int(parent_pid),
         "owner": owner,
-        "command": command,
-        "cwd": _process_cwd(pid),
+        "command": None if exited else command,
+        "cwd": None if exited else _process_cwd(pid),
         "start_time": start_time,
-        "exists": True,
+        "exists": not exited,
     }
+
+
+def _record_as_exited(identity: dict[str, Any], service: SafeService) -> dict[str, Any]:
+    """Name the launched argv in an identity captured after the process exited."""
+
+    if identity.get("exists") is not False:
+        return identity
+    return {**identity, "command": " ".join(service.start)}
+
+
+def _recorded_as_exited(identity: dict[str, Any]) -> bool:
+    nested = identity.get("identity")
+    record = nested if isinstance(nested, dict) else identity
+    return record.get("exists") is False
 
 
 def _redact_identity(value: Any, secrets: Sequence[str]) -> Any:
@@ -642,6 +663,7 @@ def start_safe_service(
     )
     if not isinstance(captured, dict) or captured.get("pid") != pid:
         raise ValueError(f"captured identity for {service.name} does not match pid")
+    captured = _record_as_exited(captured, service)
 
     result: dict[str, Any] = {
         "schema_version": IDENTITY_SCHEMA,
@@ -693,6 +715,8 @@ def _identity_matches(expected: dict[str, Any], current: dict[str, Any]) -> bool
     nested = expected.get("identity")
     if isinstance(nested, dict):
         expected = {**nested, "pid": expected.get("pid", nested.get("pid"))}
+    if expected.get("exists") is False or current.get("exists") is False:
+        return False
     keys = ("pid", "command", "owner", "cwd", "start_time")
     compared = [key for key in keys if key in expected and key in current]
     return bool(compared) and all(
@@ -834,6 +858,14 @@ def _stored_identity_is_current(
     )
 
 
+def _still_current(
+    captured: dict[str, Any], current_identity: Callable[[int], dict[str, Any] | None]
+) -> bool:
+    pid = captured.get("pid")
+    current = current_identity(pid) if isinstance(pid, int) else None
+    return current is not None and _identity_matches(captured, current)
+
+
 def cleanup_captured_identities(
     identities: Sequence[dict[str, Any]],
     *,
@@ -848,8 +880,9 @@ def cleanup_captured_identities(
     signal_process = stop or (lambda pid: os.kill(pid, signal.SIGTERM))
     for captured in identities:
         pid = captured.get("pid")
-        current = current_identity(pid) if isinstance(pid, int) else None
-        if current is None or not _identity_matches(captured, current):
+        if _recorded_as_exited(captured):
+            continue
+        if not _still_current(captured, current_identity):
             refused.append(pid)
             continue
         try:

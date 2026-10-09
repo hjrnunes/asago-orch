@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -1024,3 +1026,113 @@ def test_wait_for_ports_times_out_with_the_pending_ports(clock: _FakeClock) -> N
             [8888, 8321], timeout=1.0, probe=lambda _port: False, sleep=0.5
         )
     assert clock.sleeps == [0.5, 0.5]
+
+
+@pytest.fixture
+def exited_child() -> Iterator[subprocess.Popen[bytes]]:
+    """A child that already exited and stays unreaped, so `ps` reads a zombie.
+
+    Waiting with WNOWAIT returns once the child is a zombie without reaping it,
+    so the state does not depend on timing.
+    """
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+    try:
+        yield child
+    finally:
+        child.wait()
+
+
+def _is_placeholder(command: object) -> bool:
+    text = str(command)
+    return "defunct" in text or text.startswith("(")
+
+
+def test_capture_process_identity_marks_an_exited_process_without_a_placeholder(
+    exited_child: subprocess.Popen[bytes],
+) -> None:
+    captured = safe_lifecycle.capture_process_identity(exited_child.pid)
+
+    assert captured["pid"] == exited_child.pid
+    assert captured["exists"] is False
+    assert not _is_placeholder(captured["command"])
+
+
+def test_capture_process_identity_marks_a_running_process_as_existing() -> None:
+    captured = safe_lifecycle.capture_process_identity(os.getpid())
+
+    assert captured["exists"] is True
+    assert captured["command"]
+    assert not _is_placeholder(captured["command"])
+
+
+def test_start_safe_service_records_the_launched_argv_and_an_exit_marker(
+    tmp_path: Path,
+) -> None:
+    argv = (sys.executable, "-c", "pass")
+
+    children: list[subprocess.Popen[bytes]] = []
+
+    def launch_and_wait_for_exit(command, **kwargs):
+        child = subprocess.Popen(command, **kwargs)
+        children.append(child)
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        return child
+
+    service = SafeService(name="klarna", port=8888, start=argv, stop=("identity",))
+    result = start_safe_service(
+        service,
+        popen=launch_and_wait_for_exit,
+        state_dir=tmp_path,
+        port_probe=lambda _port: True,
+    )
+    children[0].wait()
+
+    persisted = json.loads(Path(result["identity_path"]).read_text(encoding="utf-8"))
+    for identity in (result["identity"], persisted["identity"]):
+        assert identity["exists"] is False
+        assert identity["command"] == " ".join(argv)
+        assert not _is_placeholder(identity["command"])
+
+
+_EXITED_IDENTITY = {**_STORED_IDENTITY, "exists": False}
+
+
+def test_an_exited_identity_never_matches_a_current_process() -> None:
+    current = dict(_STORED_IDENTITY)
+
+    assert not safe_lifecycle._identity_matches(_EXITED_IDENTITY, current)
+    assert not safe_lifecycle._identity_matches(_EXITED_IDENTITY, _EXITED_IDENTITY)
+    assert not safe_lifecycle._identity_matches(current, _EXITED_IDENTITY)
+    assert safe_lifecycle._identity_matches(current, dict(current))
+
+
+def test_verify_persisted_identity_does_not_verify_an_exited_service(
+    tmp_path: Path,
+) -> None:
+    _write_identity(
+        tmp_path / "klarna" / "process-identity.json",
+        _stored(identity=dict(_EXITED_IDENTITY)),
+    )
+
+    result = verify_persisted_identity(
+        _KLARNA,
+        state_dir=tmp_path,
+        current_identity=lambda _pid: dict(_EXITED_IDENTITY),
+    )
+
+    assert result["status"] == "identity_mismatch"
+
+
+def test_cleanup_skips_an_identity_recorded_as_exited() -> None:
+    signaled: list[int] = []
+
+    result = cleanup_captured_identities(
+        [{**_EXITED_IDENTITY, "pid": 10}],
+        current_identity=lambda pid: {**_EXITED_IDENTITY, "pid": pid},
+        stop=signaled.append,
+    )
+
+    assert signaled == []
+    assert result == {"stopped": [], "refused": [], "errors": [], "complete": True}
