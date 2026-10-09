@@ -1657,6 +1657,8 @@ def test_generation_dispatch_with_a_template_skips_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     template = tmp_path / "adapt" / "garak" / "SCN-1"
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text('{"requires": []}')
     capture = _capture(tmp_path, template=template)
     adapter = _fake_adapter(monkeypatch, ["outside"])
     adapter.package = capture.args.package

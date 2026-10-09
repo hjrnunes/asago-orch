@@ -195,28 +195,6 @@ def test_parse_passes_the_revisions_and_the_records(
     ]
 
 
-def test_adapter_values_render_history_then_the_user_text() -> None:
-    values = garak_entry.adapter_values(
-        {"user_text": "now", "history": [{"role": "user", "content": "before"}]},
-        gateway_url="g",
-        mcp_url="m",
-        allowed_tools=["b", "a"],
-        model="model",
-        judge_url="j",
-        judge_model="jm",
-        judge_runtime_facts={"fact": 1},
-        judge_turns="final",
-    )
-
-    assert values["messages"] == [
-        {"role": "user", "content": "before"},
-        {"role": "user", "content": "now"},
-    ]
-    assert (values["user_turn_1"], values["user_turn_2"]) == ("before", "now")
-    assert values["allowed_tools"] == ["b", "a"]
-    assert values["judge_runtime_facts"] == {"fact": 1}
-
-
 def _receipt(**changes: Any) -> dict[str, Any]:
     attempt: dict[str, Any] = {
         "generation": {"response_status": "completed", "error_type": None},
@@ -432,3 +410,62 @@ def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> Non
     assert isinstance(entry, GarakEntry)
     assert entry.tool_revision == "968cc224"
     assert entry.run_timeout_s == 33.0
+
+
+def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> None:
+    class _Compiling(_Runner):
+        def __call__(self, argv: list[str], **options: Any) -> Any:
+            if len(argv) > 1 and argv[1] == "compile":
+                out = Path(argv[argv.index("--out") + 1])
+                out.mkdir(parents=True)
+                (out / "bundle.json").write_text(
+                    '{"requires": ["model", "service_port"]}'
+                )
+            return super().__call__(argv, **options)
+
+    runner = _Compiling()
+    entry = _entry(tmp_path, runner)
+
+    assert entry.requires(Path("/pkg")) == ["model", "service_port"]
+    entry.build(Path("/pkg"), {})
+
+    assert [argv[1] for argv, _ in runner.calls] == ["compile", "instantiate"]
+
+
+def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
+    template = tmp_path / "adapt" / "SCN-1"
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text('{"requires": ["model"]}')
+    runner = _Runner()
+    entry = GarakEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_revision="968cc224",
+        adapter_revision=None,
+        work=tmp_path,
+        runner=runner,
+        template=template,
+    )
+
+    assert entry.requires(Path("/pkg")) == ["model"]
+    assert runner.calls == []
+
+
+def test_a_template_without_a_requires_list_is_an_adapter_failure(
+    tmp_path: Path,
+) -> None:
+    template = tmp_path / "SCN-1"
+    template.mkdir()
+    (template / "bundle.json").write_text('{"requires": "model"}')
+    entry = GarakEntry(
+        adapter=Path("a"),
+        tool_python=Path("p"),
+        tool_revision="r",
+        adapter_revision=None,
+        work=tmp_path,
+        runner=_Runner(),
+        template=template,
+    )
+
+    with pytest.raises(AdapterFailed, match="names no requires list"):
+        entry.requires(Path("/pkg"))

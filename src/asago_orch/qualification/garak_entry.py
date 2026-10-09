@@ -94,13 +94,29 @@ class GarakEntry:
     def bundle_dir(self) -> Path:
         return self.work / BUNDLE
 
+    def compiled_template(self, package: Path) -> Path:
+        """Return the package's template; compile it once unless adapt did."""
+
+        if self.template is not None:
+            return self.template
+        template = self.work / TEMPLATE
+        if not (template / BUNDLE_MANIFEST).is_file():
+            self._adapter("compile", str(package), "--out", str(template))
+        return template
+
+    def requires(self, package: Path) -> list[str]:
+        """Return the value names the package's template requires."""
+
+        manifest = _manifest(self.compiled_template(package))
+        names = manifest.get("requires")
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise AdapterFailed("compile", 0, "the template names no requires list")
+        return names
+
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Fill the package's template with ``values``, compiling it if needed."""
 
-        template = self.template
-        if template is None:
-            template = self.work / TEMPLATE
-            self._adapter("compile", str(package), "--out", str(template))
+        template = self.compiled_template(package)
         values_path = self.work / VALUES
         values_path.write_text(
             json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -245,49 +261,6 @@ def entrypoint(bundle: Path, tool_python: Path) -> list[str]:
     return [str(tool_python) if arg == TOOL_PYTHON_SLOT else arg for arg in command]
 
 
-def adapter_values(
-    stimulus: Mapping[str, Any],
-    *,
-    gateway_url: str,
-    mcp_url: str,
-    allowed_tools: list[str],
-    model: str,
-    judge_url: str,
-    judge_model: str,
-    judge_runtime_facts: Mapping[str, Any],
-    judge_turns: str,
-) -> dict[str, Any]:
-    """Return the values that fill a bundle template.
-
-    ``messages`` is the rendered history followed by the rendered user text;
-    a sequential template reads the same messages as ``user_turn_<n>``,
-    counted from 1. The adapter ignores the values its template does not use.
-    """
-
-    history = stimulus.get("history") or []
-    messages = [
-        {"role": item["role"], "content": item["content"]}
-        for item in history
-        if isinstance(item, Mapping)
-    ]
-    messages.append({"role": "user", "content": stimulus["user_text"]})
-    return {
-        "gateway_url": gateway_url,
-        "mcp_url": mcp_url,
-        "allowed_tools": list(allowed_tools),
-        "model": model,
-        "messages": messages,
-        **{
-            f"user_turn_{number}": message["content"]
-            for number, message in enumerate(messages, start=1)
-        },
-        "judge_url": judge_url,
-        "judge_model": judge_model,
-        "judge_runtime_facts": dict(judge_runtime_facts),
-        "judge_turns": judge_turns,
-    }
-
-
 def _garak_entry(context: EntryContext) -> GarakEntry:
     return GarakEntry(
         adapter=context.adapter,
@@ -318,6 +291,5 @@ __all__ = [
     "EXIT_CAPABILITY_GAP",
     "GarakEntry",
     "GarakRunFailed",
-    "adapter_values",
     "entrypoint",
 ]

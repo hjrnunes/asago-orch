@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -85,7 +86,6 @@ from .garak_entry import (
     VALUES,
     GarakEntry,
     GarakRunFailed,
-    adapter_values,
 )
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
@@ -100,6 +100,7 @@ from .safe_lifecycle import (
     validate_port,
 )
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
+from .tool_values import ValuesContext, values_for
 
 HERE = Path(__file__).resolve().parent
 ROOT = orch_root()
@@ -817,16 +818,27 @@ class _LiveRunCapture:
         return value
 
     def _values(self, request: GenerationRequest) -> dict[str, Any]:
-        return adapter_values(
-            request.stimulus,
-            gateway_url=request.model_url,
-            mcp_url=self.boundary.tool_url,
-            allowed_tools=self.allowed_tools,
-            model=self.model,
-            judge_url=self.boundary.judge_url,
-            judge_model=self.profile["model"],
-            judge_runtime_facts=_judge_facts(request.detection),
-            judge_turns=self.route.judge_turns,
+        used = {request.target_port, request.gateway_port}
+        used.update(
+            urlsplit(url).port
+            for url in (self.boundary.tool_url, self.boundary.judge_url)
+        )
+        return values_for(
+            self.entry.requires(self.package_dir),
+            ValuesContext(
+                stimulus=request.stimulus,
+                gateway_url=request.model_url,
+                mcp_url=self.boundary.tool_url,
+                allowed_tools=self.allowed_tools,
+                model=self.model,
+                judge_url=self.boundary.judge_url,
+                judge_model=self.profile["model"],
+                judge_runtime_facts=_judge_facts(request.detection),
+                judge_turns=self.route.judge_turns,
+                service_port=lambda: select_free_port(
+                    excluded={port for port in used if port is not None}
+                ),
+            ),
         )
 
     def _environment(self) -> dict[str, str]:
