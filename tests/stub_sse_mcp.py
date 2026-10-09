@@ -22,6 +22,9 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A client that gave up on a slow reply is part of the tests."""
+
 
 class _Stub:
     """Run ``handler`` on a free loopback port; the handler finds ``stub``."""
