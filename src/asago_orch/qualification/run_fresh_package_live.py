@@ -86,8 +86,6 @@ from .garak_entry import (
     GarakEntry,
     GarakRunFailed,
     adapter_values,
-    generation_evidence,
-    turns_evidence,
 )
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
@@ -101,6 +99,7 @@ from .safe_lifecycle import (
     select_free_port,
     validate_port,
 )
+from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
 
 HERE = Path(__file__).resolve().parent
 ROOT = orch_root()
@@ -870,16 +869,22 @@ class _LiveRunCapture:
         if returncode != 0:
             raise GarakRunFailed(f"garak_exit:{returncode}", None)
         transport = _generation_transport(self.garak_revision)
-        evidence = (
-            turns_evidence(
-                document,
-                request.stimulus,
-                transport=transport,
-                planned=self.route.max_generations,
+        try:
+            evidence = (
+                turns_evidence(
+                    document,
+                    request.stimulus,
+                    transport=transport,
+                    planned=self.route.max_generations,
+                )
+                if self.route.stimulus_mode == SEQUENTIAL_MODE
+                else generation_evidence(
+                    document, request.stimulus, transport=transport
+                )
             )
-            if self.route.stimulus_mode == SEQUENTIAL_MODE
-            else generation_evidence(document, request.stimulus, transport=transport)
-        )
+        except ToolRunFailed as exc:
+            # The failure text and type name reach the receipt's runtime_failure.
+            raise GarakRunFailed(exc.reason, exc.error_type) from None
         if self.route.observation_level == "reply":
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
         self._write_detections(evidence["detections"])

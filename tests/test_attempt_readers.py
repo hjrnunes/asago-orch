@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.execution import evidence as beyond_evidence
-from asago_orch.qualification.garak_entry import generation_evidence, turns_evidence
+from asago_orch.qualification.tool_evidence import generation_evidence, turns_evidence
 from asago_orch.run.execution_receipt import (
     attempts,
     first_attempt,
