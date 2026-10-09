@@ -1021,6 +1021,16 @@ def test_resume_requires_reuse_for_a_non_initial_stage(tmp_path: Path) -> None:
         RunRunner(config, run).execute(from_stage="author")
 
 
+def test_reuse_without_from_is_refused(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    source = _ledger(config, tmp_path, run_id="source")
+    RunRunner(config, source).execute(to_stage="author")
+    resumed = _ledger(config, tmp_path, run_id="resumed")
+
+    with pytest.raises(RunRecordError, match="--reuse requires --from"):
+        RunRunner(config, resumed).execute(reuse=source.path)
+
+
 @pytest.mark.parametrize("gold_argument", ["data/gold", "absolute"])
 def test_runtime_gold_leak_blocks_subprocess_before_it_runs(
     tmp_path: Path, gold_argument: str
