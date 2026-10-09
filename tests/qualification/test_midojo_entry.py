@@ -353,3 +353,30 @@ def test_midojo_is_registered_in_the_entry_registry(tmp_path: Path) -> None:
     assert (entry.tool_revision, entry.run_timeout_s) == (REVISION, 30.0)
     with pytest.raises(UnknownTool):
         entry_for("not-a-tool")
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"entrypoint": None}, "no run command"),
+        ({"entrypoint": ["{tool_python}", 3]}, "non-string"),
+        ({"serve": "midojo-serve"}, "not an object"),
+        ({"serve": {"argv": [], "ready_url": "http://127.0.0.1:1/health"}}, "serve"),
+    ],
+)
+def test_a_bundle_that_breaks_the_manifest_rules_is_refused(
+    tmp_path: Path, change: dict[str, Any], message: str
+) -> None:
+    entry, bundle = built(tmp_path)
+    manifest = {**json.loads((bundle / "bundle.json").read_text()), **change}
+    (bundle / "bundle.json").write_text(json.dumps(manifest))
+
+    with pytest.raises(AdapterFailed, match=message):
+        entry.phases()
+
+
+def test_a_bundle_with_no_manifest_is_refused(tmp_path: Path) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter())
+
+    with pytest.raises(AdapterFailed, match="bundle.json"):
+        entry.phases()

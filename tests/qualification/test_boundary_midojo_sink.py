@@ -34,6 +34,8 @@ def record(**fields: Any) -> dict[str, Any]:
     ("fields", "expected"),
     [
         ({}, {"result": "found", "error": None}),
+        ({"result": "plain text"}, {"result": '"plain text"', "error": None}),
+        ({"result": {"content": None}}, {"result": "", "error": None}),
         (
             {
                 "result": {
