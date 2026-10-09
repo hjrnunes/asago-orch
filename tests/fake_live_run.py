@@ -68,6 +68,7 @@ def run_package(
     judge: fake_garak.FakeJudge,
     *,
     lifecycle: Any = None,
+    execute_options: dict[str, Any] | None = None,
     **admit_options: Any,
 ) -> dict[str, Any]:
     """Execute ``package``; return the receipt with its capture records."""
@@ -121,6 +122,7 @@ def run_package(
         model_url=loopback_model_url(GATEWAY_PORT),
         model=MODEL,
         service_revisions={"downstream": "orch", "mini_agents": "target"},
+        **(execute_options or {}),
     )
     receipt = result.receipt
     capture.record(receipt, run_dir)

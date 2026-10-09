@@ -315,12 +315,14 @@ def _sources_containing(pattern: str, under: str = ".") -> set[str]:
 def test_only_the_twin_module_and_its_one_caller_name_the_twin_guard() -> None:
     assert _sources_containing(r"\bassert_twin_service\b|\btwin_guard\b") == {
         "qualification/twin_lifecycle.py",
+        "qualification/frozen_live_dispatch.py",
     }
 
 
 def test_only_the_safe_module_and_the_twin_lifecycle_pass_a_guard() -> None:
     assert _sources_containing(r"\bguard\s*[:=]", under="qualification") == {
         "qualification/safe_lifecycle.py",
+        "qualification/frozen_live_dispatch.py",
     }
 
 
