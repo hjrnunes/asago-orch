@@ -76,6 +76,9 @@ class FakeEntry:
     def bundle(self) -> Path:
         return self.work / "bundle"
 
+    def requires(self, package: Path) -> list[str]:
+        return []
+
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         self.bundle.mkdir(parents=True, exist_ok=True)
         return self.bundle

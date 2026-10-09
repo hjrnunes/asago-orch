@@ -90,6 +90,13 @@ class ToolIdentity:
 class ToolEntry(Protocol):
     identity: ToolIdentity
 
+    def requires(self, package: Path) -> Sequence[str]:
+        """Return the value names the package's template requires.
+
+        The launcher calls this before ``build`` to know which values to supply.
+        """
+        ...
+
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Fill the package's template with ``values``; return the concrete bundle."""
         ...
