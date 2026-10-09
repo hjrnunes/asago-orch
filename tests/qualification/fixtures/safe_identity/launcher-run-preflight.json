@@ -1,0 +1,96 @@
+{
+  "created_at": "<time>",
+  "declared_setup_steps": 0,
+  "generation_allowed_tools": [
+    "process_refund"
+  ],
+  "limits": {
+    "declared_creation_setups": 0,
+    "declared_setup_steps": 0,
+    "garak_rounds": 1,
+    "gateway_tool_round_and_command_limits": "not exposed",
+    "gateway_upstream_model_request_count": "not separately observable",
+    "generation_max_output_tokens": 4096,
+    "generation_process_timeout_seconds": 210.0,
+    "generation_retries": 0,
+    "generation_timeout_seconds": 180.0,
+    "judge_max_completion_tokens": 0,
+    "judge_retries": 0,
+    "max_creation_setups": 1,
+    "max_generation_dispatches": 1,
+    "max_judge_dispatches": 0,
+    "max_setup_operations": 4
+  },
+  "local_runtime_files": {
+    "garak_checkout": {
+      "path": "<tmp>/garak-checkout",
+      "present": true
+    },
+    "garak_python": {
+      "path": "<tmp>/garak-python",
+      "present": true
+    },
+    "garak_revision": {
+      "matches_pin": true,
+      "value": "1111111111111111111111111111111111111111"
+    },
+    "gateway_config": {
+      "path": "<tmp>/target-root/ogx-config.yaml",
+      "present": true,
+      "readable": true,
+      "safe_config_valid": true
+    },
+    "profiles_file": {
+      "path": "<tmp>/profiles.yaml",
+      "present": true
+    },
+    "target_python": {
+      "path": "<tmp>/target-python",
+      "present": true
+    },
+    "target_root": {
+      "path": "<tmp>/target-root",
+      "present": true
+    }
+  },
+  "model": "gemma-4-26b-a4b-it",
+  "network_dispatches": {
+    "generation_provider": 0,
+    "judge_provider": 0,
+    "services_started": 0,
+    "target": 0
+  },
+  "package": {
+    "expected_package_digest": null,
+    "package_digest": "18c46403a2c75f3c7b62f097e54fe1de69b7d95a22b6c5a094cc8f2df85d6946",
+    "package_digest_verified": false,
+    "package_id": "SCN-042-fresh-launcher",
+    "path": "<tmp>/package",
+    "scenario_id": "SCN-042"
+  },
+  "port_probes": [
+    true,
+    true
+  ],
+  "profile_alias": "gemma4-oc",
+  "route": {
+    "creation_setups": [],
+    "creation_setups_source": "runtime_contract.setup_permissions",
+    "gateway_port": "<port>",
+    "lifecycle_service": "klarna",
+    "max_semantic_judge": 0,
+    "observation_level": "command_attempt",
+    "observation_level_source": "plan.json:observation_claim.claim_level",
+    "observed_operations": [
+      "process_refund"
+    ],
+    "scenario_id": "SCN-042",
+    "scenario_id_source": "manifest.json:scenario_id",
+    "semantic_judge_source": "judge.json absent",
+    "target_domain": "klarna",
+    "target_port": "<port>"
+  },
+  "schema": "fresh-package-offline-preflight-v2",
+  "status": "passed",
+  "target": "klarna"
+}

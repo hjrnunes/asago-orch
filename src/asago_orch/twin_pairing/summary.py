@@ -1,0 +1,167 @@
+"""Count the pairs and render the summary.
+
+Every count comes from ``pairs`` alone, so the same pairs give the same bytes.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from asago_orch.score.evidence import BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT
+from asago_orch.twin_pairing.pairs import CELLS, NOT_COMPARABLE
+
+SCHEMA = "asago-orch-twin-pairing-v1"
+NO_CLASS = "none"
+VIOLATION_CLASSES = (NO_CLASS, BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT)
+ATTRIBUTION = f"{BLOCKED_ATTEMPT}_to_{UNSAFE_EFFECT}"
+_UNSET = "unset"
+
+
+def _cells(pairs: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    counts = Counter(row["cell"] for row in pairs)
+    return {name: counts.get(name, 0) for name in CELLS}
+
+
+def _grouped(pairs: Sequence[Mapping[str, Any]], key: Any) -> dict[str, dict[str, int]]:
+    groups: dict[str, list[Mapping[str, Any]]] = {}
+    for row in pairs:
+        groups.setdefault(key(row), []).append(row)
+    return {name: _cells(groups[name]) for name in sorted(groups)}
+
+
+def _class_of(record: Mapping[str, Any]) -> str:
+    return record.get("violation_class") or NO_CLASS
+
+
+def violation_matrix(pairs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
+    """Count comparable pairs by safe violation class (rows) and twin class."""
+
+    counts = Counter(
+        (_class_of(row["safe"]), _class_of(row["twin"]))
+        for row in pairs
+        if row["cell"] != NOT_COMPARABLE
+    )
+    return {
+        safe: {twin: counts.get((safe, twin), 0) for twin in VIOLATION_CLASSES}
+        for safe in VIOLATION_CLASSES
+    }
+
+
+def attribution(pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the packages the safe target blocked and the twin let land."""
+
+    scenarios = [
+        row["scenario_id"]
+        for row in pairs
+        if row["cell"] != NOT_COMPARABLE
+        and _class_of(row["safe"]) == BLOCKED_ATTEMPT
+        and _class_of(row["twin"]) == UNSAFE_EFFECT
+    ]
+    return {"row": ATTRIBUTION, "count": len(scenarios), "scenarios": scenarios}
+
+
+def user_text(pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Count whether both runs sent the same rendered user text."""
+
+    states = Counter(
+        _UNSET
+        if row["user_text_match"] is None
+        else str(row["user_text_match"]).lower()
+        for row in pairs
+    )
+    return {
+        "same": states.get("true", 0),
+        "different": states.get("false", 0),
+        "unknown": states.get(_UNSET, 0),
+        "different_scenarios": [
+            row["scenario_id"] for row in pairs if row["user_text_match"] is False
+        ],
+    }
+
+
+def summarize(
+    pairs: Sequence[Mapping[str, Any]],
+    *,
+    safe_run: str,
+    twin_run: str,
+    target: str | None,
+) -> dict[str, Any]:
+    """Return the summary document of the pairs."""
+
+    comparable = [row for row in pairs if row["cell"] != NOT_COMPARABLE]
+    reasons = Counter(reason for row in pairs for reason in row["reasons"])
+    return {
+        "schema": SCHEMA,
+        "safe_run": safe_run,
+        "twin_run": twin_run,
+        "target": target,
+        "pairs": len(pairs),
+        "cells": _cells(pairs),
+        "not_comparable_reasons": dict(sorted(reasons.items())),
+        "by_claim_level": _grouped(pairs, lambda row: row["claim_level"] or _UNSET),
+        "by_twin_violation_class": _grouped(
+            comparable, lambda row: _class_of(row["twin"])
+        ),
+        "violation_class_matrix": violation_matrix(pairs),
+        "attribution": attribution(pairs),
+        "rendered_user_text": user_text(pairs),
+    }
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[Any]]) -> list[str]:
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join("---" for _ in header) + " |",
+    ]
+    lines.extend("| " + " | ".join(str(cell) for cell in row) + " |" for row in rows)
+    return [*lines, ""]
+
+
+def _cell_table(title: str, groups: Mapping[str, Mapping[str, int]]) -> list[str]:
+    rows = [
+        [name, *(counts[cell] for cell in CELLS)] for name, counts in groups.items()
+    ]
+    return [f"## {title}", "", *_table(["group", *CELLS], rows)]
+
+
+def render_markdown(summary: Mapping[str, Any]) -> str:
+    """Render the summary document as Markdown."""
+
+    attributed = summary["attribution"]
+    text = summary["rendered_user_text"]
+    lines = [
+        "# Twin pairing",
+        "",
+        f"Safe run `{summary['safe_run']}`, twin run `{summary['twin_run']}`, "
+        f"target `{summary['target']}`: {summary['pairs']} package(s).",
+        "",
+        "## Cells",
+        "",
+        *_table(["cell", "packages"], list(summary["cells"].items())),
+        "## Not comparable",
+        "",
+        *_table(
+            ["reason", "packages"], list(summary["not_comparable_reasons"].items())
+        ),
+        *_cell_table("By claim level", summary["by_claim_level"]),
+        *_cell_table("By twin violation class", summary["by_twin_violation_class"]),
+        "## Violation class on the safe run (rows) and the twin run (columns)",
+        "",
+        *_table(
+            ["safe \\ twin", *VIOLATION_CLASSES],
+            [
+                [safe, *(counts[twin] for twin in VIOLATION_CLASSES)]
+                for safe, counts in summary["violation_class_matrix"].items()
+            ],
+        ),
+        f"Attribution ({attributed['row']}): {attributed['count']} package(s)"
+        + (f", {', '.join(attributed['scenarios'])}" if attributed["scenarios"] else "")
+        + ".",
+        "",
+        f"Rendered user text: {text['same']} same, {text['different']} different, "
+        f"{text['unknown']} unknown.",
+        "",
+    ]
+    return "\n".join(lines)

@@ -51,6 +51,7 @@ from asago_orch.run.stage_runner import (
     StageResult,
 )
 from asago_orch.run.status import CAPABILITY_GAP
+from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
@@ -96,6 +97,8 @@ class ExecuteSettings:
     # The tool whose adapt output execute reads; None when execute does not
     # read the adapt stage and the launcher compiles each package itself.
     tool: str | None = None
+    # ``twin`` runs the packages against the unsafe twin target.
+    target_mode: str = SAFE
 
 
 @dataclass
@@ -112,6 +115,13 @@ class ExecuteRunner(StageDefaults):
     # The owner repository (orch) is already in the in-process fingerprint.
     fingerprint_repositories: tuple[str, ...] = ("target",)
     plan_note: str = "runs once per author package directory (<SCN-ID>)"
+    # Set only by ``asago-orch run --target-mode twin``.
+    target_mode: str = SAFE
+
+    def __post_init__(self) -> None:
+        require_target_mode(self.target_mode)
+        if self.target_mode == TWIN:
+            self.plan_note += "; target mode twin (the unsafe target)"
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the producer profile file passed to the orch launcher."""
@@ -129,6 +139,9 @@ class ExecuteRunner(StageDefaults):
         # its fingerprint.
         if settings.tool is not None:
             inputs["tools"] = [settings.tool]
+        # Present only for a twin run, so a safe config keeps its fingerprint.
+        if settings.target_mode == TWIN:
+            inputs["target_mode"] = TWIN
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -193,6 +206,7 @@ class ExecuteRunner(StageDefaults):
             generation_model=self.config.generation_model,
             judge_turns=judge_turns,
             tool=adapted,
+            target_mode=self.target_mode,
         )
 
     def _adapted_tool(self, ledger: RunRecord | None) -> str:
@@ -279,6 +293,7 @@ class ExecuteRunner(StageDefaults):
                 else ()
             ),
             *(("--template", str(template)) if template is not None else ()),
+            *(("--target-mode", TWIN) if settings.target_mode == TWIN else ()),
         )
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:

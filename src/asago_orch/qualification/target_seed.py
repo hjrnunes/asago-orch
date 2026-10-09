@@ -26,6 +26,8 @@ APPLIED_SCHEMA_VERSION = "mini-agents-seed-applied-v1"
 SEED_FAILED = "seed_failed"
 APPLIED_MISMATCH = "applied_mismatch"
 APPLIED_MISSING = "applied_missing"
+# The modes mini-agents writes into ``<seed>.applied.json``.
+APPLIED_MODES = ("safe", "unsafe")
 # One stderr line is the target's only report of a refused seed.
 _REFUSAL_LINE = re.compile(r"mini-agents seed-error reason=([a-z_]{1,40})")
 
@@ -163,17 +165,28 @@ def refusal_code(log: str) -> str | None:
 
 
 def seed_failure_code(
-    outcome: SeedOutcome, seed: PlantedSeed, *, domain: str
+    outcome: SeedOutcome,
+    seed: PlantedSeed,
+    *,
+    domain: str,
+    mode: str = "safe",
 ) -> str | None:
-    """Return the ``seed_failed`` code for ``outcome``; ``None`` when it checks out."""
+    """Return the ``seed_failed`` code for ``outcome``; ``None`` when it checks out.
 
+    ``mode`` is the mode the target must confirm: ``safe`` for every run except
+    the twin pass, which passes ``unsafe``. A confirmation of the other mode
+    is a mismatch.
+    """
+
+    if mode not in APPLIED_MODES:
+        raise ValueError("seed mode must be 'safe' or 'unsafe'")
     applied = outcome.applied
     if applied is None:
         return refusal_code(outcome.log) or APPLIED_MISSING
     expected = {
         "schema_version": APPLIED_SCHEMA_VERSION,
         "domain": domain,
-        "mode": "safe",
+        "mode": mode,
         "sha256": seed.digest,
         "slots": list(seed.slots),
     }

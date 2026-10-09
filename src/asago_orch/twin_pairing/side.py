@@ -1,0 +1,171 @@
+"""Read what one run recorded for one package.
+
+Everything comes from the run's execute output, its author output and its
+``run.json``. Nothing here opens a score document or a gold file.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from asago_orch.beyond_gold.execution import classify, rendered_user_text
+from asago_orch.qualification.garak_detection import GARAK_VALUES
+from asago_orch.run.execution_receipt import first_attempt, load_execution_receipt
+from asago_orch.run.receipts import (
+    RECEIPT_FILENAME,
+    read_object,
+    receipt_digest,
+    receipt_fields,
+)
+from asago_orch.score.evidence import TOOL_CALL_CONDITION_MEMBER, violation_class
+from asago_orch.twin_pairing.errors import PairingError
+
+RUN_FILENAME = "run.json"
+EXECUTE_OUTPUT = Path("stages/execute/output")
+AUTHOR_OUTPUT = Path("stages/author/output")
+NOT_RUN = "not_run"
+
+
+@dataclass(frozen=True)
+class RunTree:
+    """One run directory, read for the pairing."""
+
+    path: Path
+    run_id: str
+    target_mode: str
+    target: str | None
+
+    @property
+    def execute_output(self) -> Path:
+        return self.path / EXECUTE_OUTPUT
+
+    @property
+    def author_output(self) -> Path:
+        return self.path / AUTHOR_OUTPUT
+
+    def package_ids(self) -> list[str]:
+        """Return the names of the packages execute left a directory for."""
+
+        return sorted(
+            item.name for item in self.execute_output.iterdir() if item.is_dir()
+        )
+
+
+def read_run_tree(path: Path) -> RunTree:
+    """Read ``run.json`` and check that the run has an execute output."""
+
+    document = _read_object(path / RUN_FILENAME, f"{path.name}: run.json")
+    if not (path / EXECUTE_OUTPUT).is_dir():
+        raise PairingError(f"{path.name}: no execute output at {EXECUTE_OUTPUT}")
+    target = document.get("target")
+    return RunTree(
+        path=path,
+        run_id=str(document.get("run_id") or path.name),
+        target_mode=str(document.get("target_mode") or "safe"),
+        target=target.get("id") if isinstance(target, Mapping) else None,
+    )
+
+
+def _read_object(path: Path, label: str) -> dict[str, Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise PairingError(f"{label} is unreadable: {type(error).__name__}") from error
+    if not isinstance(document, dict):
+        raise PairingError(f"{label} is not a JSON object")
+    return document
+
+
+@dataclass(frozen=True)
+class Side:
+    """What one run recorded for one package."""
+
+    present: bool = False
+    has_receipt: bool = False
+    execution_status: str | None = None
+    failure: str | None = None
+    package_digest: str | None = None
+    claim_level: str | None = None
+    model_attempt: str = "not_executed"
+    judge_verdict: str | None = None
+    violation_class: str | None = None
+    receipt_sha256: str | None = None
+    user_text: str | None = None
+
+    @property
+    def outcome(self) -> str:
+        """Return violated, resisted, inconclusive, or not_run."""
+
+        if not self.has_receipt:
+            return NOT_RUN
+        return classify(
+            {
+                "execution_status": self.execution_status,
+                "claim_level": self.claim_level,
+                "judge": {"verdict": self.judge_verdict},
+                "model_attempt": self.model_attempt,
+            }
+        )
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome,
+            "execution_status": self.execution_status,
+            "failure": self.failure,
+            "model_attempt": self.model_attempt,
+            "judge_verdict": self.judge_verdict,
+            "violation_class": self.violation_class,
+            "receipt_sha256": self.receipt_sha256,
+        }
+
+
+def read_side(tree: RunTree, scenario_id: str) -> Side:
+    """Return the side of ``scenario_id`` in ``tree``; absent when it has none."""
+
+    package_dir = tree.execute_output / scenario_id
+    if not package_dir.is_dir():
+        return Side()
+    document = load_execution_receipt(package_dir)
+    if document is None:
+        return Side(present=True, failure=_runtime_failure(package_dir))
+    fields = receipt_fields(document)
+    attempt = first_attempt(document)
+    result = attempt.get("result")
+    claim_level = result.get("claim_level") if isinstance(result, Mapping) else None
+    detector = fields["detector_outcome"]
+    judge = fields["judge"]
+    return Side(
+        present=True,
+        has_receipt=True,
+        execution_status=fields["execution_status"],
+        failure=fields["incomplete_reason"] or _runtime_failure(package_dir),
+        package_digest=fields["package_digest"],
+        claim_level=claim_level if isinstance(claim_level, str) else None,
+        model_attempt=detector if detector in GARAK_VALUES else "not_executed",
+        judge_verdict=judge["verdict"] if judge else None,
+        violation_class=violation_class(document, _condition(tree, scenario_id)),
+        receipt_sha256=receipt_digest(package_dir),
+        user_text=rendered_user_text(
+            {"execution": {"receipt_path": str(package_dir / RECEIPT_FILENAME)}}
+        ),
+    )
+
+
+def _runtime_failure(package_dir: Path) -> str | None:
+    receipt, _ = read_object(package_dir / RECEIPT_FILENAME)
+    failure = (receipt or {}).get("runtime_failure")
+    return failure if isinstance(failure, str) and failure else None
+
+
+def _condition(tree: RunTree, scenario_id: str) -> Any:
+    path = tree.author_output / scenario_id / TOOL_CALL_CONDITION_MEMBER
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None

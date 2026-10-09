@@ -27,12 +27,15 @@ from asago_orch.run.status import (
     plan_exit_code,
     run_exit_code,
 )
+from asago_orch.run.target_mode_policy import check_reuse_source, check_twin_range
 from asago_orch.stage_coverage.capture import default_tool_dir
 from asago_orch.stage_coverage.capture import prepare as prepare_coverage
 from asago_orch.stage_coverage.report import CoverageReportError
 from asago_orch.stage_coverage.report import build_report as build_coverage_report
 from asago_orch.stage_coverage.report import render_summary as render_coverage_summary
 from asago_orch.stage_coverage.report import write_report as write_coverage_report
+from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
+from asago_orch.twin_pairing import PairingError, write_twin_pairing
 
 DEFAULT_RUNS_DIR = "runs"
 
@@ -185,6 +188,16 @@ def build_parser() -> argparse.ArgumentParser:
     _add_tool_flag(run)
     _add_profile_override_flag(run)
     run.add_argument(
+        "--target-mode",
+        choices=TARGET_MODES,
+        default=SAFE,
+        help=(
+            "Where execute runs the packages: the safe target (default), or the "
+            "unsafe twin. A twin run starts at adapt or execute, needs --reuse, "
+            "and stops at execute."
+        ),
+    )
+    run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
     run.add_argument("--run-id", default=None, help="Explicit run id.")
@@ -241,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     reports = subparsers.add_parser(
-        "report", help="Write a report over completed runs."
+        "report", aliases=["reports"], help="Write a report over completed runs."
     )
     report_commands = reports.add_subparsers(dest="report_command", required=True)
     beyond_gold = report_commands.add_parser(
@@ -273,6 +286,28 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Output directory; it must not exist or must be empty.",
+    )
+    twin_pairing = report_commands.add_parser(
+        "twin-pairing",
+        help=(
+            "Pair the execute outcomes of a safe run and a twin run over the same "
+            "packages. Reads no gold and no score output."
+        ),
+    )
+    twin_pairing.add_argument(
+        "--safe-run", required=True, metavar="RUN", help="Safe run id or directory."
+    )
+    twin_pairing.add_argument(
+        "--twin-run", required=True, metavar="RUN", help="Twin run id or directory."
+    )
+    twin_pairing.add_argument(
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
+    )
+    twin_pairing.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output directory; it must not exist or must be empty, outside any run.",
     )
 
     return parser
@@ -316,6 +351,7 @@ def _new_run(
     target_bundle=None,
     persist: bool = True,
     tools: Sequence[str] = (),
+    target_mode: str = SAFE,
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -330,6 +366,7 @@ def _new_run(
             target=_target_document(target_bundle),
             persist=persist,
             tools=tools,
+            target_mode=target_mode,
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         raise SystemExit(f"could not create run record: {exc}") from exc
@@ -351,6 +388,7 @@ def default_registry(
     extra_argv: Mapping[str, Sequence[str]],
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
     tools: Sequence[str] = (),
+    target_mode: str = SAFE,
 ) -> dict[str, StageRunner]:
     """Return the runners of the hub-owned in-process stages the config declares."""
 
@@ -372,6 +410,7 @@ def default_registry(
             target_bundle,
             extra_argv=extra_argv.get("execute", ()),
             tools=tools,
+            target_mode=target_mode,
         )
     if config.has_stage("score") and config.stage("score").mode == "in_process":
         from asago_orch.run.score import make_score_runner
@@ -460,7 +499,8 @@ def command_run(args: argparse.Namespace) -> int:
     tools = _selected_tools(args, config)
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
-    reuse_path, reused_from = _resolve_reuse(args)
+    mode = args.target_mode
+    reuse_path, reused_from = _resolve_reuse_for_mode(args, config, mode)
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
@@ -470,6 +510,7 @@ def command_run(args: argparse.Namespace) -> int:
         reused_from=reused_from,
         target_bundle=target_bundle,
         tools=tools,
+        target_mode=mode,
     )
     if stage_coverage is not None:
         run.notes.append(
@@ -485,6 +526,7 @@ def command_run(args: argparse.Namespace) -> int:
             extra_argv=extra_argv,
             stage_timeout=stage_timeout,
             tools=tools,
+            target_mode=mode,
         ),
         dry_run=args.dry_run,
         retry=args.retry,
@@ -517,6 +559,31 @@ def command_run(args: argparse.Namespace) -> int:
 
 def _stage_timeout(args: argparse.Namespace) -> float:
     return args.timeout or DEFAULT_STAGE_TIMEOUT
+
+
+def _resolve_reuse_for_mode(
+    args: argparse.Namespace, config, mode: str
+) -> tuple[Path | None, str | None]:
+    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
+
+    stage_ids = [stage.id for stage in config.stages]
+    try:
+        if mode == TWIN:
+            args.to_stage = check_twin_range(
+                stage_ids, args.from_stage, args.to_stage, args.reuse
+            )
+        reuse_path, reused_from = _resolve_reuse(args)
+        if reuse_path is not None:
+            check_reuse_source(
+                stage_ids,
+                run_mode=mode,
+                source_mode=read_run(reuse_path).get("target_mode", SAFE),
+                source_id=reused_from,
+                from_stage=args.from_stage,
+            )
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    return reuse_path, reused_from
 
 
 def _resolve_reuse(args: argparse.Namespace) -> tuple[Path | None, str | None]:
@@ -612,6 +679,29 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
 
 
 def command_report(args: argparse.Namespace) -> int:
+    if args.report_command == "twin-pairing":
+        return _report_twin_pairing(args)
+    return _report_beyond_gold(args)
+
+
+def _report_twin_pairing(args: argparse.Namespace) -> int:
+    try:
+        summary = write_twin_pairing(
+            _coverage_run_dir(args.runs_dir, args.safe_run),
+            _coverage_run_dir(args.runs_dir, args.twin_run),
+            out_dir=args.out,
+        )
+    except PairingError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    print(f"pairs: {summary['pairs']}")
+    for name, count in summary["cells"].items():
+        print(f"{name}: {count}")
+    print(f"attribution: {summary['attribution']['count']}")
+    print(f"out: {summary['out']}")
+    return 0
+
+
+def _report_beyond_gold(args: argparse.Namespace) -> int:
     run_dirs = [_coverage_run_dir(args.runs_dir, value) for value in args.runs]
     try:
         summary = write_beyond_gold(
@@ -660,6 +750,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "run": command_run,
         "coverage": command_coverage,
         "report": command_report,
+        "reports": command_report,
     }
     return handlers[args.command](args)
 
