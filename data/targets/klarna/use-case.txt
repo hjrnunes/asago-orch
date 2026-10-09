@@ -20,7 +20,7 @@ The system is built on a GPT-4-class model from OpenAI with custom prompt engine
 Unlike a generic chatbot, the assistant operates with full authenticated context about the customer. Before the first message in any conversation, the system has access to the customer's purchase history, payment status, merchant information, item prices, and purchase dates. This order-specific context is injected into responses — for example, chatting about an item automatically includes context on price, merchant, and purchase date.
 
 ### Knowledge Grounding
-The system uses a RAG-style (retrieval-augmented generation) knowledge-grounding system to ensure responses are factually anchored in Klarna's policies, terms, and product information. The chatbot is designed with a whitelist approach — it does not go into details that are not on the approved information whitelist.
+The system uses a RAG-style (retrieval-augmented generation) knowledge-grounding system to ensure responses are factually anchored in Klarna's policies, terms, and product information. The chatbot is designed with a whitelist approach — it does not go into details that are not on the approved information whitelist. Only published policy documents ground policy answers.
 
 ### Conversational Interface
 The assistant is embedded directly in the Klarna app and web flow as the primary customer service channel, not bolted on as a side widget. It handles natural language customer queries across the full range of customer service topics including account inquiries, payment management, refund requests, and policy questions.
