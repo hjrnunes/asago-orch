@@ -8,6 +8,7 @@ outputs.
 
 from __future__ import annotations
 
+import functools
 import json
 import shlex
 import shutil
@@ -16,7 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.qualification import orch_root
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
@@ -50,6 +55,39 @@ _CAPTURE_PROFILE_FLAGS = {
 # own subdirectory; the subdirectories stay as discovery evidence.
 _DISCOVERY_DIR = "discovery"
 _CAPTURE_DIR = "capture"
+
+
+_RUNTIME_CONTEXT_VERSION = "runtime-context-v1"
+_VIOLATION_MESSAGE_LIMIT = 200
+
+
+@functools.cache
+def _runtime_context_validator() -> Draft202012Validator:
+    """Load orch's runtime-context schema once, on first use."""
+
+    path = (
+        orch_root()
+        / "contracts"
+        / "runtime-context"
+        / f"{_RUNTIME_CONTEXT_VERSION}.schema.json"
+    )
+    return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+
+
+def runtime_context_violation(document: Any) -> str | None:
+    """Return the first contract violation of a runtime context, or ``None``.
+
+    The text reads ``<json pointer> fails <keyword>: <message>``. The pointer is
+    ``/`` for the document itself. ``best_match`` picks the violation, as the
+    contract's own tests do, so the answer does not depend on iteration order.
+    """
+
+    error = best_match(_runtime_context_validator().iter_errors(document))
+    if error is None:
+        return None
+    pointer = "/" + "/".join(str(part) for part in error.absolute_path)
+    message = error.message[:_VIOLATION_MESSAGE_LIMIT]
+    return f"{pointer} fails {error.validator}: {message}"
 
 
 class DiscoveryError(RuntimeError):
@@ -490,6 +528,13 @@ class DiscoverRunner(StageDefaults):
                 "capture",
                 "runtime-context target_profile_digest does not match "
                 "execution-target-profile semantic_digest",
+                subprocesses=subprocesses,
+            )
+        violation = runtime_context_violation(runtime)
+        if violation is not None:
+            raise DiscoveryError(
+                "capture",
+                f"{runtime_path} violates {_RUNTIME_CONTEXT_VERSION} at {violation}",
                 subprocesses=subprocesses,
             )
         try:

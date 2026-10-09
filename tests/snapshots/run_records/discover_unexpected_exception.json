@@ -109,10 +109,10 @@
             "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt",
             "output_digest": {
               "files": {
-                "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
-                "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76"
+                "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
+                "execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4"
               },
-              "tree_sha256": "3ce6c4fd4a9949122c660a302b05d88015cd1152e83d958f4e647e0d16901890"
+              "tree_sha256": "be09300848652b021525d1cd66dd9b004348130beb8b5016cc14c5f3d9f10a22"
             },
             "stage_id": "discover",
             "status": "failed"
@@ -282,10 +282,10 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
-                "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76"
+                "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
+                "execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4"
               },
-              "tree_sha256": "3ce6c4fd4a9949122c660a302b05d88015cd1152e83d958f4e647e0d16901890"
+              "tree_sha256": "be09300848652b021525d1cd66dd9b004348130beb8b5016cc14c5f3d9f10a22"
             },
             "owner": "orch",
             "reused_from": null,

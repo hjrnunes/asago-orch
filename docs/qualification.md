@@ -461,7 +461,10 @@ the top-level keys, the read count (at most 15), and the types of each read's
 `profile_digest`, `tool_name`, `status`, `result`, and `arguments`. The
 equality of the digests with the target profile and the membership of each
 `tool_name` in that profile stay in the consumer's loader, because they
-compare two documents. `tests/test_runtime_context_contract.py` builds a
+compare two documents. Discover validates `capture/runtime-context.json`
+against the schema, after it checks the digest against the target profile
+and before it publishes `runtime-context.json`; a violation fails the stage
+with kind `capture` and a detail that names the file and the first violation. `tests/test_runtime_context_contract.py` builds a
 context with the capture module's own functions and validates it, so a writer
 change that leaves the schema fails there. The query planner quotes its source for every
 query; capture keeps a query only when the quote matches a contiguous span of
