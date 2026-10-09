@@ -40,9 +40,10 @@ Execute uses this command for each `<SCN-ID>`:
   --profiles-file <producer>/config/model-profiles.yaml \
   --target-root <target-checkout> \
   --target-python <target-python> \
-  --garak-checkout <garak-checkout> \
-  --garak-python <garak-python> \
-  --garak-revision <tools.garak.revision> \
+  --tool <tool> \
+  --tool-checkout <tool-checkout> \
+  --tool-python <tool-python> \
+  --tool-revision <tools.<tool>.revision> \
   --safe-gateway-port <safe_gateway_port> \
   --gateway-config-name <gateway_config_name> \
   --generation-model <generation_model> \
