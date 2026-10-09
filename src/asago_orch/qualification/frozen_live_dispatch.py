@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from . import safe_lifecycle
+from asago_orch.target_mode import SAFE, TWIN, require_target_mode
+
+from . import safe_lifecycle, twin_lifecycle
 from .artifact_package_runtime import (
     SEED_MEMBER,
     ArtifactPackage,
@@ -519,6 +521,9 @@ class SafeOnlyLifecycle:
         }
         self._services: dict[tuple[str, int], Any] = {}
 
+    def _start_process(self, definition: Any, **options: Any) -> dict[str, Any]:
+        return safe_lifecycle.start_safe_service(definition, **options)
+
     def _service(self, service: str, port: int) -> Any:
         key = (service, port)
         if key in self._services:
@@ -572,7 +577,7 @@ class SafeOnlyLifecycle:
                 gateway_port=self.gateway_port,
                 target_ports=self.target_ports,
             )
-        return safe_lifecycle.start_safe_service(
+        return self._start_process(
             definition,
             state_dir=self.state_dir,
             environment=environment,
@@ -674,6 +679,35 @@ class SafeOnlyLifecycle:
         return result
 
 
+class TwinLifecycle(SafeOnlyLifecycle):
+    """The lifecycle of the twin execute pass: a safe gateway, an unsafe target.
+
+    Built only for a run started with ``--target-mode twin``. The target runs
+    in the target's unsafe mode on the free port the launcher chose, under the
+    twin guard; the gateway stays the safe gateway under the safe guard.
+    """
+
+    def _target_service(
+        self, topology: safe_lifecycle.TargetTopology, service: str, port: int
+    ) -> Any:
+        return twin_lifecycle.twin_target_service(
+            topology,
+            service,
+            port=port,
+            gateway_port=self.gateway_port,
+            seed_file=self._seed_file(service) if self.seed is not None else None,
+        )
+
+    def _start_process(self, definition: Any, **options: Any) -> dict[str, Any]:
+        if definition.name == "gateway":
+            return super()._start_process(definition, **options)
+        return safe_lifecycle.start_safe_service(
+            definition,
+            guard=twin_lifecycle.twin_guard(self.gateway_port),
+            **options,
+        )
+
+
 def _kill_unexited(
     pids: list[int], wait_for_stopped_process: Callable[..., bool]
 ) -> list[int]:
@@ -707,8 +741,10 @@ class _DispatchSession:
         target_url: str | None,
         model_url: str | None,
         model: str | None,
+        target_mode: str = SAFE,
     ) -> None:
         self.lifecycle = lifecycle
+        self.target_mode = target_mode
         self.loaded = loaded
         self.route = route
         self.declared_setup = declared_setup
@@ -769,7 +805,12 @@ class _DispatchSession:
             return
         outcome = self.lifecycle.seed_outcome(service, port)
         self.seed_applied = outcome.applied
-        code = seed_failure_code(outcome, seed, domain=self.route.target_domain)
+        code = seed_failure_code(
+            outcome,
+            seed,
+            domain=self.route.target_domain,
+            mode="unsafe" if self.target_mode == TWIN else "safe",
+        )
         if code is not None:
             raise SeedFailed(code)
 
@@ -1041,6 +1082,7 @@ def _active_lifecycle(
     target_root: str | Path | None,
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
+    target_mode: str = SAFE,
 ) -> SafeLifecycle:
     if lifecycle is not None:
         return lifecycle
@@ -1050,7 +1092,8 @@ def _active_lifecycle(
         raise ValueError("gateway_config_source is required for the safe lifecycle")
     source = Path(gateway_config_source)
     topology = safe_lifecycle.TargetTopology(Path(target_root), source.name)
-    return SafeOnlyLifecycle(
+    lifecycle_class = TwinLifecycle if target_mode == TWIN else SafeOnlyLifecycle
+    return lifecycle_class(
         state_dir=Path(
             state_dir
             or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
@@ -1128,8 +1171,12 @@ def execute_frozen_live_package(
     discovery_records: list[dict[str, Any]] | None = None,
     service_revisions: dict[str, Any] | None = None,
     port_probes: dict[int, bool] | None = None,
+    target_mode: str = SAFE,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one allowlisted local target.
+
+    ``target_mode`` is ``safe`` except for the twin execute pass, where the
+    target runs in its unsafe mode and must confirm its seed as unsafe.
 
     The target chooses the domain, ports, and lifecycle service. The package
     supplies the scenario, observation level, judge allowance, and permitted
@@ -1143,6 +1190,7 @@ def execute_frozen_live_package(
     setup captures and the generation dispatch.
     """
 
+    require_target_mode(target_mode)
     reject = functools.partial(
         _reject,
         target=target,
@@ -1185,6 +1233,7 @@ def execute_frozen_live_package(
             target_root=target_root,
             gateway_config_source=gateway_config_source,
             environment=environment,
+            target_mode=target_mode,
         ),
         loaded=loaded,
         route=route,
@@ -1194,6 +1243,7 @@ def execute_frozen_live_package(
         target_url=target_url,
         model_url=model_url,
         model=model,
+        target_mode=target_mode,
     )
     return session.execute(
         target=target,
