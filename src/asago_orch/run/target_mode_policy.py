@@ -18,6 +18,38 @@ _ADAPT = "adapt"
 _EXECUTE = "execute"
 
 
+def _starts(first: str) -> str:
+    return first + (f" or {_EXECUTE}" if first != _EXECUTE else "")
+
+
+def _check_start(stage_ids: Sequence[str], from_stage: str | None, first: str) -> None:
+    if from_stage is None:
+        raise ConfigError(
+            f"--target-mode {TWIN} requires --from {first}"
+            + (f" or --from {_EXECUTE}" if first != _EXECUTE else "")
+            + " with --reuse"
+        )
+    if from_stage not in stage_ids or not (
+        stage_ids.index(first)
+        <= stage_ids.index(from_stage)
+        <= stage_ids.index(_EXECUTE)
+    ):
+        raise ConfigError(
+            f"--target-mode {TWIN} cannot start at '{from_stage}'; "
+            f"start at {_starts(first)}"
+        )
+
+
+def _check_end(stage_ids: Sequence[str], to_stage: str | None) -> str:
+    if to_stage is None:
+        return _EXECUTE
+    if to_stage in stage_ids and stage_ids.index(to_stage) > stage_ids.index(_EXECUTE):
+        raise ConfigError(
+            f"--target-mode {TWIN} stops at {_EXECUTE}; --to {to_stage} is refused"
+        )
+    return to_stage
+
+
 def check_twin_range(
     stage_ids: Sequence[str],
     from_stage: str | None,
@@ -28,35 +60,13 @@ def check_twin_range(
 
     if _EXECUTE not in stage_ids:
         raise ConfigError("--target-mode twin needs the execute stage")
-    first = _ADAPT if _ADAPT in stage_ids else _EXECUTE
-    if from_stage is None:
-        raise ConfigError(
-            f"--target-mode {TWIN} requires --from {first}"
-            + (f" or --from {_EXECUTE}" if first != _EXECUTE else "")
-            + " with --reuse"
-        )
-    position = stage_ids.index(from_stage) if from_stage in stage_ids else None
-    if (
-        position is None
-        or position < stage_ids.index(first)
-        or position > stage_ids.index(_EXECUTE)
-    ):
-        raise ConfigError(
-            f"--target-mode {TWIN} cannot start at '{from_stage}'; "
-            f"start at {first}" + (f" or {_EXECUTE}" if first != _EXECUTE else "")
-        )
+    _check_start(stage_ids, from_stage, _ADAPT if _ADAPT in stage_ids else _EXECUTE)
     if not reuse:
         raise ConfigError(
             f"--target-mode {TWIN} requires --reuse: "
             "it runs the packages of a saved run"
         )
-    if to_stage is None:
-        return _EXECUTE
-    if to_stage in stage_ids and stage_ids.index(to_stage) > stage_ids.index(_EXECUTE):
-        raise ConfigError(
-            f"--target-mode {TWIN} stops at {_EXECUTE}; --to {to_stage} is refused"
-        )
-    return to_stage
+    return _check_end(stage_ids, to_stage)
 
 
 def check_reuse_source(
