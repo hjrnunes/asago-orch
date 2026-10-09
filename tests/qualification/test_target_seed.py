@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import signal
+import subprocess
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -465,12 +466,20 @@ def _fake_target_root(tmp_path: Path) -> Path:
 
 def _start_seeded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seed: dict[str, Any]
-) -> tuple[SafeOnlyLifecycle, dict[str, Any], PlantedSeed]:
+) -> tuple[SafeOnlyLifecycle, dict[str, Any], PlantedSeed, list[list[str]]]:
+    launched: list[list[str]] = []
+
+    def popen(command: list[str], **options: Any) -> subprocess.Popen[bytes]:
+        launched.append(command)
+        return subprocess.Popen(command, **options)
+
     monkeypatch.setattr(
         safe_lifecycle,
         "start_safe_service",
         functools.partial(
-            safe_lifecycle.start_safe_service, port_probe=lambda _port: True
+            safe_lifecycle.start_safe_service,
+            port_probe=lambda _port: True,
+            popen=popen,
         ),
     )
     planted = planted_seed(json.dumps(seed).encode())
@@ -482,7 +491,7 @@ def _start_seeded(
         gateway_port=8321,
         seed=planted,
     )
-    return lifecycle, lifecycle.start("klarna", 8888), planted
+    return lifecycle, lifecycle.start("klarna", 8888), planted, launched
 
 
 def _stop(started: dict[str, Any]) -> None:
@@ -510,7 +519,7 @@ def test_a_started_target_confirms_or_refuses_the_seed_file_orch_wrote(
     code: str | None,
 ) -> None:
     seed = {**SEED, **extra}
-    lifecycle, started, planted = _start_seeded(monkeypatch, tmp_path, seed)
+    lifecycle, started, planted, launched = _start_seeded(monkeypatch, tmp_path, seed)
     try:
         outcome = lifecycle.seed_outcome("klarna", 8888)
     finally:
@@ -518,5 +527,7 @@ def test_a_started_target_confirms_or_refuses_the_seed_file_orch_wrote(
 
     seed_file = tmp_path / "state" / "klarna" / "target-seed.json"
     assert seed_file.read_bytes() == planted.content
-    assert "--seed-file" in started["identity"]["command"]
+    # A refusing target exits at once, so a later `ps` reads it as `<defunct>`.
+    [command] = launched
+    assert command[command.index("--seed-file") + 1] == str(seed_file)
     assert seed_failure_code(outcome, planted, domain="klarna") == code
