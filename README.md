@@ -131,6 +131,21 @@ idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
 avoid a network fetch. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
 
+To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
+
+```bash
+./scripts/setup-midojo.sh            # add --dry-run to print the commands only
+```
+
+The script reads `tools.midojo` from `config/projects.yaml` (repository, full
+revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
+`.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. Set
+`MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
+paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
+`default_tools` stays `[garak]`. The launcher feeds MiDojo's control plane from
+the MCP recording proxy for a `midojo` item and not for any other tool; see
+`docs/qualification.md`. Tests marked `midojo` skip without this interpreter.
+
 ## Commands
 
 Use `asago-orch <command> --help` for complete flags. Check the environment:
@@ -294,8 +309,11 @@ generate stage as before.
 The hub fingerprints each executed attempt from the stage id, unresolved
 command template plus stage arguments, read-stage output tree digests, and the
 owner repository's commit, dirty flag, and dirty-worktree diff digest. The
-`execute` fingerprint also includes the same state for the producer and target
-repositories, plus the configured tool revisions, because it runs their code. A
+`discover`, `adapt`, and `execute` fingerprints also include the same state for
+the repositories whose code the stage runs, plus the repository and revision of
+the tools the stage selects (`--tool`, else `default_tools`). A configured tool
+the stage does not select, such as `midojo` in a Garak run, does not change the
+fingerprint. A
 failed attempt also records its failure kind and exit code; per-item stages
 record the failed item ids and exit codes. Before execution, it scans
 `runs/*/stages/*/stage.json`; two matching failed or partial attempts block

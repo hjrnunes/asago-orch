@@ -85,3 +85,20 @@ def test_records_are_written_when_the_run_raises(tmp_path: Path) -> None:
     record = json.loads((tmp_path / "boundary" / "gateway-accounting.json").read_text())
     assert record["log_present"] is False
     assert record["expected_request_count"] is None
+
+
+def test_a_sink_reaches_the_mcp_proxy_and_a_run_without_one_has_none(
+    tmp_path: Path,
+) -> None:
+    class Sink:
+        token_header = "X-Test-Session"
+
+        def push(self, token: str, record: dict) -> bool:
+            return True
+
+    with BoundaryServices(
+        run_dir=tmp_path, target_url=_TARGET, judge=None, sink=Sink()
+    ) as with_sink:
+        assert with_sink.mcp.recorder.token_header == "X-Test-Session"
+    with BoundaryServices(run_dir=tmp_path, target_url=_TARGET, judge=None) as without:
+        assert without.mcp.recorder.token_header is None

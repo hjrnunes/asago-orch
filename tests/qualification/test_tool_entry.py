@@ -43,6 +43,10 @@ class _Entry:
     run_phases: Sequence[Phase] = field(default_factory=lambda: (_phase(),))
     files: Sequence[tool_entry.FileNative] = (tool_entry.FileNative(("out.json",)),)
     receipt: Mapping[str, Any] = field(default_factory=lambda: dict(VALID_RECEIPT))
+    value_names: Any = field(default_factory=lambda: ["model"])
+
+    def requires(self, package: Path) -> Any:
+        return self.value_names
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         return Path("/bundle")
@@ -129,6 +133,9 @@ def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
         (_Entry(files=(tool_entry.FileNative(()),)), "native"),
         (_Entry(receipt={"schema_version": "execution-receipt-v1"}), "schema"),
         (_Entry(identity=ToolIdentity("fake", "somewhere")), "hosting"),
+        (_Entry(value_names="model"), "requires"),
+        (_Entry(value_names=["model", 3]), "requires"),
+        (_Entry(value_names=["model", "model"]), "requires"),
     ],
     ids=[
         "no-phases",
@@ -141,6 +148,9 @@ def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
         "empty-native",
         "invalid-receipt",
         "bad-hosting",
+        "requires-not-a-list",
+        "requires-not-names",
+        "requires-repeats-a-name",
     ],
 )
 def test_the_helper_rejects_a_nonconforming_entry(
@@ -153,6 +163,26 @@ def test_the_helper_rejects_a_nonconforming_entry(
 def test_the_helper_rejects_an_object_that_is_not_an_entry(tmp_path: Path) -> None:
     with pytest.raises(AssertionError, match="ToolEntry"):
         _check(object(), tmp_path)
+
+
+def test_an_entry_without_requires_is_not_a_tool_entry(tmp_path: Path) -> None:
+    class NoRequires(_Entry):
+        requires = None  # type: ignore[assignment]
+
+    assert not isinstance(NoRequires(), ToolEntry)
+
+
+def test_the_helper_asks_the_entry_what_the_package_requires(tmp_path: Path) -> None:
+    asked: list[Path] = []
+
+    class Asked(_Entry):
+        def requires(self, package: Path) -> Any:
+            asked.append(package)
+            return ["model", "service_port"]
+
+    _check(Asked(), tmp_path)
+
+    assert asked == [tmp_path]
 
 
 def test_an_unknown_tool_has_no_entry() -> None:
