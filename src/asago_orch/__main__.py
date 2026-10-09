@@ -500,23 +500,7 @@ def command_run(args: argparse.Namespace) -> int:
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
-    stage_ids = [stage.id for stage in config.stages]
-    try:
-        if mode == TWIN:
-            args.to_stage = check_twin_range(
-                stage_ids, args.from_stage, args.to_stage, args.reuse
-            )
-        reuse_path, reused_from = _resolve_reuse(args)
-        if reuse_path is not None:
-            check_reuse_source(
-                stage_ids,
-                run_mode=mode,
-                source_mode=read_run(reuse_path).get("target_mode", SAFE),
-                source_id=reused_from,
-                from_stage=args.from_stage,
-            )
-    except ConfigError as exc:
-        raise SystemExit(f"error: {exc}") from exc
+    reuse_path, reused_from = _resolve_reuse_for_mode(args, config, mode)
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
@@ -575,6 +559,31 @@ def command_run(args: argparse.Namespace) -> int:
 
 def _stage_timeout(args: argparse.Namespace) -> float:
     return args.timeout or DEFAULT_STAGE_TIMEOUT
+
+
+def _resolve_reuse_for_mode(
+    args: argparse.Namespace, config, mode: str
+) -> tuple[Path | None, str | None]:
+    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
+
+    stage_ids = [stage.id for stage in config.stages]
+    try:
+        if mode == TWIN:
+            args.to_stage = check_twin_range(
+                stage_ids, args.from_stage, args.to_stage, args.reuse
+            )
+        reuse_path, reused_from = _resolve_reuse(args)
+        if reuse_path is not None:
+            check_reuse_source(
+                stage_ids,
+                run_mode=mode,
+                source_mode=read_run(reuse_path).get("target_mode", SAFE),
+                source_id=reused_from,
+                from_stage=args.from_stage,
+            )
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    return reuse_path, reused_from
 
 
 def _resolve_reuse(args: argparse.Namespace) -> tuple[Path | None, str | None]:
