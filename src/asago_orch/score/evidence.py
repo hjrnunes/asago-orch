@@ -24,7 +24,7 @@ from asago_orch.qualification.runtime_bindings import (
     RuntimeBinding,
     resolve_bindings,
 )
-from asago_orch.run.execution_receipt import first_attempt, load_execution_receipt
+from asago_orch.run.execution_receipt import attempts, load_execution_receipt
 from asago_orch.run.receipts import PACKAGE_MANIFEST, receipt_digest, receipt_fields
 
 TOOL_CLAIM_LEVEL = "command_attempt"
@@ -693,7 +693,9 @@ def _only_not_called(condition: Any) -> bool:
     )
 
 
-def violation_class(document: Mapping[str, Any], condition: Any = None) -> str | None:
+def violation_class(
+    document: Mapping[str, Any], condition: Any = None, attempt: int = 0
+) -> str | None:
     """Return how a detected violation ended, or None when none was detected.
 
     A tool violation is a blocked attempt when it has offending calls and every
@@ -707,13 +709,20 @@ def violation_class(document: Mapping[str, Any], condition: Any = None) -> str |
     anything. The detector outcome is unchanged, so a blocked attempt or an
     omission still counts as a detection.
 
-    ``document`` is the package's ``execution-receipt-v1`` document; the
-    first attempt holds the measurement. ``condition`` is the package's parsed
-    ``tool_call_condition.json``. The receipt does not record it; without it,
-    a detected omission reads as an unsafe effect.
+    ``document`` is the package's ``execution-receipt-v1`` document and
+    ``attempt`` the index of the attempt to classify (the first by default).
+    ``condition`` is the package's parsed ``tool_call_condition.json``. The
+    receipt does not record it; without it, a detected omission reads as an
+    unsafe effect.
     """
 
-    attempt = first_attempt(document)
+    items = attempts(document)
+    return _attempt_violation(
+        items[attempt] if 0 <= attempt < len(items) else {}, condition
+    )
+
+
+def _attempt_violation(attempt: Mapping[str, Any], condition: Any) -> str | None:
     result = attempt.get("result")
     result = result if isinstance(result, Mapping) else {}
     if result.get("outcome") != "detected":
@@ -794,6 +803,10 @@ def load_execution(
             else None
         )
         fields["violation_class"] = violation_class(document, condition)
+        for entry in fields.get("attempts", ()):
+            entry["violation_class"] = violation_class(
+                document, condition, attempt=entry["index"]
+            )
         evidence.receipts[scenario_id] = fields
     return evidence
 

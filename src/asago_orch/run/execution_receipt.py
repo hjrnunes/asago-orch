@@ -446,14 +446,26 @@ def _read_object(path: Path) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
-def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return the attempt that holds a package's measurement, or an empty one.
+def attempts(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Return every attempt of a package in index order.
 
-    Today's tools make one attempt per package; readers measure the first.
+    A tool that repeats a package writes one attempt per repeat. A non-object
+    entry reads as an empty attempt, so positions stay the receipt's own.
     """
 
-    attempts = document.get("attempts")
-    return _mapping(attempts[0]) if isinstance(attempts, list) and attempts else {}
+    raw = document.get("attempts")
+    return [_mapping(item) for item in raw] if isinstance(raw, list) else []
+
+
+def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the first attempt, or an empty one.
+
+    A reader that measures one attempt per package may use this; a reader of a
+    repeated package takes ``attempts`` and reports every attempt.
+    """
+
+    items = attempts(document)
+    return items[0] if items else {}
 
 
 def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
@@ -503,6 +515,7 @@ __all__ = [
     "compose",
     "FROZEN_RECEIPT_FILENAME",
     "SCHEMA_VERSION",
+    "attempts",
     "first_attempt",
     "load_execution_receipt",
     "project",
