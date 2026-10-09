@@ -486,3 +486,84 @@ def test_a_failed_turn_in_the_receipt_raises_turn_failed(
         None,
         error,
     ]
+
+
+def test_a_turn_without_a_request_or_response_is_recorded_empty() -> None:
+    receipt = _turns_receipt()
+    receipt["attempts"][0]["turns"] = [
+        {
+            "index": 0,
+            "request": {"messages": [{"role": "user", "content": "hi"}]},
+            "response": {"assistant_messages": ["hello"], "tool_call_indices": [0, 1]},
+        },
+        {"index": 1},
+    ]
+
+    evidence = garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+
+    assert evidence["turns"] == [
+        {
+            "position": 1,
+            "user_text": "hi",
+            "reply_text": "hello",
+            "tool_call_count": 2,
+            "response_status": "completed",
+            "generation_error_type": None,
+        },
+        {
+            "position": 2,
+            "user_text": None,
+            "reply_text": None,
+            "tool_call_count": 0,
+            "response_status": None,
+            "generation_error_type": None,
+        },
+    ]
+
+
+def test_a_failed_turn_drops_the_turns_the_receipt_shows_after_it() -> None:
+    receipt = _turns_receipt(
+        execution_status="failed", incomplete_reason="turn_failed:2"
+    )
+    receipt["attempts"][0]["turns"].append({"index": 2})
+
+    with pytest.raises(TurnFailed) as raised:
+        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=3)
+
+    assert [turn["position"] for turn in raised.value.turns] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason", "error"),
+    [
+        (
+            {"execution_status": "failed", "incomplete_reason": "no_finished_attempt"},
+            "no_finished_attempt",
+            "Boom",
+        ),
+        ({"execution_status": "failed"}, None, "Boom"),
+        ({"incomplete_reason": "other"}, "other", "Boom"),
+    ],
+)
+def test_a_refused_turns_receipt_carries_its_reason_and_error(
+    changes: dict[str, Any], reason: str | None, error: str
+) -> None:
+    receipt = _turns_receipt(**changes)
+    receipt["attempts"][0]["generation"]["error_type"] = "generation_failed:Boom"
+
+    with pytest.raises(garak_entry.GarakRunFailed) as raised:
+        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=3)
+
+    assert (raised.value.reason, raised.value.error_type) == (reason, error)
+
+
+def test_a_turns_receipt_without_an_attempt_carries_only_its_reason() -> None:
+    receipt = _turns_receipt(attempts=[], incomplete_reason="no_finished_attempt")
+
+    with pytest.raises(garak_entry.GarakRunFailed) as raised:
+        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+
+    assert (raised.value.reason, raised.value.error_type) == (
+        "no_finished_attempt",
+        None,
+    )
