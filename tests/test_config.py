@@ -532,6 +532,28 @@ def test_garak_tool_names_the_stage_that_needs_it(config: ProjectsConfig) -> Non
         unpinned.garak_tool("score")
 
 
+def test_tool_for_names_the_tool_and_the_stage_that_needs_it(
+    config: ProjectsConfig,
+) -> None:
+    other = dataclasses.replace(config.tools["garak"], key="other")
+    both = dataclasses.replace(config, tools={**config.tools, "other": other})
+
+    assert both.tool_for("other", "execute") is other
+    assert both.tool_for("garak", "execute") is config.tools["garak"]
+    with pytest.raises(ConfigError, match="^execute requires tools.nosuch in the"):
+        both.tool_for("nosuch", "execute")
+    incomplete = dataclasses.replace(
+        both, tools={"other": dataclasses.replace(other, checkout=None)}
+    )
+    with pytest.raises(ConfigError, match="^execute requires tools.other.checkout and"):
+        incomplete.tool_for("other", "execute")
+    unpinned = dataclasses.replace(
+        both, tools={"other": dataclasses.replace(other, revision="")}
+    )
+    with pytest.raises(ConfigError, match="^execute requires tools.other.revision$"):
+        unpinned.tool_for("other", "execute")
+
+
 def test_garak_paths_default_under_the_runtime_directory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

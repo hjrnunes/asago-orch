@@ -245,11 +245,13 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
             str(target.path),
             "--target-python",
             str(target.interpreter),
-            "--garak-checkout",
+            "--tool",
+            "garak",
+            "--tool-checkout",
             str(garak.checkout),
-            "--garak-python",
+            "--tool-python",
             str(garak.interpreter),
-            "--garak-revision",
+            "--tool-revision",
             "0" * 40,
             "--safe-gateway-port",
             str(config.safe_gateway_port),
@@ -531,8 +533,8 @@ def test_execute_uses_garak_environment_overrides(
     _runner(config, ledger, ("SCN-001",), calls).execute()
 
     argv = calls[0]
-    assert argv[argv.index("--garak-python") + 1] == str(override / "python")
-    assert argv[argv.index("--garak-checkout") + 1] == str(override / "checkout")
+    assert argv[argv.index("--tool-python") + 1] == str(override / "python")
+    assert argv[argv.index("--tool-checkout") + 1] == str(override / "checkout")
 
 
 def test_execute_plan_resolves_a_template_without_running(tmp_path: Path) -> None:

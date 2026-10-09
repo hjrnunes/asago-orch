@@ -10,9 +10,11 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from asago_orch.qualification.tool_entry import HOSTING_TOOL, ToolIdentity
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     compose,
+    load_execution_receipt,
     project,
     read_execution_receipt,
     write_execution_receipt,
@@ -720,3 +722,81 @@ def test_read_execution_receipt_returns_the_written_document(tmp_path: Path) -> 
     (tmp_path / EXECUTION_RECEIPT_FILENAME).write_text('{"a": 1}', encoding="utf-8")
 
     assert read_execution_receipt(tmp_path) == {"a": 1}
+
+
+_FAKE = ToolIdentity("fake", "orch_hosted")
+
+
+def test_project_names_the_tool_it_is_given() -> None:
+    frozen = _frozen()
+    frozen["service_revisions"] = {"garak": "g" * 40, "fake": "f" * 40}
+
+    document = project(frozen, package_id="SCN-001", tool=_FAKE)
+
+    assert document["tool"] == {
+        "id": "fake",
+        "revision": "f" * 40,
+        "adapter_revision": None,
+    }
+    assert document["target"]["mode"] == "orch_hosted"
+    assert _errors(document) == []
+
+
+def test_project_records_the_hosting_of_the_tool() -> None:
+    document = project(
+        _frozen(), package_id="SCN-001", tool=ToolIdentity("fake", HOSTING_TOOL)
+    )
+
+    assert document["target"]["mode"] == "tool_hosted"
+    assert _errors(document) == []
+
+
+def test_project_without_a_tool_is_the_garak_projection() -> None:
+    frozen = _frozen()
+    frozen["service_revisions"] = {"garak": "g" * 40, "fake": "f" * 40}
+
+    assert project(frozen, package_id="SCN-001") == project(
+        frozen, package_id="SCN-001", tool=ToolIdentity("garak", "orch_hosted")
+    )
+    assert project(frozen, package_id="SCN-001")["tool"]["revision"] == "g" * 40
+
+
+def test_a_tool_with_no_recorded_revision_projects_a_null_revision() -> None:
+    frozen = _frozen()
+    frozen["service_revisions"] = {"garak": "g" * 40}
+
+    document = project(frozen, package_id="SCN-001", tool=_FAKE)
+
+    assert document["tool"]["revision"] is None
+    assert _errors(document) == []
+
+
+def test_a_launcher_that_wrote_no_adapter_receipt_yields_a_failed_valid_receipt(
+    tmp_path: Path,
+) -> None:
+    frozen = {
+        "status": "failed",
+        "runtime_status": "failed",
+        "incomplete_reason": "tool_not_ready",
+        "package_digest": _DIGEST,
+        "service_revisions": {"fake": "f" * 40},
+    }
+    (tmp_path / "receipt.json").write_text(json.dumps(frozen), encoding="utf-8")
+
+    written = write_execution_receipt(tmp_path, tool=_FAKE)
+    document = json.loads(written.read_text(encoding="utf-8"))
+
+    assert document["tool"]["id"] == "fake"
+    assert document["tool"]["revision"] == "f" * 40
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == "tool_not_ready"
+    assert _errors(document) == []
+
+
+def test_load_projects_the_receipt_for_the_tool_it_is_given(tmp_path: Path) -> None:
+    frozen = _frozen()
+    frozen["service_revisions"] = {"fake": "f" * 40}
+    (tmp_path / "receipt.json").write_text(json.dumps(frozen), encoding="utf-8")
+
+    assert load_execution_receipt(tmp_path, tool=_FAKE)["tool"]["id"] == "fake"
+    assert load_execution_receipt(tmp_path)["tool"]["id"] == "garak"

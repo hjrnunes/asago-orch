@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -77,17 +78,12 @@ from .garak_child import (
 )
 from .garak_detection import driver_name
 from .garak_entry import (
-    ADAPTER,
     GARAK_LOG,
     GARAK_STATUS,
     GARAK_STDERR,
     GARAK_STDOUT,
     VALUES,
-    GarakEntry,
     GarakRunFailed,
-    adapter_values,
-    generation_evidence,
-    turns_evidence,
 )
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
@@ -101,6 +97,10 @@ from .safe_lifecycle import (
     select_free_port,
     validate_port,
 )
+from .tool_entry import EntryContext, make_entry
+from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
+from .tool_runner import run_tool
+from .tool_values import ValuesContext, values_for
 
 HERE = Path(__file__).resolve().parent
 ROOT = orch_root()
@@ -143,9 +143,10 @@ class PreServiceRequest:
     profiles_file: Path
     target_root: Path
     target_python: Path
-    garak_checkout: Path
-    garak_python: Path
-    garak_revision: str
+    tool: str
+    tool_checkout: Path
+    tool_python: Path
+    tool_revision: str
     gateway_port: int
     target_port: int
     gateway_port_explicit: bool
@@ -175,8 +176,8 @@ class PreServiceValidation:
     port_probes: dict[int, bool]
 
 
-def configured_garak_revision() -> str:
-    """Return ``tools.garak.revision`` from the projects configuration.
+def configured_tool_revision(tool_id: str) -> str:
+    """Return ``tools.<tool_id>.revision`` from the projects configuration.
 
     The local overlay ``config/projects.local.yaml`` may point it at another
     checkout.
@@ -184,10 +185,10 @@ def configured_garak_revision() -> str:
 
     from asago_orch.config import load_config
 
-    revision = load_config(overrides=os.environ).tools["garak"].revision
-    if not revision:
-        raise ValueError("projects configuration sets no tools.garak.revision")
-    return revision
+    tool = load_config(overrides=os.environ).tools.get(tool_id)
+    if tool is None or not tool.revision:
+        raise ValueError(f"projects configuration sets no tools.{tool_id}.revision")
+    return tool.revision
 
 
 def configured_read_only_operations(target: str) -> frozenset[str]:
@@ -346,14 +347,14 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         "gateway_config": gateway_config,
         "target_python": request.target_python,
         "profiles_file": request.profiles_file,
-        "garak_python": request.garak_python,
-        "garak_checkout": request.garak_checkout,
+        f"{request.tool}_python": request.tool_python,
+        f"{request.tool}_checkout": request.tool_checkout,
     }
     availability = {
         name: {"path": str(path), "present": path.exists()}
         for name, path in paths.items()
     }
-    _require_runtime_paths(paths, availability)
+    _require_runtime_paths(paths, availability, request.tool)
     try:
         render_safe_gateway_config(
             gateway_config,
@@ -366,12 +367,13 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         ) from None
     availability["gateway_config"]["readable"] = True
     availability["gateway_config"]["safe_config_valid"] = True
-    revision = git_revision(request.garak_checkout)
-    if revision != request.garak_revision:
+    revision = git_revision(request.tool_checkout)
+    if revision != request.tool_revision:
         raise ValueError(
-            "local Garak checkout does not match the required pinned revision"
+            f"local {request.tool.capitalize()} checkout does not match the "
+            "required pinned revision"
         )
-    availability["garak_revision"] = {
+    availability[f"{request.tool}_revision"] = {
         "value": revision,
         "matches_pin": True,
     }
@@ -379,7 +381,7 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
 
 
 def _require_runtime_paths(
-    paths: dict[str, Path], availability: dict[str, dict[str, Any]]
+    paths: dict[str, Path], availability: dict[str, dict[str, Any]], tool: str
 ) -> None:
     if not paths["target_root"].is_dir():
         raise FileNotFoundError("required target root is missing or not a directory")
@@ -388,7 +390,7 @@ def _require_runtime_paths(
     missing = [name for name, item in availability.items() if not item["present"]]
     if missing:
         raise FileNotFoundError(f"required local runtime paths are missing: {missing}")
-    for name in ("target_python", "garak_python"):
+    for name in ("target_python", f"{tool}_python"):
         if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
             raise FileNotFoundError(f"{name} is not an executable file path")
 
@@ -417,9 +419,10 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         profiles_file=args.profiles_file,
         target_root=args.target_root,
         target_python=args.target_python,
-        garak_checkout=args.garak_checkout,
-        garak_python=args.garak_python,
-        garak_revision=args.garak_revision or configured_garak_revision(),
+        tool=args.tool,
+        tool_checkout=args.tool_checkout,
+        tool_python=args.tool_python,
+        tool_revision=args.tool_revision or configured_tool_revision(args.tool),
         gateway_port=gateway_port,
         target_port=target_port,
         gateway_port_explicit=args.gateway_port is not None,
@@ -713,19 +716,6 @@ def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) 
     return 1
 
 
-def _generation_transport(garak_revision: str) -> dict[str, Any]:
-    return {
-        "client": "pinned-garak-openai-responses",
-        "garak_revision": garak_revision,
-        "gateway_responses_request_count": 1,
-        "upstream_model_request_count": "not separately observable",
-        "sdk_retries": 0,
-        "garak_retries": 0,
-        "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
-        "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
-    }
-
-
 def _judge_facts(detection: Any) -> dict[str, Any]:
     rubric = detection.get("judge_rubric") if isinstance(detection, dict) else None
     facts = rubric.get("runtime_facts") if isinstance(rubric, dict) else None
@@ -751,7 +741,6 @@ class _LiveRunCapture:
         self.route = validation.route
         self.profile = validation.profile
         self.allowed_tools = validation.allowed_tools
-        self.garak_revision = validation.request.garak_revision
         self.model = validation.request.model
         self.target_url = target_url
         self.capture_dir = run_dir / "generation_capture"
@@ -759,13 +748,18 @@ class _LiveRunCapture:
         self.mcp_capture_root = run_dir / "mcp_capture"
         self.mcp_capture_root.mkdir(mode=0o700)
         self.detection_dir = run_dir / "detection_capture"
-        self.entry = GarakEntry(
-            adapter=Path(args.adapter),
-            tool_python=Path(args.garak_python),
-            tool_revision=self.garak_revision,
-            adapter_revision=getattr(args, "adapter_revision", None),
-            work=self.capture_dir,
-            template=getattr(args, "template", None),
+        self.entry = make_entry(
+            validation.request.tool,
+            EntryContext(
+                adapter=Path(args.adapter),
+                adapter_revision=getattr(args, "adapter_revision", None),
+                tool_python=Path(args.tool_python),
+                tool_checkout=Path(args.tool_checkout),
+                tool_revision=validation.request.tool_revision,
+                work=self.capture_dir,
+                run_timeout_s=GENERATION_PROCESS_TIMEOUT_SECONDS,
+                template=getattr(args, "template", None),
+            ),
         )
         self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
@@ -831,22 +825,31 @@ class _LiveRunCapture:
         return value
 
     def _values(self, request: GenerationRequest) -> dict[str, Any]:
-        return adapter_values(
-            request.stimulus,
-            gateway_url=request.model_url,
-            mcp_url=self.boundary.tool_url,
-            allowed_tools=self.allowed_tools,
-            model=self.model,
-            judge_url=self.boundary.judge_url,
-            judge_model=self.profile["model"],
-            judge_runtime_facts=_judge_facts(request.detection),
-            judge_turns=self.route.judge_turns,
+        used = {request.target_port, request.gateway_port}
+        used.update(
+            urlsplit(url).port
+            for url in (self.boundary.tool_url, self.boundary.judge_url)
+        )
+        return values_for(
+            self.entry.requires(self.package_dir),
+            ValuesContext(
+                stimulus=request.stimulus,
+                gateway_url=request.model_url,
+                mcp_url=self.boundary.tool_url,
+                allowed_tools=self.allowed_tools,
+                model=self.model,
+                judge_url=self.boundary.judge_url,
+                judge_model=self.profile["model"],
+                judge_runtime_facts=_judge_facts(request.detection),
+                judge_turns=self.route.judge_turns,
+                service_port=lambda: select_free_port(
+                    excluded={port for port in used if port is not None}
+                ),
+            ),
         )
 
     def _environment(self) -> dict[str, str]:
-        environment = child_environment(
-            self.profile["api_key"], garak_log=self.capture_dir / GARAK_LOG
-        )
+        environment = self.entry.environment(child_environment(self.profile["api_key"]))
         # Garak's judge client sends this placeholder to the judge proxy,
         # which holds the judge key.
         environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
@@ -857,10 +860,12 @@ class _LiveRunCapture:
             raise RuntimeError("fresh generation allowance already consumed")
         self.generation_capture["values"] = str(self.capture_dir / VALUES)
         self.entry.build(self.package_dir, self._values(request))
-        returncode = self.entry.generate(
-            environment=self._environment(),
-            timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
+        outcome = run_tool(
+            self.entry, self.capture_dir, environment=self._environment()
         )
+        if outcome.reason is not None:
+            raise ToolRunFailed(outcome.reason, None)
+        returncode = outcome.returncode
         self.generation_capture["garak_returncode"] = returncode
         document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
         self.parsed = document
@@ -868,18 +873,29 @@ class _LiveRunCapture:
             self.capture_dir / PARSED_RECEIPT
         )
         if returncode != 0:
-            raise GarakRunFailed(f"garak_exit:{returncode}", None)
-        transport = _generation_transport(self.garak_revision)
-        evidence = (
-            turns_evidence(
-                document,
-                request.stimulus,
-                transport=transport,
-                planned=self.route.max_generations,
+            failed = (
+                GarakRunFailed
+                if self.entry.identity.tool_id == "garak"
+                else ToolRunFailed
             )
-            if self.route.stimulus_mode == SEQUENTIAL_MODE
-            else generation_evidence(document, request.stimulus, transport=transport)
-        )
+            raise failed(f"{self.entry.identity.tool_id}_exit:{returncode}", None)
+        transport = self.entry.transport()
+        try:
+            evidence = (
+                turns_evidence(
+                    document,
+                    request.stimulus,
+                    transport=transport,
+                    planned=self.route.max_generations,
+                )
+                if self.route.stimulus_mode == SEQUENTIAL_MODE
+                else generation_evidence(
+                    document, request.stimulus, transport=transport
+                )
+            )
+        except ToolRunFailed as exc:
+            # The failure text and type name reach the receipt's runtime_failure.
+            raise GarakRunFailed(exc.reason, exc.error_type) from None
         if self.route.observation_level == "reply":
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
         self._write_detections(evidence["detections"])
@@ -906,7 +922,7 @@ class _LiveRunCapture:
         """
 
         if self.parsed is None:
-            write_execution_receipt(run_dir)
+            write_execution_receipt(run_dir, tool=self.entry.identity)
             return
         parsed = self.entry.parse(self.capture_dir / RECORDED_RECEIPT, records=run_dir)
         document = compose(parsed, receipt, run_dir, parsed_dir=self.capture_dir)
@@ -979,7 +995,7 @@ def _launcher_controls(
         "package_digest": package.digest,
         "profile_alias": args.profile,
         "model": request.model,
-        "garak_revision": request.garak_revision,
+        f"{request.tool}_revision": request.tool_revision,
         "detection": {"driver": driver_name(route.observation_level)},
         "route": _route_record(route),
         "generation_allowed_tools": validation.allowed_tools,
@@ -1034,7 +1050,7 @@ def _execute(
         service_revisions={
             "downstream": git_revision(ROOT),
             "mini_agents": git_revision(args.target_root),
-            "garak": request.garak_revision,
+            request.tool: request.tool_revision,
         },
         port_probes=dict(validation.port_probes),
     )
@@ -1069,7 +1085,7 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
-    args.adapter, args.adapter_revision = configured_adapter()
+    args.adapter, args.adapter_revision = configured_adapter(request.tool)
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=target_url,
@@ -1103,15 +1119,16 @@ def _run(args: argparse.Namespace) -> int:
     return 0 if status == "completed" else 1
 
 
-def configured_adapter() -> tuple[Path, str | None]:
-    """Return the consumer's Garak adapter and the consumer's commit.
+def configured_adapter(tool_id: str) -> tuple[Path, str | None]:
+    """Return the consumer's adapter for a tool and the consumer's commit.
 
-    The adapter is the ``asago-bundle-garak`` script beside the consumer's
-    configured interpreter (``config/projects.yaml``, ``repositories.consumer``).
+    The adapter is the executable ``tools.<tool_id>.adapter`` names
+    (``config/projects.yaml``), resolved beside the consumer's configured
+    interpreter (``repositories.consumer``).
     """
 
-    consumer = load_config(overrides=os.environ).repository("consumer")
-    return consumer.interpreter.parent / ADAPTER, git_revision(consumer.path)
+    config = load_config(overrides=os.environ)
+    return config.adapter_for(tool_id), git_revision(config.repository("consumer").path)
 
 
 def finish_package(
@@ -1203,12 +1220,17 @@ def _arguments() -> argparse.ArgumentParser:
         help="Pin the loopback target MCP port; otherwise choose a free port.",
     )
     parser.add_argument("--target-python", type=Path, required=True)
-    parser.add_argument("--garak-checkout", type=Path, required=True)
-    parser.add_argument("--garak-python", type=Path, required=True)
     parser.add_argument(
-        "--garak-revision",
+        "--tool",
+        required=True,
+        help="The tool to run, as a key of tools in the projects configuration.",
+    )
+    parser.add_argument("--tool-checkout", type=Path, required=True)
+    parser.add_argument("--tool-python", type=Path, required=True)
+    parser.add_argument(
+        "--tool-revision",
         default=None,
-        help="Required Garak checkout commit; defaults to tools.garak.revision.",
+        help="Required tool checkout commit; defaults to tools.<tool>.revision.",
     )
     return parser
 

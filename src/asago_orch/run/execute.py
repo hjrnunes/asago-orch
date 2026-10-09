@@ -18,17 +18,22 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import (
+    DEFAULT_TOOL,
     TARGET_MODE_TOOL_HOSTED,
     ConfigError,
     ProjectsConfig,
     Stage,
     TargetBundle,
 )
+from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
     GAP_FILENAME,
     template_dir,
+)
+from asago_orch.run.adapt import (
+    SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME,
 )
 from asago_orch.run.discover import _setting
 from asago_orch.run.execution_receipt import (
@@ -60,6 +65,16 @@ _PLAN_ITEM = "<SCN-ID>"
 
 
 @dataclass(frozen=True)
+class ToolSettings:
+    """The chosen tool's runtime: interpreter, source checkout, pinned revision."""
+
+    tool: str
+    python: Path
+    checkout: Path
+    revision: str
+
+
+@dataclass(frozen=True)
 class ExecuteSettings:
     """Resolved paths and limits shared by every package invocation."""
 
@@ -71,9 +86,7 @@ class ExecuteSettings:
     profiles_file: Path
     target_root: Path
     target_python: Path
-    garak_checkout: Path
-    garak_python: Path
-    garak_revision: str
+    tool_settings: ToolSettings
     item_timeout_s: float
     safe_gateway_port: int
     gateway_config_name: str
@@ -124,8 +137,14 @@ class ExecuteRunner(StageDefaults):
         settings = self.settings(stage)
         return {"profile": (settings.profile, settings.profiles_file)}
 
-    def settings(self, stage: Stage) -> ExecuteSettings:
-        """Resolve every configured path without checking tool presence."""
+    def settings(
+        self, stage: Stage, ledger: RunRecord | None = None
+    ) -> ExecuteSettings:
+        """Resolve every configured path without checking tool presence.
+
+        With a ledger, a run that read adapt takes its tool from the adapt
+        record; without one, from the run's tool selection.
+        """
 
         if self.extra_argv:
             raise ConfigError("execute stage accepts no --stage-arg values")
@@ -136,7 +155,8 @@ class ExecuteRunner(StageDefaults):
         orch = self.config.repository("orch")
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
-        garak = self.config.garak_tool("execute")
+        adapted = self._adapted_tool(ledger) if _ADAPT_STAGE in stage.reads else None
+        chosen = self.config.tool_for(adapted or DEFAULT_TOOL, "execute")
         options = stage.settings
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
@@ -161,21 +181,41 @@ class ExecuteRunner(StageDefaults):
             ),
             target_root=target_repository.path,
             target_python=target_repository.interpreter,
-            garak_checkout=garak.checkout,
-            garak_python=garak.interpreter,
-            garak_revision=garak.revision,
+            tool_settings=ToolSettings(
+                tool=chosen.key,
+                python=chosen.interpreter,
+                checkout=chosen.checkout,
+                revision=chosen.revision,
+            ),
             item_timeout_s=timeout,
             safe_gateway_port=self.config.safe_gateway_port,
             gateway_config_name=self.config.gateway_config_name,
             generation_model=self.config.generation_model,
             judge_turns=judge_turns,
-            tool=self._adapted_tool() if _ADAPT_STAGE in stage.reads else None,
+            tool=adapted,
         )
 
-    def _adapted_tool(self) -> str:
-        """Return the one tool whose adapt output execute runs, or raise."""
+    def _adapted_tool(self, ledger: RunRecord | None) -> str:
+        """Return the one tool whose adapt output execute runs, or raise.
 
-        tools = tuple(dict.fromkeys(self.tools)) or self.config.select_tools(())
+        The adapt record names the tool adapt compiled for; a CLI selection
+        is the fallback when no record exists and must agree when one does.
+        """
+
+        selected = tuple(dict.fromkeys(self.tools))
+        recorded = _recorded_tools(ledger)
+        if recorded is None:
+            tools = selected or self.config.select_tools(())
+        elif len(recorded) != 1:
+            named = ", ".join(recorded) or "none"
+            raise ConfigError(f"execute runs one tool; the adapt record names {named}")
+        elif selected and selected != recorded:
+            raise ConfigError(
+                f"the adapt record names '{recorded[0]}' but the run selects "
+                f"'{', '.join(selected)}'"
+            )
+        else:
+            tools = recorded
         if len(tools) != 1:
             named = ", ".join(tools) or "none"
             raise ConfigError(f"execute runs one tool; the run selects {named}")
@@ -218,12 +258,14 @@ class ExecuteRunner(StageDefaults):
             str(settings.target_root),
             "--target-python",
             str(settings.target_python),
-            "--garak-checkout",
-            str(settings.garak_checkout),
-            "--garak-python",
-            str(settings.garak_python),
-            "--garak-revision",
-            settings.garak_revision,
+            "--tool",
+            settings.tool_settings.tool,
+            "--tool-checkout",
+            str(settings.tool_settings.checkout),
+            "--tool-python",
+            str(settings.tool_settings.python),
+            "--tool-revision",
+            settings.tool_settings.revision,
             "--safe-gateway-port",
             str(settings.safe_gateway_port),
             "--gateway-config-name",
@@ -242,7 +284,7 @@ class ExecuteRunner(StageDefaults):
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         """Return the per-package command template; packages are not known yet."""
 
-        settings = self.settings(stage)
+        settings = self.settings(stage, ledger)
         template = self.item_argv(
             settings,
             _author_output(ledger).absolute() / _PLAN_ITEM,
@@ -277,10 +319,10 @@ class ExecuteRunner(StageDefaults):
     def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
         """Execute every package, continuing after item failures."""
 
-        settings = self.settings(stage)
-        garak = self.config.tools["garak"]
-        garak.require()
-        garak.require_checkout()
+        settings = self.settings(stage, ledger)
+        chosen = self.config.tools[settings.tool_settings.tool]
+        chosen.require()
+        chosen.require_checkout()
 
         output_dir = ledger.stage_output_dir(stage.id)
         packages = self.packages(_author_output(ledger).resolve())
@@ -391,7 +433,10 @@ class ExecuteRunner(StageDefaults):
         # The launcher writes the execution receipt; a launcher that stopped
         # before writing one leaves its receipt.json to project.
         if read_execution_receipt(run_dir) is None:
-            write_execution_receipt(run_dir)
+            write_execution_receipt(
+                run_dir,
+                tool=ToolIdentity(settings.tool_settings.tool, HOSTING_ORCH),
+            )
         record.update(classify(run_dir, exit_code))
         return record
 
@@ -451,6 +496,23 @@ def _author_output(ledger: RunRecord) -> Path:
 
 def _adapt_output(ledger: RunRecord) -> Path:
     return ledger.stage_dir(_ADAPT_STAGE) / "output"
+
+
+def _recorded_tools(ledger: RunRecord | None) -> tuple[str, ...] | None:
+    """Return the tools the adapt record names, or None when it is unreadable."""
+
+    if ledger is None:
+        return None
+    try:
+        record = json.loads(
+            (_adapt_output(ledger) / ADAPT_SUMMARY_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    tools = record.get("tools") if isinstance(record, dict) else None
+    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+        return None
+    return tuple(tools)
 
 
 def _read_gap(template: Path) -> dict[str, Any] | None:
@@ -531,6 +593,7 @@ make_execute_runner = ExecuteRunner
 __all__ = [
     "ExecuteRunner",
     "ExecuteSettings",
+    "ToolSettings",
     "SUMMARY_FILENAME",
     "make_execute_runner",
 ]
