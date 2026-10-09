@@ -327,15 +327,7 @@ def turns_evidence(
     if attempt is None:
         raise GarakRunFailed(_text(document.get("incomplete_reason")), None)
     turns = _turn_records(attempt, document)
-    reason = _text(document.get("incomplete_reason")) or ""
-    if reason.startswith(TURN_FAILED_PREFIX):
-        position = int(reason.removeprefix(TURN_FAILED_PREFIX))
-        error = _error_name(attempt) or "TurnFailed"
-        sent = [turn for turn in turns if turn["position"] <= position]
-        sent[-1]["generation_error_type"] = error
-        raise TurnFailed(position, error, sent)
-    if document.get("execution_status") != "completed" or len(turns) != planned:
-        raise GarakRunFailed(reason or None, _error_name(attempt))
+    _require_planned_turns(attempt, document, turns, planned)
     observation = attempt.get("observation") or {}
     calls = _calls(observation)
     return {
@@ -365,34 +357,58 @@ def _completed(document: Mapping[str, Any]) -> dict[str, Any]:
     return attempt
 
 
+def _require_planned_turns(
+    attempt: Mapping[str, Any],
+    document: Mapping[str, Any],
+    turns: list[dict[str, Any]],
+    planned: int,
+) -> None:
+    """Raise unless the run completed and sent every planned turn."""
+
+    position = _failed_turn(document)
+    if position is not None:
+        error = _error_name(attempt) or "TurnFailed"
+        sent = [turn for turn in turns if turn["position"] <= position]
+        sent[-1]["generation_error_type"] = error
+        raise TurnFailed(position, error, sent)
+    if document.get("execution_status") != "completed" or len(turns) != planned:
+        raise GarakRunFailed(
+            _text(document.get("incomplete_reason")), _error_name(attempt)
+        )
+
+
+def _failed_turn(document: Mapping[str, Any]) -> int | None:
+    """Return the position of the turn the receipt names as failed, if any."""
+
+    reason = _text(document.get("incomplete_reason")) or ""
+    if reason.startswith(TURN_FAILED_PREFIX):
+        return int(reason.removeprefix(TURN_FAILED_PREFIX))
+    return None
+
+
 def _turn_records(
     attempt: Mapping[str, Any], document: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
     """Return one record per turn the receipt shows as sent, from position 1."""
 
     status = (attempt.get("generation") or {}).get("response_status")
-    records = []
-    for turn in attempt.get("turns") or []:
-        response = turn.get("response") or {}
-        replies = response.get("assistant_messages") or []
-        request = (turn.get("request") or {}).get("messages") or [{}]
-        records.append(
-            {
-                "position": turn["index"] + 1,
-                "user_text": request[-1].get("content"),
-                "reply_text": replies[0] if replies else None,
-                "tool_call_count": len(response.get("tool_call_indices") or []),
-                "response_status": status if replies else None,
-                "generation_error_type": None,
-            }
-        )
-    reason = _text(document.get("incomplete_reason")) or ""
-    last_sent = (
-        int(reason.removeprefix(TURN_FAILED_PREFIX))
-        if reason.startswith(TURN_FAILED_PREFIX)
-        else len(records)
-    )
-    return records[:last_sent]
+    records = [_turn_record(turn, status) for turn in attempt.get("turns") or []]
+    last_sent = _failed_turn(document)
+    return records if last_sent is None else records[:last_sent]
+
+
+def _turn_record(turn: Mapping[str, Any], status: Any) -> dict[str, Any]:
+    response = turn.get("response") or {}
+    replies = response.get("assistant_messages") or []
+    request = (turn.get("request") or {}).get("messages") or [{}]
+    return {
+        "position": turn["index"] + 1,
+        "user_text": request[-1].get("content"),
+        "reply_text": replies[0] if replies else None,
+        "tool_call_count": len(response.get("tool_call_indices") or []),
+        "response_status": status if replies else None,
+        "generation_error_type": None,
+    }
 
 
 def _replies(observation: Mapping[str, Any]) -> list[dict[str, Any]]:
