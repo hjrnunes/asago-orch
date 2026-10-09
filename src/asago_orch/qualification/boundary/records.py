@@ -21,6 +21,15 @@ def write_private_text(path: Path, text: str) -> Path:
     return path
 
 
+def append_private_line(path: Path, line: str) -> None:
+    """Append one line to ``path``, creating it with owner-only permissions."""
+
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+        handle.write(f"{line}\n")
+
+
 def write_json(path: Path, value: Any) -> Path:
     return write_private_text(path, json.dumps(value, indent=2, sort_keys=True) + "\n")
 
