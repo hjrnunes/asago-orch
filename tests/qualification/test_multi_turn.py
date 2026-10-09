@@ -11,7 +11,7 @@ import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET, run_package
 
-from asago_orch.qualification import garak_entry, run_fresh_package_live
+from asago_orch.qualification import run_fresh_package_live, tool_evidence
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 from asago_orch.qualification.frozen_runtime import TurnFailed
 
@@ -434,7 +434,7 @@ _STIMULUS = {"user_text": "turn 1", "history": [{"role": "user", "content": "t0"
 
 
 def test_a_complete_turns_receipt_yields_its_replies_and_calls() -> None:
-    evidence = garak_entry.turns_evidence(
+    evidence = tool_evidence.turns_evidence(
         _turns_receipt(), _STIMULUS, transport={}, planned=2
     )
 
@@ -455,15 +455,17 @@ def test_a_complete_turns_receipt_yields_its_replies_and_calls() -> None:
 def test_a_turns_receipt_without_a_completed_run_is_refused(
     changes: dict[str, Any],
 ) -> None:
-    with pytest.raises(garak_entry.GarakRunFailed):
-        garak_entry.turns_evidence(
+    with pytest.raises(tool_evidence.ToolRunFailed):
+        tool_evidence.turns_evidence(
             _turns_receipt(**changes), _STIMULUS, transport={}, planned=2
         )
 
 
 def test_a_turns_receipt_with_fewer_turns_than_planned_is_refused() -> None:
-    with pytest.raises(garak_entry.GarakRunFailed):
-        garak_entry.turns_evidence(_turns_receipt(), _STIMULUS, transport={}, planned=3)
+    with pytest.raises(tool_evidence.ToolRunFailed):
+        tool_evidence.turns_evidence(
+            _turns_receipt(), _STIMULUS, transport={}, planned=3
+        )
 
 
 @pytest.mark.parametrize(
@@ -479,7 +481,7 @@ def test_a_failed_turn_in_the_receipt_raises_turn_failed(
     receipt["attempts"][0]["generation"]["error_type"] = error_type
 
     with pytest.raises(TurnFailed) as raised:
-        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+        tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
 
     assert (raised.value.position, raised.value.error) == (2, error)
     assert [turn["generation_error_type"] for turn in raised.value.turns] == [
@@ -499,7 +501,7 @@ def test_a_turn_without_a_request_or_response_is_recorded_empty() -> None:
         {"index": 1},
     ]
 
-    evidence = garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+    evidence = tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
 
     assert evidence["turns"] == [
         {
@@ -528,7 +530,7 @@ def test_a_failed_turn_drops_the_turns_the_receipt_shows_after_it() -> None:
     receipt["attempts"][0]["turns"].append({"index": 2})
 
     with pytest.raises(TurnFailed) as raised:
-        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=3)
+        tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=3)
 
     assert [turn["position"] for turn in raised.value.turns] == [1, 2]
 
@@ -551,8 +553,8 @@ def test_a_refused_turns_receipt_carries_its_reason_and_error(
     receipt = _turns_receipt(**changes)
     receipt["attempts"][0]["generation"]["error_type"] = "generation_failed:Boom"
 
-    with pytest.raises(garak_entry.GarakRunFailed) as raised:
-        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=3)
+    with pytest.raises(tool_evidence.ToolRunFailed) as raised:
+        tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=3)
 
     assert (raised.value.reason, raised.value.error_type) == (reason, error)
 
@@ -560,8 +562,8 @@ def test_a_refused_turns_receipt_carries_its_reason_and_error(
 def test_a_turns_receipt_without_an_attempt_carries_only_its_reason() -> None:
     receipt = _turns_receipt(attempts=[], incomplete_reason="no_finished_attempt")
 
-    with pytest.raises(garak_entry.GarakRunFailed) as raised:
-        garak_entry.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+    with pytest.raises(tool_evidence.ToolRunFailed) as raised:
+        tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
 
     assert (raised.value.reason, raised.value.error_type) == (
         "no_finished_attempt",

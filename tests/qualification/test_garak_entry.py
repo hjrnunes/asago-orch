@@ -9,12 +9,21 @@ from typing import Any
 
 import pytest
 
-from asago_orch.qualification import garak_entry
+from asago_orch.qualification import garak_entry, tool_evidence
 from asago_orch.qualification.garak_entry import (
     AdapterFailed,
     GarakEntry,
     GarakRunFailed,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
+
+
+def test_garak_run_failed_keeps_the_text_the_receipt_records() -> None:
+    failure = GarakRunFailed("garak_exit:1", None)
+
+    assert isinstance(failure, ToolRunFailed)
+    assert str(failure) == "Garak run did not complete: garak_exit:1"
+    assert (failure.reason, failure.error_type) == ("garak_exit:1", None)
 
 
 class _Runner:
@@ -222,7 +231,7 @@ def _receipt(**changes: Any) -> dict[str, Any]:
 
 
 def test_generation_evidence_reads_the_completed_attempt() -> None:
-    evidence = garak_entry.generation_evidence(
+    evidence = tool_evidence.generation_evidence(
         _receipt(), {"user_text": "go"}, transport={"garak_revision": "r"}
     )
 
@@ -270,8 +279,8 @@ def test_generation_evidence_reads_the_completed_attempt() -> None:
 def test_generation_evidence_refuses_a_run_that_did_not_complete(
     changes: dict[str, Any], reason: str | None, error_type: str | None
 ) -> None:
-    with pytest.raises(GarakRunFailed) as raised:
-        garak_entry.generation_evidence(
+    with pytest.raises(ToolRunFailed) as raised:
+        tool_evidence.generation_evidence(
             _receipt(**changes), {"user_text": "go"}, transport={}
         )
 
@@ -284,8 +293,8 @@ def test_a_failed_attempt_names_its_error_without_the_prefix() -> None:
         "generation_failed:BadRequestError"
     )
 
-    with pytest.raises(GarakRunFailed) as raised:
-        garak_entry.generation_evidence(document, {"user_text": "go"}, transport={})
+    with pytest.raises(ToolRunFailed) as raised:
+        tool_evidence.generation_evidence(document, {"user_text": "go"}, transport={})
 
     assert raised.value.error_type == "BadRequestError"
 
@@ -297,14 +306,14 @@ def test_a_failed_attempt_names_its_error_without_the_prefix() -> None:
 def test_judge_request_count_is_zero_without_a_counted_judge(
     judge: Any, count: int
 ) -> None:
-    assert garak_entry.judge_request_count({"judge": judge}) == count
+    assert tool_evidence.judge_request_count({"judge": judge}) == count
 
 
 def test_a_judge_that_made_no_request_records_no_request() -> None:
     attempt = _receipt()["attempts"][0]
     attempt["judge"] = None
 
-    (record,) = garak_entry.detection_records(attempt)
+    (record,) = tool_evidence.detection_records(attempt)
 
     assert record["request"] is None
     assert record["results"]["verdict"] is None
