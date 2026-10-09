@@ -100,6 +100,7 @@ from .safe_lifecycle import (
     validate_port,
 )
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
+from .tool_runner import run_tool
 from .tool_values import ValuesContext, values_for
 
 HERE = Path(__file__).resolve().parent
@@ -853,10 +854,12 @@ class _LiveRunCapture:
             raise RuntimeError("fresh generation allowance already consumed")
         self.generation_capture["values"] = str(self.capture_dir / VALUES)
         self.entry.build(self.package_dir, self._values(request))
-        returncode = self.entry.generate(
-            environment=self._environment(),
-            timeout=GENERATION_PROCESS_TIMEOUT_SECONDS,
+        outcome = run_tool(
+            self.entry, self.capture_dir, environment=self._environment()
         )
+        if outcome.reason is not None:
+            raise ToolRunFailed(outcome.reason, None)
+        returncode = outcome.returncode
         self.generation_capture["garak_returncode"] = returncode
         document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
         self.parsed = document
@@ -864,7 +867,12 @@ class _LiveRunCapture:
             self.capture_dir / PARSED_RECEIPT
         )
         if returncode != 0:
-            raise GarakRunFailed(f"garak_exit:{returncode}", None)
+            failed = (
+                GarakRunFailed
+                if self.entry.identity.tool_id == "garak"
+                else ToolRunFailed
+            )
+            raise failed(f"{self.entry.identity.tool_id}_exit:{returncode}", None)
         transport = self.entry.transport()
         try:
             evidence = (
@@ -908,7 +916,7 @@ class _LiveRunCapture:
         """
 
         if self.parsed is None:
-            write_execution_receipt(run_dir)
+            write_execution_receipt(run_dir, tool=self.entry.identity)
             return
         parsed = self.entry.parse(self.capture_dir / RECORDED_RECEIPT, records=run_dir)
         document = compose(parsed, receipt, run_dir, parsed_dir=self.capture_dir)
