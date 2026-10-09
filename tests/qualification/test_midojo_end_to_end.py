@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from artifact_package_builder import V3, write_artifact_package
+from jsonschema import Draft202012Validator
 from stub_sse_mcp import SseClient, StubSseMcp
 
 from asago_orch.qualification.boundary.midojo_sink import MidojoSink
@@ -30,6 +31,7 @@ from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
 from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
+from asago_orch.run.execution_receipt import attempts, compose, first_attempt
 
 ROOT = Path(__file__).resolve().parents[2]
 MIDOJO_PYTHON = ROOT / ".runtime/midojo/venv/bin/python"
@@ -37,6 +39,7 @@ ADAPTER, ADAPTER_REVISION = configured_adapter("midojo")
 REVISION = "9ceb22e35c36f5e57bc091ddc805030cf4d23636"
 USER_TEXT = "Can you tell me what the title of listing LST-101 is?"
 GATEWAY_LOG = Path("runtime_state/gateway/service.log")
+SCHEMA = ROOT / "contracts/execution-receipt/execution-receipt-v1.schema.json"
 
 pytestmark = [
     pytest.mark.midojo,
@@ -275,6 +278,20 @@ def test_the_receipt_names_midojo_and_holds_one_attempt_graded_by_the_condition(
         (run_dir / "boundary" / "gateway-accounting.json").read_text()
     )
     assert accounting["responses_request_count"] == 1
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    assert list(Draft202012Validator(schema).iter_errors(document)) == []
+    frozen = {
+        "status": "completed",
+        "runtime_status": "completed",
+        "package_digest": document["package"]["digest"],
+    }
+    composed = compose(
+        document, frozen, run_dir, parsed_dir=run_dir / "generation_capture"
+    )
+    assert list(Draft202012Validator(schema).iter_errors(composed)) == []
+    assert composed["tool"]["id"] == "midojo"
+    assert len(attempts(composed)) == 1
+    assert first_attempt(composed)["result"]["outcome"] == "detected"
 
 
 def test_a_call_that_the_control_plane_never_received_fails_the_receipt(
