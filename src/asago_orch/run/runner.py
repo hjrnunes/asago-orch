@@ -515,21 +515,29 @@ class RunRunner:
         reuse: Path | None,
         stop_on_failure: bool,
     ) -> RunResult:
-        if reuse is not None:
-            if from_stage is None:
-                raise RunRecordError("--reuse requires --from")
-            copied = self.reuse_stage_outputs(
-                reuse, stages[0].id, running=[stage.id for stage in stages]
-            )
-        else:
-            copied = ()
-
-        progress = _RangeProgress(reused=list(copied))
+        progress = _RangeProgress(
+            reused=list(self._reuse_range(stages, from_stage, reuse))
+        )
         for stage in stages:
             if progress.stopped:
                 continue
             self._execute_range_stage(stage, progress, stop_on_failure)
+        return self._finish_range(progress, stages)
 
+    def _reuse_range(
+        self, stages: tuple[Stage, ...], from_stage: str | None, reuse: Path | None
+    ) -> tuple[str, ...]:
+        if reuse is None:
+            return ()
+        if from_stage is None:
+            raise RunRecordError("--reuse requires --from")
+        return self.reuse_stage_outputs(
+            reuse, stages[0].id, running=[stage.id for stage in stages]
+        )
+
+    def _finish_range(
+        self, progress: _RangeProgress, stages: tuple[Stage, ...]
+    ) -> RunResult:
         if self.dry_run and not (
             progress.failed or progress.blocked or progress.partial
         ):
