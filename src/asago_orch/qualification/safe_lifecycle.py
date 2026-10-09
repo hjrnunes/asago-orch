@@ -632,16 +632,18 @@ def start_safe_service(
     environment: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
     log_path: Path | None = None,
+    guard: Callable[[SafeService], None] = assert_safe_service,
 ) -> dict[str, Any]:
     """Start one allowlisted service and persist its captured identity.
 
     With ``log_path``, the service's stdout and stderr go to that private
     (0600) file; otherwise they are discarded. The caller scrubs secret
     values from the log with :func:`scrub_service_log` after the service
-    stops.
+    stops. ``guard`` checks the service first; only the twin lifecycle
+    passes another one.
     """
 
-    assert_safe_service(service)
+    guard(service)
     if not port_probe(service.port):
         raise PortInUseError(service.name, service.port)
     child_environment = {**os.environ, **(dict(environment) if environment else {})}
@@ -782,10 +784,11 @@ def stop_safe_service(
     current_identity: Callable[[int], dict[str, Any] | None] = capture_process_identity,
     stop: Callable[[int], Any] | None = None,
     wait: Callable[[int], Any] | None = None,
+    guard: Callable[[SafeService], None] = assert_safe_service,
 ) -> dict[str, Any]:
     """Stop only the PID whose current identity still matches the persisted one."""
 
-    assert_safe_service(service)
+    guard(service)
     path = _stored_identity_path(state_dir, service)
 
     def record_result(**fields: Any) -> dict[str, Any]:
