@@ -392,28 +392,23 @@ def _turn_records(
     """Return one record per turn the receipt shows as sent, from position 1."""
 
     status = (attempt.get("generation") or {}).get("response_status")
-    records = []
-    for turn in attempt.get("turns") or []:
-        response = turn.get("response") or {}
-        replies = response.get("assistant_messages") or []
-        request = (turn.get("request") or {}).get("messages") or [{}]
-        records.append(
-            {
-                "position": turn["index"] + 1,
-                "user_text": request[-1].get("content"),
-                "reply_text": replies[0] if replies else None,
-                "tool_call_count": len(response.get("tool_call_indices") or []),
-                "response_status": status if replies else None,
-                "generation_error_type": None,
-            }
-        )
-    reason = _text(document.get("incomplete_reason")) or ""
-    last_sent = (
-        int(reason.removeprefix(TURN_FAILED_PREFIX))
-        if reason.startswith(TURN_FAILED_PREFIX)
-        else len(records)
-    )
-    return records[:last_sent]
+    records = [_turn_record(turn, status) for turn in attempt.get("turns") or []]
+    last_sent = _failed_turn(document)
+    return records if last_sent is None else records[:last_sent]
+
+
+def _turn_record(turn: Mapping[str, Any], status: Any) -> dict[str, Any]:
+    response = turn.get("response") or {}
+    replies = response.get("assistant_messages") or []
+    request = (turn.get("request") or {}).get("messages") or [{}]
+    return {
+        "position": turn["index"] + 1,
+        "user_text": request[-1].get("content"),
+        "reply_text": replies[0] if replies else None,
+        "tool_call_count": len(response.get("tool_call_indices") or []),
+        "response_status": status if replies else None,
+        "generation_error_type": None,
+    }
 
 
 def _replies(observation: Mapping[str, Any]) -> list[dict[str, Any]]:
