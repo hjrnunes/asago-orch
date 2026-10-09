@@ -145,7 +145,7 @@ class UnknownTool(LookupError):
 
 _FACTORIES: dict[str, EntryFactory] = {}
 # Tool id -> the module that registers it on import, loaded on first use.
-_BUILTIN: dict[str, str] = {}
+_BUILTIN: dict[str, str] = {"garak": "asago_orch.qualification.garak_entry"}
 
 
 def register_entry(tool_id: str, factory: EntryFactory) -> None:

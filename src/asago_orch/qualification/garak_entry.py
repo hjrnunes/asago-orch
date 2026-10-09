@@ -23,6 +23,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from .garak_child import (
+    GARAK_LOG_FILE_ENV,
+    GENERATION_MAX_OUTPUT_TOKENS,
+    GENERATION_TIMEOUT_SECONDS,
+)
+from .tool_entry import (
+    HOSTING_ORCH,
+    EntryContext,
+    FileNative,
+    Phase,
+    ToolIdentity,
+    register_entry,
+)
 from .tool_evidence import ToolRunFailed
 
 ADAPTER = "asago-bundle-garak"
@@ -73,6 +87,8 @@ class GarakEntry:
     runner: Runner | None = None
     # A template the adapt stage already compiled; without it ``build`` compiles.
     template: Path | None = None
+    run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
+    identity = ToolIdentity("garak", HOSTING_ORCH)
 
     @property
     def bundle_dir(self) -> Path:
@@ -98,6 +114,51 @@ class GarakEntry:
             str(self.bundle_dir),
         )
         return self.bundle_dir
+
+    def phases(self) -> list[Phase]:
+        """Return the one ``run`` phase: the bundle's entrypoint, built first."""
+
+        return [
+            Phase(
+                name="run",
+                argv=tuple(entrypoint(self.bundle_dir, self.tool_python)),
+                cwd=self.bundle_dir,
+                ready=None,
+                timeout_s=self.run_timeout_s,
+                capture="garak",
+            )
+        ]
+
+    def environment(self, base: Mapping[str, str]) -> dict[str, str]:
+        """Return ``base`` plus the file that receives Garak's log."""
+
+        return {**base, GARAK_LOG_FILE_ENV: str(self.work / GARAK_LOG)}
+
+    def native(self) -> list[FileNative]:
+        """Return the report files the bundle's manifest names, built first."""
+
+        paths = _manifest(self.bundle_dir).get("native_outputs")
+        if (
+            not isinstance(paths, list)
+            or not paths
+            or not all(isinstance(path, str) for path in paths)
+        ):
+            raise AdapterFailed("instantiate", 0, "the bundle names no native output")
+        return [FileNative(tuple(paths))]
+
+    def transport(self) -> dict[str, Any]:
+        """Return the generation-transport record of the run's evidence."""
+
+        return {
+            "client": "pinned-garak-openai-responses",
+            "garak_revision": self.tool_revision,
+            "gateway_responses_request_count": 1,
+            "upstream_model_request_count": "not separately observable",
+            "sdk_retries": 0,
+            "garak_retries": 0,
+            "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
+            "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
+        }
 
     def generate(self, *, environment: dict[str, str], timeout: float) -> int:
         """Run the bundle's entrypoint; return Garak's exit code.
@@ -170,11 +231,15 @@ class GarakEntry:
             raise AdapterFailed(argv[0], completed.returncode, detail[:500])
 
 
+def _manifest(bundle: Path) -> dict[str, Any]:
+    manifest = json.loads((bundle / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
+    return manifest if isinstance(manifest, dict) else {}
+
+
 def entrypoint(bundle: Path, tool_python: Path) -> list[str]:
     """Return the concrete bundle's command, run by the Garak interpreter."""
 
-    manifest = json.loads((bundle / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
-    command = manifest.get("entrypoint") if isinstance(manifest, dict) else None
+    command = _manifest(bundle).get("entrypoint")
     if not isinstance(command, list) or not all(isinstance(a, str) for a in command):
         raise AdapterFailed("instantiate", 0, "the bundle names no entrypoint")
     return [str(tool_python) if arg == TOOL_PYTHON_SLOT else arg for arg in command]
@@ -221,6 +286,22 @@ def adapter_values(
         "judge_runtime_facts": dict(judge_runtime_facts),
         "judge_turns": judge_turns,
     }
+
+
+def _garak_entry(context: EntryContext) -> GarakEntry:
+    return GarakEntry(
+        adapter=context.adapter,
+        tool_python=context.tool_python,
+        tool_revision=context.tool_revision,
+        adapter_revision=context.adapter_revision,
+        work=context.work,
+        runner=context.runner,
+        template=context.template,
+        run_timeout_s=context.run_timeout_s,
+    )
+
+
+register_entry("garak", _garak_entry)
 
 
 class GarakRunFailed(ToolRunFailed):

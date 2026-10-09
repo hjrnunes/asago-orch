@@ -37,6 +37,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatchStatus,
     GenerationRequest,
 )
+from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
 
 _PIN = "1" * 40
 # The shipped ``generation_model``, ``safe_gateway_port``, ``gateway_config_name``
@@ -1642,7 +1643,7 @@ def test_generation_dispatch_runs_the_adapter_and_garak_once(
     assert adapter.environments == [
         {
             "KEY": "key-value",
-            "garak_log": capture.capture_dir / "garak.log",
+            GARAK_LOG_FILE_ENV: str(capture.capture_dir / "garak.log"),
             fresh.JUDGE_CLIENT_KEY_ENV: _BOUNDARY.judge_key,
         }
     ]
