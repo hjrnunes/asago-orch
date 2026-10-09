@@ -712,19 +712,6 @@ def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) 
     return 1
 
 
-def _generation_transport(garak_revision: str) -> dict[str, Any]:
-    return {
-        "client": "pinned-garak-openai-responses",
-        "garak_revision": garak_revision,
-        "gateway_responses_request_count": 1,
-        "upstream_model_request_count": "not separately observable",
-        "sdk_retries": 0,
-        "garak_retries": 0,
-        "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
-        "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
-    }
-
-
 def _judge_facts(detection: Any) -> dict[str, Any]:
     rubric = detection.get("judge_rubric") if isinstance(detection, dict) else None
     facts = rubric.get("runtime_facts") if isinstance(rubric, dict) else None
@@ -843,9 +830,7 @@ class _LiveRunCapture:
         )
 
     def _environment(self) -> dict[str, str]:
-        environment = child_environment(
-            self.profile["api_key"], garak_log=self.capture_dir / GARAK_LOG
-        )
+        environment = self.entry.environment(child_environment(self.profile["api_key"]))
         # Garak's judge client sends this placeholder to the judge proxy,
         # which holds the judge key.
         environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
@@ -868,7 +853,7 @@ class _LiveRunCapture:
         )
         if returncode != 0:
             raise GarakRunFailed(f"garak_exit:{returncode}", None)
-        transport = _generation_transport(self.garak_revision)
+        transport = self.entry.transport()
         try:
             evidence = (
                 turns_evidence(
