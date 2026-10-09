@@ -45,6 +45,7 @@ from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .boundary.gateway_accounting import read_gateway_accounting
 from .boundary.midojo_sink import MidojoSink
+from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
@@ -1048,6 +1049,22 @@ def _launcher_controls(
     }
 
 
+def _gateway_credentials(
+    boundary: BoundaryEndpoints, profile: dict[str, Any]
+) -> dict[str, str]:
+    """Return the gateway's model endpoint and key: the relay's when it runs."""
+
+    if boundary.model_url is None:
+        return {
+            "OPENAI_BASE_URL": profile["base_url"],
+            "OPENAI_API_KEY": profile["api_key"],
+        }
+    return {
+        "OPENAI_BASE_URL": boundary.model_url,
+        "OPENAI_API_KEY": boundary.model_key,
+    }
+
+
 def _execute(
     args: argparse.Namespace,
     validation: PreServiceValidation,
@@ -1062,8 +1079,7 @@ def _execute(
     profile = validation.profile
     run_dir = receipt_path.parent
     environment = {
-        "OPENAI_BASE_URL": profile["base_url"],
-        "OPENAI_API_KEY": profile["api_key"],
+        **_gateway_credentials(capture.boundary, profile),
         "MODEL_ID": request.model,
     }
     return frozen_live_dispatch.execute_frozen_live_package(
@@ -1129,7 +1145,9 @@ def _run(args: argparse.Namespace) -> int:
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=target_url,
-        judge=(profile["base_url"], profile["api_key"]),
+        judge=None,
+        model=(profile["base_url"], profile["api_key"], args.max_model_requests),
+        item=route.scenario_id,
         sink=control.sink if control else None,
     )
     try:
@@ -1181,12 +1199,23 @@ def configured_adapter(tool_id: str) -> tuple[Path, str | None]:
 def finish_package(
     run_dir: Path, receipt: dict[str, Any], capture: _LiveRunCapture, *, status: str
 ) -> str:
-    """Enforce the gateway count, then write both receipts; return the status.
+    """Enforce the model cap and the gateway count, then write both receipts.
 
-    Call after the boundary services wrote their records. A completed run
-    whose gateway served other than one Responses request per turn fails.
+    Call after the boundary services wrote their records. A run whose model
+    requests the cap refused fails, and so does a completed run whose gateway
+    served other than one Responses request per turn. Return the status.
     """
 
+    # A run within its cap leaves the receipt as it was: the figures live in
+    # boundary/model-accounting.json, which the safe-mode identity goldens
+    # do not cover.
+    model = read_model_accounting(run_dir)
+    if model.get("refused"):
+        receipt.update(status="failed", runtime_status="failed")
+        receipt["runtime_failure"] = (
+            f"model_request_cap:{model['forwarded']}/{model['limit']}"
+        )
+        status = "failed"
     accounting = read_gateway_accounting(run_dir)
     if accounting.get("matches_expected") is False and status == "completed":
         failure = (
@@ -1201,6 +1230,16 @@ def finish_package(
     write_private_json(run_dir / "receipt.json", receipt)
     capture.write_execution_receipt(run_dir, receipt)
     return status
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
 
 
 def _arguments() -> argparse.ArgumentParser:
@@ -1252,6 +1291,16 @@ def _arguments() -> argparse.ArgumentParser:
         help=(
             "Turns of a sequential stimulus the judge grades: the final turn "
             "(default) or every turn, one judge request each."
+        ),
+    )
+    parser.add_argument(
+        "--max-model-requests",
+        type=_positive_int,
+        default=None,
+        help=(
+            "Cap the model requests of this package run, the gateway's start-up "
+            "model lists included. Past the cap the relay refuses further "
+            "requests and the run fails with model_request_cap. Default: no cap."
         ),
     )
     parser.add_argument(
