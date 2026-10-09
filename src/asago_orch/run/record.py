@@ -14,6 +14,7 @@ from typing import Any
 
 from asago_orch.pins import ProjectPins, sha256_file
 from asago_orch.run.status import item_counts
+from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 RUN_SCHEMA_VERSION = 1
 RUN_FILENAME = "run.json"
@@ -151,6 +152,8 @@ class RunRecord:
     persist: bool = True
     # The tools the run uses; empty for a configuration that selects none.
     tools: tuple[str, ...] = ()
+    # ``twin`` for a run of the twin execute pass; a safe run adds no key.
+    target_mode: str = SAFE
 
     @classmethod
     def create(
@@ -166,6 +169,7 @@ class RunRecord:
         target: Mapping[str, Any] | None = None,
         persist: bool = True,
         tools: Sequence[str] = (),
+        target_mode: str = SAFE,
     ) -> RunRecord:
         """Create a run record, optionally without touching the filesystem."""
 
@@ -196,6 +200,7 @@ class RunRecord:
             target=dict(target) if target is not None else None,
             persist=persist,
             tools=tuple(tools),
+            target_mode=require_target_mode(target_mode),
         )
         if persist:
             run.write()
@@ -281,6 +286,8 @@ class RunRecord:
         # configuration that selects none keep their earlier shape.
         if self.tools:
             document["tools"] = list(self.tools)
+        if self.target_mode == TWIN:
+            document["target_mode"] = TWIN
         return document
 
     def write(self) -> Path:
