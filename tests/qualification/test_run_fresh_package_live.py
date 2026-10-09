@@ -23,6 +23,7 @@ import fake_garak
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 from fake_adapter import FakeAdapter
+from fake_tool_entry import _NO_SERVER, FakeEntry
 
 from asago_orch.qualification import (
     child_protocol,
@@ -38,6 +39,8 @@ from asago_orch.qualification.frozen_live_dispatch import (
     GenerationRequest,
 )
 from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
+from asago_orch.qualification.safe_lifecycle import select_free_port
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _PIN = "1" * 40
 # The shipped ``generation_model``, ``safe_gateway_port``, ``gateway_config_name``
@@ -1669,6 +1672,69 @@ def test_generation_dispatch_with_a_template_skips_compile(
     assert [argv[1] for argv in adapter.commands] == ["instantiate", "-m", "parse"]
     assert adapter.commands[0][2] == str(template)
     assert adapter.values["allowed_tools"] == ["get_referral"]
+
+
+def test_a_tool_whose_server_never_answers_fails_with_tool_not_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = FakeEntry(
+        capture.capture_dir,
+        select_free_port(),
+        serve_script=_NO_SERVER,
+        ready_timeout=0.3,
+    )
+    capture.entry.build(capture.package_dir, {})
+    monkeypatch.setattr(capture, "_values", lambda request: {})
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
+
+    with pytest.raises(ToolRunFailed, match="tool_not_ready"):
+        capture.generation_dispatch(_request())
+
+    assert capture.parsed is None
+    assert not (capture.capture_dir / "run-status.json").exists()
+
+
+def test_a_nonzero_exit_of_another_tool_names_that_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = FakeEntry(capture.capture_dir, select_free_port(), run_exit=5)
+    capture.entry.build(capture.package_dir, {})
+    monkeypatch.setattr(capture, "_values", lambda request: {})
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
+
+    with pytest.raises(ToolRunFailed, match="Tool run did not complete") as raised:
+        capture.generation_dispatch(_request())
+
+    assert raised.value.reason == "fake_exit:5"
+    assert not isinstance(raised.value, garak_entry.GarakRunFailed)
+
+
+def test_a_run_that_never_reached_the_tool_is_projected_for_that_tool(
+    tmp_path: Path,
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = FakeEntry(capture.capture_dir, select_free_port())
+    run_dir = capture.capture_dir.parent
+    frozen = {
+        "status": "failed",
+        "runtime_status": "failed",
+        "incomplete_reason": "tool_not_ready",
+        "package_digest": "a" * 64,
+        "service_revisions": {"fake": "f" * 40},
+    }
+    (run_dir / "receipt.json").write_text(json.dumps(frozen))
+
+    capture.write_execution_receipt(run_dir, frozen)
+
+    written = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert written["tool"] == {
+        "id": "fake",
+        "revision": "f" * 40,
+        "adapter_revision": None,
+    }
+    assert written["incomplete_reason"] == "tool_not_ready"
 
 
 def test_a_nonzero_garak_exit_fails_the_generation(
