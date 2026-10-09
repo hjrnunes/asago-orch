@@ -887,7 +887,8 @@ class _LiveRunCapture:
         )
 
     def _environment(self) -> dict[str, str]:
-        environment = self.entry.environment(child_environment(self.profile["api_key"]))
+        key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
+        environment = self.entry.environment(child_environment(key))
         # Garak's judge client sends this placeholder to the judge proxy,
         # which holds the judge key.
         environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
