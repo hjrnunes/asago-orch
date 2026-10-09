@@ -1,23 +1,35 @@
-"""scripts/setup-midojo.sh: the planned commands pin one revision and no extras."""
+"""scripts/setup-midojo.sh plans the commands tools.midojo names, at one revision."""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
 
+from asago_orch.config import load_config
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "setup-midojo.sh"
-REVISION = "9ceb22e35c36f5e57bc091ddc805030cf4d23636"
+TOOL = load_config().tools["midojo"]
+REVISION = TOOL.revision
 
 
 def dry_run(home: Path, *flags: str) -> subprocess.CompletedProcess[str]:
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "TMPDIR", "UV_CACHE_DIR")
+        if key in os.environ
+    }
+    env["ASAGO_ORCH_MIDOJO_CHECKOUT"] = str(home / "checkout")
+    env["ASAGO_ORCH_MIDOJO_PYTHON"] = str(home / "venv" / "bin" / "python")
     return subprocess.run(
         ["bash", str(SCRIPT), "--dry-run", *flags],
         capture_output=True,
         text=True,
         check=False,
-        env={"PATH": "/usr/bin:/bin", "MIDOJO_HOME": str(home)},
+        env=env,
+        cwd=REPO_ROOT,
     )
 
 
@@ -27,15 +39,26 @@ def planned(home: Path) -> list[str]:
     return [line[2:] for line in done.stdout.splitlines() if line.startswith("+ ")]
 
 
-def test_the_plan_clones_and_checks_out_the_full_pinned_revision(
+def test_the_config_pins_midojo_to_a_full_sha() -> None:
+    assert re.fullmatch(r"[0-9a-f]{40}", REVISION)
+    assert TOOL.repository == "https://github.com/asago-ai/midojo.git"
+
+
+def test_the_script_holds_neither_the_url_nor_the_pin() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+
+    assert REVISION not in text
+    assert TOOL.repository not in text
+    assert not re.findall(r"\b[0-9a-f]{40}\b", text)
+
+
+def test_the_plan_clones_and_checks_out_the_configured_revision(
     tmp_path: Path,
 ) -> None:
     commands = planned(tmp_path / "midojo")
 
     checkout = tmp_path / "midojo" / "checkout"
-    assert any(
-        c.startswith("git clone ") and c.endswith(f" {checkout}") for c in commands
-    )
+    assert f"git clone --quiet {TOOL.repository} {checkout}" in commands
     assert f"git -C {checkout} checkout --detach {REVISION}" in commands
 
 
@@ -58,7 +81,7 @@ def test_the_plan_names_no_floating_revision_and_no_extra(tmp_path: Path) -> Non
     assert "latest" not in text
     assert "--extra" not in text
     assert "[suites]" not in text
-    assert re.findall(r"\b[0-9a-f]{40}\b", text) == [REVISION]
+    assert set(re.findall(r"\b[0-9a-f]{40}\b", text)) == {REVISION}
 
 
 def test_the_plan_imports_the_modules_and_asks_serve_for_help(tmp_path: Path) -> None:

@@ -85,3 +85,17 @@ def test_doctor_reports_a_checkout_at_another_revision_as_a_problem(
 
     assert state.startswith("REVISION")
     assert problem is not None and REVISION in problem
+
+
+def test_the_committed_config_names_midojo_and_keeps_garak_the_default() -> None:
+    from asago_orch.config import load_config
+
+    loaded = load_config()
+
+    assert loaded.default_tools == ("garak",)
+    midojo = loaded.adapter_tool("midojo")
+    assert (midojo.adapter, midojo.target_mode) == (
+        "asago-bundle-midojo",
+        "orch_hosted",
+    )
+    assert midojo.revision == REVISION
