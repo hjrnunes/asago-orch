@@ -48,7 +48,8 @@ Execute uses this command for each `<SCN-ID>`:
   --gateway-config-name <gateway_config_name> \
   --generation-model <generation_model> \
   [--judge-turns all] \
-  [--template <adapt-output>/<tool>/<SCN-ID>]
+  [--template <adapt-output>/<tool>/<SCN-ID>] \
+  [--max-model-requests <remaining>]
 ```
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
@@ -66,6 +67,18 @@ Execute adds `--judge-turns all` only when `execute.settings.judge_turns` is
 `all`; the default `final` adds no flag, so the argv and the stage fingerprint
 of a run that does not set it stay unchanged. Any other value fails settings
 resolution with `execute judge_turns must be final or all`.
+
+Execute caps the model requests of the stage with
+`execute.settings.max_model_requests`, a positive integer; the default (absent
+or null) sets no cap. Execute runs the packages in order and gives each one
+what earlier packages left of the cap, as `--max-model-requests <remaining>`
+(the plan shows `<REMAINING>`). A package that finds the cap spent does not
+start: its item has `executed: false` and `failure_reason: model_request_cap`,
+and the stage fails with that item named. Each item that counted requests
+carries `model_requests` (forwarded) and `model_requests_refused`, and the
+stage summary totals `counts.model_requests`. The setting joins the stage
+fingerprint only when set, so a config without it keeps its argv, fingerprint,
+and summary. See [Model requests](#model-requests).
 
 Four top-level keys in `config/projects.yaml` replace literals that earlier
 versions kept in code. Config loading fails when one is missing or malformed.
@@ -190,8 +203,9 @@ do not aggregate.
 
 The launcher records what crosses the tool's boundary with services it owns,
 not with the tool's own logs. Around each package run, after preflight, it
-starts two loopback proxies from `asago_orch.qualification.boundary`, and it
-stops them after the safe lifecycle has cleaned up:
+starts two loopback proxies from `asago_orch.qualification.boundary` (a third
+service, the model relay, is described under [Model requests](#model-requests)),
+and it stops them after the safe lifecycle has cleaned up:
 
 - The MCP recording proxy forwards the legacy SSE transport (the `GET /sse`
   stream and the `POST /messages/` calls) to the target unchanged. The
@@ -226,6 +240,39 @@ complete records its count without enforcing it.
 
 The launcher scrubs the profile's endpoint, its host, and its key from the
 judge record before writing it. Each record file has mode 0600.
+
+### Model requests
+
+The launcher starts a third service, the model relay, in front of the
+profile's endpoint. It counts and caps every request that leaves the run for
+the model provider; the other two services do not.
+
+- The gateway receives the relay's URL as `OPENAI_BASE_URL` and the placeholder
+  key `asago-model-relay-placeholder` as `OPENAI_API_KEY`. The judge proxy
+  forwards to the relay's judge leg, and the Garak child receives the same
+  placeholder key (MiDojo already receives its own placeholder). The profile's key lives only in the relay,
+  which swaps it into each forwarded request.
+- The relay counts a request when it admits it. When `--max-model-requests N`
+  is set and N requests went out, it refuses the next request with HTTP 429
+  and a refused row, and does not forward it. Without the flag it counts and
+  never refuses. The relay forwards every method and streams the reply.
+- A package starts even when its budget is small; the relay refuses the excess
+  (no reserve). A run that had any request refused ends `failed` with
+  `runtime_failure: model_request_cap:<forwarded>/<limit>`.
+
+| File | Content |
+| --- | --- |
+| `boundary/model-requests.jsonl` | One row per request: `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query), `class` (`models`, `completion`, or `other`), `item`, `attempt`, then `status` and `done` when it finished, `refused: true` for a cap refusal, `rejected: true` for a request outside the base path (answered 404, not counted), `error` for an upstream failure. It holds no header, key, body, or host. |
+| `boundary/model-accounting.json` | Totals derived from the rows: `forwarded`, `refused`, `rejected`, `unfinished`, `limit`, `by_leg`, `by_class`, `by_leg_class`, `status_counts`, `transport_errors` |
+
+`forwarded` is the number the cap counts. It includes the gateway's
+`GET /models` lines and the judge's requests, which the older
+`boundary/gateway-accounting.json` (completion lines only) does not. The
+`receipt.json` of a run does not change; the figures live in the two files
+above and in the execute item. The launcher's `limits` strings
+`gateway_upstream_model_request_count` and `upstream_model_request_count` stay
+`not separately observable`: they describe what the tool and the gateway log
+show, and the relay's rows are the separate count.
 
 ### The MiDojo tool and the call sink
 
