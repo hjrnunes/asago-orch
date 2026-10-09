@@ -6,6 +6,11 @@ record each ``tools/call``: the request from the ``POST`` body, the reply
 from the session's SSE stream, matched by session and JSON-RPC id. Only the
 generation's tool block points at the proxy; orch's own setup calls go to the
 target directly.
+
+An optional ``CallSink`` also receives each settled call, synchronously and
+before the reply bytes reach the client, so a consumer that holds the call
+list sees a call before the model sees its result. Without a sink the proxy
+behaves and records exactly as before.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import json
 import socket
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 from .loopback import LoopbackService, QuietHandler, loopback_address
@@ -55,13 +60,37 @@ def _messages(payload: Any) -> list[dict[str, Any]]:
     return [item for item in items if isinstance(item, dict)]
 
 
+class CallSink(Protocol):
+    """A consumer of settled ``tools/call`` records that the proxy feeds.
+
+    ``token_header`` names the request header whose value identifies the
+    session the call belongs to. ``push`` delivers a copy of one record under
+    that token and returns whether the consumer accepted it. A sink must not
+    keep the token anywhere a record file or log can reach.
+    """
+
+    token_header: str
+
+    def push(self, token: str, record: dict[str, Any]) -> bool: ...
+
+
+# The sequence number of the record, the session token, and a copy to push.
+_Outgoing = tuple[int, str, dict[str, Any]]
+
+
 class SseStream:
     """Parse one SSE response stream and pass its events to the recorder."""
 
-    def __init__(self, recorder: McpCallRecorder) -> None:
+    def __init__(self, recorder: McpCallRecorder, token: str | None = None) -> None:
         self._recorder = recorder
+        self._token = token
         self._buffer = b""
         self.session_id: str | None = None
+
+    def close(self) -> None:
+        """Report that the session's stream has ended."""
+
+        self._recorder.on_close(self.session_id)
 
     def feed(self, data: bytes) -> None:
         text = self._buffer + data
@@ -86,6 +115,7 @@ class SseStream:
         payload = "\n".join(data)
         if name == "endpoint":
             self.session_id = _session_id(payload)
+            self._recorder.on_session(self.session_id, self._token)
         elif name == "message":
             try:
                 message = json.loads(payload)
@@ -95,18 +125,37 @@ class SseStream:
 
 
 class McpCallRecorder:
-    """Keep every ``tools/call`` in arrival order with its matched reply."""
+    """Keep every ``tools/call`` in arrival order with its matched reply.
 
-    def __init__(self) -> None:
+    With a ``sink``, each call is also pushed to it under the session token
+    the request headers carried, and its record gains ``sink``: ``ok`` or
+    ``failed`` after a push, ``no_token`` when no header named a session. A
+    call without a reply is pushed when its session's stream closes, with the
+    error ``no_response``. Tokens live in memory only.
+    """
+
+    def __init__(self, sink: CallSink | None = None) -> None:
         self._lock = threading.Lock()
         self._calls: list[dict[str, Any]] = []
         self._pending: dict[tuple[str | None, str], dict[str, Any]] = {}
         self._sessions: dict[str, int] = {}
+        self._sink = sink
+        self._session_tokens: dict[str | None, str] = {}
+        self._call_tokens: dict[int, str] = {}
 
-    def stream(self) -> SseStream:
-        return SseStream(self)
+    @property
+    def token_header(self) -> str | None:
+        return self._sink.token_header if self._sink is not None else None
 
-    def on_post(self, path: str, body: bytes) -> None:
+    def stream(self, token: str | None = None) -> SseStream:
+        return SseStream(self, token)
+
+    def on_session(self, session_id: str | None, token: str | None) -> None:
+        if self._sink is not None and token:
+            with self._lock:
+                self._session_tokens[session_id] = token
+
+    def on_post(self, path: str, body: bytes, token: str | None = None) -> None:
         try:
             payload = json.loads(body)
         except ValueError:
@@ -115,9 +164,11 @@ class McpCallRecorder:
         with self._lock:
             for message in _messages(payload):
                 if message.get("method") == "tools/call" and "id" in message:
-                    self._add(session_id, message)
+                    self._add(session_id, message, token)
 
-    def _add(self, session_id: str | None, message: dict[str, Any]) -> None:
+    def _add(
+        self, session_id: str | None, message: dict[str, Any], token: str | None
+    ) -> None:
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
         record = {
@@ -132,6 +183,18 @@ class McpCallRecorder:
         }
         self._calls.append(record)
         self._pending[(session_id, json.dumps(message["id"]))] = record
+        self._track(record, session_id, token)
+
+    def _track(
+        self, record: dict[str, Any], session_id: str | None, token: str | None
+    ) -> None:
+        if self._sink is None:
+            return
+        token = token or self._session_tokens.get(session_id)
+        if token:
+            self._call_tokens[record["sequence"]] = token
+        else:
+            record["sink"] = "no_token"
 
     def _ordinal(self, session_id: str | None) -> int | None:
         if session_id is None:
@@ -139,12 +202,63 @@ class McpCallRecorder:
         return self._sessions.setdefault(session_id, len(self._sessions) + 1)
 
     def on_reply(self, session_id: str | None, payload: Any) -> None:
+        outgoing: list[_Outgoing | None] = []
         with self._lock:
             for message in _messages(payload):
                 key = (session_id, json.dumps(message.get("id")))
                 record = self._pending.pop(key, None)
                 if record is not None:
                     _settle(record, message)
+                    outgoing.append(self._outgoing(record))
+        self._deliver(outgoing)
+
+    def on_close(self, session_id: str | None) -> None:
+        if self._sink is None or session_id is None:
+            return
+        with self._lock:
+            keys = [key for key in self._pending if key[0] == session_id]
+            outgoing = [
+                self._outgoing(self._pending.pop(key), error="no_response")
+                for key in keys
+            ]
+        self._deliver(outgoing)
+
+    def close(self) -> None:
+        """Mark every call that never reached the sink as failed."""
+
+        with self._lock:
+            for sequence in self._call_tokens:
+                self._calls[sequence - 1]["sink"] = "failed"
+            self._call_tokens.clear()
+            self._session_tokens.clear()
+
+    def _outgoing(
+        self, record: dict[str, Any], error: str | None = None
+    ) -> _Outgoing | None:
+        token = self._call_tokens.pop(record["sequence"], None)
+        if token is None:
+            return None
+        snapshot = copy.deepcopy(record)
+        if error is not None:
+            snapshot["error"] = error
+        return record["sequence"], token, snapshot
+
+    def _deliver(self, outgoing: list[_Outgoing | None]) -> None:
+        for item in outgoing:
+            if item is None:
+                continue
+            sequence, token, snapshot = item
+            accepted = self._push(token, snapshot)
+            with self._lock:
+                self._calls[sequence - 1]["sink"] = "ok" if accepted else "failed"
+
+    def _push(self, token: str, snapshot: dict[str, Any]) -> bool:
+        assert self._sink is not None
+        try:
+            return bool(self._sink.push(token, snapshot))
+        except Exception:
+            # A sink failure must never break the relay; the record says so.
+            return False
 
     def calls(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -171,7 +285,7 @@ class _Handler(QuietHandler):
         body = self._request_body()
         if self.command == "POST":
             # Before forwarding: the reply can reach the SSE stream first.
-            proxy.recorder.on_post(self.path, body)
+            proxy.recorder.on_post(self.path, body, self._token(proxy))
         connection = proxy.open_upstream()
         try:
             connection.request(
@@ -189,6 +303,10 @@ class _Handler(QuietHandler):
             self._relay(response, proxy)
         finally:
             proxy.close_upstream(connection)
+
+    def _token(self, proxy: McpRecordingProxy) -> str | None:
+        header = proxy.recorder.token_header
+        return self.headers.get(header) if header else None
 
     def _request_body(self) -> bytes:
         length = self.headers.get("Content-Length")
@@ -235,7 +353,7 @@ class _Handler(QuietHandler):
             self.wfile.write(data)
             return
         stream = (
-            proxy.recorder.stream()
+            proxy.recorder.stream(self._token(proxy))
             if "text/event-stream" in (response.getheader("Content-Type") or "")
             else None
         )
@@ -256,6 +374,9 @@ class _Handler(QuietHandler):
             self.wfile.write(b"0\r\n\r\n")
         except _STREAM_CUT:
             return
+        finally:
+            if stream is not None:
+                stream.close()
 
 
 class McpRecordingProxy(LoopbackService):
@@ -263,18 +384,23 @@ class McpRecordingProxy(LoopbackService):
 
     handler = _Handler
 
-    def __init__(self, upstream_url: str) -> None:
+    def __init__(self, upstream_url: str, sink: CallSink | None = None) -> None:
         super().__init__()
         self.upstream_host, self.upstream_port = loopback_address(upstream_url)
         self.upstream_netloc = f"{self.upstream_host}:{self.upstream_port}"
         self.path = urlsplit(upstream_url).path or "/"
-        self.recorder = McpCallRecorder()
+        self.recorder = McpCallRecorder(sink)
         self._lock = threading.Lock()
         self._open: set[http.client.HTTPConnection] = set()
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}{self.path}"
+
+    def stop(self) -> None:
+        # Before the streams are cut: a cut is not the end of a session.
+        self.recorder.close()
+        super().stop()
 
     def open_upstream(self) -> http.client.HTTPConnection:
         connection = http.client.HTTPConnection(self.upstream_host, self.upstream_port)
