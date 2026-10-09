@@ -35,6 +35,7 @@ from asago_orch.stage_coverage.report import build_report as build_coverage_repo
 from asago_orch.stage_coverage.report import render_summary as render_coverage_summary
 from asago_orch.stage_coverage.report import write_report as write_coverage_report
 from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
+from asago_orch.twin_pairing import PairingError, write_twin_pairing
 
 DEFAULT_RUNS_DIR = "runs"
 
@@ -253,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     reports = subparsers.add_parser(
-        "report", help="Write a report over completed runs."
+        "report", aliases=["reports"], help="Write a report over completed runs."
     )
     report_commands = reports.add_subparsers(dest="report_command", required=True)
     beyond_gold = report_commands.add_parser(
@@ -285,6 +286,28 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Output directory; it must not exist or must be empty.",
+    )
+    twin_pairing = report_commands.add_parser(
+        "twin-pairing",
+        help=(
+            "Pair the execute outcomes of a safe run and a twin run over the same "
+            "packages. Reads no gold and no score output."
+        ),
+    )
+    twin_pairing.add_argument(
+        "--safe-run", required=True, metavar="RUN", help="Safe run id or directory."
+    )
+    twin_pairing.add_argument(
+        "--twin-run", required=True, metavar="RUN", help="Twin run id or directory."
+    )
+    twin_pairing.add_argument(
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
+    )
+    twin_pairing.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output directory; it must not exist or must be empty, outside any run.",
     )
 
     return parser
@@ -647,6 +670,29 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
 
 
 def command_report(args: argparse.Namespace) -> int:
+    if args.report_command == "twin-pairing":
+        return _report_twin_pairing(args)
+    return _report_beyond_gold(args)
+
+
+def _report_twin_pairing(args: argparse.Namespace) -> int:
+    try:
+        summary = write_twin_pairing(
+            _coverage_run_dir(args.runs_dir, args.safe_run),
+            _coverage_run_dir(args.runs_dir, args.twin_run),
+            out_dir=args.out,
+        )
+    except PairingError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    print(f"pairs: {summary['pairs']}")
+    for name, count in summary["cells"].items():
+        print(f"{name}: {count}")
+    print(f"attribution: {summary['attribution']['count']}")
+    print(f"out: {summary['out']}")
+    return 0
+
+
+def _report_beyond_gold(args: argparse.Namespace) -> int:
     run_dirs = [_coverage_run_dir(args.runs_dir, value) for value in args.runs]
     try:
         summary = write_beyond_gold(
@@ -695,6 +741,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "run": command_run,
         "coverage": command_coverage,
         "report": command_report,
+        "reports": command_report,
     }
     return handlers[args.command](args)
 
