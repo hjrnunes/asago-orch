@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from test_boundary_launcher import (
     judge_upstream,
 )
 from test_launcher_twin import _run as _run_twin_helper
-from test_run_fresh_package_live import _argv
+from test_run_fresh_package_live import _BOUNDARY, _argv, _capture
 
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
@@ -313,3 +314,26 @@ def test_a_launcher_run_in_either_mode_routes_the_gateway_through_the_relay(
     assert environment["OPENAI_API_KEY"] == PLACEHOLDER_KEY
     accounting = _json(run_dir / "boundary" / "model-accounting.json")
     assert (accounting["forwarded"], accounting["limit"]) == (0, 9)
+
+
+def _tool_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: BoundaryEndpoints
+) -> str:
+    capture = _capture(tmp_path)
+    capture.boundary = boundary
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0]})
+    return capture._environment()["KEY"]
+
+
+def test_the_tool_child_gets_the_placeholder_key_when_the_relay_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    relayed = dataclasses.replace(_BOUNDARY, model_url="http://127.0.0.1:9003/v1")
+
+    assert _tool_key(tmp_path, monkeypatch, relayed) == PLACEHOLDER_KEY
+
+
+def test_the_tool_child_keeps_the_profile_key_without_the_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _tool_key(tmp_path, monkeypatch, _BOUNDARY) == "key-value"
