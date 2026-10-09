@@ -60,6 +60,13 @@ def _check_native(native: Sequence[FileNative]) -> None:
         assert item.paths, "a native record names no path"
 
 
+def _check_requires(names: Any) -> None:
+    assert isinstance(names, list | tuple) and all(
+        isinstance(name, str) for name in names
+    ), "requires() returns a list of value names"
+    assert len(set(names)) == len(names), "requires() names a value once"
+
+
 def assert_entry_conforms(
     entry: Any,
     *,
@@ -70,14 +77,16 @@ def assert_entry_conforms(
 ) -> dict[str, Any]:
     """Assert ``entry`` honors the protocol and return its parsed receipt.
 
-    ``produce`` runs the phases (or writes what they would write) between
-    ``phases()`` and ``parse``; without it, ``parse`` follows ``build``.
+    The helper asks ``requires(package)`` first, as the launcher does, then
+    builds. ``produce`` runs the phases (or writes what they would write)
+    between ``phases()`` and ``parse``; without it, ``parse`` follows ``build``.
     """
 
     assert isinstance(entry, ToolEntry), "the object is not a ToolEntry"
     assert entry.identity.hosting in HOSTINGS, (
         f"hosting {entry.identity.hosting!r} is not one of {sorted(HOSTINGS)}"
     )
+    _check_requires(entry.requires(package))
     entry.build(package, values)
     phases = list(entry.phases())
     _check_phases(phases)

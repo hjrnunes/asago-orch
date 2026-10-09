@@ -90,6 +90,13 @@ class ToolIdentity:
 class ToolEntry(Protocol):
     identity: ToolIdentity
 
+    def requires(self, package: Path) -> Sequence[str]:
+        """Return the value names the package's template requires.
+
+        The launcher calls this before ``build`` to know which values to supply.
+        """
+        ...
+
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Fill the package's template with ``values``; return the concrete bundle."""
         ...
@@ -145,7 +152,10 @@ class UnknownTool(LookupError):
 
 _FACTORIES: dict[str, EntryFactory] = {}
 # Tool id -> the module that registers it on import, loaded on first use.
-_BUILTIN: dict[str, str] = {"garak": "asago_orch.qualification.garak_entry"}
+_BUILTIN: dict[str, str] = {
+    "garak": "asago_orch.qualification.garak_entry",
+    "midojo": "asago_orch.qualification.midojo_entry",
+}
 
 
 def register_entry(tool_id: str, factory: EntryFactory) -> None:

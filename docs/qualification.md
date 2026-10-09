@@ -156,9 +156,10 @@ tool:
 | `parse(out, records=...)` | One `execution-receipt-v1` document, parsed from the tool's output. |
 
 `identity` (`ToolIdentity`) names the tool and who hosts the target. The
-launcher also calls `requires(package)` on the entry, which `GarakEntry`
-answers from the template's `bundle.json`; the published `ToolEntry` protocol
-does not yet declare that method, so a new entry must provide it. The ten base
+protocol also declares `requires(package)`, which the launcher calls to learn
+the value names the template needs; both shipped entries answer it from the
+template's `bundle.json`. The conformance helper rejects an entry whose answer
+is not a list of distinct names. The ten base
 values (gateway URL, MCP proxy URL, allowed tools, model, rendered messages,
 `user_turn_<n>`, judge proxy URL and model, runtime facts, `judge_turns`) are
 always written; `service_port` is written only when a tool requires it, and
@@ -225,6 +226,65 @@ complete records its count without enforcing it.
 
 The launcher scrubs the profile's endpoint, its host, and its key from the
 judge record before writing it. Each record file has mode 0600.
+
+### The MiDojo tool and the call sink
+
+`midojo` is the second registered tool (`tools.midojo` in
+`config/projects.yaml`; `default_tools` stays `[garak]`). Select it with
+`--tool midojo` on the launcher or in an execute or adapt selection. Its
+consumer adapter is `asago-bundle-midojo`, and orch hosts the target
+(`target.mode: orch_hosted`).
+
+- **Interpreter.** `scripts/setup-midojo.sh` builds it. The script reads the
+  repository, the full revision, the checkout path, and the interpreter path
+  from `tools.midojo` and holds none of them itself. It creates
+  `.runtime/midojo/checkout` at the pinned revision and `.runtime/midojo/venv`
+  (Python 3.12) with MiDojo, its core dependencies, and `openai`; it skips the
+  `suites` extra. `--dry-run` prints the commands and changes nothing;
+  `MIDOJO_SOURCE` names a local clone to avoid a network fetch;
+  `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON` override the
+  paths. The script is idempotent.
+- **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
+  adapter commands with `GarakEntry` through `BundleEntry`. Its phases are
+  `serve` (`midojo-serve` on `127.0.0.1` and the launcher's service port,
+  ready when `GET /health` answers within `serve_ready_s`, 30 seconds) and
+  `run` (`run_midojo.py`, which drives `midojo-run` and dumps the control
+  plane's run and evaluation). The entry refuses a `serve` command that does
+  not bind `--host 127.0.0.1`, and sets every `*_KEY` the bundle lists to a
+  placeholder. A serve process that never answers, or exits first, ends the
+  item with `incomplete_reason: tool_not_ready`; the runner stops the process
+  by its PID on every path.
+- **Call sink.** MiDojo grades from the calls its control plane holds, and it
+  holds only what some component posts. The recording proxy therefore feeds a
+  `CallSink` (`boundary/mcp_proxy.py`); `boundary/midojo_sink.py`
+  (`MidojoSink`) posts each settled `tools/call` to
+  `POST /agent/function-calls` on the control plane with
+  `Authorization: Bearer <token>`, where the token is the `X-Midojo-Session`
+  header of the agent's request. The proxy pushes before it relays the
+  result, so the call is in the list before the agent continues. The push has
+  a 2-second timeout, no retry, and loopback addresses only; a call with no
+  header is not pushed. The token appears in no file or log.
+- **Records.** With a sink, each line of `mcp_capture/calls.jsonl` gains
+  `sink`: `ok`, `failed`, or `no_token`. A call still open when the proxy
+  stops is marked `failed`. The adapter's second parse (`--records`) replaces
+  the control plane's calls with these records; if any record is `failed` or
+  `no_token`, `MidojoEntry.parse` sets `execution_status: failed` and
+  `incomplete_reason: sink_failed`.
+- **Default.** The launcher turns the sink on for a `midojo` item and off for
+  every other tool; Garak's `calls.jsonl` and receipts are byte-identical to
+  the run without the hook. For a `midojo` item the launcher picks the service
+  port itself (outside the gateway and target ports), so the sink and
+  `midojo-serve` use one port.
+- **Receipt.** The document carries `tool.id: midojo`, the revision from the
+  entry, `target.mode: orch_hosted`, and one attempt. The gateway count rule
+  applies unchanged: one `POST /v1/responses` for the item, or the item fails
+  with `gateway_request_count_mismatch`.
+
+`tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
+item offline: the real `midojo-serve` and `midojo-run`, the consumer's
+adapter, a loopback gateway that calls tools the way an agent would, and
+the sink. It skips without the interpreter or the adapter and makes no model
+request.
 
 ### Multi-turn execution
 
@@ -478,7 +538,9 @@ The package contains these modules, excluding the package initializer:
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
-  `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
+  `midojo_sink`, `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
+- Tool entries: `tool_entry` (protocol and registry), `garak_entry` (with
+  `BundleEntry`), `midojo_entry`, `tool_runner`, and `tool_values`.
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
   `model_runtime`, `request_ledger`, and `target_profile`.
 

@@ -10,10 +10,13 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import HOSTING_TOOL, ToolIdentity
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
+    attempts,
     compose,
+    first_attempt,
     load_execution_receipt,
     project,
     read_execution_receipt,
@@ -739,6 +742,23 @@ def test_project_names_the_tool_it_is_given() -> None:
         "adapter_revision": None,
     }
     assert document["target"]["mode"] == "orch_hosted"
+    assert _errors(document) == []
+
+
+def test_a_midojo_item_projects_a_midojo_receipt_with_one_attempt() -> None:
+    frozen = _frozen()
+    frozen["service_revisions"] = {"garak": "g" * 40, "midojo": "m" * 40}
+
+    document = project(frozen, package_id="SCN-004", tool=MidojoEntry.identity)
+
+    assert document["tool"] == {
+        "id": "midojo",
+        "revision": "m" * 40,
+        "adapter_revision": None,
+    }
+    assert document["target"]["mode"] == "orch_hosted"
+    assert len(attempts(document)) == 1
+    assert first_attempt(document) == document["attempts"][0]
     assert _errors(document) == []
 
 

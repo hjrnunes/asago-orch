@@ -14,7 +14,13 @@ from glob import glob
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.config import (
+    DEFAULT_TOOL,
+    ConfigError,
+    ProjectsConfig,
+    Stage,
+    TargetBundle,
+)
 from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
 from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import git_diff_sha256
@@ -1062,13 +1068,25 @@ class RunRunner:
         code_repositories = stage_runner.fingerprint_repositories
         if not code_repositories:
             return {}
+        # A configured tool the stage does not select cannot change its result,
+        # so adding one leaves the fingerprints of runs that do not use it.
+        selected = tuple(dict.fromkeys(getattr(stage_runner, "tools", ())))
+        selected = selected or self.config.select_tools(())
+        # A configuration that selects nothing (no default_tools, no adapt
+        # stage) still runs Garak in execute; its fingerprints keep that form.
+        selected = selected or tuple(
+            k for k in (DEFAULT_TOOL,) if k in self.config.tools
+        )
         return {
             "code_repositories": {
                 key: self._repository_state(key) for key in code_repositories
             },
             "tools": {
-                key: {"repository": tool.repository, "revision": tool.revision}
-                for key, tool in sorted(self.config.tools.items())
+                key: {
+                    "repository": self.config.tools[key].repository,
+                    "revision": self.config.tools[key].revision,
+                }
+                for key in sorted(selected)
             },
         }
 

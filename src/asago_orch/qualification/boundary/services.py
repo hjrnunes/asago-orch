@@ -11,7 +11,7 @@ import httpx
 
 from .gateway_accounting import write_gateway_accounting
 from .judge_proxy import PLACEHOLDER_KEY, JudgeProxy
-from .mcp_proxy import McpRecordingProxy
+from .mcp_proxy import CallSink, McpRecordingProxy
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,8 @@ class BoundaryServices:
     ``mcp_capture/calls.jsonl``, ``boundary/judge-exchanges.jsonl``, and
     ``boundary/gateway-accounting.json`` under ``run_dir``. Set
     ``expected_request_count`` to report the Responses requests a completed
-    run made (one per turn), which the accounting record checks.
+    run made (one per turn), which the accounting record checks. A ``sink``
+    makes the MCP proxy feed each settled tool call to it.
     """
 
     def __init__(
@@ -40,9 +41,10 @@ class BoundaryServices:
         target_url: str,
         judge: tuple[str, str] | None,
         judge_transport: httpx.BaseTransport | None = None,
+        sink: CallSink | None = None,
     ) -> None:
         self.run_dir = Path(run_dir)
-        self.mcp = McpRecordingProxy(target_url)
+        self.mcp = McpRecordingProxy(target_url, sink=sink)
         self.judge = JudgeProxy(upstream=judge, transport=judge_transport)
         self.expected_request_count: Callable[[], int | None] = lambda: None
 
