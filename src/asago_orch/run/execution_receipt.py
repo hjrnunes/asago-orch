@@ -26,6 +26,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
+
 SCHEMA_VERSION = "execution-receipt-v1"
 EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
 FROZEN_RECEIPT_FILENAME = "receipt.json"
@@ -33,6 +35,8 @@ NATIVE_DIRS = ("generation_capture",)
 PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 TOOL_ID = "garak"
+# The tool of every run that predates a second tool, and of a reader with none named.
+GARAK = ToolIdentity(TOOL_ID, HOSTING_ORCH)
 _RUNTIME_LISTS = (
     "processes",
     "network_calls_allowed",
@@ -352,12 +356,16 @@ def project(
     package_dir: Path | None = None,
     *,
     package_id: str | None = None,
+    tool: ToolIdentity = GARAK,
 ) -> dict[str, Any]:
     """Return the ``execution-receipt-v1`` document of one frozen receipt.
 
     ``package_dir`` is the package's execute output directory: the projection
     reads the boundary records and hashes the native capture files there, and
     takes the package id from its name unless ``package_id`` is given.
+    ``tool`` names the tool and who hosts its target: the receipt carries the
+    id, takes the revision from ``service_revisions[tool.tool_id]``, and
+    records the hosting as ``target.mode``.
     """
 
     if package_id is None and package_dir is not None:
@@ -365,14 +373,16 @@ def project(
     return {
         "schema_version": SCHEMA_VERSION,
         "tool": {
-            "id": TOOL_ID,
-            "revision": _text(_mapping(frozen.get("service_revisions")).get("garak")),
+            "id": tool.tool_id,
+            "revision": _text(
+                _mapping(frozen.get("service_revisions")).get(tool.tool_id)
+            ),
             "adapter_revision": None,
         },
         "package": {"id": package_id, "digest": _text(frozen.get("package_digest"))},
         "bundle_digest": None,
         "target": {
-            "mode": "orch_hosted",
+            "mode": tool.hosting,
             "image_digest": None,
             "policy_digest": None,
             "sandbox_id": None,
@@ -446,14 +456,26 @@ def _read_object(path: Path) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
-def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return the attempt that holds a package's measurement, or an empty one.
+def attempts(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Return every attempt of a package in index order.
 
-    Today's tools make one attempt per package; readers measure the first.
+    A tool that repeats a package writes one attempt per repeat. A non-object
+    entry reads as an empty attempt, so positions stay the receipt's own.
     """
 
-    attempts = document.get("attempts")
-    return _mapping(attempts[0]) if isinstance(attempts, list) and attempts else {}
+    raw = document.get("attempts")
+    return [_mapping(item) for item in raw] if isinstance(raw, list) else []
+
+
+def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the first attempt, or an empty one.
+
+    A reader that measures one attempt per package may use this; a reader of a
+    repeated package takes ``attempts`` and reports every attempt.
+    """
+
+    items = attempts(document)
+    return items[0] if items else {}
 
 
 def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
@@ -462,22 +484,29 @@ def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
     return _read_object(package_dir / EXECUTION_RECEIPT_FILENAME)
 
 
-def load_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
+def load_execution_receipt(
+    package_dir: Path, *, tool: ToolIdentity = GARAK
+) -> dict[str, Any] | None:
     """Return the package's execution receipt, or None without any receipt.
 
     A run that predates ``execution-receipt.json`` has only ``receipt.json``;
-    its document is projected in memory, so every reader sees one shape.
+    its document is projected in memory for ``tool``, so every reader sees one
+    shape.
     """
 
     written = read_execution_receipt(package_dir)
     if written is not None:
         return written
     frozen = _read_object(package_dir / FROZEN_RECEIPT_FILENAME)
-    return project(frozen, package_dir) if frozen is not None else None
+    return project(frozen, package_dir, tool=tool) if frozen is not None else None
 
 
-def write_execution_receipt(package_dir: Path) -> Path | None:
+def write_execution_receipt(
+    package_dir: Path, *, tool: ToolIdentity = GARAK
+) -> Path | None:
     """Write ``execution-receipt.json`` from the package's ``receipt.json``.
+
+    The document is the projection for ``tool``.
 
     Return the written path, or None when there is no readable receipt.
     """
@@ -486,7 +515,9 @@ def write_execution_receipt(package_dir: Path) -> Path | None:
     if frozen is None:
         return None
     destination = package_dir / EXECUTION_RECEIPT_FILENAME
-    text = json.dumps(project(frozen, package_dir), indent=2, ensure_ascii=False)
+    text = json.dumps(
+        project(frozen, package_dir, tool=tool), indent=2, ensure_ascii=False
+    )
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", dir=package_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -500,9 +531,11 @@ def write_execution_receipt(package_dir: Path) -> Path | None:
 
 __all__ = [
     "EXECUTION_RECEIPT_FILENAME",
-    "compose",
     "FROZEN_RECEIPT_FILENAME",
+    "GARAK",
     "SCHEMA_VERSION",
+    "attempts",
+    "compose",
     "first_attempt",
     "load_execution_receipt",
     "project",

@@ -23,13 +23,14 @@ import pytest
 from artifact_package_builder import V3, write_artifact_package
 from test_multi_turn import _TURNS, v4_package
 
-from asago_orch.qualification.garak_entry import GarakEntry, adapter_values
+from asago_orch.qualification.garak_entry import GarakEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
+from asago_orch.qualification.tool_values import adapter_values
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
 GOLDEN = Path(__file__).parent / "fixtures" / "golden_single_turn" / "members"
-ADAPTER, ADAPTER_REVISION = configured_adapter()
+ADAPTER, ADAPTER_REVISION = configured_adapter("garak")
 
 pytestmark = pytest.mark.skipif(
     not GARAK_PYTHON.is_file() or not ADAPTER.is_file(),

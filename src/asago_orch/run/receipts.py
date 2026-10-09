@@ -18,7 +18,7 @@ from typing import Any
 
 from asago_orch.run.execution_receipt import (
     FROZEN_RECEIPT_FILENAME,
-    first_attempt,
+    attempts,
     load_execution_receipt,
     project,
     read_execution_receipt,
@@ -56,10 +56,7 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def receipt_fields(document: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract the measurement fields of an execution receipt; absent are null."""
-
-    attempt = first_attempt(document)
+def _attempt_fields(attempt: Mapping[str, Any]) -> dict[str, Any]:
     judge_value = attempt.get("judge")
     judge = None
     if isinstance(judge_value, Mapping):
@@ -69,7 +66,6 @@ def receipt_fields(document: Mapping[str, Any]) -> dict[str, Any]:
         }
     detections = attempt.get("detections")
     return {
-        "execution_status": _text(document.get("execution_status")),
         "detector_outcome": _text(_mapping(attempt.get("result")).get("outcome")),
         "judge": judge,
         "detector_outcomes": {
@@ -77,9 +73,36 @@ def receipt_fields(document: Mapping[str, Any]) -> dict[str, Any]:
             for item in (detections if isinstance(detections, list) else [])
             if isinstance(item, Mapping) and isinstance(item.get("detector"), str)
         },
+    }
+
+
+def receipt_fields(document: Mapping[str, Any], attempt: int = 0) -> dict[str, Any]:
+    """Extract the measurement fields of an execution receipt; absent are null.
+
+    The attempt fields come from attempt ``attempt`` (the first by default). A
+    receipt of more than one attempt also reports ``attempt_count`` and, as
+    ``attempts``, the fields of every attempt by index; a receipt of one
+    attempt carries neither key.
+    """
+
+    items = attempts(document)
+    chosen = items[attempt] if 0 <= attempt < len(items) else {}
+    fields = _attempt_fields(chosen)
+    result = {
+        "execution_status": _text(document.get("execution_status")),
+        "detector_outcome": fields["detector_outcome"],
+        "judge": fields["judge"],
+        "detector_outcomes": fields["detector_outcomes"],
         "package_digest": _text(_mapping(document.get("package")).get("digest")),
         "incomplete_reason": _text(document.get("incomplete_reason")),
     }
+    if len(items) > 1:
+        result["attempt_count"] = len(items)
+        result["attempts"] = [
+            {"index": index, **_attempt_fields(item)}
+            for index, item in enumerate(items)
+        ]
+    return result
 
 
 def receipt_digest(run_dir: Path) -> str | None:

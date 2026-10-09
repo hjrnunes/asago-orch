@@ -90,8 +90,9 @@ def run_package(
             package=package,
             adapter=tmp_path / "asago-bundle-garak",
             adapter_revision="adapter-commit",
-            garak_python=tmp_path / "garak-python",
-            garak_checkout=tmp_path / "garak",
+            tool="garak",
+            tool_python=tmp_path / "garak-python",
+            tool_checkout=tmp_path / "garak",
             target_python=tmp_path / "target-python",
             target_root=tmp_path / "target",
         ),
@@ -101,7 +102,9 @@ def run_package(
             route=admission.route,
             profile={"model": MODEL, "api_key": "unused", "base_url": "unused"},
             allowed_tools=list(admission.route.generation_tools),
-            request=types.SimpleNamespace(garak_revision=fake_garak.PIN, model=MODEL),
+            request=types.SimpleNamespace(
+                tool="garak", tool_revision=fake_garak.PIN, model=MODEL
+            ),
         ),
         target_url=target_url,
         boundary=BoundaryEndpoints(tool_url=target_url, judge_url="http://unused"),
