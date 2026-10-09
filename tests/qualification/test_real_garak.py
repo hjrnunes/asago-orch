@@ -23,8 +23,9 @@ import pytest
 from artifact_package_builder import V3, write_artifact_package
 from test_multi_turn import _TURNS, v4_package
 
-from asago_orch.qualification.garak_entry import GarakEntry, adapter_values
+from asago_orch.qualification.garak_entry import GarakEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
+from asago_orch.qualification.tool_values import adapter_values
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
