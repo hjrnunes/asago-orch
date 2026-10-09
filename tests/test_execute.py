@@ -18,7 +18,12 @@ from stage_doubles import FunctionStage
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRunner
-from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
+from asago_orch.run.execute import (
+    SUMMARY_FILENAME,
+    ExecuteSettings,
+    ToolSettings,
+    make_execute_runner,
+)
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
@@ -752,6 +757,27 @@ def test_execute_settings_require_a_complete_garak_tool(
 
     with pytest.raises(ConfigError, match=message):
         runner.settings(config.stage("execute"))
+
+
+def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) -> None:
+    config = _config(tmp_path, settings=_settings_with(judge_turns="all"))
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    settings = runner.settings(config.stage("execute"))
+    midojo = ToolSettings(
+        tool="midojo",
+        python=tmp_path / "midojo" / "python",
+        checkout=tmp_path / "midojo" / "checkout",
+        revision="1" * 40,
+    )
+    settings = dataclasses.replace(settings, tool_settings=midojo)
+
+    argv = runner.item_argv(settings, "pkg", "out", "tpl")
+
+    names = {field.name for field in dataclasses.fields(ExecuteSettings)}
+    names |= {field.name for field in dataclasses.fields(ToolSettings)}
+    assert not [name for name in names if "garak" in name]
+    assert not [token for token in argv if "garak" in token.lower()]
+    assert argv[argv.index("--tool") + 1] == "midojo"
 
 
 def test_execute_judges_the_final_turn_by_default_and_passes_no_flag(
