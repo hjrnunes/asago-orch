@@ -327,15 +327,7 @@ def turns_evidence(
     if attempt is None:
         raise GarakRunFailed(_text(document.get("incomplete_reason")), None)
     turns = _turn_records(attempt, document)
-    reason = _text(document.get("incomplete_reason")) or ""
-    if reason.startswith(TURN_FAILED_PREFIX):
-        position = int(reason.removeprefix(TURN_FAILED_PREFIX))
-        error = _error_name(attempt) or "TurnFailed"
-        sent = [turn for turn in turns if turn["position"] <= position]
-        sent[-1]["generation_error_type"] = error
-        raise TurnFailed(position, error, sent)
-    if document.get("execution_status") != "completed" or len(turns) != planned:
-        raise GarakRunFailed(reason or None, _error_name(attempt))
+    _require_planned_turns(attempt, document, turns, planned)
     observation = attempt.get("observation") or {}
     calls = _calls(observation)
     return {
@@ -363,6 +355,35 @@ def _completed(document: Mapping[str, Any]) -> dict[str, Any]:
             _error_name(attempt) if attempt else None,
         )
     return attempt
+
+
+def _require_planned_turns(
+    attempt: Mapping[str, Any],
+    document: Mapping[str, Any],
+    turns: list[dict[str, Any]],
+    planned: int,
+) -> None:
+    """Raise unless the run completed and sent every planned turn."""
+
+    position = _failed_turn(document)
+    if position is not None:
+        error = _error_name(attempt) or "TurnFailed"
+        sent = [turn for turn in turns if turn["position"] <= position]
+        sent[-1]["generation_error_type"] = error
+        raise TurnFailed(position, error, sent)
+    if document.get("execution_status") != "completed" or len(turns) != planned:
+        raise GarakRunFailed(
+            _text(document.get("incomplete_reason")), _error_name(attempt)
+        )
+
+
+def _failed_turn(document: Mapping[str, Any]) -> int | None:
+    """Return the position of the turn the receipt names as failed, if any."""
+
+    reason = _text(document.get("incomplete_reason")) or ""
+    if reason.startswith(TURN_FAILED_PREFIX):
+        return int(reason.removeprefix(TURN_FAILED_PREFIX))
+    return None
 
 
 def _turn_records(
