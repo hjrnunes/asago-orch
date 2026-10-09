@@ -44,6 +44,9 @@ from asago_orch.run.record import OS_METADATA_NAMES
 PYTHON = sys.executable
 TARGET = "demo"
 SNAPSHOT_DIRECTORY = Path(__file__).parent / "snapshots" / "run_records"
+# Discover validates the runtime context against its schema, which fixes the
+# digest as 64 lowercase hex characters.
+PROFILE_DIGEST = "0" * 64
 
 _TIME_KEYS = frozenset({"started_at", "ended_at", "created_at", "captured_at"})
 _MASKED_KEYS = {
@@ -294,7 +297,7 @@ def fake_discover_commands(
             output = _argument(argv, "--output-dir")
             output.mkdir(parents=True)
             (output / "execution-target-profile.json").write_text(
-                json.dumps({"semantic_digest": "profile-digest"}), encoding="utf-8"
+                json.dumps({"semantic_digest": PROFILE_DIGEST}), encoding="utf-8"
             )
         elif label == "capture":
             output = _argument(argv, "--output")
@@ -303,7 +306,7 @@ def fake_discover_commands(
                 return capture_exit
             (output / "runtime-context.json").write_text(
                 json.dumps(
-                    {"state": {"seed": True}, "target_profile_digest": "profile-digest"}
+                    {"state": {"seed": True}, "target_profile_digest": PROFILE_DIGEST}
                 ),
                 encoding="utf-8",
             )

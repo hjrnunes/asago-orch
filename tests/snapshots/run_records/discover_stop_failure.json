@@ -111,12 +111,12 @@
             "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt",
             "output_digest": {
               "files": {
-                "capture/runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef",
-                "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
-                "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
-                "runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef"
+                "capture/runtime-context.json": "d447bb97793756b26f593bf208dba70996e158e549b5dc796f767a5b6f83a785",
+                "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
+                "execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
+                "runtime-context.json": "d447bb97793756b26f593bf208dba70996e158e549b5dc796f767a5b6f83a785"
               },
-              "tree_sha256": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12"
+              "tree_sha256": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82"
             },
             "stage_id": "discover",
             "status": "failed"
@@ -286,12 +286,12 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "capture/runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef",
-                "discovery/execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
-                "execution-target-profile.json": "e56eb7f9fe4ced8dc855348cd0bf671471bfd12b6ec22f1804311b25a1ce8a76",
-                "runtime-context.json": "f895f391442ac2599b83cb61a9ce5d7f1b55840b73aec802c077c9a0fcbf3cef"
+                "capture/runtime-context.json": "d447bb97793756b26f593bf208dba70996e158e549b5dc796f767a5b6f83a785",
+                "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
+                "execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
+                "runtime-context.json": "d447bb97793756b26f593bf208dba70996e158e549b5dc796f767a5b6f83a785"
               },
-              "tree_sha256": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12"
+              "tree_sha256": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82"
             },
             "owner": "orch",
             "reused_from": null,

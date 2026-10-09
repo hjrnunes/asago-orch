@@ -19,6 +19,8 @@ from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 
+_DIGEST = "d" * 64
+
 
 def _config(
     tmp_path: Path,
@@ -158,7 +160,7 @@ def _fake_commands(
             output = _argument(argv, "--output-dir")
             output.mkdir(parents=True)
             (output / "execution-target-profile.json").write_text(
-                json.dumps(profile or {"semantic_digest": "profile-digest"}),
+                json.dumps(profile or {"semantic_digest": _DIGEST}),
                 encoding="utf-8",
             )
             return 0
@@ -785,6 +787,52 @@ def test_discover_refuses_a_runtime_context_that_does_not_bind_the_published_pro
     failure = run.stage("discover").failure
     assert failure["kind"] == "capture"
     assert detail in failure["detail"]
+    assert _command_labels(calls)[-1] == "stop-safe"
+
+
+@pytest.mark.parametrize(
+    ("document", "violation"),
+    [
+        ({"target_profile_digest": _DIGEST}, "/ fails required"),
+        (
+            {"state": {}, "target_profile_digest": _DIGEST, "extra": 1},
+            "/ fails additionalProperties",
+        ),
+        (
+            {
+                "state": {},
+                "target_profile_digest": _DIGEST,
+                "read_observations": [
+                    {
+                        "profile_digest": _DIGEST,
+                        "tool_name": "",
+                        "status": {"transport": "verified", "content": "untrusted"},
+                        "result": {},
+                    }
+                ],
+            },
+            "/read_observations/0/tool_name fails minLength",
+        ),
+    ],
+    ids=["missing-state", "unknown-key", "blank-read-tool-name"],
+)
+def test_discover_refuses_a_runtime_context_that_breaks_the_contract(
+    tmp_path: Path, document: dict[str, Any], violation: str
+) -> None:
+    config = _config(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(
+        config, tmp_path, "demo", calls, runtime_text=json.dumps(document)
+    )
+
+    assert result.failed == ("discover",)
+    failure = run.stage("discover").failure
+    assert failure["kind"] == "capture"
+    assert str(run.stage_output_dir("discover") / "capture") in failure["detail"]
+    assert "runtime-context.json violates runtime-context-v1" in failure["detail"]
+    assert violation in failure["detail"]
+    assert not (run.stage_output_dir("discover") / "runtime-context.json").exists()
     assert _command_labels(calls)[-1] == "stop-safe"
 
 
