@@ -22,6 +22,7 @@ from test_boundary_launcher import (
     _ServingLifecycle,
     judge_upstream,
 )
+from test_launcher_twin import _run as _run_twin_helper
 from test_run_fresh_package_live import _argv
 
 from asago_orch.qualification import frozen_live_dispatch
@@ -297,3 +298,18 @@ def test_without_a_relay_the_gateway_keeps_the_profile_endpoint_and_key() -> Non
     assert _gateway_credentials(
         boundary, {"base_url": "https://real.example/v1", "api_key": "real-key"}
     ) == {"OPENAI_BASE_URL": "https://real.example/v1", "OPENAI_API_KEY": "real-key"}
+
+
+@pytest.mark.parametrize("mode", [(), ("--target-mode", "twin")])
+def test_a_launcher_run_in_either_mode_routes_the_gateway_through_the_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: tuple[str, ...]
+) -> None:
+    run_dir, captured = _run_twin_helper(
+        tmp_path, monkeypatch, *mode, "--max-model-requests", "9"
+    )
+
+    environment = captured[0]["environment"]
+    assert environment["OPENAI_BASE_URL"].startswith("http://127.0.0.1:")
+    assert environment["OPENAI_API_KEY"] == PLACEHOLDER_KEY
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert (accounting["forwarded"], accounting["limit"]) == (0, 9)
