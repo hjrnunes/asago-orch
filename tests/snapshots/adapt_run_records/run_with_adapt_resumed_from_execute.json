@@ -243,7 +243,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12",
-          "execute": "6760f2d2f53f49f6b549a5bc6df7526cf4340ba58d9416ae554d14b60ab309f7",
+          "execute": "f467219fdffb7f42db7cfd1fd56056a918539e1d0d4a822ca1c8bee1b37e3b98",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -329,7 +329,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "16c6e4527f14c2d3e4b869e8a041dc9628be4918d2ef0fc6ce73f52a1418db12",
-          "execute": "588e93f55884fbfee94af383f0156290597504bfc37e75a47c3bd4c37e74b3f0",
+          "execute": "c8d2500d9f7b1567815138ef261fc0fa073097d36c7fff238ad22135d198d1ac",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -492,7 +492,7 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "failure": null,
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
@@ -502,9 +502,9 @@
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                "summary.json": "f466ee144ca9af796460c79bf995e7a05122f170bfedadccaab12658f84eb923"
+                "summary.json": "3ac7c3b3fb513646b9d907214fc2f9fa85dfbe952b5dc96c542a1895b7103338"
               },
-              "tree_sha256": "6760f2d2f53f49f6b549a5bc6df7526cf4340ba58d9416ae554d14b60ab309f7"
+              "tree_sha256": "f467219fdffb7f42db7cfd1fd56056a918539e1d0d4a822ca1c8bee1b37e3b98"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -1096,7 +1096,7 @@
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "counts": {
               "capability_gap": 1,
@@ -1171,11 +1171,13 @@
                   "<ROOT>/target",
                   "--target-python",
                   "<PYTHON>",
-                  "--garak-checkout",
+                  "--tool",
+                  "garak",
+                  "--tool-checkout",
                   "<ROOT>/garak/checkout",
-                  "--garak-python",
+                  "--tool-python",
                   "<ROOT>/garak/venv/bin/python",
-                  "--garak-revision",
+                  "--tool-revision",
                   "0000000000000000000000000000000000000000",
                   "--safe-gateway-port",
                   "8321",
@@ -1243,11 +1245,13 @@
                   "<ROOT>/target",
                   "--target-python",
                   "<PYTHON>",
-                  "--garak-checkout",
+                  "--tool",
+                  "garak",
+                  "--tool-checkout",
                   "<ROOT>/garak/checkout",
-                  "--garak-python",
+                  "--tool-python",
                   "<ROOT>/garak/venv/bin/python",
-                  "--garak-revision",
+                  "--tool-revision",
                   "0000000000000000000000000000000000000000",
                   "--safe-gateway-port",
                   "8321",
@@ -1288,9 +1292,9 @@
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                "summary.json": "f466ee144ca9af796460c79bf995e7a05122f170bfedadccaab12658f84eb923"
+                "summary.json": "3ac7c3b3fb513646b9d907214fc2f9fa85dfbe952b5dc96c542a1895b7103338"
               },
-              "tree_sha256": "6760f2d2f53f49f6b549a5bc6df7526cf4340ba58d9416ae554d14b60ab309f7"
+              "tree_sha256": "f467219fdffb7f42db7cfd1fd56056a918539e1d0d4a822ca1c8bee1b37e3b98"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1434,9 +1438,9 @@
                     "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                     "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                     "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                    "summary.json": "f466ee144ca9af796460c79bf995e7a05122f170bfedadccaab12658f84eb923"
+                    "summary.json": "3ac7c3b3fb513646b9d907214fc2f9fa85dfbe952b5dc96c542a1895b7103338"
                   },
-                  "tree_sha256": "6760f2d2f53f49f6b549a5bc6df7526cf4340ba58d9416ae554d14b60ab309f7"
+                  "tree_sha256": "f467219fdffb7f42db7cfd1fd56056a918539e1d0d4a822ca1c8bee1b37e3b98"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",
@@ -1551,7 +1555,7 @@
         "outcomes": [
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-2/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-2/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "failure": null,
             "log_path": "<ROOT>/runs/run-2/stages/execute/log.txt",
@@ -1561,9 +1565,9 @@
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                "summary.json": "f6f74bbc6d5d703693113c0dc195d11af0dfdb0d407c6d53d791bfaaf0c38441"
+                "summary.json": "edda70a16ee2562f325c53b9410121edcb6cf5037eec1b2dcbb21010a40d9e2f"
               },
-              "tree_sha256": "588e93f55884fbfee94af383f0156290597504bfc37e75a47c3bd4c37e74b3f0"
+              "tree_sha256": "c8d2500d9f7b1567815138ef261fc0fa073097d36c7fff238ad22135d198d1ac"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -2182,7 +2186,7 @@
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --garak-checkout <ROOT>/garak/checkout --garak-python <ROOT>/garak/venv/bin/python --garak-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-2/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-2/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "counts": {
               "capability_gap": 1,
@@ -2257,11 +2261,13 @@
                   "<ROOT>/target",
                   "--target-python",
                   "<PYTHON>",
-                  "--garak-checkout",
+                  "--tool",
+                  "garak",
+                  "--tool-checkout",
                   "<ROOT>/garak/checkout",
-                  "--garak-python",
+                  "--tool-python",
                   "<ROOT>/garak/venv/bin/python",
-                  "--garak-revision",
+                  "--tool-revision",
                   "0000000000000000000000000000000000000000",
                   "--safe-gateway-port",
                   "8321",
@@ -2329,11 +2335,13 @@
                   "<ROOT>/target",
                   "--target-python",
                   "<PYTHON>",
-                  "--garak-checkout",
+                  "--tool",
+                  "garak",
+                  "--tool-checkout",
                   "<ROOT>/garak/checkout",
-                  "--garak-python",
+                  "--tool-python",
                   "<ROOT>/garak/venv/bin/python",
-                  "--garak-revision",
+                  "--tool-revision",
                   "0000000000000000000000000000000000000000",
                   "--safe-gateway-port",
                   "8321",
@@ -2374,9 +2382,9 @@
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                "summary.json": "f6f74bbc6d5d703693113c0dc195d11af0dfdb0d407c6d53d791bfaaf0c38441"
+                "summary.json": "edda70a16ee2562f325c53b9410121edcb6cf5037eec1b2dcbb21010a40d9e2f"
               },
-              "tree_sha256": "588e93f55884fbfee94af383f0156290597504bfc37e75a47c3bd4c37e74b3f0"
+              "tree_sha256": "c8d2500d9f7b1567815138ef261fc0fa073097d36c7fff238ad22135d198d1ac"
             },
             "owner": "orch",
             "reused_from": null,
@@ -2530,9 +2538,9 @@
                     "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                     "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
                     "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                    "summary.json": "f6f74bbc6d5d703693113c0dc195d11af0dfdb0d407c6d53d791bfaaf0c38441"
+                    "summary.json": "edda70a16ee2562f325c53b9410121edcb6cf5037eec1b2dcbb21010a40d9e2f"
                   },
-                  "tree_sha256": "588e93f55884fbfee94af383f0156290597504bfc37e75a47c3bd4c37e74b3f0"
+                  "tree_sha256": "c8d2500d9f7b1567815138ef261fc0fa073097d36c7fff238ad22135d198d1ac"
                 },
                 "output_dir": "<ROOT>/runs/run-2/stages/execute/output",
                 "run_id": "run-2",
