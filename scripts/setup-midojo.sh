@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Build the pinned MiDojo checkout and interpreter used by the MiDojo tool.
 #
-# Creates $MIDOJO_HOME/{checkout,venv} (default .runtime/midojo): a clone of
-# MiDojo checked out at the full revision below, and a Python 3.12 environment
+# Reads tools.midojo from config/projects.yaml (repository, revision, checkout,
+# interpreter, including their environment overrides ASAGO_ORCH_MIDOJO_CHECKOUT
+# and ASAGO_ORCH_MIDOJO_PYTHON). It clones MiDojo to the checkout path at the
+# full revision and builds a Python 3.12 environment at the interpreter's path
 # with the checkout, its core dependencies (openshell included), and openai.
 # The `suites` extra is not installed: it pulls ogx, which the tool does not
 # need. The checkout's uv.lock supplies the dependency versions, so a rebuild
@@ -17,8 +19,6 @@
 # revision to avoid a network fetch.
 set -euo pipefail
 
-repository="https://github.com/asago-ai/midojo.git"
-revision="9ceb22e35c36f5e57bc091ddc805030cf4d23636"
 python_version="3.12"
 
 dry_run=0
@@ -36,17 +36,37 @@ if [[ $# -gt 1 ]]; then
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-home="${MIDOJO_HOME:-$root/.runtime/midojo}"
-checkout="$home/checkout"
-venv="$home/venv"
-python="$venv/bin/python"
-constraints="$home/constraints.txt"
-source_url="${MIDOJO_SOURCE:-$repository}"
+cd "$root"
 
+settings="$(uv run --quiet python -c '
+import os
+from asago_orch.config import load_config
+tool = load_config(overrides=os.environ).tools["midojo"]
+for value in (tool.repository, tool.revision, tool.checkout, tool.interpreter):
+    print(value or "")
+')"
+{
+  read -r repository
+  read -r revision
+  read -r checkout
+  read -r python
+} <<<"$settings"
+
+for name in repository revision checkout python; do
+  if [[ -z "${!name}" ]]; then
+    echo "setup-midojo: tools.midojo.$name is not configured" >&2
+    exit 1
+  fi
+done
 if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
-  echo "setup-midojo: the revision must be a full 40-character SHA" >&2
+  echo "setup-midojo: tools.midojo.revision must be a full 40-character SHA" >&2
   exit 1
 fi
+
+home="$(dirname "$checkout")"
+venv="$(dirname "$(dirname "$python")")"
+constraints="$home/constraints.txt"
+source_url="${MIDOJO_SOURCE:-$repository}"
 
 # Print the command in dry-run mode; run it otherwise.
 step() {

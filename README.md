@@ -294,8 +294,11 @@ generate stage as before.
 The hub fingerprints each executed attempt from the stage id, unresolved
 command template plus stage arguments, read-stage output tree digests, and the
 owner repository's commit, dirty flag, and dirty-worktree diff digest. The
-`execute` fingerprint also includes the same state for the producer and target
-repositories, plus the configured tool revisions, because it runs their code. A
+`discover`, `adapt`, and `execute` fingerprints also include the same state for
+the repositories whose code the stage runs, plus the repository and revision of
+the tools the stage selects (`--tool`, else `default_tools`). A configured tool
+the stage does not select, such as `midojo` in a Garak run, does not change the
+fingerprint. A
 failed attempt also records its failure kind and exit code; per-item stages
 record the failed item ids and exit codes. Before execution, it scans
 `runs/*/stages/*/stage.json`; two matching failed or partial attempts block
