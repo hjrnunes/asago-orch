@@ -206,6 +206,19 @@ The command reads gold-free fields only, writes an inventory, groups,
 execution classes, tables, and reviewer packets to `--out`, and never writes
 under `runs/`. See [Beyond-gold report](docs/scoring.md#beyond-gold-report).
 
+Run the packages of a saved run against the unsafe twin target, after a safe
+run, and pair the two outcomes:
+
+```bash
+uv run asago-orch run --target klarna --target-mode twin --from adapt --reuse <safe-run-id>
+uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
+```
+
+A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
+`execute`; `--to score` is refused. The pairing report reads no gold and no
+score output and never writes under `runs/`. See [Twin
+mode](docs/qualification.md#twin-mode).
+
 ## Stage coverage
 
 Add `--coverage` to `run` to record which producer and consumer code the run
