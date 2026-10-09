@@ -1,0 +1,206 @@
+"""The ToolEntry protocol: its records, its registry, and its conformance helper."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
+
+from asago_orch.qualification import tool_entry
+from asago_orch.qualification.tool_entry import (
+    HttpReady,
+    Phase,
+    ToolEntry,
+    ToolIdentity,
+    UnknownTool,
+    entry_for,
+    make_entry,
+    register_entry,
+)
+
+
+def _phase(name: str = "run", **fields: Any) -> Phase:
+    return Phase(
+        name=name,
+        argv=fields.pop("argv", ("python", "-m", "tool")),
+        cwd=Path("/bundle"),
+        ready=fields.pop("ready", None),
+        timeout_s=fields.pop("timeout_s", 5.0),
+        **fields,
+    )
+
+
+@dataclass
+class _Entry:
+    """A one-shot entry that satisfies the protocol."""
+
+    identity: ToolIdentity = ToolIdentity("fake", "orch_hosted")
+    run_phases: Sequence[Phase] = field(default_factory=lambda: (_phase(),))
+    files: Sequence[tool_entry.FileNative] = (tool_entry.FileNative(("out.json",)),)
+    receipt: Mapping[str, Any] = field(default_factory=lambda: dict(VALID_RECEIPT))
+
+    def build(self, package: Path, values: Mapping[str, Any]) -> Path:
+        return Path("/bundle")
+
+    def phases(self) -> Sequence[Phase]:
+        return self.run_phases
+
+    def environment(self, base: Mapping[str, str]) -> dict[str, str]:
+        return {**base, "FAKE": "1"}
+
+    def native(self) -> Sequence[tool_entry.FileNative]:
+        return self.files
+
+    def transport(self) -> dict[str, Any]:
+        return {"client": "fake"}
+
+    def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
+        out.write_text(json.dumps(self.receipt), encoding="utf-8")
+        return dict(self.receipt)
+
+
+def _check(entry: Any, tmp_path: Path) -> dict[str, Any]:
+    return assert_entry_conforms(
+        entry, package=tmp_path, values={}, out=tmp_path / "receipt.json"
+    )
+
+
+def test_a_phase_names_serve_or_run() -> None:
+    with pytest.raises(ValueError, match="phase name"):
+        _phase("stop")
+
+
+def test_a_phase_needs_a_command() -> None:
+    with pytest.raises(ValueError, match="argv"):
+        _phase(argv=())
+
+
+def test_only_a_serve_phase_waits_for_readiness() -> None:
+    with pytest.raises(ValueError, match="ready"):
+        _phase("run", ready=HttpReady("http://127.0.0.1:1/health", 1.0))
+
+
+def test_a_phase_defaults_its_capture_stem_to_its_name() -> None:
+    assert _phase("run").capture_stem == "run"
+    assert _phase("run", capture="garak").capture_stem == "garak"
+
+
+def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
+    entry = _Entry(
+        run_phases=(
+            _phase(
+                "serve",
+                ready=HttpReady("http://127.0.0.1:1/health", 1.0),
+            ),
+            _phase("run"),
+        )
+    )
+
+    assert isinstance(entry, ToolEntry)
+    assert _check(entry, tmp_path)["schema_version"] == "execution-receipt-v1"
+
+
+@pytest.mark.parametrize(
+    ("entry", "complaint"),
+    [
+        (_Entry(run_phases=()), "no phases"),
+        (
+            _Entry(run_phases=(_phase("serve", ready=HttpReady("http://h/", 1.0)),)),
+            "end in run",
+        ),
+        (_Entry(run_phases=(_phase(), _phase())), "one run phase"),
+        (_Entry(run_phases=(_phase(argv=("{tool_python}", "-m", "t")),)), "unfilled"),
+        (_Entry(run_phases=(_phase("serve"), _phase())), "ready"),
+        (
+            _Entry(
+                run_phases=(
+                    _phase("serve", ready=HttpReady("http://h:{service_port}/", 1.0)),
+                    _phase(),
+                )
+            ),
+            "unfilled",
+        ),
+        (_Entry(files=()), "native"),
+        (_Entry(files=(tool_entry.FileNative(()),)), "native"),
+        (_Entry(receipt={"schema_version": "execution-receipt-v1"}), "schema"),
+        (_Entry(identity=ToolIdentity("fake", "somewhere")), "hosting"),
+    ],
+    ids=[
+        "no-phases",
+        "serve-last",
+        "two-runs",
+        "unfilled-argv-slot",
+        "serve-without-ready",
+        "unfilled-ready-slot",
+        "no-native",
+        "empty-native",
+        "invalid-receipt",
+        "bad-hosting",
+    ],
+)
+def test_the_helper_rejects_a_nonconforming_entry(
+    entry: _Entry, complaint: str, tmp_path: Path
+) -> None:
+    with pytest.raises(AssertionError, match=complaint):
+        _check(entry, tmp_path)
+
+
+def test_the_helper_rejects_an_object_that_is_not_an_entry(tmp_path: Path) -> None:
+    with pytest.raises(AssertionError, match="ToolEntry"):
+        _check(object(), tmp_path)
+
+
+def test_an_unknown_tool_has_no_entry() -> None:
+    with pytest.raises(UnknownTool, match="nosuch"):
+        entry_for("nosuch")
+
+
+def test_a_registered_factory_builds_an_entry_from_a_context(tmp_path: Path) -> None:
+    seen: list[tool_entry.EntryContext] = []
+
+    def factory(context: tool_entry.EntryContext) -> ToolEntry:
+        seen.append(context)
+        return _Entry()
+
+    register_entry("registered-fake", factory)
+    context = tool_entry.EntryContext(
+        adapter=Path("adapter"),
+        adapter_revision=None,
+        tool_python=Path("python"),
+        tool_checkout=Path("checkout"),
+        tool_revision="rev",
+        work=tmp_path,
+        run_timeout_s=3.0,
+    )
+
+    assert entry_for("registered-fake") is factory
+    assert make_entry("registered-fake", context).identity.tool_id == "fake"
+    assert seen == [context]
+    assert replace(context, template=tmp_path).template == tmp_path
+
+
+def test_a_tool_registers_once(tmp_path: Path) -> None:
+    register_entry("registered-once", lambda context: _Entry())
+
+    with pytest.raises(ValueError, match="registered-once"):
+        register_entry("registered-once", lambda context: _Entry())
+
+
+def test_a_builtin_tool_registers_when_its_module_is_first_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setitem(tool_entry._BUILTIN, "lazy-fake", "json")
+    monkeypatch.setattr(
+        tool_entry.importlib, "import_module", lambda name: calls.append(name)
+    )
+
+    with pytest.raises(UnknownTool):
+        entry_for("lazy-fake")
+
+    assert calls == ["json"]

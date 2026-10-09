@@ -1,0 +1,195 @@
+"""The protocol a tool's orch-side entry implements.
+
+Execute hands a package to a tool the same way for every tool: the entry
+fills the tool's bundle template with orch's values, lists the processes to
+run, and parses what they leave into an ``execution-receipt-v1`` document.
+A one-shot tool (Garak) has a single ``run`` phase. A tool that needs a
+server first (MiDojo) has a ``serve`` phase that must answer a readiness URL
+before the ``run`` phase starts. The phase runner stops the ``serve`` process
+on every path.
+
+Native output is read from files the ``run`` phase writes under the bundle;
+an entry declares them with ``FileNative``. ``parse`` runs offline.
+
+``phases()`` reads the concrete bundle's manifest, so call ``build`` first.
+This module imports nothing from orch, so any layer can import it.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+HOSTING_ORCH = "orch_hosted"
+HOSTING_TOOL = "tool_hosted"
+HOSTINGS = frozenset({HOSTING_ORCH, HOSTING_TOOL})
+PHASE_SERVE = "serve"
+PHASE_RUN = "run"
+PHASE_NAMES = (PHASE_SERVE, PHASE_RUN)
+
+# A tool whose server never answered its readiness URL; the run phase did not start.
+TOOL_NOT_READY = "tool_not_ready"
+
+
+@dataclass(frozen=True)
+class HttpReady:
+    """A phase is ready when ``GET url`` answers 2xx within ``timeout_s``."""
+
+    url: str
+    timeout_s: float
+
+
+@dataclass(frozen=True)
+class Phase:
+    """One process the runner starts, with ``{tool_python}`` already filled.
+
+    ``capture`` is the stem of the files the runner writes beside the bundle:
+    ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and ``<stem>-status.json``
+    (``{argv, returncode, timeout_seconds}``). It defaults to the phase name.
+    """
+
+    name: str
+    argv: tuple[str, ...]
+    cwd: Path
+    ready: HttpReady | None
+    timeout_s: float
+    capture: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.name not in PHASE_NAMES:
+            raise ValueError(f"phase name must be one of {PHASE_NAMES}: {self.name!r}")
+        if not self.argv:
+            raise ValueError(f"phase {self.name} needs an argv")
+        if self.ready is not None and self.name != PHASE_SERVE:
+            raise ValueError("only a serve phase has a ready check")
+
+    @property
+    def capture_stem(self) -> str:
+        return self.capture or self.name
+
+
+@dataclass(frozen=True)
+class FileNative:
+    """Native output files, as paths under the concrete bundle."""
+
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ToolIdentity:
+    """The tool id the receipt carries and who hosts the target (``target.mode``)."""
+
+    tool_id: str
+    hosting: str
+
+
+@runtime_checkable
+class ToolEntry(Protocol):
+    identity: ToolIdentity
+
+    def build(self, package: Path, values: Mapping[str, Any]) -> Path:
+        """Fill the package's template with ``values``; return the concrete bundle."""
+        ...
+
+    def phases(self) -> Sequence[Phase]:
+        """Return the processes to run, ending in the ``run`` phase."""
+        ...
+
+    def environment(self, base: Mapping[str, str]) -> dict[str, str]:
+        """Return the phases' environment: ``base`` plus the tool's own variables."""
+        ...
+
+    def native(self) -> Sequence[FileNative]:
+        """Return the native output files the ``run`` phase leaves."""
+        ...
+
+    def transport(self) -> dict[str, Any]:
+        """Return the generation-transport record of the run's evidence."""
+        ...
+
+    def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
+        """Parse the tool's output into ``out``; return the receipt document.
+
+        With ``records``, the boundary records in that package directory
+        replace the tool's own tool calls and request counts.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class EntryContext:
+    """What a factory needs to build one package's entry."""
+
+    adapter: Path
+    adapter_revision: str | None
+    tool_python: Path
+    tool_checkout: Path
+    tool_revision: str
+    # The package's ``generation_capture`` directory.
+    work: Path
+    run_timeout_s: float
+    # A template the adapt stage already compiled; without it ``build`` compiles.
+    template: Path | None = None
+    runner: Callable[..., Any] | None = None
+
+
+EntryFactory = Callable[[EntryContext], ToolEntry]
+
+
+class UnknownTool(LookupError):
+    """No entry is registered for the tool id."""
+
+
+_FACTORIES: dict[str, EntryFactory] = {}
+# Tool id -> the module that registers it on import, loaded on first use.
+_BUILTIN: dict[str, str] = {}
+
+
+def register_entry(tool_id: str, factory: EntryFactory) -> None:
+    """Register the factory of a tool's entries; a tool id registers once."""
+
+    if tool_id in _FACTORIES:
+        raise ValueError(f"an entry is already registered for tool '{tool_id}'")
+    _FACTORIES[tool_id] = factory
+
+
+def entry_for(tool_id: str) -> EntryFactory:
+    """Return the factory of a tool's entries, or raise ``UnknownTool``."""
+
+    if tool_id not in _FACTORIES and tool_id in _BUILTIN:
+        importlib.import_module(_BUILTIN[tool_id])
+    try:
+        return _FACTORIES[tool_id]
+    except KeyError:
+        raise UnknownTool(f"no entry is registered for tool '{tool_id}'") from None
+
+
+def make_entry(tool_id: str, context: EntryContext) -> ToolEntry:
+    """Build the entry of ``tool_id`` for one package."""
+
+    return entry_for(tool_id)(context)
+
+
+__all__ = [
+    "EntryContext",
+    "EntryFactory",
+    "FileNative",
+    "HOSTINGS",
+    "HOSTING_ORCH",
+    "HOSTING_TOOL",
+    "HttpReady",
+    "PHASE_NAMES",
+    "PHASE_RUN",
+    "PHASE_SERVE",
+    "Phase",
+    "TOOL_NOT_READY",
+    "ToolEntry",
+    "ToolIdentity",
+    "UnknownTool",
+    "entry_for",
+    "make_entry",
+    "register_entry",
+]
