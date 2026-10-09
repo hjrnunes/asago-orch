@@ -27,7 +27,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 import yaml
@@ -43,6 +43,7 @@ from asago_orch.safe_ports import boundary_ports
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .boundary.gateway_accounting import read_gateway_accounting
+from .boundary.midojo_sink import MidojoSink
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
@@ -85,6 +86,7 @@ from .garak_entry import (
     VALUES,
     GarakRunFailed,
 )
+from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
@@ -109,6 +111,22 @@ PARSED_RECEIPT = "adapter-receipt.json"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
+
+
+class ControlPlane(NamedTuple):
+    """The port a tool serves its control plane on and the sink that posts to it."""
+
+    port: int
+    sink: MidojoSink
+
+
+def _control_plane(tool_id: str, route: Any) -> ControlPlane | None:
+    """Return the control plane a MiDojo item feeds; None for every other tool."""
+
+    if tool_id != MIDOJO_TOOL_ID:
+        return None
+    port = select_free_port(excluded={route.gateway_port, route.target_port})
+    return ControlPlane(port, MidojoSink(f"http://127.0.0.1:{port}"))
 
 
 class PreflightRejected(ValueError):
@@ -733,9 +751,11 @@ class _LiveRunCapture:
         validation: PreServiceValidation,
         target_url: str,
         boundary: BoundaryEndpoints,
+        service_port: int | None = None,
     ) -> None:
         self.args = args
         self.boundary = boundary
+        self.service_port = service_port
         self.package = validation.package
         self.package_dir = Path(args.package)
         self.route = validation.route
@@ -842,8 +862,11 @@ class _LiveRunCapture:
                 judge_model=self.profile["model"],
                 judge_runtime_facts=_judge_facts(request.detection),
                 judge_turns=self.route.judge_turns,
-                service_port=lambda: select_free_port(
-                    excluded={port for port in used if port is not None}
+                service_port=lambda: (
+                    self.service_port
+                    or select_free_port(
+                        excluded={port for port in used if port is not None}
+                    )
                 ),
             ),
         )
@@ -1086,21 +1109,28 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
     args.adapter, args.adapter_revision = configured_adapter(request.tool)
+    control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=target_url,
         judge=(profile["base_url"], profile["api_key"]),
+        sink=control.sink if control else None,
     )
-    with boundary:
-        capture = _LiveRunCapture(
-            args,
-            run_dir=run_dir,
-            validation=validation,
-            target_url=target_url,
-            boundary=boundary.endpoints(),
-        )
-        boundary.expected_request_count = capture.expected_request_count
-        result = _execute(args, validation, capture, receipt_path=receipt_path)
+    try:
+        with boundary:
+            capture = _LiveRunCapture(
+                args,
+                run_dir=run_dir,
+                validation=validation,
+                target_url=target_url,
+                boundary=boundary.endpoints(),
+                service_port=control.port if control else None,
+            )
+            boundary.expected_request_count = capture.expected_request_count
+            result = _execute(args, validation, capture, receipt_path=receipt_path)
+    finally:
+        if control:
+            control.sink.close()
     receipt = result.receipt
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)
