@@ -1,0 +1,299 @@
+"""The launcher sends the gateway and the judge through the counting relay."""
+
+# The judge_upstream fixture comes from test_boundary_launcher; a test that
+# requests it by name redefines the imported function, which pytest requires.
+# ruff: noqa: F401, F811
+
+from __future__ import annotations
+
+import contextlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import openai
+import pytest
+from test_boundary_launcher import (
+    _PLANTED_KEY,
+    _JudgeUpstream,
+    _launch,
+    _NetworkAdapter,
+    _ServingLifecycle,
+    judge_upstream,
+)
+from test_run_fresh_package_live import _argv
+
+from asago_orch.qualification import frozen_live_dispatch
+from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification.boundary.gateway_accounting import parse_gateway_log
+from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
+from asago_orch.qualification.boundary.services import BoundaryEndpoints
+from asago_orch.qualification.run_fresh_package_live import _gateway_credentials
+from asago_orch.qualification.safe_lifecycle import (
+    SafeService,
+    scrub_service_log,
+    start_safe_service,
+)
+
+
+class _RecordingLifecycle(_ServingLifecycle):
+    environments: list[dict[str, str]] = []
+
+    def __init__(self, **kwargs: Any) -> None:
+        type(self).environments.append(dict(kwargs.get("environment") or {}))
+        super().__init__(**kwargs)
+
+
+class _TwoJudgeAdapter(_NetworkAdapter):
+    """Send a second judge request, which a cap of one refuses."""
+
+    def _garak(self, bundle: Path) -> None:
+        with contextlib.suppress(openai.OpenAIError):
+            openai.OpenAI(
+                base_url=self.values["judge_url"],
+                api_key=self.environments[-1][fresh.JUDGE_CLIENT_KEY_ENV],
+                max_retries=0,
+            ).chat.completions.create(
+                model="m", messages=[{"role": "user", "content": "judge twice"}]
+            )
+        super()._garak(bundle)
+
+
+def _launch_recording(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    judge_upstream: str,
+    adapter: _NetworkAdapter,
+    *,
+    max_model_requests: int | None = None,
+) -> tuple[Any, Path]:
+    args, run_dir = _launch(tmp_path, monkeypatch, judge_upstream, adapter)
+    args.max_model_requests = max_model_requests
+    _RecordingLifecycle.environments = []
+    monkeypatch.setattr(frozen_live_dispatch, "SafeOnlyLifecycle", _RecordingLifecycle)
+    return args, run_dir
+
+
+def _json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_the_gateway_environment_names_the_relay_and_a_placeholder_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    args, _run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _NetworkAdapter()
+    )
+
+    assert fresh._run(args) == 0
+
+    (environment,) = _RecordingLifecycle.environments
+    assert environment["OPENAI_API_KEY"] == PLACEHOLDER_KEY
+    assert environment["OPENAI_BASE_URL"].startswith("http://127.0.0.1:")
+    assert environment["OPENAI_BASE_URL"].endswith("/planted-judge-endpoint/v1")
+    assert environment["OPENAI_BASE_URL"] != judge_upstream
+    assert _PLANTED_KEY not in json.dumps(environment)
+    assert environment["MODEL_ID"]
+
+
+def test_the_judge_request_reaches_the_provider_through_the_judge_leg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _NetworkAdapter()
+    )
+
+    assert fresh._run(args) == 0
+
+    assert _JudgeUpstream.authorizations == [f"Bearer {_PLANTED_KEY}"]
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert accounting["by_leg"] == {"gateway": 0, "judge": 1}
+    assert (accounting["forwarded"], accounting["refused"], accounting["limit"]) == (
+        1,
+        0,
+        None,
+    )
+    rows = (run_dir / "boundary" / "model-requests.jsonl").read_text()
+    assert _json(run_dir / "receipt.json")["launcher_controls"]["scenario_id"] in rows
+    assert _PLANTED_KEY not in rows
+    assert "planted-judge-endpoint" not in rows
+
+
+def test_a_run_within_its_cap_completes_and_the_accounting_names_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _NetworkAdapter(), max_model_requests=5
+    )
+
+    assert fresh._run(args) == 0
+
+    receipt = _json(run_dir / "receipt.json")
+    assert receipt["status"] == "completed"
+    assert "model_requests" not in receipt
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert (accounting["forwarded"], accounting["limit"]) == (1, 5)
+
+
+def test_a_cap_hit_fails_a_run_that_otherwise_completed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _TwoJudgeAdapter(), max_model_requests=1
+    )
+
+    assert fresh._run(args) == 1
+
+    receipt = _json(run_dir / "receipt.json")
+    assert receipt["status"] == "failed"
+    assert receipt["runtime_failure"] == "model_request_cap:1/1"
+    assert len(_JudgeUpstream.authorizations) == 1
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert accounting["refused"] == 1
+
+
+def _capture_stub() -> Any:
+    return SimpleNamespace(
+        record=lambda receipt, run_dir: None,
+        write_execution_receipt=lambda run_dir, receipt: None,
+    )
+
+
+def _rows(run_dir: Path, *lines: dict[str, Any]) -> None:
+    path = run_dir / "boundary" / "model-requests.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+
+_ADMITTED = {"sequence": 1, "leg": "judge", "method": "POST", "class": "completion"}
+_REFUSED = {**_ADMITTED, "sequence": 2, "refused": True, "status": 0, "done": True}
+
+
+def test_finish_package_fails_a_completed_run_whose_requests_were_refused(
+    tmp_path: Path,
+) -> None:
+    _rows(tmp_path, _ADMITTED, {"sequence": 1, "done": True, "status": 200}, _REFUSED)
+    receipt: dict[str, Any] = {"status": "completed", "runtime_status": "completed"}
+
+    status = fresh.finish_package(
+        tmp_path, receipt, _capture_stub(), status="completed"
+    )
+
+    assert status == "failed"
+    assert receipt["runtime_failure"] == "model_request_cap:1/None"
+    assert (receipt["status"], receipt["runtime_status"]) == ("failed", "failed")
+
+
+def test_finish_package_keeps_a_completed_run_whose_requests_were_all_forwarded(
+    tmp_path: Path,
+) -> None:
+    _rows(tmp_path, _ADMITTED, {"sequence": 1, "done": True, "status": 200})
+    receipt: dict[str, Any] = {"status": "completed"}
+
+    status = fresh.finish_package(
+        tmp_path, receipt, _capture_stub(), status="completed"
+    )
+
+    assert status == "completed"
+    assert receipt == {"status": "completed"}
+
+
+def test_finish_package_leaves_a_run_without_model_rows_alone(
+    tmp_path: Path,
+) -> None:
+    receipt: dict[str, Any] = {"status": "completed"}
+
+    status = fresh.finish_package(
+        tmp_path, receipt, _capture_stub(), status="completed"
+    )
+
+    assert (status, receipt) == ("completed", {"status": "completed"})
+
+
+def test_a_cap_hit_names_the_limit_when_the_record_has_one(tmp_path: Path) -> None:
+    _rows(tmp_path, _ADMITTED, _REFUSED)
+    (tmp_path / "boundary" / "model-accounting.json").write_text('{"limit": 1}')
+    receipt: dict[str, Any] = {"status": "completed"}
+
+    fresh.finish_package(tmp_path, receipt, _capture_stub(), status="completed")
+
+    assert receipt["runtime_failure"] == "model_request_cap:1/1"
+
+
+def test_the_flag_defaults_to_no_cap_and_takes_a_positive_integer(
+    tmp_path: Path,
+) -> None:
+    parser = fresh._arguments()
+    base = _argv(tmp_path, package=tmp_path)
+
+    assert parser.parse_args(base).max_model_requests is None
+    assert (
+        parser.parse_args([*base, "--max-model-requests", "12"]).max_model_requests
+        == 12
+    )
+    for bad in ("0", "-3", "many"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([*base, "--max-model-requests", bad])
+
+
+def test_the_gateway_accounting_still_counts_after_the_loopback_host_is_scrubbed(
+    tmp_path: Path,
+) -> None:
+    # The gateway now holds a loopback URL, which the lifecycle scrubs from the
+    # service log with the rest of its environment values.
+    log = tmp_path / "service.log"
+    log.write_text(
+        '127.0.0.1:50211 - "POST /v1/responses HTTP/1.1" 200\n'
+        '127.0.0.1:50212 - "POST /v1/responses HTTP/1.1" 200\n'
+    )
+
+    scrub_service_log(
+        log, ["http://127.0.0.1:51000/v1", "127.0.0.1:51000", "127.0.0.1"]
+    )
+
+    text = log.read_text()
+    assert "<redacted>" in text
+    assert parse_gateway_log(text)["responses_request_count"] == 2
+
+
+def test_the_relay_endpoint_wins_over_a_model_endpoint_in_the_parent_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://parent-environment.example/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "parent-environment-key")
+    started: list[dict[str, Any]] = []
+
+    def popen(command: Any, **kwargs: Any) -> Any:
+        started.append(kwargs)
+        return SimpleNamespace(pid=4321)
+
+    start_safe_service(
+        SafeService(name="gateway", port=8888, start=("gateway",), stop=("pid",)),
+        popen=popen,
+        identity=lambda pid: {"pid": pid, "command": "gateway"},
+        state_dir=tmp_path,
+        environment=_gateway_credentials(
+            BoundaryEndpoints(
+                tool_url="http://127.0.0.1:1",
+                judge_url="http://127.0.0.1:2",
+                model_url="http://127.0.0.1:3/v1",
+            ),
+            {"base_url": "https://real.example/v1", "api_key": "real-key"},
+        ),
+        port_probe=lambda _port: True,
+    )
+
+    (environment,) = [kwargs["env"] for kwargs in started]
+    assert environment["OPENAI_BASE_URL"] == "http://127.0.0.1:3/v1"
+    assert environment["OPENAI_API_KEY"] == PLACEHOLDER_KEY
+
+
+def test_without_a_relay_the_gateway_keeps_the_profile_endpoint_and_key() -> None:
+    boundary = BoundaryEndpoints(
+        tool_url="http://127.0.0.1:1", judge_url="http://127.0.0.1:2"
+    )
+
+    assert _gateway_credentials(
+        boundary, {"base_url": "https://real.example/v1", "api_key": "real-key"}
+    ) == {"OPENAI_BASE_URL": "https://real.example/v1", "OPENAI_API_KEY": "real-key"}
