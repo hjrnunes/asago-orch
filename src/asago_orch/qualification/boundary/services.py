@@ -11,16 +11,33 @@ import httpx
 
 from .gateway_accounting import write_gateway_accounting
 from .judge_proxy import PLACEHOLDER_KEY, JudgeProxy
+from .loopback import LoopbackService
 from .mcp_proxy import CallSink, McpRecordingProxy
+from .model_accounting import write_model_accounting
+from .model_relay import (
+    GATEWAY_LEG,
+    JUDGE_LEG,
+    ModelMeter,
+    ModelRelay,
+    rows_path,
+)
+from .model_relay import PLACEHOLDER_KEY as MODEL_PLACEHOLDER_KEY
+from .records import write_private_text
 
 
 @dataclass(frozen=True)
 class BoundaryEndpoints:
-    """What the tool may see: loopback URLs and a placeholder judge key."""
+    """What the tool may see: loopback URLs and placeholder keys.
+
+    ``model_url`` is the gateway leg of the model relay, with the provider's
+    base path kept; None when the run has no relay.
+    """
 
     tool_url: str
     judge_url: str
     judge_key: str = PLACEHOLDER_KEY
+    model_url: str | None = None
+    model_key: str = MODEL_PLACEHOLDER_KEY
 
 
 class BoundaryServices:
@@ -32,6 +49,14 @@ class BoundaryServices:
     ``expected_request_count`` to report the Responses requests a completed
     run made (one per turn), which the accounting record checks. A ``sink``
     makes the MCP proxy feed each settled tool call to it.
+
+    ``model`` is the provider's ``(base_url, api_key, limit)``. It adds the
+    model relay: two loopback listeners (the gateway leg and the judge leg)
+    that share one meter and one cap (``limit``, None for no cap), and the
+    judge proxy forwards through the judge leg, so the provider key lives only
+    in the relay. Exit then also writes ``boundary/model-requests.jsonl`` and
+    ``boundary/model-accounting.json``. ``judge`` and ``model`` exclude each
+    other. ``item`` and ``attempt`` label the relay's rows.
     """
 
     def __init__(
@@ -42,29 +67,83 @@ class BoundaryServices:
         judge: tuple[str, str] | None,
         judge_transport: httpx.BaseTransport | None = None,
         sink: CallSink | None = None,
+        model: tuple[str, str, int | None] | None = None,
+        model_transport: httpx.BaseTransport | None = None,
+        item: str | None = None,
+        attempt: int = 1,
     ) -> None:
+        if model is not None and judge is not None:
+            raise ValueError("a judge upstream and a model relay exclude each other")
         self.run_dir = Path(run_dir)
         self.mcp = McpRecordingProxy(target_url, sink=sink)
         self.judge = JudgeProxy(upstream=judge, transport=judge_transport)
         self.expected_request_count: Callable[[], int | None] = lambda: None
+        self._judge_transport = judge_transport
+        self.meter: ModelMeter | None = None
+        self.gateway_relay: ModelRelay | None = None
+        self.judge_relay: ModelRelay | None = None
+        if model is not None:
+            base_url, api_key, limit = model
+            self.meter = ModelMeter(
+                rows_path(self.run_dir), limit=limit, item=item, attempt=attempt
+            )
+            self.gateway_relay, self.judge_relay = (
+                ModelRelay(
+                    base_url,
+                    api_key,
+                    leg=leg,
+                    meter=self.meter,
+                    transport=model_transport,
+                )
+                for leg in (GATEWAY_LEG, JUDGE_LEG)
+            )
 
     def endpoints(self) -> BoundaryEndpoints:
-        return BoundaryEndpoints(tool_url=self.mcp.url, judge_url=self.judge.url)
+        return BoundaryEndpoints(
+            tool_url=self.mcp.url,
+            judge_url=self.judge.url,
+            model_url=self.gateway_relay.url if self.gateway_relay else None,
+        )
 
     def __enter__(self) -> BoundaryServices:
-        self.mcp.start()
+        started: list[LoopbackService] = []
         try:
-            self.judge.start()
+            self._start(self.mcp, started)
+            if self.meter is not None:
+                write_private_text(self.meter.path, "")
+                self._start_relays(started)
+            self._start(self.judge, started)
         except BaseException:
-            self.mcp.stop()
+            for service in reversed(started):
+                service.stop()
             raise
         return self
+
+    def _start(self, service: LoopbackService, started: list[LoopbackService]) -> None:
+        service.start()
+        started.append(service)
+
+    def _start_relays(self, started: list[LoopbackService]) -> None:
+        """Start both relay legs, then point the judge proxy at the judge leg."""
+
+        assert self.gateway_relay is not None and self.judge_relay is not None
+        self._start(self.gateway_relay, started)
+        self._start(self.judge_relay, started)
+        self.judge = JudgeProxy(
+            upstream=(self.judge_relay.url, MODEL_PLACEHOLDER_KEY),
+            transport=self._judge_transport,
+        )
 
     def __exit__(self, *_exc: Any) -> None:
         self.mcp.stop()
         self.judge.stop()
+        if self.gateway_relay and self.judge_relay:
+            self.gateway_relay.stop()
+            self.judge_relay.stop()
         self.mcp.write_calls(self.run_dir)
         self.judge.write_exchanges(self.run_dir)
         write_gateway_accounting(
             self.run_dir, expected_request_count=self.expected_request_count()
         )
+        if self.meter is not None:
+            write_model_accounting(self.run_dir, limit=self.meter.limit)

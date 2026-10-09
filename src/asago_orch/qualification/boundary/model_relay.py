@@ -29,6 +29,7 @@ import httpx
 from .loopback import LOOPBACK_HOST, LoopbackService, QuietHandler
 from .records import BOUNDARY_DIR, append_private_line
 
+PLACEHOLDER_KEY = "asago-model-relay-placeholder"
 ROWS_NAME = "model-requests.jsonl"
 GATEWAY_LEG = "gateway"
 JUDGE_LEG = "judge"
