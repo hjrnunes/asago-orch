@@ -39,6 +39,7 @@ from asago_orch.run.execution_receipt import (
     write_execution_receipt,
 )
 from asago_orch.safe_ports import boundary_ports
+from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
@@ -178,6 +179,14 @@ class PreServiceRequest:
     read_only_operations: frozenset[str]
     # The turns of a sequential stimulus the judge grades: ``final`` or ``all``.
     judge_turns: str = JUDGE_TURNS_FINAL
+    # ``twin`` runs the package against the unsafe twin target.
+    target_mode: str = SAFE
+
+
+def _mode_marker(request: PreServiceRequest) -> dict[str, str]:
+    """Return the record key a twin run adds; a safe run adds nothing."""
+
+    return {"target_mode": TWIN} if request.target_mode == TWIN else {}
 
 
 @dataclass(frozen=True)
@@ -450,6 +459,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         gateway_config_name=args.gateway_config_name,
         read_only_operations=configured_read_only_operations(args.target),
         judge_turns=args.judge_turns,
+        target_mode=args.target_mode,
     )
 
 
@@ -639,6 +649,7 @@ def _preflight_record(validation: PreServiceValidation) -> dict[str, Any]:
         "limits": _launch_limits(route, validation.setup),
         "network_dispatches": _empty_dispatches(),
         "port_probes": dict(validation.port_probes),
+        **_mode_marker(request),
     }
 
 
@@ -667,6 +678,7 @@ def _rejection_record(
         ),
         "network_dispatches": _empty_dispatches(),
         "port_probes": dict(rejection.port_probes),
+        **_mode_marker(request),
     }
 
 
@@ -710,7 +722,9 @@ def _port_rejection_receipt(
                     ),
                     "target": "explicit" if request.target_port_explicit else "free",
                 },
+                **_mode_marker(request),
             },
+            **_mode_marker(request),
         }
     )
     return receipt
@@ -1030,6 +1044,7 @@ def _launcher_controls(
         },
         "port_probes": dict(validation.port_probes),
         "secret_values_persisted": False,
+        **_mode_marker(request),
     }
 
 
@@ -1076,6 +1091,7 @@ def _execute(
             request.tool: request.tool_revision,
         },
         port_probes=dict(validation.port_probes),
+        **_mode_marker(request),
     )
 
 
@@ -1135,6 +1151,7 @@ def _run(args: argparse.Namespace) -> int:
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)
     receipt["port_probes"] = dict(validation.port_probes)
+    receipt.update(_mode_marker(request))
     status = finish_package(run_dir, receipt, capture, status=result.status.value)
     print(
         json.dumps(
@@ -1248,6 +1265,15 @@ def _arguments() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Pin the loopback target MCP port; otherwise choose a free port.",
+    )
+    parser.add_argument(
+        "--target-mode",
+        choices=TARGET_MODES,
+        default=SAFE,
+        help=(
+            "Where the package runs: the safe target (default), or the unsafe "
+            "twin of the twin execute pass."
+        ),
     )
     parser.add_argument("--target-python", type=Path, required=True)
     parser.add_argument(
