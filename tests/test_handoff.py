@@ -107,6 +107,22 @@ def test_author_skip_prefers_the_duplicate_mark(tmp_path: Path) -> None:
     )
 
 
+def test_author_skip_carries_the_constraint_ids_of_the_key(tmp_path: Path) -> None:
+    item = _write(
+        tmp_path,
+        "deduplication: {status: duplicate, duplicate_of: SCN-0, "
+        "key: {uca_id: U, constraint_ids: [SC-1, SC-2]}}\n",
+    )
+
+    skip = author_skip(item)
+
+    assert skip is not None
+    assert skip.reason["deduplication_key"] == {
+        "uca_id": "U",
+        "constraint_ids": ["SC-1", "SC-2"],
+    }
+
+
 def test_only_authoring_filters_items_by_default(tmp_path: Path) -> None:
     item = _write(tmp_path, _ANALYTICAL % "")
 
