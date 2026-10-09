@@ -374,6 +374,10 @@ def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
     class _Valid(_Runner):
         def __call__(self, argv: list[str], **options: Any) -> Any:
             completed = super().__call__(argv, **options)
+            if len(argv) > 1 and argv[1] == "compile":
+                template = Path(argv[argv.index("--out") + 1])
+                template.mkdir(parents=True)
+                (template / "bundle.json").write_text('{"requires": []}')
             if len(argv) > 1 and argv[1] == "parse":
                 Path(argv[argv.index("--out") + 1]).write_text(
                     json.dumps(VALID_RECEIPT)
