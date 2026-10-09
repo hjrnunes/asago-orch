@@ -538,16 +538,25 @@ class ProjectsConfig:
     def garak_tool(self, stage: str) -> Tool:
         """Return the pinned Garak tool, or raise naming the stage that needs it."""
 
-        garak = self.tools.get("garak")
-        if garak is None:
-            raise ConfigError(f"{stage} requires tools.garak in the configuration")
-        if garak.checkout is None or garak.interpreter is None:
+        return self.tool_for("garak", stage)
+
+    def tool_for(self, tool_id: str, stage: str) -> Tool:
+        """Return a pinned tool with a checkout and interpreter, or raise.
+
+        The error names ``stage``, the stage that needs the tool.
+        """
+
+        tool = self.tools.get(tool_id)
+        if tool is None:
+            raise ConfigError(f"{stage} requires tools.{tool_id} in the configuration")
+        if tool.checkout is None or tool.interpreter is None:
             raise ConfigError(
-                f"{stage} requires tools.garak.checkout and tools.garak.interpreter"
+                f"{stage} requires tools.{tool_id}.checkout and "
+                f"tools.{tool_id}.interpreter"
             )
-        if not garak.revision:
-            raise ConfigError(f"{stage} requires tools.garak.revision")
-        return garak
+        if not tool.revision:
+            raise ConfigError(f"{stage} requires tools.{tool_id}.revision")
+        return tool
 
     def select_tools(self, flags: Sequence[str]) -> tuple[str, ...]:
         """Return the tools a run uses: flags, else the default, else Garak.

@@ -23,6 +23,7 @@ import fake_garak
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 from fake_adapter import FakeAdapter
+from fake_tool_entry import _NO_SERVER, FakeEntry
 
 from asago_orch.qualification import (
     child_protocol,
@@ -37,6 +38,10 @@ from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatchStatus,
     GenerationRequest,
 )
+from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
+from asago_orch.qualification.safe_lifecycle import select_free_port
+from asago_orch.qualification.tool_entry import register_entry
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _PIN = "1" * 40
 # The shipped ``generation_model``, ``safe_gateway_port``, ``gateway_config_name``
@@ -205,11 +210,13 @@ def _argv(
         str(runtime["target_root"]),
         "--target-python",
         str(runtime["target_python"]),
-        "--garak-checkout",
+        "--tool",
+        "garak",
+        "--tool-checkout",
         str(runtime["garak_checkout"]),
-        "--garak-python",
+        "--tool-python",
         str(runtime["garak_python"]),
-        "--garak-revision",
+        "--tool-revision",
         _PIN,
         "--profile",
         _PROFILE,
@@ -366,8 +373,9 @@ def test_unknown_target_is_rejected_by_the_command_line(tmp_path: Path) -> None:
         "--target",
         "--target-root",
         "--target-python",
-        "--garak-checkout",
-        "--garak-python",
+        "--tool",
+        "--tool-checkout",
+        "--tool-python",
         "--profiles-file",
         "--profile",
         "--safe-gateway-port",
@@ -1389,17 +1397,114 @@ def test_launcher_reuses_the_shared_helper_edges() -> None:
     assert fresh.HELPER_SCRIPT == Path(live_helpers.__file__).resolve()
 
 
-def test_the_garak_pin_defaults_to_the_configured_revision(tmp_path: Path) -> None:
+def test_the_tool_pin_defaults_to_the_configured_revision(tmp_path: Path) -> None:
     from asago_orch.config import load_config
 
     argv = _argv(tmp_path, package=_package(tmp_path / "package"))
-    index = argv.index("--garak-revision")
+    index = argv.index("--tool-revision")
     del argv[index : index + 2]
     request = fresh._pre_service_request(
         fresh._arguments().parse_args(argv), model=_MODEL
     )
 
-    assert request.garak_revision == load_config().tools["garak"].revision
+    assert request.tool_revision == load_config().tools["garak"].revision
+
+
+def _fake_tool_arguments(tmp_path: Path, **kwargs: Any):
+    """Return launcher arguments that name the registered ``fake`` tool."""
+
+    argv = _argv(tmp_path, package=_package(tmp_path / "package"), **kwargs)
+    argv[argv.index("--tool") + 1] = "fake"
+    return fresh._arguments().parse_args(argv)
+
+
+@pytest.fixture
+def fake_tool_registered() -> None:
+    try:
+        register_entry("fake", lambda context: FakeEntry(context.work, 0))
+    except ValueError:
+        pass
+
+
+def test_a_tool_names_its_own_runtime_in_the_file_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    args = _fake_tool_arguments(tmp_path, gateway_port=18021, target_port=18088)
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+    files = fresh._check_files(request)
+
+    assert (request.tool, request.tool_revision) == ("fake", _PIN)
+    assert {"fake_python", "fake_checkout", "fake_revision"} <= files.keys()
+    assert not [name for name in files if name.startswith("garak")]
+    assert files["fake_revision"] == {"value": _PIN, "matches_pin": True}
+
+
+def test_a_missing_checkout_names_the_tool_that_needs_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    args = _fake_tool_arguments(tmp_path, gateway_port=18021, target_port=18088)
+    shutil.rmtree(tmp_path / "garak-checkout")
+
+    with pytest.raises(FileNotFoundError, match=r"missing: \['fake_checkout'\]"):
+        fresh._check_files(fresh._pre_service_request(args, model=_MODEL))
+
+
+def test_a_pin_mismatch_names_the_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fresh, "git_revision", lambda repository: "0" * 40)
+    args = _fake_tool_arguments(tmp_path, gateway_port=18021, target_port=18088)
+
+    with pytest.raises(ValueError, match="local Fake checkout does not match"):
+        fresh._check_files(fresh._pre_service_request(args, model=_MODEL))
+
+
+def test_the_controls_and_revisions_follow_the_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_tool_registered: None
+) -> None:
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    args = _fake_tool_arguments(tmp_path)
+    validation = fresh.validate_pre_service(
+        fresh._pre_service_request(args, model=_MODEL)
+    )
+    (tmp_path / "run-dir").mkdir()
+    args.adapter, args.adapter_revision = tmp_path / "adapter", None
+
+    controls = fresh._launcher_controls(args, validation, timestamp="t")
+    capture = fresh._LiveRunCapture(
+        args,
+        run_dir=tmp_path / "run-dir",
+        validation=validation,
+        target_url="u",
+        boundary=_BOUNDARY,
+    )
+    fresh._execute(
+        args, validation, capture, receipt_path=tmp_path / "run-dir" / "receipt.json"
+    )
+
+    assert controls["fake_revision"] == _PIN
+    assert "garak_revision" not in controls
+    assert capture.entry.identity.tool_id == "fake"
+    assert captured[0]["service_revisions"] == {
+        "downstream": _PIN,
+        "mini_agents": _PIN,
+        "fake": _PIN,
+    }
+
+
+def test_the_adapter_is_the_one_the_configuration_names_for_the_tool() -> None:
+    from asago_orch.config import ConfigError, load_config
+
+    adapter, _ = fresh.configured_adapter("garak")
+
+    assert adapter == load_config().adapter_for("garak")
+    with pytest.raises(ConfigError, match="unknown tool 'nosuch'"):
+        fresh.configured_adapter("nosuch")
 
 
 def test_main_unwinds_cleanup_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1456,8 +1561,9 @@ def _capture(
         adapter_revision="adapter-commit",
         target_python=tmp_path / "target-python",
         target_root=tmp_path / "target-root",
-        garak_checkout=tmp_path / "garak-checkout",
-        garak_python=tmp_path / "garak-python",
+        tool="garak",
+        tool_checkout=tmp_path / "garak-checkout",
+        tool_python=tmp_path / "garak-python",
     )
     validation = SimpleNamespace(
         package=_JudgePackage(_JUDGE),
@@ -1475,7 +1581,7 @@ def _capture(
             "headers": {},
         },
         allowed_tools=allowed_tools or ["get_referral"],
-        request=SimpleNamespace(garak_revision=_PIN, model=_MODEL),
+        request=SimpleNamespace(tool="garak", tool_revision=_PIN, model=_MODEL),
     )
     return fresh._LiveRunCapture(
         args,
@@ -1642,7 +1748,7 @@ def test_generation_dispatch_runs_the_adapter_and_garak_once(
     assert adapter.environments == [
         {
             "KEY": "key-value",
-            "garak_log": capture.capture_dir / "garak.log",
+            GARAK_LOG_FILE_ENV: str(capture.capture_dir / "garak.log"),
             fresh.JUDGE_CLIENT_KEY_ENV: _BOUNDARY.judge_key,
         }
     ]
@@ -1656,6 +1762,8 @@ def test_generation_dispatch_with_a_template_skips_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     template = tmp_path / "adapt" / "garak" / "SCN-1"
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text('{"requires": []}')
     capture = _capture(tmp_path, template=template)
     adapter = _fake_adapter(monkeypatch, ["outside"])
     adapter.package = capture.args.package
@@ -1666,6 +1774,69 @@ def test_generation_dispatch_with_a_template_skips_compile(
     assert [argv[1] for argv in adapter.commands] == ["instantiate", "-m", "parse"]
     assert adapter.commands[0][2] == str(template)
     assert adapter.values["allowed_tools"] == ["get_referral"]
+
+
+def test_a_tool_whose_server_never_answers_fails_with_tool_not_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = FakeEntry(
+        capture.capture_dir,
+        select_free_port(),
+        serve_script=_NO_SERVER,
+        ready_timeout=0.3,
+    )
+    capture.entry.build(capture.package_dir, {})
+    monkeypatch.setattr(capture, "_values", lambda request: {})
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
+
+    with pytest.raises(ToolRunFailed, match="tool_not_ready"):
+        capture.generation_dispatch(_request())
+
+    assert capture.parsed is None
+    assert not (capture.capture_dir / "run-status.json").exists()
+
+
+def test_a_nonzero_exit_of_another_tool_names_that_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = FakeEntry(capture.capture_dir, select_free_port(), run_exit=5)
+    capture.entry.build(capture.package_dir, {})
+    monkeypatch.setattr(capture, "_values", lambda request: {})
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
+
+    with pytest.raises(ToolRunFailed, match="Tool run did not complete") as raised:
+        capture.generation_dispatch(_request())
+
+    assert raised.value.reason == "fake_exit:5"
+    assert not isinstance(raised.value, garak_entry.GarakRunFailed)
+
+
+def test_a_run_that_never_reached_the_tool_is_projected_for_that_tool(
+    tmp_path: Path,
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = FakeEntry(capture.capture_dir, select_free_port())
+    run_dir = capture.capture_dir.parent
+    frozen = {
+        "status": "failed",
+        "runtime_status": "failed",
+        "incomplete_reason": "tool_not_ready",
+        "package_digest": "a" * 64,
+        "service_revisions": {"fake": "f" * 40},
+    }
+    (run_dir / "receipt.json").write_text(json.dumps(frozen))
+
+    capture.write_execution_receipt(run_dir, frozen)
+
+    written = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert written["tool"] == {
+        "id": "fake",
+        "revision": "f" * 40,
+        "adapter_revision": None,
+    }
+    assert written["incomplete_reason"] == "tool_not_ready"
 
 
 def test_a_nonzero_garak_exit_fails_the_generation(

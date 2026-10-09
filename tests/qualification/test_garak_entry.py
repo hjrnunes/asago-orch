@@ -8,13 +8,32 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
-from asago_orch.qualification import garak_entry
+from asago_orch.qualification import garak_entry, tool_evidence
+from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
 from asago_orch.qualification.garak_entry import (
     AdapterFailed,
     GarakEntry,
     GarakRunFailed,
 )
+from asago_orch.qualification.tool_entry import (
+    HOSTING_ORCH,
+    EntryContext,
+    FileNative,
+    ToolIdentity,
+    make_entry,
+)
+from asago_orch.qualification.tool_evidence import ToolRunFailed
+
+
+def test_garak_run_failed_keeps_the_text_the_receipt_records() -> None:
+    failure = GarakRunFailed("garak_exit:1", None)
+
+    assert isinstance(failure, ToolRunFailed)
+    assert str(failure) == "Garak run did not complete: garak_exit:1"
+    assert (failure.reason, failure.error_type) == ("garak_exit:1", None)
 
 
 class _Runner:
@@ -33,7 +52,12 @@ class _Runner:
             out = Path(argv[argv.index("--out") + 1])
             out.mkdir(parents=True)
             (out / "bundle.json").write_text(
-                json.dumps({"entrypoint": ["{tool_python}", "-m", "garak", "-v"]})
+                json.dumps(
+                    {
+                        "entrypoint": ["{tool_python}", "-m", "garak", "-v"],
+                        "native_outputs": ["reports/SCN-001.report.jsonl"],
+                    }
+                )
             )
         if self.exits.get(step) == "timeout":
             raise subprocess.TimeoutExpired(argv, 1)
@@ -171,28 +195,6 @@ def test_parse_passes_the_revisions_and_the_records(
     ]
 
 
-def test_adapter_values_render_history_then_the_user_text() -> None:
-    values = garak_entry.adapter_values(
-        {"user_text": "now", "history": [{"role": "user", "content": "before"}]},
-        gateway_url="g",
-        mcp_url="m",
-        allowed_tools=["b", "a"],
-        model="model",
-        judge_url="j",
-        judge_model="jm",
-        judge_runtime_facts={"fact": 1},
-        judge_turns="final",
-    )
-
-    assert values["messages"] == [
-        {"role": "user", "content": "before"},
-        {"role": "user", "content": "now"},
-    ]
-    assert (values["user_turn_1"], values["user_turn_2"]) == ("before", "now")
-    assert values["allowed_tools"] == ["b", "a"]
-    assert values["judge_runtime_facts"] == {"fact": 1}
-
-
 def _receipt(**changes: Any) -> dict[str, Any]:
     attempt: dict[str, Any] = {
         "generation": {"response_status": "completed", "error_type": None},
@@ -222,7 +224,7 @@ def _receipt(**changes: Any) -> dict[str, Any]:
 
 
 def test_generation_evidence_reads_the_completed_attempt() -> None:
-    evidence = garak_entry.generation_evidence(
+    evidence = tool_evidence.generation_evidence(
         _receipt(), {"user_text": "go"}, transport={"garak_revision": "r"}
     )
 
@@ -270,8 +272,8 @@ def test_generation_evidence_reads_the_completed_attempt() -> None:
 def test_generation_evidence_refuses_a_run_that_did_not_complete(
     changes: dict[str, Any], reason: str | None, error_type: str | None
 ) -> None:
-    with pytest.raises(GarakRunFailed) as raised:
-        garak_entry.generation_evidence(
+    with pytest.raises(ToolRunFailed) as raised:
+        tool_evidence.generation_evidence(
             _receipt(**changes), {"user_text": "go"}, transport={}
         )
 
@@ -284,8 +286,8 @@ def test_a_failed_attempt_names_its_error_without_the_prefix() -> None:
         "generation_failed:BadRequestError"
     )
 
-    with pytest.raises(GarakRunFailed) as raised:
-        garak_entry.generation_evidence(document, {"user_text": "go"}, transport={})
+    with pytest.raises(ToolRunFailed) as raised:
+        tool_evidence.generation_evidence(document, {"user_text": "go"}, transport={})
 
     assert raised.value.error_type == "BadRequestError"
 
@@ -297,14 +299,173 @@ def test_a_failed_attempt_names_its_error_without_the_prefix() -> None:
 def test_judge_request_count_is_zero_without_a_counted_judge(
     judge: Any, count: int
 ) -> None:
-    assert garak_entry.judge_request_count({"judge": judge}) == count
+    assert tool_evidence.judge_request_count({"judge": judge}) == count
 
 
 def test_a_judge_that_made_no_request_records_no_request() -> None:
     attempt = _receipt()["attempts"][0]
     attempt["judge"] = None
 
-    (record,) = garak_entry.detection_records(attempt)
+    (record,) = tool_evidence.detection_records(attempt)
 
     assert record["request"] is None
     assert record["results"]["verdict"] is None
+
+
+def _bundled(tmp_path: Path, runner: _Runner) -> GarakEntry:
+    entry = _entry(tmp_path, runner)
+    entry.build(Path("/pkg"), {})
+    return entry
+
+
+def test_the_entry_identifies_garak_as_orch_hosted(tmp_path: Path) -> None:
+    assert _entry(tmp_path, _Runner()).identity == ToolIdentity("garak", HOSTING_ORCH)
+
+
+def test_one_run_phase_comes_from_the_manifest_entrypoint(tmp_path: Path) -> None:
+    entry = _bundled(tmp_path, _Runner())
+
+    (phase,) = entry.phases()
+
+    assert phase.name == "run"
+    assert phase.argv == ("/garak/.venv/bin/python", "-m", "garak", "-v")
+    assert phase.cwd == tmp_path / "bundle"
+    assert phase.ready is None
+    assert phase.timeout_s == GENERATION_PROCESS_TIMEOUT_SECONDS
+    assert phase.capture_stem == "garak"
+
+
+def test_native_lists_the_manifests_native_outputs(tmp_path: Path) -> None:
+    entry = _bundled(tmp_path, _Runner())
+
+    assert entry.native() == [FileNative(("reports/SCN-001.report.jsonl",))]
+
+
+def test_a_manifest_without_native_outputs_is_an_adapter_failure(
+    tmp_path: Path,
+) -> None:
+    entry = _bundled(tmp_path, _Runner())
+    (entry.bundle_dir / "bundle.json").write_text('{"entrypoint": ["python"]}')
+
+    with pytest.raises(AdapterFailed, match="names no native output"):
+        entry.native()
+
+
+def test_environment_adds_the_garak_log_to_the_base(tmp_path: Path) -> None:
+    environment = _entry(tmp_path, _Runner()).environment({"A": "1"})
+
+    assert environment == {"A": "1", GARAK_LOG_FILE_ENV: str(tmp_path / "garak.log")}
+
+
+def test_transport_is_the_record_the_evidence_carries(tmp_path: Path) -> None:
+    assert _entry(tmp_path, _Runner()).transport() == {
+        "client": "pinned-garak-openai-responses",
+        "garak_revision": "968cc224",
+        "gateway_responses_request_count": 1,
+        "upstream_model_request_count": "not separately observable",
+        "sdk_retries": 0,
+        "garak_retries": 0,
+        "max_output_tokens": 4096,
+        "timeout_seconds": 180.0,
+    }
+
+
+def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
+    class _Valid(_Runner):
+        def __call__(self, argv: list[str], **options: Any) -> Any:
+            completed = super().__call__(argv, **options)
+            if len(argv) > 1 and argv[1] == "parse":
+                Path(argv[argv.index("--out") + 1]).write_text(
+                    json.dumps(VALID_RECEIPT)
+                )
+            return completed
+
+    entry = GarakEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_revision="968cc224",
+        adapter_revision="a1",
+        work=tmp_path,
+        runner=_Valid(),
+    )
+
+    assert_entry_conforms(
+        entry, package=Path("/pkg"), values={}, out=tmp_path / "out.json"
+    )
+
+
+def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> None:
+    context = EntryContext(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        adapter_revision="a1",
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_checkout=Path("/garak"),
+        tool_revision="968cc224",
+        work=tmp_path,
+        run_timeout_s=33.0,
+    )
+
+    entry = make_entry("garak", context)
+
+    assert isinstance(entry, GarakEntry)
+    assert entry.tool_revision == "968cc224"
+    assert entry.run_timeout_s == 33.0
+
+
+def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> None:
+    class _Compiling(_Runner):
+        def __call__(self, argv: list[str], **options: Any) -> Any:
+            if len(argv) > 1 and argv[1] == "compile":
+                out = Path(argv[argv.index("--out") + 1])
+                out.mkdir(parents=True)
+                (out / "bundle.json").write_text(
+                    '{"requires": ["model", "service_port"]}'
+                )
+            return super().__call__(argv, **options)
+
+    runner = _Compiling()
+    entry = _entry(tmp_path, runner)
+
+    assert entry.requires(Path("/pkg")) == ["model", "service_port"]
+    entry.build(Path("/pkg"), {})
+
+    assert [argv[1] for argv, _ in runner.calls] == ["compile", "instantiate"]
+
+
+def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
+    template = tmp_path / "adapt" / "SCN-1"
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text('{"requires": ["model"]}')
+    runner = _Runner()
+    entry = GarakEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_revision="968cc224",
+        adapter_revision=None,
+        work=tmp_path,
+        runner=runner,
+        template=template,
+    )
+
+    assert entry.requires(Path("/pkg")) == ["model"]
+    assert runner.calls == []
+
+
+def test_a_template_without_a_requires_list_is_an_adapter_failure(
+    tmp_path: Path,
+) -> None:
+    template = tmp_path / "SCN-1"
+    template.mkdir()
+    (template / "bundle.json").write_text('{"requires": "model"}')
+    entry = GarakEntry(
+        adapter=Path("a"),
+        tool_python=Path("p"),
+        tool_revision="r",
+        adapter_revision=None,
+        work=tmp_path,
+        runner=_Runner(),
+        template=template,
+    )
+
+    with pytest.raises(AdapterFailed, match="names no requires list"):
+        entry.requires(Path("/pkg"))

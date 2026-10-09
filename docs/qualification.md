@@ -11,7 +11,7 @@ model-profile data.
 | --- | --- | --- |
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
-| `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs Garak through the consumer's adapter. | The target checkout provides the system under test. The consumer's `asago-bundle-garak` compiles the package and parses Garak's report; Garak runs in its pinned, separate environment. |
+| `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs the tool that `adapt` compiled for (Garak in the shipped configuration) through the consumer's adapter and the tool's `ToolEntry`. | The target checkout provides the system under test. The consumer's adapter (`asago-bundle-garak` for Garak) compiles the package and parses the tool's report; the tool runs in its pinned, separate environment. |
 | `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call the Garak `RubricJudge`. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
@@ -40,15 +40,23 @@ Execute uses this command for each `<SCN-ID>`:
   --profiles-file <producer>/config/model-profiles.yaml \
   --target-root <target-checkout> \
   --target-python <target-python> \
-  --garak-checkout <garak-checkout> \
-  --garak-python <garak-python> \
-  --garak-revision <tools.garak.revision> \
+  --tool <tool> \
+  --tool-checkout <tool-checkout> \
+  --tool-python <tool-python> \
+  --tool-revision <tools.<tool>.revision> \
   --safe-gateway-port <safe_gateway_port> \
   --gateway-config-name <gateway_config_name> \
   --generation-model <generation_model> \
   [--judge-turns all] \
   [--template <adapt-output>/<tool>/<SCN-ID>]
 ```
+
+`--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
+`adapt`, it takes the tool from the adapt summary (`summary.json`, `tools`), which
+must name exactly one tool. A `--tool` selection on the run must agree with that
+record; without a record, the selection or `default_tools` decides. Execute
+refuses a tool whose `target_mode` is `tool_hosted`. A run that does not read
+`adapt` uses Garak.
 
 Execute adds `--template` when it reads `adapt` (the shipped configuration).
 The launcher then skips `compile` and instantiates that template; without the
@@ -128,6 +136,54 @@ as JSON when they parse. A result with `isError` becomes `result: null` and
 the text as `error`; a JSON-RPC error without a `message` becomes the compact
 JSON of the error object. The adapter and the projection fallback apply the
 same rule, so `score` classifies a rejected call as a blocked attempt.
+
+### The ToolEntry protocol
+
+`asago_orch.qualification.tool_entry` is the interface between the launcher
+and one tool. The launcher builds an entry for the package with
+`make_entry(tool_id, EntryContext)`; a tool registers its factory with
+`register_entry` (Garak registers from `garak_entry`). An entry answers six
+questions (the protocol methods), and the launcher knows nothing else about the
+tool:
+
+| Method | Answer |
+| --- | --- |
+| `build(package, values)` | Compile, if needed, and instantiate the bundle directory that holds the tool's run. |
+| `phases()` | The commands to run, in order: an optional `serve` phase with an `HttpReady` check, then one `run` phase. |
+| `environment(base)` | The child environment for every phase. |
+| `native()` | The files the tool writes (`FileNative`) that the receipt keeps. |
+| `transport()` | The record of how the tool reached the gateway. |
+| `parse(out, records=...)` | One `execution-receipt-v1` document, parsed from the tool's output. |
+
+`identity` (`ToolIdentity`) names the tool and who hosts the target. The
+launcher also calls `requires(package)` on the entry, which `GarakEntry`
+answers from the template's `bundle.json`; the published `ToolEntry` protocol
+does not yet declare that method, so a new entry must provide it. The ten base
+values (gateway URL, MCP proxy URL, allowed tools, model, rendered messages,
+`user_turn_<n>`, judge proxy URL and model, runtime facts, `judge_turns`) are
+always written; `service_port` is written only when a tool requires it, and
+the launcher refuses any other name. `tests/qualification/tool_entry_conformance.py`
+holds the conformance checks that every entry must pass.
+
+The phase runner (`tool_runner.run_tool`) runs an entry's phases:
+
+1. A tool that offers its own `generate` (Garak) runs unchanged.
+2. Otherwise the runner starts the `serve` phase in its own session, capturing
+   `<stem>-stdout.bin`, `<stem>-stderr.bin`, and `<stem>-status.json`.
+3. It polls the `HttpReady` URL until it answers or its timeout passes. A
+   server that never answers, or exits first, ends the run with
+   `tool_not_ready` and the `run` phase never starts.
+4. It runs the `run` phase with its timeout; a timeout records exit code -1.
+5. It stops the `serve` process group (SIGTERM, then SIGKILL after 5 seconds)
+   on every path, then lists the native files that exist and those that are
+   missing.
+
+A failed run keeps the receipt as it was: the launcher projects `receipt.json`
+for the entry's tool, so a run that never reached the tool still validates.
+Readers of repeated receipts (`attempts`, `receipt_fields`, `violation_class`,
+`load_execution`, the beyond-gold evidence) report the first attempt and, when
+a receipt holds more than one, an `attempt_count` and a per-attempt list; they
+do not aggregate.
 
 ### Boundary services
 

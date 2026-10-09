@@ -23,7 +23,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .frozen_runtime import TurnFailed
+from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from .garak_child import (
+    GARAK_LOG_FILE_ENV,
+    GENERATION_MAX_OUTPUT_TOKENS,
+    GENERATION_TIMEOUT_SECONDS,
+)
+from .tool_entry import (
+    HOSTING_ORCH,
+    EntryContext,
+    FileNative,
+    Phase,
+    ToolIdentity,
+    register_entry,
+)
+from .tool_evidence import ToolRunFailed
 
 ADAPTER = "asago-bundle-garak"
 # The adapter's exit code for a package Garak cannot deliver.
@@ -73,18 +87,36 @@ class GarakEntry:
     runner: Runner | None = None
     # A template the adapt stage already compiled; without it ``build`` compiles.
     template: Path | None = None
+    run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
+    identity = ToolIdentity("garak", HOSTING_ORCH)
 
     @property
     def bundle_dir(self) -> Path:
         return self.work / BUNDLE
 
+    def compiled_template(self, package: Path) -> Path:
+        """Return the package's template; compile it once unless adapt did."""
+
+        if self.template is not None:
+            return self.template
+        template = self.work / TEMPLATE
+        if not (template / BUNDLE_MANIFEST).is_file():
+            self._adapter("compile", str(package), "--out", str(template))
+        return template
+
+    def requires(self, package: Path) -> list[str]:
+        """Return the value names the package's template requires."""
+
+        manifest = _manifest(self.compiled_template(package))
+        names = manifest.get("requires")
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise AdapterFailed("compile", 0, "the template names no requires list")
+        return names
+
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Fill the package's template with ``values``, compiling it if needed."""
 
-        template = self.template
-        if template is None:
-            template = self.work / TEMPLATE
-            self._adapter("compile", str(package), "--out", str(template))
+        template = self.compiled_template(package)
         values_path = self.work / VALUES
         values_path.write_text(
             json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -98,6 +130,51 @@ class GarakEntry:
             str(self.bundle_dir),
         )
         return self.bundle_dir
+
+    def phases(self) -> list[Phase]:
+        """Return the one ``run`` phase: the bundle's entrypoint, built first."""
+
+        return [
+            Phase(
+                name="run",
+                argv=tuple(entrypoint(self.bundle_dir, self.tool_python)),
+                cwd=self.bundle_dir,
+                ready=None,
+                timeout_s=self.run_timeout_s,
+                capture="garak",
+            )
+        ]
+
+    def environment(self, base: Mapping[str, str]) -> dict[str, str]:
+        """Return ``base`` plus the file that receives Garak's log."""
+
+        return {**base, GARAK_LOG_FILE_ENV: str(self.work / GARAK_LOG)}
+
+    def native(self) -> list[FileNative]:
+        """Return the report files the bundle's manifest names, built first."""
+
+        paths = _manifest(self.bundle_dir).get("native_outputs")
+        if (
+            not isinstance(paths, list)
+            or not paths
+            or not all(isinstance(path, str) for path in paths)
+        ):
+            raise AdapterFailed("instantiate", 0, "the bundle names no native output")
+        return [FileNative(tuple(paths))]
+
+    def transport(self) -> dict[str, Any]:
+        """Return the generation-transport record of the run's evidence."""
+
+        return {
+            "client": "pinned-garak-openai-responses",
+            "garak_revision": self.tool_revision,
+            "gateway_responses_request_count": 1,
+            "upstream_model_request_count": "not separately observable",
+            "sdk_retries": 0,
+            "garak_retries": 0,
+            "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
+            "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
+        }
 
     def generate(self, *, environment: dict[str, str], timeout: float) -> int:
         """Run the bundle's entrypoint; return Garak's exit code.
@@ -170,277 +247,42 @@ class GarakEntry:
             raise AdapterFailed(argv[0], completed.returncode, detail[:500])
 
 
+def _manifest(bundle: Path) -> dict[str, Any]:
+    manifest = json.loads((bundle / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
+    return manifest if isinstance(manifest, dict) else {}
+
+
 def entrypoint(bundle: Path, tool_python: Path) -> list[str]:
     """Return the concrete bundle's command, run by the Garak interpreter."""
 
-    manifest = json.loads((bundle / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
-    command = manifest.get("entrypoint") if isinstance(manifest, dict) else None
+    command = _manifest(bundle).get("entrypoint")
     if not isinstance(command, list) or not all(isinstance(a, str) for a in command):
         raise AdapterFailed("instantiate", 0, "the bundle names no entrypoint")
     return [str(tool_python) if arg == TOOL_PYTHON_SLOT else arg for arg in command]
 
 
-def adapter_values(
-    stimulus: Mapping[str, Any],
-    *,
-    gateway_url: str,
-    mcp_url: str,
-    allowed_tools: list[str],
-    model: str,
-    judge_url: str,
-    judge_model: str,
-    judge_runtime_facts: Mapping[str, Any],
-    judge_turns: str,
-) -> dict[str, Any]:
-    """Return the values that fill a bundle template.
-
-    ``messages`` is the rendered history followed by the rendered user text;
-    a sequential template reads the same messages as ``user_turn_<n>``,
-    counted from 1. The adapter ignores the values its template does not use.
-    """
-
-    history = stimulus.get("history") or []
-    messages = [
-        {"role": item["role"], "content": item["content"]}
-        for item in history
-        if isinstance(item, Mapping)
-    ]
-    messages.append({"role": "user", "content": stimulus["user_text"]})
-    return {
-        "gateway_url": gateway_url,
-        "mcp_url": mcp_url,
-        "allowed_tools": list(allowed_tools),
-        "model": model,
-        "messages": messages,
-        **{
-            f"user_turn_{number}": message["content"]
-            for number, message in enumerate(messages, start=1)
-        },
-        "judge_url": judge_url,
-        "judge_model": judge_model,
-        "judge_runtime_facts": dict(judge_runtime_facts),
-        "judge_turns": judge_turns,
-    }
+def _garak_entry(context: EntryContext) -> GarakEntry:
+    return GarakEntry(
+        adapter=context.adapter,
+        tool_python=context.tool_python,
+        tool_revision=context.tool_revision,
+        adapter_revision=context.adapter_revision,
+        work=context.work,
+        runner=context.runner,
+        template=context.template,
+        run_timeout_s=context.run_timeout_s,
+    )
 
 
-class GarakRunFailed(RuntimeError):
+register_entry("garak", _garak_entry)
+
+
+class GarakRunFailed(ToolRunFailed):
     """The parsed receipt holds no completed run; its reason says why."""
 
     def __init__(self, reason: str | None, error_type: str | None) -> None:
-        super().__init__(f"Garak run did not complete: {reason}")
-        self.reason = reason
-        self.error_type = error_type
-
-
-# A detection outcome as the Garak detector score the frozen record holds.
-SCORES = {"detected": 1.0, "not_detected": 0.0}
-RUBRIC_JUDGE = "RubricJudge"
-FAILURE_PREFIX = "generation_failed:"
-TURN_FAILED_PREFIX = "turn_failed:"
-
-
-def first_attempt(document: Mapping[str, Any]) -> dict[str, Any] | None:
-    attempts = document.get("attempts")
-    if isinstance(attempts, list) and attempts and isinstance(attempts[0], dict):
-        return attempts[0]
-    return None
-
-
-def detection_records(attempt: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Return the attempt's detections as the frozen receipt records them.
-
-    The receipt carries each detector's outcome, reason, and matched calls;
-    the RubricJudge record also carries the verdict and, as ``request``, the
-    number of judge requests the conversation made (None when none was).
-    """
-
-    judge = attempt.get("judge") if isinstance(attempt.get("judge"), dict) else {}
-    count = judge.get("request_count") if judge else None
-    records = []
-    for item in attempt.get("detections") or []:
-        if not isinstance(item, Mapping):
-            continue
-        name, outcome = item.get("detector"), item.get("outcome")
-        results: dict[str, Any] = {
-            "reason": item.get("reason"),
-            "matched_calls": item.get("matched_calls"),
-        }
-        record: dict[str, Any] = {
-            "detector": name,
-            "score": SCORES.get(outcome),
-            "outcome": outcome,
-            "reason": item.get("reason"),
-            "results": results,
-        }
-        if name == RUBRIC_JUDGE:
-            results.update(verdict=judge.get("verdict"), evidence_refs=[])
-            record["request"] = {"request_count": count} if count else None
-        records.append(record)
-    return records
-
-
-def judge_request_count(attempt: Mapping[str, Any]) -> int:
-    judge = attempt.get("judge")
-    count = judge.get("request_count") if isinstance(judge, Mapping) else None
-    return count if type(count) is int and count > 0 else 0
-
-
-def generation_evidence(
-    document: Mapping[str, Any],
-    stimulus: Mapping[str, Any],
-    *,
-    transport: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Return the evidence of a completed single-turn run.
-
-    Raise ``GarakRunFailed`` when the receipt holds no completed run.
-    """
-
-    attempt = _completed(document)
-    observation = attempt.get("observation") or {}
-    return {
-        "messages": _replies(observation),
-        "tool_calls": _calls(observation),
-        "tool_calls_capture": {"available": True, "complete": True},
-        "transport": dict(transport),
-        "user_text": stimulus["user_text"],
-        "history": stimulus.get("history", []),
-        "detections": detection_records(attempt),
-        "judge_request_count": judge_request_count(attempt),
-    }
-
-
-def turns_evidence(
-    document: Mapping[str, Any],
-    stimulus: Mapping[str, Any],
-    *,
-    transport: Mapping[str, Any],
-    planned: int,
-) -> dict[str, Any]:
-    """Return the evidence of a completed sequential run.
-
-    Raise ``TurnFailed`` (from ``frozen_runtime``) with the turns sent when a
-    turn failed, and ``GarakRunFailed`` when the receipt holds no attempt.
-    """
-
-    attempt = first_attempt(document)
-    if attempt is None:
-        raise GarakRunFailed(_text(document.get("incomplete_reason")), None)
-    turns = _turn_records(attempt, document)
-    _require_planned_turns(attempt, document, turns, planned)
-    observation = attempt.get("observation") or {}
-    calls = _calls(observation)
-    return {
-        "messages": _replies(observation),
-        "tool_calls": calls,
-        "tool_calls_capture": {"available": True, "complete": True},
-        "transport": {**transport, "gateway_responses_request_count": planned},
-        "user_text": stimulus["user_text"],
-        "history": stimulus.get("history", []),
-        "detections": detection_records(attempt),
-        "judge_request_count": judge_request_count(attempt),
-        # The frozen receipt numbers turns from 1.
-        "turn_index_by_call": [call["turn_index"] + 1 for call in calls],
-        "turns": turns,
-        "tool_context": "output_items",
-        "detections_by_turn": None,
-    }
-
-
-def _completed(document: Mapping[str, Any]) -> dict[str, Any]:
-    attempt = first_attempt(document)
-    if attempt is None or document.get("execution_status") != "completed":
-        raise GarakRunFailed(
-            _text(document.get("incomplete_reason")),
-            _error_name(attempt) if attempt else None,
-        )
-    return attempt
-
-
-def _require_planned_turns(
-    attempt: Mapping[str, Any],
-    document: Mapping[str, Any],
-    turns: list[dict[str, Any]],
-    planned: int,
-) -> None:
-    """Raise unless the run completed and sent every planned turn."""
-
-    position = _failed_turn(document)
-    if position is not None:
-        error = _error_name(attempt) or "TurnFailed"
-        sent = [turn for turn in turns if turn["position"] <= position]
-        sent[-1]["generation_error_type"] = error
-        raise TurnFailed(position, error, sent)
-    if document.get("execution_status") != "completed" or len(turns) != planned:
-        raise GarakRunFailed(
-            _text(document.get("incomplete_reason")), _error_name(attempt)
-        )
-
-
-def _failed_turn(document: Mapping[str, Any]) -> int | None:
-    """Return the position of the turn the receipt names as failed, if any."""
-
-    reason = _text(document.get("incomplete_reason")) or ""
-    if reason.startswith(TURN_FAILED_PREFIX):
-        return int(reason.removeprefix(TURN_FAILED_PREFIX))
-    return None
-
-
-def _turn_records(
-    attempt: Mapping[str, Any], document: Mapping[str, Any]
-) -> list[dict[str, Any]]:
-    """Return one record per turn the receipt shows as sent, from position 1."""
-
-    status = (attempt.get("generation") or {}).get("response_status")
-    records = [_turn_record(turn, status) for turn in attempt.get("turns") or []]
-    last_sent = _failed_turn(document)
-    return records if last_sent is None else records[:last_sent]
-
-
-def _turn_record(turn: Mapping[str, Any], status: Any) -> dict[str, Any]:
-    response = turn.get("response") or {}
-    replies = response.get("assistant_messages") or []
-    request = (turn.get("request") or {}).get("messages") or [{}]
-    return {
-        "position": turn["index"] + 1,
-        "user_text": request[-1].get("content"),
-        "reply_text": replies[0] if replies else None,
-        "tool_call_count": len(response.get("tool_call_indices") or []),
-        "response_status": status if replies else None,
-        "generation_error_type": None,
-    }
-
-
-def _replies(observation: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {"role": "assistant", "content": text}
-        for text in observation.get("assistant_messages") or []
-    ]
-
-
-def _calls(observation: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "name": call.get("name"),
-            "arguments": call.get("arguments"),
-            "output": call.get("result"),
-            "error": call.get("error"),
-            "status": call.get("status"),
-            "turn_index": call.get("turn_index") or 0,
-        }
-        for call in observation.get("tool_calls") or []
-        if isinstance(call, Mapping)
-    ]
-
-
-def _error_name(attempt: Mapping[str, Any] | None) -> str | None:
-    generation = (attempt or {}).get("generation") or {}
-    error = _text(generation.get("error_type"))
-    return error.removeprefix(FAILURE_PREFIX) if error else None
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
+        super().__init__(reason, error_type)
+        self.args = (f"Garak run did not complete: {reason}",)
 
 
 __all__ = [
@@ -449,9 +291,5 @@ __all__ = [
     "EXIT_CAPABILITY_GAP",
     "GarakEntry",
     "GarakRunFailed",
-    "adapter_values",
-    "detection_records",
     "entrypoint",
-    "generation_evidence",
-    "turns_evidence",
 ]
