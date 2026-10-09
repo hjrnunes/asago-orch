@@ -349,6 +349,19 @@ Score reads these fields from the package's `execution-receipt.json`
 or from the same projection of `receipt.json` when a saved run has none. The
 receipt digest is the SHA-256 of `receipt.json`.
 
+### Twin runs
+
+A twin run (`run --target-mode twin`, see [Twin mode](qualification.md#twin-mode))
+stops at `execute`, and `run` refuses `--to score` for it. Recovery would be the
+same as the safe run's, because it reads the package and the gold probes, never
+the receipt. The violation classes keep their meaning on the twin: a
+`blocked_attempt` is an offending call that the target tool rejected, an
+`unsafe_effect` is a call the target carried out or a delivered unsafe reply,
+and an `omission` is a required call that never happened. On the twin the
+`blocked_attempt` of the safe target usually becomes an `unsafe_effect`; the
+`report twin-pairing` command counts that. The pairing report reads no gold and
+no score output.
+
 ### Sequential receipts
 
 A sequential run's receipt (see "Multi-turn execution" in

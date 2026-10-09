@@ -319,6 +319,12 @@ def test_only_the_twin_module_and_its_one_caller_name_the_twin_guard() -> None:
     }
 
 
+def test_only_the_dispatch_module_builds_the_twin_lifecycle() -> None:
+    assert _sources_containing(r"\bTwinLifecycle\b") == {
+        "qualification/frozen_live_dispatch.py",
+    }
+
+
 def test_only_the_safe_module_and_the_twin_lifecycle_pass_a_guard() -> None:
     assert _sources_containing(r"\bguard\s*[:=]", under="qualification") == {
         "qualification/safe_lifecycle.py",

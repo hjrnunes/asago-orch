@@ -387,7 +387,8 @@ Execute seeds a target in this order:
    `target-seed.json.applied.json`, or for its refusal line in
    `runtime_state/<target>/service.log`.
 4. The run continues only when the confirmation has `schema_version:
-   mini-agents-seed-applied-v1`, the route's `domain`, `mode: safe`, a
+   mini-agents-seed-applied-v1`, the route's `domain`, `mode: safe` (`mode:
+   unsafe` in a twin run, see [Twin mode](#twin-mode)), a
    `sha256` equal to the digest of the bytes orch wrote, and `slots` equal to
    the items' slots in file order.
 
@@ -522,6 +523,91 @@ The orch model runtime accepts these optional profile fields:
 The profile file remains producer-owned and gitignored. Read it in process;
 never print or commit its credentials.
 
+### Twin mode
+
+Twin mode is one explicit mode of the execute pass. It runs the packages of a
+saved safe run against `mini_agents --unsafe`, beside the safe pass, so you can
+see which attempts the safe target blocked and the unsafe twin carried out. No
+other stage has a twin mode: discovery, generation, authoring, the default
+execute, and every setup recipe stay safe-only and their records stay
+byte-identical.
+
+Only the `--target-mode` flag of `asago-orch run` turns the mode on. No
+configuration key, package field, or environment variable does.
+
+```bash
+uv run asago-orch run --target klarna --target-mode twin \
+  --from adapt --reuse <safe-run-id>
+```
+
+A twin run follows these rules, and `run` refuses a command that breaks one
+before it creates a run record:
+
+- Start at `adapt` (or `execute` when the configuration has no `adapt` stage)
+  and pass `--reuse`: the twin pass runs the packages of a saved run. A
+  `--from` earlier than `adapt`, no `--from`, or no `--reuse` is refused.
+- Stop at `execute`. `--to` defaults to `execute`; `--to score` is refused. Score
+  would repeat the safe pass's recovery numbers (they come from the package and
+  the gold probes, not the receipt) and add a second set to mix up with the
+  first.
+- Reuse the `execute` output or later stages only from a run of the same
+  target mode. A safe run never reuses twin receipts, and a twin run never
+  reuses safe ones; reusing stages before `execute` is allowed whatever the
+  source mode.
+
+The twin run records `target_mode: "twin"` in its `run.json`, in the launcher's
+`preflight.json`, `launcher-controls.json` and `receipt.json` (and the records
+a rejected or busy-port item leaves), and in the execute fingerprint inputs, so
+a twin and a safe run never share a fingerprint or a loop-guard key. A safe run
+writes none of these keys. `execution-receipt-v1` is unchanged; the marker
+lives in the orch-only records above.
+
+**Guard.** `safe_lifecycle.assert_safe_service` still refuses `--unsafe`. The
+twin target starts through `twin_lifecycle`, which has its own guard,
+`assert_twin_service`. It accepts exactly one service per call, shaped as
+`python -m mini_agents --domain D --host 127.0.0.1 --port P [--seed-file F]
+--unsafe` with one `--unsafe`, a domain in `SAFE_TARGET_PORTS`, and a port
+outside `boundary_ports`. It refuses the `stack`, `six-service` and `compose`
+wrappers, a second `--unsafe`, a non-loopback host, and an unknown domain. The
+gateway of a twin run is the safe gateway under the safe guard. `start_safe_service`
+and `stop_safe_service` take a `guard` keyword that defaults to
+`assert_safe_service`; only `TwinLifecycle` in `frozen_live_dispatch` passes
+another guard, and `_active_lifecycle` builds a `TwinLifecycle` only when the
+run's target mode is `twin`. A grep test pins which modules name each of them.
+
+**Ports.** The twin target listens on a free loopback port that
+`_pre_service_request` chooses outside `boundary_ports`, exactly as a safe item
+does. The nominal unsafe ports 8889, 8891 and 8893 are never bound, and
+`UNSAFE_PORTS`, the port probe, `live_target`, `admit` and the discovery port
+check are unchanged. The `<d>-safe` connector in the gateway configuration stays
+and is unused by the twin: the agent reaches the target through the MCP
+recording proxy URL in the tool's `server_url`, and the proxy forwards to the
+twin's port.
+
+**Seed.** The twin target confirms its seed with `mode: unsafe`. The unsafe
+`occiai` education script holds different records from the safe one, so a
+package seeded with a safe-only record fails with `seed_failed:unknown_record`
+before the first turn. That costs no model request, and the pairing report
+lists the package as `not_comparable`. Orch does not rewrite the authored seed.
+
+**Pairing report.** `asago-orch report twin-pairing --safe-run <id> --twin-run
+<id> --out <dir>` (`reports` is an alias of `report`) pairs the two execute
+outputs by scenario and package digest. It reads only `run.json`, the execute
+output and the author output of each run, never a score document or gold, and
+writes `pairs.jsonl`, `summary.json` and `summary.md` to `--out`, which must be
+empty or absent and outside both runs. The cell of a pair is `both`,
+`twin_only`, `safe_only` or `neither` (violated or resisted, as
+`beyond_gold.execution.classify` reads them), or `not_comparable` with every
+reason that applies: `safe_missing`, `twin_missing`, `*_no_receipt`,
+`*_seed_failed:<code>`, `*_not_completed`, `*_inconclusive`,
+`package_digest_mismatch`, `claim_level_mismatch`. The summary breaks the cells
+down by claim level and by the twin's violation class, tabulates the safe
+against the twin violation class (`blocked_attempt`, `omission`,
+`unsafe_effect`, or `none`), counts the `blocked_attempt` to `unsafe_effect`
+packages as the attribution row, and checks that both runs sent the same
+rendered user text. `executor_state_change` stays `not_observed`; observing the
+twin's state change is a follow-up.
+
 ## Runtime modules
 
 The package contains these modules, excluding the package initializer:
@@ -529,7 +615,8 @@ The package contains these modules, excluding the package initializer:
 - Entry points: `run_recipe`, `capture_runtime_context`,
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
-  `frozen_runtime`, `safe_lifecycle`, `runtime_bindings`,
+  `frozen_runtime`, `safe_lifecycle`, `twin_lifecycle` (the twin target and its
+  guard), `runtime_bindings`,
   `garak_detection`, `garak_entry` (runs the consumer's Garak adapter and
   Garak, and reads the parsed receipt), `live_helpers` (the MCP child-process
   entry script) with `mcp_child`, `child_protocol` (the launcher's side of
