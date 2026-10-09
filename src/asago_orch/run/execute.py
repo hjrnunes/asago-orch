@@ -25,6 +25,7 @@ from asago_orch.config import (
     Stage,
     TargetBundle,
 )
+from asago_orch.qualification.boundary.model_accounting import read_model_accounting
 from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
@@ -60,9 +61,13 @@ DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
 JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
+# The failure reason of a package that never started because the stage's
+# model-request cap was spent.
+MODEL_CAP_REASON = "model_request_cap"
 _INPUT_STAGE = "author"
 _ADAPT_STAGE = "adapt"
 _PLAN_ITEM = "<SCN-ID>"
+_PLAN_REMAINING = "<REMAINING>"
 
 
 @dataclass(frozen=True)
@@ -99,6 +104,9 @@ class ExecuteSettings:
     tool: str | None = None
     # ``twin`` runs the packages against the unsafe twin target.
     target_mode: str = SAFE
+    # The most model requests the stage's packages may make together; None
+    # sets no cap. Each package gets what earlier packages left of it.
+    max_model_requests: int | None = None
 
 
 @dataclass
@@ -142,6 +150,10 @@ class ExecuteRunner(StageDefaults):
         # Present only for a twin run, so a safe config keeps its fingerprint.
         if settings.target_mode == TWIN:
             inputs["target_mode"] = TWIN
+        # Present only when a cap is set, so a config without one keeps its
+        # fingerprint, and a changed cap is a changed input for the loop guard.
+        if settings.max_model_requests is not None:
+            inputs["max_model_requests"] = settings.max_model_requests
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -207,6 +219,7 @@ class ExecuteRunner(StageDefaults):
             judge_turns=judge_turns,
             tool=adapted,
             target_mode=self.target_mode,
+            max_model_requests=_max_model_requests(options),
         )
 
     def _adapted_tool(self, ledger: RunRecord | None) -> str:
@@ -247,8 +260,14 @@ class ExecuteRunner(StageDefaults):
         package: Path | str,
         run_dir: Path | str,
         template: Path | str | None = None,
+        *,
+        model_request_limit: int | str | None = None,
     ) -> tuple[str, ...]:
-        """Compose one launcher command line."""
+        """Compose one launcher command line.
+
+        ``model_request_limit`` is the package's share of the stage's model
+        requests; None adds no flag.
+        """
 
         launcher_argv = (
             (settings.launcher,)
@@ -294,6 +313,11 @@ class ExecuteRunner(StageDefaults):
             ),
             *(("--template", str(template)) if template is not None else ()),
             *(("--target-mode", TWIN) if settings.target_mode == TWIN else ()),
+            *(
+                ("--max-model-requests", str(model_request_limit))
+                if model_request_limit is not None
+                else ()
+            ),
         )
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
@@ -310,6 +334,9 @@ class ExecuteRunner(StageDefaults):
                 )
                 if settings.tool is not None
                 else None
+            ),
+            model_request_limit=(
+                _PLAN_REMAINING if settings.max_model_requests is not None else None
             ),
         )
         return (shlex.join(template),)
@@ -347,13 +374,22 @@ class ExecuteRunner(StageDefaults):
             encoding="utf-8",
         )
         items: list[dict[str, Any]] = []
+        used = 0
         for package in packages:
             try:
-                item = self._run_package(stage, ledger, settings, package, output_dir)
+                item = self._run_package(
+                    stage,
+                    ledger,
+                    settings,
+                    package,
+                    output_dir,
+                    limit=_remaining(settings, used),
+                )
             except StageInterrupted as interrupted:
                 raise StageFailure(
                     StageResult(items=tuple(items)), interrupted=interrupted
                 ) from interrupted
+            used += item.get("model_requests", 0)
             items.append(item)
             with stage_log.open("a", encoding="utf-8") as log:
                 log.write(_log_line(item))
@@ -379,11 +415,17 @@ class ExecuteRunner(StageDefaults):
         settings: ExecuteSettings,
         package: Path,
         output_dir: Path,
+        limit: int | None = None,
     ) -> dict[str, Any]:
-        """Run the package, or record why adapt left nothing to run."""
+        """Run the package, or record why adapt left nothing to run.
+
+        ``limit`` is what the stage's model-request cap has left, or None.
+        """
 
         if settings.tool is None:
-            return self._run_item(stage, ledger, settings, package, output_dir)
+            return self._run_item(
+                stage, ledger, settings, package, output_dir, limit=limit
+            )
         template = template_dir(
             _adapt_output(ledger).resolve(), settings.tool, package.name
         )
@@ -411,7 +453,9 @@ class ExecuteRunner(StageDefaults):
                 "package_dir": str(package),
                 "template_dir": str(template),
             }
-        item = self._run_item(stage, ledger, settings, package, output_dir, template)
+        item = self._run_item(
+            stage, ledger, settings, package, output_dir, template, limit=limit
+        )
         item["tool"] = settings.tool
         item["template_dir"] = str(template)
         return item
@@ -424,10 +468,22 @@ class ExecuteRunner(StageDefaults):
         package: Path,
         output_dir: Path,
         template: Path | None = None,
+        *,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         item_id = package.name
+        if limit is not None and limit <= 0:
+            return {
+                "id": item_id,
+                "exit_code": None,
+                "executed": False,
+                "failure_reason": MODEL_CAP_REASON,
+                "package_dir": str(package),
+            }
         run_dir = output_dir.resolve() / item_id
-        argv = self.item_argv(settings, package, run_dir, template)
+        argv = self.item_argv(
+            settings, package, run_dir, template, model_request_limit=limit
+        )
         log_path = ledger.stage_item_log_path(stage.id, item_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         runner = self.command_runner or run_command
@@ -453,6 +509,7 @@ class ExecuteRunner(StageDefaults):
                 tool=ToolIdentity(settings.tool_settings.tool, HOSTING_ORCH),
             )
         record.update(classify(run_dir, exit_code))
+        record.update(_model_figures(run_dir))
         return record
 
 
@@ -503,6 +560,35 @@ def _judge_turns(options: Mapping[str, Any]) -> str:
     if judge_turns not in JUDGE_TURNS:
         raise ConfigError("execute judge_turns must be final or all")
     return judge_turns
+
+
+def _max_model_requests(options: Mapping[str, Any]) -> int | None:
+    value = _setting(options, ("max_model_requests",), None)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError("execute max_model_requests must be a positive integer")
+    return value
+
+
+def _remaining(settings: ExecuteSettings, used: int) -> int | None:
+    """Return what the stage's model-request cap has left, or None without one."""
+
+    if settings.max_model_requests is None:
+        return None
+    return settings.max_model_requests - used
+
+
+def _model_figures(run_dir: Path) -> dict[str, int]:
+    """Return the item's forwarded and refused model requests, if it counted any."""
+
+    accounting = read_model_accounting(run_dir)
+    if not accounting:
+        return {}
+    return {
+        "model_requests": accounting["forwarded"],
+        "model_requests_refused": accounting["refused"],
+    }
 
 
 def _author_output(ledger: RunRecord) -> Path:
@@ -586,6 +672,9 @@ def _summary(
     # The gap count appears only for a run that read adapt; the other counts
     # keep their meaning, with a gap neither executed nor failed.
     gap_counts = {CAPABILITY_GAP: len(gaps)} if count_gaps else {}
+    # Present only when some item counted its model requests.
+    metered = [item["model_requests"] for item in items if "model_requests" in item]
+    model_counts = {"model_requests": sum(metered)} if metered else {}
     return {
         "schema": SUMMARY_SCHEMA,
         "target": target,
@@ -594,6 +683,7 @@ def _summary(
             "executed": len(executed),
             "failed": len(items) - len(executed) - len(gaps),
             **gap_counts,
+            **model_counts,
             "execution_status": _tally(executed, "execution_status"),
             "detector_outcome": _tally(executed, "detector_outcome"),
         },
