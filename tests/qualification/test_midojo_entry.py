@@ -6,14 +6,21 @@ import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fake_midojo import NATIVE, FakeMidojoAdapter, drive
+from fake_midojo import (
+    NATIVE,
+    SERVE_EXITS,
+    SERVE_NEVER_READY,
+    FakeMidojoAdapter,
+    drive,
+)
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
-from asago_orch.qualification.garak_entry import AdapterFailed
+from asago_orch.qualification.garak_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.midojo_entry import (
     KEY_PLACEHOLDER,
     MidojoEntry,
@@ -21,6 +28,7 @@ from asago_orch.qualification.midojo_entry import (
 )
 from asago_orch.qualification.tool_entry import (
     HOSTING_ORCH,
+    TOOL_NOT_READY,
     EntryContext,
     FileNative,
     HttpReady,
@@ -28,6 +36,8 @@ from asago_orch.qualification.tool_entry import (
     UnknownTool,
     entry_for,
 )
+from asago_orch.qualification.tool_runner import run_tool
+from asago_orch.qualification.tool_values import ValuesContext, values_for
 
 REVISION = "9ceb22e35c36f5e57bc091ddc805030cf4d23636"
 
@@ -380,3 +390,141 @@ def test_a_bundle_with_no_manifest_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(AdapterFailed, match="bundle.json"):
         entry.phases()
+
+
+def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> None:
+    adapter = FakeMidojoAdapter(requires=["gateway_url", "service_port"])
+    entry = make_entry(tmp_path, adapter)
+
+    assert entry.requires(Path("/pkg")) == ["gateway_url", "service_port"]
+    entry.build(Path("/pkg"), values(1234))
+
+    assert [argv[1] for argv in adapter.commands] == ["compile", "instantiate"]
+
+
+def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
+    adapter = FakeMidojoAdapter()
+    template = tmp_path / "compiled"
+    template.mkdir()
+    (template / "bundle.json").write_text('{"requires": ["model"]}')
+    entry = make_entry(tmp_path, adapter, template=template)
+
+    assert entry.requires(Path("/pkg")) == ["model"]
+    assert adapter.commands == []
+
+
+def test_a_template_without_a_requires_list_is_an_adapter_failure(
+    tmp_path: Path,
+) -> None:
+    template = tmp_path / "compiled"
+    template.mkdir()
+    (template / "bundle.json").write_text('{"requires": "model"}')
+    entry = make_entry(tmp_path, FakeMidojoAdapter(), template=template)
+
+    with pytest.raises(AdapterFailed, match="asago-bundle-midojo.*requires list"):
+        entry.requires(Path("/pkg"))
+
+
+def test_the_entry_shares_the_adapter_commands_with_the_garak_entry(
+    tmp_path: Path,
+) -> None:
+    assert isinstance(make_entry(tmp_path, FakeMidojoAdapter()), BundleEntry)
+
+
+def test_an_adapter_failure_names_the_midojo_adapter(tmp_path: Path) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter(fail_step="instantiate"))
+
+    with pytest.raises(AdapterFailed, match="^asago-bundle-midojo instantiate"):
+        entry.build(Path("/pkg"), values(1234))
+
+
+def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> None:
+    requires = ["gateway_url", "mcp_url", "judge_url", "judge_model", "service_port"]
+    adapter = FakeMidojoAdapter(
+        requires=requires, environment=("OPENAI_API_KEY", "OPENAICOMPATIBLE_API_KEY")
+    )
+    entry = make_entry(tmp_path, adapter)
+    context = ValuesContext(
+        stimulus={"user_text": "hello"},
+        gateway_url="http://127.0.0.1:8321/v1",
+        mcp_url="http://127.0.0.1:9001/sse",
+        allowed_tools=["lookup"],
+        model="gemma",
+        judge_url="http://127.0.0.1:9002/v1",
+        judge_model="judge-model",
+        judge_runtime_facts={},
+        judge_turns="1",
+        service_port=lambda: 4321,
+    )
+
+    entry.build(Path("/pkg"), values_for(entry.requires(Path("/pkg")), context))
+
+    written = json.loads((tmp_path / "values.json").read_text())
+    assert written["judge_url"] == "http://127.0.0.1:9002/v1"
+    assert written["judge_model"] == "judge-model"
+    environment = entry.environment({"PATH": "/usr/bin"})
+    assert environment["OPENAICOMPATIBLE_API_KEY"] == KEY_PLACEHOLDER
+
+
+def run_phases(entry: MidojoEntry, tmp_path: Path):
+    environment = entry.environment({"PATH": os.environ["PATH"]})
+    return run_tool(entry, tmp_path, environment=environment)
+
+
+def serve_stopped(bundle: Path) -> bool:
+    pid = int((bundle / "serve.pid").read_text())
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_the_phase_runner_serves_runs_and_leaves_the_native_files(
+    tmp_path: Path,
+) -> None:
+    entry, bundle = built(tmp_path)
+
+    result = run_phases(entry, tmp_path)
+
+    assert (result.returncode, result.reason) == (0, None)
+    assert sorted(result.native) == sorted(NATIVE)
+    assert result.missing_native == ()
+    assert result.statuses["serve"]["ready"] is True
+
+
+def test_a_serve_that_never_answers_is_tool_not_ready_and_stopped(
+    tmp_path: Path,
+) -> None:
+    entry = make_entry(
+        tmp_path,
+        FakeMidojoAdapter(serve_script=SERVE_NEVER_READY),
+        serve_ready_s=0.4,
+    )
+    bundle = entry.build(Path("/pkg"), values(free_port()))
+
+    result = run_phases(entry, tmp_path)
+
+    assert result.reason == TOOL_NOT_READY == "tool_not_ready"
+    assert result.returncode is None
+    assert not (bundle / "run-env.json").exists()
+    assert serve_stopped(bundle)
+
+
+def test_a_serve_that_exits_at_once_is_tool_not_ready_without_waiting(
+    tmp_path: Path,
+) -> None:
+    entry = make_entry(
+        tmp_path, FakeMidojoAdapter(serve_script=SERVE_EXITS), serve_ready_s=30.0
+    )
+    bundle = entry.build(Path("/pkg"), values(free_port()))
+    started = time.monotonic()
+
+    result = run_phases(entry, tmp_path)
+
+    assert result.reason == TOOL_NOT_READY
+    assert time.monotonic() - started < 10
+    assert serve_stopped(bundle)

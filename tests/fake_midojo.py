@@ -50,6 +50,18 @@ pathlib.Path("serve-bound.json").write_text(json.dumps(server.server_address))
 server.serve_forever()
 """
 
+SERVE_NEVER_READY = """
+import os, pathlib, time
+pathlib.Path("serve.pid").write_text(str(os.getpid()))
+time.sleep(60)
+"""
+
+SERVE_EXITS = """
+import os, pathlib, sys
+pathlib.Path("serve.pid").write_text(str(os.getpid()))
+sys.exit(3)
+"""
+
 STUB_RUN = """
 import json, os, pathlib
 for name in ("midojo-logs", "control-plane"):
@@ -77,7 +89,11 @@ class FakeMidojoAdapter:
         environment: Sequence[str] = ("OPENAI_API_KEY",),
         receipt: dict[str, Any] | None = None,
         fail_step: str | None = None,
+        requires: Sequence[str] = (),
+        serve_script: str = STUB_SERVE,
     ) -> None:
+        self.requires = list(requires)
+        self.serve_script = serve_script
         self.serve = serve
         self.host = host
         self.environment = list(environment)
@@ -96,7 +112,7 @@ class FakeMidojoAdapter:
     def _compile(self, argv: list[str]) -> Any:
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
-        (out / "bundle.json").write_text(json.dumps({"requires": []}))
+        (out / "bundle.json").write_text(json.dumps({"requires": self.requires}))
         return completed(argv)
 
     def _instantiate(self, argv: list[str]) -> Any:
@@ -124,7 +140,7 @@ class FakeMidojoAdapter:
                 "argv": [
                     "{tool_python}",
                     "-c",
-                    STUB_SERVE,
+                    self.serve_script,
                     "--host",
                     self.host,
                     "--port",
