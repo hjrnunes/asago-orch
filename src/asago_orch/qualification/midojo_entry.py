@@ -24,16 +24,13 @@ from typing import Any, ClassVar
 
 from .boundary.loopback import LOOPBACK_HOST, loopback_address
 from .boundary.mcp_proxy import CAPTURE_DIR, RECORD_NAME
+from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .garak_entry import (
-    ADAPTER_TIMEOUT_SECONDS,
-    BUNDLE,
     BUNDLE_MANIFEST,
-    TEMPLATE,
     TOOL_PYTHON_SLOT,
     VALUES,
     AdapterFailed,
-    Runner,
-    run_command,
+    BundleEntry,
 )
 from .tool_entry import (
     HOSTING_ORCH,
@@ -57,20 +54,8 @@ _SINK_MISSED = frozenset({"failed", "no_token"})
 _KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]*_KEY$")
 
 
-class MidojoAdapterFailed(AdapterFailed):
-    """An adapter step exited non-zero, or the bundle breaks the entry's rules."""
-
-    def __init__(self, step: str, returncode: int, detail: str = "") -> None:
-        RuntimeError.__init__(
-            self, f"{ADAPTER} {step} exited {returncode}: {detail}".rstrip()
-        )
-        self.step = step
-        self.returncode = returncode
-        self.detail = detail
-
-
-def _refuse(detail: str) -> MidojoAdapterFailed:
-    return MidojoAdapterFailed("instantiate", 0, detail)
+def _refuse(detail: str) -> AdapterFailed:
+    return AdapterFailed("instantiate", 0, detail, adapter=ADAPTER)
 
 
 def _argv(command: Any, tool_python: Path, where: str) -> tuple[str, ...]:
@@ -100,48 +85,15 @@ def _flag_value(argv: Sequence[str], flag: str) -> str | None:
 
 
 @dataclass(frozen=True)
-class MidojoEntry:
-    """The adapter and MiDojo interpreter one package run uses.
-
-    ``runner`` defaults to ``run_command``, looked up at each call.
-    """
+class MidojoEntry(BundleEntry):
+    """The adapter and MiDojo interpreter one package run uses."""
 
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID, HOSTING_ORCH)
+    adapter_name: ClassVar[str] = ADAPTER
 
-    adapter: Path
-    tool_python: Path
-    tool_revision: str
-    adapter_revision: str | None
-    work: Path
-    run_timeout_s: float
-    runner: Runner | None = None
-    # A template the adapt stage already compiled; without it ``build`` compiles.
-    template: Path | None = None
-
-    @property
-    def bundle_dir(self) -> Path:
-        return self.work / BUNDLE
-
-    def build(self, package: Path, values: Mapping[str, Any]) -> Path:
-        """Fill the package's template with ``values``, compiling it if needed."""
-
-        template = self.template
-        if template is None:
-            template = self.work / TEMPLATE
-            self._adapter("compile", str(package), "--out", str(template))
-        values_path = self.work / VALUES
-        values_path.write_text(
-            json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
-        self._adapter(
-            "instantiate",
-            str(template),
-            "--values",
-            str(values_path),
-            "--out",
-            str(self.bundle_dir),
-        )
-        return self.bundle_dir
+    run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
+    # How long ``midojo-serve`` has to answer its readiness URL.
+    serve_ready_s: float = SERVE_READY_SECONDS
 
     def phases(self) -> list[Phase]:
         """Return ``serve`` (when the bundle names one), then ``run``."""
@@ -171,8 +123,8 @@ class MidojoEntry:
             "serve",
             argv,
             self.bundle_dir,
-            HttpReady(url, SERVE_READY_SECONDS),
-            self.run_timeout_s + SERVE_READY_SECONDS,
+            HttpReady(url, self.serve_ready_s),
+            self.run_timeout_s + self.serve_ready_s,
         )
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
@@ -220,22 +172,7 @@ class MidojoEntry:
         record of a call that missed the control plane fails the receipt.
         """
 
-        argv = [
-            "parse",
-            str(self.bundle_dir),
-            "--out",
-            str(out),
-            "--tool-revision",
-            self.tool_revision,
-        ]
-        if self.adapter_revision:
-            argv += ["--adapter-revision", self.adapter_revision]
-        if records is not None:
-            argv += ["--records", str(records)]
-        self._adapter(*argv)
-        document = json.loads(out.read_text(encoding="utf-8"))
-        if not isinstance(document, dict):
-            raise MidojoAdapterFailed("parse", 0, "the receipt is not an object")
+        document = super().parse(out, records=records)
         if records is not None and _missed_the_sink(records):
             _fail_sink(document)
             out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -251,18 +188,6 @@ class MidojoEntry:
         if not isinstance(manifest, dict):
             raise _refuse("the bundle manifest is not an object")
         return manifest
-
-    def _adapter(self, *argv: str) -> None:
-        completed = (self.runner or run_command)(
-            [str(self.adapter), *argv],
-            capture_output=True,
-            text=True,
-            timeout=ADAPTER_TIMEOUT_SECONDS,
-            check=False,
-        )
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "").strip()
-            raise MidojoAdapterFailed(argv[0], completed.returncode, detail[:500])
 
 
 def _missed_the_sink(records: Path) -> bool:
@@ -300,7 +225,6 @@ register_entry(TOOL_ID, entry_factory)
 __all__ = [
     "ADAPTER",
     "KEY_PLACEHOLDER",
-    "MidojoAdapterFailed",
     "MidojoEntry",
     "SINK_FAILED",
     "entry_factory",

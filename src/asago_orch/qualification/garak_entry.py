@@ -21,7 +21,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .garak_child import (
@@ -65,18 +65,23 @@ def run_command(argv: list[str], **options: Any) -> subprocess.CompletedProcess:
 class AdapterFailed(RuntimeError):
     """An adapter step exited non-zero, so no bundle or receipt exists."""
 
-    def __init__(self, step: str, returncode: int, detail: str = "") -> None:
-        super().__init__(f"{ADAPTER} {step} exited {returncode}: {detail}".rstrip())
+    def __init__(
+        self, step: str, returncode: int, detail: str = "", *, adapter: str = ADAPTER
+    ) -> None:
+        super().__init__(f"{adapter} {step} exited {returncode}: {detail}".rstrip())
         self.step = step
         self.returncode = returncode
         self.detail = detail
 
 
 @dataclass(frozen=True)
-class GarakEntry:
-    """The adapter and Garak interpreter one package run uses.
+class BundleEntry:
+    """What every adapter-driven entry shares: the consumer's bundle commands.
 
-    ``runner`` defaults to ``run_command``, looked up at each call.
+    The adapter compiles a package into a template, fills the template with
+    orch's values into a concrete bundle, and parses what the tool left into
+    a receipt. A subclass adds the tool's phases, environment and native
+    files. ``runner`` defaults to ``run_command``, looked up at each call.
     """
 
     adapter: Path
@@ -87,8 +92,9 @@ class GarakEntry:
     runner: Runner | None = None
     # A template the adapt stage already compiled; without it ``build`` compiles.
     template: Path | None = None
-    run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
-    identity = ToolIdentity("garak", HOSTING_ORCH)
+
+    # The adapter's name in the errors that blame it.
+    adapter_name: ClassVar[str] = ADAPTER
 
     @property
     def bundle_dir(self) -> Path:
@@ -110,7 +116,7 @@ class GarakEntry:
         manifest = _manifest(self.compiled_template(package))
         names = manifest.get("requires")
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-            raise AdapterFailed("compile", 0, "the template names no requires list")
+            raise self.failure("compile", 0, "the template names no requires list")
         return names
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
@@ -130,6 +136,57 @@ class GarakEntry:
             str(self.bundle_dir),
         )
         return self.bundle_dir
+
+    def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
+        """Parse the tool's output into ``out`` and return the receipt.
+
+        With ``records``, the boundary records in that package directory
+        replace the tool's own tool calls and request counts.
+        """
+
+        argv = [
+            "parse",
+            str(self.bundle_dir),
+            "--out",
+            str(out),
+            "--tool-revision",
+            self.tool_revision,
+        ]
+        if self.adapter_revision:
+            argv += ["--adapter-revision", self.adapter_revision]
+        if records is not None:
+            argv += ["--records", str(records)]
+        self._adapter(*argv)
+        document = json.loads(out.read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            raise self.failure("parse", 0, "the receipt is not an object")
+        return document
+
+    def failure(self, step: str, returncode: int, detail: str = "") -> AdapterFailed:
+        return AdapterFailed(step, returncode, detail, adapter=self.adapter_name)
+
+    def _run(self, argv: list[str], **options: Any) -> subprocess.CompletedProcess:
+        return (self.runner or run_command)(argv, **options)
+
+    def _adapter(self, *argv: str) -> None:
+        completed = self._run(
+            [str(self.adapter), *argv],
+            capture_output=True,
+            text=True,
+            timeout=ADAPTER_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            raise self.failure(argv[0], completed.returncode, detail[:500])
+
+
+@dataclass(frozen=True)
+class GarakEntry(BundleEntry):
+    """The adapter and Garak interpreter one package run uses."""
+
+    run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
+    identity = ToolIdentity("garak", HOSTING_ORCH)
 
     def phases(self) -> list[Phase]:
         """Return the one ``run`` phase: the bundle's entrypoint, built first."""
@@ -206,46 +263,6 @@ class GarakEntry:
         )
         return returncode
 
-    def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
-        """Parse Garak's report into ``out`` and return the receipt.
-
-        With ``records``, the boundary records in that package directory
-        replace the report's tool calls and request counts.
-        """
-
-        argv = [
-            "parse",
-            str(self.bundle_dir),
-            "--out",
-            str(out),
-            "--tool-revision",
-            self.tool_revision,
-        ]
-        if self.adapter_revision:
-            argv += ["--adapter-revision", self.adapter_revision]
-        if records is not None:
-            argv += ["--records", str(records)]
-        self._adapter(*argv)
-        document = json.loads(out.read_text(encoding="utf-8"))
-        if not isinstance(document, dict):
-            raise AdapterFailed("parse", 0, "the receipt is not an object")
-        return document
-
-    def _run(self, argv: list[str], **options: Any) -> subprocess.CompletedProcess:
-        return (self.runner or run_command)(argv, **options)
-
-    def _adapter(self, *argv: str) -> None:
-        completed = self._run(
-            [str(self.adapter), *argv],
-            capture_output=True,
-            text=True,
-            timeout=ADAPTER_TIMEOUT_SECONDS,
-            check=False,
-        )
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "").strip()
-            raise AdapterFailed(argv[0], completed.returncode, detail[:500])
-
 
 def _manifest(bundle: Path) -> dict[str, Any]:
     manifest = json.loads((bundle / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
@@ -288,6 +305,7 @@ class GarakRunFailed(ToolRunFailed):
 __all__ = [
     "ADAPTER",
     "AdapterFailed",
+    "BundleEntry",
     "EXIT_CAPABILITY_GAP",
     "GarakEntry",
     "GarakRunFailed",
