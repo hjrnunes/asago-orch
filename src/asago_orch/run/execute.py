@@ -664,6 +664,13 @@ def _tally(items: Sequence[Mapping[str, Any]], key: str) -> dict[str, int]:
     return dict(sorted(Counter(item[key] or "unknown" for item in items).items()))
 
 
+def _model_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Return the stage's model-request total, present only when an item counted."""
+
+    metered = [item["model_requests"] for item in items if "model_requests" in item]
+    return {"model_requests": sum(metered)} if metered else {}
+
+
 def _summary(
     target: str, items: Sequence[Mapping[str, Any]], *, count_gaps: bool = False
 ) -> dict[str, Any]:
@@ -672,9 +679,6 @@ def _summary(
     # The gap count appears only for a run that read adapt; the other counts
     # keep their meaning, with a gap neither executed nor failed.
     gap_counts = {CAPABILITY_GAP: len(gaps)} if count_gaps else {}
-    # Present only when some item counted its model requests.
-    metered = [item["model_requests"] for item in items if "model_requests" in item]
-    model_counts = {"model_requests": sum(metered)} if metered else {}
     return {
         "schema": SUMMARY_SCHEMA,
         "target": target,
@@ -683,7 +687,7 @@ def _summary(
             "executed": len(executed),
             "failed": len(items) - len(executed) - len(gaps),
             **gap_counts,
-            **model_counts,
+            **_model_counts(items),
             "execution_status": _tally(executed, "execution_status"),
             "detector_outcome": _tally(executed, "detector_outcome"),
         },

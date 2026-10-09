@@ -51,33 +51,42 @@ def model_accounting(
 ) -> dict[str, Any]:
     """Return the totals of ``rows``; only forwarded requests count."""
 
-    forwarded = [
-        row for row in rows if not row.get("refused") and not row.get("rejected")
-    ]
+    forwarded = [row for row in rows if not (row.get("refused") or row.get("rejected"))]
     finished = [row for row in forwarded if row.get("done")]
-    by_leg = Counter(row["leg"] for row in forwarded)
-    by_class = Counter(row["class"] for row in forwarded)
-    by_leg_class: dict[str, dict[str, int]] = {}
-    for leg in _LEGS:
-        counts = Counter(row["class"] for row in forwarded if row["leg"] == leg)
-        if counts:
-            by_leg_class[leg] = {
-                name: counts[name] for name in _CLASSES if counts[name]
-            }
     return {
         "source": f"{BOUNDARY_DIR}/{ROWS_NAME}",
         "forwarded": len(forwarded),
-        "refused": sum(1 for row in rows if row.get("refused")),
-        "rejected": sum(1 for row in rows if row.get("rejected")),
+        "refused": _flagged(rows, "refused"),
+        "rejected": _flagged(rows, "rejected"),
         "unfinished": len(forwarded) - len(finished),
         "limit": limit,
-        "by_leg": {leg: by_leg[leg] for leg in _LEGS},
-        "by_class": {name: by_class[name] for name in _CLASSES},
-        "by_leg_class": by_leg_class,
+        "by_leg": _count(forwarded, "leg", _LEGS),
+        "by_class": _count(forwarded, "class", _CLASSES),
+        "by_leg_class": _by_leg_class(forwarded),
         "status_counts": dict(
             sorted(Counter(str(row.get("status")) for row in finished).items())
         ),
-        "transport_errors": sum(1 for row in finished if row.get("error")),
+        "transport_errors": _flagged(finished, "error"),
+    }
+
+
+def _flagged(rows: list[dict[str, Any]], key: str) -> int:
+    return sum(1 for row in rows if row.get(key))
+
+
+def _count(rows: list[dict[str, Any]], key: str, names: tuple[str, ...]) -> dict:
+    counts = Counter(row[key] for row in rows)
+    return {name: counts[name] for name in names}
+
+
+def _by_leg_class(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Return each leg's per-class counts; a leg with no request is absent."""
+
+    legs = {leg: [row for row in rows if row["leg"] == leg] for leg in _LEGS}
+    return {
+        leg: {name: n for name, n in _count(leg_rows, "class", _CLASSES).items() if n}
+        for leg, leg_rows in legs.items()
+        if leg_rows
     }
 
 
