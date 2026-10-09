@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_orch.run.execution_receipt import load_execution_receipt
+from asago_orch.run.execution_receipt import attempts, load_execution_receipt
 from asago_orch.run.receipts import read_object
 from asago_orch.score.evidence import (
     BLOCKED_ATTEMPT,
@@ -71,25 +71,34 @@ def _detection_evidence(detection: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def evidence(row: Mapping[str, Any]) -> dict[str, Any]:
+def evidence(row: Mapping[str, Any], attempt: int = 0) -> dict[str, Any]:
     """Return the captured reply, tool calls, and detections of one package.
 
     They come from the package's execution receipt, or the projection of its
-    ``receipt.json`` for a run saved without one.
+    ``receipt.json`` for a run saved without one, for attempt ``attempt`` (the
+    first by default). A receipt of more than one attempt also carries
+    ``attempt_count`` and the evidence of every attempt under ``attempts``.
     """
 
     receipt_path = row["execution"].get("receipt_path")
     if not receipt_path:
         return {"available": False}
     document = load_execution_receipt(Path(receipt_path).parent) or {}
-    attempts = document.get("attempts") or []
-    if not attempts:
+    items = attempts(document)
+    if not items:
         return {"available": False, "receipt_path": receipt_path}
-    return {
+    found = {
         "available": True,
         "receipt_path": receipt_path,
-        **_attempt_evidence(attempts[0]),
+        **_attempt_evidence(items[attempt] if 0 <= attempt < len(items) else {}),
     }
+    if len(items) > 1:
+        found["attempt_count"] = len(items)
+        found["attempts"] = [
+            {"index": index, **_attempt_evidence(item)}
+            for index, item in enumerate(items)
+        ]
+    return found
 
 
 def _attempt_evidence(attempt: Mapping[str, Any]) -> dict[str, Any]:

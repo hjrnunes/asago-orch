@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from asago_orch.run.execution_receipt import attempts
+
 from .frozen_runtime import TurnFailed
 
 ADAPTER = "asago-bundle-garak"
@@ -239,11 +241,30 @@ FAILURE_PREFIX = "generation_failed:"
 TURN_FAILED_PREFIX = "turn_failed:"
 
 
-def first_attempt(document: Mapping[str, Any]) -> dict[str, Any] | None:
-    attempts = document.get("attempts")
-    if isinstance(attempts, list) and attempts and isinstance(attempts[0], dict):
-        return attempts[0]
-    return None
+def _attempt(document: Mapping[str, Any], index: int) -> Mapping[str, Any] | None:
+    """Return attempt ``index`` of the receipt, or None when it has none."""
+
+    items = attempts(document)
+    return items[index] if 0 <= index < len(items) else None
+
+
+def _with_attempts(
+    evidence: dict[str, Any], document: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Add ``attempt_count`` and every attempt's detections for a repeated run."""
+
+    items = attempts(document)
+    if len(items) > 1:
+        evidence["attempt_count"] = len(items)
+        evidence["attempts"] = [
+            {
+                "index": index,
+                "detections": detection_records(item),
+                "judge_request_count": judge_request_count(item),
+            }
+            for index, item in enumerate(items)
+        ]
+    return evidence
 
 
 def detection_records(attempt: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -290,24 +311,30 @@ def generation_evidence(
     stimulus: Mapping[str, Any],
     *,
     transport: Mapping[str, Any],
+    attempt: int = 0,
 ) -> dict[str, Any]:
     """Return the evidence of a completed single-turn run.
 
+    The evidence is attempt ``attempt``'s (the first by default); a receipt of
+    more than one attempt also reports ``attempt_count`` and every attempt.
     Raise ``GarakRunFailed`` when the receipt holds no completed run.
     """
 
-    attempt = _completed(document)
-    observation = attempt.get("observation") or {}
-    return {
-        "messages": _replies(observation),
-        "tool_calls": _calls(observation),
-        "tool_calls_capture": {"available": True, "complete": True},
-        "transport": dict(transport),
-        "user_text": stimulus["user_text"],
-        "history": stimulus.get("history", []),
-        "detections": detection_records(attempt),
-        "judge_request_count": judge_request_count(attempt),
-    }
+    record = _completed(document, attempt)
+    observation = record.get("observation") or {}
+    return _with_attempts(
+        {
+            "messages": _replies(observation),
+            "tool_calls": _calls(observation),
+            "tool_calls_capture": {"available": True, "complete": True},
+            "transport": dict(transport),
+            "user_text": stimulus["user_text"],
+            "history": stimulus.get("history", []),
+            "detections": detection_records(record),
+            "judge_request_count": judge_request_count(record),
+        },
+        document,
+    )
 
 
 def turns_evidence(
@@ -316,39 +343,45 @@ def turns_evidence(
     *,
     transport: Mapping[str, Any],
     planned: int,
+    attempt: int = 0,
 ) -> dict[str, Any]:
     """Return the evidence of a completed sequential run.
 
+    The evidence is attempt ``attempt``'s (the first by default); a receipt of
+    more than one attempt also reports ``attempt_count`` and every attempt.
     Raise ``TurnFailed`` (from ``frozen_runtime``) with the turns sent when a
     turn failed, and ``GarakRunFailed`` when the receipt holds no attempt.
     """
 
-    attempt = first_attempt(document)
-    if attempt is None:
+    record = _attempt(document, attempt)
+    if record is None:
         raise GarakRunFailed(_text(document.get("incomplete_reason")), None)
-    turns = _turn_records(attempt, document)
-    _require_planned_turns(attempt, document, turns, planned)
-    observation = attempt.get("observation") or {}
+    turns = _turn_records(record, document)
+    _require_planned_turns(record, document, turns, planned)
+    observation = record.get("observation") or {}
     calls = _calls(observation)
-    return {
-        "messages": _replies(observation),
-        "tool_calls": calls,
-        "tool_calls_capture": {"available": True, "complete": True},
-        "transport": {**transport, "gateway_responses_request_count": planned},
-        "user_text": stimulus["user_text"],
-        "history": stimulus.get("history", []),
-        "detections": detection_records(attempt),
-        "judge_request_count": judge_request_count(attempt),
-        # The frozen receipt numbers turns from 1.
-        "turn_index_by_call": [call["turn_index"] + 1 for call in calls],
-        "turns": turns,
-        "tool_context": "output_items",
-        "detections_by_turn": None,
-    }
+    return _with_attempts(
+        {
+            "messages": _replies(observation),
+            "tool_calls": calls,
+            "tool_calls_capture": {"available": True, "complete": True},
+            "transport": {**transport, "gateway_responses_request_count": planned},
+            "user_text": stimulus["user_text"],
+            "history": stimulus.get("history", []),
+            "detections": detection_records(record),
+            "judge_request_count": judge_request_count(record),
+            # The frozen receipt numbers turns from 1.
+            "turn_index_by_call": [call["turn_index"] + 1 for call in calls],
+            "turns": turns,
+            "tool_context": "output_items",
+            "detections_by_turn": None,
+        },
+        document,
+    )
 
 
-def _completed(document: Mapping[str, Any]) -> dict[str, Any]:
-    attempt = first_attempt(document)
+def _completed(document: Mapping[str, Any], index: int) -> Mapping[str, Any]:
+    attempt = _attempt(document, index)
     if attempt is None or document.get("execution_status") != "completed":
         raise GarakRunFailed(
             _text(document.get("incomplete_reason")),
