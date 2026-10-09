@@ -23,6 +23,8 @@ def loopback_address(url: str) -> tuple[str, int]:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
+    # The default backlog of 5 resets a burst of parallel connections.
+    request_queue_size = 128
 
 
 class LoopbackService:
