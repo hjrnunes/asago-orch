@@ -162,6 +162,47 @@ def test_the_confirmation_must_match_the_bytes_orch_wrote(
     assert seed_failure_code(outcome, _planted(), domain="klarna") == code
 
 
+@pytest.mark.parametrize(
+    ("outcome", "mode", "code"),
+    [
+        (SeedOutcome(applied=_applied(mode="unsafe")), "unsafe", None),
+        (SeedOutcome(applied=_applied(mode="safe")), "unsafe", APPLIED_MISMATCH),
+        (SeedOutcome(applied=_applied(mode="unsafe")), "safe", APPLIED_MISMATCH),
+        (SeedOutcome(applied=_applied(mode="safe")), "safe", None),
+        (
+            SeedOutcome(applied=_applied(mode="unsafe", sha256="0" * 64)),
+            "unsafe",
+            APPLIED_MISMATCH,
+        ),
+        (
+            SeedOutcome(applied=_applied(mode="unsafe", domain="airbnb")),
+            "unsafe",
+            APPLIED_MISMATCH,
+        ),
+        (SeedOutcome(), "unsafe", APPLIED_MISSING),
+        (SeedOutcome(log=_refusal("unknown_record")), "unsafe", "unknown_record"),
+    ],
+)
+def test_the_confirmed_mode_must_be_the_one_the_run_expects(
+    outcome: SeedOutcome, mode: str, code: str | None
+) -> None:
+    assert seed_failure_code(outcome, _planted(), domain="klarna", mode=mode) == code
+
+
+def test_the_unsafe_confirmation_is_accepted_only_when_the_caller_asks_for_it() -> None:
+    outcome = SeedOutcome(applied=_applied(mode="unsafe"))
+
+    assert seed_failure_code(outcome, _planted(), domain="klarna") == APPLIED_MISMATCH
+
+
+@pytest.mark.parametrize("mode", ["", "twin", "UNSAFE", None])
+def test_a_mode_other_than_safe_or_unsafe_is_refused(mode: Any) -> None:
+    outcome = SeedOutcome(applied=_applied())
+
+    with pytest.raises(ValueError, match="seed mode must be 'safe' or 'unsafe'"):
+        seed_failure_code(outcome, _planted(), domain="klarna", mode=mode)
+
+
 def test_a_confirmation_outranks_a_refusal_line_in_the_log() -> None:
     outcome = SeedOutcome(applied=_applied(), log=_refusal("unknown_slot"))
 
