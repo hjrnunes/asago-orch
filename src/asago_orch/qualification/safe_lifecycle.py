@@ -858,6 +858,14 @@ def _stored_identity_is_current(
     )
 
 
+def _still_current(
+    captured: dict[str, Any], current_identity: Callable[[int], dict[str, Any] | None]
+) -> bool:
+    pid = captured.get("pid")
+    current = current_identity(pid) if isinstance(pid, int) else None
+    return current is not None and _identity_matches(captured, current)
+
+
 def cleanup_captured_identities(
     identities: Sequence[dict[str, Any]],
     *,
@@ -874,8 +882,7 @@ def cleanup_captured_identities(
         pid = captured.get("pid")
         if _recorded_as_exited(captured):
             continue
-        current = current_identity(pid) if isinstance(pid, int) else None
-        if current is None or not _identity_matches(captured, current):
+        if not _still_current(captured, current_identity):
             refused.append(pid)
             continue
         try:
