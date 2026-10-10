@@ -1080,3 +1080,32 @@ def artifact(
     if not (Path(base) / path).exists():
         return Markup(f'<span class="artifact missing">{shown}: not in this run</span>')
     return Markup(f'<a class="artifact" href="{esc(path)}">{shown}</a>')
+
+
+STAGE_SUMMARY_VERSION = "stage-summary-v1"
+
+
+def check_headline(summary: Mapping[str, Any], document: str) -> None:
+    """Raise ``KitError`` unless each headline value equals its HTML metric.
+
+    *summary* is a ``stage-summary-v1`` document and *document* the stage's
+    HTML; each headline ``key`` must appear as a ``data-metric`` with the same
+    value and total.
+    """
+
+    shown = read_metrics(document)
+    for entry in summary.get("headline", []):
+        key = entry["key"]
+        if key not in shown:
+            raise KitError(f"headline {key} has no data-metric in the HTML")
+        expected = (str(entry["value"]), _text_or_none(entry.get("of")))
+        actual = (shown[key]["value"], shown[key]["of"])
+        if expected != actual:
+            raise KitError(
+                f"headline {key} is {expected[0]} of {expected[1]}; "
+                f"the HTML shows {actual[0]} of {actual[1]}"
+            )
+
+
+def _text_or_none(value: Any) -> str | None:
+    return None if value is None else str(value)
