@@ -627,6 +627,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "execution-receipt": ("orch", "consumer"),
         "runtime-context": ("orch", "consumer"),
         "target-manifest": ("target", "orch"),
+        "report-kit": ("orch",),
     }
     for contract in config.contracts:
         for endpoint in (contract.authority, *contract.mirrors):
