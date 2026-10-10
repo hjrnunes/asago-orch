@@ -613,7 +613,10 @@ def test_contract_roots_point_into_the_configured_repositories(
     config: ProjectsConfig,
 ) -> None:
     pairs = {
-        contract.id: (contract.authority.repository, contract.mirror.repository)
+        contract.id: (
+            contract.authority.repository,
+            *(mirror.repository for mirror in contract.mirrors),
+        )
         for contract in config.contracts
     }
     assert pairs == {
@@ -626,7 +629,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "target-manifest": ("target", "orch"),
     }
     for contract in config.contracts:
-        for endpoint in (contract.authority, contract.mirror):
+        for endpoint in (contract.authority, *contract.mirrors):
             repository = config.repository(endpoint.repository).path
             assert endpoint.root.is_relative_to(repository), contract.id
             assert endpoint.root.is_dir(), endpoint.root
@@ -853,11 +856,85 @@ def test_loads_a_contract_pair(tmp_path: Path) -> None:
     consumer = loaded.repository("consumer").path
     assert contract.id == "shared"
     assert contract.authority.root == producer / "kit"
-    assert contract.mirror.lock == consumer / "vendored/kit/CONTRACT.lock"
+    (mirror,) = contract.mirrors
+    assert mirror.lock == consumer / "vendored/kit/CONTRACT.lock"
     pair = contract.file("v1/a.json")
     assert pair.lock_path == "v1/a.json"
     assert pair.authority == producer / "kit/v1/a.json"
-    assert pair.mirror == consumer / "vendored/kit/v1/a.json"
+    assert pair.mirrors == (consumer / "vendored/kit/v1/a.json",)
+
+
+MIRROR_LIST_ENTRY = """  - id: shared
+    authority:
+      repository: target
+      root: kit
+      lock: kit/CONTRACT.lock
+    mirrors:
+      - repository: producer
+        root: vendored/kit
+        lock: vendored/kit/CONTRACT.lock
+      - repository: consumer
+        root: copies/kit
+        lock: copies/kit/CONTRACT.lock
+"""
+
+
+def test_loads_a_contract_with_a_mirror_list(tmp_path: Path) -> None:
+    loaded = load_config(_write(tmp_path, MINIMAL + "contracts:\n" + MIRROR_LIST_ENTRY))
+
+    (contract,) = loaded.contracts
+    producer = loaded.repository("producer").path
+    consumer = loaded.repository("consumer").path
+    assert [mirror.repository for mirror in contract.mirrors] == [
+        "producer",
+        "consumer",
+    ]
+    assert contract.file("a.css").mirrors == (
+        producer / "vendored/kit/a.css",
+        consumer / "copies/kit/a.css",
+    )
+
+
+def test_loads_a_contract_that_declares_no_mirror_yet(tmp_path: Path) -> None:
+    body = MIRROR_LIST_ENTRY.split("    mirrors:")[0] + "    mirrors: []\n"
+
+    (contract,) = load_config(
+        _write(tmp_path, MINIMAL + "contracts:\n" + body)
+    ).contracts
+
+    assert contract.mirrors == ()
+    assert contract.file("a.css").mirrors == ()
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (
+            CONTRACT_ENTRY.replace("    mirror:\n", "    mirrors:\n"),
+            r"contracts\[0\].mirrors must be a list",
+        ),
+        (
+            CONTRACT_ENTRY + "    mirrors: []\n",
+            r"contracts\[0\] names both mirror and mirrors",
+        ),
+        (
+            CONTRACT_ENTRY.split("    mirror:")[0],
+            r"contracts\[0\] needs mirror or mirrors \(an empty list for none\)",
+        ),
+        (
+            MIRROR_LIST_ENTRY.replace(
+                "      - repository: consumer",
+                "      - 7\n      - repository: consumer",
+            ),
+            r"contracts\[0\].mirrors\[1\] must be a mapping",
+        ),
+    ],
+)
+def test_rejects_a_malformed_mirror_list(
+    tmp_path: Path, body: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_config(_write(tmp_path, MINIMAL + "contracts:\n" + body))
 
 
 @pytest.mark.parametrize(
