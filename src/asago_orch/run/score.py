@@ -3,9 +3,11 @@
 Score is the only stage that reads ``data/gold/``. It compares a run's
 authored packages with the configured gold set for the selected target,
 probes each matched package's Garak detectors through the orch qualification
-module in the pinned Garak interpreter, and writes ``score.json`` and
-``score.md``. Leakage findings and probe failures are recorded in the
-report; they never fail the stage.
+module in the pinned Garak interpreter, and writes ``score.json``,
+``score.md``, and ``score.html``. Leakage findings and probe failures are
+recorded in the report; they never fail the stage, and neither does a
+``score.html`` that cannot be rendered, which the stage record lists as a
+warning.
 
 With a ``judge`` setting, reply probes for response oracles go to the Garak
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
@@ -49,6 +51,7 @@ from asago_orch.score.gold import (
     load_gold_file,
     load_gold_set,
 )
+from asago_orch.score.html import render_html
 from asago_orch.score.leakage import gold_texts, scan_leakage
 from asago_orch.score.probes import (
     JudgeAccess,
@@ -68,6 +71,9 @@ from asago_orch.score.report import (
 
 SCORE_FILENAME = "score.json"
 SCORE_MARKDOWN = "score.md"
+SCORE_HTML = "score.html"
+# From runs/<id>/stages/score/output/ to the run's report/engineering.html.
+ENGINEERING_FROM_SCORE = "../../../report/engineering.html"
 DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
@@ -387,6 +393,7 @@ class ScoreRunner(StageDefaults):
         (output_dir / SCORE_MARKDOWN).write_text(
             render_markdown(score), encoding="utf-8"
         )
+        warnings = _write_score_html(output_dir, score)
         items = tuple(
             launcher.item(scenario_id, run) for scenario_id, run in runs.items()
         )
@@ -397,8 +404,24 @@ class ScoreRunner(StageDefaults):
                 f"flagged={score['leakage']['flagged_count']}\n"
             )
         return StageResult(
-            items=items, observations=_observations(stage.id, settings.gold, score)
+            items=items,
+            observations=_observations(stage.id, settings.gold, score),
+            warnings=warnings,
         )
+
+
+def _write_score_html(output_dir: Path, score: Mapping[str, Any]) -> tuple[str, ...]:
+    """Write ``score.html``; a failure becomes a warning, never a stage failure.
+
+    ``score.json`` and ``score.md`` are already written and carry the result.
+    """
+
+    try:
+        page = render_html(score, engineering_href=ENGINEERING_FROM_SCORE)
+        (output_dir / SCORE_HTML).write_text(page, encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - the page is optional
+        return (f"{SCORE_HTML} not written: {type(exc).__name__}: {exc}",)
+    return ()
 
 
 def _skipped_items(

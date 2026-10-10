@@ -268,30 +268,31 @@ class ContractEndpoint:
 
 @dataclass(frozen=True)
 class ContractFile:
-    """One byte-for-byte file pair and its lock entry."""
+    """One locked file: its authority copy, its mirror copies, and its lock entry."""
 
     authority: Path
-    mirror: Path
+    mirrors: tuple[Path, ...]
     lock_path: str
 
 
 @dataclass(frozen=True)
 class SharedContract:
-    """A contract with one authority and one repository mirror.
+    """A contract with one authority and any number of repository mirrors.
 
-    The file list is not configured: doctor reads it from the locks.
+    A contract whose mirrors are still to come declares none. The file list
+    is not configured: doctor reads it from the locks.
     """
 
     id: str
     authority: ContractEndpoint
-    mirror: ContractEndpoint
+    mirrors: tuple[ContractEndpoint, ...] = ()
 
     def file(self, lock_path: str) -> ContractFile:
         """Return the authority and mirror paths of one locked file."""
 
         return ContractFile(
             authority=self.authority.root / lock_path,
-            mirror=self.mirror.root / lock_path,
+            mirrors=tuple(mirror.root / lock_path for mirror in self.mirrors),
             lock_path=lock_path,
         )
 
@@ -1016,12 +1017,35 @@ def _load_contract(
         f"{where}.authority",
         lock_required=False,
     )
-    mirror = _load_contract_endpoint(
-        entry.get("mirror"),
-        repositories,
-        f"{where}.mirror",
+    return SharedContract(
+        id=contract_id,
+        authority=authority,
+        mirrors=_load_contract_mirrors(entry, repositories, where),
     )
-    return SharedContract(id=contract_id, authority=authority, mirror=mirror)
+
+
+def _load_contract_mirrors(
+    entry: Mapping[str, Any],
+    repositories: Mapping[str, Repository],
+    where: str,
+) -> tuple[ContractEndpoint, ...]:
+    """Read ``mirror`` (one endpoint) or ``mirrors`` (a list, empty for none)."""
+
+    if "mirror" in entry and "mirrors" in entry:
+        raise ConfigError(f"{where} names both mirror and mirrors")
+    if "mirror" in entry:
+        return (
+            _load_contract_endpoint(entry["mirror"], repositories, f"{where}.mirror"),
+        )
+    if "mirrors" not in entry:
+        raise ConfigError(f"{where} needs mirror or mirrors (an empty list for none)")
+    raw = entry["mirrors"]
+    if not isinstance(raw, list):
+        raise ConfigError(f"{where}.mirrors must be a list")
+    return tuple(
+        _load_contract_endpoint(value, repositories, f"{where}.mirrors[{index}]")
+        for index, value in enumerate(raw)
+    )
 
 
 def _load_contract_endpoint(

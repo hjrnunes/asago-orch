@@ -579,7 +579,11 @@ and a later step that holds the gold-derived flags must compute it.
 | `condition_grounding` | Gold-free condition grounding report. |
 
 `score.md` summarizes the per-class counts, the per-case table, the funnel,
-the leakage result, and a "Condition grounding (gold-free)" table. The run's `run.json` observations carry
+the leakage result, and a "Condition grounding (gold-free)" table.
+`score.html` shows the same content with the report kit, under a banner that
+says the page contains benchmark answers; each scenario links to its trace in
+the run's `report/engineering.html`. A page that cannot be rendered leaves the
+stage succeeded and adds an entry to `warnings` in its `stage.json`. The run's `run.json` observations carry
 `authored_test_recovery` (per-class counts), `model_tool_attempt`, and
 `executor_state_change: not_observed`.
 

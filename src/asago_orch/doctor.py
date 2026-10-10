@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 
 from asago_orch.config import (
     ConfigError,
+    ContractEndpoint,
     ContractFile,
     ProjectsConfig,
     SharedContract,
@@ -437,12 +438,13 @@ def _git_head(repository: Path) -> str | None:
 
 
 def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
-    """Compare every file either lock of a contract lists, and its lock digests.
+    """Compare every file any lock of a contract lists, and its lock digests.
 
     The file list is the union of the authority and mirror locks, so a file
-    one side adds and the other lacks is reported. An authority without a
+    one side adds and another lacks is reported. An authority without a
     lock (the target manifest) contributes no names; the mirror lock lists
-    them.
+    them. A contract may declare no mirror yet; doctor then checks the
+    authority's files against its own lock.
     """
 
     if not config.contracts:
@@ -459,30 +461,41 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
                 contract.authority.lock, f"{contract.id} authority", problems
             )
         )
-        mirror_document = _read_contract_lock(
-            contract.mirror.lock, f"{contract.id} mirror", problems
-        )
+        mirror_documents = [
+            _read_contract_lock(mirror.lock, _mirror_label(contract, mirror), problems)
+            for mirror in contract.mirrors
+        ]
         lock_problems = len(problems)
-        names = _locked_names(authority_document) | _locked_names(mirror_document)
+        names = _locked_names(authority_document).union(
+            *map(_locked_names, mirror_documents)
+        )
         if not names and not problems:
             problems.append(f"{contract.id}: no lock lists a contract file")
         for name in sorted(names):
             _check_contract_file(
-                contract,
-                contract.file(name),
-                authority_document,
-                mirror_document,
-                problems,
+                contract, name, authority_document, mirror_documents, problems
             )
         if len(problems) == lock_problems and names:
             yield _line(
                 f"contract {contract.id}: ok ({len(names)} files; "
                 f"{contract.authority.repository} authority, "
-                f"{contract.mirror.repository} mirror)"
+                f"{_mirror_summary(contract)})"
             )
         else:
             yield _line(f"contract {contract.id}: DIFFERS")
         yield from map(_problem, problems)
+
+
+def _mirror_label(contract: SharedContract, mirror: ContractEndpoint) -> str:
+    return f"{contract.id} {mirror.repository} mirror"
+
+
+def _mirror_summary(contract: SharedContract) -> str:
+    repositories = [mirror.repository for mirror in contract.mirrors]
+    if not repositories:
+        return "no mirror"
+    noun = "mirror" if len(repositories) == 1 else "mirrors"
+    return f"{', '.join(repositories)} {noun}"
 
 
 def _locked_names(document: dict[str, object] | None) -> set[str]:
@@ -494,41 +507,75 @@ def _locked_names(document: dict[str, object] | None) -> set[str]:
 
 def _check_contract_file(
     contract: SharedContract,
-    file: ContractFile,
+    name: str,
     authority_document: dict[str, object] | None,
-    mirror_document: dict[str, object],
+    mirror_documents: list[dict[str, object]],
     problems: list[str],
 ) -> None:
+    file = contract.file(name)
     authority_digest = _authority_digest(contract, file, authority_document, problems)
-    mirror_digest = _lock_file_digest(
-        mirror_document, file.lock_path, f"{contract.id} mirror", problems
-    )
-    for side, path in (("authority", file.authority), ("mirror", file.mirror)):
-        if not path.is_file():
-            problems.append(f"{contract.id}: {side} file missing: {path}")
-            return
-
-    live = sha256_file(file.authority), sha256_file(file.mirror)
-    if live[0] != live[1]:
+    if not file.authority.is_file():
+        problems.append(f"{contract.id}: authority file missing: {file.authority}")
+        return
+    live = sha256_file(file.authority)
+    if authority_digest != live:
         problems.append(
-            f"{contract.id}: mirror file differs for {file.lock_path}: "
-            f"{file.authority} vs {file.mirror}"
+            f"{contract.id}: authority lock digest mismatch for "
+            f"{file.lock_path}: recorded {authority_digest}, live {live}"
         )
-    for side, recorded, current in (
-        ("authority", authority_digest, live[0]),
-        ("mirror", mirror_digest, live[1]),
+    for mirror, path, document in zip(
+        contract.mirrors, file.mirrors, mirror_documents, strict=True
     ):
-        if recorded != current:
-            problems.append(
-                f"{contract.id}: {side} lock digest mismatch for "
-                f"{file.lock_path}: recorded {recorded}, live {current}"
-            )
-    if None not in (authority_digest, mirror_digest) and (
-        authority_digest != mirror_digest
-    ):
+        _check_mirror_copy(
+            _MirrorCopy(contract.id, mirror.repository, path, file),
+            document,
+            (authority_digest, live),
+            problems,
+        )
+
+
+@dataclass(frozen=True)
+class _MirrorCopy:
+    """One mirror's copy of one locked file."""
+
+    contract_id: str
+    repository: str
+    path: Path
+    file: ContractFile
+
+
+def _check_mirror_copy(
+    copy: _MirrorCopy,
+    document: dict[str, object],
+    authority: tuple[str | None, str],
+    problems: list[str],
+) -> None:
+    """Compare one mirror copy with the authority file and both locks."""
+
+    prefix = f"{copy.contract_id}: {copy.repository} mirror"
+    lock_path = copy.file.lock_path
+    recorded = _lock_file_digest(
+        document, lock_path, f"{copy.contract_id} {copy.repository} mirror", problems
+    )
+    if not copy.path.is_file():
+        problems.append(f"{prefix} file missing: {copy.path}")
+        return
+    authority_digest, authority_live = authority
+    live = sha256_file(copy.path)
+    if live != authority_live:
         problems.append(
-            f"{contract.id}: mirror lock digest differs for "
-            f"{file.lock_path}: {authority_digest} vs {mirror_digest}"
+            f"{prefix} file differs for {lock_path}: "
+            f"{copy.file.authority} vs {copy.path}"
+        )
+    if recorded != live:
+        problems.append(
+            f"{prefix} lock digest mismatch for {lock_path}: "
+            f"recorded {recorded}, live {live}"
+        )
+    if None not in (authority_digest, recorded) and authority_digest != recorded:
+        problems.append(
+            f"{prefix} lock digest differs for {lock_path}: "
+            f"{authority_digest} vs {recorded}"
         )
 
 

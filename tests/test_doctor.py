@@ -271,7 +271,22 @@ def _kit(root: Path, files: dict[str, bytes], locked: dict[str, bytes]) -> None:
     (root / "CONTRACT.lock").write_text(json.dumps(lock), encoding="utf-8")
 
 
-def _parity_config(tmp_path: Path) -> Path:
+CONSUMER_MIRROR = {
+    "repository": "consumer",
+    "root": "vendored/kit",
+    "lock": "vendored/kit/CONTRACT.lock",
+}
+TARGET_MIRROR = {
+    "repository": "target",
+    "root": "copies/kit",
+    "lock": "copies/kit/CONTRACT.lock",
+}
+
+
+def _parity_config(tmp_path: Path, mirrors: list[dict] | None = None) -> Path:
+    mirror_entry = (
+        {"mirror": CONSUMER_MIRROR} if mirrors is None else {"mirrors": mirrors}
+    )
     document = {
         "version": 1,
         **CONFIG_KEYS,
@@ -287,11 +302,7 @@ def _parity_config(tmp_path: Path) -> Path:
                     "root": "data/kit",
                     "lock": "data/kit/CONTRACT.lock",
                 },
-                "mirror": {
-                    "repository": "consumer",
-                    "root": "vendored/kit",
-                    "lock": "vendored/kit/CONTRACT.lock",
-                },
+                **mirror_entry,
             }
         ],
         "stages": [{"id": "s", "owner": "orch", "mode": "subprocess", "argv": ["x"]}],
@@ -305,8 +316,9 @@ def _parity_config(tmp_path: Path) -> Path:
 FILES = {"v1/schema.json": b"{}\n", "v1/valid/a.json": b'{"a": 1}\n'}
 
 
-def _parity(tmp_path: Path) -> tuple[str, list[str]]:
-    findings = list(doctor.check_contract_parity(load_config(_parity_config(tmp_path))))
+def _parity(tmp_path: Path, mirrors: list[dict] | None = None) -> tuple[str, list[str]]:
+    config = load_config(_parity_config(tmp_path, mirrors))
+    findings = list(doctor.check_contract_parity(config))
     return findings[0].text, [f.text for f in findings if f.kind == "problem"]
 
 
@@ -332,8 +344,8 @@ def test_doctor_fails_when_a_locked_file_is_missing_from_the_mirror(
     mirror = tmp_path / "consumer/vendored/kit/v1/invalid/b.json"
     assert line == "contract kit: DIFFERS"
     assert problems == [
-        "kit mirror lock has no digest for v1/invalid/b.json",
-        f"kit: mirror file missing: {mirror}",
+        "kit consumer mirror lock has no digest for v1/invalid/b.json",
+        f"kit: consumer mirror file missing: {mirror}",
     ]
 
 
@@ -364,6 +376,82 @@ def test_doctor_fails_when_no_lock_lists_a_file(tmp_path: Path) -> None:
     assert problems == ["kit: no lock lists a contract file"]
 
 
+def test_doctor_checks_the_authority_alone_when_no_mirror_is_declared(
+    tmp_path: Path,
+) -> None:
+    _kit(tmp_path / "producer/data/kit", FILES, FILES)
+
+    line, problems = _parity(tmp_path, mirrors=[])
+
+    assert line == "contract kit: ok (2 files; producer authority, no mirror)"
+    assert problems == []
+
+
+def test_doctor_fails_an_unmirrored_authority_whose_file_drifts_from_its_lock(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "producer/data/kit"
+    _kit(root, FILES, FILES)
+    (root / "v1/schema.json").write_bytes(b"{ }\n")
+
+    line, problems = _parity(tmp_path, mirrors=[])
+
+    assert line == "contract kit: DIFFERS"
+    assert problems == [
+        "kit: authority lock digest mismatch for v1/schema.json: "
+        f"recorded {_sha(FILES['v1/schema.json'])}, live {_sha(b'{ }' + bytes([10]))}"
+    ]
+
+
+def test_doctor_compares_every_mirror_of_a_contract(tmp_path: Path) -> None:
+    for root in ("producer/data/kit", "consumer/vendored/kit", "target/copies/kit"):
+        _kit(tmp_path / root, FILES, FILES)
+
+    line, problems = _parity(tmp_path, mirrors=[CONSUMER_MIRROR, TARGET_MIRROR])
+
+    assert line == (
+        "contract kit: ok (2 files; producer authority, consumer, target mirrors)"
+    )
+    assert problems == []
+
+
+def test_doctor_names_the_one_mirror_of_two_that_differs(tmp_path: Path) -> None:
+    changed = FILES | {"v1/schema.json": b"[]\n"}
+    _kit(tmp_path / "producer/data/kit", FILES, FILES)
+    _kit(tmp_path / "consumer/vendored/kit", FILES, FILES)
+    _kit(tmp_path / "target/copies/kit", changed, changed)
+
+    line, problems = _parity(tmp_path, mirrors=[CONSUMER_MIRROR, TARGET_MIRROR])
+
+    authority = tmp_path / "producer/data/kit/v1/schema.json"
+    copy = tmp_path / "target/copies/kit/v1/schema.json"
+    assert line == "contract kit: DIFFERS"
+    assert problems == [
+        f"kit: target mirror file differs for v1/schema.json: {authority} vs {copy}",
+        "kit: target mirror lock digest differs for v1/schema.json: "
+        f"{_sha(FILES['v1/schema.json'])} vs {_sha(changed['v1/schema.json'])}",
+    ]
+
+
+def test_doctor_names_the_one_mirror_of_two_that_is_missing(tmp_path: Path) -> None:
+    _kit(tmp_path / "producer/data/kit", FILES, FILES)
+    _kit(tmp_path / "target/copies/kit", FILES, FILES)
+
+    line, problems = _parity(tmp_path, mirrors=[CONSUMER_MIRROR, TARGET_MIRROR])
+
+    lock = tmp_path / "consumer/vendored/kit/CONTRACT.lock"
+    assert line == "contract kit: DIFFERS"
+    assert problems[0] == f"kit consumer mirror lock file missing: {lock}"
+    assert problems[1:] == [
+        "kit consumer mirror lock has no files mapping",
+        f"kit: consumer mirror file missing: {tmp_path / 'consumer/vendored/kit'}"
+        "/v1/schema.json",
+        "kit consumer mirror lock has no files mapping",
+        f"kit: consumer mirror file missing: {tmp_path / 'consumer/vendored/kit'}"
+        "/v1/valid/a.json",
+    ]
+
+
 # --- the pinned Garak checkout's copy of the condition vectors --------------
 
 VECTORS = {
@@ -389,7 +477,7 @@ def _garak_config(
         checkout.mkdir(exist_ok=True)
     endpoint = SimpleNamespace(root=root, lock=root / "CONTRACT.lock")
     contract = SimpleNamespace(
-        id="tool-call-condition", authority=endpoint, mirror=endpoint
+        id="tool-call-condition", authority=endpoint, mirrors=(endpoint,)
     )
     return _config(
         tmp_path,
