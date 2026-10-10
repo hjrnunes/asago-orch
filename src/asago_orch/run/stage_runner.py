@@ -39,12 +39,14 @@ class StageResult:
     """What a stage run leaves in its record.
 
     ``observations``, when set, replaces the run's observation set.
+    ``warnings`` names problems that do not fail the stage.
     """
 
     items: tuple[Mapping[str, Any], ...] = ()
     subprocesses: tuple[Mapping[str, Any], ...] = ()
     failure: Failure | None = None
     observations: ObservationSet | None = None
+    warnings: tuple[str, ...] = ()
 
 
 class StageFailure(Exception):
