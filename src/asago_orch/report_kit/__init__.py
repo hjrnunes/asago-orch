@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
@@ -320,3 +321,271 @@ def read_metrics(document: str) -> dict[str, dict[str, str | None]]:
     scan.feed(document)
     scan.close()
     return scan.found
+
+
+# Marks without room for text; each draws a 1 px edge that clears 3:1.
+MARK_TONES = (
+    "fail",
+    "warn",
+    "pass",
+    "unknown",
+    "skip",
+    "neutral-strong",
+    "neutral",
+    "neutral-soft",
+)
+GLYPHS = {"fail": "✕", "warn": "!", "pass": "✓", "unknown": "?", "skip": "–"}
+_DARK_LABEL_TONES = frozenset({"skip", "neutral", "neutral-soft"})
+_BAR_HEIGHT = 28
+# Below this share of the bar a segment has no room for its count; the legend
+# still states it.
+_MIN_LABEL_PERCENT = 7.0
+
+
+class FootingError(KitError):
+    """A funnel step's input is not its output plus its drops."""
+
+
+def _check_count(value: Any, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise KitError(f"{what} must be a non-negative integer, not {value!r}")
+    return value
+
+
+def _percent(part: int, whole: int) -> str:
+    return f"{100 * part / whole:.3f}".rstrip("0").rstrip(".") + "%"
+
+
+def _keyed(tag: str, key: str, count: int, css: str | None = None) -> str:
+    """Render a count under its ``data-metric`` key."""
+
+    return (
+        f'<{tag}{_attr("class", css)} data-metric="{key}" data-value="{count}">'
+        f"{count:,}</{tag}>"
+    )
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One part of a stacked bar: a keyed, labelled count drawn in a mark tone."""
+
+    key: str
+    label: str
+    count: int
+    tone: str = "neutral"
+
+
+def _rect(tone: str, start: int, count: int, whole: int, title: str) -> str:
+    return (
+        f'<rect class="mk s-{tone}" x="{_percent(start, whole)}" y="0.5" '
+        f'width="{_percent(count, whole)}" height="{_BAR_HEIGHT - 1}">'
+        f"<title>{esc(title)}</title></rect>"
+    )
+
+
+def _inside_label(segment: Segment, start: int, whole: int) -> str:
+    if 100 * segment.count / whole < _MIN_LABEL_PERCENT:
+        return ""
+    css = "ml on-neutral" if segment.tone in _DARK_LABEL_TONES else "ml"
+    middle = _percent(2 * start + segment.count, 2 * whole)
+    return (
+        f'<text class="{css}" x="{middle}" y="{_BAR_HEIGHT // 2}" '
+        f'text-anchor="middle">{segment.count:,}</text>'
+    )
+
+
+def _bar_svg(segments: Sequence[Segment], whole: int, label: str) -> str:
+    """Draw *segments* left to right from zero on a scale of *whole*."""
+
+    marks, start = [], 0
+    for segment in segments:
+        if segment.count:
+            title = f"{segment.label}: {segment.count:,}"
+            marks.append(_rect(segment.tone, start, segment.count, whole, title))
+            marks.append(_inside_label(segment, start, whole))
+        start += segment.count
+    return (
+        f'<svg class="chart" width="100%" height="{_BAR_HEIGHT}" role="img" '
+        f'aria-label="{esc(label)}"><rect class="mk-track" x="0" y="0" width="100%" '
+        f'height="{_BAR_HEIGHT}" rx="4"/>{"".join(marks)}</svg>'
+    )
+
+
+def _check_segments(segments: Sequence[Segment], what: str) -> None:
+    for segment in segments:
+        _check_key(segment.key, f"{what} key")
+        _check_choice(segment.tone, MARK_TONES, f"{what} {segment.key} tone")
+        _check_count(segment.count, f"{what} {segment.key} count")
+
+
+def _legend(prefix: str, segments: Sequence[Segment]) -> str:
+    items = "".join(
+        f'<li><i class="sw cell s-{s.tone}"></i>{esc(s.label)} '
+        f"{_keyed('b', f'{prefix}.{s.key}', s.count)}</li>"
+        for s in segments
+    )
+    return f'<ul class="legend">{items}</ul>'
+
+
+def stacked_bar(segments: Sequence[Segment], *, key: str, label: str) -> Markup:
+    """Render a horizontal bar that starts at zero, with a labelled legend.
+
+    Each segment's count appears in the legend under ``<key>.<segment key>``,
+    and inside its segment when the segment is wide enough.
+    """
+
+    _check_key(key, "bar key")
+    _check_segments(segments, "segment")
+    whole = sum(segment.count for segment in segments)
+    summary = ", ".join(f"{s.label} {s.count:,}" for s in segments)
+    svg = _bar_svg(segments, max(whole, 1), f"{label}: {summary}")
+    return Markup(f'<div class="stacked">{svg}{_legend(key, segments)}</div>')
+
+
+@dataclass(frozen=True)
+class Drop:
+    """Items a funnel step removed, with the reason as the label."""
+
+    key: str
+    label: str
+    count: int
+    href: str | None = None
+    tone: str = "neutral"
+
+
+@dataclass(frozen=True)
+class FunnelStep:
+    """One funnel step: what came in, what went on, and each drop with its reason."""
+
+    key: str
+    label: str
+    input: int
+    output: int
+    drops: Sequence[Drop] = ()
+    tone: str = "neutral-strong"
+
+
+def check_funnel(steps: Sequence[FunnelStep]) -> None:
+    """Raise ``FootingError`` unless every step foots and each feeds the next.
+
+    A step foots when its input equals its output plus its drops.
+    """
+
+    if not steps:
+        raise FootingError("a funnel needs at least one step")
+    for index, step in enumerate(steps):
+        _check_step(step)
+        dropped = sum(drop.count for drop in step.drops)
+        if step.input != step.output + dropped:
+            raise FootingError(
+                f"funnel step {step.key}: {step.input} in is not "
+                f"{step.output} out plus {dropped} dropped"
+            )
+        if index and step.input != steps[index - 1].output:
+            raise FootingError(
+                f"funnel step {step.key}: {step.input} in is not the "
+                f"{steps[index - 1].output} that step {steps[index - 1].key} passed on"
+            )
+
+
+def _check_step(step: FunnelStep) -> None:
+    _check_key(step.key, "funnel step key")
+    _check_count(step.input, f"funnel step {step.key} input")
+    _check_count(step.output, f"funnel step {step.key} output")
+    _check_choice(step.tone, MARK_TONES, f"funnel step {step.key} tone")
+    _check_segments(step.drops, f"funnel step {step.key} drop")
+
+
+def _drop_item(prefix: str, drop: Drop) -> str:
+    text = (
+        esc(drop.label)
+        if drop.href is None
+        else f'<a href="{esc(drop.href)}">{esc(drop.label)}</a>'
+    )
+    return (
+        f'<li><i class="sw cell s-{drop.tone}"></i>{text} '
+        f"{_keyed('b', f'{prefix}.{drop.key}', drop.count)}</li>"
+    )
+
+
+def _funnel_row(key: str, step: FunnelStep, scale: int) -> str:
+    prefix = f"{key}.{step.key}"
+    kept = Segment("out", f"{step.label}: passed on", step.output, step.tone)
+    parts = [kept, *(Segment(d.key, d.label, d.count, d.tone) for d in step.drops)]
+    drops = "".join(_drop_item(prefix, drop) for drop in step.drops)
+    return (
+        f"<tr><td>{esc(step.label)}</td>"
+        f"{_keyed('td', f'{prefix}.in', step.input, 'n')}"
+        f"{_keyed('td', f'{prefix}.out', step.output, 'n')}"
+        f'<td><ul class="drops">{drops}</ul></td>'
+        f'<td class="bar">{_bar_svg(parts, scale, step.label)}</td></tr>'
+    )
+
+
+def funnel(steps: Sequence[FunnelStep], *, key: str, label: str) -> Markup:
+    """Render a funnel as a table with one bar per step on one shared scale.
+
+    Raises ``FootingError`` when a step does not foot, so a wiring error fails
+    the render instead of shipping a wrong number.
+    """
+
+    _check_key(key, "funnel key")
+    check_funnel(steps)
+    scale = max(steps[0].input, 1)
+    rows = "".join(_funnel_row(key, step, scale) for step in steps)
+    return Markup(
+        f'<table class="funnel" aria-label="{esc(label)}"><thead><tr><th>Step</th>'
+        '<th class="n">In</th><th class="n">Passed on</th><th>Dropped, by reason</th>'
+        f"<th>Share of the first step</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+@dataclass(frozen=True)
+class StripCell:
+    """One item in a coverage strip, linked to its row elsewhere in the report."""
+
+    label: str
+    href: str | None = None
+
+
+@dataclass(frozen=True)
+class StripGroup:
+    """Strip squares that share a status, under their own label and count."""
+
+    key: str
+    label: str
+    status: str
+    cells: Sequence[StripCell]
+
+
+def _strip_cell(status: str, cell: StripCell) -> str:
+    tag = "span" if cell.href is None else "a"
+    return (
+        f'<{tag} class="cell s-{status}"{_attr("href", cell.href)} '
+        f'title="{esc(cell.label)}" aria-label="{esc(cell.label)}: {status}">'
+        f"{GLYPHS.get(status, '')}</{tag}>"
+    )
+
+
+def _strip_group(prefix: str, group: StripGroup) -> str:
+    _check_key(group.key, "strip group key")
+    _check_choice(group.status, MARK_TONES, f"strip group {group.key} status")
+    count = len(group.cells)
+    cells = "".join(_strip_cell(group.status, cell) for cell in group.cells)
+    counted = _keyed("b", f"{prefix}.{group.key}", count)
+    return (
+        f'<div class="sgroup"><div class="sl">{counted} {esc(group.label)}</div>'
+        f'<div class="strip">{cells}</div></div>'
+    )
+
+
+def strip(groups: Sequence[StripGroup], *, key: str) -> Markup:
+    """Render one square per item, in labelled groups with their counts.
+
+    A square carries its status glyph, so status is never shown by color alone.
+    """
+
+    _check_key(key, "strip key")
+    return Markup(
+        f'<div class="sgroups">{"".join(_strip_group(key, g) for g in groups)}</div>'
+    )
