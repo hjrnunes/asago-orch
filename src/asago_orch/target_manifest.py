@@ -104,7 +104,8 @@ def mirrored_manifest_path(contracts: Iterable[Any]) -> Path | None:
 
     for contract in contracts:
         if contract.id == MANIFEST_CONTRACT_ID:
-            return contract.file(MANIFEST_FILE).mirror  # type: ignore[no-any-return]
+            mirrors = contract.file(MANIFEST_FILE).mirrors
+            return mirrors[0] if mirrors else None  # type: ignore[no-any-return]
     return None
 
 

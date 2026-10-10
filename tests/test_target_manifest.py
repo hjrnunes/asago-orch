@@ -173,7 +173,7 @@ def test_the_shipped_config_mirrors_the_manifest_from_the_target() -> None:
 
     assert contract.authority.repository == "target"
     assert contract.authority.lock is None
-    assert contract.mirror.repository == "orch"
+    assert [mirror.repository for mirror in contract.mirrors] == ["orch"]
     assert (
         contract.authority.root == config.repository("target").path / "src/mini_agents"
     )
@@ -288,7 +288,7 @@ def _contracts_for(manifest: Path) -> tuple[SharedContract, ...]:
         SharedContract(
             id="target-manifest",
             authority=ContractEndpoint("target", mirror / "target", None),
-            mirror=ContractEndpoint("orch", mirror, mirror / "CONTRACT.lock"),
+            mirrors=(ContractEndpoint("orch", mirror, mirror / "CONTRACT.lock"),),
         ),
     )
 
