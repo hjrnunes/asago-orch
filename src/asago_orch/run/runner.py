@@ -187,6 +187,7 @@ class _StageAttempt:
     failure_signature: dict[str, Any] | None = None
     interrupted: StageInterrupted | None = None
     observations: ObservationSet | None = None
+    warnings: list[str] = field(default_factory=list)
 
     def status(self) -> str:
         return attempt_status(
@@ -924,6 +925,7 @@ class RunRunner:
             subprocesses=subprocesses,
             items=items,
             coverage=coverage,
+            warnings=attempt.warnings,
         )
         self.ledger.record(record)
         if interrupted is not None:
@@ -985,6 +987,7 @@ class RunRunner:
         attempt.subprocesses = [dict(item) for item in result.subprocesses]
         attempt.items = [dict(item) for item in result.items]
         attempt.observations = result.observations
+        attempt.warnings = list(result.warnings)
         failure = result.failure
         if failure is None:
             return
