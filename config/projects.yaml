@@ -189,6 +189,18 @@ contracts:
       root: contracts/target-manifest
       lock: contracts/target-manifest/CONTRACT.lock
 
+  # The producer writes policy-coverage.json beside its generate report. Orch
+  # keeps a copy of the schema and reads no coverage file itself.
+  - id: policy-coverage
+    authority:
+      repository: producer
+      root: data/contracts/policy-coverage
+      lock: data/contracts/policy-coverage/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/policy-coverage
+      lock: contracts/policy-coverage/CONTRACT.lock
+
   # The report kit sits inside the package so it is importable. The producer
   # and the consumer will mirror it at src/asago_scenario_generator/report_kit
   # and src/asago_artifact_generator/report_kit.
