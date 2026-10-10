@@ -562,9 +562,10 @@ class StripGroup:
 
 
 def _strip_cell(status: str, cell: StripCell) -> str:
-    tag = "span" if cell.href is None else "a"
+    # A span may carry aria-label only with a role; a link needs none.
+    tag, target = ("span", ' role="img"') if cell.href is None else ("a", "")
     return (
-        f'<{tag} class="cell s-{status}"{_attr("href", cell.href)} '
+        f'<{tag} class="cell s-{status}"{_attr("href", cell.href)}{target} '
         f'title="{esc(cell.label)}" aria-label="{esc(cell.label)}: {status}">'
         f"{GLYPHS.get(status, '')}</{tag}>"
     )

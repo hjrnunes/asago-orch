@@ -180,7 +180,10 @@ def test_a_strip_labels_each_group_and_marks_each_square_with_a_glyph() -> None:
         'aria-label="Fraud: fail">✕</a>'
     ) in html
     assert 'title="Bias &lt;x&gt;"' in html
-    assert '<span class="cell s-skip" title="IP" aria-label="IP: skip">–</span>' in html
+    assert (
+        '<span class="cell s-skip" role="img" title="IP" aria-label="IP: skip">–</span>'
+        in html
+    )
     assert "outside what the assistant controls" in html
 
 
