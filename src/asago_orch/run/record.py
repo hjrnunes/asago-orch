@@ -79,6 +79,7 @@ class StageRecord:
     items: list[dict[str, Any]] = field(default_factory=list)
     runner_pid: int | None = None
     coverage: dict[str, Any] | None = None
+    warnings: list[str] = field(default_factory=list)
 
     def to_document(self) -> dict[str, Any]:
         document = {
@@ -110,6 +111,10 @@ class StageRecord:
         # ordinary runs keep their earlier shape.
         if self.coverage is not None:
             document["coverage"] = dict(self.coverage)
+        # A warning records a problem that did not fail the stage, such as a
+        # report page it could not write; records without one keep their shape.
+        if self.warnings:
+            document["warnings"] = list(self.warnings)
         # Present only when an item is a capability gap, so a reader sees how
         # many items ran next to how many the tool could not express.
         counts = item_counts(self.items)

@@ -124,9 +124,14 @@ for the artifact-package contract.
 
 `config/projects.yaml` declares repositories, interpreters, tools, stage
 owners, commands, stage reads, and, for each shared contract, the authority
-and mirror roots and their locks. `doctor` reads the file list from the locks
-(the union of both, so a file one side adds and the other lacks is reported)
-and checks mirror bytes and the digests recorded by both locks. The target
+and mirror roots and their locks. A contract names one mirror (`mirror:`), a
+list of mirrors (`mirrors:`), or an empty list while no repository copies it
+yet. `doctor` reads the file list from the locks (the union of all of them, so
+a file one side adds and another lacks is reported) and checks each mirror's
+bytes and the digests recorded by every lock. Orch is the authority for
+`report-kit` (`src/asago_orch/report_kit/`), the report helpers, styles,
+script, and `stage-summary-v1` schema that the producer and the consumer will
+mirror inside their own packages. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
 names its files and doctor takes each authority digest from the file itself.
 Consumer-owned `artifact-package` is mirrored in
@@ -431,7 +436,7 @@ are the trusted root and get no allowance, and whole-file matches always count.
 `score` is an in-process runner and the only stage that loads `data/gold/`.
 It reads the discover, generate, author, and execute outputs of the run, loads
 the gold set that `settings.gold_sets.<target>` names, and writes
-`score.json` and `score.md`. It verifies the digest chain of benchmark
+`score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
 runs `asago_orch.qualification.probe_detector` in the pinned Garak

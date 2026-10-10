@@ -393,6 +393,16 @@ def test_stage_records_use_only_current_status_vocabulary(tmp_path: Path) -> Non
         )
 
 
+def test_a_stage_record_names_its_warnings_only_when_it_has_some() -> None:
+    plain = StageRecord(id="score", owner="orch", mode="in_process")
+    warned = StageRecord(
+        id="score", owner="orch", mode="in_process", warnings=["page not written"]
+    )
+
+    assert "warnings" not in plain.to_document()
+    assert warned.to_document()["warnings"] == ["page not written"]
+
+
 def test_unpersisted_run_keeps_records_in_memory_only(tmp_path: Path) -> None:
     _, config = _load_fake(tmp_path)
     run = RunRecord.create(

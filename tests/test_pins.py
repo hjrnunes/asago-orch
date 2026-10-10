@@ -5,13 +5,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 
-from asago_orch.config import ProjectsConfig, load_config
+from asago_orch.config import (
+    ContractEndpoint,
+    ProjectsConfig,
+    SharedContract,
+    load_config,
+)
 from asago_orch.pins import (
     PINS_SCHEMA_VERSION,
     capture_pins,
@@ -116,10 +122,40 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "runtime-context:mirror",
         "target-manifest:authority",
         "target-manifest:mirror",
+        "report-kit:authority",
     }
     assert pins.contract_locks["target-manifest:authority"] is None
     assert pins.contract_locks["target-manifest:mirror"]
     assert "interface_scripts" not in pins.to_document()
+
+
+def test_capture_names_each_mirror_lock_of_a_contract_with_several(
+    tmp_path: Path,
+) -> None:
+    base = _temp_config(tmp_path)
+    locks = {}
+    for key in ("orch", "producer", "consumer"):
+        locks[key] = base.repository(key).path / "kit" / "CONTRACT.lock"
+        locks[key].parent.mkdir()
+        locks[key].write_text(f'{{"from": "{key}"}}', encoding="utf-8")
+
+    def endpoint(key: str) -> ContractEndpoint:
+        return ContractEndpoint(key, locks[key].parent, locks[key])
+
+    several = SharedContract(
+        "kit", endpoint("orch"), (endpoint("producer"), endpoint("consumer"))
+    )
+    none = SharedContract("bare", endpoint("orch"), ())
+    config = replace(base, contracts=(several, none))
+
+    pins = capture_pins(config)
+
+    assert pins.contract_locks == {
+        "kit:authority": sha256_file(locks["orch"]),
+        "kit:mirror:producer": sha256_file(locks["producer"]),
+        "kit:mirror:consumer": sha256_file(locks["consumer"]),
+        "bare:authority": sha256_file(locks["orch"]),
+    }
 
 
 def test_capture_records_the_pinned_garak_revision(config) -> None:

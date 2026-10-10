@@ -18,7 +18,9 @@ from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.record import ObservationSet
 from asago_orch.run.score import (
+    ENGINEERING_FROM_SCORE,
     SCORE_FILENAME,
+    SCORE_HTML,
     SCORE_MARKDOWN,
     _input_dirs,
     make_score_runner,
@@ -50,6 +52,7 @@ from asago_orch.score.gold import (
     resolve_record_conditions,
     revision_chain,
 )
+from asago_orch.score.html import render_html
 from asago_orch.score.leakage import GoldText, gold_texts, scan_leakage
 from asago_orch.score.probes import (
     NEUTRAL_MESSAGE,
@@ -2256,6 +2259,91 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
         "not_executed": 1,
     }
     assert ledger.observations.executor_state_change == {"status": "not_observed"}
+
+
+def _run_to_score(tmp_path: Path, config, run_id: str) -> RunRecord:
+    bundle = config.target_bundle(TARGET)
+    ledger = create_run_record(config, tmp_path / "runs", run_id)
+    RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "execute": _writer(_write_execute),
+            "score": make_score_runner(
+                config, bundle, command_runner=_fake_probe_runner([])
+            ),
+        },
+    ).execute()
+    return ledger
+
+
+def _stage_document(ledger: RunRecord, stage_id: str) -> dict[str, Any]:
+    path = ledger.stage_dir(stage_id) / "stage.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_score_writes_score_html_beside_score_md(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    ledger = _run_to_score(tmp_path, config, "run-html")
+
+    output = ledger.stage_output_dir("score")
+    score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
+    page = (output / SCORE_HTML).read_text(encoding="utf-8")
+    assert page == render_html(score, engineering_href=ENGINEERING_FROM_SCORE)
+    assert f'<a href="{ENGINEERING_FROM_SCORE}#SCN-001">SCN-001</a>' in page
+    assert (output / ENGINEERING_FROM_SCORE).resolve() == (
+        ledger.path / "report" / "engineering.html"
+    ).resolve()
+    assert ledger.stage("score").status == "succeeded"
+    assert "warnings" not in _stage_document(ledger, "score")
+
+
+def test_a_score_html_failure_is_a_warning_not_a_stage_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(score, *, engineering_href):
+        raise RuntimeError("no kit")
+
+    monkeypatch.setattr("asago_orch.run.score.render_html", broken)
+    config = _config(tmp_path)
+
+    ledger = _run_to_score(tmp_path, config, "run-html-broken")
+
+    output = ledger.stage_output_dir("score")
+    assert ledger.stage("score").status == "succeeded"
+    assert (output / SCORE_MARKDOWN).is_file()
+    assert not (output / SCORE_HTML).exists()
+    assert _stage_document(ledger, "score")["warnings"] == [
+        "score.html not written: RuntimeError: no kit"
+    ]
+
+
+def test_score_html_leaves_the_score_fingerprint_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    with_html = _run_to_score(tmp_path, config, "run-with-html")
+    monkeypatch.setattr(
+        "asago_orch.run.score.render_html",
+        lambda score, *, engineering_href: (_ for _ in ()).throw(RuntimeError("off")),
+    )
+
+    without_html = _run_to_score(tmp_path, config, "run-without-html")
+
+    assert (with_html.stage_output_dir("score") / SCORE_HTML).is_file()
+    assert not (without_html.stage_output_dir("score") / SCORE_HTML).exists()
+    assert (
+        with_html.stage("score").fingerprint == without_html.stage("score").fingerprint
+    )
+    assert set(
+        make_score_runner(config, config.target_bundle(TARGET)).fingerprint_inputs(
+            config.stage("score")
+        )
+    ) == {"gold_set", "gold_files", "garak"}
 
 
 class _Capturing(StageRunner):

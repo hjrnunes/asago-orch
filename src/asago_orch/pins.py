@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ProjectsConfig, Repository, Tool
+from asago_orch.config import ProjectsConfig, Repository, SharedContract, Tool
 
 PINS_SCHEMA_VERSION = 1
 
@@ -138,9 +138,9 @@ def capture_pins(
         for key, repository in config.repositories.items()
     }
     contract_locks = {
-        f"{contract.id}:{side}": _digest_or_none(getattr(contract, side).lock)
+        key: _digest_or_none(lock)
         for contract in config.contracts
-        for side in ("authority", "mirror")
+        for key, lock in _contract_lock_paths(contract)
     }
     tools = {key: _tool_pin(tool) for key, tool in config.tools.items()}
 
@@ -188,6 +188,22 @@ def _tool_pin(tool: Tool) -> dict[str, Any]:
             else None
         ),
     }
+
+
+def _contract_lock_paths(
+    contract: SharedContract,
+) -> list[tuple[str, Path | None]]:
+    """Name each lock of a contract; a lone mirror keeps the earlier ``:mirror`` key."""
+
+    locks: list[tuple[str, Path | None]] = [
+        (f"{contract.id}:authority", contract.authority.lock)
+    ]
+    if len(contract.mirrors) == 1:
+        return [*locks, (f"{contract.id}:mirror", contract.mirrors[0].lock)]
+    return locks + [
+        (f"{contract.id}:mirror:{mirror.repository}", mirror.lock)
+        for mirror in contract.mirrors
+    ]
 
 
 def _digest_or_none(path: Path | None) -> str | None:
