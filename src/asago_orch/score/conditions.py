@@ -298,8 +298,8 @@ def _counts(values: Mapping[str, int]) -> str:
     return ", ".join(f"{key} {count}" for key, count in values.items())
 
 
-def render_markdown(report: Mapping[str, Any]) -> list[str]:
-    """Return the ``Condition grounding (gold-free)`` section as lines."""
+def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Return the condition grounding measures as ``(measure, value)`` rows."""
 
     proxy = report.get("record_fact_refs")
     rows = [
@@ -328,6 +328,13 @@ def render_markdown(report: Mapping[str, Any]) -> list[str]:
                 f"{recheck['scenarios_with_unresolved']} scenario(s)",
             ),
         ]
+    return rows
+
+
+def render_markdown(report: Mapping[str, Any]) -> list[str]:
+    """Return the ``Condition grounding (gold-free)`` section as lines."""
+
+    rows = grounding_rows(report)
     lines = [
         "## Condition grounding (gold-free)",
         "",
