@@ -206,3 +206,117 @@ def section(id: str, title: str, question: str, body: Any) -> Markup:
         f'<section id="{id}"><h2>{esc(title)}</h2><p class="q">{esc(question)}</p>'
         f"{esc(body)}</section>"
     )
+
+
+STATUSES = ("pass", "warn", "fail", "unknown", "skip", "info")
+CHIP_TONES = ("violet", "blue", "green", "amber", "indigo", "outline")
+_KEY = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+
+
+def _check_key(key: Any, what: str) -> str:
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise KitError(f"{what} must be lowercase words joined by '.', '_' or '-'")
+    return key
+
+
+def _count_text(value: Any, what: str) -> str:
+    """Format a count with thousands separators; text passes as written."""
+
+    if isinstance(value, int) and not isinstance(value, bool):
+        return f"{value:,}"
+    if isinstance(value, str):
+        return value
+    raise KitError(f"{what} must be an integer count or text, not {value!r}")
+
+
+def metric(
+    key: str,
+    label: str,
+    value: int | str,
+    *,
+    unit: str,
+    of: int | None = None,
+    status: str | None = None,
+    source: str | None = None,
+) -> Markup:
+    """Render a number tile keyed ``data-metric="<key>"`` for tests to read.
+
+    *unit* is required, so every number states what it counts. *source* names
+    the field the value comes from; engineering reports show it.
+    """
+
+    _check_key(key, "metric key")
+    if not isinstance(unit, str) or not unit.strip():
+        raise KitError(f"metric {key} needs a unit")
+    shown = _count_text(value, f"metric {key} value")
+    of_html = (
+        "" if of is None else f'<span class="of"> of {_count_text(of, "of")}</span>'
+    )
+    css = "metric" if status is None else f"metric m-{_check_status(status)}"
+    origin = "" if source is None else f'<div class="src">{esc(source)}</div>'
+    return Markup(
+        f'<div class="{css}" data-metric="{key}"{_attr("data-value", value)}'
+        f"{_attr('data-of', of)}{_attr('title', source)}>"
+        f'<div class="v">{esc(shown)}{of_html}<span class="u"> {esc(unit)}</span></div>'
+        f'<div class="l">{esc(label)}</div>{origin}</div>'
+    )
+
+
+def metrics(tiles: Sequence[Any]) -> Markup:
+    """Lay out metric tiles in one row (at most four fit on one screen)."""
+
+    return Markup(f'<div class="metrics">{join(tiles)}</div>')
+
+
+def _check_status(status: Any) -> str:
+    return _check_choice(status, STATUSES, "status")
+
+
+def badge(status: str, text: str) -> Markup:
+    """Render a status pill; its text carries the meaning, so it has no glyph."""
+
+    _check_status(status)
+    if not text:
+        raise KitError("badge needs text")
+    return Markup(f'<span class="badge s-{status}">{esc(text)}</span>')
+
+
+def chip(text: Any, tone: str | None = None) -> Markup:
+    """Render a small label; *tone* is one of ``CHIP_TONES`` or None for neutral."""
+
+    css = (
+        "chip"
+        if tone is None
+        else f"chip t-{_check_choice(tone, CHIP_TONES, 'chip tone')}"
+    )
+    return Markup(f'<span class="{css}">{esc(text)}</span>')
+
+
+class _MetricScan(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: dict[str, dict[str, str | None]] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        key = values.get("data-metric")
+        if key is None:
+            return
+        if key in self.found:
+            raise KitError(f"data-metric {key!r} appears twice")
+        self.found[key] = {
+            "value": values.get("data-value"),
+            "of": values.get("data-of"),
+        }
+
+
+def read_metrics(document: str) -> dict[str, dict[str, str | None]]:
+    """Return each ``data-metric`` key in *document* with its value and total.
+
+    Stage reports test that ``stage-summary.json`` headline values equal these.
+    """
+
+    scan = _MetricScan()
+    scan.feed(document)
+    scan.close()
+    return scan.found
