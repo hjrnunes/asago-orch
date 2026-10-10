@@ -122,7 +122,10 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "runtime-context:mirror",
         "target-manifest:authority",
         "target-manifest:mirror",
+        "policy-coverage:authority",
+        "policy-coverage:mirror",
         "report-kit:authority",
+        "report-kit:mirror",
     }
     assert pins.contract_locks["target-manifest:authority"] is None
     assert pins.contract_locks["target-manifest:mirror"]

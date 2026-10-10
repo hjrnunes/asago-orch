@@ -189,15 +189,30 @@ contracts:
       root: contracts/target-manifest
       lock: contracts/target-manifest/CONTRACT.lock
 
+  # The producer writes policy-coverage.json beside its generate report. Orch
+  # keeps a copy of the schema and reads no coverage file itself.
+  - id: policy-coverage
+    authority:
+      repository: producer
+      root: data/contracts/policy-coverage
+      lock: data/contracts/policy-coverage/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/policy-coverage
+      lock: contracts/policy-coverage/CONTRACT.lock
+
   # The report kit sits inside the package so it is importable. The producer
-  # and the consumer will mirror it at src/asago_scenario_generator/report_kit
-  # and src/asago_artifact_generator/report_kit.
+  # mirrors it at src/asago_scenario_generator/report_kit; the consumer will
+  # mirror it at src/asago_artifact_generator/report_kit.
   - id: report-kit
     authority:
       repository: orch
       root: src/asago_orch/report_kit
       lock: src/asago_orch/report_kit/CONTRACT.lock
-    mirrors: []
+    mirrors:
+      - repository: producer
+        root: src/asago_scenario_generator/report_kit
+        lock: src/asago_scenario_generator/report_kit/CONTRACT.lock
 
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
