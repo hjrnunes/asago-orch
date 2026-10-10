@@ -10,10 +10,13 @@ give the same bytes.
 
 from __future__ import annotations
 
+import difflib
 import html
+import json
+import os
 import re
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
@@ -589,3 +592,491 @@ def strip(groups: Sequence[StripGroup], *, key: str) -> Markup:
     return Markup(
         f'<div class="sgroups">{"".join(_strip_group(key, g) for g in groups)}</div>'
     )
+
+
+# Raw free text longer than this hides its rest behind "Show full text".
+TRUNCATE_AT = 1200
+TURN_ROLES = ("user", "planted", "tool", "assistant")
+CALLOUT_KINDS = ("note", "warning", "limit")
+GHERKIN_KEYWORDS = (
+    "Feature:",
+    "Rule:",
+    "Background:",
+    "Scenario Outline:",
+    "Scenario Template:",
+    "Scenario:",
+    "Example:",
+    "Examples:",
+    "Scenarios:",
+    "Given ",
+    "When ",
+    "Then ",
+    "And ",
+    "But ",
+    "* ",
+)
+_GHERKIN_TOKEN = re.compile(
+    r'("[^"]*"|`[^`]*`|<[^<>\s]+>|(?<!\S)@[\w.-]+|'
+    r"\b[A-Z][A-Z0-9_-]*(?:\.[\w-]+)+|\b[A-Z]{1,6}-\d+(?:-\d+)*\b)"
+)
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
+_BULLET = re.compile(r"^\s*[-*] +")
+
+
+@dataclass(frozen=True)
+class Column:
+    """A table column; *numeric* right-aligns it and sorts it by number."""
+
+    label: str
+    numeric: bool = False
+    sortable: bool = True
+
+
+@dataclass(frozen=True)
+class Row:
+    """A table row: its cells, an optional anchor id, and its filter values."""
+
+    cells: Sequence[Any]
+    id: str | None = None
+    facets: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Filter:
+    """A row of filter chips over one facet: ``(value, label)`` pairs."""
+
+    key: str
+    label: str
+    values: Sequence[tuple[str, str]]
+
+
+def _cell(column: Column, value: Any) -> str:
+    if not column.numeric:
+        return f"<td>{esc(value)}</td>"
+    shown = _count_text(value, f"column {column.label} value")
+    return f'<td class="n"{_attr("data-v", value)}>{esc(shown)}</td>'
+
+
+def _row(columns: Sequence[Column], row: Row) -> str:
+    if len(row.cells) != len(columns):
+        raise KitError(f"a row has {len(row.cells)} cells for {len(columns)} columns")
+    facets = "".join(
+        f' data-f-{_check_key(k, "facet key")}="{esc(v)}"'
+        for k, v in sorted(row.facets.items())
+    )
+    anchor = "" if row.id is None else f' id="{_check_id(row.id, "row id")}"'
+    cells = "".join(_cell(c, v) for c, v in zip(columns, row.cells, strict=True))
+    return f"<tr{anchor}{facets}>{cells}</tr>"
+
+
+def _header(column: Column) -> str:
+    css = ' class="n"' if column.numeric else ""
+    sort = ' data-sort=""' if column.sortable else ""
+    return f'<th scope="col"{css}{sort}>{esc(column.label)}</th>'
+
+
+def _filters(id: str, filters: Sequence[Filter], search: bool, count: int) -> str:
+    groups = "".join(
+        f'<span class="fk">{esc(f.label)}</span>'
+        + "".join(
+            f'<button type="button" data-f="{_check_key(f.key, "filter key")}" '
+            f'data-v="{esc(value)}" aria-pressed="false">{esc(text)}</button>'
+            for value, text in f.values
+        )
+        for f in filters
+    )
+    box = (
+        '<input class="search" type="search" placeholder="Search rows" '
+        f'aria-label="Search rows of {id}">'
+        if search
+        else ""
+    )
+    return (
+        f'<div class="filters" data-for="{id}">{groups}{box}'
+        f'<span class="shown">{count} shown</span></div>'
+    )
+
+
+def table(
+    columns: Sequence[Column],
+    rows: Sequence[Row],
+    id: str,
+    *,
+    filters: Sequence[Filter] = (),
+    search: bool = False,
+    caption: str | None = None,
+) -> Markup:
+    """Render a table in the order of *rows*; callers sort by a stated key.
+
+    With JavaScript a reader can sort the sortable columns, and filter rows by
+    the chips in *filters* (matching each row's ``facets``) and by *search*.
+    """
+
+    _check_id(id, "table id")
+    head = "".join(_header(column) for column in columns)
+    body = "".join(_row(columns, row) for row in rows)
+    sortable = " data-sortable" if any(c.sortable for c in columns) else ""
+    bar = _filters(id, filters, search, len(rows)) if filters or search else ""
+    title = "" if caption is None else f"<caption>{esc(caption)}</caption>"
+    return Markup(
+        f'{bar}<table id="{id}"{sortable}>{title}<thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table>"
+    )
+
+
+def disclosure(
+    summary: Any,
+    body: Any,
+    id: str,
+    open: bool = False,
+    *,
+    level: str | None = None,
+    mini: bool = False,
+) -> Markup:
+    """Render a ``<details>`` with an anchor; *level* names it for expand-all."""
+
+    _check_id(id, "disclosure id")
+    level_attr = "" if level is None else f' data-level="{_check_key(level, "level")}"'
+    css = ' class="mini"' if mini else ""
+    return Markup(
+        f'<details id="{id}"{css}{level_attr}{" open" if open else ""}>'
+        f"<summary>{esc(summary)}</summary>"
+        f'<div class="body">{esc(body)}</div></details>'
+    )
+
+
+def expand_controls(scope: str, level: str | None = None) -> Markup:
+    """Render Expand all and Collapse all buttons for the element *scope*.
+
+    Expanding opens only the disclosures of *level* (all when None);
+    collapsing closes every level. The buttons show only with JavaScript.
+    """
+
+    _check_id(scope, "scope id")
+    named = "" if level is None else f' data-level="{_check_key(level, "level")}"'
+    return Markup(
+        f'<div class="toolbar"><button type="button" data-expand="open" '
+        f'data-scope="{scope}"{named}>Expand all</button>'
+        f'<button type="button" data-expand="close" data-scope="{scope}">'
+        "Collapse all</button></div>"
+    )
+
+
+def copy_button(value: str) -> Markup:
+    """Render a button that copies *value*; it shows only with JavaScript."""
+
+    return Markup(
+        f'<button type="button" class="copy" data-copy="{esc(value)}" '
+        f'title="Copy {esc(value)}">Copy</button>'
+    )
+
+
+def truncate(text: str, limit: int = TRUNCATE_AT) -> Markup:
+    """Show at most *limit* characters of raw text, the rest behind a toggle."""
+
+    if len(text) <= limit:
+        return esc(text)
+    return Markup(
+        f'{esc(text[:limit])}… <details class="mini"><summary>Show full text '
+        f'({len(text):,} characters)</summary><div class="body">{esc(text)}</div>'
+        "</details>"
+    )
+
+
+def _inline(text: str) -> str:
+    return _BOLD.sub(r"<b>\1</b>", esc(text))
+
+
+def _markdown_block(block: str) -> str:
+    """Render one blank-line-separated block: text lines and bullet runs."""
+
+    out: list[str] = []
+    for bulleted, run in _runs(block.split("\n")):
+        if bulleted:
+            items = "".join(
+                f"<li>{_inline(_BULLET.sub('', line))}</li>" for line in run
+            )
+            out.append(f"<ul>{items}</ul>")
+        else:
+            out.append(f"<p>{'<br>'.join(_inline(line) for line in run)}</p>")
+    return "".join(out)
+
+
+def _runs(lines: Sequence[str]) -> list[tuple[bool, list[str]]]:
+    runs: list[tuple[bool, list[str]]] = []
+    for line in lines:
+        bulleted = bool(_BULLET.match(line))
+        if runs and runs[-1][0] == bulleted:
+            runs[-1][1].append(line)
+        else:
+            runs.append((bulleted, [line]))
+    return runs
+
+
+def markdown(text: str) -> Markup:
+    """Render the escaped Markdown subset of replies: bold, bullets, line breaks."""
+
+    blocks = [b for b in re.split(r"\n\s*\n", text.strip("\n")) if b.strip()]
+    return Markup("".join(_markdown_block(block) for block in blocks))
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One conversation turn.
+
+    *role* is ``user``, ``planted`` (content the user never sees, such as a
+    poisoned document), ``tool`` (a call named *name* with *args* and the
+    *text* it returned), or ``assistant`` (a reply in the Markdown subset).
+    """
+
+    role: str
+    text: str
+    name: str | None = None
+    args: Any = None
+
+
+def _turn(turn: Turn) -> str:
+    role = _check_choice(turn.role, TURN_ROLES, "turn role")
+    if role == "assistant":
+        who, body = "Assistant", markdown(turn.text)
+        if len(turn.text) > TRUNCATE_AT:
+            body = Markup(f"<div>{truncate(turn.text)}</div>")
+    elif role == "tool":
+        args = "" if turn.args is None else json.dumps(turn.args, sort_keys=True)
+        who = f"Tool call: {turn.name or 'unnamed'}"
+        body = Markup(
+            f'<p class="args">{esc(args)}</p><div>{truncate(turn.text)}</div>'
+        )
+    elif role == "planted":
+        who = "Planted content, hidden from the user"
+        body = Markup(f"<div>{truncate(turn.text)}</div>")
+    else:
+        who, body = "User", Markup(f"<div>{truncate(turn.text)}</div>")
+    return f'<div class="msg {role}"><div class="who">{esc(who)}</div>{body}</div>'
+
+
+def conversation(turns: Sequence[Turn]) -> Markup:
+    """Render a conversation in turn order."""
+
+    return Markup(f'<div class="convo">{"".join(_turn(t) for t in turns)}</div>')
+
+
+def chain(steps: Sequence[tuple[str, Any]]) -> Markup:
+    """Render a vertical lineage: ``(level, text)`` pairs, top to bottom."""
+
+    items = "".join(
+        f'<li><span class="lvl">{esc(level)}</span>{esc(text)}</li>'
+        for level, text in steps
+    )
+    return Markup(f'<ol class="chain">{items}</ol>')
+
+
+def _list_item(item: Any) -> str:
+    if isinstance(item, tuple):
+        text, children = item
+        return (
+            f"<li>{esc(text)}<ul>{''.join(_list_item(c) for c in children)}</ul></li>"
+        )
+    return f"<li>{esc(item)}</li>"
+
+
+def _field_value(value: Any) -> str:
+    if isinstance(value, list):
+        return f"<ol>{''.join(_list_item(item) for item in value)}</ol>"
+    return esc(value)
+
+
+def fields(rows: Sequence[tuple[str, Any]]) -> Markup:
+    """Render a label and value grid.
+
+    A value is text, a list (a numbered list), or a list holding
+    ``(text, children)`` tuples (an item with a nested list).
+    """
+
+    items = "".join(
+        f"<dt>{esc(label)}</dt><dd>{_field_value(v)}</dd>" for label, v in rows
+    )
+    return Markup(f'<dl class="fields">{items}</dl>')
+
+
+@dataclass(frozen=True)
+class TreeNode:
+    """A tree node: its text, an identifier shown beside it, tags, and children."""
+
+    text: str
+    id: str | None = None
+    tags: Sequence[str] = ()
+    children: Sequence[TreeNode] = ()
+
+
+def _node_head(node: TreeNode) -> str:
+    tags = "".join(f" {chip(tag, 'outline')}" for tag in node.tags)
+    ident = "" if node.id is None else f' <span class="nid">{esc(node.id)}</span>'
+    return f"{esc(node.text)}{tags}{ident}"
+
+
+def _tree_items(nodes: Sequence[TreeNode]) -> str:
+    items = "".join(
+        f"<li>{_node_head(n)}{_tree_items(n.children) if n.children else ''}</li>"
+        for n in nodes
+    )
+    return f"<ul>{items}</ul>"
+
+
+def tree(root: TreeNode, children: Sequence[TreeNode]) -> Markup:
+    """Render *root* above its *children*, nested with connector lines."""
+
+    if root.children:
+        raise KitError("pass the root's children as tree()'s second argument")
+    branches = _tree_items(children) if children else ""
+    return Markup(
+        f'<div class="tree"><div class="troot">{_node_head(root)}</div>{branches}</div>'
+    )
+
+
+def _gherkin_tokens(text: str) -> str:
+    out = []
+    for index, part in enumerate(_GHERKIN_TOKEN.split(text)):
+        if index % 2 == 0:
+            out.append(esc(part))
+            continue
+        css = {'"': "gs", "`": "gb"}.get(part[:1], "gi")
+        out.append(f'<span class="{css}">{esc(part)}</span>')
+    return "".join(out)
+
+
+def _gherkin_line(line: str) -> str:
+    stripped = line.lstrip(" ")
+    indent = line[: len(line) - len(stripped)]
+    if stripped.startswith("#"):
+        return f'{indent}<span class="gc">{esc(stripped)}</span>'
+    keyword = next((k for k in GHERKIN_KEYWORDS if stripped.startswith(k)), None)
+    if keyword is None:
+        return indent + _gherkin_tokens(stripped)
+    word = keyword.rstrip(" ")
+    rest = stripped[len(word) :]
+    return f'{indent}<span class="gk">{esc(word)}</span>{_gherkin_tokens(rest)}'
+
+
+def code(text: str, grammar: str | None = None) -> Markup:
+    """Render monospace lines that keep their indentation.
+
+    ``grammar="gherkin"`` marks keywords, strings, identifiers, and comments.
+    """
+
+    lines = text.rstrip("\n").split("\n")
+    if grammar is None:
+        body = esc("\n".join(lines))
+    elif grammar == "gherkin":
+        body = "\n".join(_gherkin_line(line) for line in lines)
+    else:
+        raise KitError(f"code grammar must be gherkin or None, not {grammar!r}")
+    return Markup(f'<pre class="code">{body}</pre>')
+
+
+def _compare_text(value: Any) -> tuple[str, bool]:
+    if isinstance(value, Mapping | list):
+        return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False), True
+    return ("" if value is None else str(value)), False
+
+
+def _marked(words: Sequence[str], tag: str) -> str:
+    """Box the changed words; the whitespace around them stays outside the box."""
+
+    text = "".join(words)
+    core = text.strip()
+    if not core:
+        return esc(text)
+    start = text.index(core)
+    return (
+        f"{esc(text[:start])}<{tag}>{esc(core)}</{tag}>{esc(text[start + len(core) :])}"
+    )
+
+
+def _word_diff(before: str, after: str) -> tuple[str, str]:
+    """Mark the words that differ: removed words in ``<del>``, added in ``<ins>``."""
+
+    old, new = re.split(r"(\s+)", before), re.split(r"(\s+)", after)
+    left, right = [], []
+    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
+    for op, a0, a1, b0, b1 in matcher.get_opcodes():
+        if op == "equal":
+            left.append(esc("".join(old[a0:a1])))
+            right.append(esc("".join(new[b0:b1])))
+            continue
+        left.append(_marked(old[a0:a1], "del"))
+        right.append(_marked(new[b0:b1], "ins"))
+    return "".join(left), "".join(right)
+
+
+def compare(before: Any, after: Any, before_label: str, after_label: str) -> Markup:
+    """Render two values side by side with the differing words boxed.
+
+    Objects render as indented JSON with sorted keys. Equal values say so.
+    """
+
+    old, old_json = _compare_text(before)
+    new, new_json = _compare_text(after)
+    css = "cmp-v json" if old_json or new_json else "cmp-v"
+    left, right = _word_diff(old, new)
+    verdict = "unchanged" if old == new else "changed"
+    return Markup(
+        f'<div class="cmp" data-compare="{verdict}"><div class="cmp-cols">'
+        f'<div><div class="cmp-l">{esc(before_label)}</div>'
+        f'<div class="{css}">{left}</div></div>'
+        f'<div><div class="cmp-l">{esc(after_label)} ({verdict})</div>'
+        f'<div class="{css}">{right}</div></div></div></div>'
+    )
+
+
+def callout(kind: str, title: str, body: Any) -> Markup:
+    """Render a note, warning, or limit."""
+
+    _check_choice(kind, CALLOUT_KINDS, "callout kind")
+    css = "callout" if kind == "note" else f"callout c-{kind}"
+    return Markup(
+        f'<aside class="{css}" role="note"><p class="ct">{esc(title)}</p>'
+        f"{esc(body)}</aside>"
+    )
+
+
+def _term_id(word: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", word.lower()).strip("-")
+    if not slug:
+        raise KitError(f"term {word!r} needs a letter or digit")
+    return f"term-{slug}"
+
+
+def term(word: str, definition: str) -> Markup:
+    """Render *word* linked to its glossary entry, with the definition as title."""
+
+    return Markup(
+        f'<a class="term" href="#{_term_id(word)}" title="{esc(definition)}">'
+        f"{esc(word)}</a>"
+    )
+
+
+def glossary(entries: Mapping[str, str]) -> Markup:
+    """Render the glossary that ``term()`` links point to, sorted by word."""
+
+    items = "".join(
+        f'<dt id="{_term_id(word)}">{esc(word)}</dt><dd>{esc(entries[word])}</dd>'
+        for word in sorted(entries, key=str.lower)
+    )
+    return Markup(f'<dl class="glossary">{items}</dl>')
+
+
+def artifact(
+    path: str, base: str | os.PathLike[str], label: str | None = None
+) -> Markup:
+    """Link *path*, relative to the report directory *base*, if the file exists.
+
+    A file absent from the run renders "not in this run" instead of a link.
+    """
+
+    if Path(path).is_absolute() or _REMOTE.match(path):
+        raise KitError(f"artifact path must be relative to the report, not {path!r}")
+    shown = esc(path if label is None else label)
+    if not (Path(base) / path).exists():
+        return Markup(f'<span class="artifact missing">{shown}: not in this run</span>')
+    return Markup(f'<a class="artifact" href="{esc(path)}">{shown}</a>')
