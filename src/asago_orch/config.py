@@ -513,6 +513,10 @@ class ProjectsConfig:
     generation_model: str
     # None when the document names no default; ``select_tools`` then decides.
     default_tools: tuple[str, ...] | None = None
+    # True when the caller named the document (``--config``). Only then does a
+    # child process need the path, because the unnamed default also reads the
+    # ``projects.local.yaml`` overlay and a child resolves it the same way.
+    explicit_source: bool = False
 
     def repository(self, key: str) -> Repository:
         try:
@@ -900,6 +904,7 @@ def load_config(
         gateway_config_name=_gateway_config_name(document),
         generation_model=_required_text(document, "generation_model"),
         default_tools=_load_default_tools(document.get("default_tools"), tools),
+        explicit_source=path is not None,
     )
 
 

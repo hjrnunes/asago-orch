@@ -58,9 +58,13 @@ id, a new run directory `stages/execute/output/<SCN-ID>/`, the model profile
 and producer-owned profiles file, the target checkout and interpreter, the
 pinned Garak checkout and interpreter, and the Garak revision. It runs with the
 orch interpreter and checkout as its working directory, with a per-item
-timeout. The launcher owns preflight, the gateway and target lifecycle, Garak
-generation, detection, and `receipt.json`; the hub starts no service for this
-stage.
+timeout. A run selected with `--config` passes that file to each invocation, so
+the launcher resolves the adapter, its revision, the tool pin, and the target's
+read-only operations from the same configuration that `adapt` used; a run on
+the default configuration passes nothing and the launcher loads the default,
+overlay included. The launcher owns preflight, the gateway and target
+lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
+service for this stage.
 
 A package counts as executed when it produced a readable `receipt.json`,
 whatever its detector outcome. The item record adds the receipt's execution status,

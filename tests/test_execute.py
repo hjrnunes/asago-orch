@@ -264,6 +264,8 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
             config.gateway_config_name,
             "--generation-model",
             config.generation_model,
+            "--config",
+            str(config.source.resolve()),
         )
     ]
     item = ledger.stage("execute").items[0]
