@@ -1255,7 +1255,8 @@ def test_a_foreach_stage_without_finalize_keeps_its_fingerprint_form(
     tmp_path: Path,
 ) -> None:
     body = FINALIZE.replace("      finalize: FINALIZE_ARGV\n", "")
-    stage = load_config(_write(tmp_path, body)).stage("two")
+    loaded = load_config(_write(tmp_path, body))
+    stage = loaded.stage("two")
 
     assert stage.foreach is not None
     assert stage.foreach.finalize == ()
@@ -1263,6 +1264,8 @@ def test_a_foreach_stage_without_finalize_keeps_its_fingerprint_form(
         "glob": "{input:one}/*.yaml",
         "pair_suffix": "",
     }
+    with pytest.raises(ConfigError, match="declares no finalize command"):
+        stage.resolve_finalize_argv(loaded)
 
 
 @pytest.mark.parametrize(

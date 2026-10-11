@@ -1532,19 +1532,24 @@ def _load_finalize(entry: Mapping[str, Any], where: str) -> tuple[str, ...]:
     if "finalize" not in entry:
         return ()
     raw = entry["finalize"]
-    if (
-        not isinstance(raw, list)
-        or not raw
-        or any(not isinstance(part, str) for part in raw)
-    ):
+    if not _is_string_list(raw) or not raw:
         raise ConfigError(f"{where} must be a non-empty list of strings")
     if any("\x00" in part for part in raw):
         raise ConfigError(f"{where} must not contain a NUL byte")
-    for part in raw:
-        for match in _PLACEHOLDER.finditer(part):
-            if match.group(1) in {"item", "item_stem"}:
-                raise ConfigError(f"{where} cannot use item placeholders")
+    if any(_names_item(part) for part in raw):
+        raise ConfigError(f"{where} cannot use item placeholders")
     return tuple(raw)
+
+
+def _is_string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(part, str) for part in value)
+
+
+def _names_item(template: str) -> bool:
+    return any(
+        match.group(1) in {"item", "item_stem"}
+        for match in _PLACEHOLDER.finditer(template)
+    )
 
 
 __all__ = [
