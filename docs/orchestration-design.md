@@ -135,7 +135,8 @@ a file one side adds and another lacks is reported) and checks each mirror's
 bytes and the digests recorded by every lock. Orch is the authority for
 `report-kit` (`src/asago_orch/report_kit/`), the report helpers, styles,
 script, and `stage-summary-v1` schema; the producer mirrors it at
-`src/asago_scenario_generator/report_kit/` and the consumer will mirror it. The
+`src/asago_scenario_generator/report_kit/` and the consumer at
+`src/asago_artifact_generator/report_kit/`. The
 producer owns `policy-coverage` (`policy-coverage.json`, which its generate
 report writes), and orch keeps the schema in `contracts/policy-coverage/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
