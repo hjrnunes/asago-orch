@@ -211,6 +211,20 @@ carries the same `failure` (`kind=item_failures`, `failed_ids`,
 after `partial`, so downstream stages read only the outputs that exist, and it
 stops after `failed` or `blocked` unless `--keep-going` is set.
 
+A foreach stage may declare `foreach.finalize`: an argv template with the
+stage placeholders except `{item}` and `{item_stem}`, which runs once after the
+last item whether or not items failed. The author stage runs the consumer's
+`report` command there. The command logs to `finalize.log` in the stage
+directory and is recorded in `subprocesses` as `{kind: finalize, argv, cwd,
+exit_code, log_path}`. A failing command never hides the item results: when
+every item succeeded the stage is `partial` with `failure.kind=finalize_failed`
+(with `exit_code` and `log_path`) and signature `{kind: finalize_failed,
+exit_code}`; when items failed, the `item_failures` failure and signature stay
+as they are and the failure gains `finalize: {exit_code, log_path}`. A stage
+with no items, or an incomplete handoff, does not run the command. The
+fingerprint includes `foreach.finalize` only when it is set, so a stage without
+one keeps its earlier fingerprint.
+
 `run.json` `outcome` is `failed` when any stage failed, `partial` when any
 stage was blocked or partial (or the run was a dry run), and otherwise
 `succeeded`. `asago-orch run` exits `0` when every executed stage succeeded,
@@ -359,7 +373,9 @@ When a stage does not succeed, it raises one `StageFailure` that carries the
   does so to keep the subprocesses it ran, including the target stop.
 
 `foreach` subprocess stages are not runners. The run loop builds their items
-itself and carries them in a `StageFailure` when an item is interrupted.
+itself and carries them in a `StageFailure` when an item or the finalize
+command is interrupted; an interrupted finalize record has `exit_code: null`
+and `interrupted: true`.
 
 ## Loop guard
 
@@ -367,6 +383,8 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 
 - The stage id.
 - The unresolved configured `argv` template followed by its `--stage-arg` values.
+- For a foreach stage, its `glob` and `pair_suffix`, and its `finalize`
+  command when it declares one.
 - The output tree digest for each declared read stage.
 - The owner repository's commit, dirty flag, and dirty-worktree diff digest.
 - For an in-process stage that runs other repositories' code (`execute`), the

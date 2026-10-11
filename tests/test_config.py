@@ -1210,3 +1210,92 @@ def test_shipped_profile_flags_cover_only_the_model_producing_stages() -> None:
         "generate",
         "author",
     ]
+
+
+FINALIZE = (
+    MINIMAL
+    + """  - id: two
+    owner: consumer
+    mode: subprocess
+    reads: ["one"]
+    foreach:
+      glob: "{input:one}/*.yaml"
+      finalize: FINALIZE_ARGV
+    argv: ["{python:consumer}", "{item}", "{output_dir}"]
+"""
+)
+
+
+def _finalize(tmp_path: Path, argv: str) -> ProjectsConfig:
+    return load_config(_write(tmp_path, FINALIZE.replace("FINALIZE_ARGV", argv)))
+
+
+def test_a_foreach_stage_may_declare_a_finalize_command(tmp_path: Path) -> None:
+    loaded = _finalize(
+        tmp_path, '["{python:consumer}", "report", "{output_dir}", "{input:one}"]'
+    )
+    stage = loaded.stage("two")
+
+    assert stage.foreach is not None
+    assert stage.foreach.finalize == (
+        "{python:consumer}",
+        "report",
+        "{output_dir}",
+        "{input:one}",
+    )
+    assert stage.foreach.to_document()["finalize"] == list(stage.foreach.finalize)
+    argv = stage.resolve_finalize_argv(
+        loaded, output_dir=tmp_path / "out", input_dirs={"one": tmp_path / "in"}
+    )
+    assert argv[1:] == ("report", str(tmp_path / "out"), str(tmp_path / "in"))
+    assert argv[0].endswith(".venv/bin/python")
+
+
+def test_a_foreach_stage_without_finalize_keeps_its_fingerprint_form(
+    tmp_path: Path,
+) -> None:
+    body = FINALIZE.replace("      finalize: FINALIZE_ARGV\n", "")
+    stage = load_config(_write(tmp_path, body)).stage("two")
+
+    assert stage.foreach is not None
+    assert stage.foreach.finalize == ()
+    assert stage.foreach.to_document() == {
+        "glob": "{input:one}/*.yaml",
+        "pair_suffix": "",
+    }
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ("[]", "finalize must be a non-empty list of strings"),
+        ('"report"', "finalize must be a non-empty list of strings"),
+        ('["report", 3]', "finalize must be a non-empty list of strings"),
+        ('["report", "{item}"]', "finalize cannot use item placeholders"),
+        ('["report", "{item_stem}"]', "finalize cannot use item placeholders"),
+        ('["report", "{input:two}"]', "must name a stage in reads"),
+        ('["report", "{target:nosuch}"]', "must name a target input"),
+        ('["report", "{gold}"]', "gold placeholder is only allowed on the score stage"),
+        ('["report", "a\\0b"]', "must not contain a NUL byte"),
+    ],
+)
+def test_rejects_an_invalid_finalize_command(
+    tmp_path: Path, argv: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        _finalize(tmp_path, argv)
+
+
+def test_the_shipped_author_stage_writes_its_report_after_the_items(
+    config: ProjectsConfig,
+) -> None:
+    foreach = config.stage("author").foreach
+
+    assert foreach is not None
+    assert foreach.finalize == (
+        "{bin:consumer}/asago-artifact-generator",
+        "report",
+        "{output_dir}",
+        "--scenarios",
+        "{input:generate}/scenarios",
+    )

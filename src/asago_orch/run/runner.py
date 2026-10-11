@@ -71,6 +71,7 @@ from asago_orch.stage_coverage.capture import COVERAGE_DIRNAME, StageCoverage
 DEFAULT_STAGE_TIMEOUT = 3600.0
 REUSED_OUTPUT_KIND = "reused_output"
 REUSED_OUTPUT_DIRNAME = "reused-output"
+FINALIZE_LOG = "finalize.log"
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -954,9 +955,12 @@ class RunRunner:
                 result = self._run_in_process(stage)
                 self._apply_result(attempt, result, log_path)
             elif stage.foreach is not None:
-                attempt.failure, attempt.items, attempt.failure_signature = (
-                    self._run_foreach(stage, argv, inputs, log_path)
-                )
+                (
+                    attempt.failure,
+                    attempt.items,
+                    attempt.failure_signature,
+                    attempt.subprocesses,
+                ) = self._run_foreach(stage, argv, inputs, log_path)
             else:
                 attempt.exit_code, attempt.failure = self._run_subprocess(
                     stage,
@@ -1395,8 +1399,17 @@ class RunRunner:
         argv_template: tuple[str, ...],
         inputs: Sequence[Mapping[str, Any]],
         stage_log_path: Path,
-    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], dict[str, Any] | None]:
-        """Run one subprocess for every sorted item matched by a stage glob."""
+    ) -> tuple[
+        dict[str, Any] | None,
+        list[dict[str, Any]],
+        dict[str, Any] | None,
+        list[dict[str, Any]],
+    ]:
+        """Run one subprocess for every sorted item matched by a stage glob.
+
+        A declared finalize command then runs once, whether or not items
+        failed; it is recorded in the stage's subprocesses.
+        """
 
         if stage.foreach is None:  # pragma: no cover - guarded by caller
             raise ConfigError(f"stage '{stage.id}' is not configured as foreach")
@@ -1420,7 +1433,7 @@ class RunRunner:
             stage, matched, pattern, stage_log_path
         )
         if unrunnable is not None:
-            return unrunnable
+            return (*unrunnable, [])
 
         output_dir = self.ledger.stage_output_dir(stage.id)
         stage_log_path.write_text(
@@ -1430,15 +1443,71 @@ class RunRunner:
         item_records, failures = self._run_foreach_items(
             stage, matched, output_dir, input_dirs, stage_log_path
         )
+        subprocesses = self._run_finalize(stage, output_dir, input_dirs, item_records)
+        finalize = subprocesses[0] if subprocesses else None
+        finalize_failed = finalize is not None and finalize["exit_code"] != 0
 
-        if not failures:
-            stage_log_path.write_text(
-                f"foreach completed {len(item_records)} item(s)\n",
-                encoding="utf-8",
+        if failures:
+            failure, items, signature = self._foreach_failure(
+                stage, failures, item_records, stage_log_path
             )
-            return None, item_records, None
+            if finalize_failed:
+                failure["finalize"] = {
+                    "exit_code": finalize["exit_code"],
+                    "log_path": finalize["log_path"],
+                }
+            return failure, items, signature, subprocesses
 
-        return self._foreach_failure(stage, failures, item_records, stage_log_path)
+        stage_log_path.write_text(
+            f"foreach completed {len(item_records)} item(s)\n",
+            encoding="utf-8",
+        )
+        if not finalize_failed:
+            return None, item_records, None, subprocesses
+        failure = self._failure(
+            "finalize_failed",
+            f"stage '{stage.id}' finalize command failed "
+            f"(exit_code={finalize['exit_code']})",
+            Path(finalize["log_path"]),
+            exit_code=finalize["exit_code"],
+        )
+        failure["log_path"] = finalize["log_path"]
+        signature = {"kind": "finalize_failed", "exit_code": finalize["exit_code"]}
+        return failure, item_records, signature, subprocesses
+
+    def _run_finalize(
+        self,
+        stage: Stage,
+        output_dir: Path,
+        input_dirs: Mapping[str, Path],
+        item_records: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Run the stage's finalize command once; return its subprocess record."""
+
+        if stage.foreach is None or not stage.foreach.finalize:
+            return []
+        argv = stage.resolve_finalize_argv(
+            self.config, output_dir, input_dirs, self.target_bundle
+        )
+        self._check_gold_argv(stage, argv)
+        log_path = self.ledger.stage_dir(stage.id) / FINALIZE_LOG
+        record: dict[str, Any] = {
+            "kind": "finalize",
+            "argv": list(argv),
+            "cwd": str(self._cwd(stage)),
+            "exit_code": None,
+            "log_path": str(log_path),
+        }
+        try:
+            exit_code, _ = self._run_subprocess(stage, argv, log_path)
+        except StageInterrupted as exc:
+            record["interrupted"] = True
+            raise StageFailure(
+                StageResult(items=tuple(item_records), subprocesses=(record,)),
+                interrupted=exc,
+            ) from exc
+        record["exit_code"] = exit_code
+        return [record]
 
     def _foreach_input_failure(
         self,
