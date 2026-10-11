@@ -213,6 +213,9 @@ contracts:
       - repository: producer
         root: src/asago_scenario_generator/report_kit
         lock: src/asago_scenario_generator/report_kit/CONTRACT.lock
+      - repository: consumer
+        root: src/asago_artifact_generator/report_kit
+        lock: src/asago_artifact_generator/report_kit/CONTRACT.lock
 
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
