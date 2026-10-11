@@ -289,12 +289,25 @@ def _array_step(schema: dict[str, Any], selector: str) -> str | None:
         return None
     current: Any = schema
     for index, part in enumerate(parts[1:], start=1):
-        name = _INDEX_SUFFIX.sub("", part)
-        if name != part and _is_array(_schema_child(current, name)):
-            return ".".join([*parts[:index], name])
-        if _is_array(current) and (part == "items" or part.isdecimal()):
-            return ".".join(parts[:index])
+        array_parts = _array_parts(current, part)
+        if array_parts is not None:
+            return ".".join([*parts[:index], *array_parts])
         current = _schema_child(current, part)
+    return None
+
+
+def _array_parts(current: Any, part: str) -> tuple[str, ...] | None:
+    """Return the parts after ``current`` that name the array ``part`` steps into.
+
+    None means ``part`` does not step into an array; an empty tuple means
+    ``current`` itself is that array.
+    """
+
+    name = _INDEX_SUFFIX.sub("", part)
+    if name != part and _is_array(_schema_child(current, name)):
+        return (name,)
+    if _is_array(current) and (part == "items" or part.isdecimal()):
+        return ()
     return None
 
 
