@@ -249,7 +249,12 @@ failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
 ## Resume by verified copy
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
-selected range does not start at `generate`. Resume copies every predecessor
+selected range does not start at `generate`. Before it creates the run or copies
+a stage, `run` compares the requested `--target` with the target the source
+record names, and it refuses a different target or a source that records none
+(`cannot reuse run '<id>': its target is '<a>' and this run's is '<b>'`); the
+check applies from every boundary, so a digest-intact `author` output of one
+target never enters a run labelled with another. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind

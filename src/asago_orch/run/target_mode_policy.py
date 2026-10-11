@@ -69,6 +69,30 @@ def check_twin_range(
     return _check_end(stage_ids, to_stage)
 
 
+def check_reuse_target(
+    *, run_target: str | None, source_target: str | None, source_id: str | None
+) -> None:
+    """Raise when the saved run belongs to another target than this run.
+
+    Output digests show a copied stage is intact, not that it was produced for
+    the requested target. A source whose record names no target cannot show
+    that either, so it is refused too.
+    """
+
+    if source_id is None:
+        return
+    if source_target is None:
+        if run_target is None:
+            return
+        raise ConfigError(f"cannot reuse run '{source_id}': it records no target")
+    if source_target == run_target:
+        return
+    this = f"this run's is '{run_target}'" if run_target else "this run names no target"
+    raise ConfigError(
+        f"cannot reuse run '{source_id}': its target is '{source_target}' and {this}"
+    )
+
+
 def check_reuse_source(
     stage_ids: Sequence[str],
     *,

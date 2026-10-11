@@ -27,7 +27,11 @@ from asago_orch.run.status import (
     plan_exit_code,
     run_exit_code,
 )
-from asago_orch.run.target_mode_policy import check_reuse_source, check_twin_range
+from asago_orch.run.target_mode_policy import (
+    check_reuse_source,
+    check_reuse_target,
+    check_twin_range,
+)
 from asago_orch.stage_coverage.capture import default_tool_dir
 from asago_orch.stage_coverage.capture import prepare as prepare_coverage
 from asago_orch.stage_coverage.report import CoverageReportError
@@ -574,10 +578,16 @@ def _resolve_reuse_for_mode(
             )
         reuse_path, reused_from = _resolve_reuse(args)
         if reuse_path is not None:
+            source = read_run(reuse_path)
+            check_reuse_target(
+                run_target=args.target_id,
+                source_target=(source.get("target") or {}).get("id"),
+                source_id=reused_from,
+            )
             check_reuse_source(
                 stage_ids,
                 run_mode=mode,
-                source_mode=read_run(reuse_path).get("target_mode", SAFE),
+                source_mode=source.get("target_mode", SAFE),
                 source_id=reused_from,
                 from_stage=args.from_stage,
             )
