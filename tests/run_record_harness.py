@@ -149,7 +149,17 @@ def build_config(
     path = root / "config" / "projects.yaml"
     path.parent.mkdir()
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
-    return load_config(path)
+    return load_default_like(path)
+
+
+def load_default_like(path: Path):
+    """Load a configuration as a run on the default one sees it.
+
+    The snapshots characterize records that name no ``--config``; a run that
+    names one adds ``--config`` to each launcher command line.
+    """
+
+    return dataclasses.replace(load_config(path), explicit_source=False)
 
 
 def _stages(

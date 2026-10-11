@@ -107,6 +107,9 @@ class ExecuteSettings:
     # The most model requests the stage's packages may make together; None
     # sets no cap. Each package gets what earlier packages left of it.
     max_model_requests: int | None = None
+    # The projects configuration the run selected with ``--config``; None for
+    # the default, which the launcher resolves the same way.
+    config_path: Path | None = None
 
 
 @dataclass
@@ -220,6 +223,9 @@ class ExecuteRunner(StageDefaults):
             tool=adapted,
             target_mode=self.target_mode,
             max_model_requests=_max_model_requests(options),
+            config_path=(
+                self.config.source.resolve() if self.config.explicit_source else None
+            ),
         )
 
     def _adapted_tool(self, ledger: RunRecord | None) -> str:
@@ -305,6 +311,11 @@ class ExecuteRunner(StageDefaults):
             settings.gateway_config_name,
             "--generation-model",
             settings.generation_model,
+            *(
+                ("--config", str(settings.config_path))
+                if settings.config_path is not None
+                else ()
+            ),
             # The default adds no flag, so a final-turn argv stays as it was.
             *(
                 ("--judge-turns", settings.judge_turns)

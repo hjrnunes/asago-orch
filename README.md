@@ -181,8 +181,9 @@ uv run asago-orch run --target airbnb --to author
 Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
-Pass the same `--target` as the reused run; its author stage must be reusable
-(see Run records). A run saved before the `adapt` stage resumes with
+Pass the same `--target` as the reused run; `run` refuses a source that
+records another target, or none, and names both targets. The source's author
+stage must be reusable (see Run records). A run saved before the `adapt` stage resumes with
 `--from adapt --reuse <run-id>` or `--from score --reuse <run-id>`; `--from
 execute` fails and names the first command.
 Override the guard for one deliberate retry:
