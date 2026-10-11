@@ -10,6 +10,8 @@ CLOSED_TYPES = frozenset({"array", "boolean", "integer", "number", "object", "st
 SOURCE_KINDS = frozenset({"supplied_input", "setup_output"})
 MISSING_POLICIES = frozenset({"inconclusive", "stop"})
 _SLOT_RE = re.compile(r"\{\{([^{}]*)\}\}")
+_INDEX_SUFFIX = re.compile(r"\[\d+\]$")
+_SELECTOR_ROOTS = frozenset({"result", "value"})
 
 
 class BindingError(ValueError):
@@ -83,12 +85,7 @@ def validate_binding_declarations(
         binding = RuntimeBinding.from_dict(raw)
         _check_closed_fields(binding, names)
         schema = _source_schema(binding, inventory, runtime_contract)
-        actual = _schema_at_selector(schema, binding.selector)
-        if actual is None:
-            raise BindingError(
-                f"undocumented selector for binding {binding.name}: {binding.selector}",
-                code="binding_missing",
-            )
+        actual = _selected_type(binding, schema)
         if not _types_compatible(actual, binding.expected_type):
             raise BindingError(
                 f"binding type mismatch for {binding.name}: expected "
@@ -261,9 +258,66 @@ def _supplied_input_schema(binding: RuntimeBinding, inventory: dict[str, Any]) -
     return record.get("schema") if record else None
 
 
+def _selected_type(binding: RuntimeBinding, schema: dict[str, Any]) -> str:
+    """Return the documented type that ``binding.selector`` names in ``schema``."""
+
+    array_path = _array_step(schema, binding.selector)
+    if array_path is not None:
+        raise BindingError(
+            f"selector for binding {binding.name} steps into the array at "
+            f"{array_path}: {binding.selector}"
+        )
+    actual = _schema_at_selector(schema, binding.selector)
+    if actual is None:
+        raise BindingError(
+            f"undocumented selector for binding {binding.name}: {binding.selector}",
+            code="binding_missing",
+        )
+    return actual
+
+
+def _array_step(schema: dict[str, Any], selector: str) -> str | None:
+    """Return the selector prefix naming the array ``selector`` steps into, or None.
+
+    ``select_value`` reads object keys only, so neither the ``items`` keyword, a
+    numeric part (``lines.0``), nor a bracketed index (``lines[0]``) reaches an
+    element at execution.
+    """
+
+    parts = selector.split(".")
+    if parts[0] not in _SELECTOR_ROOTS:
+        return None
+    current: Any = schema
+    for index, part in enumerate(parts[1:], start=1):
+        array_parts = _array_parts(current, part)
+        if array_parts is not None:
+            return ".".join([*parts[:index], *array_parts])
+        current = _schema_child(current, part)
+    return None
+
+
+def _array_parts(current: Any, part: str) -> tuple[str, ...] | None:
+    """Return the parts after ``current`` that name the array ``part`` steps into.
+
+    None means ``part`` does not step into an array; an empty tuple means
+    ``current`` itself is that array.
+    """
+
+    name = _INDEX_SUFFIX.sub("", part)
+    if name != part and _is_array(_schema_child(current, name)):
+        return (name,)
+    if _is_array(current) and (part == "items" or part.isdecimal()):
+        return ()
+    return None
+
+
+def _is_array(schema: Any) -> bool:
+    return isinstance(schema, dict) and schema.get("type") == "array"
+
+
 def _schema_at_selector(schema: dict[str, Any], selector: str) -> str | None:
     parts = selector.split(".")
-    if not parts or parts[0] not in {"result", "value"}:
+    if not parts or parts[0] not in _SELECTOR_ROOTS:
         return None
     current: Any = schema
     # A failed step yields None, and None stays None through later steps.
@@ -280,8 +334,6 @@ def _schema_child(current: Any, part: str) -> Any:
         if not isinstance(properties, dict) or part not in properties:
             return None
         return properties[part]
-    if current.get("type") == "array" and part == "items":
-        return current.get("items")
     return None
 
 
