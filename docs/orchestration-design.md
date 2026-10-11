@@ -58,9 +58,13 @@ id, a new run directory `stages/execute/output/<SCN-ID>/`, the model profile
 and producer-owned profiles file, the target checkout and interpreter, the
 pinned Garak checkout and interpreter, and the Garak revision. It runs with the
 orch interpreter and checkout as its working directory, with a per-item
-timeout. The launcher owns preflight, the gateway and target lifecycle, Garak
-generation, detection, and `receipt.json`; the hub starts no service for this
-stage.
+timeout. A run selected with `--config` passes that file to each invocation, so
+the launcher resolves the adapter, its revision, the tool pin, and the target's
+read-only operations from the same configuration that `adapt` used; a run on
+the default configuration passes nothing and the launcher loads the default,
+overlay included. The launcher owns preflight, the gateway and target
+lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
+service for this stage.
 
 A package counts as executed when it produced a readable `receipt.json`,
 whatever its detector outcome. The item record adds the receipt's execution status,
@@ -245,7 +249,12 @@ failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
 ## Resume by verified copy
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
-selected range does not start at `generate`. Resume copies every predecessor
+selected range does not start at `generate`. Before it creates the run or copies
+a stage, `run` compares the requested `--target` with the target the source
+record names, and it refuses a different target or a source that records none
+(`cannot reuse run '<id>': its target is '<a>' and this run's is '<b>'`); the
+check applies from every boundary, so a digest-intact `author` output of one
+target never enters a run labelled with another. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind
