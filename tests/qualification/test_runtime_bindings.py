@@ -23,6 +23,13 @@ _RESULT_SCHEMA: dict[str, Any] = {
                 "id": {"type": "string"},
                 "total": {"type": "integer"},
                 "lines": {"type": "array", "items": {"type": "number"}},
+                "records": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"sku": {"type": "string"}},
+                    },
+                },
                 "broken": {"type": "object", "properties": "not-a-dict"},
             },
         },
@@ -62,7 +69,7 @@ def _validate(binding: dict[str, Any]) -> Any:
     [
         ("result.order.id", "string"),
         ("result.order.total", "number"),
-        ("result.order.lines.items", "number"),
+        ("result.order.lines", "array"),
         ("result.label", "string"),
         ("result", "object"),
     ],
@@ -96,8 +103,6 @@ def test_supplied_fact_selector_uses_value_root() -> None:
         "result.order.broken.id",
         "result.order.id.deeper",
         "result.order.lines.first",
-        "result.tags.items",
-        "result.tags.items.more",
         "result.label.length",
     ],
 )
@@ -106,6 +111,39 @@ def test_undocumented_selectors_are_rejected(selector: str) -> None:
         _validate(_binding(selector, "string"))
 
     assert str(error.value) == f"undocumented selector for binding bound: {selector}"
+
+
+@pytest.mark.parametrize(
+    ("selector", "array_path"),
+    [
+        ("result.order.lines.items", "result.order.lines"),
+        ("result.order.lines.0", "result.order.lines"),
+        ("result.order.lines[0]", "result.order.lines"),
+        ("result.order.records.items.sku", "result.order.records"),
+        ("result.tags.items", "result.tags"),
+        ("result.tags.items.more", "result.tags"),
+    ],
+)
+def test_a_selector_that_steps_into_an_array_is_rejected(
+    selector: str, array_path: str
+) -> None:
+    # select_value reads object keys only, so it cannot execute such a selector.
+    with pytest.raises(BindingError) as error:
+        _validate(_binding(selector, "number"))
+
+    assert str(error.value) == (
+        f"selector for binding bound steps into the array at {array_path}: {selector}"
+    )
+    assert error.value.code == "binding_invalid"
+
+
+def test_a_selector_rooted_elsewhere_is_undocumented_before_any_array_step() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("output.order.lines.items", "number"))
+
+    assert str(error.value) == (
+        "undocumented selector for binding bound: output.order.lines.items"
+    )
 
 
 def test_selector_type_must_match_the_expected_type() -> None:
