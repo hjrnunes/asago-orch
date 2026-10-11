@@ -55,7 +55,9 @@ def _launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> Path:
     _patch_execute(monkeypatch, [])
     _patch_revision(monkeypatch)
     monkeypatch.setattr(
-        fresh, "configured_adapter", lambda tool_id: (tmp_path / "adapter", None)
+        fresh,
+        "configured_adapter",
+        lambda tool_id, config_path=None: (tmp_path / "adapter", None),
     )
     run_dir = tmp_path / "run"
     args = _arguments(tmp_path, package=_package(tmp_path / "package"), run_dir=run_dir)

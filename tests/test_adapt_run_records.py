@@ -24,9 +24,9 @@ from run_record_harness import (
     Recorded,
     dump,
     fixed_pins,
+    load_default_like,
 )
 
-from asago_orch.config import load_config
 from asago_orch.pins import sha256_file
 from asago_orch.run import RunRecord
 from asago_orch.run.adapt import make_adapt_runner
@@ -103,7 +103,7 @@ def _with_adapt(config):
     )
     path = config.source.with_name("projects.adapt.yaml")
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
-    return load_config(path)
+    return load_default_like(path)
 
 
 def case(function: Case) -> Case:

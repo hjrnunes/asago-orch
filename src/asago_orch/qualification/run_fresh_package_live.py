@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from asago_orch.config import load_config
+from asago_orch.config import ProjectsConfig, load_config
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     compose,
@@ -204,27 +204,31 @@ class PreServiceValidation:
     port_probes: dict[int, bool]
 
 
-def configured_tool_revision(tool_id: str) -> str:
-    """Return ``tools.<tool_id>.revision`` from the projects configuration.
+def _selected_config(config_path: Path | None) -> ProjectsConfig:
+    """Load the projects configuration the run selected.
 
-    The local overlay ``config/projects.local.yaml`` may point it at another
-    checkout.
+    With no path, load the default one, whose local overlay
+    ``config/projects.local.yaml`` may point a tool at another checkout.
     """
 
-    from asago_orch.config import load_config
+    return load_config(config_path, os.environ)
 
-    tool = load_config(overrides=os.environ).tools.get(tool_id)
+
+def configured_tool_revision(tool_id: str, config_path: Path | None = None) -> str:
+    """Return ``tools.<tool_id>.revision`` from the selected configuration."""
+
+    tool = _selected_config(config_path).tools.get(tool_id)
     if tool is None or not tool.revision:
         raise ValueError(f"projects configuration sets no tools.{tool_id}.revision")
     return tool.revision
 
 
-def configured_read_only_operations(target: str) -> frozenset[str]:
+def configured_read_only_operations(
+    target: str, config_path: Path | None = None
+) -> frozenset[str]:
     """Return the target bundle's ``discovery.read_only_operations``."""
 
-    from asago_orch.config import load_config
-
-    bundle = load_config(overrides=os.environ).target_bundle(target)
+    bundle = _selected_config(config_path).target_bundle(target)
     return frozenset(bundle.discovery.read_only_operations)
 
 
@@ -450,7 +454,8 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         tool=args.tool,
         tool_checkout=args.tool_checkout,
         tool_python=args.tool_python,
-        tool_revision=args.tool_revision or configured_tool_revision(args.tool),
+        tool_revision=args.tool_revision
+        or configured_tool_revision(args.tool, args.config),
         gateway_port=gateway_port,
         target_port=target_port,
         gateway_port_explicit=args.gateway_port is not None,
@@ -458,7 +463,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         model=model,
         safe_gateway_port=args.safe_gateway_port,
         gateway_config_name=args.gateway_config_name,
-        read_only_operations=configured_read_only_operations(args.target),
+        read_only_operations=configured_read_only_operations(args.target, args.config),
         judge_turns=args.judge_turns,
         target_mode=args.target_mode,
     )
@@ -1141,7 +1146,7 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
-    args.adapter, args.adapter_revision = configured_adapter(request.tool)
+    args.adapter, args.adapter_revision = configured_adapter(request.tool, args.config)
     control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
         run_dir=run_dir,
@@ -1185,15 +1190,17 @@ def _run(args: argparse.Namespace) -> int:
     return 0 if status == "completed" else 1
 
 
-def configured_adapter(tool_id: str) -> tuple[Path, str | None]:
+def configured_adapter(
+    tool_id: str, config_path: Path | None = None
+) -> tuple[Path, str | None]:
     """Return the consumer's adapter for a tool and the consumer's commit.
 
-    The adapter is the executable ``tools.<tool_id>.adapter`` names
-    (``config/projects.yaml``), resolved beside the consumer's configured
+    The adapter is the executable ``tools.<tool_id>.adapter`` names in the
+    selected configuration, resolved beside the consumer's configured
     interpreter (``repositories.consumer``).
     """
 
-    config = load_config(overrides=os.environ)
+    config = _selected_config(config_path)
     return config.adapter_for(tool_id), git_revision(config.repository("consumer").path)
 
 
@@ -1330,6 +1337,15 @@ def _arguments() -> argparse.ArgumentParser:
         "--tool",
         required=True,
         help="The tool to run, as a key of tools in the projects configuration.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help=(
+            "Projects configuration that supplies the adapter, the tool pin, and "
+            "the target's read-only operations; default: the shipped one."
+        ),
     )
     parser.add_argument("--tool-checkout", type=Path, required=True)
     parser.add_argument("--tool-python", type=Path, required=True)
