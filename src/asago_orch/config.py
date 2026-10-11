@@ -242,15 +242,27 @@ class TargetBundle:
 
 @dataclass(frozen=True)
 class Foreach:
-    """The input matching and pairing rules for a per-item stage."""
+    """The input matching and pairing rules for a per-item stage.
+
+    ``finalize`` is an optional command the stage runs once after its last
+    item, for example to summarise the items' output.
+    """
 
     glob: str
     pair_suffix: str = ""
+    finalize: tuple[str, ...] = ()
 
-    def to_document(self) -> dict[str, str]:
-        """Return the stable configuration form used in fingerprints."""
+    def to_document(self) -> dict[str, Any]:
+        """Return the stable configuration form used in fingerprints.
 
-        return {"glob": self.glob, "pair_suffix": self.pair_suffix}
+        A stage without a finalize command keeps the form it had before
+        finalize existed, so its fingerprint does not change.
+        """
+
+        document: dict[str, Any] = {"glob": self.glob, "pair_suffix": self.pair_suffix}
+        if self.finalize:
+            document["finalize"] = list(self.finalize)
+        return document
 
 
 @dataclass(frozen=True)
@@ -344,6 +356,28 @@ class Stage:
                 item=item,
             )
             for part in self.argv
+        )
+
+    def resolve_finalize_argv(
+        self,
+        config: ProjectsConfig,
+        output_dir: Path | str | None = None,
+        input_dirs: Mapping[str, Path | str] | None = None,
+        target_bundle: TargetBundle | None = None,
+    ) -> tuple[str, ...]:
+        """Substitute placeholders in the foreach finalize command."""
+
+        if self.foreach is None or not self.foreach.finalize:
+            raise ConfigError(f"stage '{self.id}' declares no finalize command")
+        return tuple(
+            self.resolve_value(
+                part,
+                config,
+                output_dir=output_dir,
+                input_dirs=input_dirs,
+                target_bundle=target_bundle,
+            )
+            for part in self.foreach.finalize
         )
 
     def resolve_value(
@@ -1262,6 +1296,10 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
     _check_argv_placeholders(stage_id, argv, reads, where)
     settings = _stage_settings(entry, stage_id, where)
     foreach = _stage_foreach(entry, mode, reads, where)
+    if foreach is not None:
+        _check_argv_placeholders(
+            stage_id, foreach.finalize, reads, f"{where}.foreach.finalize"
+        )
     target_inputs = _stage_target_inputs(entry, where)
     _check_item_placeholders(argv, foreach, where)
     profile_flags = _stage_profile_flags(entry, settings, where)
@@ -1486,7 +1524,27 @@ def _load_foreach(raw: Any, where: str) -> Foreach | None:
     pair_suffix = entry.get("pair_suffix", "")
     if not isinstance(pair_suffix, str):
         raise ConfigError(f"{where}.foreach.pair_suffix must be a string")
-    return Foreach(glob=glob, pair_suffix=pair_suffix)
+    finalize = _load_finalize(entry, f"{where}.foreach.finalize")
+    return Foreach(glob=glob, pair_suffix=pair_suffix, finalize=finalize)
+
+
+def _load_finalize(entry: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    if "finalize" not in entry:
+        return ()
+    raw = entry["finalize"]
+    if (
+        not isinstance(raw, list)
+        or not raw
+        or any(not isinstance(part, str) for part in raw)
+    ):
+        raise ConfigError(f"{where} must be a non-empty list of strings")
+    if any("\x00" in part for part in raw):
+        raise ConfigError(f"{where} must not contain a NUL byte")
+    for part in raw:
+        for match in _PLACEHOLDER.finditer(part):
+            if match.group(1) in {"item", "item_stem"}:
+                raise ConfigError(f"{where} cannot use item placeholders")
+    return tuple(raw)
 
 
 __all__ = [

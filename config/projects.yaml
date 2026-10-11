@@ -307,6 +307,13 @@ stages:
     foreach:
       glob: "{input:generate}/scenarios/*.yaml"
       pair_suffix: ".feature"
+      # Runs once after the last scenario: the author report over every item.
+      finalize:
+        - "{bin:consumer}/asago-artifact-generator"
+        - "report"
+        - "{output_dir}"
+        - "--scenarios"
+        - "{input:generate}/scenarios"
     argv:
       - "{bin:consumer}/asago-artifact-generator"
       - "generate"

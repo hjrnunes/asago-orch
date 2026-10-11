@@ -16,6 +16,9 @@ READABLE_STATUSES = frozenset({"succeeded", "partial", "reused"})
 STOPPING_STATUSES = frozenset({"failed", "blocked"})
 # Failure kinds that mean the stage never ran rather than ran and failed.
 BLOCKING_FAILURE_KINDS = frozenset({"gold_leak", "missing_runner"})
+# Failure kinds that leave a stage partial while at least one item succeeded:
+# some items failed, or every item succeeded and the finalize command failed.
+PARTIAL_FAILURE_KINDS = frozenset({"item_failures", "finalize_failed"})
 # Failure kinds `blocked_kind` returns; each makes `plan` exit with 1.
 PLAN_ERROR_KINDS = frozenset({"config", "gold_leak", "gold_guard", "dependency"})
 
@@ -84,7 +87,7 @@ def attempt_status(
         return "blocked"
     if failure is None and exit_code in (None, 0):
         return "succeeded"
-    if kind == "item_failures" and any(item_succeeded(item) for item in items):
+    if kind in PARTIAL_FAILURE_KINDS and any(item_succeeded(item) for item in items):
         return "partial"
     return "failed"
 
