@@ -1443,37 +1443,63 @@ class RunRunner:
         item_records, failures = self._run_foreach_items(
             stage, matched, output_dir, input_dirs, stage_log_path
         )
-        subprocesses = self._run_finalize(stage, output_dir, input_dirs, item_records)
-        finalize = subprocesses[0] if subprocesses else None
-        finalize_failed = finalize is not None and finalize["exit_code"] != 0
+        finalize = self._run_finalize(stage, output_dir, input_dirs, item_records)
+        failure, signature = self._foreach_outcome(
+            stage, failures, item_records, finalize, stage_log_path
+        )
+        subprocesses = [finalize] if finalize is not None else []
+        return failure, item_records, signature, subprocesses
 
+    def _foreach_outcome(
+        self,
+        stage: Stage,
+        failures: list[dict[str, Any]],
+        item_records: list[dict[str, Any]],
+        finalize: Mapping[str, Any] | None,
+        stage_log_path: Path,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Return the stage failure and signature from its items and finalize command.
+
+        Item failures take precedence; a failed finalize command then only
+        adds its exit code and log to them.
+        """
+
+        failed_finalize = (
+            finalize if finalize is not None and finalize["exit_code"] != 0 else None
+        )
         if failures:
-            failure, items, signature = self._foreach_failure(
+            failure, _, signature = self._foreach_failure(
                 stage, failures, item_records, stage_log_path
             )
-            if finalize_failed:
+            if failed_finalize is not None:
                 failure["finalize"] = {
-                    "exit_code": finalize["exit_code"],
-                    "log_path": finalize["log_path"],
+                    "exit_code": failed_finalize["exit_code"],
+                    "log_path": failed_finalize["log_path"],
                 }
-            return failure, items, signature, subprocesses
+            return failure, signature
 
         stage_log_path.write_text(
             f"foreach completed {len(item_records)} item(s)\n",
             encoding="utf-8",
         )
-        if not finalize_failed:
-            return None, item_records, None, subprocesses
+        if failed_finalize is None:
+            return None, None
+        return self._finalize_failure(stage, failed_finalize)
+
+    def _finalize_failure(
+        self, stage: Stage, finalize: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return the failure and signature of a finalize command after good items."""
+
+        exit_code = finalize["exit_code"]
         failure = self._failure(
             "finalize_failed",
-            f"stage '{stage.id}' finalize command failed "
-            f"(exit_code={finalize['exit_code']})",
+            f"stage '{stage.id}' finalize command failed (exit_code={exit_code})",
             Path(finalize["log_path"]),
-            exit_code=finalize["exit_code"],
+            exit_code=exit_code,
         )
         failure["log_path"] = finalize["log_path"]
-        signature = {"kind": "finalize_failed", "exit_code": finalize["exit_code"]}
-        return failure, item_records, signature, subprocesses
+        return failure, {"kind": "finalize_failed", "exit_code": exit_code}
 
     def _run_finalize(
         self,
@@ -1481,11 +1507,11 @@ class RunRunner:
         output_dir: Path,
         input_dirs: Mapping[str, Path],
         item_records: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Run the stage's finalize command once; return its subprocess record."""
 
         if stage.foreach is None or not stage.foreach.finalize:
-            return []
+            return None
         argv = stage.resolve_finalize_argv(
             self.config, output_dir, input_dirs, self.target_bundle
         )
@@ -1507,7 +1533,7 @@ class RunRunner:
                 interrupted=exc,
             ) from exc
         record["exit_code"] = exit_code
-        return [record]
+        return record
 
     def _foreach_input_failure(
         self,
