@@ -177,6 +177,19 @@ def _load_target_fake(tmp_path: Path):
     return root, load_config(path)
 
 
+# Lists what the items wrote, as a report over the stage output would.
+_FINALIZE_SCRIPT = (
+    "import sys; from pathlib import Path; "
+    "out=Path(sys.argv[1]); "
+    "seen=sorted(p.name for p in out.iterdir()); "
+    "assert sorted(p.stem for p in Path(sys.argv[2]).glob('*.yaml')); "
+    "(out/'report').mkdir(); "
+    "(out/'report'/'index.txt').write_text(','.join(seen)); "
+    "print('finalized', len(seen)); "
+    "raise SystemExit(int(sys.argv[3]))"
+)
+
+
 def _load_foreach_fake(
     tmp_path: Path,
     *,
@@ -188,6 +201,7 @@ def _load_foreach_fake(
     include_execute: bool = True,
     include_score: bool = False,
     schema_versions: dict[str, str] | None = None,
+    finalize_exit: int | None = None,
 ):
     root = tmp_path / "repo"
     root.mkdir()
@@ -300,6 +314,15 @@ def _load_foreach_fake(
             ],
         },
     ]
+    if finalize_exit is not None:
+        stages[1]["foreach"]["finalize"] = [
+            python,
+            "-c",
+            _FINALIZE_SCRIPT,
+            "{output_dir}",
+            "{input:generate}/scenarios",
+            str(finalize_exit),
+        ]
     if include_execute:
         stages.append(
             {
@@ -2205,3 +2228,158 @@ def test_an_unexpected_exception_records_no_items_even_after_the_stage_wrote_som
     assert record.items == []
     assert record.failure["kind"] == "exception"
     assert record.failure["detail"] == "RuntimeError: boom"
+
+
+def _finalize_record(record) -> dict[str, Any]:
+    (finalize,) = [item for item in record.subprocesses if item["kind"] == "finalize"]
+    return finalize
+
+
+def test_foreach_finalize_runs_once_after_the_last_item(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path, finalize_exit=0)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate", "author")
+    author = run.stage("author")
+    output = run.stage_output_dir("author")
+    assert (output / "report" / "index.txt").read_text() == "A,B,C"
+    finalize = _finalize_record(author)
+    assert finalize["exit_code"] == 0
+    assert finalize["argv"][-3:] == [
+        str(output),
+        str(run.stage_output_dir("generate") / "scenarios"),
+        "0",
+    ]
+    log = Path(finalize["log_path"])
+    assert log == run.stage_dir("author") / "finalize.log"
+    assert log.read_text().strip() == "finalized 3"
+    assert [item["id"] for item in author.items] == ["A", "B", "C"]
+    assert author.output_digest == output_digest(output)
+
+
+def test_foreach_finalize_runs_after_a_failed_item_and_keeps_its_failure(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, failing_item="B", finalize_exit=0)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.partial == ("author",)
+    author = run.stage("author")
+    assert (
+        run.stage_output_dir("author") / "report" / "index.txt"
+    ).read_text() == "A,C"
+    assert _finalize_record(author)["exit_code"] == 0
+    assert author.failure["kind"] == "item_failures"
+    assert "finalize" not in author.failure
+    assert author.failure_signature == {
+        "kind": "item_failures",
+        "failed_items": [{"id": "B", "exit_code": 7}],
+    }
+
+
+def test_a_failed_finalize_leaves_the_stage_partial_with_its_items(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, finalize_exit=5)
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="execute")
+
+    assert result.partial == ("author",)
+    assert result.succeeded == ("generate", "execute")
+    author = run.stage("author")
+    assert author.status == "partial"
+    assert [item["exit_code"] for item in author.items] == [0, 0, 0]
+    assert author.failure["kind"] == "finalize_failed"
+    assert author.failure["exit_code"] == 5
+    assert author.failure["log_path"] == str(run.stage_dir("author") / "finalize.log")
+    assert author.failure_signature == {"kind": "finalize_failed", "exit_code": 5}
+    assert _finalize_record(author)["exit_code"] == 5
+
+
+def test_a_failed_finalize_after_failed_items_keeps_the_item_signature(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, failing_item="B", finalize_exit=5)
+    run = _ledger(config, tmp_path)
+
+    RunRunner(config, run).execute(to_stage="author")
+
+    author = run.stage("author")
+    assert author.status == "partial"
+    assert author.failure["kind"] == "item_failures"
+    assert author.failure["failed_ids"] == ["B"]
+    assert author.failure["finalize"] == {
+        "exit_code": 5,
+        "log_path": str(run.stage_dir("author") / "finalize.log"),
+    }
+    assert author.failure_signature == {
+        "kind": "item_failures",
+        "failed_items": [{"id": "B", "exit_code": 7}],
+    }
+
+
+def test_foreach_finalize_does_not_run_without_items(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path, item_names=(), feature_names=(), finalize_exit=0
+    )
+    run = _ledger(config, tmp_path)
+
+    RunRunner(config, run).execute(to_stage="author")
+
+    assert run.stage("author").failure["kind"] == "no_items"
+    assert run.stage("author").subprocesses == []
+    assert not (run.stage_output_dir("author") / "report").exists()
+
+
+def test_an_interrupted_finalize_records_the_items_and_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import signal
+
+    from asago_orch.run import runner as runner_module
+
+    _, config = _load_foreach_fake(tmp_path, finalize_exit=0)
+    run = _ledger(config, tmp_path)
+    real = runner_module.launch
+    calls = {"count": 0}
+
+    def faulty(*args: Any, **kwargs: Any) -> int:
+        calls["count"] += 1
+        if calls["count"] == 5:
+            raise StageInterrupted(signal.SIGTERM)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "launch", faulty)
+
+    with pytest.raises(StageInterrupted):
+        RunRunner(config, run).execute(to_stage="author")
+
+    author = run.stage("author")
+    assert author.status == "interrupted"
+    assert [item["exit_code"] for item in author.items] == [0, 0, 0]
+    finalize = _finalize_record(author)
+    assert finalize["exit_code"] is None
+    assert finalize["interrupted"] is True
+
+
+def test_the_finalize_command_enters_the_stage_fingerprint(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(tmp_path, finalize_exit=0)
+    runner = RunRunner(config, _ledger(config, tmp_path))
+    finalized = config.stage("author")
+    assert finalized.foreach is not None
+    plain = replace(finalized, foreach=replace(finalized.foreach, finalize=()))
+    other = replace(
+        finalized,
+        foreach=replace(finalized.foreach, finalize=(*finalized.foreach.finalize, "x")),
+    )
+
+    fingerprints = {
+        runner._stage_fingerprint(stage, []) for stage in (plain, finalized, other)
+    }
+
+    assert len(fingerprints) == 3

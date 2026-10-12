@@ -135,7 +135,8 @@ a file one side adds and another lacks is reported) and checks each mirror's
 bytes and the digests recorded by every lock. Orch is the authority for
 `report-kit` (`src/asago_orch/report_kit/`), the report helpers, styles,
 script, and `stage-summary-v1` schema; the producer mirrors it at
-`src/asago_scenario_generator/report_kit/` and the consumer will mirror it. The
+`src/asago_scenario_generator/report_kit/` and the consumer at
+`src/asago_artifact_generator/report_kit/`. The
 producer owns `policy-coverage` (`policy-coverage.json`, which its generate
 report writes), and orch keeps the schema in `contracts/policy-coverage/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
@@ -210,6 +211,20 @@ carries the same `failure` (`kind=item_failures`, `failed_ids`,
 `failed_items`) and `failure_signature` as a failed one. The runner continues
 after `partial`, so downstream stages read only the outputs that exist, and it
 stops after `failed` or `blocked` unless `--keep-going` is set.
+
+A foreach stage may declare `foreach.finalize`: an argv template with the
+stage placeholders except `{item}` and `{item_stem}`, which runs once after the
+last item whether or not items failed. The author stage runs the consumer's
+`report` command there. The command logs to `finalize.log` in the stage
+directory and is recorded in `subprocesses` as `{kind: finalize, argv, cwd,
+exit_code, log_path}`. A failing command never hides the item results: when
+every item succeeded the stage is `partial` with `failure.kind=finalize_failed`
+(with `exit_code` and `log_path`) and signature `{kind: finalize_failed,
+exit_code}`; when items failed, the `item_failures` failure and signature stay
+as they are and the failure gains `finalize: {exit_code, log_path}`. A stage
+with no items, or an incomplete handoff, does not run the command. The
+fingerprint includes `foreach.finalize` only when it is set, so a stage without
+one keeps its earlier fingerprint.
 
 `run.json` `outcome` is `failed` when any stage failed, `partial` when any
 stage was blocked or partial (or the run was a dry run), and otherwise
@@ -359,7 +374,9 @@ When a stage does not succeed, it raises one `StageFailure` that carries the
   does so to keep the subprocesses it ran, including the target stop.
 
 `foreach` subprocess stages are not runners. The run loop builds their items
-itself and carries them in a `StageFailure` when an item is interrupted.
+itself and carries them in a `StageFailure` when an item or the finalize
+command is interrupted; an interrupted finalize record has `exit_code: null`
+and `interrupted: true`.
 
 ## Loop guard
 
@@ -367,6 +384,8 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
 
 - The stage id.
 - The unresolved configured `argv` template followed by its `--stage-arg` values.
+- For a foreach stage, its `glob` and `pair_suffix`, and its `finalize`
+  command when it declares one.
 - The output tree digest for each declared read stage.
 - The owner repository's commit, dirty flag, and dirty-worktree diff digest.
 - For an in-process stage that runs other repositories' code (`execute`), the

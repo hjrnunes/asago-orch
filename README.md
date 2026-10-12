@@ -300,6 +300,16 @@ a failed one. The runner continues after `partial`, and downstream stages read
 only the outputs that exist; it stops after `failed` or `blocked` unless you
 pass `--keep-going`. The run outcome is `failed` when a stage failed,
 `partial` when a stage was blocked or partial, and otherwise `succeeded`.
+
+A foreach stage may declare `foreach.finalize`, a command that runs once after
+the last item, whether or not items failed; the author stage uses it to write
+the author report (`author/output/report/index.html`). The command writes
+`finalize.log` beside the stage log and appears in `stage.json`
+`subprocesses` with `kind: finalize`. When every item succeeded and the
+command fails, the stage is `partial` with `failure.kind=finalize_failed`.
+When items also failed, the stage keeps its `item_failures` failure and
+signature and adds `failure.finalize` with the command's exit code and log.
+A stage without items does not run the command.
 A signal makes the running stage and the run `interrupted`; the stage records
 `failure.kind=interrupted`, the signal name, and the failure signature
 `{kind: interrupted, signal}`. Interrupted stages are not reusable and do not
