@@ -2281,6 +2281,27 @@ def test_foreach_finalize_runs_after_a_failed_item_and_keeps_its_failure(
     }
 
 
+def test_a_finalize_command_that_names_gold_never_runs(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, finalize_exit=0)
+    path = tmp_path / "config" / "projects.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    author_stage = next(s for s in document["stages"] if s["id"] == "author")
+    author_stage["foreach"]["finalize"].append(str(config.gold_dir))
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+
+    RunRunner(config, run).execute(to_stage="author")
+
+    author = run.stage("author")
+    assert author.status == "failed"
+    assert "gold" in author.failure["detail"]
+    assert not (run.stage_output_dir("author") / "report").exists()
+    assert not (run.stage_dir("author") / "finalize.log").exists()
+
+
 def test_a_failed_finalize_leaves_the_stage_partial_with_its_items(
     tmp_path: Path,
 ) -> None:
