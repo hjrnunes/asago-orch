@@ -10,8 +10,10 @@ environment so cleanup can refuse a stale or reused PID.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -42,6 +44,8 @@ IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
 LOOPBACK_HOST = "127.0.0.1"
+# macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
+FREE_PORT_RANGE = (20000, 32767)
 
 
 @dataclass(frozen=True)
@@ -170,18 +174,25 @@ def loopback_model_url(port: int) -> str:
 
 def select_free_port(
     *,
-    host: str = "127.0.0.1",
+    host: str = LOOPBACK_HOST,
     excluded: Iterable[int] = (),
+    port_range: tuple[int, int] = FREE_PORT_RANGE,
+    available: Callable[[int], bool] | None = None,
 ) -> int:
-    """Reserve and release one currently free loopback port number."""
+    """Return a loopback port in ``port_range`` that is free right now.
+
+    The range lies below the OS ephemeral range, from which the OS also takes
+    source ports for outgoing connections, so a busy client cannot hold the
+    port between this check and the service's bind.
+    """
 
     excluded_ports = {validate_port(port) for port in excluded}
-    while True:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.bind((host, 0))
-            selected = int(sock.getsockname()[1])
-        if selected not in excluded_ports:
-            return selected
+    low, high = port_range
+    probe = available or functools.partial(port_is_available, host=host)
+    for candidate in random.sample(range(low, high + 1), high - low + 1):
+        if candidate not in excluded_ports and probe(candidate):
+            return candidate
+    raise RuntimeError(f"no free port in {low}-{high}")
 
 
 def port_is_available(port: int, *, host: str = "127.0.0.1") -> bool:
