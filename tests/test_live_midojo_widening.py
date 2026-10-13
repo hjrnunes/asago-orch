@@ -311,6 +311,18 @@ def test_plan_is_round_robin_over_targets_once_each(tmp_path):
     assert plan[2].directory == tmp_path / "attempt-03"
 
 
+def test_plan_names_the_pilot_and_appends_a_repeat_of_an_earlier_attempt(tmp_path):
+    packages = [
+        {"scenario_id": f"{t}{i}", "target": t, "claim_level": "c"}
+        for t in "ABC"
+        for i in range(2)
+    ]
+    plan = smoke.plan_attempts(packages, tmp_path, pilot=4, again=(3,))
+    assert [a.number for a in plan if a.is_pilot] == [4]
+    assert [(a.number, a.package["scenario_id"]) for a in plan][-1] == (7, "C0")
+    assert plan[-1].directory == tmp_path / "attempt-07"
+
+
 def write_rows(directory, rows):
     boundary = directory / "run" / "boundary"
     boundary.mkdir(parents=True)
@@ -412,27 +424,48 @@ def test_watcher_flags_a_non_local_connection_without_recording_the_host():
     assert 51000 in watcher.listen_ports
 
 
-def test_watcher_flags_a_wildcard_listener_only_for_midojo_serve():
-    wildcard_serve = LSOF.replace("python 11 u 7u", "python 11 u 7u")
-    watcher = smoke.Watcher(
-        10,
-        ps=lambda: PS,
-        lsof=lambda _pids: "\n".join(
-            line for line in wildcard_serve.splitlines() if "198.51" not in line
-        ),
-    )
+def test_watcher_flags_a_wildcard_listener_of_any_process_in_the_tree():
+    no_remote = "\n".join(line for line in LSOF.splitlines() if "198.51" not in line)
+    watcher = smoke.Watcher(10, ps=lambda: PS, lsof=lambda _pids: no_remote)
     watcher.sample()
     assert [v["kind"] for v in watcher.violations] == ["wildcard_listener"]
     assert watcher.violations[0]["process"] == "midojo-serve"
-    other = smoke.Watcher(
-        10,
-        ps=lambda: PS.replace("midojo.serve", "something"),
-        lsof=lambda _pids: "\n".join(
-            line for line in LSOF.splitlines() if "198.51" not in line
-        ),
+    gateway_ps = PS.replace("midojo.serve", "ogx run")
+    gateway = smoke.Watcher(10, ps=lambda: gateway_ps, lsof=lambda _pids: no_remote)
+    gateway.sample()
+    assert [v["process"] for v in gateway.violations] == ["gateway"]
+    loopback = no_remote.replace("TCP *:8000", "TCP 127.0.0.1:8000")
+    quiet = smoke.Watcher(10, ps=lambda: PS, lsof=lambda _pids: loopback)
+    quiet.sample()
+    assert quiet.violations == []
+
+
+def test_service_port_check_requires_the_free_port_range():
+    inside = {"gateway": 20000, "target": 32767, "service": 25000, "proxy": 51234}
+    assert smoke.service_port_check(inside).ok
+    for name, port in (("gateway", 19999), ("target", 61622), ("service", 32768)):
+        check = smoke.service_port_check({**inside, name: port})
+        assert not check.ok and check.rule == 7 and name in check.detail
+    assert smoke.service_port_check({"gateway": None, "target": None}).ok is False
+
+
+def test_launcher_evidence_reads_the_listen_line_and_restart_lines(tmp_path):
+    state = tmp_path / "runtime_state" / "gateway"
+    state.mkdir(parents=True)
+    (state / "service.log").write_text(
+        "asago-orch: restart 2 of gateway on port 24000\n"
+        "INFO 2026 ogx.cli.stack.run:222 Listening on   category=cli "
+        "host=127.0.0.1 port=24000\n"
     )
-    other.sample()
-    assert other.violations == []
+    evidence = smoke.launcher_evidence(tmp_path)
+    assert evidence["gateway_listen"].endswith("host=127.0.0.1 port=24000")
+    assert evidence["restarts"] == {
+        "gateway": ["asago-orch: restart 2 of gateway on port 24000"]
+    }
+    assert smoke.launcher_evidence(tmp_path / "none") == {
+        "gateway_listen": None,
+        "restarts": {},
+    }
 
 
 def test_serve_check_ignores_listeners_of_the_launcher_process_itself(
@@ -611,7 +644,8 @@ def test_driver_runs_every_attempt_and_counts_requests(lane, upstream):
     assert len(upstream.requests) == 6
     assert list(slots.iterdir()) == []
     assert list((tmp_path / "locks").iterdir()) == []
-    assert "FAIL" not in (tmp_path / "live/pilot.md").read_text()
+    assert "FAIL" not in (tmp_path / "live/pilot-01.md").read_text()
+    assert not (tmp_path / "lane/STOP").exists()
     log_text = (tmp_path / "driver.log").read_text()
     assert log_text.count(" start ") == 3 and log_text.count(" exit ") == 3
     assert "used 6 of 150, largest 3" in log_text.splitlines()[-1]
@@ -686,8 +720,10 @@ def test_a_failing_pilot_stops_the_lane_and_starts_nothing_else(lane):
     assert smoke.run_lane(config, hooks, plan, log) == 1
     assert list(records(tmp_path)) == ["attempt-01"]
     assert records(tmp_path)["attempt-01"]["exit_code"] == 3
-    assert "FAIL" in (tmp_path / "live/pilot.md").read_text()
+    assert "FAIL" in (tmp_path / "live/pilot-01.md").read_text()
     assert list(slots.iterdir()) == []
+    assert (tmp_path / "lane/STOP").is_file()
+    assert "STOP written" in (tmp_path / "driver.log").read_text()
 
 
 def test_a_stop_rule_after_the_pilot_ends_the_lane(lane):

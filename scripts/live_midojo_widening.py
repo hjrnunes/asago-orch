@@ -55,6 +55,7 @@ ATTEMPT_TIMEOUT_S = 900.0
 SLOT_COUNT = 9
 SLOT_POLL_S = 10.0
 TARGET_LOCK_POLL_S = 15.0
+FREE_PORT_RANGE = (20000, 32767)
 TARGET_LOCKS = PH / "w5/b8-glm-batch/locks"
 MODEL_ACCOUNTING = "boundary/model-accounting.json"
 MODEL_ROWS = "boundary/model-requests.jsonl"
@@ -500,8 +501,9 @@ def is_local(host: str | None) -> bool:
 class Watcher(threading.Thread):
     """Poll the launcher's process tree; record processes, listeners and sockets.
 
-    A violation is any connection to a non-loopback address, or a
-    ``midojo-serve`` socket that listens on a wildcard address.
+    A violation is any connection to a non-loopback address, or a listener of
+    any process in the tree on a wildcard address. The gateway used to bind
+    every interface; it binds 127.0.0.1 now.
     """
 
     def __init__(
@@ -550,10 +552,7 @@ class Watcher(threading.Thread):
         if sock.state == "LISTEN" and sock.local_port is not None:
             self.listen_ports.add(sock.local_port)
             self.listener_kinds[sock.local_port] = self.kinds.get(sock.pid, "other")
-            if (
-                self.kinds.get(sock.pid) == "midojo-serve"
-                and sock.local_host in WILDCARD_HOSTS
-            ):
+            if sock.local_host in WILDCARD_HOSTS:
                 self._violate("wildcard_listener", sock)
         if sock.remote_host is not None and not is_local(sock.remote_host):
             self._violate("non_local_connection", sock)
@@ -620,10 +619,7 @@ class Attempt:
     number: int
     package: Mapping[str, Any]
     directory: Path
-
-    @property
-    def is_pilot(self) -> bool:
-        return self.number == 1
+    is_pilot: bool = False
 
     @property
     def label(self) -> str:
@@ -634,12 +630,18 @@ class Attempt:
 
 
 def plan_attempts(
-    packages: Sequence[Mapping[str, Any]], live_dir: Path
+    packages: Sequence[Mapping[str, Any]],
+    live_dir: Path,
+    *,
+    pilot: int = 1,
+    again: Sequence[int] = (),
 ) -> list[Attempt]:
     """Order the packages round robin over their targets, once each.
 
     Targets come in order of first appearance; within a target the packages
-    keep their order.
+    keep their order. ``pilot`` is the attempt that gets the full pilot check
+    list. Each number in ``again`` appends a new attempt of that earlier
+    attempt's package, numbered after the last.
     """
 
     by_target: dict[str, list[Mapping[str, Any]]] = {}
@@ -651,8 +653,9 @@ def plan_attempts(
         for queue in by_target.values()
         if index < len(queue)
     ]
+    ordered += [ordered[number - 1] for number in again]
     return [
-        Attempt(number, package, live_dir / f"attempt-{number:02d}")
+        Attempt(number, package, live_dir / f"attempt-{number:02d}", number == pilot)
         for number, package in enumerate(ordered, 1)
     ]
 
@@ -743,6 +746,7 @@ class Observation:
     # The launcher's own request count; None when it counted nothing.
     accounted: int | None = None
     accounting: Mapping[str, Any] = field(default_factory=dict)
+    evidence: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def requests(self) -> int:
@@ -891,6 +895,7 @@ def _run_held_attempt(
         ended=ended,
         accounted=accounted_requests(run_dir),
         accounting=read_json(run_dir / MODEL_ACCOUNTING) or {},
+        evidence=launcher_evidence(run_dir),
     )
     checks = driver_checks(observation) + hooks.observe(attempt, run_dir, observation)
     record = attempt_record(attempt, observation, checks)
@@ -993,6 +998,7 @@ def attempt_record(
         "requests_by_launcher": seen.accounted,
         "relay": seen.relay,
         "model_accounting": dict(seen.accounting),
+        "launcher_evidence": dict(seen.evidence),
         "exit_code": seen.exit_code,
         "seconds": round(seen.ended - seen.started, 1),
         "phases": {
@@ -1015,7 +1021,7 @@ def attempt_record(
 
 def write_pilot(record: Mapping[str, Any], path: Path) -> None:
     lines = [
-        "# Pilot (attempt 1)",
+        f"# Pilot (attempt {record['attempt']})",
         "",
         f"Requests at the model boundary: {record['requests']} "
         f"(launcher accounting {record['requests_by_launcher']}; driver relay "
@@ -1057,9 +1063,11 @@ def run_lane(
         used, largest = usage_from_records(config.live_dir)
         log(f"attempt {attempt.number} used {used} of {config.cap}, largest {largest}")
         if attempt.is_pilot:
-            write_pilot(record, config.live_dir / "pilot.md")
+            write_pilot(record, config.live_dir / f"pilot-{attempt.number:02d}.md")
         if record["stop_rules"]:
-            log(f"STOP after attempt {attempt.number}: rules {record['stop_rules']}")
+            reason = f"attempt {attempt.number} rules {record['stop_rules']}\n"
+            (config.lane_dir / "STOP").write_text(reason, encoding="utf-8")
+            log(f"STOP written after attempt {attempt.number}: {reason.strip()}")
             return 1
     return 0
 
@@ -1251,6 +1259,7 @@ def observe_real_run(attempt: Attempt, run_dir: Path, seen: Observation) -> list
             rule=5,
             evidence="run/boundary/gateway-accounting.json",
         ),
+        service_port_check(boundary_ports(run_dir)),
         serve_stopped(capture, boundary_ports(run_dir), seen),
     ]
 
@@ -1308,6 +1317,50 @@ def verdicts_agree(
     )
 
 
+def service_port_check(ports: Mapping[str, int | None]) -> Check:
+    """The gateway, target and service ports lie in the launcher's free range.
+
+    The proxy and judge ports are assigned by the OS at bind and are not
+    checked. A missing gateway or target port fails the check.
+    """
+
+    low, high = FREE_PORT_RANGE
+    named = {name: ports.get(name) for name in ("gateway", "target", "service")}
+    bad = [
+        name
+        for name, port in named.items()
+        if (port is None and name != "service") or (port and not low <= port <= high)
+    ]
+    return Check(
+        "service_ports_in_free_range",
+        not bad,
+        f"ports {named}; outside {low}-{high} or missing: {bad}",
+        rule=7,
+        evidence="run/launcher-controls.json; generation_capture/values.json",
+    )
+
+
+def launcher_evidence(run_dir: Path) -> dict[str, Any]:
+    """Return the gateway's listen line and any restart lines of the services."""
+
+    restarts: dict[str, list[str]] = {}
+    listen = None
+    for log in sorted(run_dir.glob("runtime_state/*/service.log")):
+        try:
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        found = [line.strip() for line in lines if "asago-orch: restart" in line]
+        if found:
+            restarts[log.parent.name] = found
+        if log.parent.name == "gateway":
+            listen = next(
+                (" ".join(line.split()) for line in lines if "Listening on" in line),
+                None,
+            )
+    return {"gateway_listen": listen, "restarts": restarts}
+
+
 def serve_stopped(
     capture: Path, ports: Mapping[str, int | None], seen: Observation
 ) -> Check:
@@ -1346,6 +1399,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--first", type=int, default=1)
     parser.add_argument("--last", type=int, default=15)
     parser.add_argument("--cap", type=int, default=CAP)
+    parser.add_argument(
+        "--pilot", type=int, default=1, help="attempt with the pilot checks"
+    )
+    parser.add_argument(
+        "--again",
+        type=int,
+        nargs="*",
+        default=[],
+        help="append a new attempt of each named earlier attempt's package",
+    )
     parser.add_argument("--locks-dir", type=Path, default=TARGET_LOCKS)
     parser.add_argument("--rehearsal", action="store_true", help="no slots or locks")
     args = parser.parse_args(argv)
@@ -1377,7 +1440,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     packages = json.loads(args.selection.read_text(encoding="utf-8"))["packages"]
     plan = [
         item
-        for item in plan_attempts(packages, args.live_dir)
+        for item in plan_attempts(
+            packages, args.live_dir, pilot=args.pilot, again=args.again
+        )
         if args.first <= item.number <= args.last
     ]
     hooks = real_hooks(args.orch_root, os.environ)
