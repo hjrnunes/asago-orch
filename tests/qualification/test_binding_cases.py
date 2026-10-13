@@ -48,6 +48,8 @@ _REASONS = {
     "selector_undocumented": r"^binding_missing: undocumented selector for binding ",
     "selector_through_array": r"^binding_invalid: selector for binding .* steps into "
     r"the array at ",
+    "selector_root_mismatch": r"^binding_invalid: selector for binding \S+ must be "
+    r"rooted at (value for supplied_input|result for setup_output), not ",
     "type_mismatch": r"^binding_invalid: binding type mismatch for ",
     "setup_not_permitted": r"^binding_invalid: setup operation is not permitted: ",
     "value_missing": r"^binding_missing: binding_missing:",
