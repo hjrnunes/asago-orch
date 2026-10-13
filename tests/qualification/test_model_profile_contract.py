@@ -190,6 +190,25 @@ def test_absent_required_field_is_rejected_by_name(
     assert result.field == name
 
 
+@pytest.mark.parametrize("reader", READERS)
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("timeout", float("inf")),
+        ("temperature", float("nan")),
+        ("repetition_penalty", float("inf")),
+    ],
+    ids=lambda item: str(item),
+)
+def test_non_finite_number_is_rejected_by_name(
+    name: str, value: float, reader: str, tmp_path: Path
+) -> None:
+    """JSON cannot carry infinity or NaN, so the contract's value lists omit them."""
+    outcome, result = load(tmp_path, reader, {**BASE, name: value})
+    assert outcome == "rejected"
+    assert result.field == name
+
+
 def normalized(kwargs: dict[str, Any]) -> dict[str, Any]:
     request = {key: value for key, value in kwargs.items() if key != "messages"}
     spec = request.get("response_format")
