@@ -94,6 +94,17 @@ def test_the_proxy_url_keeps_the_upstream_path() -> None:
         assert proxy.port != 8888
 
 
+def test_a_retargeted_proxy_forwards_to_the_new_upstream(raw_upstream: int) -> None:
+    with McpRecordingProxy("http://127.0.0.1:1/sse") as proxy:
+        proxy.retarget(f"http://127.0.0.1:{raw_upstream}/sse")
+        status, _type, data = _fetch(
+            proxy.port, "POST", "/messages/?session_id=abc", b"{}"
+        )
+
+    assert (status, data) == (202, b"Accepted")
+    assert proxy.url == f"http://127.0.0.1:{proxy.port}/sse"
+
+
 def test_the_proxy_refuses_a_non_loopback_upstream() -> None:
     with pytest.raises(ValueError, match="loopback"):
         McpRecordingProxy("http://example.com:8888/sse")
