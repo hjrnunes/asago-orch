@@ -459,7 +459,7 @@ class RunRunner:
             }
             try:
                 argv = self._argv(stage, input_dirs)
-                self._check_gold_argv(stage, argv)
+                self._check_gold_commands(stage, argv, input_dirs)
                 self._check_gold_environment(stage)
             except (ConfigError, RunRecordError) as exc:
                 planned.append(
@@ -586,7 +586,7 @@ class RunRunner:
             input_dirs = self._attempt_input_dirs(stage)
             inputs = self._input_records(stage, input_dirs)
             argv = self._argv(stage, input_dirs)
-            self._check_gold_argv(stage, argv)
+            self._check_gold_commands(stage, argv, input_dirs)
             self._check_gold_environment(stage)
             self._check_gold_inputs(stage, input_dirs)
             inputs.extend(self._reused_output_inputs(stage))
@@ -1714,6 +1714,23 @@ class RunRunner:
                 raise GoldLeakError(
                     f"stage '{stage.id}' cannot access the configured gold directory"
                 )
+
+    def _check_gold_commands(
+        self, stage: Stage, argv: Sequence[str], input_dirs: Mapping[str, Path]
+    ) -> None:
+        """Reject a stage whose command or finalize command reaches gold."""
+
+        self._check_gold_argv(stage, argv)
+        if stage.foreach is not None and stage.foreach.finalize:
+            self._check_gold_argv(
+                stage,
+                stage.resolve_finalize_argv(
+                    self.config,
+                    _stage_output_path(self.ledger, stage.id),
+                    input_dirs,
+                    self.target_bundle,
+                ),
+            )
 
     def _stage_environment(self) -> dict[str, str]:
         """Return the environment a stage receives: inherited, then overridden."""
