@@ -24,6 +24,7 @@ import json
 import os
 import signal
 import sys
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1077,6 +1078,8 @@ def _execute(
     capture: _LiveRunCapture,
     *,
     receipt_path: Path,
+    reserved_ports: Collection[int] = (),
+    port_moved: Callable[[str, int], None] | None = None,
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
     """Run the admitted package through the safe lifecycle and dispatchers."""
 
@@ -1113,8 +1116,35 @@ def _execute(
             request.tool: request.tool_revision,
         },
         port_probes=dict(validation.port_probes),
+        reserved_ports=reserved_ports,
+        port_moved=port_moved,
         **_mode_marker(request),
     )
+
+
+def _retargeting(
+    target_service: str, capture: _LiveRunCapture, boundary: BoundaryServices
+) -> Callable[[str, int], None]:
+    """Return the callback that points the capture and the proxy at a moved target."""
+
+    def retarget(service: str, port: int) -> None:
+        if service == target_service:
+            capture.target_url = loopback_target_url(port)
+            boundary.mcp.retarget(capture.target_url)
+
+    return retarget
+
+
+def _record_moved_ports(
+    run_dir: Path, launcher_controls: dict[str, Any], receipt: dict[str, Any]
+) -> None:
+    """Record the ports the services ended on when a restart moved them."""
+
+    target = receipt.get("live_dispatch", {}).get("target", {})
+    final = {"gateway": target.get("gateway_port"), "target": target.get("target_port")}
+    if None not in final.values() and final != launcher_controls["ports"]:
+        launcher_controls["ports"] = final
+        write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -1167,11 +1197,19 @@ def _run(args: argparse.Namespace) -> int:
                 service_port=control.port if control else None,
             )
             boundary.expected_request_count = capture.expected_request_count
-            result = _execute(args, validation, capture, receipt_path=receipt_path)
+            result = _execute(
+                args,
+                validation,
+                capture,
+                receipt_path=receipt_path,
+                reserved_ports={control.port} if control else (),
+                port_moved=_retargeting(route.lifecycle_service, capture, boundary),
+            )
     finally:
         if control:
             control.sink.close()
     receipt = result.receipt
+    _record_moved_ports(run_dir, launcher_controls, receipt)
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)
     receipt["port_probes"] = dict(validation.port_probes)

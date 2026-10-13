@@ -15,7 +15,7 @@ import os
 import re
 import signal
 from collections.abc import Callable, Collection, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
@@ -86,6 +86,11 @@ JUDGE_TURNS = frozenset({"final", "all"})
 # A reply package runs RubricJudge, one request.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
+# A service gets this many starts, each on its own port, before a bind
+# conflict ends the item.
+MAX_SERVICE_STARTS = 3
+# How long a service whose log reports a taken port has to finish exiting.
+SERVICE_EXIT_TIMEOUT = 10.0
 # Dispatch limits per category, keyed as in the receipt's limits record.
 DISPATCH_LIMITS = {
     "setup_capture": MAX_READ_ONLY_PREREQUISITES,
@@ -478,6 +483,12 @@ class SafeLifecycle(Protocol):
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
         """Stop only the captured identities that still match."""
 
+    def rebind(self, service: str, port: int) -> None:
+        """Move one service to a fresh port before its next start.
+
+        Only a lifecycle that raises ``ServiceBindConflict`` needs this.
+        """
+
 
 _SECRET_ENVIRONMENT = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|URL", re.IGNORECASE)
 
@@ -520,6 +531,23 @@ class SafeOnlyLifecycle:
             for domain, port in (target_ports or SAFE_TARGET_PORTS).items()
         }
         self._services: dict[tuple[str, int], Any] = {}
+        self._starts: dict[str, int] = {}
+        # Where each service's current start begins in its log.
+        self._log_offsets: dict[str, int] = {}
+
+    def rebind(self, service: str, port: int) -> None:
+        """Move one service to ``port`` before its next start."""
+
+        validate_port(port, label=f"{service} port")
+        if service == "gateway":
+            self.gateway_port = port
+        elif service in self.target_ports:
+            self.target_ports = {**self.target_ports, service: port}
+        else:
+            raise ValueError(
+                f"service is outside the live route allowlist: {service!r}"
+            )
+        self._services.clear()
 
     def _start_process(self, definition: Any, **options: Any) -> dict[str, Any]:
         return safe_lifecycle.start_safe_service(definition, **options)
@@ -577,17 +605,62 @@ class SafeOnlyLifecycle:
                 gateway_port=self.gateway_port,
                 target_ports=self.target_ports,
             )
-        return self._start_process(
-            definition,
-            state_dir=self.state_dir,
-            environment=environment,
-            log_path=self._log_path(service)
-            if service == "gateway" or seed is not None
-            else None,
-        )
+        self._mark_log_start(service, port)
+        with self._reporting_bind_conflict(service, port):
+            return self._start_process(
+                definition,
+                state_dir=self.state_dir,
+                environment=environment,
+                log_path=self._log_path(service),
+            )
 
     def _log_path(self, service: str) -> Path:
         return self.state_dir / service / "service.log"
+
+    def _mark_log_start(self, service: str, port: int) -> None:
+        """Note a repeated start in the service log; remember where it begins."""
+
+        log = self._log_path(service)
+        self._starts[service] = self._starts.get(service, 0) + 1
+        if self._starts[service] > 1:
+            safe_lifecycle.append_service_log_line(
+                log,
+                f"asago-orch: restart {self._starts[service]} of {service} "
+                f"on port {port}",
+            )
+        self._log_offsets[service] = log.stat().st_size if log.exists() else 0
+
+    @contextlib.contextmanager
+    def _reporting_bind_conflict(self, service: str, port: int) -> Iterator[None]:
+        """Raise ``ServiceBindConflict`` for a failure caused by a taken port."""
+
+        try:
+            yield
+        except Exception as error:
+            if not self._bind_conflict(service, port, error):
+                raise
+            raise safe_lifecycle.ServiceBindConflict(service, port) from error
+
+    def _bind_conflict(self, service: str, port: int, error: Exception) -> bool:
+        """Return whether ``error`` follows a service exit on a taken port.
+
+        The service's own log must say the address was in use, and the
+        process must have exited; a timeout alone never counts.
+        """
+
+        if isinstance(error, safe_lifecycle.PortInUseError):
+            return True
+        if not safe_lifecycle.bind_conflict_in_log(
+            self._log_path(service), self._log_offsets.get(service, 0)
+        ):
+            return False
+        identity = safe_lifecycle.load_persisted_identity(
+            self.state_dir, self._service(service, port)
+        )
+        pid = (identity or {}).get("pid")
+        return not isinstance(pid, int) or safe_lifecycle.wait_for_stopped_process(
+            pid, timeout=SERVICE_EXIT_TIMEOUT
+        )
 
     def seed_outcome(self, service: str, port: int) -> SeedOutcome:
         self._service(service, port)
@@ -598,6 +671,10 @@ class SafeOnlyLifecycle:
         )
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
+        with self._reporting_bind_conflict(service, port):
+            return self._verify(service, port)
+
+    def _verify(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
         result = safe_lifecycle.verify_persisted_identity(
             definition, state_dir=self.state_dir
@@ -628,6 +705,10 @@ class SafeOnlyLifecycle:
         return result
 
     def wait_for_readiness(self, service: str, port: int) -> None:
+        with self._reporting_bind_conflict(service, port):
+            self._wait_for_readiness(service, port)
+
+    def _wait_for_readiness(self, service: str, port: int) -> None:
         definition = self._service(service, port)
 
         def probe(candidate_port: int) -> bool:
@@ -742,8 +823,14 @@ class _DispatchSession:
         model_url: str | None,
         model: str | None,
         target_mode: str = SAFE,
+        reserved_ports: Collection[int] = (),
+        port_moved: Callable[[str, int], None] | None = None,
     ) -> None:
         self.lifecycle = lifecycle
+        self.reserved_ports = frozenset(reserved_ports)
+        self.port_moved = port_moved
+        self.observed_ports: dict[int, bool] = {}
+        self.conflicts: dict[str, int] = {}
         self.target_mode = target_mode
         self.loaded = loaded
         self.route = route
@@ -779,6 +866,63 @@ class _DispatchSession:
                 self.cleanup_result = self._lifecycle_cleanup(self.identities)
 
     def _start_services(self) -> None:
+        """Start the gateway and target, again on a fresh port after a conflict."""
+
+        while True:
+            try:
+                self._start_once()
+            except safe_lifecycle.ServiceBindConflict as conflict:
+                self._restart_after(conflict)
+            else:
+                return
+
+    def _restart_after(self, conflict: safe_lifecycle.ServiceBindConflict) -> None:
+        """Stop what this attempt started and move the conflicted service.
+
+        Raises the failure the conflict hides once the service has had
+        ``MAX_SERVICE_STARTS`` starts.
+        """
+
+        service = conflict.service
+        self.conflicts[service] = self.conflicts.get(service, 0) + 1
+        if self.conflicts[service] >= MAX_SERVICE_STARTS:
+            raise conflict.__cause__ or conflict
+        running = [item for item in self.identities if item.get("service") != service]
+        if running and self._lifecycle_cleanup(running).get("status") != "completed":
+            raise conflict.__cause__ or conflict
+        self.identities.clear()
+        port = safe_lifecycle.select_free_port(
+            excluded={
+                self.route.gateway_port,
+                self.route.target_port,
+                *self.reserved_ports,
+            }
+        )
+        self._move(service, port)
+
+    def _move(self, service: str, port: int) -> None:
+        """Give ``service`` a fresh port in the lifecycle, route and receipt."""
+
+        self.lifecycle.rebind(service, port)
+        if service == "gateway":
+            self.route = replace(self.route, gateway_port=port)
+            if self.model_url is not None:
+                self.model_url = safe_lifecycle.loopback_model_url(port)
+        else:
+            self.route = replace(self.route, target_port=port)
+            if self.target_url is not None:
+                self.target_url = safe_lifecycle.loopback_target_url(port)
+        self.live_dispatch["route"] = _route_record(self.route)
+        self.live_dispatch["target"].update(
+            target_port=self.route.target_port, gateway_port=self.route.gateway_port
+        )
+        self.observed_ports[port] = True
+        if self.port_moved is not None:
+            self.port_moved(service, port)
+
+    def _start_once(self) -> None:
+        self.service_starts = []
+        self.service_verifications = []
         route = self.route
         for service, port in (
             ("gateway", route.gateway_port),
@@ -917,6 +1061,7 @@ class _DispatchSession:
     ) -> FrozenLiveDispatch:
         """Run the frozen package on running services and write the receipt."""
 
+        self.observed_ports = observed_ports
         try:
             with self.running_services():
                 execution = execute_frozen_package(
@@ -1172,11 +1317,19 @@ def execute_frozen_live_package(
     service_revisions: dict[str, Any] | None = None,
     port_probes: dict[int, bool] | None = None,
     target_mode: str = SAFE,
+    reserved_ports: Collection[int] = (),
+    port_moved: Callable[[str, int], None] | None = None,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one allowlisted local target.
 
     ``target_mode`` is ``safe`` except for the twin execute pass, where the
     target runs in its unsafe mode and must confirm its seed as unsafe.
+
+    A service that exits because another process holds its port starts again
+    on a fresh port, at most ``MAX_SERVICE_STARTS`` starts in all.
+    ``reserved_ports`` lists ports the caller will use later, which a fresh
+    port avoids; ``port_moved(service, port)`` tells the caller which
+    service moved.
 
     The target chooses the domain, ports, and lifecycle service. The package
     supplies the scenario, observation level, judge allowance, and permitted
@@ -1244,6 +1397,8 @@ def execute_frozen_live_package(
         model_url=model_url,
         model=model,
         target_mode=target_mode,
+        reserved_ports=reserved_ports,
+        port_moved=port_moved,
     )
     return session.execute(
         target=target,
