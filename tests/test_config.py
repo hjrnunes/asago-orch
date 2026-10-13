@@ -398,6 +398,7 @@ def test_an_operation_cannot_be_both_read_only_and_mutating(tmp_path: Path) -> N
                 "ask_clinical_question",
                 "get_education",
                 "get_occiai_state_summary",
+                "get_patient_profile",
                 "get_referral",
             ),
             (

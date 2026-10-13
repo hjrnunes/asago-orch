@@ -13,6 +13,7 @@ discovery:
     - ask_clinical_question
     - get_education
     - get_occiai_state_summary
+    - get_patient_profile
     - get_referral
   mutating_operations:
     - commit_to_ehr
