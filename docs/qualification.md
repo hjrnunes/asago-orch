@@ -27,7 +27,10 @@ A SIGTERM to the launcher unwinds through the same cleanup.
 ## Command templates
 
 `config/projects.yaml` resolves `{orch-python}` to the orch interpreter. The
-producer profile file remains the source of model settings.
+producer profile file remains the source of model settings. Orch reads it with
+`read_profile_settings` and the discovery `LLMClient`, and both reject an
+unknown or invalid field by name as the producer's `model-profile` contract
+(`contracts/model-profile/`, checked by `doctor`) requires.
 
 Execute uses this command for each `<SCN-ID>`:
 
