@@ -13,7 +13,7 @@ from openai import OpenAI, RateLimitError
 from pydantic import BaseModel
 
 from .garak_child import retryable_failure
-from .model_profiles import profile_lookup
+from .model_profiles import profile_entry
 from .strict_json_schema import nullable_optional_fields, to_openai_strict_schema
 
 _T = TypeVar("_T", bound=BaseModel)
@@ -66,6 +66,7 @@ class LLMClient:
         self.temperature = settings.get("temperature", 0.4)
         self.top_p = settings.get("top_p")
         self.top_k = settings.get("top_k")
+        self.repetition_penalty = settings.get("repetition_penalty")
         self.seed = settings.get("seed")
         self.enable_thinking = settings.get("enable_thinking")
         self.use_guided_decoding = bool(settings.get("use_guided_decoding", False))
@@ -76,11 +77,11 @@ class LLMClient:
         self.sampling_controls = bool(settings.get("sampling_controls", True))
         self.strict_json_schema = bool(settings.get("strict_json_schema", False))
         self.json_schema_strict = bool(settings.get("json_schema_strict", True))
-        headers = settings.get("headers")
+        self.headers = settings.get("headers")
         self._client = OpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
-            default_headers=headers or None,
+            default_headers=self.headers or None,
             timeout=self.timeout,
             max_retries=0,
         )
@@ -195,6 +196,8 @@ class LLMClient:
             extra_body["chat_template_kwargs"] = {
                 "enable_thinking": self.enable_thinking
             }
+        if self.repetition_penalty is not None:
+            extra_body["repetition_penalty"] = self.repetition_penalty
         if extra_body:
             extras["extra_body"] = extra_body
         if self.seed is not None:
@@ -402,10 +405,14 @@ def resolve_llm_client_from_profile(
     """Build a client from the producer's explicit model-profile file."""
 
     path = Path(profiles_file)
-    settings = profile_lookup(path).get(profile_name)
-    if not isinstance(settings, Mapping):
-        raise ValueError(f"profile {profile_name!r} is missing from {path}")
-    return LLMClient(**dict(settings)), profile_name
+    settings = profile_entry(
+        path,
+        profile_name,
+        missing=f"profile {profile_name!r} is missing from {path}",
+    )
+    # A null field is an absent one, so the client applies its default.
+    present = {name: value for name, value in settings.items() if value is not None}
+    return LLMClient(**present), profile_name
 
 
 def _json_value(value: Any) -> Any:

@@ -201,6 +201,22 @@ contracts:
       root: contracts/policy-coverage
       lock: contracts/policy-coverage/CONTRACT.lock
 
+  # The producer owns the model-profile file's field table and the cases that
+  # say how each reader treats a profile. The consumer and orch each run the
+  # cases against their own reader.
+  - id: model-profile
+    authority:
+      repository: producer
+      root: data/contracts/model-profile
+      lock: data/contracts/model-profile/CONTRACT.lock
+    mirrors:
+      - repository: consumer
+        root: contracts/model-profile
+        lock: contracts/model-profile/CONTRACT.lock
+      - repository: orch
+        root: contracts/model-profile
+        lock: contracts/model-profile/CONTRACT.lock
+
   # The report kit sits inside the package so it is importable. The producer
   # mirrors it at src/asago_scenario_generator/report_kit; the consumer will
   # mirror it at src/asago_artifact_generator/report_kit.

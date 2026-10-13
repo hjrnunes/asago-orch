@@ -374,7 +374,12 @@ def test_empty_length_response_raises_typed_failure(monkeypatch) -> None:
 @pytest.mark.parametrize("nested", [True, False])
 def test_profile_file_builds_the_named_client(tmp_path, monkeypatch, nested) -> None:
     monkeypatch.setattr(model_runtime, "OpenAI", lambda **_: object())
-    profile = {"model": "gemma4-oc", "temperature": 0.1, "top_k": 40}
+    profile = {
+        "base_url": "http://model/v1",
+        "model": "gemma4-oc",
+        "temperature": 0.1,
+        "top_k": 40,
+    }
     document = {"profiles": {"judge": profile}} if nested else {"judge": profile}
     path = tmp_path / "profiles.yaml"
     path.write_text(json.dumps(document), encoding="utf-8")
