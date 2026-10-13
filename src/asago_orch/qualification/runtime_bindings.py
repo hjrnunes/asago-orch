@@ -12,6 +12,7 @@ MISSING_POLICIES = frozenset({"inconclusive", "stop"})
 _SLOT_RE = re.compile(r"\{\{([^{}]*)\}\}")
 _INDEX_SUFFIX = re.compile(r"\[\d+\]$")
 _SELECTOR_ROOTS = frozenset({"result", "value"})
+_SOURCE_ROOTS = {"supplied_input": "value", "setup_output": "result"}
 
 
 class BindingError(ValueError):
@@ -84,6 +85,7 @@ def validate_binding_declarations(
     for raw in declarations:
         binding = RuntimeBinding.from_dict(raw)
         _check_closed_fields(binding, names)
+        _check_selector_root(binding)
         schema = _source_schema(binding, inventory, runtime_contract)
         actual = _selected_type(binding, schema)
         if not _types_compatible(actual, binding.expected_type):
@@ -106,6 +108,23 @@ def _check_closed_fields(binding: RuntimeBinding, names: set[str]) -> None:
     if binding.on_missing not in MISSING_POLICIES:
         raise BindingError(
             f"binding on_missing is not closed: {binding.name}", code="binding_missing"
+        )
+
+
+def _check_selector_root(binding: RuntimeBinding) -> None:
+    """Reject a selector rooted at the other source kind's root.
+
+    ``resolve_bindings`` reads a supplied fact under ``value`` and a setup output
+    under ``result``, so the other root never resolves. An unknown root is left
+    to the undocumented-selector check.
+    """
+
+    root = binding.selector.split(".", 1)[0]
+    expected = _SOURCE_ROOTS[binding.source_kind]
+    if root in _SELECTOR_ROOTS and root != expected:
+        raise BindingError(
+            f"selector for binding {binding.name} must be rooted at {expected} for "
+            f"{binding.source_kind}, not {root}: {binding.selector}"
         )
 
 
