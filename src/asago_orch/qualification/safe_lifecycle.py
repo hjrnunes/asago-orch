@@ -41,6 +41,7 @@ FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
+LOOPBACK_HOST = "127.0.0.1"
 
 
 @dataclass(frozen=True)
@@ -387,8 +388,12 @@ def _render_safe_gateway_config_values(
 
     selected_targets = _validated_safe_endpoints(gateway_port, target_ports)
 
-    config["server"] = dict(config.get("server") or {})
-    config["server"]["port"] = gateway_port
+    # OGX binds every interface when `server.host` is unset.
+    config["server"] = {
+        **(config.get("server") or {}),
+        "port": gateway_port,
+        "host": LOOPBACK_HOST,
+    }
 
     connectors = config.get("connectors")
     if not isinstance(connectors, list):
