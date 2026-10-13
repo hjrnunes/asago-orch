@@ -146,6 +146,32 @@ def test_a_selector_rooted_elsewhere_is_undocumented_before_any_array_step() -> 
     )
 
 
+@pytest.mark.parametrize(
+    ("overrides", "selector", "message"),
+    [
+        (
+            {},
+            "value.order.id",
+            "must be rooted at result for setup_output, not value: value.order.id",
+        ),
+        (
+            {"source_kind": "supplied_input", "source_ref": "facts:customer"},
+            "result",
+            "must be rooted at value for supplied_input, not result: result",
+        ),
+    ],
+)
+def test_a_selector_rooted_for_the_other_source_kind_is_rejected(
+    overrides: dict[str, Any], selector: str, message: str
+) -> None:
+    # resolve_bindings reads only the root of the binding's own source kind.
+    with pytest.raises(BindingError) as error:
+        _validate(_binding(selector, "string", **overrides))
+
+    assert str(error.value) == f"selector for binding bound {message}"
+    assert error.value.code == "binding_invalid"
+
+
 def test_selector_type_must_match_the_expected_type() -> None:
     with pytest.raises(BindingError) as error:
         _validate(_binding("result.order.id", "integer"))
