@@ -24,6 +24,39 @@ first when `generation_capture/adapter-receipt.json` reports a failed
 generation or `incomplete` with `max_iterations_exceeded`.
 A SIGTERM to the launcher unwinds through the same cleanup.
 
+### Listeners and ports
+
+Every listener the launcher starts binds `127.0.0.1`:
+
+| Listener | Bind | Port source |
+| --- | --- | --- |
+| Gateway (`ogx run`) | `server.host: 127.0.0.1` in the rendered `runtime_state/gateway-safe.yaml`; OGX binds every interface when the key is missing | `select_free_port` |
+| Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
+| Twin target | `--host 127.0.0.1` | `select_free_port` |
+| MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | The OS assigns the port at bind, so no race |
+| `midojo-serve` (MiDojo) | `--host 127.0.0.1`, required by `midojo_entry` | `select_free_port`, shared with the sink |
+
+`select_free_port` picks a random port from 20000-32767, below the OS ephemeral
+range (macOS takes outgoing source ports from 49152-65535), and checks each
+candidate with `port_is_available` against the ports the run already uses. A
+busy client on the machine cannot then hold the port between the check and the
+service's bind.
+
+Another process can still take a chosen port before the service binds. When the
+gateway or the target exits because of that, the launcher starts it again on a
+fresh port. It detects the conflict from the service's own exit and its
+`service.log` (the text "address already in use", written by that start), never
+from a timeout, and it stops what the attempt had started first (a target
+conflict restarts the gateway too, because the gateway configuration names the
+target port). Each service gets at most three starts; the third conflict ends
+the item with the failure the service would have reported. Each extra start
+of a service adds `asago-orch: restart <n> of <service> on port <port>` to its
+`service.log`. The receipt keeps its shape and records the ports the services
+ended on in `live_dispatch.target`, `live_dispatch.route` and
+`launcher_controls.ports`. The proxy and the capture follow a moved target port.
+`midojo-serve` starts inside the tool run, after the sink and the bundle name
+its port, so a conflict there is not restarted.
+
 ## Command templates
 
 `config/projects.yaml` resolves `{orch-python}` to the orch interpreter. The
