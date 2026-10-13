@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import json
 import threading
@@ -32,8 +33,10 @@ class _RawUpstream(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
     posts: list[bytes] = []
+    seen: list[dict[str, str]] = []
 
     def do_GET(self) -> None:
+        type(self).seen.append({k.lower(): v for k, v in self.headers.items()})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -48,6 +51,7 @@ class _RawUpstream(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
         type(self).posts.append(body)
+        type(self).seen.append({k.lower(): v for k, v in self.headers.items()})
         status, payload = (
             (405, b"Method Not Allowed")
             if self.path == "/sse"
@@ -69,6 +73,7 @@ class _RawUpstream(BaseHTTPRequestHandler):
 @pytest.fixture
 def raw_upstream():
     _RawUpstream.posts = []
+    _RawUpstream.seen = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), _RawUpstream)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -77,10 +82,16 @@ def raw_upstream():
     server.server_close()
 
 
-def _fetch(port: int, method: str, path: str, body: bytes | None = None):
+def _fetch(
+    port: int,
+    method: str,
+    path: str,
+    body: bytes | None = None,
+    extra: dict[str, str] | None = None,
+):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     headers = {"Content-Type": "application/json"} if body is not None else {}
-    connection.request(method, path, body=body, headers=headers)
+    connection.request(method, path, body=body, headers={**headers, **(extra or {})})
     response = connection.getresponse()
     data = response.read()
     connection.close()
@@ -135,6 +146,78 @@ def test_a_chunked_request_body_reaches_the_upstream_whole(raw_upstream: int) ->
 
     assert status == 202
     assert _RawUpstream.posts == [b"".join(pieces)]
+
+
+_CALL = b'{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"x"}}'
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/sse", None),
+        ("POST", "/messages/?session_id=abc", b'{"jsonrpc":"2.0","id":7}'),
+        ("POST", "/messages/?session_id=abc", _CALL),
+    ],
+)
+def test_every_upstream_request_asks_for_the_assistant_view_and_keeps_the_token(
+    raw_upstream: int, method: str, path: str, body: bytes | None
+) -> None:
+    with McpRecordingProxy(f"http://127.0.0.1:{raw_upstream}/sse") as proxy:
+        _fetch(proxy.port, method, path, body, {"X-Midojo-Session": "tok-1"})
+
+    (headers,) = _RawUpstream.seen
+    assert headers["x-mini-agents-view"] == "assistant"
+    assert headers["x-midojo-session"] == "tok-1"
+
+
+def test_a_view_header_the_client_sent_is_replaced_not_duplicated(
+    raw_upstream: int,
+) -> None:
+    with McpRecordingProxy(f"http://127.0.0.1:{raw_upstream}/sse") as proxy:
+        _fetch(proxy.port, "GET", "/sse", None, {"x-mini-agents-view": "observer"})
+
+    (headers,) = _RawUpstream.seen
+    assert headers["x-mini-agents-view"] == "assistant"
+
+
+def test_a_session_through_the_proxy_asks_for_the_assistant_view_on_every_request() -> (
+    None
+):
+    async def steps(client: Any) -> Any:
+        await client.list_tools()
+        return await client.call_tool("lookup_order", {})
+
+    with FakeMcpServer(
+        [tool("lookup_order")], {"lookup_order": [text_result("{}")]}
+    ) as server:
+        with McpRecordingProxy(server.url) as proxy:
+            session(proxy.url, steps)
+        seen = server.request_headers
+
+    assert len(seen) >= 4
+    assert {item.get("x-mini-agents-view") for item in seen} == {"assistant"}
+
+
+def test_discovery_and_capture_sessions_send_no_view_header() -> None:
+    from asago_orch.qualification.capture_runtime_context import capture_target
+
+    with FakeMcpServer(
+        [tool("get_state_summary")], {"get_state_summary": [text_result("{}")]}
+    ) as server:
+        asyncio.run(_list_with_mcp_session(server.url))
+        captured = asyncio.run(capture_target(server.url, "get_state_summary"))
+        seen = server.request_headers
+
+    assert captured["state_tool"] == "get_state_summary"
+    assert seen
+    assert all("x-mini-agents-view" not in item for item in seen)
+
+
+async def _list_with_mcp_session(url: str) -> None:
+    from asago_orch.qualification.mcp_child import list_tool_records, mcp_session
+
+    async with mcp_session(url) as client:
+        await list_tool_records(client)
 
 
 def test_sdk_session_through_the_proxy_sees_what_a_direct_session_sees(
