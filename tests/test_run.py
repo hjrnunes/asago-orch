@@ -2296,10 +2296,37 @@ def test_a_finalize_command_that_names_gold_never_runs(
     RunRunner(config, run).execute(to_stage="author")
 
     author = run.stage("author")
-    assert author.status == "failed"
+    assert author.status == "blocked"
     assert "gold" in author.failure["detail"]
     assert not (run.stage_output_dir("author") / "report").exists()
     assert not (run.stage_dir("author") / "finalize.log").exists()
+
+
+def test_a_finalize_command_that_reaches_gold_blocks_before_the_first_item(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(tmp_path, finalize_exit=0)
+    path = tmp_path / "config" / "projects.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    author_stage = next(s for s in document["stages"] if s["id"] == "author")
+    author_stage["foreach"]["finalize"].append(str(config.gold_dir))
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(path)
+    run = _ledger(config, tmp_path)
+
+    planned = RunRunner(config, run).plan(to_stage="author")
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert planned[-1].status == "blocked"
+    assert planned[-1].failure["kind"] == "gold_leak"
+    assert result.blocked == ("author",)
+    author = run.stage("author")
+    assert author.status == "blocked"
+    assert author.failure["kind"] == "gold_leak"
+    assert author.failure["detail"] == (
+        "stage 'author' cannot access the configured gold directory"
+    )
+    assert not (run.stage_dir("author") / "items").exists()
 
 
 def test_a_failed_finalize_leaves_the_stage_partial_with_its_items(
