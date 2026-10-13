@@ -152,6 +152,38 @@ class PortInUseError(RuntimeError):
         super().__init__(self.reason)
 
 
+class ServiceBindConflict(RuntimeError):
+    """Raised when a service exited because another process held its port.
+
+    ``__cause__`` is the failure the launcher would have reported without
+    the conflict check.
+    """
+
+    def __init__(self, service: str, port: int) -> None:
+        self.service = service
+        self.port = port
+        self.reason = f"bind_conflict:{service}:{port}"
+        super().__init__(self.reason)
+
+
+def bind_conflict_in_log(log_path: Path, offset: int = 0) -> bool:
+    """Return whether a service log, from ``offset`` on, reports a taken port."""
+
+    try:
+        content = Path(log_path).read_bytes()[offset:]
+    except OSError:
+        return False
+    return b"address already in use" in content.lower()
+
+
+def append_service_log_line(log_path: Path, line: str) -> None:
+    """Append one launcher line to the private (0600) service log."""
+
+    handle = _open_service_log(log_path)
+    with handle:
+        handle.write(f"{line}\n".encode())
+
+
 def validate_port(port: int, *, label: str = "port") -> int:
     """Validate one TCP port number without applying the safe-port policy."""
 
@@ -1032,8 +1064,11 @@ __all__ = [
     "UNSAFE_TARGET_PORTS",
     "UNSAFE_PORTS",
     "SafeService",
+    "ServiceBindConflict",
     "TargetTopology",
+    "append_service_log_line",
     "assert_safe_service",
+    "bind_conflict_in_log",
     "build_safe_gateway_config",
     "capture_process_identity",
     "cleanup_captured_identities",
