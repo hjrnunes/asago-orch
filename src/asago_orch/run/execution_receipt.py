@@ -407,6 +407,14 @@ def _gateway_error(package_dir: Path) -> str | None:
     return f"generation_failed:gateway_status_{failing[-1]}" if failing else None
 
 
+def _take_adapter_failure(document: dict[str, Any], parsed: Mapping[str, Any]) -> None:
+    if document["execution_status"] == "completed" and (
+        parsed.get("execution_status") == "failed"
+    ):
+        document["execution_status"] = "failed"
+        document["incomplete_reason"] = _text(parsed.get("incomplete_reason"))
+
+
 def compose(
     parsed: Mapping[str, Any],
     frozen: Mapping[str, Any],
@@ -419,12 +427,16 @@ def compose(
     The adapter's receipt (``parsed``, written in ``parsed_dir``) supplies the
     tool, bundle, target, attempts, and native files; the launcher's receipt
     (``frozen``) supplies the execution status and incomplete reason, as the
-    launcher alone knows lifecycle, setup, and cleanup. A failed attempt
+    launcher alone knows lifecycle, setup, and cleanup. The adapter's parse
+    alone reads the boundary records, so a run the launcher completed but the
+    adapter failed (a MiDojo call that missed the control plane reads
+    ``sink_failed``) takes the adapter's status and reason. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
     the launcher's runtime failure.
     """
 
     document = project(frozen, package_dir)
+    _take_adapter_failure(document, parsed)
     attempts = [
         dict(attempt) for attempt in _list(parsed.get("attempts")) if _mapping(attempt)
     ]
