@@ -23,6 +23,7 @@ import fake_garak
 import pytest
 from artifact_package_builder import V3, write_artifact_package
 from fake_adapter import FakeAdapter
+from fake_midojo import FakeMidojoAdapter
 from fake_tool_entry import _NO_SERVER, FakeEntry
 
 from asago_orch.qualification import (
@@ -39,6 +40,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     GenerationRequest,
 )
 from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
+from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_entry import register_entry
 from asago_orch.qualification.tool_evidence import ToolRunFailed
@@ -1837,6 +1839,43 @@ def test_a_run_that_never_reached_the_tool_is_projected_for_that_tool(
         "adapter_revision": None,
     }
     assert written["incomplete_reason"] == "tool_not_ready"
+
+
+def test_a_midojo_call_that_missed_the_control_plane_fails_the_execution_receipt(
+    tmp_path: Path,
+) -> None:
+    capture = _capture(tmp_path)
+    capture.entry = MidojoEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
+        tool_python=Path(sys.executable),
+        tool_revision="m" * 40,
+        adapter_revision="a1",
+        work=capture.capture_dir,
+        runner=FakeMidojoAdapter(),
+    )
+    capture.parsed = {"execution_status": "completed"}
+    run_dir = capture.capture_dir.parent
+    (run_dir / "mcp_capture" / "calls.jsonl").write_text(
+        json.dumps({"sequence": 1, "sink": "ok"})
+        + "\n"
+        + json.dumps({"sequence": 2, "sink": "failed"})
+        + "\n"
+    )
+    receipt = {
+        "status": "completed",
+        "runtime_status": "completed",
+        "package_digest": "a" * 64,
+        "service_revisions": {"midojo": "m" * 40},
+    }
+
+    fresh.finish_package(run_dir, receipt, capture, status="completed")
+
+    written = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert (written["execution_status"], written["incomplete_reason"]) == (
+        "failed",
+        "sink_failed",
+    )
+    assert written["tool"]["id"] == "midojo"
 
 
 def test_a_nonzero_garak_exit_fails_the_generation(
