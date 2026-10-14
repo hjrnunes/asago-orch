@@ -386,12 +386,17 @@ class McpRecordingProxy(LoopbackService):
 
     def __init__(self, upstream_url: str, sink: CallSink | None = None) -> None:
         super().__init__()
-        self.upstream_host, self.upstream_port = loopback_address(upstream_url)
-        self.upstream_netloc = f"{self.upstream_host}:{self.upstream_port}"
-        self.path = urlsplit(upstream_url).path or "/"
+        self.retarget(upstream_url)
         self.recorder = McpCallRecorder(sink)
         self._lock = threading.Lock()
         self._open: set[http.client.HTTPConnection] = set()
+
+    def retarget(self, upstream_url: str) -> None:
+        """Forward to ``upstream_url``'s server from the next connection on."""
+
+        self.upstream_host, self.upstream_port = loopback_address(upstream_url)
+        self.upstream_netloc = f"{self.upstream_host}:{self.upstream_port}"
+        self.path = urlsplit(upstream_url).path or "/"
 
     @property
     def url(self) -> str:

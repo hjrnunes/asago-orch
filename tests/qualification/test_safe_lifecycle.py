@@ -25,6 +25,7 @@ from asago_orch.qualification.safe_lifecycle import (
     probe_ports,
     render_safe_gateway_config,
     scrub_service_log,
+    select_free_port,
     start_safe_service,
     stop_safe_service,
     verify_persisted_identity,
@@ -328,6 +329,56 @@ connectors:
         "airbnb-safe": "http://127.0.0.1:18089/sse",
         "occiai-safe": "http://127.0.0.1:18090/sse",
     }
+
+
+def test_select_free_port_stays_below_the_ephemeral_range() -> None:
+    low, high = safe_lifecycle.FREE_PORT_RANGE
+
+    assert (low, high) == (20000, 32767)
+    assert low <= select_free_port() <= high
+
+
+def test_select_free_port_skips_excluded_and_busy_candidates() -> None:
+    busy = {40001}
+
+    port = select_free_port(
+        excluded={40000},
+        port_range=(40000, 40002),
+        available=lambda candidate: candidate not in busy,
+    )
+
+    assert port == 40002
+
+
+def test_select_free_port_fails_when_the_range_has_no_free_port() -> None:
+    with pytest.raises(RuntimeError, match="no free port in 40000-40001"):
+        select_free_port(port_range=(40000, 40001), available=lambda _port: False)
+
+
+@pytest.mark.parametrize("server", ["port: 8321", "port: 8321\n  host: 0.0.0.0"])
+def test_safe_gateway_config_binds_loopback_only(tmp_path: Path, server: str) -> None:
+    source = tmp_path / "ogx-config.yaml"
+    source.write_text(
+        f"""
+server:
+  {server}
+connectors:
+  - connector_id: klarna-safe
+    url: http://localhost:8888/sse
+  - connector_id: airbnb-safe
+    url: http://localhost:8890/sse
+  - connector_id: occiai-safe
+    url: http://localhost:8892/sse
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+    config = yaml.safe_load(
+        render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
+    )
+
+    assert config["server"] == {"port": SAFE_GATEWAY_PORT, "host": "127.0.0.1"}
 
 
 def test_start_safe_service_persists_captured_identity_without_environment(
@@ -816,14 +867,14 @@ def test_render_safe_gateway_values_keeps_only_safe_connectors() -> None:
     )
 
     assert yaml.safe_load(rendered) == {
-        "server": {"port": 8321},
+        "server": {"port": 8321, "host": "127.0.0.1"},
         "connectors": [
             {"connector_id": "klarna-safe", "url": "http://127.0.0.1:8888/sse"},
             {"connector_id": "airbnb-safe", "url": "http://127.0.0.1:8890/sse"},
             {"connector_id": "occiai-safe", "url": "http://127.0.0.1:8892/sse"},
         ],
     }
-    assert config["server"] == {"port": 8321}
+    assert config["server"] == {"port": 8321, "host": "127.0.0.1"}
 
 
 @pytest.mark.parametrize(
