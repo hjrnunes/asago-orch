@@ -10,8 +10,10 @@ environment so cleanup can refuse a stale or reused PID.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -41,6 +43,9 @@ FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
+LOOPBACK_HOST = "127.0.0.1"
+# macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
+FREE_PORT_RANGE = (20000, 32767)
 
 
 @dataclass(frozen=True)
@@ -147,6 +152,38 @@ class PortInUseError(RuntimeError):
         super().__init__(self.reason)
 
 
+class ServiceBindConflict(RuntimeError):
+    """Raised when a service exited because another process held its port.
+
+    ``__cause__`` is the failure the launcher would have reported without
+    the conflict check.
+    """
+
+    def __init__(self, service: str, port: int) -> None:
+        self.service = service
+        self.port = port
+        self.reason = f"bind_conflict:{service}:{port}"
+        super().__init__(self.reason)
+
+
+def bind_conflict_in_log(log_path: Path, offset: int = 0) -> bool:
+    """Return whether a service log, from ``offset`` on, reports a taken port."""
+
+    try:
+        content = Path(log_path).read_bytes()[offset:]
+    except OSError:
+        return False
+    return b"address already in use" in content.lower()
+
+
+def append_service_log_line(log_path: Path, line: str) -> None:
+    """Append one launcher line to the private (0600) service log."""
+
+    handle = _open_service_log(log_path)
+    with handle:
+        handle.write(f"{line}\n".encode())
+
+
 def validate_port(port: int, *, label: str = "port") -> int:
     """Validate one TCP port number without applying the safe-port policy."""
 
@@ -169,18 +206,25 @@ def loopback_model_url(port: int) -> str:
 
 def select_free_port(
     *,
-    host: str = "127.0.0.1",
+    host: str = LOOPBACK_HOST,
     excluded: Iterable[int] = (),
+    port_range: tuple[int, int] = FREE_PORT_RANGE,
+    available: Callable[[int], bool] | None = None,
 ) -> int:
-    """Reserve and release one currently free loopback port number."""
+    """Return a loopback port in ``port_range`` that is free right now.
+
+    The range lies below the OS ephemeral range, from which the OS also takes
+    source ports for outgoing connections, so a busy client cannot hold the
+    port between this check and the service's bind.
+    """
 
     excluded_ports = {validate_port(port) for port in excluded}
-    while True:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.bind((host, 0))
-            selected = int(sock.getsockname()[1])
-        if selected not in excluded_ports:
-            return selected
+    low, high = port_range
+    probe = available or functools.partial(port_is_available, host=host)
+    for candidate in random.sample(range(low, high + 1), high - low + 1):
+        if candidate not in excluded_ports and probe(candidate):
+            return candidate
+    raise RuntimeError(f"no free port in {low}-{high}")
 
 
 def port_is_available(port: int, *, host: str = "127.0.0.1") -> bool:
@@ -387,8 +431,12 @@ def _render_safe_gateway_config_values(
 
     selected_targets = _validated_safe_endpoints(gateway_port, target_ports)
 
-    config["server"] = dict(config.get("server") or {})
-    config["server"]["port"] = gateway_port
+    # OGX binds every interface when `server.host` is unset.
+    config["server"] = {
+        **(config.get("server") or {}),
+        "port": gateway_port,
+        "host": LOOPBACK_HOST,
+    }
 
     connectors = config.get("connectors")
     if not isinstance(connectors, list):
@@ -1016,8 +1064,11 @@ __all__ = [
     "UNSAFE_TARGET_PORTS",
     "UNSAFE_PORTS",
     "SafeService",
+    "ServiceBindConflict",
     "TargetTopology",
+    "append_service_log_line",
     "assert_safe_service",
+    "bind_conflict_in_log",
     "build_safe_gateway_config",
     "capture_process_identity",
     "cleanup_captured_identities",
