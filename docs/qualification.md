@@ -244,10 +244,14 @@ service, the model relay, is described under [Model requests](#model-requests)),
 and it stops them after the safe lifecycle has cleaned up:
 
 - The MCP recording proxy forwards the legacy SSE transport (the `GET /sse`
-  stream and the `POST /messages/` calls) to the target unchanged. The
+  stream and the `POST /messages/` calls) to the target unchanged, except
+  that every upstream request carries `X-Mini-Agents-View: assistant`, which
+  makes a mini-agents server leave its state-observer tool out of `tools/list`
+  (a call by name still succeeds). The
   generation request's MCP tool block names the proxy's `server_url`, so the
-  gateway reaches the target through the proxy. Seeding operations and the
-  `request.target_url` field still name the target directly.
+  gateway reaches the target through the proxy. Seeding operations, discovery,
+  capture, and the `request.target_url` field still name the target directly
+  and send no such header.
 - The judge proxy serves OpenAI-compatible chat completions. Garak's judge
   client receives the proxy's URL and the placeholder key
   `asago-judge-proxy-placeholder` (`OPENAICOMPATIBLE_API_KEY`); the proxy

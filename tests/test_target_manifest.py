@@ -463,7 +463,7 @@ def test_the_shipped_lists_agree_with_the_mirrored_manifest() -> None:
     assert [f.text for f in findings] == [
         "target operations: airbnb 9 exposed (5 read-only, 4 mutating)",
         "target operations: klarna 7 exposed (4 read-only, 3 mutating)",
-        "target operations: occiai 9 exposed (4 read-only, 5 mutating)",
+        "target operations: occiai 10 exposed (5 read-only, 5 mutating)",
     ]
 
 

@@ -52,6 +52,7 @@ class FakeMcpServer:
         self.tools = tools
         self.script = {name: list(results) for name, results in script.items()}
         self.received: list[tuple[str, dict[str, Any]]] = []
+        self.request_headers: list[dict[str, str]] = []
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._socket.bind(("127.0.0.1", port))
@@ -64,7 +65,7 @@ class FakeMcpServer:
             target=self._server.run, kwargs={"sockets": [self._socket]}, daemon=True
         )
 
-    def _app(self) -> Starlette:
+    def _app(self) -> Any:
         server: Server = Server("fake-target")
 
         @server.list_tools()
@@ -87,12 +88,24 @@ class FakeMcpServer:
                 await server.run(read, write, server.create_initialization_options())
             return Response()
 
-        return Starlette(
+        app = Starlette(
             routes=[
                 Route("/sse", endpoint=handle_sse, methods=["GET"]),
                 Mount("/messages/", app=transport.handle_post_message),
             ]
         )
+
+        async def recording(scope: Any, receive: Any, send: Any) -> None:
+            if scope["type"] == "http":
+                self.request_headers.append(
+                    {
+                        name.decode("latin-1").lower(): value.decode("latin-1")
+                        for name, value in scope["headers"]
+                    }
+                )
+            await app(scope, receive, send)
+
+        return recording
 
     def __enter__(self) -> FakeMcpServer:
         self._thread.start()
