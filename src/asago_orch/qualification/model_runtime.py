@@ -21,6 +21,13 @@ _T = TypeVar("_T", bound=BaseModel)
 RETRY_DELAY_SECONDS = 1.0
 _sleep = time.sleep
 _TRANSPORT_ERROR = "transport_error"
+# The loaded value of an absent field, from the model-profile contract's table.
+DEFAULT_TIMEOUT_SECONDS = 600
+DEFAULT_STRICT_JSON_SCHEMA = False
+
+
+def _defaulted(value: Any, default: Any) -> Any:
+    return default if value is None else value
 
 
 class LLMResponseError(RuntimeError):
@@ -70,12 +77,14 @@ class LLMClient:
         self.seed = settings.get("seed")
         self.enable_thinking = settings.get("enable_thinking")
         self.use_guided_decoding = bool(settings.get("use_guided_decoding", False))
-        self.timeout = settings.get("timeout")
+        self.timeout = _defaulted(settings.get("timeout"), DEFAULT_TIMEOUT_SECONDS)
         self.reasoning_effort = settings.get("reasoning_effort")
         self.service_tier = settings.get("service_tier")
         self.service_tier_fallback = settings.get("service_tier_fallback")
         self.sampling_controls = bool(settings.get("sampling_controls", True))
-        self.strict_json_schema = bool(settings.get("strict_json_schema", False))
+        self.strict_json_schema = bool(
+            _defaulted(settings.get("strict_json_schema"), DEFAULT_STRICT_JSON_SCHEMA)
+        )
         self.json_schema_strict = bool(settings.get("json_schema_strict", True))
         self.headers = settings.get("headers")
         self._client = OpenAI(

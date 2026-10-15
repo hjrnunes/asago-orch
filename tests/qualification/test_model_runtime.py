@@ -244,6 +244,30 @@ def test_reasoning_profile_uses_top_level_controls_and_strict_schema(
     assert result.request_controls["service_tier_fallback_used"] is False
 
 
+def test_a_client_without_a_timeout_or_strict_json_schema_applies_the_defaults(
+    monkeypatch,
+) -> None:
+    built: list[dict[str, Any]] = []
+
+    def fake_openai(**options: Any) -> Any:
+        built.append(options)
+        return _FakeOpenAI(_FakeCompletions(_response("ok")))
+
+    monkeypatch.setattr(model_runtime, "OpenAI", fake_openai)
+
+    client = model_runtime.LLMClient(base_url="https://api.openai.com/v1", model="m")
+    unset = model_runtime.LLMClient(
+        base_url="https://api.openai.com/v1",
+        model="m",
+        timeout=None,
+        strict_json_schema=None,
+    )
+
+    for each in (client, unset):
+        assert (each.timeout, each.strict_json_schema) == (600, False)
+    assert [options["timeout"] for options in built] == [600, 600]
+
+
 def test_sampling_controls_false_omits_every_sampling_parameter(monkeypatch) -> None:
     completions = _FakeCompletions(_response("ok"))
     monkeypatch.setattr(
