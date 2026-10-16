@@ -144,7 +144,7 @@ the launcher runs it as a subprocess, and everything lands in
    judge proxy URL, judge model, runtime facts, and `judge_turns`), then
    `asago-bundle-garak instantiate template/ --values values.json --out
    bundle/` fills the template.
-3. The launcher runs the bundle's `entrypoint` (`python -m garak --config
+3. The phase runner runs the bundle's `entrypoint` (`python -m garak --config
    bundle/run.yaml ...`) with the pinned Garak interpreter in place of
    `{tool_python}`. Garak's stdout and stderr go to `garak-stdout.bin` and
    `garak-stderr.bin`, its log to `garak.log`, and its exit code to
@@ -215,16 +215,18 @@ always written; `service_port` is written only when a tool requires it, and
 the launcher refuses any other name. `tests/qualification/tool_entry_conformance.py`
 holds the conformance checks that every entry must pass.
 
-The phase runner (`tool_runner.run_tool`) runs an entry's phases:
+The phase runner (`tool_runner.run_tool`) runs every entry's phases, Garak's
+single `run` phase included:
 
-1. A tool that offers its own `generate` (Garak) runs unchanged.
-2. Otherwise the runner starts the `serve` phase in its own session, capturing
-   `<stem>-stdout.bin`, `<stem>-stderr.bin`, and `<stem>-status.json`.
-3. It polls the `HttpReady` URL until it answers or its timeout passes. A
+1. The runner starts the `serve` phase, when the entry has one, in its own
+   session, capturing `<stem>-stdout.bin`, `<stem>-stderr.bin`, and
+   `<stem>-status.json`.
+2. It polls the `HttpReady` URL until it answers or its timeout passes. A
    server that never answers, or exits first, ends the run with
    `tool_not_ready` and the `run` phase never starts.
-4. It runs the `run` phase with its timeout; a timeout records exit code -1.
-5. It stops the `serve` process group (SIGTERM, then SIGKILL after 5 seconds)
+3. It runs the `run` phase with its timeout and the same three capture files;
+   a timeout records exit code -1. Garak's phase uses the stem `garak`.
+4. It stops the `serve` process group (SIGTERM, then SIGKILL after 5 seconds)
    on every path, then lists the native files that exist and those that are
    missing.
 

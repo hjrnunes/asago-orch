@@ -47,17 +47,18 @@ TEMPLATE = "template"
 VALUES = "values.json"
 BUNDLE = "bundle"
 BUNDLE_MANIFEST = "bundle.json"
-GARAK_STDOUT = "garak-stdout.bin"
-GARAK_STDERR = "garak-stderr.bin"
+GARAK_CAPTURE = "garak"
+GARAK_STDOUT = f"{GARAK_CAPTURE}-stdout.bin"
+GARAK_STDERR = f"{GARAK_CAPTURE}-stderr.bin"
 GARAK_LOG = "garak.log"
-GARAK_STATUS = "garak-status.json"
+GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
 ADAPTER_TIMEOUT_SECONDS = 120.0
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
 def run_command(argv: list[str], **options: Any) -> subprocess.CompletedProcess:
-    """Run one adapter or Garak command; tests replace this function."""
+    """Run one adapter command; tests replace this function."""
 
     return subprocess.run(argv, **options)  # noqa: S603 - argv, never a shell
 
@@ -198,7 +199,7 @@ class GarakEntry(BundleEntry):
                 cwd=self.bundle_dir,
                 ready=None,
                 timeout_s=self.run_timeout_s,
-                capture="garak",
+                capture=GARAK_CAPTURE,
             )
         ]
 
@@ -232,36 +233,6 @@ class GarakEntry(BundleEntry):
             "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
             "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
         }
-
-    def generate(self, *, environment: dict[str, str], timeout: float) -> int:
-        """Run the bundle's entrypoint; return Garak's exit code.
-
-        Garak's stdout and stderr land in the work directory. A run that
-        outlives ``timeout`` is stopped and reported as exit code -1.
-        """
-
-        argv = entrypoint(self.bundle_dir, self.tool_python)
-        stdout = self.work / GARAK_STDOUT
-        stderr = self.work / GARAK_STDERR
-        with stdout.open("wb") as out, stderr.open("wb") as err:
-            try:
-                completed = self._run(
-                    argv,
-                    cwd=self.bundle_dir,
-                    env=environment,
-                    stdout=out,
-                    stderr=err,
-                    timeout=timeout,
-                    check=False,
-                )
-                returncode = completed.returncode
-            except subprocess.TimeoutExpired:
-                returncode = -1
-        status = {"argv": argv, "returncode": returncode, "timeout_seconds": timeout}
-        (self.work / GARAK_STATUS).write_text(
-            json.dumps(status, indent=2) + "\n", encoding="utf-8"
-        )
-        return returncode
 
 
 def _manifest(bundle: Path) -> dict[str, Any]:

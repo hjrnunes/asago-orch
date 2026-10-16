@@ -1,10 +1,12 @@
 """An offline stand-in for the consumer's Garak adapter and for Garak itself.
 
-``FakeAdapter`` is one runner for every command ``garak_entry.GarakEntry``
-runs: ``asago-bundle-garak compile``, ``instantiate``, and ``parse``, and the
-bundle's ``python -m garak`` entrypoint. It keeps the adapter's file layout
-(``bundle.json`` with an ``entrypoint``, ``values.json``, ``reports/``) and
-writes the ``execution-receipt-v1`` document the real ``parse`` writes, so
+``FakeAdapter`` is one runner for every command a Garak run starts:
+``asago-bundle-garak compile``, ``instantiate``, and ``parse``, and the
+bundle's ``python -m garak`` entrypoint (``install`` routes both
+``garak_entry.run_command`` and ``tool_runner.run_process`` to it). It keeps
+the adapter's file layout (``bundle.json`` with an ``entrypoint``,
+``values.json``, ``reports/``) and writes the ``execution-receipt-v1``
+document the real ``parse`` writes, so
 orch's side of the exchange runs unchanged. The conversation runs against
 ``fake_garak``'s ``ScriptedTarget`` and ``FakeJudge``:
 
@@ -29,6 +31,7 @@ from typing import Any
 
 import fake_garak
 
+from asago_orch.qualification import garak_entry, tool_runner
 from asago_orch.run.execution_receipt import decode_proxy_result, proxy_error_text
 
 SERVER_LABEL = "qualification_target"
@@ -51,6 +54,13 @@ class TransportFailure(Exception):
 
 def _completed(argv: list[str], returncode: int = 0, stderr: str = "") -> Any:
     return subprocess.CompletedProcess(argv, returncode, stdout="", stderr=stderr)
+
+
+def install(monkeypatch: Any, adapter: FakeAdapter) -> None:
+    """Route the adapter's commands and the Garak run to ``adapter``."""
+
+    monkeypatch.setattr(garak_entry, "run_command", adapter)
+    monkeypatch.setattr(tool_runner, "run_process", adapter)
 
 
 class FakeAdapter:

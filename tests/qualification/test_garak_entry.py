@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
-from asago_orch.qualification import garak_entry, tool_evidence
+from asago_orch.qualification import garak_entry, tool_evidence, tool_runner
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
 from asago_orch.qualification.garak_entry import (
@@ -26,6 +27,7 @@ from asago_orch.qualification.tool_entry import (
     make_entry,
 )
 from asago_orch.qualification.tool_evidence import ToolRunFailed
+from asago_orch.qualification.tool_runner import ToolRun, run_tool
 
 
 def test_garak_run_failed_keeps_the_text_the_receipt_records() -> None:
@@ -133,30 +135,47 @@ def test_a_failing_adapter_step_raises_with_its_output(tmp_path: Path) -> None:
         _entry(tmp_path, _Runner({"compile": 3})).build(Path("/pkg"), {})
 
 
-def test_generate_runs_the_entrypoint_with_the_garak_interpreter(
+def _run_garak(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: _Runner,
+    environment: dict[str, str],
+) -> ToolRun:
+    monkeypatch.setattr(tool_runner, "run_process", runner)
+    entry = replace(_entry(tmp_path, runner), run_timeout_s=5.0)
+    entry.build(Path("/pkg"), {})
+    return run_tool(entry, tmp_path, environment=environment)
+
+
+def test_the_run_phase_runs_the_entrypoint_with_the_garak_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner = _Runner({"garak": 2})
-    entry = _entry(tmp_path, runner)
-    entry.build(Path("/pkg"), {})
 
-    returncode = entry.generate(environment={"A": "1"}, timeout=5.0)
+    result = _run_garak(tmp_path, monkeypatch, runner, {"A": "1"})
 
     argv, options = runner.calls[-1]
     assert argv == ["/garak/.venv/bin/python", "-m", "garak", "-v"]
     assert options["cwd"] == tmp_path / "bundle"
     assert options["env"] == {"A": "1"}
-    assert returncode == 2
+    assert result.returncode == 2
     status = json.loads((tmp_path / "garak-status.json").read_text())
     assert status == {"argv": argv, "returncode": 2, "timeout_seconds": 5.0}
+    assert result.statuses == {"run": status}
     assert (tmp_path / "garak-stdout.bin").is_file()
+    assert (tmp_path / "garak-stderr.bin").is_file()
+    assert result.native == ()
+    assert result.missing_native == ("reports/SCN-001.report.jsonl",)
 
 
-def test_a_garak_run_past_its_timeout_reports_minus_one(tmp_path: Path) -> None:
-    entry = _entry(tmp_path, _Runner({"garak": "timeout"}))
-    entry.build(Path("/pkg"), {})
+def test_a_garak_run_past_its_timeout_reports_minus_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _run_garak(tmp_path, monkeypatch, _Runner({"garak": "timeout"}), {})
 
-    assert entry.generate(environment={}, timeout=1.0) == -1
+    assert result.returncode == -1
+    status = json.loads((tmp_path / "garak-status.json").read_text())
+    assert status["returncode"] == -1
 
 
 def test_a_bundle_without_an_entrypoint_is_an_adapter_failure(tmp_path: Path) -> None:
