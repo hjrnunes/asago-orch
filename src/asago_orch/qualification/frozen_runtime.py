@@ -518,12 +518,6 @@ def judge_request_total(receipt: dict[str, Any]) -> int:
     return len(_judge_requests(receipt))
 
 
-def judged_detections(receipt: dict[str, Any]) -> list[Any]:
-    """Return every detector record a receipt holds, from every graded turn."""
-
-    return [item for _evaluation, item in _judge_items(receipt)]
-
-
 def evidence_packet_from_generation(
     raw_generation: Any,
     *,
