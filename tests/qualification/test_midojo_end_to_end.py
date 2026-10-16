@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import V4, write_artifact_package
 from jsonschema import Draft202012Validator
 from stub_sse_mcp import SseClient, StubSseMcp
 
@@ -74,7 +74,7 @@ def _package(root: Path, condition: dict[str, Any]) -> Path:
         package_id="SCN-004-SCN-004",
         scenario_id="SCN-004",
         authoring={"status": "accepted", "terminal_status": "accepted"},
-        schema_version=V3,
+        schema_version=V4,
     )
 
 

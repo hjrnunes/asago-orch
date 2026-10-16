@@ -21,7 +21,7 @@ from typing import Any
 
 import fake_garak
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import V4, write_artifact_package
 from fake_adapter import FakeAdapter
 from fake_midojo import FakeMidojoAdapter
 from fake_tool_entry import _NO_SERVER, FakeEntry
@@ -139,7 +139,7 @@ def _package(
         scenario_id=scenario_id,
         authoring={"status": authoring_status, "max_retries": 0},
         creation_model={"model": "configured-private-authoring"},
-        schema_version=V3,
+        schema_version=V4,
     )
 
 
