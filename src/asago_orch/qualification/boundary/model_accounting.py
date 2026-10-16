@@ -12,6 +12,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from asago_orch.jsonl import jsonl_lines
+
 from .model_relay import (
     COMPLETION,
     GATEWAY_LEG,
@@ -36,7 +38,7 @@ def read_model_rows(run_dir: Path) -> list[dict[str, Any]]:
     except OSError:
         return []
     merged: dict[int, dict[str, Any]] = {}
-    for line in text.splitlines():
+    for line in jsonl_lines(text):
         try:
             fields = json.loads(line)
         except ValueError:

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.capture_runtime_context import (
     MAX_PLANNED_QUERIES,
     MAX_PLANNED_QUERY_CHARS,
@@ -629,7 +630,7 @@ def test_model_query_planner_uses_one_existing_safe_client_call_and_logs_it(tmp_
     assert [item.query for item in plan.queries] == ["refund"]
     assert len(client.calls) == 1
     entries = [
-        json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()
+        json.loads(line) for line in jsonl_lines((tmp_path / "calls.jsonl").read_text())
     ]
     assert len(entries) == 1
     assert entries[0]["stage"] == "qualification"

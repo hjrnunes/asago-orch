@@ -25,6 +25,7 @@ from artifact_package_builder import V4, write_artifact_package
 from jsonschema import Draft202012Validator
 from stub_sse_mcp import SseClient, StubSseMcp
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary.midojo_sink import MidojoSink
 from asago_orch.qualification.boundary.services import BoundaryServices
 from asago_orch.qualification.midojo_entry import MidojoEntry
@@ -233,7 +234,7 @@ SCRIPT = [
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in jsonl_lines(path.read_text())]
 
 
 def test_the_control_plane_holds_the_calls_in_the_order_the_proxy_recorded(

@@ -25,6 +25,7 @@ from asago_orch.beyond_gold.grouping import (
 from asago_orch.beyond_gold.inventory import dedupe, load_inventory
 from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 
 POISON = "POISON-GOLD-TEXT"
@@ -680,7 +681,7 @@ def _report(runs: Path, taxonomy: Path, out: Path, *run_dirs: Path) -> dict:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in jsonl_lines(path.read_text())]
 
 
 def test_the_report_writes_every_output_without_gold_text(
