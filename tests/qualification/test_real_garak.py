@@ -1,12 +1,11 @@
 """Run packages through the real Garak adapter and the real pinned Garak.
 
 The fakes in ``fake_adapter.py`` follow the adapter and Garak by hand. These
-tests run ``garak_entry.GarakEntry`` with the consumer's
-``asago-bundle-garak`` and the pinned Garak interpreter against a loopback
-server that scripts the gateway's Responses replies and the judge's chat
-completions, so the request bodies, error types, request counts, and the
-parsed receipt come from the real tools. They skip when either tool is
-absent.
+tests run ``garak_entry.GarakEntry`` through ``tool_runner.run_tool`` with the
+consumer's ``asago-bundle-garak`` and the pinned Garak interpreter against a
+loopback server that scripts the gateway's Responses replies and the judge's
+chat completions, so the request bodies, error types, request counts, and the
+parsed receipt come from the real tools. They skip when either tool is absent.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ from test_multi_turn import _TURNS, v4_package
 
 from asago_orch.qualification.garak_entry import GarakEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
+from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import adapter_values
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -162,6 +162,7 @@ def _run(
         tool_revision="test",
         adapter_revision=ADAPTER_REVISION,
         work=work,
+        run_timeout_s=300.0,
     )
     entry.build(
         package,
@@ -185,9 +186,9 @@ def _run(
         "GARAK_LOG_FILE": str(work / "garak.log"),
         **{k: v for k, v in os.environ.items() if k == "TMPDIR"},
     }
-    returncode = entry.generate(environment=environment, timeout=300.0)
+    result = run_tool(entry, work, environment=environment)
     return {
-        "returncode": returncode,
+        "returncode": result.returncode,
         "receipt": entry.parse(work / "receipt.json"),
         "gateway": _Scripted.bodies.get("gateway", []),
         "judge": _Scripted.bodies.get("judge", []),
