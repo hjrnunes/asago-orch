@@ -14,6 +14,7 @@ import pytest
 from fake_mcp_server import FakeMcpServer, session, text_result, tool
 from mcp import types
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary import mcp_proxy
 from asago_orch.qualification.boundary.mcp_proxy import (
     McpCallRecorder,
@@ -267,7 +268,7 @@ def test_sdk_session_through_the_proxy_sees_what_a_direct_session_sees(
     assert {c["session"] for c in calls} == {1}
     path = proxy.write_calls(tmp_path)
     assert path == tmp_path / "mcp_capture" / "calls.jsonl"
-    assert [json.loads(line) for line in path.read_text().splitlines()] == calls
+    assert [json.loads(line) for line in jsonl_lines(path.read_text())] == calls
     assert path.stat().st_mode & 0o777 == 0o600
 
 

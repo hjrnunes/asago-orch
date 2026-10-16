@@ -20,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.score.gold import LoadedGold
 
 SHINGLE_TOKENS = 8
@@ -102,7 +103,7 @@ def _parse(path: Path, raw: str) -> Any:
         if suffix in {".yaml", ".yml"}:
             return yaml.safe_load(raw)
         if suffix == ".jsonl":
-            return [json.loads(line) for line in raw.splitlines() if line.strip()]
+            return [json.loads(line) for line in jsonl_lines(raw)]
     except (json.JSONDecodeError, yaml.YAMLError, ValueError):
         return None
     return None
