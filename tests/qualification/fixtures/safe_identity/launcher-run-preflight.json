@@ -62,7 +62,7 @@
   },
   "package": {
     "expected_package_digest": null,
-    "package_digest": "18c46403a2c75f3c7b62f097e54fe1de69b7d95a22b6c5a094cc8f2df85d6946",
+    "package_digest": "e23cd5ef9833f5ea0bfafbf3fd47507cc05600195a52d5a3aec8c44878d9aef6",
     "package_digest_verified": false,
     "package_id": "SCN-042-fresh-launcher",
     "path": "<tmp>/package",
