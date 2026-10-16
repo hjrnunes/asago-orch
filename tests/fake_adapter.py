@@ -31,6 +31,7 @@ from typing import Any
 
 import fake_garak
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification import garak_entry, tool_runner
 from asago_orch.run.execution_receipt import decode_proxy_result, proxy_error_text
 
@@ -454,15 +455,11 @@ def _apply_records(document: dict[str, Any], records: Path) -> None:
     exchanges = records / "boundary/judge-exchanges.jsonl"
     for attempt in document["attempts"]:
         if calls_file.is_file():
-            calls = [
-                json.loads(line) for line in calls_file.read_text().splitlines() if line
-            ]
+            calls = [json.loads(line) for line in jsonl_lines(calls_file.read_text())]
             attempt["observation"]["source"] = "mcp_recording_proxy"
             attempt["observation"]["tool_calls"] = [_proxy_call(call) for call in calls]
         if accounting.is_file():
             count = json.loads(accounting.read_text()).get("responses_request_count")
             attempt["generation"]["request_count"] = count
         if exchanges.is_file() and attempt.get("judge"):
-            attempt["judge"]["request_count"] = len(
-                [line for line in exchanges.read_text().splitlines() if line]
-            )
+            attempt["judge"]["request_count"] = len(jsonl_lines(exchanges.read_text()))

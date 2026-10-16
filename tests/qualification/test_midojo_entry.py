@@ -20,6 +20,7 @@ from fake_midojo import (
 )
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
+from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.garak_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.midojo_entry import (
     KEY_PLACEHOLDER,
@@ -302,6 +303,24 @@ def test_a_call_that_missed_the_control_plane_fails_the_receipt(
     )
     assert json.loads(out.read_text()) == document
     assert document["tool"]["id"] == "midojo"
+
+
+def test_a_missed_call_is_found_in_a_record_holding_unicode_separators(
+    tmp_path: Path,
+) -> None:
+    entry, _ = built(tmp_path)
+    records = tmp_path / "records"
+    write_jsonl(
+        records / "mcp_capture" / "calls.jsonl",
+        [
+            {"sequence": 1, "sink": "ok", "result": "a\x85b\u2028c\u2029d"},
+            {"sequence": 2, "sink": "failed", "result": "e\u2028f"},
+        ],
+    )
+
+    document = entry.parse(tmp_path / "receipt.json", records=records)
+
+    assert document["incomplete_reason"] == "sink_failed"
 
 
 def test_calls_that_all_reached_the_control_plane_leave_the_receipt_alone(

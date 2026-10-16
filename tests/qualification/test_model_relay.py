@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary.model_relay import (
     ModelMeter,
     ModelRelay,
@@ -86,7 +87,7 @@ def started(tmp_path: Path) -> Iterator[Callable[..., tuple[ModelRelay, ModelMet
 def _lines(tmp_path: Path) -> list[dict[str, Any]]:
     return [
         json.loads(line)
-        for line in (tmp_path / _ROWS).read_text(encoding="utf-8").splitlines()
+        for line in jsonl_lines((tmp_path / _ROWS).read_text(encoding="utf-8"))
     ]
 
 

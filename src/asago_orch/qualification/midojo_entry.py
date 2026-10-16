@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from asago_orch.jsonl import jsonl_lines
+
 from .boundary.loopback import LOOPBACK_HOST, loopback_address
 from .boundary.mcp_proxy import CAPTURE_DIR, RECORD_NAME
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
@@ -194,8 +196,8 @@ def _missed_the_sink(records: Path) -> bool:
     path = records / CAPTURE_DIR / RECORD_NAME
     if not path.is_file():
         return False
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return any(json.loads(line).get("sink") in _SINK_MISSED for line in lines if line)
+    lines = jsonl_lines(path.read_text(encoding="utf-8"))
+    return any(json.loads(line).get("sink") in _SINK_MISSED for line in lines)
 
 
 def _fail_sink(document: dict[str, Any]) -> None:

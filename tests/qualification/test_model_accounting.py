@@ -27,6 +27,18 @@ def _write(run_dir: Path, lines: list[Any]) -> None:
     )
 
 
+def test_a_row_holding_unicode_line_separators_is_read_whole(
+    tmp_path: Path,
+) -> None:
+    row = {
+        **_admit(1, "gateway", "POST", "/responses", "completion"),
+        "note": "a\x85b\u2028c\u2029d",
+    }
+    _write(tmp_path, [json.dumps(row, ensure_ascii=False), _done(1)])
+
+    assert read_model_rows(tmp_path) == [{**row, **_done(1)}]
+
+
 def _admit(sequence: int, leg: str, method: str, route: str, klass: str) -> dict:
     return {
         "sequence": sequence,

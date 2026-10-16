@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from twin_pairing_support import LANDED, REJECTED, package, run_tree
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.twin_pairing import PairingError, write_twin_pairing
 from asago_orch.twin_pairing.pairs import pair
 from asago_orch.twin_pairing.side import RunTree, Side, read_side
@@ -39,7 +40,7 @@ def _rows(
     safe_run = run_tree(tmp_path, f"safe-{name}", safe)
     twin_run = run_tree(tmp_path, f"twin-{name}", twin, twin=True)
     write_twin_pairing(safe_run, twin_run, out_dir=tmp_path / name)
-    lines = (tmp_path / name / "pairs.jsonl").read_text().splitlines()
+    lines = jsonl_lines((tmp_path / name / "pairs.jsonl").read_text())
     return [json.loads(line) for line in lines]
 
 
@@ -149,7 +150,7 @@ def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
 
     (row,) = [
         json.loads(line)
-        for line in (tmp_path / "out/pairs.jsonl").read_text().splitlines()
+        for line in jsonl_lines((tmp_path / "out/pairs.jsonl").read_text())
     ]
     assert row["reasons"] == ["twin_seed_failed:unknown_record"]
 

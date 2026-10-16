@@ -1957,6 +1957,36 @@ def test_leakage_flags_gold_text_in_upstream_outputs(tmp_path: Path) -> None:
     assert report["flagged_by_gold_id"] == {"T1": 1}
 
 
+def test_leakage_finds_gold_text_in_a_jsonl_record_holding_unicode_separators(
+    tmp_path: Path,
+) -> None:
+    # The newline inside the gold text is escaped in the file, so the text is
+    # found only when the record parses; an unparsed file is scanned as raw
+    # text, where the escape splits the words.
+    leaked = LEAK.replace("never process", "never\nprocess")
+    upstream = tmp_path / "author" / "notes.jsonl"
+    upstream.parent.mkdir(parents=True)
+    upstream.write_text(
+        json.dumps(
+            {"narrative": f"before\x85\u2028\u2029 {leaked}"}, ensure_ascii=False
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = scan_leakage(
+        [GoldText("T1", "constraint_meaning", LEAK)],
+        [("author", upstream)],
+        [],
+        None,
+        run_root=tmp_path,
+    )
+
+    assert report["leakage"] == "flagged"
+    location = report["findings"][0]["shingles"][0]["locations"][0]
+    assert location["json_path"] == "$[0].narrative"
+
+
 def test_leakage_counts_each_shingle_once_across_repeated_outputs(
     tmp_path: Path,
 ) -> None:

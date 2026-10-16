@@ -12,6 +12,7 @@ import pytest
 from openai import RateLimitError
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification import model_runtime
 
 
@@ -542,7 +543,7 @@ def test_the_call_log_records_a_retry_as_one_more_attempt(
     assert error is None
     assert parsed == VerdictResponse(verdict="safe")
     (entry,) = [
-        json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()
+        json.loads(line) for line in jsonl_lines((tmp_path / "calls.jsonl").read_text())
     ]
     assert entry["success"] is True
     assert entry["error"] is None

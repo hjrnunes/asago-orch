@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import openai
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary.judge_proxy import (
     PLACEHOLDER_KEY,
     completion_body,
@@ -64,7 +65,7 @@ def test_exit_writes_the_three_records(tmp_path: Path) -> None:
     judge = tmp_path / "boundary" / "judge-exchanges.jsonl"
     gateway = tmp_path / "boundary" / "gateway-accounting.json"
     assert calls.read_text() == ""
-    assert [json.loads(line)["source"] for line in judge.read_text().splitlines()] == [
+    assert [json.loads(line)["source"] for line in jsonl_lines(judge.read_text())] == [
         "upstream"
     ]
     assert json.loads(gateway.read_text())["matches_expected"] is True
