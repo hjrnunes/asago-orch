@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import V4, write_artifact_package
 from test_multi_turn import _TURNS, v4_package
 
 from asago_orch.qualification.garak_entry import GarakEntry
@@ -142,7 +142,7 @@ def _single(root: Path) -> Path:
         scenario_id="SCN-042",
         authoring={"status": "accepted", "terminal_status": "accepted"},
         creation_model={"model": "configured-private-authoring"},
-        schema_version=V3,
+        schema_version=V4,
     )
 
 

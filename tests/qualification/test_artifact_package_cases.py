@@ -23,7 +23,7 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 
 _ROOT = Path(__file__).resolve().parents[2] / "contracts" / "artifact-package"
-_VERSIONS = ("artifact-package-v3", "artifact-package-v4")
+_VERSIONS = ("artifact-package-v4",)
 _MESSAGES = {
     "manifest_not_object": r"^package manifest must be an object$",
     "manifest_fields_invalid": r"^package manifest fields invalid ",
@@ -127,9 +127,9 @@ _POLICY = _json(_ROOT / "metadata-policy.json")
 
 
 def _with_authoring(authoring: dict[str, Any]) -> dict[str, Any]:
-    """Return the v3 valid case re-signed with ``authoring`` as its metadata."""
+    """Return the v4 valid case re-signed with ``authoring`` as its metadata."""
 
-    data = _json(_ROOT / "artifact-package-v3" / "valid" / "minimal.json")
+    data = _json(_ROOT / "artifact-package-v4" / "valid" / "minimal.json")
     manifest = {**data["manifest"], "authoring": authoring}
     manifest.pop("manifest_digest")
     canonical = json.dumps(

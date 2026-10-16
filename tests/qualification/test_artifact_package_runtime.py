@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import write_artifact_package
 
 from asago_orch.qualification import artifact_package_runtime
 from asago_orch.qualification.artifact_package_runtime import (
@@ -51,7 +51,7 @@ def _write_package(
     [
         (None, "cannot read artifact package contract lock"),
         ({"authority": "other"}, "contract authority mismatch"),
-        ({"digest_domain": "artifact-package-v2"}, "contract authority mismatch"),
+        ({"digest_domain": "artifact-package-v3"}, "contract authority mismatch"),
         ({"files": {}}, "lock has no files"),
         ({"files": {"schema.json": "0" * 64}}, "digest mismatch: schema.json"),
         ({"files": {"missing.json": "0" * 64}}, "digest mismatch: missing.json"),
@@ -66,7 +66,7 @@ def test_contract_check_rejects_a_broken_lock(
         valid = {
             "authority": "asago-artifact-generator",
             "contract": "artifact-package",
-            "digest_domain": "artifact-package-v3",
+            "digest_domain": "artifact-package-v4",
         }
         (tmp_path / "CONTRACT.lock").write_text(json.dumps(valid | lock))
 
@@ -144,20 +144,3 @@ def test_loader_rejects_symlinks(tmp_path: Path) -> None:
     (linked / "alias").symlink_to(linked / "sub")
     with pytest.raises(ArtifactPackageError, match="symlink is not allowed"):
         load_artifact_package(linked)
-
-
-_V3_MEMBERS = {
-    "plan.json": b'{"runtime_contract":{"setup_permissions":[]}}\n',
-    "stimulus.json": b'{"user_text":"hello"}\n',
-    "inputs.json": b'{"runtime_contract":{},"inventory":{}}\n',
-    "tool_call_condition.json": b'{\n  "comparisons": []\n}\n',
-}
-
-
-def test_loader_rejects_a_seed_member_in_a_v3_package(tmp_path: Path) -> None:
-    members = dict(_V3_MEMBERS)
-    members["seed.json"] = b'{"items":[]}\n'
-    root = write_artifact_package(tmp_path / "package", members, schema_version=V3)
-
-    with pytest.raises(ArtifactPackageError, match="unexpected package member"):
-        load_artifact_package(root)

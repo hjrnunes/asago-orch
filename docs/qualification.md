@@ -163,10 +163,10 @@ through the judge proxy with the placeholder key (see
 key never reach Garak. The receipt keeps every detector record under
 `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
-`artifact-package-v3` and `artifact-package-v4` packages, which carry no
-`detector.py`; neither stage needs Docker. A v3 package names a
-`scenario-handoff-v3` input; a v4 package names a `scenario-handoff-v3` or
-`scenario-handoff-v4` input and may also carry `seed.json`.
+`artifact-package-v4` packages, which carry no `detector.py`; neither stage
+needs Docker. A package names a `scenario-handoff-v4` input and may carry
+`seed.json`. Runs with older packages are read-only history: the package loader
+rejects them.
 
 After the boundary services stop, the adapter parses the report again with
 `--records <run dir>`, so the MCP proxy's calls and the gateway and judge
