@@ -14,7 +14,6 @@ import functools
 import json
 import os
 import random
-import re
 import signal
 import socket
 import subprocess
@@ -979,13 +978,6 @@ def wait_for_stopped_process(
         if time.monotonic() >= deadline:
             return False
         time.sleep(poll)
-
-
-def _pattern_matches(command: str, pattern: str) -> bool:
-    try:
-        return re.search(pattern, command) is not None
-    except re.error:
-        return pattern in command
 
 
 def probe_ports(
