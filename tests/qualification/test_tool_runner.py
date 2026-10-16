@@ -11,7 +11,6 @@ import json
 import os
 import sys
 import time
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -181,28 +180,6 @@ def test_the_server_is_stopped_with_the_processes_it_started(tmp_path: Path) -> 
         except ProcessLookupError:
             gone = True
     assert gone
-
-
-def test_a_single_run_phase_entry_that_runs_itself_takes_its_own_path(
-    tmp_path: Path,
-) -> None:
-    calls: list[tuple[dict[str, str], float]] = []
-
-    class OneShot(FakeEntry):
-        def phases(self) -> Sequence[Phase]:
-            return [super().phases()[1]]
-
-        def generate(self, *, environment: dict[str, str], timeout: float) -> int:
-            calls.append((environment, timeout))
-            return 4
-
-    entry = OneShot(tmp_path, select_free_port())
-
-    result = run_tool(entry, tmp_path, environment={"A": "1"})
-
-    assert calls == [({"A": "1"}, 10.0)]
-    assert result.returncode == 4
-    assert not (tmp_path / "run-status.json").exists()
 
 
 def test_the_fake_entry_conforms_and_its_parsed_receipt_validates(

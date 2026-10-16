@@ -20,12 +20,12 @@ from typing import Any
 import fake_garak
 import openai
 import pytest
-from fake_adapter import FakeAdapter
+from fake_adapter import FakeAdapter, install
 from fake_live_run import FakeLifecycle
 from fake_mcp_server import FakeMcpServer, session, text_result, tool
 from test_run_fresh_package_live import _JUDGE, _argv, _package, _patch_revision
 
-from asago_orch.qualification import frozen_live_dispatch, garak_entry
+from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary.judge_proxy import (
     PLACEHOLDER_KEY,
@@ -142,7 +142,7 @@ def _launch(
     )
     _patch_revision(monkeypatch)
     monkeypatch.setattr(frozen_live_dispatch, "SafeOnlyLifecycle", _ServingLifecycle)
-    monkeypatch.setattr(garak_entry, "run_command", adapter)
+    install(monkeypatch, adapter)
     return args, run_dir
 
 

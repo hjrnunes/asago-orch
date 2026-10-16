@@ -22,7 +22,7 @@ from typing import Any
 import fake_garak
 import pytest
 from artifact_package_builder import V4, write_artifact_package
-from fake_adapter import FakeAdapter
+from fake_adapter import FakeAdapter, install
 from fake_midojo import FakeMidojoAdapter
 from fake_tool_entry import _NO_SERVER, FakeEntry
 
@@ -1177,7 +1177,7 @@ def _fake_adapter(
         [fake_garak.response("resp-1", "working on it", calls)]
     )
     adapter = FakeAdapter(target, fake_garak.FakeJudge("contradicted"))
-    monkeypatch.setattr(garak_entry, "run_command", adapter)
+    install(monkeypatch, adapter)
     return adapter
 
 

@@ -10,10 +10,6 @@ started.
 Each phase writes ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and
 ``<stem>-status.json`` (``{argv, returncode, timeout_seconds}``) beside the
 bundle; ``stem`` is ``Phase.capture_stem``.
-
-An entry with one ``run`` phase that offers ``generate(environment, timeout)``
-keeps its own way of running (Garak's runner and capture names): the runner
-calls it and does nothing else.
 """
 
 from __future__ import annotations
@@ -28,9 +24,9 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .tool_entry import (
-    PHASE_RUN,
     PHASE_SERVE,
     TOOL_NOT_READY,
     FileNative,
@@ -74,13 +70,7 @@ def run_tool(
     bundle must be built.
     """
 
-    phases = list(entry.phases())
-    generate = getattr(entry, "generate", None)
-    if len(phases) == 1 and phases[0].name == PHASE_RUN and callable(generate):
-        return ToolRun(
-            generate(environment=dict(environment), timeout=phases[0].timeout_s)
-        )
-    return _run_phases(phases, entry, work, environment, clock, sleep)
+    return _run_phases(list(entry.phases()), entry, work, environment, clock, sleep)
 
 
 def _run_phases(
@@ -112,6 +102,12 @@ def _run_phases(
             statuses[serve.name] = _stop_and_record(server, serve, work, True)
 
 
+def run_process(argv: list[str], **options: Any) -> subprocess.CompletedProcess:
+    """Run one ``run`` phase to its end; tests replace this function."""
+
+    return subprocess.run(argv, **options)  # noqa: S603 - argv, never a shell
+
+
 def _capture(phase: Phase, work: Path, suffix: str) -> Path:
     return work / f"{phase.capture_stem}-{suffix}"
 
@@ -139,7 +135,7 @@ def _run(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
         _capture(phase, work, "stderr.bin").open("wb") as err,
     ):
         try:
-            completed = subprocess.run(  # noqa: S603 - argv, never a shell
+            completed = run_process(
                 list(phase.argv),
                 cwd=phase.cwd,
                 env=dict(environment),
