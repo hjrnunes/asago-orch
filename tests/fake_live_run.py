@@ -1,7 +1,7 @@
 """Run one package through the live launcher path with every edge faked.
 
 The launcher's ``_LiveRunCapture`` runs the Garak adapter and Garak through
-``fake_adapter.FakeAdapter`` (``garak_entry.run_command`` is replaced),
+``fake_adapter.FakeAdapter`` (``fake_adapter.install`` routes them to it),
 against ``fake_garak``'s scripted target and judge;
 ``execute_frozen_live_package`` runs with a fake lifecycle. No process starts
 and no socket opens.
@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import fake_garak
-from fake_adapter import FakeAdapter
+from fake_adapter import FakeAdapter, install
 
-from asago_orch.qualification import garak_entry, run_fresh_package_live
+from asago_orch.qualification import run_fresh_package_live
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import (
     Admitted,
@@ -74,7 +74,7 @@ def run_package(
     """Execute ``package``; return the receipt with its capture records."""
 
     adapter = FakeAdapter(target, judge)
-    monkeypatch.setattr(garak_entry, "run_command", adapter)
+    install(monkeypatch, adapter)
     admission = admit(
         package,
         target=TARGET,
