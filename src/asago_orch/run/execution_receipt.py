@@ -26,6 +26,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
 
 SCHEMA_VERSION = "execution-receipt-v1"
@@ -206,8 +207,7 @@ def _proxy_call(line: str) -> dict[str, Any]:
 
 
 def _proxy_calls(path: Path) -> list[dict[str, Any]]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [_proxy_call(line) for line in lines if line.strip()]
+    return [_proxy_call(line) for line in jsonl_lines(path.read_text(encoding="utf-8"))]
 
 
 def _read_json(path: Path) -> Any:

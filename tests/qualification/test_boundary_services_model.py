@@ -11,6 +11,7 @@ import httpx
 import openai
 import pytest
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary import judge_proxy
 from asago_orch.qualification.boundary.judge_proxy import completion_body
 from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
@@ -64,7 +65,7 @@ def _judge(base_url: str, key: str) -> None:
 
 def _rows(tmp_path: Path) -> list[dict[str, Any]]:
     path = tmp_path / "boundary" / "model-requests.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in jsonl_lines(path.read_text())]
 
 
 def test_the_endpoints_name_the_gateway_leg_and_a_placeholder_key(
@@ -112,7 +113,7 @@ def test_the_judge_proxy_forwards_through_the_judge_leg_not_the_provider(
         _judge(boundary.endpoints().judge_url, boundary.endpoints().judge_key)
 
     exchanges = (tmp_path / "boundary" / "judge-exchanges.jsonl").read_text()
-    assert [json.loads(line)["source"] for line in exchanges.splitlines()] == [
+    assert [json.loads(line)["source"] for line in jsonl_lines(exchanges)] == [
         "upstream"
     ]
     assert [r["leg"] for r in _rows(tmp_path) if "leg" in r] == ["judge"]
@@ -129,9 +130,9 @@ def test_a_judge_retry_makes_two_rows_on_the_judge_leg_equal_to_the_upstream_exc
 
     exchanges = [
         json.loads(line)
-        for line in (tmp_path / "boundary" / "judge-exchanges.jsonl")
-        .read_text()
-        .splitlines()
+        for line in jsonl_lines(
+            (tmp_path / "boundary" / "judge-exchanges.jsonl").read_text()
+        )
     ]
     accounting = json.loads(
         (tmp_path / "boundary" / "model-accounting.json").read_text()

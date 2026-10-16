@@ -25,6 +25,7 @@ from fake_live_run import FakeLifecycle
 from fake_mcp_server import FakeMcpServer, session, text_result, tool
 from test_run_fresh_package_live import _JUDGE, _argv, _package, _patch_revision
 
+from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary.judge_proxy import (
@@ -220,7 +221,7 @@ def test_a_completed_run_whose_gateway_count_differs_fails(
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in jsonl_lines(path.read_text())]
 
 
 def _assert_no_planted_value(run_dir: Path, judge_url: str) -> None:

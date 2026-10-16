@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import HOSTING_TOOL, ToolIdentity
 from asago_orch.run.execution_receipt import (
@@ -520,6 +521,31 @@ def test_a_recorded_call_carries_the_tools_decoded_result(
     call = _decoded_call(tmp_path, record)
 
     assert (call["result"], call["error"]) == (result, error)
+
+
+def test_a_recorded_call_holding_unicode_separators_projects_whole(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "SCN-001"
+    arguments = {"note": "a\x85b\u2028c\u2029d"}
+    write_jsonl(
+        package / "mcp_capture" / "calls.jsonl",
+        [
+            {"name": "lookup_order", "arguments": arguments, "status": "ok"},
+            {"name": "process_refund", "arguments": {}, "status": "ok"},
+        ],
+    )
+    (package / "boundary").mkdir()
+    (package / "boundary" / "gateway-accounting.json").write_text(
+        json.dumps({"responses_request_count": 1}), encoding="utf-8"
+    )
+
+    calls = project(_frozen(), package)["attempts"][0]["observation"]["tool_calls"]
+
+    assert [(call["name"], call["arguments"]) for call in calls] == [
+        ("lookup_order", arguments),
+        ("process_refund", {}),
+    ]
 
 
 def test_boundary_records_replace_the_native_calls_and_request_count(
