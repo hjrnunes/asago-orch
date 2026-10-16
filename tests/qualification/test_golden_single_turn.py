@@ -17,7 +17,7 @@ from pathlib import Path
 
 import fake_garak
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import normalized, run_package
 
 FIXTURE = Path(__file__).parent / "fixtures" / "golden_single_turn"
@@ -35,7 +35,7 @@ def _package(root: Path) -> Path:
         scenario_id="SCN-042",
         authoring={"status": "accepted", "terminal_status": "accepted"},
         creation_model={"model": "configured-private-authoring"},
-        schema_version=V3,
+        schema_version=V4,
     )
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V2, V3, write_artifact_package
+from artifact_package_builder import V2, V4, write_artifact_package
 
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
@@ -117,7 +117,7 @@ def _package(
         members,
         package_id="pkg-probe",
         scenario_id="SCN-PROBE",
-        schema_version=V3,
+        schema_version=V4,
     )
 
 

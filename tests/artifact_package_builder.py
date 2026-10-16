@@ -6,9 +6,8 @@ from pathlib import Path
 from typing import Any
 
 V2 = "artifact-package-v2"
-V3 = "artifact-package-v3"
 V4 = "artifact-package-v4"
-_INPUT_KINDS = {V3: "scenario-handoff-v3", V4: "scenario-handoff-v4"}
+_INPUT_KINDS = {V4: "scenario-handoff-v4"}
 
 
 def write_artifact_package(
@@ -19,14 +18,14 @@ def write_artifact_package(
     scenario_id: str = "scenario-1",
     authoring: dict[str, Any] | None = None,
     creation_model: dict[str, Any] | None = None,
-    schema_version: str = V3,
+    schema_version: str = V4,
     input_kind: str | None = None,
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    A v3 manifest names a v3 handoff and a v4 manifest a v4 handoff unless
-    ``input_kind`` names another. A v2 manifest, which every loader now
-    rejects, carries ``detector_interface`` and a v1 handoff input kind.
+    A v4 manifest names a v4 handoff unless ``input_kind`` names another. A v2
+    manifest, which every loader rejects, carries ``detector_interface`` and a
+    v1 handoff input kind.
     """
 
     records = [

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from artifact_package_builder import V3, write_artifact_package
+from artifact_package_builder import V4, write_artifact_package
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.artifact_package_runtime import (
@@ -144,7 +144,7 @@ def _package(
         scenario_id=scenario_id,
         authoring={"status": authoring_status, "max_retries": 0},
         creation_model={"model": "configured-private-authoring"},
-        schema_version=V3,
+        schema_version=V4,
     )
 
 
