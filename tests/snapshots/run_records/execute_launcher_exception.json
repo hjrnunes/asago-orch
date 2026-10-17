@@ -297,10 +297,10 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
               },
-              "tree_sha256": "2930b7dbde00564ce899eaf1f48c80e64ee767dbfb5155589e4bcb1c2e550e8b"
+              "tree_sha256": "ba004f798b19701ae20ceca4ad54f9fa524e892f9b48b873c61a208614836f0e"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -786,10 +786,10 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
               },
-              "tree_sha256": "2930b7dbde00564ce899eaf1f48c80e64ee767dbfb5155589e4bcb1c2e550e8b"
+              "tree_sha256": "ba004f798b19701ae20ceca4ad54f9fa524e892f9b48b873c61a208614836f0e"
             },
             "owner": "orch",
             "reused_from": null,
