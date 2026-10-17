@@ -1,7 +1,7 @@
-"""The report-kit contract: orch's lock names every kit file with its digest.
+"""The report-kit contract: the lock names every kit file with its digest.
 
-Orch is the authority for ``src/asago_orch/report_kit/``; the producer and the
-consumer mirror the directory byte for byte, and doctor compares the copies.
+The producer is the authority for its ``report_kit/`` directory; orch and the
+consumer mirror it byte for byte, and doctor compares the copies.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def _kit_files() -> set[str]:
 def test_the_lock_names_the_kit_and_its_authority() -> None:
     document = json.loads(LOCK.read_text(encoding="utf-8"))
 
-    assert document["authority"] == "asago-orch"
+    assert document["authority"] == "asago-scenario-generator"
     assert document["contract"] == "report-kit"
     assert document["schema_version"] == kit.KIT_VERSION
 
@@ -54,19 +54,20 @@ def test_the_lock_lists_every_kit_file_with_its_digest() -> None:
         assert digest == hashlib.sha256((KIT / name).read_bytes()).hexdigest(), name
 
 
-def test_the_config_registers_the_kit_with_orch_as_authority_and_two_mirrors():
+def test_the_config_registers_the_kit_with_the_producer_as_authority_and_two_mirrors():
     config = load_config(REPO_ROOT / "config" / "projects.yaml")
     contract = next(c for c in config.contracts if c.id == "report-kit")
-
-    assert contract.authority.repository == "orch"
-    assert contract.authority.root.resolve() == KIT.resolve()
-    assert contract.authority.lock == contract.authority.root / "CONTRACT.lock"
-    assert [m.repository for m in contract.mirrors] == ["producer", "consumer"]
     packages = {
         "producer": "asago_scenario_generator",
+        "orch": "asago_orch",
         "consumer": "asago_artifact_generator",
     }
-    for mirror in contract.mirrors:
-        root = config.repository(mirror.repository).path
-        assert mirror.root == root / "src" / packages[mirror.repository] / "report_kit"
-        assert mirror.lock == mirror.root / "CONTRACT.lock"
+
+    assert contract.authority.repository == "producer"
+    assert [m.repository for m in contract.mirrors] == ["orch", "consumer"]
+    assert contract.mirrors[0].root.resolve() == KIT.resolve()
+    for endpoint in (contract.authority, *contract.mirrors):
+        root = config.repository(endpoint.repository).path
+        package = packages[endpoint.repository]
+        assert endpoint.root == root / "src" / package / "report_kit"
+        assert endpoint.lock == endpoint.root / "CONTRACT.lock"

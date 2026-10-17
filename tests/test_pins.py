@@ -128,7 +128,7 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "model-profile:mirror:consumer",
         "model-profile:mirror:orch",
         "report-kit:authority",
-        "report-kit:mirror:producer",
+        "report-kit:mirror:orch",
         "report-kit:mirror:consumer",
     }
     assert pins.contract_locks["target-manifest:authority"] is None
