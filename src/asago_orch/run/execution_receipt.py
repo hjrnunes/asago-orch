@@ -363,9 +363,8 @@ def project(
     ``package_dir`` is the package's execute output directory: the projection
     reads the boundary records and hashes the native capture files there, and
     takes the package id from its name unless ``package_id`` is given.
-    ``tool`` names the tool and who hosts its target: the receipt carries the
-    id, takes the revision from ``service_revisions[tool.tool_id]``, and
-    records the hosting as ``target.mode``.
+    ``tool`` names the tool: the receipt carries its id and takes the
+    revision from ``service_revisions[tool.tool_id]``.
     """
 
     if package_id is None and package_dir is not None:
@@ -381,12 +380,6 @@ def project(
         },
         "package": {"id": package_id, "digest": _text(frozen.get("package_digest"))},
         "bundle_digest": None,
-        "target": {
-            "mode": tool.hosting,
-            "image_digest": None,
-            "policy_digest": None,
-            "sandbox_id": None,
-        },
         "execution_status": _text(frozen.get("status")),
         "runtime_status": _text(frozen.get("runtime_status")),
         "incomplete_reason": _text(frozen.get("incomplete_reason")),
