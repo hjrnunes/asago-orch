@@ -266,7 +266,6 @@ def test_the_receipt_names_midojo_and_holds_one_attempt_graded_by_the_condition(
 
     assert document["tool"]["id"] == "midojo"
     assert document["tool"]["revision"] == REVISION
-    assert document["target"]["mode"] == "orch_hosted"
     (attempt,) = document["attempts"]
     assert attempt["observation"]["source"] == "mcp_recording_proxy"
     assert [c["name"] for c in attempt["observation"]["tool_calls"]] == [

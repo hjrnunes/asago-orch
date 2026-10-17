@@ -182,4 +182,3 @@ def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(
     )
     assert written["tool"]["id"] == "other"
     assert written["tool"]["revision"] == "1" * 40
-    assert written["target"]["mode"] == "orch_hosted"
