@@ -419,12 +419,6 @@ def _receipt(
             "digest": manifest["package_digest"],
         },
         "bundle_digest": "b" * 64,
-        "target": {
-            "mode": "orch_hosted",
-            "image_digest": None,
-            "policy_digest": None,
-            "sandbox_id": None,
-        },
         "execution_status": "failed" if reason else "completed",
         "runtime_status": None if reason else "completed",
         "incomplete_reason": reason,

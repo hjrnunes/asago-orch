@@ -91,9 +91,8 @@ Execute uses this command for each `<SCN-ID>`:
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
 `adapt`, it takes the tool from the adapt summary (`summary.json`, `tools`), which
 must name exactly one tool. A `--tool` selection on the run must agree with that
-record; without a record, the selection or `default_tools` decides. Execute
-refuses a tool whose `target_mode` is `tool_hosted`. A run that does not read
-`adapt` uses Garak.
+record; without a record, the selection or `default_tools` decides. A run that
+does not read `adapt` uses Garak.
 
 Execute adds `--template` when it reads `adapt` (the shipped configuration).
 The launcher then skips `compile` and instantiates that template; without the
@@ -204,7 +203,7 @@ tool:
 | `transport()` | The record of how the tool reached the gateway. |
 | `parse(out, records=...)` | One `execution-receipt-v1` document, parsed from the tool's output. |
 
-`identity` (`ToolIdentity`) names the tool and who hosts the target. The
+`identity` (`ToolIdentity`) names the tool the receipt carries. The
 protocol also declares `requires(package)`, which the launcher calls to learn
 the value names the template needs; both shipped entries answer it from the
 template's `bundle.json`. The conformance helper rejects an entry whose answer
@@ -321,8 +320,7 @@ show, and the relay's rows are the separate count.
 `midojo` is the second registered tool (`tools.midojo` in
 `config/projects.yaml`; `default_tools` stays `[garak]`). Select it with
 `--tool midojo` on the launcher or in an execute or adapt selection. Its
-consumer adapter is `asago-bundle-midojo`, and orch hosts the target
-(`target.mode: orch_hosted`).
+consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 
 - **Interpreter.** `scripts/setup-midojo.sh` builds it. The script reads the
   repository, the full revision, the checkout path, and the interpreter path
@@ -365,7 +363,7 @@ consumer adapter is `asago-bundle-midojo`, and orch hosts the target
   port itself (outside the gateway and target ports), so the sink and
   `midojo-serve` use one port.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
-  entry, `target.mode: orch_hosted`, and one attempt. The gateway count rule
+  entry, and one attempt. The gateway count rule
   applies unchanged: one `POST /v1/responses` for the item, or the item fails
   with `gateway_request_count_mismatch`.
 

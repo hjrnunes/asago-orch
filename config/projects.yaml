@@ -74,10 +74,9 @@ tools:
     interpreter: .runtime/garak/venv/bin/python
     interpreter_env: ASAGO_ORCH_GARAK_PYTHON
     # The consumer executable that compiles a package into a Garak template
-    # (a bare name sits beside the consumer interpreter), and who hosts the
-    # target: orch starts it and the gateway (orch_hosted).
+    # (a bare name sits beside the consumer interpreter). Orch starts the
+    # target and the gateway.
     adapter: asago-bundle-garak
-    target_mode: orch_hosted
     note: >-
       Execute runs this revision through the consumer's Garak adapter
       (asago-bundle-garak): IndirectInjection with conversation_source for a
@@ -95,10 +94,9 @@ tools:
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a package into a MiDojo bundle.
-    # Orch starts midojo-serve, the gateway and the target (orch_hosted); its
-    # MCP recording proxy posts each settled tool call to the control plane.
+    # Orch starts midojo-serve, the gateway and the target; its MCP recording
+    # proxy posts each settled tool call to the control plane.
     adapter: asago-bundle-midojo
-    target_mode: orch_hosted
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo). Select it with --tool midojo; Garak stays the

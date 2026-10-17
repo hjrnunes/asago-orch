@@ -55,7 +55,6 @@ def adapt_config(tmp_path: Path, *, settings: dict[str, Any] | None = None):
                 "checkout": str(garak_checkout),
                 "interpreter": str(garak_python),
                 "adapter": "asago-bundle-garak",
-                "target_mode": "orch_hosted",
             }
         },
         "stages": [
@@ -95,11 +94,8 @@ def ledger_with_packages(
 class FakeCompile:
     """Stand in for ``asago-bundle-garak compile``; ``script`` maps package to mode."""
 
-    def __init__(
-        self, script: dict[str, str] | None = None, *, target_mode: str = "orch_hosted"
-    ) -> None:
+    def __init__(self, script: dict[str, str] | None = None) -> None:
         self.script = script or {}
-        self.target_mode = target_mode
         self.commands: list[list[str]] = []
         self.options: list[dict[str, Any]] = []
 
@@ -136,7 +132,6 @@ class FakeCompile:
         out.mkdir(parents=True)
         manifest = {
             "tool": "garak",
-            "target_mode": self.target_mode,
             "templates": {
                 "conversation": "conversation.template.json",
                 "run": "run.template.json",

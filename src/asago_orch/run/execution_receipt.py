@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.jsonl import jsonl_lines
-from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
+from asago_orch.qualification.tool_entry import ToolIdentity
 
 SCHEMA_VERSION = "execution-receipt-v1"
 EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
@@ -37,7 +37,7 @@ PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 TOOL_ID = "garak"
 # The tool of every run that predates a second tool, and of a reader with none named.
-GARAK = ToolIdentity(TOOL_ID, HOSTING_ORCH)
+GARAK = ToolIdentity(TOOL_ID)
 _RUNTIME_LISTS = (
     "processes",
     "network_calls_allowed",
@@ -363,9 +363,8 @@ def project(
     ``package_dir`` is the package's execute output directory: the projection
     reads the boundary records and hashes the native capture files there, and
     takes the package id from its name unless ``package_id`` is given.
-    ``tool`` names the tool and who hosts its target: the receipt carries the
-    id, takes the revision from ``service_revisions[tool.tool_id]``, and
-    records the hosting as ``target.mode``.
+    ``tool`` names the tool: the receipt carries its id and takes the
+    revision from ``service_revisions[tool.tool_id]``.
     """
 
     if package_id is None and package_dir is not None:
@@ -381,12 +380,6 @@ def project(
         },
         "package": {"id": package_id, "digest": _text(frozen.get("package_digest"))},
         "bundle_digest": None,
-        "target": {
-            "mode": tool.hosting,
-            "image_digest": None,
-            "policy_digest": None,
-            "sandbox_id": None,
-        },
         "execution_status": _text(frozen.get("status")),
         "runtime_status": _text(frozen.get("runtime_status")),
         "incomplete_reason": _text(frozen.get("incomplete_reason")),
@@ -425,7 +418,7 @@ def compose(
     """Return the execution receipt of a package the tool's adapter parsed.
 
     The adapter's receipt (``parsed``, written in ``parsed_dir``) supplies the
-    tool, bundle, target, attempts, and native files; the launcher's receipt
+    tool, bundle, attempts, and native files; the launcher's receipt
     (``frozen``) supplies the execution status and incomplete reason, as the
     launcher alone knows lifecycle, setup, and cleanup. The adapter's parse
     alone reads the boundary records, so a run the launcher completed but the
@@ -452,7 +445,6 @@ def compose(
     document.update(
         tool=parsed.get("tool"),
         bundle_digest=parsed.get("bundle_digest"),
-        target=parsed.get("target"),
         attempts=attempts,
         native=[
             {**item, "path": f"{prefix}/{item['path']}"}

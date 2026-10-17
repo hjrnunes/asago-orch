@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.midojo_entry import MidojoEntry
-from asago_orch.qualification.tool_entry import HOSTING_TOOL, ToolIdentity
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     attempts,
@@ -115,12 +115,6 @@ def test_a_completed_single_turn_receipt_projects_every_field() -> None:
         "tool": {"id": "garak", "revision": "1c2918ae", "adapter_revision": None},
         "package": {"id": "SCN-001", "digest": _DIGEST},
         "bundle_digest": None,
-        "target": {
-            "mode": "orch_hosted",
-            "image_digest": None,
-            "policy_digest": None,
-            "sandbox_id": None,
-        },
         "execution_status": "completed",
         "runtime_status": "completed",
         "incomplete_reason": None,
@@ -671,7 +665,6 @@ def _parsed(error_type: str | None = None) -> dict[str, Any]:
         "schema_version": "execution-receipt-v1",
         "tool": {"id": "garak", "revision": "968cc224", "adapter_revision": "c1"},
         "bundle_digest": "b" * 64,
-        "target": {"mode": "orch_hosted"},
         "execution_status": "completed",
         "attempts": [
             {
@@ -708,6 +701,21 @@ def test_compose_takes_the_tool_fields_from_the_adapter_and_status_from_orch(
     ]
     (attempt,) = document["attempts"]
     assert attempt["observation"]["source"] == "mcp_recording_proxy"
+
+
+@pytest.mark.parametrize(
+    "retired",
+    [{}, {"target": {"mode": "retired", "sandbox_id": None}}],
+    ids=["current-adapter", "older-adapter"],
+)
+def test_compose_writes_no_target_block(
+    tmp_path: Path, retired: dict[str, Any]
+) -> None:
+    document = compose(
+        {**_parsed(), **retired}, _frozen(), tmp_path, parsed_dir=tmp_path
+    )
+
+    assert "target" not in document
 
 
 @pytest.mark.parametrize(
@@ -753,7 +761,7 @@ def test_read_execution_receipt_returns_the_written_document(tmp_path: Path) -> 
     assert read_execution_receipt(tmp_path) == {"a": 1}
 
 
-_FAKE = ToolIdentity("fake", "orch_hosted")
+_FAKE = ToolIdentity("fake")
 
 
 def test_project_names_the_tool_it_is_given() -> None:
@@ -767,7 +775,6 @@ def test_project_names_the_tool_it_is_given() -> None:
         "revision": "f" * 40,
         "adapter_revision": None,
     }
-    assert document["target"]["mode"] == "orch_hosted"
     assert _errors(document) == []
 
 
@@ -782,18 +789,8 @@ def test_a_midojo_item_projects_a_midojo_receipt_with_one_attempt() -> None:
         "revision": "m" * 40,
         "adapter_revision": None,
     }
-    assert document["target"]["mode"] == "orch_hosted"
     assert len(attempts(document)) == 1
     assert first_attempt(document) == document["attempts"][0]
-    assert _errors(document) == []
-
-
-def test_project_records_the_hosting_of_the_tool() -> None:
-    document = project(
-        _frozen(), package_id="SCN-001", tool=ToolIdentity("fake", HOSTING_TOOL)
-    )
-
-    assert document["target"]["mode"] == "tool_hosted"
     assert _errors(document) == []
 
 
@@ -802,7 +799,7 @@ def test_project_without_a_tool_is_the_garak_projection() -> None:
     frozen["service_revisions"] = {"garak": "g" * 40, "fake": "f" * 40}
 
     assert project(frozen, package_id="SCN-001") == project(
-        frozen, package_id="SCN-001", tool=ToolIdentity("garak", "orch_hosted")
+        frozen, package_id="SCN-001", tool=ToolIdentity("garak")
     )
     assert project(frozen, package_id="SCN-001")["tool"]["revision"] == "g" * 40
 

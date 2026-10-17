@@ -23,9 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-HOSTING_ORCH = "orch_hosted"
-HOSTING_TOOL = "tool_hosted"
-HOSTINGS = frozenset({HOSTING_ORCH, HOSTING_TOOL})
 PHASE_SERVE = "serve"
 PHASE_RUN = "run"
 PHASE_NAMES = (PHASE_SERVE, PHASE_RUN)
@@ -80,10 +77,9 @@ class FileNative:
 
 @dataclass(frozen=True)
 class ToolIdentity:
-    """The tool id the receipt carries and who hosts the target (``target.mode``)."""
+    """The tool id the receipt carries."""
 
     tool_id: str
-    hosting: str
 
 
 @runtime_checkable
@@ -187,9 +183,6 @@ __all__ = [
     "EntryContext",
     "EntryFactory",
     "FileNative",
-    "HOSTINGS",
-    "HOSTING_ORCH",
-    "HOSTING_TOOL",
     "HttpReady",
     "PHASE_NAMES",
     "PHASE_RUN",

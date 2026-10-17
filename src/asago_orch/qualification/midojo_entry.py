@@ -35,7 +35,6 @@ from .garak_entry import (
     BundleEntry,
 )
 from .tool_entry import (
-    HOSTING_ORCH,
     EntryContext,
     FileNative,
     HttpReady,
@@ -90,7 +89,7 @@ def _flag_value(argv: Sequence[str], flag: str) -> str | None:
 class MidojoEntry(BundleEntry):
     """The adapter and MiDojo interpreter one package run uses."""
 
-    identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID, HOSTING_ORCH)
+    identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
