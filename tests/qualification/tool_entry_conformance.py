@@ -17,7 +17,6 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.tool_entry import (
-    HOSTINGS,
     FileNative,
     Phase,
     ToolEntry,
@@ -83,9 +82,6 @@ def assert_entry_conforms(
     """
 
     assert isinstance(entry, ToolEntry), "the object is not a ToolEntry"
-    assert entry.identity.hosting in HOSTINGS, (
-        f"hosting {entry.identity.hosting!r} is not one of {sorted(HOSTINGS)}"
-    )
     _check_requires(entry.requires(package))
     entry.build(package, values)
     phases = list(entry.phases())

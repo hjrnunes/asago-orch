@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.jsonl import jsonl_lines
-from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
+from asago_orch.qualification.tool_entry import ToolIdentity
 
 SCHEMA_VERSION = "execution-receipt-v1"
 EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
@@ -37,7 +37,7 @@ PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 TOOL_ID = "garak"
 # The tool of every run that predates a second tool, and of a reader with none named.
-GARAK = ToolIdentity(TOOL_ID, HOSTING_ORCH)
+GARAK = ToolIdentity(TOOL_ID)
 _RUNTIME_LISTS = (
     "processes",
     "network_calls_allowed",

@@ -72,7 +72,7 @@ def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
         fresh,
         "make_entry",
         lambda tool, context: SimpleNamespace(
-            identity=ToolIdentity(tool, "orch_hosted"),
+            identity=ToolIdentity(tool),
             requires=lambda package: ["service_port"],
         ),
     )
