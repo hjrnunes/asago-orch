@@ -17,7 +17,6 @@ MIDOJO = Tool(
     repository="https://example.invalid/midojo.git",
     revision="9ceb22e35c36f5e57bc091ddc805030cf4d23636",
     adapter="asago-bundle-midojo",
-    target_mode="orch_hosted",
 )
 
 

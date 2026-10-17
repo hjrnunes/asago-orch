@@ -19,7 +19,6 @@ from typing import Any
 
 from asago_orch.config import (
     DEFAULT_TOOL,
-    TARGET_MODE_TOOL_HOSTED,
     ConfigError,
     ProjectsConfig,
     Stage,
@@ -252,12 +251,7 @@ class ExecuteRunner(StageDefaults):
         if len(tools) != 1:
             named = ", ".join(tools) or "none"
             raise ConfigError(f"execute runs one tool; the run selects {named}")
-        tool = self.config.adapter_tool(tools[0])
-        if tool.target_mode == TARGET_MODE_TOOL_HOSTED:
-            raise ConfigError(
-                f"execute cannot run tool '{tools[0]}': its target_mode is "
-                f"{TARGET_MODE_TOOL_HOSTED}, which this orchestrator does not host"
-            )
+        self.config.adapter_tool(tools[0])
         return tools[0]
 
     @staticmethod

@@ -28,7 +28,6 @@ def _two_tools(tmp_path: Path):
         interpreter=Path(sys.executable),
         checkout=checkout,
         adapter="asago-bundle-other",
-        target_mode="orch_hosted",
     )
     return dataclasses.replace(config, tools={**config.tools, "other": other})
 
@@ -118,17 +117,6 @@ def test_an_unreadable_adapt_record_falls_back_to_the_cli(tmp_path: Path) -> Non
     (ledger.stage_output_dir("adapt") / "summary.json").write_text("not json")
 
     assert _settings(config, ledger).tool == "garak"
-
-
-def test_the_recorded_tool_keeps_the_hosting_refusal(tmp_path: Path) -> None:
-    config = _two_tools(tmp_path)
-    hosted = dataclasses.replace(config.tools["other"], target_mode="tool_hosted")
-    config = dataclasses.replace(config, tools={**config.tools, "other": hosted})
-    ledger = _ledger(config, tmp_path)
-    _record(ledger, ["other"])
-
-    with pytest.raises(ConfigError, match="tool_hosted"):
-        _settings(config, ledger)
 
 
 def test_run_requires_the_chosen_tool_not_garak(tmp_path: Path) -> None:

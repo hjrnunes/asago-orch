@@ -91,7 +91,6 @@ def _with_adapt(config):
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
     document["default_tools"] = ["garak"]
     document["tools"]["garak"]["adapter"] = "asago-bundle-garak"
-    document["tools"]["garak"]["target_mode"] = "orch_hosted"
     stages = document["stages"]
     for stage in stages:
         if stage["id"] == "execute":

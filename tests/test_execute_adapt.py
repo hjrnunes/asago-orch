@@ -28,7 +28,6 @@ def _variants(tmp_path: Path, *, score: bool = False):
     document = yaml.safe_load(base.source.read_text(encoding="utf-8"))
     document["default_tools"] = ["garak"]
     document["tools"]["garak"]["adapter"] = "asago-bundle-garak"
-    document["tools"]["garak"]["target_mode"] = "orch_hosted"
     author, execute = document["stages"]
     tail = (
         [
@@ -220,16 +219,6 @@ def test_a_package_without_a_template_fails_without_a_launcher_call(
     assert item["executed"] is False
     assert item["failure_reason"] == "adapt wrote no template for garak/SCN-1"
     assert calls == []
-
-
-def test_execute_refuses_a_tool_that_hosts_its_own_target(tmp_path: Path) -> None:
-    config = _adapt_config(tmp_path)
-    garak = dataclasses.replace(config.tools["garak"], target_mode="tool_hosted")
-    config = dataclasses.replace(config, tools={"garak": garak})
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
-
-    with pytest.raises(ConfigError, match="tool_hosted"):
-        runner.run(config.stage("execute"), _ledger(config, tmp_path))
 
 
 def test_execute_refuses_more_than_one_tool(tmp_path: Path) -> None:
