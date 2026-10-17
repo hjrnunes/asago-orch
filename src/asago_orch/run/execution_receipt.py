@@ -418,7 +418,7 @@ def compose(
     """Return the execution receipt of a package the tool's adapter parsed.
 
     The adapter's receipt (``parsed``, written in ``parsed_dir``) supplies the
-    tool, bundle, target, attempts, and native files; the launcher's receipt
+    tool, bundle, attempts, and native files; the launcher's receipt
     (``frozen``) supplies the execution status and incomplete reason, as the
     launcher alone knows lifecycle, setup, and cleanup. The adapter's parse
     alone reads the boundary records, so a run the launcher completed but the
@@ -445,7 +445,6 @@ def compose(
     document.update(
         tool=parsed.get("tool"),
         bundle_digest=parsed.get("bundle_digest"),
-        target=parsed.get("target"),
         attempts=attempts,
         native=[
             {**item, "path": f"{prefix}/{item['path']}"}
