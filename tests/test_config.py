@@ -625,12 +625,12 @@ def test_contract_roots_point_into_the_configured_repositories(
         "target-profile": ("producer", "consumer"),
         "tool-call-condition": ("producer", "consumer"),
         "artifact-package": ("consumer", "orch"),
-        "execution-receipt": ("orch", "consumer"),
-        "runtime-context": ("orch", "consumer"),
+        "execution-receipt": ("consumer", "orch"),
+        "runtime-context": ("consumer", "orch"),
         "target-manifest": ("target", "orch"),
         "policy-coverage": ("producer", "orch"),
         "model-profile": ("producer", "consumer", "orch"),
-        "report-kit": ("orch", "producer", "consumer"),
+        "report-kit": ("producer", "orch", "consumer"),
     }
     for contract in config.contracts:
         for endpoint in (contract.authority, *contract.mirrors):
