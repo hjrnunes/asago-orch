@@ -704,6 +704,21 @@ def test_compose_takes_the_tool_fields_from_the_adapter_and_status_from_orch(
 
 
 @pytest.mark.parametrize(
+    "retired",
+    [{}, {"target": {"mode": "retired", "sandbox_id": None}}],
+    ids=["current-adapter", "older-adapter"],
+)
+def test_compose_writes_no_target_block(
+    tmp_path: Path, retired: dict[str, Any]
+) -> None:
+    document = compose(
+        {**_parsed(), **retired}, _frozen(), tmp_path, parsed_dir=tmp_path
+    )
+
+    assert "target" not in document
+
+
+@pytest.mark.parametrize(
     ("statuses", "error_type"),
     [
         ({"200": 1, "502": 1}, "generation_failed:gateway_status_502"),
