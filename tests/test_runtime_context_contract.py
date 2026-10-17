@@ -1,7 +1,7 @@
 """The runtime-context contract: schema, cases, lock, and the writer agree.
 
-Orch is the authority for ``runtime-context-v1``, the file discover publishes
-as ``runtime-context.json``; the consumer mirrors the directory byte-identically.
+The consumer is the authority for ``runtime-context-v1``, the file discover
+publishes as ``runtime-context.json``; orch mirrors the directory byte-identically.
 Every valid case validates, every invalid case fails at the instance path and
 keyword ``expected-violations.json`` names, the lock lists every file with its
 digest, and a context built by the writer's own functions validates.
@@ -111,7 +111,7 @@ def test_the_lock_names_the_authority_and_every_file_digest() -> None:
         if path.is_file() and path.name != "CONTRACT.lock"
     }
 
-    assert lock["authority"] == "asago-orch"
+    assert lock["authority"] == "asago-artifact-generator"
     assert lock["contract"] == "runtime-context"
     assert lock["schema_version"] == _VERSION
     assert lock["files"] == files

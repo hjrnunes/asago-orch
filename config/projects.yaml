@@ -153,27 +153,29 @@ contracts:
       root: contracts/artifact-package
       lock: contracts/artifact-package/CONTRACT.lock
 
-  # Execute writes execution-receipt.json; the consumer's Garak adapter writes
-  # the same document, so the consumer keeps a copy.
+  # Execute writes execution-receipt.json, and the consumer's Garak and MiDojo
+  # parsers write the same document. The consumer owns the schema; orch keeps
+  # a copy.
   - id: execution-receipt
     authority:
-      repository: orch
+      repository: consumer
       root: contracts/execution-receipt
       lock: contracts/execution-receipt/CONTRACT.lock
     mirror:
-      repository: consumer
+      repository: orch
       root: contracts/execution-receipt
       lock: contracts/execution-receipt/CONTRACT.lock
 
-  # Discover writes runtime-context.json; the consumer's loader reads it and
-  # keeps a copy. The producer's parser stays hand-written and is not a mirror.
+  # Discover writes runtime-context.json, and the consumer's loader reads it.
+  # The consumer owns the schema; orch keeps a copy. The producer's parser
+  # stays hand-written and is not a mirror.
   - id: runtime-context
     authority:
-      repository: orch
+      repository: consumer
       root: contracts/runtime-context
       lock: contracts/runtime-context/CONTRACT.lock
     mirror:
-      repository: consumer
+      repository: orch
       root: contracts/runtime-context
       lock: contracts/runtime-context/CONTRACT.lock
 
