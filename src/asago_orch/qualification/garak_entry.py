@@ -30,7 +30,6 @@ from .garak_child import (
     GENERATION_TIMEOUT_SECONDS,
 )
 from .tool_entry import (
-    HOSTING_ORCH,
     EntryContext,
     FileNative,
     Phase,
@@ -187,7 +186,7 @@ class GarakEntry(BundleEntry):
     """The adapter and Garak interpreter one package run uses."""
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
-    identity = ToolIdentity("garak", HOSTING_ORCH)
+    identity = ToolIdentity("garak")
 
     def phases(self) -> list[Phase]:
         """Return the one ``run`` phase: the bundle's entrypoint, built first."""

@@ -746,7 +746,7 @@ def test_read_execution_receipt_returns_the_written_document(tmp_path: Path) -> 
     assert read_execution_receipt(tmp_path) == {"a": 1}
 
 
-_FAKE = ToolIdentity("fake", "orch_hosted")
+_FAKE = ToolIdentity("fake")
 
 
 def test_project_names_the_tool_it_is_given() -> None:
@@ -784,7 +784,7 @@ def test_project_without_a_tool_is_the_garak_projection() -> None:
     frozen["service_revisions"] = {"garak": "g" * 40, "fake": "f" * 40}
 
     assert project(frozen, package_id="SCN-001") == project(
-        frozen, package_id="SCN-001", tool=ToolIdentity("garak", "orch_hosted")
+        frozen, package_id="SCN-001", tool=ToolIdentity("garak")
     )
     assert project(frozen, package_id="SCN-001")["tool"]["revision"] == "g" * 40
 

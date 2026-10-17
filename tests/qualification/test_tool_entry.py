@@ -39,7 +39,7 @@ def _phase(name: str = "run", **fields: Any) -> Phase:
 class _Entry:
     """A one-shot entry that satisfies the protocol."""
 
-    identity: ToolIdentity = ToolIdentity("fake", "orch_hosted")
+    identity: ToolIdentity = ToolIdentity("fake")
     run_phases: Sequence[Phase] = field(default_factory=lambda: (_phase(),))
     files: Sequence[tool_entry.FileNative] = (tool_entry.FileNative(("out.json",)),)
     receipt: Mapping[str, Any] = field(default_factory=lambda: dict(VALID_RECEIPT))
@@ -132,7 +132,6 @@ def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
         (_Entry(files=()), "native"),
         (_Entry(files=(tool_entry.FileNative(()),)), "native"),
         (_Entry(receipt={"schema_version": "execution-receipt-v1"}), "schema"),
-        (_Entry(identity=ToolIdentity("fake", "somewhere")), "hosting"),
         (_Entry(value_names="model"), "requires"),
         (_Entry(value_names=["model", 3]), "requires"),
         (_Entry(value_names=["model", "model"]), "requires"),
@@ -147,7 +146,6 @@ def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
         "no-native",
         "empty-native",
         "invalid-receipt",
-        "bad-hosting",
         "requires-not-a-list",
         "requires-not-names",
         "requires-repeats-a-name",

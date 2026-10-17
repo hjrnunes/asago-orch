@@ -28,7 +28,6 @@ from asago_orch.qualification.midojo_entry import (
     entry_factory,
 )
 from asago_orch.qualification.tool_entry import (
-    HOSTING_ORCH,
     TOOL_NOT_READY,
     EntryContext,
     FileNative,
@@ -90,7 +89,7 @@ def test_the_entry_conforms_to_the_tool_entry_protocol(tmp_path: Path) -> None:
     )
 
     assert document["tool"]["id"] == "midojo"
-    assert entry.identity == ToolIdentity("midojo", HOSTING_ORCH)
+    assert entry.identity == ToolIdentity("midojo")
 
 
 def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -> None:

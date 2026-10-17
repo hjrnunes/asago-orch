@@ -17,7 +17,6 @@ from typing import Any
 from tool_entry_conformance import VALID_RECEIPT
 
 from asago_orch.qualification.tool_entry import (
-    HOSTING_ORCH,
     FileNative,
     HttpReady,
     Phase,
@@ -66,7 +65,7 @@ class FakeEntry:
     run_script: str = _CLIENT
     run_exit: int = 0
     run_timeout: float = 10.0
-    identity = ToolIdentity("fake", HOSTING_ORCH)
+    identity = ToolIdentity("fake")
 
     @property
     def pidfile(self) -> Path:
