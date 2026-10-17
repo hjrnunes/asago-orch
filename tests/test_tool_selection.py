@@ -42,7 +42,6 @@ TOOLS = """tools:
     repository: https://example.invalid/other.git
     revision: def
     adapter: /opt/other/bin/other-adapter
-    target_mode: tool_hosted
   bare:
     repository: https://example.invalid/bare.git
     revision: ghi
@@ -67,26 +66,22 @@ def test_shipped_config_declares_the_garak_adapter() -> None:
 
     garak = shipped.tools["garak"]
     assert garak.adapter == "asago-bundle-garak"
-    assert garak.target_mode == "orch_hosted"
     assert shipped.default_tools == ("garak",)
 
 
-def test_a_tool_without_an_adapter_has_neither_adapter_nor_target_mode(
-    tmp_path: Path,
-) -> None:
+def test_a_tool_without_an_adapter_has_an_empty_adapter(tmp_path: Path) -> None:
     loaded = _load(tmp_path, BASE + TOOLS)
 
     assert loaded.tools["bare"].adapter == ""
-    assert loaded.tools["bare"].target_mode == ""
 
 
-def test_an_adapter_defaults_to_orch_hosted_and_accepts_tool_hosted(
-    tmp_path: Path,
-) -> None:
-    loaded = _load(tmp_path, BASE + TOOLS)
+def test_a_retired_target_mode_key_in_a_tool_is_ignored(tmp_path: Path) -> None:
+    body = BASE + (
+        "tools:\n  t:\n    repository: r\n    revision: v\n"
+        "    adapter: a\n    target_mode: remote\n"
+    )
 
-    assert loaded.tools["garak"].target_mode == "orch_hosted"
-    assert loaded.tools["other"].target_mode == "tool_hosted"
+    assert _load(tmp_path, body).tools["t"].adapter == "a"
 
 
 @pytest.mark.parametrize(
@@ -94,11 +89,6 @@ def test_an_adapter_defaults_to_orch_hosted_and_accepts_tool_hosted(
     [
         ("adapter: 7", r"tools\.t\.adapter must be a non-empty string"),
         ('adapter: ""', r"tools\.t\.adapter must be a non-empty string"),
-        (
-            "adapter: a\n    target_mode: remote",
-            r"tools\.t\.target_mode must be orch_hosted or tool_hosted",
-        ),
-        ("target_mode: orch_hosted", r"tools\.t\.target_mode requires an adapter"),
     ],
 )
 def test_rejects_a_malformed_adapter_declaration(

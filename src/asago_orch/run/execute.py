@@ -19,14 +19,13 @@ from typing import Any
 
 from asago_orch.config import (
     DEFAULT_TOOL,
-    TARGET_MODE_TOOL_HOSTED,
     ConfigError,
     ProjectsConfig,
     Stage,
     TargetBundle,
 )
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
-from asago_orch.qualification.tool_entry import HOSTING_ORCH, ToolIdentity
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
@@ -252,12 +251,7 @@ class ExecuteRunner(StageDefaults):
         if len(tools) != 1:
             named = ", ".join(tools) or "none"
             raise ConfigError(f"execute runs one tool; the run selects {named}")
-        tool = self.config.adapter_tool(tools[0])
-        if tool.target_mode == TARGET_MODE_TOOL_HOSTED:
-            raise ConfigError(
-                f"execute cannot run tool '{tools[0]}': its target_mode is "
-                f"{TARGET_MODE_TOOL_HOSTED}, which this orchestrator does not host"
-            )
+        self.config.adapter_tool(tools[0])
         return tools[0]
 
     @staticmethod
@@ -516,8 +510,7 @@ class ExecuteRunner(StageDefaults):
         # before writing one leaves its receipt.json to project.
         if read_execution_receipt(run_dir) is None:
             write_execution_receipt(
-                run_dir,
-                tool=ToolIdentity(settings.tool_settings.tool, HOSTING_ORCH),
+                run_dir, tool=ToolIdentity(settings.tool_settings.tool)
             )
         record.update(classify(run_dir, exit_code))
         record.update(_model_figures(run_dir))

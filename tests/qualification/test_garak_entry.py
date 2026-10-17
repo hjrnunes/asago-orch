@@ -20,7 +20,6 @@ from asago_orch.qualification.garak_entry import (
     GarakRunFailed,
 )
 from asago_orch.qualification.tool_entry import (
-    HOSTING_ORCH,
     EntryContext,
     FileNative,
     ToolIdentity,
@@ -337,8 +336,8 @@ def _bundled(tmp_path: Path, runner: _Runner) -> GarakEntry:
     return entry
 
 
-def test_the_entry_identifies_garak_as_orch_hosted(tmp_path: Path) -> None:
-    assert _entry(tmp_path, _Runner()).identity == ToolIdentity("garak", HOSTING_ORCH)
+def test_the_entry_identifies_garak(tmp_path: Path) -> None:
+    assert _entry(tmp_path, _Runner()).identity == ToolIdentity("garak")
 
 
 def test_one_run_phase_comes_from_the_manifest_entrypoint(tmp_path: Path) -> None:

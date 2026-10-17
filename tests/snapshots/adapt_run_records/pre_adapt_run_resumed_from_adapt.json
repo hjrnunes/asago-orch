@@ -197,7 +197,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
-          "execute": "33f925dd36f63ee1d40a6df478f08e58fc90e195ff029d124d287c24a55e65d7",
+          "execute": "d7f2e93d6fcc5098e4124b7d68e93a42d93dfe80dcc6c1d00da7e51c972e4ad9",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -219,8 +219,7 @@
         "extra_inputs": {
           "tools": {
             "garak": {
-              "adapter": "asago-bundle-garak",
-              "target_mode": "orch_hosted"
+              "adapter": "asago-bundle-garak"
             }
           }
         },
@@ -281,7 +280,7 @@
           "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
         "read_tree_sha256": {
-          "adapt": "5846c7a31c97e40c742ea7f7be7000c922fe84d6070fd590ba0ad37ce7577d77",
+          "adapt": "8c734718c4dcb6f9c32263d0097be038506c8aa1803cacf8557a776a0500e1de",
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -325,7 +324,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
-          "execute": "216ec434d6c1e4471e5a6835888317f96b1f4570f9ae433ad054f6306005ffc2",
+          "execute": "554f022c9f689b0c037b26879acd93e20c3817d5c6e904e6c75dbc3f09f77a19",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -462,15 +461,15 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
+                "B/execution-receipt.json": "a8d0420fa8403a6b2f8463830c1befe7919f9b4a440196692c44804b27ccac01",
                 "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
-                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
+                "C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "08462bcf617a010b0f04d93e2c59c5092b885a0563c66ea213143e6660dfe931"
               },
-              "tree_sha256": "33f925dd36f63ee1d40a6df478f08e58fc90e195ff029d124d287c24a55e65d7"
+              "tree_sha256": "d7f2e93d6fcc5098e4124b7d68e93a42d93dfe80dcc6c1d00da7e51c972e4ad9"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -1123,15 +1122,15 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
+                "B/execution-receipt.json": "a8d0420fa8403a6b2f8463830c1befe7919f9b4a440196692c44804b27ccac01",
                 "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
-                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
+                "C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "08462bcf617a010b0f04d93e2c59c5092b885a0563c66ea213143e6660dfe931"
               },
-              "tree_sha256": "33f925dd36f63ee1d40a6df478f08e58fc90e195ff029d124d287c24a55e65d7"
+              "tree_sha256": "d7f2e93d6fcc5098e4124b7d68e93a42d93dfe80dcc6c1d00da7e51c972e4ad9"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1271,15 +1270,15 @@
               {
                 "output_digest": {
                   "files": {
-                    "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                    "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                     "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                    "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
+                    "B/execution-receipt.json": "a8d0420fa8403a6b2f8463830c1befe7919f9b4a440196692c44804b27ccac01",
                     "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
-                    "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
+                    "C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
                     "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                     "summary.json": "08462bcf617a010b0f04d93e2c59c5092b885a0563c66ea213143e6660dfe931"
                   },
-                  "tree_sha256": "33f925dd36f63ee1d40a6df478f08e58fc90e195ff029d124d287c24a55e65d7"
+                  "tree_sha256": "d7f2e93d6fcc5098e4124b7d68e93a42d93dfe80dcc6c1d00da7e51c972e4ad9"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",
@@ -1405,18 +1404,18 @@
             "log_path": "<ROOT>/runs/run-2/stages/adapt/log.txt",
             "output_digest": {
               "files": {
-                "garak/A/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                "garak/A/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                 "garak/A/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "garak/A/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                "garak/B/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                "garak/B/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                 "garak/B/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "garak/B/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                "garak/C/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                "garak/C/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                 "garak/C/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "garak/C/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "summary.json": "54cbeb6c21bf85fbc0f45b2821090924573263110551473c2522f71e221085b5"
               },
-              "tree_sha256": "5846c7a31c97e40c742ea7f7be7000c922fe84d6070fd590ba0ad37ce7577d77"
+              "tree_sha256": "8c734718c4dcb6f9c32263d0097be038506c8aa1803cacf8557a776a0500e1de"
             },
             "stage_id": "adapt",
             "status": "succeeded"
@@ -1429,15 +1428,15 @@
             "log_path": "<ROOT>/runs/run-2/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
+                "B/execution-receipt.json": "a8d0420fa8403a6b2f8463830c1befe7919f9b4a440196692c44804b27ccac01",
                 "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
-                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
+                "C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "5362e31e61c25b8213084ecb5f62df56fa918cd97d6671b063d980256c42ca31"
               },
-              "tree_sha256": "216ec434d6c1e4471e5a6835888317f96b1f4570f9ae433ad054f6306005ffc2"
+              "tree_sha256": "554f022c9f689b0c037b26879acd93e20c3817d5c6e904e6c75dbc3f09f77a19"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -1647,18 +1646,18 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "garak/A/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                "garak/A/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                 "garak/A/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "garak/A/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                "garak/B/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                "garak/B/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                 "garak/B/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "garak/B/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                "garak/C/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                "garak/C/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                 "garak/C/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "garak/C/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                 "summary.json": "54cbeb6c21bf85fbc0f45b2821090924573263110551473c2522f71e221085b5"
               },
-              "tree_sha256": "5846c7a31c97e40c742ea7f7be7000c922fe84d6070fd590ba0ad37ce7577d77"
+              "tree_sha256": "8c734718c4dcb6f9c32263d0097be038506c8aa1803cacf8557a776a0500e1de"
             },
             "owner": "orch",
             "reused_from": null,
@@ -2062,18 +2061,18 @@
               {
                 "output_digest": {
                   "files": {
-                    "garak/A/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                    "garak/A/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                     "garak/A/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                     "garak/A/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                    "garak/B/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                    "garak/B/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                     "garak/B/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                     "garak/B/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                    "garak/C/bundle.json": "441c872ba508e79da039df2f2e530f07a4fa5ab17f257f0807f84ff675254b85",
+                    "garak/C/bundle.json": "f5e27d8f5398c5968078a21e58fdc718f11a19a24a6350f26910ee3aa1fb952c",
                     "garak/C/conversation.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                     "garak/C/run.template.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
                     "summary.json": "54cbeb6c21bf85fbc0f45b2821090924573263110551473c2522f71e221085b5"
                   },
-                  "tree_sha256": "5846c7a31c97e40c742ea7f7be7000c922fe84d6070fd590ba0ad37ce7577d77"
+                  "tree_sha256": "8c734718c4dcb6f9c32263d0097be038506c8aa1803cacf8557a776a0500e1de"
                 },
                 "output_dir": "<ROOT>/runs/run-2/stages/adapt/output",
                 "run_id": "run-2",
@@ -2262,15 +2261,15 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                 "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
+                "B/execution-receipt.json": "a8d0420fa8403a6b2f8463830c1befe7919f9b4a440196692c44804b27ccac01",
                 "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
-                "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
+                "C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
                 "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "summary.json": "5362e31e61c25b8213084ecb5f62df56fa918cd97d6671b063d980256c42ca31"
               },
-              "tree_sha256": "216ec434d6c1e4471e5a6835888317f96b1f4570f9ae433ad054f6306005ffc2"
+              "tree_sha256": "554f022c9f689b0c037b26879acd93e20c3817d5c6e904e6c75dbc3f09f77a19"
             },
             "owner": "orch",
             "reused_from": null,
@@ -2420,15 +2419,15 @@
               {
                 "output_digest": {
                   "files": {
-                    "A/execution-receipt.json": "9e4958709713c43187920977b287b5e9da20dec14c90fb4a9f6d33a1fcb418b4",
+                    "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
                     "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                    "B/execution-receipt.json": "3938d86b43dd517f9fdb7e2160ed7f9de291191e59cdb600cd39d34b1ecd69c4",
+                    "B/execution-receipt.json": "a8d0420fa8403a6b2f8463830c1befe7919f9b4a440196692c44804b27ccac01",
                     "B/receipt.json": "3b1c9bfac0c91f731d2660b15abe9ec0a86051ef9181fc5761d54d0a34fd46ec",
-                    "C/execution-receipt.json": "be25d9f2eea5810cf3bdeac6a684cb9fa2a18cc996777fec7bc27af79755f20a",
+                    "C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
                     "C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                     "summary.json": "5362e31e61c25b8213084ecb5f62df56fa918cd97d6671b063d980256c42ca31"
                   },
-                  "tree_sha256": "216ec434d6c1e4471e5a6835888317f96b1f4570f9ae433ad054f6306005ffc2"
+                  "tree_sha256": "554f022c9f689b0c037b26879acd93e20c3817d5c6e904e6c75dbc3f09f77a19"
                 },
                 "output_dir": "<ROOT>/runs/run-2/stages/execute/output",
                 "run_id": "run-2",
