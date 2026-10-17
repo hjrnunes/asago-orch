@@ -189,25 +189,6 @@ def test_a_template_that_names_a_missing_file_fails(tmp_path: Path) -> None:
     )
 
 
-def test_a_bundle_hosted_differently_from_the_config_fails(tmp_path: Path) -> None:
-    config = adapt_config(tmp_path)
-    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
-    runner = make_adapt_runner(
-        config,
-        None,
-        tools=("garak",),
-        adapter_runner=FakeCompile(target_mode="tool_hosted"),
-    )
-
-    with pytest.raises(StageFailure) as raised:
-        runner.run(config.stage("adapt"), ledger)
-
-    assert raised.value.result.items[0]["failure_reason"] == (
-        "bundle.json target_mode is 'tool_hosted'; tools.garak.target_mode is "
-        "'orch_hosted'"
-    )
-
-
 def test_only_package_directories_are_compiled(tmp_path: Path) -> None:
     config, ledger, compile_command, runner = _setup(tmp_path, ("SCN-1",))
     (ledger.stage_dir("author") / "output" / "SCN-5.blocked.json").write_text("{}")
@@ -303,8 +284,6 @@ def test_the_fingerprint_names_the_tools_and_their_adapters(tmp_path: Path) -> N
     config, _, _, runner = _setup(tmp_path)
 
     assert runner.fingerprint_inputs(config.stage("adapt")) == {
-        "tools": {
-            "garak": {"adapter": "asago-bundle-garak", "target_mode": "orch_hosted"}
-        }
+        "tools": {"garak": {"adapter": "asago-bundle-garak"}}
     }
     assert runner.fingerprint_repositories == ("consumer",)

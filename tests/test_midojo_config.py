@@ -23,7 +23,6 @@ MIDOJO = f"""tools:
     checkout: .runtime/midojo/checkout
     interpreter: .runtime/midojo/venv/bin/python
     adapter: asago-bundle-midojo
-    target_mode: orch_hosted
 default_tools: [garak]
 """
 
@@ -38,11 +37,7 @@ def test_the_entry_loads_with_the_existing_tool_keys_and_garak_stays_default(
     loaded = _midojo(tmp_path)
 
     midojo = loaded.tools["midojo"]
-    assert (midojo.revision, midojo.adapter, midojo.target_mode) == (
-        REVISION,
-        "asago-bundle-midojo",
-        "orch_hosted",
-    )
+    assert (midojo.revision, midojo.adapter) == (REVISION, "asago-bundle-midojo")
     assert midojo.checkout == tmp_path / ".runtime" / "midojo" / "checkout"
     assert midojo.interpreter == tmp_path / ".runtime" / "midojo" / "venv/bin/python"
     assert loaded.default_tools == ("garak",)
@@ -94,8 +89,5 @@ def test_the_committed_config_names_midojo_and_keeps_garak_the_default() -> None
 
     assert loaded.default_tools == ("garak",)
     midojo = loaded.adapter_tool("midojo")
-    assert (midojo.adapter, midojo.target_mode) == (
-        "asago-bundle-midojo",
-        "orch_hosted",
-    )
+    assert midojo.adapter == "asago-bundle-midojo"
     assert midojo.revision == REVISION

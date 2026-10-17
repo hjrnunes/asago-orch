@@ -24,9 +24,6 @@ CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess"})
-TARGET_MODE_ORCH_HOSTED = "orch_hosted"
-TARGET_MODE_TOOL_HOSTED = "tool_hosted"
-TARGET_MODES = (TARGET_MODE_ORCH_HOSTED, TARGET_MODE_TOOL_HOSTED)
 # The tool a configuration with an ``adapt`` stage uses when it names none.
 DEFAULT_TOOL = "garak"
 TARGET_INPUT_KEYS = (
@@ -111,8 +108,6 @@ class Tool:
     # The consumer executable that compiles a package for this tool: a bare
     # name sits beside the consumer interpreter. Empty for a tool with none.
     adapter: str = ""
-    # Who hosts the target: orch (``orch_hosted``) or the tool itself.
-    target_mode: str = ""
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -1203,7 +1198,6 @@ def _load_tools(
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
             adapter=_tool_adapter(entry, where),
-            target_mode=_tool_target_mode(entry, where),
         )
     return tools
 
@@ -1215,19 +1209,6 @@ def _tool_adapter(entry: Mapping[str, Any], where: str) -> str:
     if not isinstance(adapter, str) or not adapter.strip():
         raise ConfigError(f"{where}.adapter must be a non-empty string")
     return adapter
-
-
-def _tool_target_mode(entry: Mapping[str, Any], where: str) -> str:
-    if "target_mode" not in entry:
-        return TARGET_MODE_ORCH_HOSTED if "adapter" in entry else ""
-    if "adapter" not in entry:
-        raise ConfigError(f"{where}.target_mode requires an adapter")
-    mode = entry["target_mode"]
-    if mode not in TARGET_MODES:
-        raise ConfigError(
-            f"{where}.target_mode must be {' or '.join(TARGET_MODES)}, got {mode!r}"
-        )
-    return mode
 
 
 def _tool_path(

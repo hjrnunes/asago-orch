@@ -85,14 +85,11 @@ class AdaptRunner(StageDefaults):
     plan_note: str = "runs once per author package directory and selected tool"
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
-        """Return each selected tool's configured adapter and target mode."""
+        """Return each selected tool's configured adapter."""
 
         return {
             "tools": {
-                key: {
-                    "adapter": self.config.tools[key].adapter,
-                    "target_mode": self.config.tools[key].target_mode,
-                }
+                key: {"adapter": self.config.tools[key].adapter}
                 for key in self._selection()
             }
         }
@@ -220,7 +217,7 @@ class AdaptRunner(StageDefaults):
         """Set the item's outcome from the adapter's exit code and files."""
 
         if completed.returncode == 0:
-            reason = _template_problem(out, self.config.tools[tool].target_mode, tool)
+            reason = _template_problem(out)
             if reason is None:
                 record["executed"] = True
             else:
@@ -268,7 +265,7 @@ def _gap_record(stdout: str | None) -> dict[str, Any] | None:
     return None
 
 
-def _template_problem(out: Path, target_mode: str, tool: str) -> str | None:
+def _template_problem(out: Path) -> str | None:
     """Return why the adapter's output is not a usable template, or None."""
 
     try:
@@ -277,11 +274,6 @@ def _template_problem(out: Path, target_mode: str, tool: str) -> str | None:
         return f"adapter wrote no {BUNDLE_MANIFEST}"
     if not isinstance(manifest, dict):
         return f"{BUNDLE_MANIFEST} is not a JSON object"
-    if manifest.get("target_mode") != target_mode:
-        return (
-            f"{BUNDLE_MANIFEST} target_mode is {manifest.get('target_mode')!r}; "
-            f"tools.{tool}.target_mode is {target_mode!r}"
-        )
     templates = manifest.get("templates")
     for name in templates.values() if isinstance(templates, dict) else ():
         if not isinstance(name, str) or not (out / name).is_file():
