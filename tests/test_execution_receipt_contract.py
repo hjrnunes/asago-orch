@@ -1,6 +1,6 @@
 """The execution-receipt contract: schema, cases, and lock agree.
 
-Orch is the authority for ``execution-receipt-v1``; the consumer mirrors the
+The consumer is the authority for ``execution-receipt-v1``; orch mirrors the
 directory byte-identically. Every valid case validates, every invalid case
 fails at the instance path and keyword ``expected-violations.json`` names, and
 the lock lists every file with its digest.
@@ -82,7 +82,7 @@ def test_the_lock_names_the_authority_and_every_file_digest() -> None:
         if path.is_file() and path.name != "CONTRACT.lock"
     }
 
-    assert lock["authority"] == "asago-orch"
+    assert lock["authority"] == "asago-artifact-generator"
     assert lock["contract"] == "execution-receipt"
     assert lock["schema_version"] == _VERSION
     assert lock["files"] == files
