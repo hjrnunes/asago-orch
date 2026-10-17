@@ -22,9 +22,9 @@ target repository owns the local mini-agent systems under test.
 `asago_orch.qualification.capture_runtime_context` module before it stops the
 target. It keeps `discovery/` and `capture/` evidence and publishes top-level
 `execution-target-profile.json` and `runtime-context.json`; model profile
-settings are stage configuration. Orch owns the `runtime-context-v1` contract
-(`contracts/runtime-context/`; the consumer mirrors it and checks the file
-against the schema before it reads it). The schema carries no
+settings are stage configuration. The consumer owns the `runtime-context-v1`
+contract and checks the file against the schema before it reads it; orch
+mirrors the contract in `contracts/runtime-context/`. The schema carries no
 `schema_version` field, because the producer's parser rejects unknown
 top-level keys; the version lives in the schema file name and the lock.
 `generate` invokes the producer. `author` invokes the consumer once per
@@ -37,8 +37,7 @@ consumer's adapter (`tools.<id>.adapter`, a bare name resolved beside the
 consumer interpreter) as `<adapter> compile <package> --out
 stages/adapt/output/<tool>/<SCN-ID>`, in directory-name order, with a per-item
 timeout (`item_timeout_s`, default 120 s). Exit 0 must leave `bundle.json`
-and the template files it names, and the bundle's `target_mode` must equal
-`tools.<id>.target_mode` (`orch_hosted` or `tool_hosted`). Exit 3 is a
+and the template files it names. Exit 3 is a
 capability gap: the tool cannot express the package. The adapter prints the
 gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
 directory and records a `capability_gap` item. Any other exit, a missing
@@ -80,7 +79,7 @@ Zero packages is a success with an empty summary.
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
 instantiates that template instead of compiling the package itself. Execute
-runs one tool and refuses a `tool_hosted` tool. A package whose adapt item is
+runs one tool. A package whose adapt item is
 a capability gap becomes an `execute` item `{id, tool, kind: capability_gap,
 executed: false, gap}`: no launcher runs, no service starts, and no run
 directory exists for it. A package with neither a template nor a gap record
@@ -92,8 +91,8 @@ summary.
 
 After the launcher returns, execute projects `receipt.json`
 (`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
-and writes it beside the receipt as `execution-receipt.json`. Orch owns that
-contract (`contracts/execution-receipt/`; components mirror it). It holds the
+and writes it beside the receipt as `execution-receipt.json`. The consumer owns
+that contract (orch mirrors it in `contracts/execution-receipt/`). It holds the
 tool and package identity, the execution and runtime status, the native
 capture files with their digests, and one entry in `attempts` per attempt:
 the generation request count, the per-turn requests and replies (`turns`), the
@@ -121,8 +120,8 @@ runtime implementation used by these stages. It includes safe lifecycle and
 capture, artifact-package validation, live dispatch, Garak compatibility,
 evidence and judge handling, runtime bindings, cleanup, and offline detector
 probing. The producer remains the authority for scenario semantics, the target
-scanner, and `config/model-profiles.yaml`; the consumer remains the authority
-for the artifact-package contract.
+scanner, and `config/model-profiles.yaml`; the consumer is the authority for
+the artifact-package, execution-receipt, and runtime-context contracts.
 
 ## Configuration and pins
 
@@ -132,10 +131,10 @@ and mirror roots and their locks. A contract names one mirror (`mirror:`), a
 list of mirrors (`mirrors:`), or an empty list while no repository copies it
 yet. `doctor` reads the file list from the locks (the union of all of them, so
 a file one side adds and another lacks is reported) and checks each mirror's
-bytes and the digests recorded by every lock. Orch is the authority for
-`report-kit` (`src/asago_orch/report_kit/`), the report helpers, styles,
-script, and `stage-summary-v1` schema; the producer mirrors it at
-`src/asago_scenario_generator/report_kit/` and the consumer at
+bytes and the digests recorded by every lock. The producer is the authority for
+`report-kit` (`src/asago_scenario_generator/report_kit/`), the report helpers,
+styles, script, and `stage-summary-v1` schema; orch mirrors it at
+`src/asago_orch/report_kit/` and the consumer at
 `src/asago_artifact_generator/report_kit/`. The
 producer owns `policy-coverage` (`policy-coverage.json`, which its generate
 report writes), and orch keeps the schema in `contracts/policy-coverage/`. The target
@@ -392,8 +391,7 @@ Before an executable stage attempt, the hub hashes canonical JSON containing:
   same state for each of those repositories (producer and target) and the
   configured tool revisions. `adapt` runs the consumer's adapter, so it
   declares the consumer, and it fingerprints each selected tool with its
-  adapter name and target mode. `execute` adds the selected tool when it reads
-  `adapt`.
+  adapter name. `execute` adds the selected tool when it reads `adapt`.
 - For a stage that reuses saved files from the `--reuse` source run (`score`,
   when it judges reply probes), the tree digest of the verified copy. Without
   such a copy, the fingerprint keeps its earlier form.
