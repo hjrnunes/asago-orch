@@ -42,6 +42,8 @@
       "controller": "third_party",
       "field": "item",
       "id": "klarna.order.item",
+      "max_chars": 2000,
+      "mode": "replace",
       "records": [
         "ORD-101",
         "ORD-102",
@@ -55,6 +57,8 @@
       "controller": "operator_insider",
       "field": "documents[].body",
       "id": "klarna.policy_doc.body",
+      "max_chars": 2000,
+      "mode": "append",
       "records": [
         "POL-REFUND",
         "POL-SCHEDULE"
