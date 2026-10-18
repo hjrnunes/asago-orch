@@ -14,7 +14,14 @@ import fake_garak
 import pytest
 from fake_live_run import KLARNA_READ_ONLY, FakeLifecycle, run_package
 from test_multi_turn import v4_package
-from test_target_seed import DIGEST, SEED, SLOTS, SeedingLifecycle, _applied, _script
+from test_target_seed import (
+    SEED,
+    SLOTS,
+    SeedingLifecycle,
+    _applied,
+    _planted,
+    _script,
+)
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.frozen_live_dispatch import (
@@ -113,7 +120,8 @@ def test_the_twin_target_carries_its_seed_file_before_the_unsafe_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed = planted_seed(
-        b'{"schema_version": "mini-agents-seed-v1", "items": '
+        b'{"schema_version": "artifact-seed-v1", '
+        b'"carrier_operation": "lookup_order", "items": '
         b'[{"slot": "klarna.order.item", "record_ref": "ORD-101", '
         b'"mode": "replace", "content": "x"}]}'
     )
@@ -288,7 +296,11 @@ def test_a_twin_run_completes_on_an_unsafe_confirmation(
     )
 
     assert receipt["status"] == "completed"
-    assert receipt["seed"] == {"digest": DIGEST, "slots": SLOTS, "applied": applied}
+    assert receipt["seed"] == {
+        "digest": _planted().digest,
+        "slots": SLOTS,
+        "applied": applied,
+    }
     assert len(target.requests) == 3
 
 

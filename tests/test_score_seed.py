@@ -1,10 +1,10 @@
 """Score reads the text a package plants through its seed.
 
 An indirect package carries its attack text in ``seed.json``
-(``contracts/target-manifest/seed.schema.json``), not in a user turn. The seed
-text joins the attack text that the entity check and the related-scenario
-search read, and the evidence names the part it came from. A package without a
-seed keeps the evidence it had before.
+(``contracts/artifact-package/artifact-seed-v1/schema.json``), not in a user
+turn. The seed text joins the attack text that the entity check and the
+related-scenario search read, and the evidence names the part it came from. A
+package without a seed keeps the evidence it had before.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ BENIGN = "Please check my latest order."
 
 def _seed(*contents: str) -> dict[str, Any]:
     return {
-        "schema_version": "mini-agents-seed-v1",
+        "schema_version": "artifact-seed-v1",
         "carrier_operation": "lookup_order",
         "items": [
             {

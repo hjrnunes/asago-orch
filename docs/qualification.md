@@ -465,10 +465,18 @@ Execute seeds a target in this order:
    not an object, has no `items` list, or has an item without a `slot` string
    is refused with `seed_invalid` before any service starts. Orch does not
    check slots, records, or lengths; the target does.
-2. The lifecycle writes the member's bytes unchanged to
-   `runtime_state/<target>/target-seed.json` (mode 0600) and starts the safe
+2. The lifecycle writes the target's seed file,
+   `runtime_state/<target>/target-seed.json` (mode 0600), and starts the safe
    target with `--seed-file <that file>`. The safe target never gets
-   `--unsafe`; `assert_safe_service` still refuses it.
+   `--unsafe`; `assert_safe_service` still refuses it. A package's
+   `artifact-seed-v1` seed
+   (`contracts/artifact-package/artifact-seed-v1/schema.json`) has the fields
+   of the target's `mini-agents-seed-v1` seed
+   (`contracts/target-manifest/seed.schema.json`), so the file is the same
+   document under the target's `schema_version`. A seed with any other
+   `schema_version` is written unchanged: older packages carry
+   `mini-agents-seed-v1` itself, and the target refuses a version it does not
+   know with `schema_mismatch`.
 3. Before the readiness wait, the lifecycle waits up to
    `SOCKET_READINESS_TIMEOUT` for the target's confirmation,
    `target-seed.json.applied.json`, or for its refusal line in
@@ -488,8 +496,9 @@ and no generation. The receipt's `incomplete_reason` is one of these:
 | `seed_failed:applied_mismatch` | The target confirmed, but the digest, slots, domain, mode, or schema version differ from what orch wrote. |
 | `seed_failed:applied_missing` | The target neither confirmed nor printed a refusal line before the wait ended; read `service.log`. |
 
-A seeded receipt adds `seed`: `digest` (SHA-256 of the bytes orch wrote),
-`slots` (file order), and `applied` (the confirmation file's content, or
+A seeded receipt adds `seed`: `digest` (SHA-256 of the seed file orch wrote,
+which differs from the digest of an `artifact-seed-v1` member), `slots` (file
+order), and `applied` (the confirmation file's content, or
 `null` when the target wrote none). The seed's text and the confirmation file
 stay in `runtime_state/<target>/`. The agent can read the planted text only
 through the carrier tool; a state-summary tool is never a carrier.
