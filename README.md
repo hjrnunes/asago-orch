@@ -120,8 +120,9 @@ Build the pinned Garak runtime that `execute` and `score` use:
 ```
 
 The script reads `tools.garak` from `config/projects.yaml`. It creates
-`.runtime/garak/checkout` at the pinned revision, with `origin` set to the
-trustyai-explainability GitHub repository, and `.runtime/garak/venv` (Python
+`.runtime/garak/checkout` at the pinned revision, with `origin` set to
+`tools.garak.repository` (the `hjrnunes/garak` fork, whose `w3/garak-fork`
+branch carries the revision), and `.runtime/garak/venv` (Python
 3.12, `uv`) with Garak installed editable from that checkout under
 `config/garak-constraints.txt`. Execute runs `python -m garak` in that
 interpreter, and score's detector probes import only `garak` and its `openai`

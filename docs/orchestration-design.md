@@ -105,8 +105,8 @@ the same projection of `receipt.json`. The receipt SHA-256 in every record
 stays the digest of `receipt.json`.
 
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
-`.runtime/garak/` from `tools.garak`: a checkout of the pinned
-trustyai-explainability pull-request revision and a Python 3.12 environment
+`.runtime/garak/` from `tools.garak`: a checkout of the pinned revision of the
+`hjrnunes/garak` fork (branch `w3/garak-fork`) and a Python 3.12 environment
 with Garak installed editable under `config/garak-constraints.txt`. The Garak
 child process imports only `garak` and `openai`; the orch qualification package
 uses the orch environment's locked `openai` dependency for model calls.
