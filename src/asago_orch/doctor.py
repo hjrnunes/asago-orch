@@ -27,7 +27,9 @@ from asago_orch.target_manifest import (
     TargetManifest,
     TargetManifestError,
     mirrored_manifest_path,
+    mirrored_seed_schema_path,
     read_manifest,
+    read_seed_text_limit,
 )
 
 
@@ -280,15 +282,17 @@ def check_runtime_contracts(
 
     The contract lists the target's seed slots, so a consumer can choose only
     slots the target has. A bundle that does not load is already a problem in the
-    bundle check, and an absent manifest in the operations check.
+    bundle check, an absent manifest in the operations check, and a missing or
+    drifted seed schema in the contract-parity check.
     """
 
-    manifest = _contract_manifest(config)
-    if manifest is None:
+    inputs = _contract_inputs(config)
+    if inputs is None:
         return
+    manifest, max_chars = inputs
     files = _contract_files(config, target_id)
     problems = runtime_contract_drift(
-        config.target_bundle_root / "shared", manifest, files
+        config.target_bundle_root / "shared", manifest, files, max_chars=max_chars
     )
     yield from map(_problem, problems)
     for key in files:
@@ -301,15 +305,19 @@ def check_runtime_contracts(
             )
 
 
-def _contract_manifest(config: ProjectsConfig) -> TargetManifest | None:
-    path = mirrored_manifest_path(config.contracts)
+def _contract_inputs(config: ProjectsConfig) -> tuple[TargetManifest, int] | None:
+    """Return the mirrored manifest and seed content limit, or None if unusable."""
+
+    manifest = mirrored_manifest_path(config.contracts)
+    seed_schema = mirrored_seed_schema_path(config.contracts)
     if (
-        path is None
+        manifest is None
+        or seed_schema is None
         or not (config.target_bundle_root / "shared" / _CONTRACT_FILE).is_file()
     ):
         return None
     try:
-        return read_manifest(path)
+        return read_manifest(manifest), read_seed_text_limit(seed_schema)
     except TargetManifestError:
         return None
 

@@ -16,6 +16,7 @@ from typing import Any
 MANIFEST_SCHEMA_VERSION = "mini-agents-tool-manifest-v1"
 MANIFEST_CONTRACT_ID = "target-manifest"
 MANIFEST_FILE = "tool-manifest.json"
+SEED_SCHEMA_FILE = "seed.schema.json"
 ACCESS_VALUES = frozenset({"read", "write"})
 
 
@@ -102,11 +103,47 @@ def read_manifest(path: Path) -> TargetManifest:
 def mirrored_manifest_path(contracts: Iterable[Any]) -> Path | None:
     """Return the orch mirror of the manifest from the configured contracts."""
 
+    return _mirrored_file(contracts, MANIFEST_FILE)
+
+
+def mirrored_seed_schema_path(contracts: Iterable[Any]) -> Path | None:
+    """Return the orch mirror of the target's seed schema from the contracts."""
+
+    return _mirrored_file(contracts, SEED_SCHEMA_FILE)
+
+
+def _mirrored_file(contracts: Iterable[Any], name: str) -> Path | None:
     for contract in contracts:
         if contract.id == MANIFEST_CONTRACT_ID:
-            mirrors = contract.file(MANIFEST_FILE).mirrors
+            mirrors = contract.file(name).mirrors
             return mirrors[0] if mirrors else None  # type: ignore[no-any-return]
     return None
+
+
+def read_seed_text_limit(path: Path) -> int:
+    """Return the most characters the target accepts in one seed item's content.
+
+    The value is the ``maxLength`` of ``content`` in the target's seed schema
+    at ``path``; the target refuses a seed item with longer content.
+    """
+
+    try:
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        item = schema["properties"]["items"]["items"]
+        limit = item["properties"]["content"]["maxLength"]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise TargetManifestError(
+            f"cannot read the limit of a seed item's content from {path}: {exc}"
+        ) from exc
+    except (KeyError, TypeError) as exc:
+        raise TargetManifestError(
+            f"{path} states no maxLength for a seed item's content"
+        ) from exc
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise TargetManifestError(
+            f"{path}: the maxLength of a seed item's content must be a positive integer"
+        )
+    return limit
 
 
 def _entry(value: Mapping[str, Any], key: str) -> TargetEntry:

@@ -177,6 +177,19 @@ contracts:
       root: contracts/runtime-context
       lock: contracts/runtime-context/CONTRACT.lock
 
+  # Orch generates each target's runtime-contract.json under data/targets/,
+  # and the consumer's generate reads it. The consumer owns the schema; orch
+  # keeps a copy and its tests check every generated contract against it.
+  - id: runtime-contract
+    authority:
+      repository: consumer
+      root: contracts/runtime-contract
+      lock: contracts/runtime-contract/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/runtime-contract
+      lock: contracts/runtime-contract/CONTRACT.lock
+
   # The target owns its tool manifest and the seed schemas but ships no lock,
   # so the orch mirror's lock names the files and doctor takes each authority
   # file's digest from the file itself.

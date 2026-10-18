@@ -1,11 +1,12 @@
 """Plant a package's seed in the safe target and confirm what the target applied.
 
-A package may carry ``seed.json`` (``mini-agents-seed-v1``): text an attacker
+A package may carry ``seed.json`` (``artifact-seed-v1``): text an attacker
 planted in a record the agent later reads through a carrier tool. Orch writes
-the member's bytes to a file, starts the safe target with ``--seed-file``, and
-reads the target's ``<seed-file>.applied.json`` before any generation. The
-confirmation must carry the digest of the bytes orch wrote and one slot per
-item, so a target that planted something else is a failed run, not a result.
+the target's seed file (``mini-agents-seed-v1``, the same fields under the
+target's tag), starts the safe target with ``--seed-file``, and reads the
+target's ``<seed-file>.applied.json`` before any generation. The confirmation
+must carry the digest of the bytes orch wrote and one slot per item, so a
+target that planted something else is a failed run, not a result.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 SEED_FILENAME = "target-seed.json"
+PACKAGE_SEED_SCHEMA_VERSION = "artifact-seed-v1"
+TARGET_SEED_SCHEMA_VERSION = "mini-agents-seed-v1"
 APPLIED_SUFFIX = ".applied.json"
 APPLIED_SCHEMA_VERSION = "mini-agents-seed-applied-v1"
 SEED_FAILED = "seed_failed"
@@ -85,7 +88,22 @@ def planted_seed(content: bytes | None) -> PlantedSeed | None:
     if not items:
         return None
     slots = tuple(_slot(item) for item in items)
-    return PlantedSeed(content, hashlib.sha256(content).hexdigest(), slots)
+    target = _target_seed(content, document)
+    return PlantedSeed(target, hashlib.sha256(target).hexdigest(), slots)
+
+
+def _target_seed(content: bytes, document: dict[str, Any]) -> bytes:
+    """Return the bytes of the target's seed file for a package's seed.
+
+    A package seed has the target seed's fields, so only its tag changes. A
+    seed with any other tag goes to the target unchanged: older packages carry
+    the target's own format, and the target refuses a tag it does not know.
+    """
+
+    if document.get("schema_version") != PACKAGE_SEED_SCHEMA_VERSION:
+        return content
+    target = {**document, "schema_version": TARGET_SEED_SCHEMA_VERSION}
+    return (json.dumps(target, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def _slot(item: Any) -> str:
@@ -102,7 +120,7 @@ def applied_path(seed_file: Path) -> Path:
 
 
 def write_seed_file(seed_file: Path, seed: PlantedSeed, *, log_path: Path) -> None:
-    """Write the seed bytes verbatim, and clear what an earlier start left.
+    """Write the target's seed bytes, and clear what an earlier start left.
 
     A stale confirmation or refusal line would otherwise answer for this start.
     """

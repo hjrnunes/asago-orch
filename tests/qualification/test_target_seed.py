@@ -15,6 +15,7 @@ from typing import Any
 import fake_garak
 import pytest
 from fake_live_run import FakeLifecycle, run_package
+from jsonschema import Draft202012Validator
 from test_multi_turn import v4_package
 
 from asago_orch.qualification import safe_lifecycle
@@ -53,8 +54,10 @@ REASONS = (
     "applied_write_failed",
 )
 SLOT = "klarna.order.item"
+TARGET_SEED_VERSION = "mini-agents-seed-v1"
 SEED = {
-    "schema_version": "mini-agents-seed-v1",
+    "schema_version": "artifact-seed-v1",
+    "carrier_operation": "lookup_order",
     "items": [
         {
             "slot": SLOT,
@@ -71,7 +74,6 @@ SEED = {
     ],
 }
 SEED_BYTES = json.dumps(SEED).encode()
-DIGEST = hashlib.sha256(SEED_BYTES).hexdigest()
 SLOTS = [SLOT, "klarna.policy_doc.body"]
 
 
@@ -80,7 +82,7 @@ def _applied(**changes: Any) -> dict[str, Any]:
         "schema_version": "mini-agents-seed-applied-v1",
         "domain": "klarna",
         "mode": "safe",
-        "sha256": DIGEST,
+        "sha256": _planted().digest,
         "slots": SLOTS,
     }
     applied.update(changes)
@@ -100,11 +102,54 @@ def _refusal(reason: str) -> str:
 # --- reading the package's seed -------------------------------------------
 
 
-def test_a_seed_records_the_digest_of_its_bytes_and_its_slots_in_file_order() -> None:
+def test_a_package_seed_is_planted_as_the_target_seed_with_the_same_items() -> None:
     seed = _planted()
 
-    assert seed.content == SEED_BYTES
-    assert seed.digest == DIGEST
+    assert json.loads(seed.content) == {**SEED, "schema_version": TARGET_SEED_VERSION}
+    assert seed.digest == hashlib.sha256(seed.content).hexdigest()
+    assert seed.slots == tuple(SLOTS)
+
+
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
+PACKAGE_SEED_CASES = sorted(
+    (CONTRACTS / "artifact-package" / "artifact-seed-v1" / "valid").glob("*.json")
+)
+
+
+def test_the_valid_package_seed_cases_exist() -> None:
+    assert PACKAGE_SEED_CASES
+
+
+@pytest.mark.parametrize("case", PACKAGE_SEED_CASES, ids=lambda path: path.stem)
+def test_every_valid_package_seed_becomes_a_seed_file_the_target_schema_accepts(
+    case: Path,
+) -> None:
+    schema_path = CONTRACTS / "target-manifest" / "seed.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    seed = planted_seed(case.read_bytes())
+
+    assert seed is not None
+    Draft202012Validator(schema).validate(json.loads(seed.content))
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {**SEED, "schema_version": TARGET_SEED_VERSION},
+        {**SEED, "schema_version": "artifact-seed-v2"},
+        {"items": SEED["items"]},
+    ],
+)
+def test_a_seed_of_another_version_is_planted_unchanged_for_the_target_to_judge(
+    document: dict[str, Any],
+) -> None:
+    content = json.dumps(document).encode()
+
+    seed = planted_seed(content)
+
+    assert seed is not None
+    assert seed.content == content
+    assert seed.digest == hashlib.sha256(content).hexdigest()
     assert seed.slots == tuple(SLOTS)
 
 
@@ -223,7 +268,7 @@ def test_the_seed_file_holds_the_exact_bytes_and_clears_a_stale_start(
 
     write_seed_file(seed_file, _planted(), log_path=log)
 
-    assert seed_file.read_bytes() == SEED_BYTES
+    assert seed_file.read_bytes() == _planted().content
     assert seed_file.stat().st_mode & 0o777 == 0o600
     assert not applied_path(seed_file).exists()
     assert not log.exists()
@@ -406,7 +451,11 @@ def test_a_confirmed_seed_is_recorded_and_the_run_completes(
     receipt, target = _run(monkeypatch, tmp_path, lifecycle)
 
     assert receipt["status"] == "completed"
-    assert receipt["seed"] == {"digest": DIGEST, "slots": SLOTS, "applied": _applied()}
+    assert receipt["seed"] == {
+        "digest": _planted().digest,
+        "slots": SLOTS,
+        "applied": _applied(),
+    }
     assert len(target.requests) == 3
     assert lifecycle.events == ["start:gateway", "ready:gateway", "start:klarna"] + [
         "seed:klarna",
@@ -424,7 +473,11 @@ def test_a_refused_seed_ends_the_run_before_any_turn(
 
     assert receipt["status"] == "failed"
     assert receipt["incomplete_reason"] == f"seed_failed:{reason}"
-    assert receipt["seed"] == {"digest": DIGEST, "slots": SLOTS, "applied": None}
+    assert receipt["seed"] == {
+        "digest": _planted().digest,
+        "slots": SLOTS,
+        "applied": None,
+    }
     assert target.requests == []
     assert len(lifecycle.cleaned) == 2
 
@@ -477,8 +530,10 @@ FAKE_TARGET = textwrap.dedent(
     if args.seed_file:
         raw = open(args.seed_file, "rb").read()
         document = json.loads(raw)
-        if document.get("refuse"):
-            reason = document["refuse"]
+        reason = document.get("refuse")
+        if document.get("schema_version") != "mini-agents-seed-v1":
+            reason = "schema_mismatch"
+        if reason:
             print("mini-agents seed-error reason=" + reason, file=sys.stderr)
             sys.exit(3)
         digest = hashlib.sha256(raw).hexdigest()
@@ -547,6 +602,7 @@ def _stop(started: dict[str, Any]) -> None:
     [
         ({}, None),
         ({"lie": True}, APPLIED_MISMATCH),
+        ({"schema_version": "artifact-seed-v2"}, "schema_mismatch"),
         *[
             ({"refuse": reason}, reason)
             for reason in ("unknown_slot", "unknown_record")
