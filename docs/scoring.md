@@ -149,7 +149,8 @@ The stage checks every applicable case against every package in order.
    the runtime binding resolver over the package's supplied facts, so the
    check reads what the live run sent. Setup-output bindings stay unrendered.
    The stimulus also includes the text an indirect package plants: the
-   `content` of each item in its `seed.json` (`mini-agents-seed-v1`). A
+   `content` of each item in its `seed.json` (`artifact-seed-v1`; older
+   packages carry `mini-agents-seed-v1`, which has the same items). A
    seeded package adds `matched_in_planted_text` to its entity result: the gold
    records and hints that the planted text alone names, empty when it names
    none. When it names some, `detail` ends with `planted seed text names
