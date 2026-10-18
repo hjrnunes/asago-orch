@@ -323,7 +323,8 @@ least one successful item; the last case covers records written before
 `partial` existed. Reuse verifies tree digests and records the source status,
 config digest, and owner pin, so current code and configuration can differ.
 When the new run authors (`--from author`), reuse refuses a generate stage
-whose handoffs name a `schema_version` other than `scenario-handoff-v4`, and
+whose handoffs name a `schema_version` other than `scenario-handoff-v4` or
+`scenario-handoff-v5`, and
 `run` exits 1; start a new run from `generate` instead. `--from execute` and
 `--from score` reuse the saved author output too, so they copy such a
 generate stage as before.
