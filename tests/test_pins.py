@@ -120,6 +120,8 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "execution-receipt:mirror",
         "runtime-context:authority",
         "runtime-context:mirror",
+        "runtime-contract:authority",
+        "runtime-contract:mirror",
         "target-manifest:authority",
         "target-manifest:mirror",
         "policy-coverage:authority",

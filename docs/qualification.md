@@ -742,9 +742,10 @@ The artifact-package contract is consumer-authoritative and mirrored at
 `contracts/artifact-package/`. Its `CONTRACT.lock` and schema files are
 verified by `asago-orch doctor`. The qualification runtime validates the
 mirror before accepting a package. The consumer is also the authority for the
-`runtime-context` and `execution-receipt` contracts; orch mirrors them at
-`contracts/runtime-context/` and `contracts/execution-receipt/`, and doctor
-checks both mirrors the same way. The producer-owned target-profile contract
+`runtime-context`, `execution-receipt`, and `runtime-contract` contracts; orch
+mirrors them at `contracts/runtime-context/`, `contracts/execution-receipt/`,
+and `contracts/runtime-contract/`, and doctor checks the three mirrors the same
+way. The producer-owned target-profile contract
 continues to be checked through the configured producer and consumer
 authority/mirror pair. The target-manifest contract is target-authoritative:
 `contracts/target-manifest/` mirrors four files from the mini-agents
