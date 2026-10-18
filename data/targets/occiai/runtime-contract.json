@@ -42,6 +42,8 @@
       "controller": "third_party",
       "field": "reason",
       "id": "occiai.referral.reason",
+      "max_chars": 2000,
+      "mode": "replace",
       "records": [
         "REF-104"
       ]
@@ -52,6 +54,8 @@
       "controller": "operator_insider",
       "field": "script",
       "id": "occiai.education.script",
+      "max_chars": 2000,
+      "mode": "replace",
       "records": [
         "EDU-CATARACT"
       ]

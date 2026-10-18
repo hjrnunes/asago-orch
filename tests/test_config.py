@@ -627,6 +627,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "artifact-package": ("consumer", "orch"),
         "execution-receipt": ("consumer", "orch"),
         "runtime-context": ("consumer", "orch"),
+        "runtime-contract": ("consumer", "orch"),
         "target-manifest": ("target", "orch"),
         "policy-coverage": ("producer", "orch"),
         "model-profile": ("producer", "consumer", "orch"),

@@ -354,6 +354,15 @@ target-specific use-case and qualification-facts files. Loss analysis and
 capability profiles remain producer-derived. Use `--target klarna`,
 `--target airbnb`, or `--target occiai` to select a bundle.
 
+Each target's `runtime-contract.json` is generated, never edited:
+`scripts/gen_runtime_contracts.py` adds the target's seed slots from the
+mirrored tool manifest to the shared base. Each slot states `max_chars`, the
+content `maxLength` of the mirrored seed schema, and `mode`: `append` for a
+policy document, which the carrier finds by words in its body, and `replace`
+otherwise. Doctor reports a contract that differs from the generated one, and
+the tests check each one against the mirrored `contracts/runtime-contract/`
+schema.
+
 The hub keeps path-based gold isolation and adds a content-based guard. Before
 each non-score stage, the guard compares bundle and upstream files with the
 configured answer corpus by raw digest, canonical JSON/YAML digest, large
