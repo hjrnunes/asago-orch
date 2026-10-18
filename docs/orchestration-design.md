@@ -282,7 +282,7 @@ never moves or edits the source outputs.
 Before it copies a `generate` output, the hub reads each
 `scenarios/*.yaml` handoff's `schema_version` (`run/handoff.py`,
 `DEFAULT_REUSE_CHECKS`). When any handoff names a version other than
-`scenario-handoff-v4`, resume fails with `cannot reuse stage 'generate' from
+`scenario-handoff-v4` or `scenario-handoff-v5`, resume fails with `cannot reuse stage 'generate' from
 run '<id>'`, the count of retired handoffs, and their versions, and `run`
 exits 1. The refusal applies only when the new run runs `author`, the one
 reader that needs v4 (`ReuseCheck.reader`). `--from execute` and
