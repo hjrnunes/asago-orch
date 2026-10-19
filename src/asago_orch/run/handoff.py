@@ -129,10 +129,10 @@ class ReuseCheck:
     refuse: Callable[[Path], str | None]
 
 
-HANDOFF_SCHEMA_VERSIONS = frozenset({"scenario-handoff-v4", "scenario-handoff-v5"})
+HANDOFF_SCHEMA_VERSIONS = frozenset({"scenario-handoff-v5"})
 
 
-def pre_v4_handoffs(output: Path) -> str | None:
+def unreadable_handoffs(output: Path) -> str | None:
     """Refuse a saved generate output that holds a handoff authoring cannot read.
 
     A handoff counts when it names a ``schema_version`` outside
@@ -164,7 +164,7 @@ def _schema_version(document: Any) -> str | None:
 
 # Stages whose saved output is checked before another run reuses it.
 DEFAULT_REUSE_CHECKS: Mapping[str, ReuseCheck] = {
-    "generate": ReuseCheck(reader="author", refuse=pre_v4_handoffs)
+    "generate": ReuseCheck(reader="author", refuse=unreadable_handoffs)
 }
 
 __all__ = [
@@ -178,5 +178,5 @@ __all__ = [
     "duplicate_of",
     "no_skip",
     "non_executable_reason",
-    "pre_v4_handoffs",
+    "unreadable_handoffs",
 ]
