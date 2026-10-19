@@ -664,7 +664,8 @@ def test_resume_refuses_a_generate_stage_with_pre_v4_handoffs(tmp_path: Path) ->
 
     assert str(raised.value) == (
         "cannot reuse stage 'generate' from run 'source': 1 of 3 handoffs are "
-        "scenario-handoff-v3; authoring reads only scenario-handoff-v4. "
+        "scenario-handoff-v3; authoring reads only "
+        "scenario-handoff-v4, scenario-handoff-v5. "
         "Start a new run from generate."
     )
     assert not (resumed.stage_dir("generate") / "stage.json").exists()

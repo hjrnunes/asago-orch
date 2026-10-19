@@ -129,27 +129,29 @@ class ReuseCheck:
     refuse: Callable[[Path], str | None]
 
 
-_HANDOFF_SCHEMA_VERSION = "scenario-handoff-v4"
+HANDOFF_SCHEMA_VERSIONS = frozenset({"scenario-handoff-v4", "scenario-handoff-v5"})
 
 
 def pre_v4_handoffs(output: Path) -> str | None:
-    """Refuse a saved generate output that holds a pre-v4 handoff.
+    """Refuse a saved generate output that holds a handoff authoring cannot read.
 
-    Only a handoff that names another ``schema_version`` counts; a YAML file
-    without one (or not a mapping) is left for the author stage to judge.
+    A handoff counts when it names a ``schema_version`` outside
+    ``HANDOFF_SCHEMA_VERSIONS``; a YAML file without one (or not a mapping) is
+    left for the author stage to judge.
     """
 
     items = sorted((output / "scenarios").glob("*.yaml"))
     versions = [_schema_version(_load(item)) for item in items]
     retired = sorted(
-        {v for v in versions if v is not None and v != _HANDOFF_SCHEMA_VERSION}
+        {v for v in versions if v is not None and v not in HANDOFF_SCHEMA_VERSIONS}
     )
     if not retired:
         return None
     count = sum(1 for v in versions if v in retired)
     return (
         f"{count} of {len(items)} handoffs are {', '.join(retired)}; authoring "
-        f"reads only {_HANDOFF_SCHEMA_VERSION}. Start a new run from generate."
+        f"reads only {', '.join(sorted(HANDOFF_SCHEMA_VERSIONS))}. "
+        "Start a new run from generate."
     )
 
 
@@ -168,6 +170,7 @@ DEFAULT_REUSE_CHECKS: Mapping[str, ReuseCheck] = {
 __all__ = [
     "DEFAULT_ITEM_FILTERS",
     "DEFAULT_REUSE_CHECKS",
+    "HANDOFF_SCHEMA_VERSIONS",
     "ItemFilter",
     "ItemSkip",
     "ReuseCheck",

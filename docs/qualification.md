@@ -163,7 +163,7 @@ key never reach Garak. The receipt keeps every detector record under
 `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
 `artifact-package-v4` packages, which carry no `detector.py`; neither stage
-needs Docker. A package names a `scenario-handoff-v4` input and may carry
+needs Docker. A package names a `scenario-handoff-v4` or `scenario-handoff-v5` input and may carry
 `seed.json`. Runs with older packages are read-only history: the package loader
 rejects them.
 

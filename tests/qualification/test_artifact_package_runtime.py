@@ -109,6 +109,29 @@ def test_loader_verifies_all_members_before_exposing_content(tmp_path: Path) -> 
         load_artifact_package(_write_package(tmp_path / "tampered", tamper=True))
 
 
+def test_loader_accepts_a_v5_handoff_input_kind(tmp_path: Path) -> None:
+    root = tmp_path / "package"
+    write_artifact_package(
+        root, {"plan.json": b"{}\n"}, input_kind="scenario-handoff-v5"
+    )
+
+    package = load_artifact_package(root)
+
+    assert package.manifest.raw["input_kind"] == "scenario-handoff-v5"
+
+
+def test_loader_rejects_an_unknown_handoff_input_kind(tmp_path: Path) -> None:
+    root = tmp_path / "package"
+    write_artifact_package(
+        root, {"plan.json": b"{}\n"}, input_kind="scenario-handoff-v9"
+    )
+
+    with pytest.raises(
+        ArtifactPackageError, match="^unsupported artifact package input kind$"
+    ):
+        load_artifact_package(root)
+
+
 def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
     runtime_files = [
         "artifact_package_runtime.py",
