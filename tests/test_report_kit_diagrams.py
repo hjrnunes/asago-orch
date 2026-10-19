@@ -1,0 +1,290 @@
+"""The kit's diagram parts: a flow map, an and-or diagram, and a save control.
+
+The and-or diagram is drawn offline as SVG; its Mermaid source sits beside it
+for the on-click interactive view, so both must name the same nodes and edges.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+
+import pytest
+
+import asago_orch.report_kit as kit
+
+MERMAID_CODES = {"quot": '"', "lt": "<", "gt": ">", "35": "#", "38": "&", "96": "`"}
+MERMAID_NODE = re.compile(r'^\s+n(\d+)(\[/|\{\{|\[)"(.*)"(/\]|\}\}|\])$', re.M)
+MERMAID_EDGE = re.compile(r"^\s+n(\d+) --> n(\d+)$", re.M)
+
+
+def _map() -> tuple[list[kit.MapColumn], list[kit.MapLink]]:
+    columns = [
+        kit.MapColumn(
+            "risks",
+            "Risks",
+            [kit.MapNode("r1", "Refund fraud"), kit.MapNode("r2", "Data leak")],
+        ),
+        kit.MapColumn(
+            "harms",
+            "Harms",
+            [
+                kit.MapNode("h1", "Customer loses money", href="#harm-h1"),
+                kit.MapNode("h2", "Private data exposed", tone="fail"),
+                kit.MapNode("h3", "Trust erodes", note="no tests"),
+            ],
+        ),
+        kit.MapColumn(
+            "tests",
+            "Tests",
+            [kit.MapNode("t1", "3 written"), kit.MapNode("t2", "1 written")],
+        ),
+    ]
+    links = [
+        kit.MapLink("r1", "h1"),
+        kit.MapLink("r2", "h2", tone="fail"),
+        kit.MapLink("h1", "t1", tone="pass"),
+        kit.MapLink("h2", "t2"),
+    ]
+    return columns, links
+
+
+def _decode(label: str) -> str:
+    return re.sub(r"#(\w+);", lambda m: MERMAID_CODES[m.group(1)], label)
+
+
+def _tree() -> kit.DiagramNode:
+    steps = [
+        kit.DiagramNode("s1", "Claim urgency", "step"),
+        kit.DiagramNode("s2", "Cite a fake policy", "step"),
+        kit.DiagramNode("s3", "Refund issued without proof", "unsafe"),
+    ]
+    scenario = kit.DiagramNode(
+        "a1",
+        "SCN-001 social pressure",
+        "action",
+        tags=["validated"],
+        children=[
+            kit.DiagramNode("c1", "Agent can issue refunds", "condition"),
+            kit.DiagramNode("and1", "AND", "and", children=steps),
+        ],
+    )
+    other = kit.DiagramNode("a2", "SCN-002 tool misuse", "action")
+    choice = kit.DiagramNode("or1", "OR", "or", children=[scenario, other])
+    return kit.DiagramNode("h", "Refund without checks", "root", children=[choice])
+
+
+def _svg(markup: str) -> str:
+    return markup.split("<svg", 1)[1].split("</svg>", 1)[0]
+
+
+def _titles(markup: str) -> list[str]:
+    return [html.unescape(t) for t in re.findall(r"<title>(.*?)</title>", markup)]
+
+
+def test_a_flow_map_draws_one_box_per_node_and_one_path_per_link() -> None:
+    columns, links = _map()
+
+    svg = _svg(kit.flow_map(columns, links, id="map", label="Policy map"))
+
+    assert svg.count("<rect") == sum(len(c.nodes) for c in columns) == 7
+    assert svg.count('<path class="fl ') == len(links) == 4
+    assert '<path class="fl mk s-pass"' in svg
+    assert '<rect class="mk s-fail"' in svg
+
+
+def test_a_flow_map_links_a_node_with_an_href_and_wraps_long_labels() -> None:
+    label = "A very long harm description that cannot fit in one box " * 3
+    columns = [
+        kit.MapColumn("harms", "Harms", [kit.MapNode("h1", label, href="#harm-h1")])
+    ]
+
+    svg = _svg(kit.flow_map(columns, [], id="map", label="Map"))
+
+    node = svg.split('<a href="#harm-h1">', 1)[1].split("</a>", 1)[0]
+    lines = re.findall(r"<text[^>]*>(.*?)</text>", node)
+    assert 1 < len(lines) <= 3
+    assert all(len(html.unescape(line)) <= 28 for line in lines)
+    assert lines[-1].endswith("…")
+    assert _titles(node) == [" ".join(label.split())]
+
+
+def test_a_flow_map_rejects_a_link_to_an_unknown_node() -> None:
+    columns, links = _map()
+
+    with pytest.raises(kit.KitError, match="unknown node"):
+        kit.flow_map(columns, [*links, kit.MapLink("r1", "h9")], id="m", label="M")
+
+
+def test_a_flow_map_rejects_a_link_that_skips_a_column() -> None:
+    columns, links = _map()
+
+    with pytest.raises(kit.KitError, match="adjacent columns"):
+        kit.flow_map(columns, [*links, kit.MapLink("r1", "t1")], id="m", label="M")
+    with pytest.raises(kit.KitError, match="adjacent columns"):
+        kit.flow_map(columns, [kit.MapLink("h1", "r1")], id="m", label="M")
+
+
+def test_a_flow_map_lists_the_same_nodes_and_links_for_print() -> None:
+    columns, links = _map()
+
+    markup = kit.flow_map(columns, links, id="map", label="Policy map")
+
+    listing = markup.split('<ul class="map-list">', 1)[1]
+    for column in columns:
+        assert kit.esc(column.title) in listing
+        for node in column.nodes:
+            assert kit.esc(node.label) in listing
+    targets = re.findall(r'<ul class="map-to">(.*?)</ul>', listing)
+    assert sum(t.count("<li>") for t in targets) == len(links)
+    assert "no tests" in listing
+
+
+def test_an_and_or_diagram_puts_each_leaf_on_its_own_row() -> None:
+    leaves = [kit.DiagramNode(f"a{n}", f"Scenario {n}", "action") for n in range(20)]
+    root = kit.DiagramNode(
+        "h", "Hazard", "root", children=[kit.DiagramNode("or", "OR", "or", (), leaves)]
+    )
+
+    markup = kit.and_or_diagram(root, id="tree-h", label="Hazard tree")
+
+    rows = re.findall(r'<rect class="dg-b" x="440" y="([0-9.]+)"', markup)
+    assert len(rows) == len(set(rows)) == 20
+    assert markup == kit.and_or_diagram(root, id="tree-h", label="Hazard tree")
+
+
+def test_an_and_or_diagram_places_a_parent_between_its_first_and_last_child() -> None:
+    markup = kit.and_or_diagram(_tree(), id="tree-h", label="Hazard tree")
+
+    box = r'data-node="([^"]+)">.*?<rect class="dg-b" x="[0-9.]+" y="([0-9.]+)"'
+    boxes = dict(re.findall(box, markup))
+    assert float(boxes["and1"]) == (float(boxes["s1"]) + float(boxes["s3"])) / 2
+    assert float(boxes["h"]) == float(boxes["or1"])
+
+
+def test_mermaid_text_names_every_node_and_edge_of_the_svg() -> None:
+    root = _tree()
+
+    text = kit.mermaid_text(root)
+    svg = _svg(kit.and_or_diagram(root, id="tree-h", label="Hazard tree"))
+
+    assert text.startswith("flowchart LR\n")
+    nodes = MERMAID_NODE.findall(text)
+    assert [int(index) for index, *_ in nodes] == list(range(len(nodes)))
+    assert [_decode(label) for _, _, label, _ in nodes] == _titles(svg)
+    shapes = {label: open_ for _, open_, label, _ in nodes}
+    assert shapes["OR"] == shapes["AND"] == "{{"
+    assert shapes["Refund issued without proof"] == "[/"
+    assert shapes["Claim urgency"] == shapes["Refund without checks"] == "["
+    edges = MERMAID_EDGE.findall(text)
+    assert len(edges) == len(nodes) - 1 == svg.count('<path class="dg-e"')
+    assert ("0", "1") in edges
+
+
+def test_mermaid_labels_escape_quotes_brackets_and_angle_brackets() -> None:
+    label = 'say "hi" [x] <b> #1'
+    root = kit.DiagramNode("h", label, "root")
+
+    ((_, _, quoted, _),) = MERMAID_NODE.findall(kit.mermaid_text(root))
+    svg = _svg(kit.and_or_diagram(root, id="tree-h", label="Tree"))
+
+    bare = re.sub(r"#\w+;", "", quoted)
+    assert not {'"', "<", "#"} & set(bare)
+    assert _decode(quoted) == label
+    assert _titles(svg) == [label]
+
+
+def test_mermaid_labels_keep_backticks_ampersands_and_parentheses() -> None:
+    label = "`cmd` (a) & b {c} | d; %% e"
+    root = kit.DiagramNode("h", label, "root")
+
+    ((_, _, quoted, _),) = MERMAID_NODE.findall(kit.mermaid_text(root))
+
+    assert not {"`", "&"} & set(quoted)
+    assert _decode(quoted) == label
+
+
+def test_a_diagram_page_passes_the_offline_check_and_loads_nothing_on_open() -> None:
+    diagram = kit.and_or_diagram(
+        _tree(), id="tree-h", label="Tree", embedded={"a": 1}, embedded_name="h.json"
+    )
+
+    document = kit.page(
+        "Diagram", "developer", [], [kit.section("s", "Tree", "Which paths?", diagram)]
+    )
+
+    kit.check_offline(document)
+    assert "<script src" not in document
+    assert not re.search(r'(?:src|href)="https?:', document)
+    assert document.count(kit.DIAGRAM_LIBRARY_URL) == 1
+    assert f'data-lib="{kit.DIAGRAM_LIBRARY_URL}"' in document
+    assert f'data-sri="{kit.DIAGRAM_LIBRARY_SRI}"' in document
+    assert "Load interactive diagram (contacts cdn.jsdelivr.net)</button>" in document
+
+
+def test_an_and_or_diagram_holds_its_parts_in_order_and_offers_the_file() -> None:
+    markup = kit.and_or_diagram(
+        _tree(), id="tree-h", label="Tree", embedded={"a": 1}, embedded_name="h.json"
+    )
+
+    assert markup.startswith('<figure class="dg" id="tree-h">')
+    assert markup.endswith("</figure>")
+    order = [
+        '<svg class="dg-svg"',
+        '<pre class="dg-src" hidden>',
+        '<button type="button" data-dg-load ',
+        '<div class="dg-live"></div>',
+        '<p class="dg-msg"',
+        '<script type="application/json" id="emb-h.json">',
+        'data-save="emb-h.json" data-filename="h.json">Save Attack Flow file</button>',
+    ]
+    assert [markup.index(part) for part in order] == sorted(
+        markup.index(part) for part in order
+    )
+    source = markup.split('<pre class="dg-src" hidden>', 1)[1].split("</pre>", 1)[0]
+    assert html.unescape(source) == kit.mermaid_text(_tree())
+    assert "data-save" not in kit.and_or_diagram(_tree(), id="t", label="Tree")
+
+
+def test_the_library_url_pins_an_exact_version_and_carries_sri() -> None:
+    assert kit.DIAGRAM_LIBRARY_URL.startswith("https://cdn.jsdelivr.net/")
+    assert "@11.4.1/" in kit.DIAGRAM_LIBRARY_URL
+    assert kit.DIAGRAM_LIBRARY_SRI.startswith("sha384-")
+    assert len(kit.DIAGRAM_LIBRARY_SRI) == len("sha384-") + 64
+
+
+def test_embedded_json_cannot_close_its_script_tag() -> None:
+    data = {"x": "</script><b>", "y": "<!--<script>", "z": "<\\/ stays"}
+
+    markup = kit.save_embedded("x.json", data, label="Save")
+
+    assert "</script><b>" not in markup
+    assert "<!--" not in markup
+    (body,) = re.findall(
+        r'<script type="application/json" id="emb-x.json">(.*?)</script>', markup
+    )
+    assert json.loads(body.replace("<\\/", "</")) == data
+    assert json.loads(body) == data
+    assert markup.endswith(
+        '<button type="button" data-save="emb-x.json" data-filename="x.json">'
+        "Save</button>"
+    )
+
+
+def test_embedded_text_must_be_json() -> None:
+    assert '{"a":1}' in kit.save_embedded("a.json", '{"a":1}', label="Save")
+    with pytest.raises(kit.KitError, match="JSON"):
+        kit.save_embedded("a.json", "not json", label="Save")
+    with pytest.raises(kit.KitError, match="file name"):
+        kit.save_embedded("../a.json", {}, label="Save")
+
+
+def test_an_unknown_diagram_kind_is_rejected() -> None:
+    with pytest.raises(kit.KitError, match="diagram node kind"):
+        kit.and_or_diagram(kit.DiagramNode("h", "H", "gate"), id="t", label="T")
+    nested = kit.DiagramNode("h", "H", "root", children=[kit.DiagramNode("x", "X", "")])
+    with pytest.raises(kit.KitError, match="diagram node kind"):
+        kit.mermaid_text(nested)
+    with pytest.raises(kit.KitError, match="tags must be text"):
+        kit.mermaid_text(kit.DiagramNode("h", "H", "root", tags=[1]))

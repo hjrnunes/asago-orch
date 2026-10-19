@@ -44,6 +44,8 @@ def test_the_script_implements_each_listed_behavior() -> None:
         "filter chips and search": "data-f",
         "filters in the hash": "replaceState",
         "controls need the script": "classList.add('js')",
+        "load the interactive diagram on a click": "data-dg-load",
+        "save an embedded file": "data-save",
     }
     missing = [name for name, marker in markers.items() if marker not in JS]
 
