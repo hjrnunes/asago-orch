@@ -203,7 +203,8 @@ contracts:
       lock: contracts/target-manifest/CONTRACT.lock
 
   # The producer writes policy-coverage.json beside its generate report. Orch
-  # keeps a copy of the schema and reads no coverage file itself.
+  # keeps a copy of the schemas (v1 and v2), and its reporting module reads the
+  # file to build the run reports.
   - id: policy-coverage
     authority:
       repository: producer
