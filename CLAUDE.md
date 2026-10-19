@@ -9,7 +9,7 @@
 - Treat runs as immutable records; start a new run instead of editing one, and keep `runs/legacy/` read-only. `runs/` is gitignored, so run evidence exists only on this machine.
 - When the loop guard blocks a stage, change the failing input or code; use `--retry` only with a stated reason.
 - Mirror contract changes from their authority: the producer owns `scenario-handoff`, `target-profile`, `policy-coverage`, and `report-kit`, the consumer owns `artifact-package`, `execution-receipt`, `runtime-context`, and `runtime-contract`. Copy byte-identically, then pass `uv run asago-orch doctor`.
-- Read the producer's private-model approval rules, archived at `~/workspace/hjrnunes/asago-notes/docs/archive/producer/docs/development/private-live-model-approval.md`, before private model use.
+- Read the producer's private-model approval rules, archived at `~/workspace/asago/asago-notes/docs/archive/producer/docs/development/private-live-model-approval.md`, before private model use.
 - Read credentials from the local profile without printing or committing them.
 - Run attacks only against the local mini-agent targets.
 - Keep tests offline and deterministic; run `uv run pytest -q` and Ruff before committing.
