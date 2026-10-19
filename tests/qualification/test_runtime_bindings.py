@@ -217,6 +217,28 @@ def test_invalid_declarations_are_rejected(declarations: Any, message: str) -> N
         )
 
 
+def test_non_string_expected_type_is_rejected_as_not_closed() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", ["list"]))
+
+    assert str(error.value) == "binding expected_type is not closed: bound"
+
+
+def test_non_string_source_kind_is_rejected_as_not_closed() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", "object", source_kind=["list"]))
+
+    assert str(error.value) == "binding source_kind is not closed: bound"
+
+
+def test_non_string_on_missing_is_rejected_as_not_closed() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", "object", on_missing=["list"]))
+
+    assert str(error.value) == "binding on_missing is not closed: bound"
+    assert error.value.code == "binding_missing"
+
+
 def test_setup_binding_requires_a_permitted_operation() -> None:
     with pytest.raises(BindingError, match="not permitted: create_order"):
         validate_binding_declarations(
