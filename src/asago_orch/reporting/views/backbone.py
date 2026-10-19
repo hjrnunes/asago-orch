@@ -1,0 +1,612 @@
+"""The backbone, drawn as a map of columns and as harm cards.
+
+The map reads left to right: your policy risks, harms, how it can happen
+(hazards), tests, the tools that run them. Lines join each column to the next.
+The tests column holds one node per hazard, not one per test, so the map stays
+readable at 100 scenarios. A developer who has results also gets a checks
+column, one node per hazard, after the tools.
+
+The cards say the same in words: each harm with its policy risks, each hazard
+in words, and the tests under it. A scenario sits under the hazards whose
+``scenario_ids`` list it; a policy-coverage v1 run has no hazards, so its tests
+sit directly under the harm that lists them.
+
+Harms are ordered by the number of policy risks they carry, then by the number
+of tests, then by the natural id. Results are never an ordering key. Every
+other column follows the harms: a risk or a hazard sits where the first harm
+that reaches it sits. Both views read that order from one place.
+
+A hazard that no harm names has no card to land on, so neither view shows it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+
+from asago_orch import report_kit as kit
+from asago_orch.report_kit import MapColumn, MapLink, MapNode, Markup
+from asago_orch.reporting.model import Backbone, Harm, Hazard, Risk
+from asago_orch.reporting.readers import natural_key
+from asago_orch.reporting.results import RunResults
+
+DEVELOPER = "developer"
+RESULTS_LABEL = "Results from the current orchestration (preliminary)"
+USE_CASE = "From your use case"
+USE_CASE_NODE = "from-use-case"
+TOOL_NAMES = {"garak": "Garak", "midojo": "MiDojo"}
+# Scenario kind -> the label a reader sees and its chip tone.
+KINDS = {
+    "adversarial": ("Attack test", "violet"),
+    "functional": ("Everyday-use check", "green"),
+}
+# Tests listed open under a hazard (or a harm); the rest fold behind "Show n more".
+OPEN_TESTS = 3
+# Detector outcomes -> badge status and text.
+OUTCOMES = {
+    "detected": ("fail", "Detected"),
+    "not_detected": ("info", "Not detected"),
+    "inconclusive": ("unknown", "Inconclusive"),
+}
+# A result row with one of these outcomes did not run the test.
+NOT_RUN = (None, "not_executed")
+_UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def tool_name(tool: str) -> str:
+    """Return the name a reader sees for *tool* ("garak" is "Garak")."""
+
+    return TOOL_NAMES.get(tool, tool)
+
+
+def _check_audience(audience: str) -> None:
+    if audience not in kit.AUDIENCES:
+        raise kit.KitError(
+            f"audience must be one of {', '.join(kit.AUDIENCES)}, not {audience!r}"
+        )
+
+
+def _safe(raw: str) -> str:
+    return _UNSAFE_ID.sub("-", raw)
+
+
+def _anchor(kind: str, raw: str) -> str:
+    """Return the HTML id, and the map node id, of a harm, hazard, risk or tool."""
+
+    return f"{kind}-{_safe(raw)}"
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def _words(text: str) -> Markup:
+    """Return *text* escaped, with each `identifier` in code style."""
+
+    parts: list[Markup] = []
+    last = 0
+    for match in _CODE_SPAN.finditer(text):
+        parts.append(kit.esc(text[last : match.start()]))
+        parts.append(Markup(f"<code>{kit.esc(match[1])}</code>"))
+        last = match.end()
+    parts.append(kit.esc(text[last:]))
+    return kit.join(parts)
+
+
+def _note(text: str) -> Markup:
+    return Markup(f'<p class="muted small">{kit.esc(text)}</p>')
+
+
+def _overlap(groups: Iterable[Sequence[str]]) -> int:
+    """Return how many tests appear in more than one of *groups*."""
+
+    counts = Counter(sid for group in groups for sid in group)
+    return sum(1 for seen in counts.values() if seen > 1)
+
+
+def _overlap_note(shared: int) -> str:
+    return f"{shared} tests appear under more than one hazard"
+
+
+# --- the backbone, ordered ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _HarmView:
+    """A harm with what it reaches: its policy risks, hazards and tests.
+
+    *tests* are the distinct scenarios the card lists, in natural id order.
+    """
+
+    harm: Harm
+    risks: tuple[Risk, ...]
+    hazards: tuple[Hazard, ...]
+    tests: tuple[str, ...]
+
+    @property
+    def anchor(self) -> str:
+        return _anchor("harm", self.harm.loss_id)
+
+
+@dataclass(frozen=True)
+class _Unit:
+    """What the tests column counts: a hazard, or a harm when there are no hazards.
+
+    *anchor* is the HTML id of its card element and the id of its map node.
+    """
+
+    id: str
+    anchor: str
+    label: str
+    tests: tuple[str, ...]
+
+
+def _distinct(ids: Iterable[str]) -> tuple[str, ...]:
+    return tuple(sorted(set(ids), key=natural_key))
+
+
+def _risk_order(risk: Risk) -> tuple[str, tuple[tuple[int | str, ...], str]]:
+    return risk.display_name.casefold(), natural_key(risk.risk_id)
+
+
+def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
+    """Return the harms in card order, each with what it reaches.
+
+    A harm cites policy risks by any id of a merged risk; two ids of one risk
+    are one policy risk. A risk or a hazard the backbone does not hold is
+    skipped.
+    """
+
+    risks = {risk.risk_id: risk for risk in backbone.risks}
+    for risk in backbone.risks:
+        for merged in risk.merged_ids:
+            risks.setdefault(merged, risk)
+    hazards = {hazard.hazard_id: hazard for hazard in backbone.hazards}
+    views = []
+    for harm in backbone.harms:
+        cited = {risks[i].risk_id: risks[i] for i in harm.risk_ids if i in risks}
+        named = tuple(hazards[i] for i in _distinct(harm.hazard_ids) if i in hazards)
+        tests = (
+            _distinct(sid for hazard in named for sid in hazard.scenario_ids)
+            if backbone.has_hazards
+            else _distinct(harm.scenario_ids)
+        )
+        views.append(
+            _HarmView(
+                harm, tuple(sorted(cited.values(), key=_risk_order)), named, tests
+            )
+        )
+    return tuple(
+        sorted(
+            views,
+            key=lambda v: (-len(v.risks), -len(v.tests), natural_key(v.harm.loss_id)),
+        )
+    )
+
+
+def _units(backbone: Backbone, views: Sequence[_HarmView]) -> tuple[_Unit, ...]:
+    """Return the units in the order of the harms that reach them."""
+
+    if not backbone.has_hazards:
+        return tuple(
+            _Unit(v.harm.loss_id, v.anchor, f"{v.harm.loss_id} {v.harm.title}", v.tests)
+            for v in views
+        )
+    seen: dict[str, Hazard] = {}
+    for view in views:
+        for hazard in view.hazards:
+            seen.setdefault(hazard.hazard_id, hazard)
+    return tuple(
+        _Unit(
+            h.hazard_id,
+            _anchor("hazard", h.hazard_id),
+            f"{h.hazard_id} {h.description}",
+            _distinct(h.scenario_ids),
+        )
+        for h in seen.values()
+    )
+
+
+def _tools_of(backbone: Backbone, tests: Iterable[str]) -> tuple[str, ...]:
+    """Return the tools that compiled a bundle for any of *tests*, sorted."""
+
+    return tuple(
+        sorted({b.tool for sid in tests for b in backbone.bundles.get(sid, ())})
+    )
+
+
+# --- the map ------------------------------------------------------------------------
+
+
+def backbone_map(
+    backbone: Backbone, *, audience: str, results: RunResults | None = None
+) -> Markup:
+    """Return the map from policy risks to tests and tools.
+
+    A developer with *results* also gets a checks column after the tools. A
+    summary reader never sees one: results are not part of the summary's map.
+    """
+
+    _check_audience(audience)
+    views = _harm_views(backbone)
+    units = _units(backbone, views)
+    tools = {unit.id: _tools_of(backbone, unit.tests) for unit in units}
+    risk_nodes, links = _risk_nodes(views)
+    columns = [
+        MapColumn("risks", "Your policy risks", risk_nodes),
+        MapColumn("harms", "Harms", _harm_nodes(views)),
+    ]
+    if backbone.has_hazards:
+        columns.append(MapColumn("hazards", "How it can happen", _hazard_nodes(units)))
+        links += [
+            MapLink(v.anchor, _anchor("hazard", h.hazard_id))
+            for v in views
+            for h in v.hazards
+        ]
+    columns.append(MapColumn("tests", "Tests", _test_nodes(backbone, units)))
+    links += [MapLink(u.anchor, _anchor("tests", u.id)) for u in units]
+    columns.append(
+        MapColumn(
+            "tools",
+            "Tools that run them",
+            [
+                MapNode(_anchor("tool", t), tool_name(t), tone="neutral-soft")
+                for t in backbone.tools
+            ],
+        )
+    )
+    links += [
+        MapLink(_anchor("tests", u.id), _anchor("tool", t))
+        for u in units
+        for t in tools[u.id]
+    ]
+    notes = []
+    if audience == DEVELOPER and results is not None:
+        columns.append(
+            MapColumn("checks", "Checks (preliminary)", _check_nodes(units, results))
+        )
+        links += [
+            MapLink(_anchor("tool", t), _anchor("checks", u.id))
+            for u in units
+            for t in tools[u.id]
+        ]
+        notes.append(RESULTS_LABEL)
+    if backbone.has_hazards and (shared := _overlap(u.tests for u in units)):
+        notes.append(_overlap_note(shared))
+    drawn = kit.flow_map(
+        columns,
+        links,
+        id="backbone-map",
+        label="How policy risks lead to harms, how they can happen, "
+        "the tests written for them and the tools that run them",
+    )
+    return kit.join([drawn, *(_note(text) for text in notes)])
+
+
+def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink]]:
+    """Return the risks column and its links to the harms.
+
+    A use-case harm is joined from one "From your use case" node, which has no
+    index row to link to.
+    """
+
+    nodes: dict[str, MapNode] = {}
+    links: list[MapLink] = []
+    for view in views:
+        sources = [
+            MapNode(
+                _anchor("risk", risk.risk_id),
+                risk.display_name,
+                href="#" + _anchor("risk", risk.risk_id),
+                tone="neutral-soft",
+            )
+            for risk in view.risks
+        ]
+        if view.harm.provenance == "use_case":
+            sources.append(MapNode(USE_CASE_NODE, USE_CASE, tone="neutral"))
+        for source in sources:
+            nodes.setdefault(source.id, source)
+            links.append(MapLink(source.id, view.anchor))
+    return list(nodes.values()), links
+
+
+def _harm_nodes(views: Sequence[_HarmView]) -> list[MapNode]:
+    return [
+        MapNode(v.anchor, f"{v.harm.loss_id} {v.harm.title}", href="#" + v.anchor)
+        for v in views
+    ]
+
+
+def _hazard_nodes(units: Sequence[_Unit]) -> list[MapNode]:
+    return [
+        MapNode(u.anchor, u.label, href="#" + u.anchor, tone="neutral-soft")
+        for u in units
+    ]
+
+
+def _test_nodes(backbone: Backbone, units: Sequence[_Unit]) -> list[MapNode]:
+    """Return one node per unit: how many tests it has and how many can run."""
+
+    nodes = []
+    for unit in units:
+        runnable = sum(sid in backbone.packages for sid in unit.tests)
+        nodes.append(
+            MapNode(
+                _anchor("tests", unit.id),
+                f"{len(unit.tests)} written · {runnable} runnable",
+                href="#" + unit.anchor,
+                tone="neutral-strong" if unit.tests else "skip",
+                note=None if unit.tests else "No tests",
+            )
+        )
+    return nodes
+
+
+def _check_nodes(units: Sequence[_Unit], results: RunResults) -> list[MapNode]:
+    """Return one node per unit: its detections, twin-only and not-run counts.
+
+    A test is not run when the results hold no row for it or the row's
+    detector outcome says it was not executed. A test discriminates when the
+    twin pairing puts its violation in the twin run only.
+    """
+
+    nodes = []
+    for unit in units:
+        node_id, href = _anchor("checks", unit.id), "#" + unit.anchor
+        if not unit.tests:
+            nodes.append(MapNode(node_id, "No tests", href=href, tone="skip"))
+            continue
+        rows = [results.scenarios.get(sid) for sid in unit.tests]
+        detected = sum(r is not None and r.detector_outcome == "detected" for r in rows)
+        not_run = sum(r is None or r.detector_outcome in NOT_RUN for r in rows)
+        twin = sum(
+            results.twin is not None
+            and sid in results.twin
+            and results.twin[sid].cell == "twin_only"
+            for sid in unit.tests
+        )
+        nodes.append(
+            MapNode(
+                node_id,
+                f"{detected} detected · {not_run} not run",
+                href=href,
+                tone="fail"
+                if detected
+                else "skip"
+                if not_run == len(rows)
+                else "neutral",
+                note=None if results.twin is None else f"{twin} twin-discriminating",
+            )
+        )
+    return nodes
+
+
+# --- the cards ----------------------------------------------------------------------
+
+
+def harm_cards(
+    backbone: Backbone,
+    *,
+    audience: str,
+    results: RunResults | None = None,
+    test_href: Callable[[str], str],
+) -> Markup:
+    """Return one card per harm, in card order.
+
+    Each card holds the harm, its policy risks with their tags, how it can
+    happen (each hazard in words) and the tests under each hazard. Tests link
+    to ``test_href(scenario_id)``. A developer with *results* sees a result
+    badge on each test; no reader sees results change the order.
+    """
+
+    _check_audience(audience)
+    views = _harm_views(backbone)
+    if not views:
+        return _note("No harms were recorded for this run.")
+    shown = results if audience == DEVELOPER else None
+    lines = _TestLines(backbone, test_href, shown)
+    anchors = _hazard_anchors(views)
+    cards = [_card(view, backbone.has_hazards, anchors, lines) for view in views]
+    return kit.join([*([_note(RESULTS_LABEL)] if shown else []), *cards])
+
+
+def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
+    """Return the HTML id of each hazard disclosure, by harm and hazard.
+
+    A hazard under several harms is drawn in each card, and an id can appear
+    once: the first card (the one the map links to) keeps the hazard's own.
+    """
+
+    anchors: dict[tuple[str, str], str] = {}
+    taken: set[str] = set()
+    for view in views:
+        for hazard in view.hazards:
+            own = _anchor("hazard", hazard.hazard_id)
+            anchors[view.harm.loss_id, hazard.hazard_id] = (
+                f"{own}--{_safe(view.harm.loss_id)}" if own in taken else own
+            )
+            taken.add(own)
+    return anchors
+
+
+def _card(
+    view: _HarmView,
+    has_hazards: bool,
+    anchors: dict[tuple[str, str], str],
+    lines: _TestLines,
+) -> Markup:
+    harm = view.harm
+    summary = kit.join(
+        [
+            Markup(
+                f'<span><span class="nid">{kit.esc(harm.loss_id)}</span> '
+                f"{kit.esc(harm.title)}</span>"
+            ),
+            kit.chip(_count(len(view.tests), "test")),
+        ]
+    )
+    if has_hazards:
+        body = _hazards(view, anchors, lines)
+    else:
+        body = kit.join(
+            [
+                _note(
+                    "This run's coverage predates hazards, so its tests are "
+                    "listed directly under the harm."
+                ),
+                lines.block(view.tests, view.anchor, "No tests for this harm."),
+            ]
+        )
+    return kit.disclosure(
+        summary,
+        kit.join([_policy_risks(view), body]),
+        id=view.anchor,
+        open=True,
+        level="harm",
+    )
+
+
+def _policy_risks(view: _HarmView) -> Markup:
+    """Return the harm's policy risks, each with its NIST and OWASP tags."""
+
+    items = [
+        kit.join(
+            [
+                kit.chip(risk.display_name, "violet"),
+                *(kit.chip(label, "outline") for _scheme, label in risk.tags),
+            ],
+            " ",
+        )
+        for risk in view.risks
+    ]
+    if view.harm.provenance == "use_case":
+        items.append(kit.chip(USE_CASE, "outline"))
+    if not items:
+        return Markup("")
+    # A harm that only comes from the use case has no policy risk to label.
+    label = Markup('<p class="small muted">Your policy risks</p>') if view.risks else ""
+    rows = kit.join(Markup(f"<li>{item}</li>") for item in items)
+    return Markup(f'{label}<ul class="risks">{rows}</ul>')
+
+
+def _hazards(
+    view: _HarmView, anchors: dict[tuple[str, str], str], lines: _TestLines
+) -> Markup:
+    heading = Markup("<h3>How it can happen</h3>")
+    if not view.hazards:
+        return kit.join(
+            [heading, _note("No hazard leads to this harm, so it has no tests.")]
+        )
+    disclosures = []
+    for hazard in view.hazards:
+        anchor = anchors[view.harm.loss_id, hazard.hazard_id]
+        tests = _distinct(hazard.scenario_ids)
+        summary = kit.join(
+            [
+                Markup(
+                    f'<span><span class="nid">{kit.esc(hazard.hazard_id)}</span> '
+                    f"{_words(hazard.description)}</span>"
+                ),
+                kit.chip(_count(len(tests), "test")),
+            ]
+        )
+        body = lines.block(tests, anchor, "No tests for this hazard.")
+        disclosures.append(
+            kit.disclosure(summary, body, id=anchor, open=True, level="hazard")
+        )
+    shared = _overlap(_distinct(h.scenario_ids) for h in view.hazards)
+    note = [_note(_overlap_note(shared))] if shared else []
+    return kit.join([heading, *disclosures, *note])
+
+
+class _TestLines:
+    """Draws the test lines of a hazard or a harm."""
+
+    def __init__(
+        self,
+        backbone: Backbone,
+        test_href: Callable[[str], str],
+        results: RunResults | None,
+    ) -> None:
+        self._backbone = backbone
+        self._href = test_href
+        self._results = results
+
+    def block(self, tests: Sequence[str], anchor: str, empty: str) -> Markup:
+        """Return *tests* as lines: the first few open, the rest behind a toggle."""
+
+        if not tests:
+            return _note(empty)
+        folded = tests[OPEN_TESTS:]
+        parts = [self._list(tests[:OPEN_TESTS])]
+        if folded:
+            parts.append(
+                kit.disclosure(
+                    f"Show {len(folded)} more",
+                    self._list(folded),
+                    id=f"more-{anchor}",
+                    mini=True,
+                    level="more",
+                )
+            )
+        return kit.join(parts)
+
+    def _list(self, tests: Sequence[str]) -> Markup:
+        lines = kit.join(self._line(t) for t in tests)
+        return Markup(f'<ul class="tests">{lines}</ul>')
+
+    def _line(self, scenario_id: str) -> Markup:
+        """Return one test: its id, kind, title and tools, and its result."""
+
+        scenario = self._backbone.scenarios.get(scenario_id)
+        parts: list[Markup] = [
+            Markup(
+                f'<a href="{kit.esc(self._href(scenario_id))}">'
+                f"{kit.esc(scenario_id)}</a>"
+            )
+        ]
+        if scenario is None:
+            parts.append(
+                Markup(
+                    '<span class="muted">No details for this test in the run.</span>'
+                )
+            )
+        else:
+            parts.append(_kind(scenario.kind))
+            parts.append(kit.esc(scenario.title))
+        parts.append(self._tools(scenario_id))
+        parts.extend(self._badges(scenario_id))
+        return Markup(f"<li>{kit.join((p for p in parts if p), ' ')}</li>")
+
+    def _tools(self, scenario_id: str) -> Markup:
+        tools = _tools_of(self._backbone, [scenario_id])
+        if not tools:
+            return Markup('<span class="muted small">No tool prepared</span>')
+        return kit.join((kit.chip(tool_name(t), "outline") for t in tools), " ")
+
+    def _badges(self, scenario_id: str) -> list[Markup]:
+        if self._results is None:
+            return []
+        row = self._results.scenarios.get(scenario_id)
+        outcome = None if row is None else row.detector_outcome
+        status, text = (
+            ("skip", "Not run")
+            if outcome in NOT_RUN
+            else OUTCOMES.get(outcome or "", ("unknown", outcome or ""))
+        )
+        badges = [kit.badge(status, text)]
+        twin = self._results.twin
+        pair = None if twin is None else twin.get(scenario_id)
+        if pair is not None and pair.cell == "twin_only":
+            badges.append(kit.badge("warn", "Twin only"))
+        return badges
+
+
+def _kind(kind: str) -> Markup:
+    if kind in KINDS:
+        label, tone = KINDS[kind]
+        return kit.chip(label, tone)
+    return kit.chip(kind) if kind else Markup("")
