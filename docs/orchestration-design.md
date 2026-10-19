@@ -27,7 +27,9 @@ contract and checks the file against the schema before it reads it; orch
 mirrors the contract in `contracts/runtime-context/`. The schema carries no
 `schema_version` field, because the producer's parser rejects unknown
 top-level keys; the version lives in the schema file name and the lock.
-`generate` invokes the producer. `author` invokes the consumer once per
+`generate` invokes the producer, whose flags in `config/projects.yaml` publish
+`scenario-handoff-v5` handoffs and add the hazard view to the producer's
+report. `author` invokes the consumer once per
 sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
 file. `adapt`, `execute`, and `score` belong to the hub.
 
