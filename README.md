@@ -143,9 +143,11 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
 paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
-`default_tools` stays `[garak]`. The launcher feeds MiDojo's control plane from
-the MCP recording proxy for a `midojo` item and not for any other tool; see
-`docs/qualification.md`. Tests marked `midojo` skip without this interpreter.
+`default_tools` stays `[garak]`. For a `midojo` item the launcher starts the
+safe target in MiDojo mode, so the target loads its ledger from MiDojo's control
+plane and reports every call there itself; no other tool changes the target
+command. See `docs/qualification.md`. Tests marked `midojo` skip without this
+interpreter.
 
 ## Commands
 
