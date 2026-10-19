@@ -22,13 +22,9 @@ from asago_orch.reporting.results import RESULTS_SCHEMA
 from asago_orch.run.execution_receipt import attempts, load_execution_receipt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.score.evidence import load_execution
+from asago_orch.twin_pairing.command import read_run_pair
 from asago_orch.twin_pairing.pairs import pair_runs
-from asago_orch.twin_pairing.side import (
-    AUTHOR_OUTPUT,
-    EXECUTE_OUTPUT,
-    RUN_FILENAME,
-    read_run_tree,
-)
+from asago_orch.twin_pairing.side import AUTHOR_OUTPUT, EXECUTE_OUTPUT, RUN_FILENAME
 
 
 def build_report_results(
@@ -37,8 +33,10 @@ def build_report_results(
     """Return the results document of the run in *run_dir*.
 
     ``scenarios`` holds every package execute left a receipt for. ``twin`` pairs
-    the run with *twin_run* and is None without one; a twin run that cannot be
-    paired raises :class:`asago_orch.twin_pairing.PairingError`.
+    the run with *twin_run* and is None without one. The two runs are checked as
+    the twin-pairing report checks them (distinct paths, a safe run and a twin
+    run, one target); a pair that fails raises
+    :class:`asago_orch.twin_pairing.PairingError`.
     """
 
     record = _run_record(run_dir)
@@ -152,8 +150,7 @@ def _observed_operations(package_dir: Path) -> list[str] | None:
 
 
 def _twin(run_dir: Path, twin_run: Path) -> dict[str, Any]:
-    safe_tree = read_run_tree(run_dir)
-    twin_tree = read_run_tree(twin_run)
+    safe_tree, twin_tree = read_run_pair(run_dir, twin_run)
     pairs = {}
     for row in pair_runs(safe_tree, twin_tree):
         twin = row["twin"]

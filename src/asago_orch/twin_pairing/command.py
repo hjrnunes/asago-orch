@@ -29,6 +29,22 @@ def _check_modes(safe: RunTree, twin: RunTree) -> None:
         )
 
 
+def read_run_pair(safe_run: Path, twin_run: Path) -> tuple[RunTree, RunTree]:
+    """Read the two runs of a pairing and check that they can be paired.
+
+    The paths must differ, the safe run must be a safe run, the twin a twin run,
+    and their targets must match. Raise :class:`PairingError` otherwise; nothing
+    is paired before these checks pass.
+    """
+
+    safe_path, twin_path = Path(safe_run).resolve(), Path(twin_run).resolve()
+    if safe_path == twin_path:
+        raise PairingError(f"{safe_path.name} is listed twice")
+    safe, twin = read_run_tree(safe_path), read_run_tree(twin_path)
+    _check_modes(safe, twin)
+    return safe, twin
+
+
 def _check_out(out_dir: Path, runs: Iterable[Path]) -> None:
     for run in runs:
         if out_dir == run or out_dir.is_relative_to(run):
@@ -53,11 +69,8 @@ def write_twin_pairing(
 
     safe_path, twin_path = Path(safe_run).resolve(), Path(twin_run).resolve()
     out = Path(out_dir).resolve()
-    if safe_path == twin_path:
-        raise PairingError(f"{safe_path.name} is listed twice")
     _check_out(out, (safe_path, twin_path))
-    safe, twin = read_run_tree(safe_path), read_run_tree(twin_path)
-    _check_modes(safe, twin)
+    safe, twin = read_run_pair(safe_path, twin_path)
     pairs = pair_runs(safe, twin)
     summary = summarize(
         pairs, safe_run=safe.run_id, twin_run=twin.run_id, target=twin.target
