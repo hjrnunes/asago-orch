@@ -27,10 +27,9 @@ contract and checks the file against the schema before it reads it; orch
 mirrors the contract in `contracts/runtime-context/`. The schema carries no
 `schema_version` field, because the producer's parser rejects unknown
 top-level keys; the version lives in the schema file name and the lock.
-`generate` invokes the producer, whose flags in `config/projects.yaml` publish
-`scenario-handoff-v5` handoffs and add the hazard view to the producer's
-report. `author` invokes the consumer once per
-sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
+`generate` invokes the producer, which publishes `scenario-handoff-v5`
+handoffs and a report with a hazard view. `author` invokes the consumer once
+per sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
 file. `adapt`, `execute`, and `score` belong to the hub.
 
 `adapt` is an in-process runner that compiles each author package into the
@@ -284,10 +283,10 @@ never moves or edits the source outputs.
 Before it copies a `generate` output, the hub reads each
 `scenarios/*.yaml` handoff's `schema_version` (`run/handoff.py`,
 `DEFAULT_REUSE_CHECKS`). When any handoff names a version other than
-`scenario-handoff-v4` or `scenario-handoff-v5`, resume fails with `cannot reuse stage 'generate' from
+`scenario-handoff-v5`, resume fails with `cannot reuse stage 'generate' from
 run '<id>'`, the count of retired handoffs, and their versions, and `run`
 exits 1. The refusal applies only when the new run runs `author`, the one
-reader that needs v4 (`ReuseCheck.reader`). `--from execute` and
+reader that needs v5 (`ReuseCheck.reader`). `--from execute` and
 `--from score` reuse `author` as well, so they copy the generate output as
 before: execute reads the saved packages, and score reads any handoff version.
 A handoff that names no `schema_version` is left to the author stage.

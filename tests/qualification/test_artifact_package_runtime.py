@@ -120,11 +120,12 @@ def test_loader_accepts_a_v5_handoff_input_kind(tmp_path: Path) -> None:
     assert package.manifest.raw["input_kind"] == "scenario-handoff-v5"
 
 
-def test_loader_rejects_an_unknown_handoff_input_kind(tmp_path: Path) -> None:
+@pytest.mark.parametrize("input_kind", ["scenario-handoff-v4", "scenario-handoff-v9"])
+def test_loader_rejects_a_retired_or_unknown_handoff_input_kind(
+    tmp_path: Path, input_kind: str
+) -> None:
     root = tmp_path / "package"
-    write_artifact_package(
-        root, {"plan.json": b"{}\n"}, input_kind="scenario-handoff-v9"
-    )
+    write_artifact_package(root, {"plan.json": b"{}\n"}, input_kind=input_kind)
 
     with pytest.raises(
         ArtifactPackageError, match="^unsupported artifact package input kind$"

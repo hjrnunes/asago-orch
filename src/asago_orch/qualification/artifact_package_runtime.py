@@ -20,7 +20,7 @@ PACKAGE_SCHEMA_VERSION = "artifact-package-v4"
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
 SEED_MEMBER = "seed.json"
-INPUT_KINDS = frozenset({"scenario-handoff-v4", "scenario-handoff-v5"})
+INPUT_KINDS = frozenset({"scenario-handoff-v5"})
 ALLOWED_MEMBER_NAMES = frozenset(
     {
         "plan.json",

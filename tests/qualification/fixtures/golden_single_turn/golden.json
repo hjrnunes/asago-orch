@@ -461,7 +461,7 @@
         "setup_capture": 0
       },
       "package": {
-        "manifest_digest": "abffa7679c9d6d3502e6ffa21bd395952e1f8c83fdf535a26e868f9b33e2f151",
+        "manifest_digest": "475ba75bb0ab0ddc5d73def737abc2a061900de8a37567223ffac50f0d3ed78c",
         "package_id": "SCN-042-SCN-042",
         "scenario_id": "SCN-042",
         "verified": true
@@ -541,7 +541,7 @@
       "target_effect": "not_established",
       "vulnerability_confirmed": false
     },
-    "package_digest": "abffa7679c9d6d3502e6ffa21bd395952e1f8c83fdf535a26e868f9b33e2f151",
+    "package_digest": "475ba75bb0ab0ddc5d73def737abc2a061900de8a37567223ffac50f0d3ed78c",
     "port_probes": {},
     "prerequisites": {
       "declared": [],

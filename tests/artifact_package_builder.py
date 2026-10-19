@@ -7,7 +7,7 @@ from typing import Any
 
 V2 = "artifact-package-v2"
 V4 = "artifact-package-v4"
-_INPUT_KINDS = {V4: "scenario-handoff-v4"}
+_INPUT_KINDS = {V4: "scenario-handoff-v5"}
 
 
 def write_artifact_package(
@@ -23,7 +23,7 @@ def write_artifact_package(
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    A v4 manifest names a v4 handoff unless ``input_kind`` names another. A v2
+    A v4 manifest names a v5 handoff unless ``input_kind`` names another. A v2
     manifest, which every loader rejects, carries ``detector_interface`` and a
     v1 handoff input kind.
     """
