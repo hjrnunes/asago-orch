@@ -214,6 +214,19 @@ contracts:
       root: contracts/policy-coverage
       lock: contracts/policy-coverage/CONTRACT.lock
 
+  # The producer writes one Attack Flow tree per hazard under
+  # generate/output/report/attack-flow/. Orch keeps a copy of the schema; the
+  # contract's stages declare no outputs.
+  - id: attack-flow
+    authority:
+      repository: producer
+      root: data/contracts/attack-flow
+      lock: data/contracts/attack-flow/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/attack-flow
+      lock: contracts/attack-flow/CONTRACT.lock
+
   # The producer owns the model-profile file's field table and the cases that
   # say how each reader treats a profile. The consumer and orch each run the
   # cases against their own reader.
