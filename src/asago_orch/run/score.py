@@ -33,6 +33,7 @@ from asago_orch.qualification.garak_detection import (
     TOOL_CALL_CONDITION,
 )
 from asago_orch.qualification.model_profiles import read_profile_settings
+from asago_orch.reporting import render_score_page
 from asago_orch.run.discover import _setting
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
@@ -51,7 +52,6 @@ from asago_orch.score.gold import (
     load_gold_file,
     load_gold_set,
 )
-from asago_orch.score.html import render_html
 from asago_orch.score.leakage import gold_texts, scan_leakage
 from asago_orch.score.probes import (
     JudgeAccess,
@@ -417,7 +417,7 @@ def _write_score_html(output_dir: Path, score: Mapping[str, Any]) -> tuple[str, 
     """
 
     try:
-        page = render_html(score, engineering_href=ENGINEERING_FROM_SCORE)
+        page = render_score_page(score, engineering_href=ENGINEERING_FROM_SCORE)
         (output_dir / SCORE_HTML).write_text(page, encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - the page is optional
         return (f"{SCORE_HTML} not written: {type(exc).__name__}: {exc}",)

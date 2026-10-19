@@ -15,6 +15,7 @@ from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
+from asago_orch.reporting import render_score_page
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.record import ObservationSet
 from asago_orch.run.score import (
@@ -52,7 +53,6 @@ from asago_orch.score.gold import (
     resolve_record_conditions,
     revision_chain,
 )
-from asago_orch.score.html import render_html
 from asago_orch.score.leakage import GoldText, gold_texts, scan_leakage
 from asago_orch.score.probes import (
     NEUTRAL_MESSAGE,
@@ -2323,7 +2323,7 @@ def test_score_writes_score_html_beside_score_md(tmp_path: Path) -> None:
     output = ledger.stage_output_dir("score")
     score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
     page = (output / SCORE_HTML).read_text(encoding="utf-8")
-    assert page == render_html(score, engineering_href=ENGINEERING_FROM_SCORE)
+    assert page == render_score_page(score, engineering_href=ENGINEERING_FROM_SCORE)
     assert f'<a href="{ENGINEERING_FROM_SCORE}#SCN-001">SCN-001</a>' in page
     assert (output / ENGINEERING_FROM_SCORE).resolve() == (
         ledger.path / "report" / "engineering.html"
@@ -2338,7 +2338,7 @@ def test_a_score_html_failure_is_a_warning_not_a_stage_failure(
     def broken(score, *, engineering_href):
         raise RuntimeError("no kit")
 
-    monkeypatch.setattr("asago_orch.run.score.render_html", broken)
+    monkeypatch.setattr("asago_orch.run.score.render_score_page", broken)
     config = _config(tmp_path)
 
     ledger = _run_to_score(tmp_path, config, "run-html-broken")
@@ -2358,7 +2358,7 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
     config = _config(tmp_path)
     with_html = _run_to_score(tmp_path, config, "run-with-html")
     monkeypatch.setattr(
-        "asago_orch.run.score.render_html",
+        "asago_orch.run.score.render_score_page",
         lambda score, *, engineering_href: (_ for _ in ()).throw(RuntimeError("off")),
     )
 

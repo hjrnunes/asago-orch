@@ -13,8 +13,8 @@ from typing import Any
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Column, Filter, Markup, Row
-from asago_orch.score import conditions
 
+GROUNDING_KEY = "condition_grounding"
 BANNER = (
     "Contains benchmark answers. Keep this file out of every generation and "
     "authoring input."
@@ -30,7 +30,7 @@ _LEAKAGE = {"clean": "pass", "flagged": "warn"}
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.:-]+")
 
 
-def render_html(score: Mapping[str, Any], *, engineering_href: str) -> str:
+def render_score_page(score: Mapping[str, Any], *, engineering_href: str) -> str:
     """Return ``score.html`` for *score*, a ``score.json`` document.
 
     *engineering_href* is the engineering report's path relative to the page;
@@ -64,7 +64,7 @@ def render_html(score: Mapping[str, Any], *, engineering_href: str) -> str:
             _leakage(score["leakage"]),
         ),
     ]
-    grounding = score.get(conditions.REPORT_KEY)
+    grounding = score.get(GROUNDING_KEY)
     if grounding is not None:
         sections.append(
             kit.section(
@@ -310,7 +310,7 @@ def _grounding(report: Mapping[str, Any]) -> Markup:
     note = Markup(
         "<p>Reads only generate scenarios and the discovered runtime context.</p>"
     )
-    rows = [Row([name, value]) for name, value in conditions.grounding_rows(report)]
+    rows = [Row([name, value]) for name, value in grounding_rows(report)]
     table = kit.table(
         [Column("Measure", sortable=False), Column("Value", sortable=False)],
         rows,
@@ -319,4 +319,45 @@ def _grounding(report: Mapping[str, Any]) -> Markup:
     return Markup(note + table)
 
 
-__all__ = ["BANNER", "render_html"]
+def _share(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.0%}"
+
+
+def _counts(values: Mapping[str, int]) -> str:
+    return ", ".join(f"{key} {count}" for key, count in values.items())
+
+
+def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Return the condition grounding measures as ``(measure, value)`` rows."""
+
+    proxy = report.get("record_fact_refs")
+    rows = [
+        ("Handoff schema", str(report["schema"])),
+        ("Executable scenarios", f"{report['executable']} of {report['scenarios']}"),
+        (
+            "Safe outcome cites a discovered record",
+            "n/a (no runtime state)" if proxy is None else str(proxy),
+        ),
+    ]
+    if "with_condition" in report:
+        recheck = report["path_recheck"]
+        rows += [
+            (
+                "With discriminating condition",
+                f"{report['with_condition']} "
+                f"({_share(report['with_condition_share'])})",
+            ),
+            ("Record selection", _counts(report["record_selection"])),
+            ("Condition check", _counts(report["condition_check"])),
+            ("Comparison kinds", _counts(report["comparison_kinds"])),
+            ("Operand sources", _counts(report["operand_sources"])),
+            (
+                "State paths unresolved (orch re-check)",
+                f"{recheck['unresolved']} of {recheck['checked']} in "
+                f"{recheck['scenarios_with_unresolved']} scenario(s)",
+            ),
+        ]
+    return rows
+
+
+__all__ = ["BANNER", "GROUNDING_KEY", "grounding_rows", "render_score_page"]

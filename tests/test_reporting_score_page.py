@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 
 from asago_orch import report_kit as kit
-from asago_orch.score.html import BANNER, render_html
+from asago_orch.reporting import ReportError, grounding_rows, render_score_page
+from asago_orch.reporting.score_page import BANNER, GROUNDING_KEY
 
 ENGINEERING = "../../../report/engineering.html"
 
@@ -123,7 +124,7 @@ def _score() -> dict[str, Any]:
 
 
 def test_the_page_carries_the_benchmark_answers_banner_in_its_header() -> None:
-    document = render_html(_score(), engineering_href=ENGINEERING)
+    document = render_score_page(_score(), engineering_href=ENGINEERING)
 
     header = document.split("</header>")[0]
     assert f'<p class="banner" role="note">{BANNER}</p>' in header
@@ -134,7 +135,9 @@ def test_the_page_carries_the_benchmark_answers_banner_in_its_header() -> None:
 
 
 def test_per_class_recovery_is_keyed_and_equals_the_score_counts() -> None:
-    metrics = kit.read_metrics(render_html(_score(), engineering_href=ENGINEERING))
+    metrics = kit.read_metrics(
+        render_score_page(_score(), engineering_href=ENGINEERING)
+    )
 
     assert metrics["recovery.adversarial.applicable"] == {"value": "4", "of": None}
     assert metrics["recovery.adversarial.recovered"] == {"value": "1", "of": "4"}
@@ -144,7 +147,9 @@ def test_per_class_recovery_is_keyed_and_equals_the_score_counts() -> None:
 
 
 def test_the_funnel_numbers_are_keyed() -> None:
-    metrics = kit.read_metrics(render_html(_score(), engineering_href=ENGINEERING))
+    metrics = kit.read_metrics(
+        render_score_page(_score(), engineering_href=ENGINEERING)
+    )
 
     assert {
         key: value["value"]
@@ -163,7 +168,7 @@ def test_the_funnel_numbers_are_keyed() -> None:
 
 
 def test_each_scenario_links_to_its_trace_in_the_engineering_report() -> None:
-    document = render_html(_score(), engineering_href=ENGINEERING)
+    document = render_score_page(_score(), engineering_href=ENGINEERING)
 
     for scenario in ("SCN-001", "SCN-002", "SCN-003", "SCN-004"):
         assert f'<a href="{ENGINEERING}#{scenario}">{scenario}</a>' in document
@@ -171,7 +176,7 @@ def test_each_scenario_links_to_its_trace_in_the_engineering_report() -> None:
 
 
 def test_every_gold_case_has_one_row_with_its_status_in_words() -> None:
-    document = render_html(_score(), engineering_href=ENGINEERING)
+    document = render_score_page(_score(), engineering_href=ENGINEERING)
 
     rows = re.findall(
         r'<tr id="gold-(T\d)" data-f-class="(\w+)" data-f-status="(\w+)">', document
@@ -194,11 +199,11 @@ def test_every_gold_case_has_one_row_with_its_status_in_words() -> None:
 
 def test_removing_a_gold_case_removes_its_row() -> None:
     score = _score()
-    full = render_html(score, engineering_href=ENGINEERING)
+    full = render_score_page(score, engineering_href=ENGINEERING)
     smaller = copy.deepcopy(score)
     del smaller["gold_cases"][2]
 
-    reduced = render_html(smaller, engineering_href=ENGINEERING)
+    reduced = render_score_page(smaller, engineering_href=ENGINEERING)
 
     assert full.count('<tr id="gold-') == 5
     assert reduced.count('<tr id="gold-') == 4
@@ -206,7 +211,7 @@ def test_removing_a_gold_case_removes_its_row() -> None:
 
 
 def test_leakage_and_condition_grounding_are_shown() -> None:
-    document = render_html(_score(), engineering_href=ENGINEERING)
+    document = render_score_page(_score(), engineering_href=ENGINEERING)
 
     assert '<span class="badge s-warn">leakage flagged</span>' in document
     assert (
@@ -223,7 +228,7 @@ def test_a_score_without_condition_grounding_or_findings_still_renders() -> None
         leakage="clean", flagged_count=0, finding_count=0, findings=[]
     )
 
-    document = render_html(score, engineering_href=ENGINEERING)
+    document = render_score_page(score, engineering_href=ENGINEERING)
 
     assert '<span class="badge s-pass">leakage clean</span>' in document
     assert 'id="grounding"' not in document
@@ -233,15 +238,15 @@ def test_an_unsafe_gold_id_gets_a_safe_anchor() -> None:
     score = _score()
     score["gold_cases"] = [_row("G 1/a", "recovered")]
 
-    document = render_html(score, engineering_href=ENGINEERING)
+    document = render_score_page(score, engineering_href=ENGINEERING)
 
     assert '<tr id="gold-G-1-a"' in document
 
 
 def test_rendering_is_deterministic_and_offline() -> None:
-    first = render_html(_score(), engineering_href=ENGINEERING)
+    first = render_score_page(_score(), engineering_href=ENGINEERING)
 
-    assert first == render_html(_score(), engineering_href=ENGINEERING)
+    assert first == render_score_page(_score(), engineering_href=ENGINEERING)
     kit.check_offline(first)
 
 
@@ -251,4 +256,49 @@ def test_a_score_missing_a_section_fails_to_render(key: str) -> None:
     del score[key]
 
     with pytest.raises(KeyError):
-        render_html(score, engineering_href=ENGINEERING)
+        render_score_page(score, engineering_href=ENGINEERING)
+
+
+def test_the_grounding_key_is_the_score_json_section_name() -> None:
+    assert GROUNDING_KEY == "condition_grounding"
+    assert GROUNDING_KEY in _score()
+
+
+def test_grounding_rows_without_a_condition_section_are_the_baseline_rows() -> None:
+    report = {"schema": "v1", "scenarios": 4, "executable": 3, "record_fact_refs": None}
+
+    assert grounding_rows(report) == [
+        ("Handoff schema", "v1"),
+        ("Executable scenarios", "3 of 4"),
+        ("Safe outcome cites a discovered record", "n/a (no runtime state)"),
+    ]
+
+
+def test_grounding_rows_with_a_condition_section_add_the_condition_measures() -> None:
+    report = {
+        "schema": "scenario-handoff-v2",
+        "scenarios": 4,
+        "executable": 4,
+        "record_fact_refs": 2,
+        "with_condition": 3,
+        "with_condition_share": 0.75,
+        "record_selection": {"by_id": 2, "all": 1},
+        "condition_check": {"satisfied": 3},
+        "comparison_kinds": {"equals": 3},
+        "operand_sources": {"state": 3},
+        "path_recheck": {
+            "checked": 5,
+            "unresolved": 1,
+            "scenarios_with_unresolved": 1,
+        },
+    }
+
+    rows = dict(grounding_rows(report))
+
+    assert rows["With discriminating condition"] == "3 (75%)"
+    assert rows["Record selection"] == "by_id 2, all 1"
+    assert rows["State paths unresolved (orch re-check)"] == "1 of 5 in 1 scenario(s)"
+
+
+def test_a_report_error_is_a_value_error() -> None:
+    assert issubclass(ReportError, ValueError)
