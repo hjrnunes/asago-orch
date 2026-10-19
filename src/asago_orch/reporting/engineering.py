@@ -1,0 +1,102 @@
+"""Render ``engineering.html``: the report for the people who run the pipeline.
+
+It shows the same backbone as the summary plus what is needed to judge it. This
+level holds the run's identity and a note for every layer the run lacks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from asago_orch import report_kit as kit
+from asago_orch.report_kit import Markup
+from asago_orch.reporting.layers import (
+    ADAPT,
+    ATTACK_FLOW,
+    AUTHOR,
+    EXECUTE,
+    RESULTS,
+    RUN_RECORD,
+    missing_layers,
+)
+from asago_orch.reporting.model import Backbone
+from asago_orch.reporting.results import RunResults
+
+TITLE = "Engineering report"
+# What the report lacks when a layer is missing, with the directory it reads.
+NOTES = {
+    AUTHOR: "No author output (stages/author/output): scenarios have no package "
+    "and no authoring outcome.",
+    ADAPT: "No adapt output (stages/adapt/output): there are no tool bundles and "
+    "no capability gaps.",
+    EXECUTE: "No execute output (stages/execute/output): no scenario was run.",
+    RESULTS: "No results file (report/results.json): execution outcomes, the "
+    "violation class and the twin pairing are not shown.",
+    ATTACK_FLOW: "No Attack Flow files (stages/generate/output/report/"
+    "attack-flow): hazards have no attack trees.",
+    RUN_RECORD: "No run record (run.json): the run's outcome, stages and reuse "
+    "chain are not shown.",
+}
+
+
+def render_engineering(
+    backbone: Backbone,
+    results: RunResults | None,
+    *,
+    identity: Sequence[tuple[str, str]],
+    run: Mapping[str, Any] | None,
+) -> str:
+    """Return ``engineering.html`` for *backbone*.
+
+    *run* is the run record (``run.json``) or None for a report built from
+    component outputs alone.
+    """
+
+    return kit.page(
+        TITLE,
+        "developer",
+        identity,
+        [_overview(backbone, results, run)],
+    )
+
+
+def _overview(
+    backbone: Backbone, results: RunResults | None, run: Mapping[str, Any] | None
+) -> Markup:
+    return kit.section(
+        "overview",
+        "Run",
+        "Which run is this, and which of its outputs does the report have?",
+        kit.join([_run_facts(run), _notes(backbone, results, run)]),
+    )
+
+
+def _run_facts(run: Mapping[str, Any] | None) -> Markup:
+    if run is None:
+        return Markup("")
+    rows: list[tuple[str, str]] = []
+    outcome = run.get("outcome")
+    if isinstance(outcome, str):
+        rows.append(("Outcome", outcome))
+    reused = run.get("reused_from")
+    if isinstance(reused, str):
+        rows.append(("Reused from", reused))
+    stages = run.get("stages")
+    if isinstance(stages, Mapping) and stages:
+        rows.append(
+            ("Stages", ", ".join(f"{name} {status}" for name, status in stages.items()))
+        )
+    return kit.fields(rows) if rows else Markup("")
+
+
+def _notes(
+    backbone: Backbone, results: RunResults | None, run: Mapping[str, Any] | None
+) -> Markup:
+    layers = list(missing_layers(backbone, results))
+    if run is None:
+        layers.insert(0, RUN_RECORD)
+    items = "".join(
+        f'<li data-layer="{layer}">{kit.esc(NOTES[layer])}</li>' for layer in layers
+    )
+    return Markup(f'<ul class="layers">{items}</ul>' if items else "")
