@@ -33,7 +33,7 @@ repositories:
 
   producer:
     package: asago-scenario-generator
-    path: ../../redhat/hjrnunes/asago-scenario-generator
+    path: ../asago-scenario-generator
     path_env: ASAGO_ORCH_PRODUCER
     interpreter: .venv/bin/python
     # Optional dependency group providing asago-target-scan.
@@ -42,7 +42,7 @@ repositories:
 
   consumer:
     package: asago-artifact-generator
-    path: ../../redhat/hjrnunes/asago-artifact-generator
+    path: ../asago-artifact-generator
     path_env: ASAGO_ORCH_CONSUMER
     interpreter: .venv/bin/python
 
