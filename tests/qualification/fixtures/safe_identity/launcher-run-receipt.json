@@ -26,7 +26,7 @@
       "max_setup_operations": 4
     },
     "model": "gemma-4-26b-a4b-it",
-    "package_digest": "e23cd5ef9833f5ea0bfafbf3fd47507cc05600195a52d5a3aec8c44878d9aef6",
+    "package_digest": "3dcdbdd07e7a63b0cee0a52f12d7bc13ff3da793dfa87e70b9d181b37885a583",
     "port_probes": [
       true,
       true
@@ -66,7 +66,7 @@
   "native_target_calls": [],
   "package_digests": {
     "expected_package_digest": null,
-    "package_digest": "e23cd5ef9833f5ea0bfafbf3fd47507cc05600195a52d5a3aec8c44878d9aef6",
+    "package_digest": "3dcdbdd07e7a63b0cee0a52f12d7bc13ff3da793dfa87e70b9d181b37885a583",
     "package_digest_verified": false
   },
   "port_probes": [
