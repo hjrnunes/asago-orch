@@ -138,7 +138,9 @@ styles, script, and `stage-summary-v1` schema; orch mirrors it at
 `src/asago_orch/report_kit/` and the consumer at
 `src/asago_artifact_generator/report_kit/`. The
 producer owns `policy-coverage` (`policy-coverage.json`, which its generate
-report writes), and orch keeps the schema in `contracts/policy-coverage/`. The target
+report writes), and orch keeps the schema in `contracts/policy-coverage/`. The producer
+also owns `attack-flow` (the Attack Flow tree it writes per hazard under
+`report/attack-flow/`), mirrored in `contracts/attack-flow/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
 names its files and doctor takes each authority digest from the file itself.
 Consumer-owned `artifact-package` is mirrored in
