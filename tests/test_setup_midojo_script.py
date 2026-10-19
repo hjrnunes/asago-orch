@@ -41,7 +41,7 @@ def planned(home: Path) -> list[str]:
 
 def test_the_config_pins_midojo_to_a_full_sha() -> None:
     assert re.fullmatch(r"[0-9a-f]{40}", REVISION)
-    assert TOOL.repository == "https://github.com/asago-ai/midojo.git"
+    assert TOOL.repository == "https://github.com/hjrnunes/midojo.git"
 
 
 def test_the_script_holds_neither_the_url_nor_the_pin() -> None:
