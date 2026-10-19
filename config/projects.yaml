@@ -330,6 +330,22 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+      # Publish scenario-handoff-v5: each scenario's attack path, reduced from
+      # an and-or attack tree, with a model-written narrative and declarative
+      # Gherkin, and flawed beliefs stated in a separate request per scenario.
+      # The report gains the hazard view. Each flag defaults to the v4 output.
+      - "--handoff-format"
+      - "v5"
+      - "--model-narrative"
+      - "handoff"
+      - "--attack-tree-format"
+      - "and-or"
+      - "--model-gherkin"
+      - "handoff"
+      - "--flawed-belief"
+      - "separate"
+      - "--hazard-view"
+      - "report"
     profile_flags: ["--profile", "{profile}"]
     summary: Generate the producer-owned scenario handoff.
 
