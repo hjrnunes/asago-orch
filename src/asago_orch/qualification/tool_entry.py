@@ -137,6 +137,9 @@ class EntryContext:
     # A template the adapt stage already compiled; without it ``build`` compiles.
     template: Path | None = None
     runner: Callable[..., Any] | None = None
+    # The target checkout and the target (its domain) the package runs against.
+    target_root: Path | None = None
+    target: str | None = None
 
 
 EntryFactory = Callable[[EntryContext], ToolEntry]
