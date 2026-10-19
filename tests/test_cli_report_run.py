@@ -100,6 +100,67 @@ def test_report_run_refuses_an_out_dir_inside_runs(tmp_path: Path, inside: str) 
     assert not (tmp_path / "runs" / "other").exists()
 
 
+@pytest.mark.parametrize("inside", ["runs/run-1", "runs/run-1/report"])
+def test_report_run_refuses_an_out_dir_inside_the_input_run_wherever_it_is(
+    tmp_path: Path, inside: str
+) -> None:
+    """The run is a directory outside --runs-dir; it is still an immutable record."""
+
+    runs = _runs(tmp_path)
+    argv = _argv(tmp_path)
+    argv[argv.index("--runs-dir") + 1] = str(tmp_path / "elsewhere")
+    argv[argv.index("run-1")] = str(runs / "run-1")
+    argv[argv.index(str(tmp_path / "out"))] = str(tmp_path / inside)
+    before = sorted(runs.rglob("*"))
+
+    with pytest.raises(SystemExit, match="error: output directory .* inside the run "):
+        main(argv)
+
+    assert sorted(runs.rglob("*")) == before
+
+
+def test_report_run_refuses_an_out_dir_inside_the_twin_run(tmp_path: Path) -> None:
+    runs = _runs(tmp_path)
+    run_tree(runs, "twin-1", {"SCN-001": package()}, twin=True)
+    argv = _argv(tmp_path, "--twin-run", str(runs / "twin-1"))
+    argv[argv.index("--runs-dir") + 1] = str(tmp_path / "elsewhere")
+    argv[argv.index("run-1")] = str(runs / "run-1")
+    argv[argv.index(str(tmp_path / "out"))] = str(runs / "twin-1" / "report")
+
+    with pytest.raises(SystemExit, match="error: output directory .* inside the twin"):
+        main(argv)
+
+    assert not (runs / "twin-1" / "report").exists()
+
+
+@pytest.mark.parametrize("flag", ["generate", "author", "adapt"])
+def test_report_run_refuses_an_out_dir_inside_a_component_directory(
+    tmp_path: Path, flag: str
+) -> None:
+    root = tmp_path / "components"
+    write_component_tree(root)
+    stages = root / "stages"
+    argv = [
+        "report",
+        "run",
+        "--generate",
+        str(stages / "generate" / "output"),
+        "--author",
+        str(stages / "author" / "output"),
+        "--adapt",
+        str(stages / "adapt" / "output"),
+        "--out",
+        str(stages / flag / "output" / "reports-out"),
+    ]
+
+    with pytest.raises(
+        SystemExit, match=f"error: output directory .* inside the --{flag} directory"
+    ):
+        main(argv)
+
+    assert not (stages / flag / "output" / "reports-out").exists()
+
+
 def test_report_run_refuses_a_non_empty_out_dir(tmp_path: Path) -> None:
     _runs(tmp_path)
     (tmp_path / "out").mkdir()
@@ -399,7 +460,7 @@ def test_command_run_writes_the_run_report_into_the_run(
     assert "outcome: succeeded" in capsys.readouterr().out
 
 
-def test_a_run_without_policy_coverage_records_a_warning_and_succeeds(
+def test_a_run_that_never_generated_writes_no_report_and_no_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     built = Pipeline(tmp_path)
@@ -407,12 +468,39 @@ def test_a_run_without_policy_coverage_records_a_warning_and_succeeds(
 
     assert built.run("--run-id", "bare", "--to", "execute") == 0
 
-    document = built.document("bare")
+    assert not (built.runs / "bare" / "stages" / "generate").exists()
+    assert not (built.runs / "bare" / "report").exists()
+    assert "warnings" not in built.document("bare")
+    out = capsys.readouterr().out
+    assert "outcome: succeeded" in out
+    assert "warning:" not in out
+
+
+def test_a_generate_output_without_policy_coverage_records_a_warning_and_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    built = Pipeline(tmp_path)
+
+    def registry(config, bundle, **options: Any):
+        stages = built.registry(config, bundle, **options)
+
+        def author(stage, ledger) -> None:
+            _author(PACKAGES)(stage, ledger)
+            (ledger.path / "stages" / "generate" / "output").mkdir(parents=True)
+
+        stages["author"] = FunctionStage(author)
+        return stages
+
+    monkeypatch.setattr(cli, "default_registry", registry)
+
+    assert built.run("--run-id", "empty", "--to", "execute") == 0
+
+    document = built.document("empty")
     assert document["outcome"] == "succeeded"
     assert len(document["warnings"]) == 1
     assert document["warnings"][0].startswith("reports not written: ReportError: ")
     assert "policy-coverage.json" in document["warnings"][0]
-    assert not (built.runs / "bare" / "report" / "summary.html").exists()
+    assert not (built.runs / "empty" / "report" / "summary.html").exists()
     out = capsys.readouterr().out
     assert f"warning: {document['warnings'][0]}" in out
     assert out.index("outcome: succeeded") < out.index("warning:")
