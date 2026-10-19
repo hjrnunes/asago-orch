@@ -47,21 +47,36 @@ _DETAIL_LIMIT = 500
 AdapterRunner = Callable[..., subprocess.CompletedProcess]
 
 
-def author_packages(author_output: Path) -> tuple[Path, ...]:
-    """Return package directories in name order; other entries are skipped."""
+def author_packages(
+    author_output: Path, scenarios: tuple[str, ...] = ()
+) -> tuple[Path, ...]:
+    """Return package directories in name order; other entries are skipped.
+
+    ``scenarios`` keeps only the named packages; a name with no package in
+    ``author_output`` is a configuration error.
+    """
 
     if not author_output.is_dir():
-        return ()
-    return tuple(
-        sorted(
-            (
-                path
-                for path in author_output.iterdir()
-                if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
-            ),
-            key=lambda path: path.name,
+        found: tuple[Path, ...] = ()
+    else:
+        found = tuple(
+            sorted(
+                (
+                    path
+                    for path in author_output.iterdir()
+                    if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
+                ),
+                key=lambda path: path.name,
+            )
         )
-    )
+    if not scenarios:
+        return found
+    missing = sorted(set(scenarios) - {path.name for path in found})
+    if missing:
+        raise ConfigError(
+            f"--scenario names no package in the author output: {', '.join(missing)}"
+        )
+    return tuple(path for path in found if path.name in scenarios)
 
 
 def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
@@ -79,6 +94,8 @@ class AdaptRunner(StageDefaults):
     tools: Sequence[str] = ()
     extra_argv: Sequence[str] = ()
     adapter_runner: AdapterRunner | None = None
+    # Compile only these packages; empty compiles every package.
+    scenarios: tuple[str, ...] = ()
 
     # The adapter is the consumer's code; the owner (orch) is already hashed.
     fingerprint_repositories: tuple[str, ...] = ("consumer",)
@@ -87,12 +104,15 @@ class AdaptRunner(StageDefaults):
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return each selected tool's configured adapter."""
 
-        return {
+        inputs: dict[str, Any] = {
             "tools": {
                 key: {"adapter": self.config.tools[key].adapter}
                 for key in self._selection()
             }
         }
+        if self.scenarios:
+            inputs["scenarios"] = list(self.scenarios)
+        return inputs
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         """Return one command template per tool; packages are not known yet."""
@@ -118,7 +138,9 @@ class AdaptRunner(StageDefaults):
         tools = self._selection()
         timeout = _item_timeout(stage.settings)
         output_dir = ledger.stage_output_dir(stage.id)
-        packages = author_packages(ledger.stage_dir(_INPUT_STAGE) / "output")
+        packages = author_packages(
+            ledger.stage_dir(_INPUT_STAGE) / "output", self.scenarios
+        )
         stage_log = ledger.stage_log_path(stage.id)
         stage_log.write_text(
             f"adapt: {len(packages)} package(s) for {', '.join(tools)}\n",

@@ -109,6 +109,21 @@ def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_scenario_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--scenario",
+        action="append",
+        default=None,
+        metavar="SCN-ID",
+        dest="scenarios",
+        help=(
+            "Run only the author package with this scenario id in adapt, "
+            "execute and score. Repeat the flag for several scenarios. "
+            "Without it, every package runs."
+        ),
+    )
+
+
 def parse_stage_args(
     values: Sequence[str] | None, config: ProjectsConfig
 ) -> dict[str, list[str]]:
@@ -162,6 +177,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     _add_stage_arg_flag(plan)
     _add_tool_flag(plan)
+    _add_scenario_flag(plan)
     _add_profile_override_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -190,6 +206,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_stage_arg_flag(run)
     _add_tool_flag(run)
+    _add_scenario_flag(run)
     _add_profile_override_flag(run)
     run.add_argument(
         "--target-mode",
@@ -392,6 +409,7 @@ def default_registry(
     extra_argv: Mapping[str, Sequence[str]],
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
     tools: Sequence[str] = (),
+    scenarios: tuple[str, ...] = (),
     target_mode: str = SAFE,
 ) -> dict[str, StageRunner]:
     """Return the runners of the hub-owned in-process stages the config declares."""
@@ -399,7 +417,11 @@ def default_registry(
     registry: dict[str, StageRunner] = {}
     if config.has_stage("adapt"):
         registry["adapt"] = make_adapt_runner(
-            config, target_bundle, tools=tools, extra_argv=extra_argv.get("adapt", ())
+            config,
+            target_bundle,
+            tools=tools,
+            extra_argv=extra_argv.get("adapt", ()),
+            scenarios=scenarios,
         )
     if config.has_stage("discover"):
         registry["discover"] = make_discover_runner(
@@ -414,13 +436,17 @@ def default_registry(
             target_bundle,
             extra_argv=extra_argv.get("execute", ()),
             tools=tools,
+            scenarios=scenarios,
             target_mode=target_mode,
         )
     if config.has_stage("score") and config.stage("score").mode == "in_process":
         from asago_orch.run.score import make_score_runner
 
         registry["score"] = make_score_runner(
-            config, target_bundle, extra_argv=extra_argv.get("score", ())
+            config,
+            target_bundle,
+            extra_argv=extra_argv.get("score", ()),
+            scenarios=scenarios,
         )
     return registry
 
@@ -430,6 +456,7 @@ def command_plan(args: argparse.Namespace) -> int:
     target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
     tools = _selected_tools(args, config)
+    scenarios = tuple(args.scenarios or ())
     run = _new_run(
         config, args, target_bundle=target_bundle, persist=False, tools=tools
     )
@@ -441,7 +468,11 @@ def command_plan(args: argparse.Namespace) -> int:
         config,
         run,
         in_process=default_registry(
-            config, target_bundle, extra_argv=extra_argv, tools=tools
+            config,
+            target_bundle,
+            extra_argv=extra_argv,
+            tools=tools,
+            scenarios=scenarios,
         ),
         extra_argv=extra_argv,
         target_bundle=target_bundle,
@@ -501,6 +532,7 @@ def command_run(args: argparse.Namespace) -> int:
     target_bundle = _target_bundle(config, args.target_id)
     extra_argv = _extra_argv(args, config)
     tools = _selected_tools(args, config)
+    scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
@@ -530,6 +562,7 @@ def command_run(args: argparse.Namespace) -> int:
             extra_argv=extra_argv,
             stage_timeout=stage_timeout,
             tools=tools,
+            scenarios=scenarios,
             target_mode=mode,
         ),
         dry_run=args.dry_run,

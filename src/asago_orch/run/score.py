@@ -33,6 +33,7 @@ from asago_orch.qualification.garak_detection import (
     TOOL_CALL_CONDITION,
 )
 from asago_orch.qualification.model_profiles import read_profile_settings
+from asago_orch.run.adapt import author_packages
 from asago_orch.run.discover import _setting
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
@@ -205,6 +206,8 @@ class ScoreRunner(StageDefaults):
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
     command_runner: ProbeRunner | None = None
+    # Score only these packages; empty scores every package.
+    scenarios: tuple[str, ...] = ()
 
     # The probe runs orch qualification code. The owner repository (orch) is
     # already part of this in-process stage fingerprint; the Garak pin and
@@ -275,6 +278,8 @@ class ScoreRunner(StageDefaults):
                     else None
                 ),
             }
+        if self.scenarios:
+            inputs["scenarios"] = list(self.scenarios)
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -322,7 +327,10 @@ class ScoreRunner(StageDefaults):
         inputs_dirs = _input_dirs(ledger, stage.id)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
-        packages = load_packages(inputs_dirs["author"], discovered)
+        if self.scenarios:
+            # Raises ConfigError for a name the author output lacks.
+            author_packages(inputs_dirs["author"], self.scenarios)
+        packages = load_packages(inputs_dirs["author"], discovered, self.scenarios)
         author_items = ledger.stage("author").items
         skipped = _skipped_items(author_items)
         stage_log.write_text(
