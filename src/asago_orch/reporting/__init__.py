@@ -8,13 +8,16 @@ imports it; it never imports the orchestrator.
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.inputs import ReportInputs, load_backbone
 from asago_orch.reporting.model import Backbone
+from asago_orch.reporting.results import RunResults, load_results
 from asago_orch.reporting.score_page import grounding_rows, render_score_page
 
 __all__ = [
     "Backbone",
     "ReportError",
     "ReportInputs",
+    "RunResults",
     "grounding_rows",
     "load_backbone",
+    "load_results",
     "render_score_page",
 ]
