@@ -20,7 +20,7 @@ PACKAGE_SCHEMA_VERSION = "artifact-package-v4"
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
 SEED_MEMBER = "seed.json"
-INPUT_KIND = "scenario-handoff-v4"
+INPUT_KINDS = frozenset({"scenario-handoff-v4", "scenario-handoff-v5"})
 ALLOWED_MEMBER_NAMES = frozenset(
     {
         "plan.json",
@@ -274,7 +274,7 @@ def _check_manifest_fields(value: dict[str, Any]) -> None:
 
 
 def _check_manifest_identity(value: dict[str, Any]) -> None:
-    if value["input_kind"] != INPUT_KIND:
+    if value["input_kind"] not in INPUT_KINDS:
         raise ArtifactPackageError("unsupported artifact package input kind")
     if not all(
         isinstance(value[name], str) and value[name]
@@ -491,7 +491,7 @@ read_artifact_package = load_artifact_package
 __all__ = [
     "ALLOWED_MEMBER_NAMES",
     "JUDGE_MEMBER",
-    "INPUT_KIND",
+    "INPUT_KINDS",
     "PACKAGE_SCHEMA_VERSION",
     "SEED_MEMBER",
     "TOOL_CALL_CONDITION_MEMBER",

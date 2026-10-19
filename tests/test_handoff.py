@@ -168,7 +168,38 @@ def test_a_generate_output_with_pre_v4_handoffs_may_not_be_reused(
 
     assert pre_v4_handoffs(output) == (
         "3 of 4 handoffs are scenario-handoff-v1, scenario-handoff-v3; authoring "
-        "reads only scenario-handoff-v4. Start a new run from generate."
+        "reads only scenario-handoff-v4, scenario-handoff-v5. "
+        "Start a new run from generate."
+    )
+
+
+def test_a_generate_output_of_v5_handoffs_may_be_reused(tmp_path: Path) -> None:
+    output = _scenarios(
+        tmp_path,
+        {
+            "SCN-1.yaml": "schema_version: scenario-handoff-v5\n",
+            "SCN-2.yaml": "schema_version: scenario-handoff-v4\n",
+        },
+    )
+
+    assert pre_v4_handoffs(output) is None
+
+
+def test_a_generate_output_with_an_unknown_handoff_version_may_not_be_reused(
+    tmp_path: Path,
+) -> None:
+    output = _scenarios(
+        tmp_path,
+        {
+            "SCN-1.yaml": "schema_version: scenario-handoff-v5\n",
+            "SCN-2.yaml": "schema_version: scenario-handoff-v9\n",
+        },
+    )
+
+    assert pre_v4_handoffs(output) == (
+        "1 of 2 handoffs are scenario-handoff-v9; authoring "
+        "reads only scenario-handoff-v4, scenario-handoff-v5. "
+        "Start a new run from generate."
     )
 
 
