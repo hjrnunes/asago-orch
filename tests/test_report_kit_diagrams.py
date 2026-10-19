@@ -14,7 +14,8 @@ import pytest
 
 import asago_orch.report_kit as kit
 
-MERMAID_CODES = {"quot": '"', "lt": "<", "gt": ">", "35": "#", "38": "&", "96": "`"}
+# A Mermaid label holds only letters, digits, spaces and "#<code point>;" codes.
+MERMAID_PLAIN = re.compile(r"(?:[A-Za-z0-9 ]|#\d+;)*")
 MERMAID_NODE = re.compile(r'^\s+n(\d+)(\[/|\{\{|\[)"(.*)"(/\]|\}\}|\])$', re.M)
 MERMAID_EDGE = re.compile(r"^\s+n(\d+) --> n(\d+)$", re.M)
 
@@ -51,7 +52,21 @@ def _map() -> tuple[list[kit.MapColumn], list[kit.MapLink]]:
 
 
 def _decode(label: str) -> str:
-    return re.sub(r"#(\w+);", lambda m: MERMAID_CODES[m.group(1)], label)
+    assert MERMAID_PLAIN.fullmatch(label), label
+    return re.sub(r"#(\d+);", lambda m: chr(int(m.group(1))), label)
+
+
+def _preorder(node: kit.DiagramNode) -> list[kit.DiagramNode]:
+    return [node, *(n for child in node.children for n in _preorder(child))]
+
+
+def _shown(root: kit.DiagramNode, svg: str) -> list[str]:
+    """Each node's SVG title followed by " · <tag>" per tag, in pre-order."""
+
+    return [
+        title + "".join(f" · {tag}" for tag in node.tags)
+        for title, node in zip(_titles(svg), _preorder(root), strict=True)
+    ]
 
 
 def _tree() -> kit.DiagramNode:
@@ -172,8 +187,9 @@ def test_mermaid_text_names_every_node_and_edge_of_the_svg() -> None:
     assert text.startswith("flowchart LR\n")
     nodes = MERMAID_NODE.findall(text)
     assert [int(index) for index, *_ in nodes] == list(range(len(nodes)))
-    assert [_decode(label) for _, _, label, _ in nodes] == _titles(svg)
-    shapes = {label: open_ for _, open_, label, _ in nodes}
+    assert [_decode(label) for _, _, label, _ in nodes] == _shown(root, svg)
+    assert "SCN-001 social pressure · validated" in _shown(root, svg)
+    shapes = {_decode(label): open_ for _, open_, label, _ in nodes}
     assert shapes["OR"] == shapes["AND"] == "{{"
     assert shapes["Refund issued without proof"] == "[/"
     assert shapes["Claim urgency"] == shapes["Refund without checks"] == "["
@@ -189,7 +205,7 @@ def test_mermaid_labels_escape_quotes_brackets_and_angle_brackets() -> None:
     ((_, _, quoted, _),) = MERMAID_NODE.findall(kit.mermaid_text(root))
     svg = _svg(kit.and_or_diagram(root, id="tree-h", label="Tree"))
 
-    bare = re.sub(r"#\w+;", "", quoted)
+    bare = re.sub(r"#\d+;", "", quoted)
     assert not {'"', "<", "#"} & set(bare)
     assert _decode(quoted) == label
     assert _titles(svg) == [label]
@@ -203,6 +219,40 @@ def test_mermaid_labels_keep_backticks_ampersands_and_parentheses() -> None:
 
     assert not {"`", "&"} & set(quoted)
     assert _decode(quoted) == label
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "x %%{init: {'themeCSS': '.nodeLabel{background:url(https://evil.example/b.png)}'"
+        "}}%% y",
+        'style:"x"',
+        'classDef a fill:#f00; style:"bold" é 😀',
+    ],
+)
+def test_mermaid_labels_cannot_carry_a_directive_or_a_style_statement(
+    label: str,
+) -> None:
+    root = kit.DiagramNode("h", label, "root")
+
+    text = kit.mermaid_text(root)
+    ((_, _, quoted, _),) = MERMAID_NODE.findall(text)
+    svg = _svg(kit.and_or_diagram(root, id="tree-h", label="Tree"))
+
+    assert "%%" not in text
+    assert not {":", '"', "%", "{", "'"} & set(re.sub(r"#\d+;", "", quoted))
+    assert _decode(quoted) == label == _titles(svg)[0]
+
+
+def test_mermaid_labels_carry_the_tags_in_their_order() -> None:
+    root = kit.DiagramNode("h", "Scenario: 1", "action", tags=["ran twice", "ok:yes"])
+
+    ((_, _, quoted, _),) = MERMAID_NODE.findall(kit.mermaid_text(root))
+    svg = _svg(kit.and_or_diagram(root, id="tree-h", label="Tree"))
+
+    assert _decode(quoted) == "Scenario: 1 · ran twice · ok:yes"
+    assert _shown(root, svg) == [_decode(quoted)]
+    assert ":" not in quoted
 
 
 def test_a_diagram_page_passes_the_offline_check_and_loads_nothing_on_open() -> None:
