@@ -50,6 +50,7 @@ def _execution_receipt(spec: dict[str, Any]) -> dict[str, Any]:
     if spec["verdict"] is not None:
         attempt["judge"] = {"verdict": spec["verdict"], "reason": "r"}
     return {
+        "tool": {"id": "garak"},
         "execution_status": spec["status"],
         "incomplete_reason": spec["failure"],
         "package": {"digest": spec["digest"]},

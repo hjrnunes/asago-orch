@@ -17,6 +17,7 @@ from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.execute import (
     SUMMARY_FILENAME,
@@ -92,10 +93,12 @@ def _config(
             key: {"package": key, "path": str(path), "interpreter": sys.executable}
             for key, path in paths.items()
         },
+        "default_tools": ["garak"],
         "tools": {
             "garak": {
                 "repository": "https://example.invalid/garak.git",
                 "revision": "0" * 40,
+                "adapter": "asago-bundle-garak",
                 "checkout": str(garak_checkout),
                 "checkout_env": "ASAGO_ORCH_TEST_GARAK_CHECKOUT",
                 "interpreter": str(garak_python),
@@ -364,7 +367,9 @@ def test_execute_writes_a_valid_execution_receipt_beside_each_receipt(
     written = json.loads(
         (output / "SCN-001" / EXECUTION_RECEIPT_FILENAME).read_text(encoding="utf-8")
     )
-    assert written == project(receipt, (output / "SCN-001").resolve())
+    assert written == project(
+        receipt, (output / "SCN-001").resolve(), tool=ToolIdentity("garak")
+    )
     assert (
         list(Draft202012Validator(_EXECUTION_RECEIPT_SCHEMA).iter_errors(written)) == []
     )
@@ -738,7 +743,7 @@ def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("garak", "message"),
     [
-        (None, "execute requires tools.garak in the configuration"),
+        (None, "unknown tool 'garak'"),
         ("no-checkout", "tools.garak.checkout and tools.garak.interpreter"),
         ("no-revision", "execute requires tools.garak.revision"),
     ],
@@ -759,6 +764,23 @@ def test_execute_settings_require_a_complete_garak_tool(
 
     with pytest.raises(ConfigError, match=message):
         runner.settings(config.stage("execute"))
+
+
+def test_execute_without_adapt_needs_exactly_one_selected_tool(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    tools = {
+        **config.tools,
+        "other": dataclasses.replace(config.tools["garak"], key="other"),
+    }
+    config = dataclasses.replace(config, default_tools=None, tools=tools)
+    bundle = config.target_bundle(TARGET)
+
+    with pytest.raises(ConfigError, match="execute without adapt runs one tool"):
+        make_execute_runner(config, bundle).settings(config.stage("execute"))
+
+    two = make_execute_runner(config, bundle, tools=("garak", "other"))
+    with pytest.raises(ConfigError, match="execute without adapt runs one tool"):
+        two.settings(config.stage("execute"))
 
 
 def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) -> None:

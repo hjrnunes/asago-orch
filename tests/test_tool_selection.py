@@ -152,10 +152,28 @@ def test_a_config_with_neither_default_nor_adapt_stage_selects_nothing(
     assert loaded.select_tools([]) == ()
 
 
-def test_an_adapt_stage_without_a_default_selects_garak(tmp_path: Path) -> None:
+def test_an_adapt_stage_without_any_selection_is_a_config_error(
+    tmp_path: Path,
+) -> None:
     loaded = _load(tmp_path, BASE + ADAPT_STAGE + TOOLS)
 
-    assert loaded.select_tools([]) == ("garak",)
+    with pytest.raises(ConfigError) as error:
+        loaded.select_tools(())
+
+    assert "--tool" in str(error.value)
+    assert "default_tools" in str(error.value)
+
+
+def test_default_tools_still_select_when_no_flag_is_given(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + ADAPT_STAGE + TOOLS + "default_tools: [garak]\n")
+
+    assert loaded.select_tools(()) == ("garak",)
+
+
+def test_a_flag_selects_when_an_adapt_stage_has_no_default(tmp_path: Path) -> None:
+    loaded = _load(tmp_path, BASE + ADAPT_STAGE + TOOLS)
+
+    assert loaded.select_tools(["other"]) == ("other",)
 
 
 def test_an_unknown_tool_names_the_tools_that_have_an_adapter(tmp_path: Path) -> None:

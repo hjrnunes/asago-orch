@@ -14,7 +14,8 @@ from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
 from asago_orch.qualification.oracle import VERDICTS
-from asago_orch.run.execution_receipt import first_attempt, load_execution_receipt
+from asago_orch.run.execute_layout import executed_items, item_receipt, scenario_item
+from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import (
     RECEIPT_FILENAME,
     read_object,
@@ -50,9 +51,7 @@ class RunTree:
     def package_ids(self) -> list[str]:
         """Return the names of the packages execute left a directory for."""
 
-        return sorted(
-            item.name for item in self.execute_output.iterdir() if item.is_dir()
-        )
+        return [item.scenario_id for item in executed_items(self.execute_output)]
 
 
 def read_run_tree(path: Path) -> RunTree:
@@ -126,10 +125,11 @@ class Side:
 def read_side(tree: RunTree, scenario_id: str) -> Side:
     """Return the side of ``scenario_id`` in ``tree``; absent when it has none."""
 
-    package_dir = tree.execute_output / scenario_id
-    if not package_dir.is_dir():
+    item = scenario_item(tree.execute_output, scenario_id)
+    if item is None:
         return Side()
-    document = load_execution_receipt(package_dir)
+    package_dir = item.directory
+    document = item_receipt(item)
     if document is None:
         return Side(present=True, failure=_runtime_failure(package_dir))
     fields = receipt_fields(document)

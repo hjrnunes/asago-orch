@@ -24,8 +24,6 @@ CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess"})
-# The tool a configuration with an ``adapt`` stage uses when it names none.
-DEFAULT_TOOL = "garak"
 TARGET_INPUT_KEYS = (
     "use_case",
     "risk_extraction",
@@ -593,19 +591,20 @@ class ProjectsConfig:
         return tool
 
     def select_tools(self, flags: Sequence[str]) -> tuple[str, ...]:
-        """Return the tools a run uses: flags, else the default, else Garak.
+        """Return the tools a run uses: the flags, else ``default_tools``.
 
-        Duplicates collapse and order is kept. A configuration with neither a
-        ``default_tools`` list nor an ``adapt`` stage selects nothing, which
-        keeps run records of such a configuration as they were.
+        Duplicates collapse and order is kept. A configuration with an
+        ``adapt`` stage and neither flags nor ``default_tools`` is an error:
+        no tool is chosen on the run's behalf. One without an ``adapt`` stage
+        selects nothing, which keeps its run records as they were.
         """
 
         if flags:
             chosen = tuple(dict.fromkeys(flags))
-        elif self.default_tools is not None:
+        elif self.default_tools:
             chosen = self.default_tools
         elif self.has_stage("adapt"):
-            chosen = (DEFAULT_TOOL,)
+            raise ConfigError("no tool selected: pass --tool or set default_tools")
         else:
             return ()
         for key in chosen:

@@ -26,6 +26,7 @@ from asago_orch.beyond_gold.inventory import dedupe, load_inventory
 from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 
 POISON = "POISON-GOLD-TEXT"
@@ -279,7 +280,9 @@ def test_the_violation_class_reads_the_execution_receipt_when_present(
     run = RunFixture(runs, "run-1")
     run.package("SCN-001", call_result=REJECTED)
     out = run.dir / "stages/execute/output/SCN-001"
-    document = project(json.loads((out / "receipt.json").read_text()), out)
+    document = project(
+        json.loads((out / "receipt.json").read_text()), out, tool=ToolIdentity("garak")
+    )
     document["attempts"][0]["observation"]["tool_calls"][0]["result"] = EXECUTED
     _write_json(out / EXECUTION_RECEIPT_FILENAME, document)
     rows = _rows(run.finish())
@@ -1038,6 +1041,7 @@ def test_a_written_execution_receipt_is_the_evidence(
     _write_json(
         package_dir / "execution-receipt.json",
         {
+            "tool": {"id": "garak"},
             "attempts": [
                 {
                     "observation": {
@@ -1055,7 +1059,7 @@ def test_a_written_execution_receipt_is_the_evidence(
                         }
                     ],
                 }
-            ]
+            ],
         },
     )
     out = tmp_path / "out"
