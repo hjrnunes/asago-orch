@@ -583,7 +583,15 @@ and a later step that holds the gold-derived flags must compute it.
 the leakage result, and a "Condition grounding (gold-free)" table.
 `score.html` shows the same content with the report kit, under a banner that
 says the page contains benchmark answers; each scenario links to its trace in
-the run's `report/engineering.html`. A page that cannot be rendered leaves the
+the run's `report/engineering.html`. The page also draws a gold map from the
+run's generate and author outputs: harms, hazards (policy coverage v2),
+scenarios, then gold cases. A recovered case is linked from every scenario that
+matches it and counted once. A missed case is linked from its related scenarios
+and its note says its loss stage. A case that was never generated sits in a
+"Not generated" group, unlinked. A scenario that matches no case is marked
+"beyond gold". When the backbone cannot be read or drawn, the page is written
+without the map and `warnings` gets `score.html map left out: <Type>: <message>`.
+A page that cannot be rendered leaves the
 stage succeeded and adds an entry to `warnings` in its `stage.json`. The run's `run.json` observations carry
 `authored_test_recovery` (per-class counts), `model_tool_attempt`, and
 `executor_state_change: not_observed`.
