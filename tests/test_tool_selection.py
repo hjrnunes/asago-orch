@@ -76,6 +76,32 @@ def test_shipped_config_names_each_tools_entry_module() -> None:
     assert shipped.tools["midojo"].entry == "asago_orch.qualification.midojo_entry"
 
 
+def test_shipped_config_names_each_tools_condition_vectors() -> None:
+    shipped = load_config(REPO_ROOT / "config" / "projects.yaml", {})
+
+    assert (
+        shipped.tools["garak"].condition_vectors
+        == "tests/_assets/detectors/tool_call_condition"
+    )
+    assert (
+        shipped.tools["midojo"].condition_vectors
+        == "tests/fixtures/tool_call_condition"
+    )
+
+
+@pytest.mark.parametrize(
+    "value", ["7", '""', "/abs/path"], ids=["number", "empty", "absolute"]
+)
+def test_rejects_a_malformed_condition_vectors_declaration(
+    tmp_path: Path, value: str
+) -> None:
+    tool = f"  t:\n    repository: r\n    revision: v\n    condition_vectors: {value}\n"
+    body = BASE + "tools:\n" + tool
+
+    with pytest.raises(ConfigError, match=r"tools\.t\.condition_vectors must be"):
+        _load(tmp_path, body)
+
+
 def test_a_tool_without_an_entry_has_an_empty_entry(tmp_path: Path) -> None:
     assert _load(tmp_path, BASE + TOOLS).tools["bare"].entry == ""
 

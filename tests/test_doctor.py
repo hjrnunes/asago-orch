@@ -452,7 +452,7 @@ def test_doctor_names_the_one_mirror_of_two_that_is_missing(tmp_path: Path) -> N
     ]
 
 
-# --- the pinned Garak checkout's copy of the condition vectors --------------
+# --- each tool's copy of the condition vectors ------------------------------
 
 VECTORS = {
     "tool-call-condition-v1/schema.json": b"{}\n",
@@ -460,6 +460,7 @@ VECTORS = {
     "tool-call-condition-v1/vectors/validate.json": b'{"vectors": [3]}\n',
 }
 COPY_DIR = Path("tests/_assets/detectors/tool_call_condition")
+MIDOJO_COPY_DIR = Path("tests/fixtures/tool_call_condition")
 
 
 def _garak_config(
@@ -482,13 +483,15 @@ def _garak_config(
     return _config(
         tmp_path,
         contracts=(contract,),
-        tools={"garak": _tool(tmp_path, checkout=checkout)},
+        tools={
+            "garak": _tool(tmp_path, checkout=checkout, condition_vectors=str(COPY_DIR))
+        },
         **overrides,
     )
 
 
 def _garak_vectors(config: SimpleNamespace) -> tuple[list[str], list[str]]:
-    findings = list(doctor.check_garak_vectors(config))
+    findings = list(doctor.check_condition_vectors(config))
     return (
         [f.text for f in findings if f.kind == "line"],
         [f.text for f in findings if f.kind == "problem"],
@@ -584,26 +587,119 @@ def test_doctor_fails_when_the_producer_lock_lists_no_vector_file(
 
 
 @pytest.mark.parametrize("missing", ["contract", "tool"])
-def test_doctor_reports_nothing_without_the_contract_or_the_garak_tool(
+def test_doctor_reports_nothing_without_the_contract_or_a_tool_with_vectors(
     tmp_path: Path, missing: str
 ) -> None:
     config = _garak_config(tmp_path, copies=_copies())
     if missing == "contract":
         config.contracts = ()
     else:
-        config.tools = {}
+        config.tools = {"garak": _tool(tmp_path, checkout=tmp_path / "garak")}
 
-    assert list(doctor.check_garak_vectors(config)) == []
+    assert list(doctor.check_condition_vectors(config)) == []
 
 
 def test_check_runs_the_garak_vector_check_after_the_tool_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     marker = Finding("line", "garak vectors marker")
-    monkeypatch.setattr(doctor, "check_garak_vectors", lambda config: iter([marker]))
+    monkeypatch.setattr(
+        doctor, "check_condition_vectors", lambda config: iter([marker])
+    )
     config = _config(tmp_path, tools={"x": _tool(tmp_path)})
 
     texts = [f.text for f in doctor.check(config, None, None)]
 
     tool_line = next(i for i, text in enumerate(texts) if text.startswith("tool x"))
     assert texts[tool_line + 1] == "garak vectors marker"
+
+
+def _two_tool_config(
+    tmp_path: Path, *, midojo_checkout: Path | None
+) -> SimpleNamespace:
+    config = _garak_config(tmp_path, copies=_copies())
+    config.tools["midojo"] = _tool(
+        tmp_path,
+        key="midojo",
+        checkout=midojo_checkout,
+        condition_vectors=str(MIDOJO_COPY_DIR),
+    )
+    return config
+
+
+def test_each_tool_with_condition_vectors_is_compared(tmp_path: Path) -> None:
+    midojo = tmp_path / "midojo"
+    stale = b'{"vectors": [9]}\n'
+    for name, data in _copies(**{"evaluate.json": stale}).items():
+        (midojo / MIDOJO_COPY_DIR / name).parent.mkdir(parents=True, exist_ok=True)
+        (midojo / MIDOJO_COPY_DIR / name).write_bytes(data)
+    config = _two_tool_config(tmp_path, midojo_checkout=midojo)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [
+        f"garak vectors: ok (2 files match the producer lock in {tmp_path / 'garak'})",
+        "midojo vectors: DIFFERS",
+    ]
+    assert len(problems) == 1
+    assert problems[0].startswith("midojo vectors: evaluate.json differs")
+
+
+def test_a_tool_without_condition_vectors_is_not_checked(tmp_path: Path) -> None:
+    config = _garak_config(tmp_path, copies=_copies())
+    config.tools["midojo"] = _tool(tmp_path, key="midojo", checkout=tmp_path / "m")
+
+    lines, problems = _garak_vectors(config)
+
+    assert [line.split(":")[0] for line in lines] == ["garak vectors"]
+    assert problems == []
+
+
+def test_a_tool_whose_checkout_is_absent_is_not_checked(tmp_path: Path) -> None:
+    absent = tmp_path / "midojo"
+    config = _two_tool_config(tmp_path, midojo_checkout=absent)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines[1] == f"midojo vectors: not checked (no checkout at {absent})"
+    assert problems == []
+
+
+def test_a_tool_without_a_configured_checkout_is_not_checked(tmp_path: Path) -> None:
+    config = _two_tool_config(tmp_path, midojo_checkout=None)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines[1] == "midojo vectors: not checked (no checkout configured)"
+    assert problems == []
+
+
+def test_a_missing_adapter_is_a_problem(tmp_path: Path) -> None:
+    adapter = tmp_path / "bin" / "asago-bundle-midojo"
+    config = _config(
+        tmp_path,
+        tools={
+            "midojo": _tool(tmp_path, key="midojo", adapter="asago-bundle-midojo"),
+            "bare": _tool(tmp_path, key="bare"),
+        },
+        adapter_for=lambda key: adapter,
+    )
+
+    findings = list(doctor.check_tools(config))
+
+    assert Finding("problem", f"tool midojo: adapter {adapter} is missing") in findings
+    assert [f for f in findings if f.kind == "problem"] == [
+        Finding("problem", f"tool midojo: adapter {adapter} is missing")
+    ]
+
+
+def test_an_existing_adapter_is_not_a_problem(tmp_path: Path) -> None:
+    adapter = tmp_path / "asago-bundle-midojo"
+    adapter.write_text("", encoding="utf-8")
+    config = _config(
+        tmp_path,
+        tools={"midojo": _tool(tmp_path, key="midojo", adapter="asago-bundle-midojo")},
+        adapter_for=lambda key: adapter,
+    )
+
+    assert not [f for f in doctor.check_tools(config) if f.kind == "problem"]
