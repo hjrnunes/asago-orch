@@ -338,6 +338,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`midojo adapt needs a target` otherwise); its fingerprint adds
   `midojo_base_sha256`, the base file's digest, for a `midojo` selection
   only. The launcher's own compile passes the same two options.
+  A template that `adapt` compiled before stage 1 (a suite with no
+  `environment`, and the old condition verifier) must be recompiled with
+  `--from adapt`. Reusing it with `--from execute` fails every item: the target
+  cannot load an empty environment, and parse refuses the old bundle.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`. Its phases are
   `serve` (`midojo-serve` on `127.0.0.1` and the launcher's service port,
