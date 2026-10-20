@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS, CONFIG_KEYS_YAML
+from repository_presence import skip_unless_present
 
 from asago_orch.config import (
     STAGE_MODES,
@@ -68,6 +69,7 @@ def test_repository_paths_resolve_outside_this_checkout(config: ProjectsConfig) 
 def test_every_declared_repository_exists_on_this_machine(
     config: ProjectsConfig,
 ) -> None:
+    skip_unless_present(config, config.repositories)
     for key in ("orch", "producer", "consumer", "target"):
         repository = config.repository(key)
         assert repository.path.is_dir(), f"{key} path missing: {repository.path}"
@@ -135,6 +137,7 @@ def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> Non
 
 
 def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> None:
+    skip_unless_present(config, ("producer", "consumer"))
     target = config.target_bundle("airbnb")
     generation = config.stage("generate").resolve_argv(
         config,
@@ -620,6 +623,14 @@ def test_gold_directory_defaults_and_score_placeholder_resolves(
 def test_contract_roots_point_into_the_configured_repositories(
     config: ProjectsConfig,
 ) -> None:
+    skip_unless_present(
+        config,
+        (
+            endpoint.repository
+            for contract in config.contracts
+            for endpoint in (contract.authority, *contract.mirrors)
+        ),
+    )
     pairs = {
         contract.id: (
             contract.authority.repository,

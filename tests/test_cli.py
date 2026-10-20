@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from repository_presence import skip_unless_present
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
@@ -293,6 +294,7 @@ def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> Non
 
 
 def test_pins_prints_json_without_writing_a_lock(config, capsys) -> None:
+    skip_unless_present(config, ("producer",))
     args = build_parser().parse_args(["pins", "--config", str(config.source)])
     assert command_pins(args) == 0
     document = json.loads(capsys.readouterr().out)
