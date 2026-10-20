@@ -501,8 +501,9 @@ The module imports only the standard library, `yaml`, `asago_orch.report_kit`,
 and itself (`tests/test_reporting_boundary.py` checks this), so it can be
 lifted out of `asago_orch` later. The orchestrator imports it and it never
 imports the orchestrator. What needs orch's own logic (the violation class, the
-operations a run observed, the twin pairing, the recovery counts) is computed in
-`asago_orch/run/report_results.py` and handed over as a file.
+operations a run watched and the assistant attempted, the twin pairing, the
+recovery counts) is computed in `asago_orch/run/report_results.py` and handed
+over as a file.
 
 The module reads the generate output (required), then the author, adapt, and
 execute outputs, `run.json`, and the results file when they exist. A missing
@@ -520,7 +521,12 @@ capability gaps, and executions.
 - `generate/output/report/attack-flow/<hazard-id>.json` (`attack-flow-2.0.0`)
   holds a hazard's attack tree. The engineering report draws the tree from the
   file, offers the file for download, and does not rebuild a tree; a hazard
-  without a file says so. The consumer reads none of these files.
+  without a file says so. A v1 run names no hazard, so no harm card can hold a
+  tree: the report draws each file in its own "Attack trees" section, in
+  natural order of the hazard id, and each scenario trace draws its branch from
+  every file that holds the scenario, without deriving a hazard-to-loss link.
+  Each diagram carries its tree as text too (every label whole), folded on
+  screen and shown in print. The consumer reads none of these files.
 - Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
   the author and adapt output. The module never opens orch's `receipt.json`,
   `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`
@@ -553,6 +559,15 @@ records of runs without a problem keep their earlier shape. A message reads
 `run.json not read: ...`; a backbone that cannot load gives `reports not
 written: ...`. The stage-level counterpart is `warnings` in `stage.json` (the
 `score.html` messages).
+
+The engineering report links to the stage reports, the author report and the
+raw files with paths relative to `runs/<run-id>/report/` (`../stages/...`). It
+carries those links only when the page is written into a run's `report/`
+directory, beside the run's `stages/`; a page written anywhere else has none.
+With a run record it ends with a folded "Run diagnostics and provenance"
+section: when the run was created, its configuration digest, outcome, reuse,
+target mode, tools, pinned checkouts and tools (with the dirty state as
+recorded), and the run's warnings.
 
 `asago-orch report run` renders the same pages for a saved run or from
 component outputs, into a new directory. With `--run <id>` (optionally

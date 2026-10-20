@@ -234,7 +234,10 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   the policy sources name.
 - `engineering.html` is for the people who build and run the tests. It adds the
   scenario trace (test, artifact package, tool bundle, execution), the Attack
-  Flow tree of each hazard, the checks, and the twin pairing.
+  Flow tree of each hazard (each file on its own when the coverage predates
+  hazards), the checks, the twin pairing, and the run's diagnostics and
+  provenance. Its links into the run directory (`../stages/...`) resolve only
+  from `runs/<run-id>/report/`, so a page written elsewhere carries none.
 - `results.json` (`asago-orch-report-results-v1`) holds the values that need
   orch's own logic: per scenario the execution status, detector outcome,
   violation class, judge verdict, attempts, and the operations the route
