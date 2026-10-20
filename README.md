@@ -147,7 +147,7 @@ paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
 safe target in MiDojo mode, so the target loads its ledger from MiDojo's control
 plane and reports every call there itself; no other tool changes the target
 command. See `docs/qualification.md`. Tests marked `midojo` skip without this
-interpreter.
+interpreter, the consumer's adapter, or the target checkout's `.venv`.
 
 ## Commands
 

@@ -384,10 +384,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   with `gateway_request_count_mismatch`.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
-item offline: the real `midojo-serve` and `midojo-run`, the consumer's
-adapter, a loopback gateway that calls tools the way an agent would, and
-the sink. It skips without the interpreter or the adapter and makes no model
-request.
+seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the
+consumer's adapter compiling against the target's MiDojo base, the configured
+mini-agents checkout's safe klarna server started in MiDojo mode with the
+command orch builds for it, and a loopback gateway that calls tools through
+the recording proxy the way an agent would. It checks that the target loaded,
+pushed and reported every call, that MiDojo holds as many calls as the proxy
+recorded, that MiDojo's `pre_environment` holds the seed and its final
+`environment` the target's last push, and that the receipt completes with the
+condition's verdict; a target that reports to a closed port fails the receipt
+with `sink_failed`. It skips without the interpreter, the adapter, or the
+target checkout's `.venv`, and makes no model request.
 
 ### Multi-turn execution
 
@@ -742,7 +749,7 @@ The package contains these modules, excluding the package initializer:
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
-  `midojo_sink`, `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
+  `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
 - Tool entries: `tool_entry` (protocol and registry), `garak_entry` (with
   `BundleEntry`), `midojo_entry`, `tool_runner`, and `tool_values`.
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
