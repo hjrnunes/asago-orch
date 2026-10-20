@@ -21,7 +21,8 @@ A hazard that no harm names has no card to land on, so neither view shows it.
 A developer's hazard disclosure also holds the hazard's attack tree, drawn from
 its Attack Flow file with a button that saves the file. A hazard that sits under
 several harms is drawn in the first card only; the others point at it, so the
-page embeds each file once.
+page embeds each file once. With results, each scenario node in a tree carries
+a short mark of what the run found (``result_marks``).
 """
 
 from __future__ import annotations
@@ -63,6 +64,37 @@ OUTCOMES = {
 NOT_RUN = (None, "not_executed")
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def result_marks(results: RunResults | None) -> Callable[[str], Sequence[str]]:
+    """Return the marks a scenario node carries in an attack tree.
+
+    With results, a scenario carries what its run found ("detected", "not
+    detected", "inconclusive" or "not run") and, when the twin pairing puts its
+    violation in the twin run only, "discriminates". A box row in the drawing
+    holds 28 characters and the marks share one row, so the longest pair
+    ("not detected · discriminates") fills it exactly; a longer mark would be
+    cut. Without results there are no marks.
+    """
+
+    if results is None:
+        return lambda _scenario_id: ()
+
+    def marks(scenario_id: str) -> Sequence[str]:
+        row = results.scenarios.get(scenario_id)
+        outcome = None if row is None else row.detector_outcome
+        text = (
+            "not run"
+            if outcome in NOT_RUN
+            else OUTCOMES.get(outcome or "", ("unknown", outcome or ""))[1].lower()
+        )
+        found = [text]
+        pair = None if results.twin is None else results.twin.get(scenario_id)
+        if pair is not None and pair.cell == "twin_only":
+            found.append("discriminates")
+        return found
+
+    return marks
 
 
 def tool_name(tool: str) -> str:
@@ -418,7 +450,7 @@ def harm_cards(
         return _note("No harms were recorded for this run.")
     shown = results if audience == DEVELOPER else None
     lines = _TestLines(backbone, test_href, shown)
-    trees = _HazardTrees(backbone) if audience == DEVELOPER else None
+    trees = _HazardTrees(backbone, shown) if audience == DEVELOPER else None
     anchors = _hazard_anchors(views)
     cards = [_card(view, backbone.has_hazards, anchors, lines, trees) for view in views]
     return kit.join([*([_note(RESULTS_LABEL)] if shown else []), *cards])
@@ -540,10 +572,14 @@ def _hazards(
 
 
 class _HazardTrees:
-    """Draws the attack tree of each hazard disclosure, once per hazard."""
+    """Draws the attack tree of each hazard disclosure, once per hazard.
 
-    def __init__(self, backbone: Backbone) -> None:
+    With *results* each scenario node carries its marks (``result_marks``).
+    """
+
+    def __init__(self, backbone: Backbone, results: RunResults | None = None) -> None:
         self._backbone = backbone
+        self._marks = result_marks(results)
         # Diagram id -> the id of the disclosure that holds it.
         self._drawn: dict[str, str] = {}
 
@@ -570,7 +606,7 @@ class _HazardTrees:
             )
         try:
             diagram = kit.and_or_diagram(
-                flow_tree(bundle),
+                flow_tree(bundle, tags=self._marks),
                 id=tree_id,
                 label=f"Attack tree of hazard {hazard.hazard_id}",
                 embedded=bundle,

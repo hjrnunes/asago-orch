@@ -490,7 +490,7 @@ def test_the_slots_receive_the_scenario_the_backbone_and_the_results(
 
     scenario_trace(scenario, backbone, None)
 
-    assert seen["_attack_tree"] == (scenario, backbone)
+    assert seen["_attack_tree"] == (scenario, backbone, None)
     assert seen["_bundles"] == (scenario, backbone)
     assert seen["_validation"] == (scenario, backbone, None)
 
