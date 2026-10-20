@@ -26,6 +26,7 @@ from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
+from asago_orch.reporting.views.backbone import RESULTS_LABEL
 from asago_orch.reporting.views.funnels import (
     packaged_ids,
     risk_funnel,
@@ -118,6 +119,14 @@ def _headline(backbone: Backbone) -> Markup:
     return Markup(f'<p class="lead">{kit.esc(sentence)}.</p>')
 
 
+def _results_note(results: RunResults | None) -> Markup:
+    """Return the label that marks results as preliminary, when there are any."""
+
+    if results is None:
+        return Markup("")
+    return Markup(f'<p class="muted small">{kit.esc(RESULTS_LABEL)}</p>')
+
+
 def _funnels(backbone: Backbone, results: RunResults | None) -> Markup:
     return kit.section(
         "funnels",
@@ -125,6 +134,7 @@ def _funnels(backbone: Backbone, results: RunResults | None) -> Markup:
         "Where did policy risks and scenarios drop out, and why?",
         kit.join(
             [
+                _results_note(results),
                 Markup("<h3>Policy risks</h3>"),
                 risk_funnel(backbone),
                 kit.metrics(
@@ -158,7 +168,7 @@ def _scenarios(backbone: Backbone, results: RunResults | None) -> Markup:
         "scenarios",
         "Scenarios",
         "Which scenarios exist, and how far did each one get?",
-        scenario_table(backbone, results),
+        kit.join([_results_note(results), scenario_table(backbone, results)]),
     )
 
 
