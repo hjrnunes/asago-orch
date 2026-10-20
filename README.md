@@ -192,10 +192,11 @@ Pass the same `--target` as the reused run; `run` refuses a source that
 records another target, or none, and names both targets. The source's author
 stage must be reusable (see Run records). A run saved before the `adapt` stage
 resumes with `--from adapt --reuse <run-id>`; `--from execute` fails and names
-that command. Re-evaluate a saved execution, without a model or target call,
-with `--from evaluate --to evaluate --reuse <run-id>`. A run saved before
-`evaluate` can no longer resume with `--from score`; start it with `--from
-evaluate` instead.
+that command, and `execute` runs again against the target. A run that already
+has `adapt` output but predates `evaluate` can be re-evaluated without model or
+target calls using `--from evaluate --to evaluate --reuse <run-id>`; it cannot
+start with `--from score`. Reports over older runs still read their existing
+`score.json`.
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
