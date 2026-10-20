@@ -311,7 +311,7 @@ def test_a_package_that_parsed_and_no_longer_does_fails_the_check(
     assert f"run-a/{OUTPUT}/SCN-001" in output
 
 
-def test_a_package_gone_from_the_runs_is_missing(
+def test_a_package_gone_from_the_runs_is_missing_and_fails_the_check(
     replay: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     gone = _package(replay.runs, "run-a", "SCN-001")
@@ -324,9 +324,29 @@ def test_a_package_gone_from_the_runs_is_missing(
 
     code = _run(replay, "check")
 
-    assert code == 0
+    assert code == 1
     assert _counts(capsys.readouterr().out) == {
         "same": 1,
+        "changed": 0,
+        "unparsed": 0,
+        "missing": 1,
+    }
+
+
+def test_a_check_against_an_empty_runs_directory_fails(
+    replay: Any, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _package(replay.runs, "run-a", "SCN-001")
+    _run(replay, "record")
+    capsys.readouterr()
+    replay.runs = tmp_path / "elsewhere"
+    replay.runs.mkdir()
+
+    code = _run(replay, "check")
+
+    assert code == 1
+    assert _counts(capsys.readouterr().out) == {
+        "same": 0,
         "changed": 0,
         "unparsed": 0,
         "missing": 1,
