@@ -18,6 +18,10 @@ PAGE_CSS = (
     "ul.tests li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;"
     "padding:5px 0;border-bottom:1px solid var(--line)}"
     "ul.tests li:last-child{border-bottom:0}"
+    # The policy risks that reached no test: one ruled line per risk.
+    "ul.uncovered{list-style:none;margin:6px 0 14px;padding:0}"
+    "ul.uncovered li{padding:6px 0;border-bottom:1px solid var(--line)}"
+    "ul.uncovered li:last-child{border-bottom:0}"
     # The stage strip: a row of stage chips.
     "ul.stages{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;"
     "padding:0}"

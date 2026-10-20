@@ -114,13 +114,15 @@ def _safe(raw: str) -> str:
     return _UNSAFE_ID.sub("-", raw)
 
 
-def _anchor(kind: str, raw: str) -> str:
+def anchor_id(kind: str, raw: str) -> str:
     """Return the HTML id, and the map node id, of a harm, hazard, risk or tool."""
 
     return f"{kind}-{_safe(raw)}"
 
 
-def _count(number: int, noun: str) -> str:
+def count_noun(number: int, noun: str) -> str:
+    """Return "1 test" or "3 tests": *number* and *noun*, pluralised with an "s"."""
+
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
@@ -156,7 +158,7 @@ def _overlap_note(shared: int) -> str:
 
 
 @dataclass(frozen=True)
-class _HarmView:
+class HarmView:
     """A harm with what it reaches: its policy risks, hazards and tests.
 
     *tests* are the distinct scenarios the card lists, in natural id order.
@@ -169,7 +171,7 @@ class _HarmView:
 
     @property
     def anchor(self) -> str:
-        return _anchor("harm", self.harm.loss_id)
+        return anchor_id("harm", self.harm.loss_id)
 
 
 @dataclass(frozen=True)
@@ -189,11 +191,13 @@ def _distinct(ids: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(set(ids), key=natural_key))
 
 
-def _risk_order(risk: Risk) -> tuple[str, tuple[tuple[int | str, ...], str]]:
+def risk_order(risk: Risk) -> tuple[str, tuple[tuple[int | str, ...], str]]:
+    """Return the sort key of a policy risk: its name, then its natural id."""
+
     return risk.display_name.casefold(), natural_key(risk.risk_id)
 
 
-def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
+def harm_views(backbone: Backbone) -> tuple[HarmView, ...]:
     """Return the harms in card order, each with what it reaches.
 
     A harm cites policy risks by any id of a merged risk; two ids of one risk
@@ -216,9 +220,7 @@ def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
             else _distinct(harm.scenario_ids)
         )
         views.append(
-            _HarmView(
-                harm, tuple(sorted(cited.values(), key=_risk_order)), named, tests
-            )
+            HarmView(harm, tuple(sorted(cited.values(), key=risk_order)), named, tests)
         )
     return tuple(
         sorted(
@@ -228,7 +230,7 @@ def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
     )
 
 
-def _units(backbone: Backbone, views: Sequence[_HarmView]) -> tuple[_Unit, ...]:
+def _units(backbone: Backbone, views: Sequence[HarmView]) -> tuple[_Unit, ...]:
     """Return the units in the order of the harms that reach them."""
 
     if not backbone.has_hazards:
@@ -243,7 +245,7 @@ def _units(backbone: Backbone, views: Sequence[_HarmView]) -> tuple[_Unit, ...]:
     return tuple(
         _Unit(
             h.hazard_id,
-            _anchor("hazard", h.hazard_id),
+            anchor_id("hazard", h.hazard_id),
             f"{h.hazard_id} {h.description}",
             _distinct(h.scenario_ids),
         )
@@ -272,7 +274,7 @@ def backbone_map(
     """
 
     _check_audience(audience)
-    views = _harm_views(backbone)
+    views = harm_views(backbone)
     units = _units(backbone, views)
     tools = {unit.id: _tools_of(backbone, unit.tests) for unit in units}
     risk_nodes, links = _risk_nodes(views)
@@ -283,24 +285,24 @@ def backbone_map(
     if backbone.has_hazards:
         columns.append(MapColumn("hazards", "How it can happen", _hazard_nodes(units)))
         links += [
-            MapLink(v.anchor, _anchor("hazard", h.hazard_id))
+            MapLink(v.anchor, anchor_id("hazard", h.hazard_id))
             for v in views
             for h in v.hazards
         ]
     columns.append(MapColumn("tests", "Tests", _test_nodes(backbone, units)))
-    links += [MapLink(u.anchor, _anchor("tests", u.id)) for u in units]
+    links += [MapLink(u.anchor, anchor_id("tests", u.id)) for u in units]
     columns.append(
         MapColumn(
             "tools",
             "Tools that run them",
             [
-                MapNode(_anchor("tool", t), tool_name(t), tone="neutral-soft")
+                MapNode(anchor_id("tool", t), tool_name(t), tone="neutral-soft")
                 for t in backbone.tools
             ],
         )
     )
     links += [
-        MapLink(_anchor("tests", u.id), _anchor("tool", t))
+        MapLink(anchor_id("tests", u.id), anchor_id("tool", t))
         for u in units
         for t in tools[u.id]
     ]
@@ -310,7 +312,7 @@ def backbone_map(
             MapColumn("checks", "Checks (preliminary)", _check_nodes(units, results))
         )
         links += [
-            MapLink(_anchor("tool", t), _anchor("checks", u.id))
+            MapLink(anchor_id("tool", t), anchor_id("checks", u.id))
             for u in units
             for t in tools[u.id]
         ]
@@ -327,7 +329,7 @@ def backbone_map(
     return kit.join([drawn, *(_note(text) for text in notes)])
 
 
-def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink]]:
+def _risk_nodes(views: Sequence[HarmView]) -> tuple[list[MapNode], list[MapLink]]:
     """Return the risks column and its links to the harms.
 
     A use-case harm is joined from one "From your use case" node, which has no
@@ -339,9 +341,9 @@ def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink
     for view in views:
         sources = [
             MapNode(
-                _anchor("risk", risk.risk_id),
+                anchor_id("risk", risk.risk_id),
                 risk.display_name,
-                href="#" + _anchor("risk", risk.risk_id),
+                href="#" + anchor_id("risk", risk.risk_id),
                 tone="neutral-soft",
             )
             for risk in view.risks
@@ -354,7 +356,7 @@ def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink
     return list(nodes.values()), links
 
 
-def _harm_nodes(views: Sequence[_HarmView]) -> list[MapNode]:
+def _harm_nodes(views: Sequence[HarmView]) -> list[MapNode]:
     return [
         MapNode(v.anchor, f"{v.harm.loss_id} {v.harm.title}", href="#" + v.anchor)
         for v in views
@@ -376,7 +378,7 @@ def _test_nodes(backbone: Backbone, units: Sequence[_Unit]) -> list[MapNode]:
         runnable = sum(sid in backbone.packages for sid in unit.tests)
         nodes.append(
             MapNode(
-                _anchor("tests", unit.id),
+                anchor_id("tests", unit.id),
                 f"{len(unit.tests)} written · {runnable} runnable",
                 href="#" + unit.anchor,
                 tone="neutral-strong" if unit.tests else "skip",
@@ -396,7 +398,7 @@ def _check_nodes(units: Sequence[_Unit], results: RunResults) -> list[MapNode]:
 
     nodes = []
     for unit in units:
-        node_id, href = _anchor("checks", unit.id), "#" + unit.anchor
+        node_id, href = anchor_id("checks", unit.id), "#" + unit.anchor
         if not unit.tests:
             nodes.append(MapNode(node_id, "No tests", href=href, tone="skip"))
             continue
@@ -445,7 +447,7 @@ def harm_cards(
     """
 
     _check_audience(audience)
-    views = _harm_views(backbone)
+    views = harm_views(backbone)
     if not views:
         return _note("No harms were recorded for this run.")
     shown = results if audience == DEVELOPER else None
@@ -456,7 +458,7 @@ def harm_cards(
     return kit.join([*([_note(RESULTS_LABEL)] if shown else []), *cards])
 
 
-def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
+def _hazard_anchors(views: Sequence[HarmView]) -> dict[tuple[str, str], str]:
     """Return the HTML id of each hazard disclosure, by harm and hazard.
 
     A hazard under several harms is drawn in each card, and an id can appear
@@ -467,7 +469,7 @@ def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
     taken: set[str] = set()
     for view in views:
         for hazard in view.hazards:
-            own = _anchor("hazard", hazard.hazard_id)
+            own = anchor_id("hazard", hazard.hazard_id)
             anchors[view.harm.loss_id, hazard.hazard_id] = (
                 f"{own}--{_safe(view.harm.loss_id)}" if own in taken else own
             )
@@ -476,7 +478,7 @@ def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
 
 
 def _card(
-    view: _HarmView,
+    view: HarmView,
     has_hazards: bool,
     anchors: dict[tuple[str, str], str],
     lines: _TestLines,
@@ -489,7 +491,7 @@ def _card(
                 f'<span><span class="nid">{kit.esc(harm.loss_id)}</span> '
                 f"{kit.esc(harm.title)}</span>"
             ),
-            kit.chip(_count(len(view.tests), "test")),
+            kit.chip(count_noun(len(view.tests), "test")),
         ]
     )
     if has_hazards:
@@ -513,7 +515,7 @@ def _card(
     )
 
 
-def _policy_risks(view: _HarmView) -> Markup:
+def _policy_risks(view: HarmView) -> Markup:
     """Return the harm's policy risks, each with its NIST and OWASP tags."""
 
     items = [
@@ -537,7 +539,7 @@ def _policy_risks(view: _HarmView) -> Markup:
 
 
 def _hazards(
-    view: _HarmView,
+    view: HarmView,
     anchors: dict[tuple[str, str], str],
     lines: _TestLines,
     trees: _HazardTrees | None,
@@ -557,7 +559,7 @@ def _hazards(
                     f'<span><span class="nid">{kit.esc(hazard.hazard_id)}</span> '
                     f"{_words(hazard.description)}</span>"
                 ),
-                kit.chip(_count(len(tests), "test")),
+                kit.chip(count_noun(len(tests), "test")),
             ]
         )
         body = lines.block(tests, anchor, "No tests for this hazard.")
