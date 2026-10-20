@@ -3,8 +3,10 @@
 It shows the same backbone as the summary plus what is needed to judge it, from
 the top down. L0 holds the run's identity, the stage strip, a headline sentence
 and a note for every layer the run lacks. L1 holds the two funnels and the map.
-L2 holds the scenario table and the harm cards. L3 holds one trace per scenario,
-from its policy risk to its package.
+L2 holds the scenario table and the harm cards, whose hazards carry their attack
+trees and a button that saves each hazard's Attack Flow file. L3 holds one trace
+per scenario, from its policy risk to its package, with the scenario's branch of
+the attack tree.
 """
 
 from __future__ import annotations

@@ -8,14 +8,15 @@ scenario table and the harm cards land on it. Its parts run in this order:
    governing rule beside the failure criterion;
 2. the narrative;
 3. the Gherkin;
-4. the attack tree (a slot);
+4. the attack tree: the scenario's branch of each hazard's tree;
 5. the package, or the author stage's outcome when it made none;
 6. the tool bundles, one panel per tool and a note per capability gap;
 7. the validation (a slot);
 8. the raw files in the run directory, which the page reads without.
 
 A slot is a small function that returns nothing until the view that owns its
-content fills it; a part with nothing to show leaves no trace of itself.
+content fills it; a part with nothing to show leaves no trace of itself. The
+validation slot is still empty.
 """
 
 from __future__ import annotations
@@ -28,11 +29,19 @@ from urllib.parse import quote
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
+from asago_orch.reporting.attack_flow import flow_tree, scenario_branch
+from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import AuthoringItem, Backbone, Harm, Hazard, Scenario
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults
-from asago_orch.reporting.views.backbone import DEVELOPER, KINDS, USE_CASE, tool_name
+from asago_orch.reporting.views.backbone import (
+    DEVELOPER,
+    KINDS,
+    NO_ATTACK_FLOW,
+    USE_CASE,
+    tool_name,
+)
 from asago_orch.reporting.views.bundles import NAMES_NOTE, bundle_panel, gap_note
 from asago_orch.reporting.views.funnels import CANONICAL, DEDUPLICATION_DROPS
 from asago_orch.reporting.views.package import package_panel
@@ -95,10 +104,48 @@ def _part(key: str, heading: str, body: Markup) -> Markup:
 # --- the slots ----------------------------------------------------------------------
 
 
-def _attack_tree(scenario: Scenario, backbone: Backbone) -> Markup:
-    """Return the scenario's branch of its hazard's attack tree (empty until filled)."""
+def _branch(scenario: Scenario, hazard: Hazard, backbone: Backbone) -> Markup:
+    """Return the scenario's branch of one hazard's tree, or why there is none."""
 
-    return Markup("")
+    bundle = backbone.attack_flow(hazard.hazard_id)
+    if bundle is None:
+        return _note(NO_ATTACK_FLOW + ".")
+    sid = scenario.scenario_id
+    try:
+        branch = scenario_branch(flow_tree(bundle), sid)
+        if branch is None:
+            return _note(f"{sid} is not in the Attack Flow file of {hazard.hazard_id}.")
+        # The hazard's own disclosure embeds the file; a branch only draws it.
+        return kit.and_or_diagram(
+            branch,
+            id=f"branch-{trace_anchor(sid)}-{_NOT_ID.sub('-', hazard.hazard_id)}",
+            label=f"Attack tree of {sid} under hazard {hazard.hazard_id}",
+        )
+    except (ReportError, kit.KitError) as error:
+        return _note(
+            f"The Attack Flow file of {hazard.hazard_id} could not be drawn: {error}"
+        )
+
+
+def _attack_tree(scenario: Scenario, backbone: Backbone) -> Markup:
+    """Return the scenario's branch of the attack tree of each of its hazards.
+
+    A scenario under several hazards gets one branch per hazard, each led by
+    the hazard's id. A scenario under no hazard has no part.
+    """
+
+    _harms, hazards = placements(backbone)(scenario.scenario_id)
+    parts = []
+    for hazard in hazards:
+        if len(hazards) > 1:
+            parts.append(
+                Markup(
+                    '<p class="small"><span class="nid">'
+                    f"{kit.esc(hazard.hazard_id)}</span></p>"
+                )
+            )
+        parts.append(_branch(scenario, hazard, backbone))
+    return kit.join(parts)
 
 
 def _bundles(scenario: Scenario, backbone: Backbone) -> Markup:
