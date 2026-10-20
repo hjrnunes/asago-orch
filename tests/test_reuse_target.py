@@ -15,12 +15,13 @@ from typing import Any
 import pytest
 import yaml
 from stage_doubles import FunctionStage
-from test_cli_target_mode import Pipeline
+from test_cli_target_mode import PACKAGES, Pipeline
 from test_execute import TARGET
-from test_execute_adapt import _score
+from test_execute_adapt import _author, _score
 
 import asago_orch.__main__ as cli
-from asago_orch.config import load_config
+from asago_orch.config import Foreach, Stage, load_config
+from asago_orch.run.target_mode_policy import recorded_target_readers, target_readers
 
 # The demo test target is not in the operator's safe-port allowlist.
 pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
@@ -40,13 +41,9 @@ class ScoredPipeline(Pipeline):
     it reads the target; adapt compiles for Garak only, so it does not.
     """
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, *, author_reads_target: bool = True) -> None:
         super().__init__(tmp_path)
-        document = yaml.safe_load(self.config.source.read_text(encoding="utf-8"))
-        author = next(s for s in document["stages"] if s["id"] == "author")
-        author["target_inputs"] = ["runtime_contract"]
-        self.config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
-        self.config = load_config(self.config.source)
+        self.set_author_reads_target(author_reads_target)
         data = self.config.target_root.parent
         _copy_use_case(data, TARGET, OTHER, target=OTHER)
         _copy_target(data, TARGET, OTHER)
@@ -56,6 +53,27 @@ class ScoredPipeline(Pipeline):
         registry = super().registry(config, bundle, **options)
         registry["score"] = FunctionStage(_score)
         return registry
+
+    def set_author_reads_target(self, reads: bool) -> None:
+        """Give author the target's runtime contract as an input, or take it away."""
+
+        document = yaml.safe_load(self.config.source.read_text(encoding="utf-8"))
+        author = next(s for s in document["stages"] if s["id"] == "author")
+        author["target_inputs"] = ["runtime_contract"] if reads else []
+        self.config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+        self.config = load_config(self.config.source)
+
+    def edit_source(self, **changes: Any) -> None:
+        """Rewrite fields of the source record, as an older or other run left it."""
+
+        path = self.runs / "src" / "run.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        for key, value in changes.items():
+            if value is _ABSENT:
+                document.pop(key, None)
+            else:
+                document[key] = value
+        path.write_text(json.dumps(document), encoding="utf-8")
 
     def run_for(self, use_case: str, run_id: str, *extra: str) -> int:
         # ``--target ID`` selects the use case of that id.
@@ -85,13 +103,26 @@ def _copy_target(data: Path, source: str, name: str) -> None:
     manifest.write_text(yaml.safe_dump({**entry, "target": name}), "utf-8")
 
 
-@pytest.fixture
-def scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScoredPipeline:
-    built = ScoredPipeline(tmp_path)
+_ABSENT = object()
+
+
+def _saved(built: ScoredPipeline, monkeypatch: pytest.MonkeyPatch) -> ScoredPipeline:
     monkeypatch.setattr(cli, "default_registry", built.registry)
     assert built.run_for(TARGET, "src") == 0
     built.calls.clear()
     return built
+
+
+@pytest.fixture
+def scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScoredPipeline:
+    return _saved(ScoredPipeline(tmp_path), monkeypatch)
+
+
+@pytest.fixture
+def garak_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScoredPipeline:
+    """A saved run whose only target readers are execute and score."""
+
+    return _saved(ScoredPipeline(tmp_path, author_reads_target=False), monkeypatch)
 
 
 def _refuse(
@@ -159,6 +190,88 @@ def test_a_use_case_that_names_another_target_cannot_reuse_its_author_output(
         "output belongs to its target",
         "--from",
         stage,
+        "--reuse",
+        "src",
+        use_case=TARGET,
+    )
+
+
+def test_the_source_record_decides_when_the_config_no_longer_names_the_input(
+    scored: ScoredPipeline,
+) -> None:
+    # The source author recorded the target's runtime contract as an input.
+    scored.set_author_reads_target(False)
+    scored.retarget(TARGET, OTHER)
+
+    _refuse(
+        scored,
+        "its author output belongs to its target",
+        "--from",
+        "adapt",
+        "--reuse",
+        "src",
+        use_case=TARGET,
+    )
+
+
+def test_a_garak_adapt_output_is_reused_under_another_target(
+    garak_only: ScoredPipeline,
+) -> None:
+    garak_only.retarget(TARGET, OTHER)
+
+    assert (
+        garak_only.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "src")
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [["midojo"], ["garak", "midojo"], _ABSENT],
+    ids=["midojo", "garak-and-midojo", "no-tools-recorded"],
+)
+def test_a_source_adapt_that_compiled_for_midojo_needs_the_same_target(
+    garak_only: ScoredPipeline, tools: Any
+) -> None:
+    # This run selects Garak; the source run's adapt read the target's domain.
+    garak_only.edit_source(tools=tools)
+    garak_only.retarget(TARGET, OTHER)
+
+    _refuse(
+        garak_only,
+        "its adapt output belongs to its target",
+        "--from",
+        "execute",
+        "--reuse",
+        "src",
+        use_case=TARGET,
+    )
+
+
+def test_a_source_adapt_that_compiled_for_midojo_reuses_under_the_same_target(
+    garak_only: ScoredPipeline,
+) -> None:
+    garak_only.edit_source(tools=["midojo"])
+
+    assert (
+        garak_only.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "src")
+        == 0
+    )
+
+
+def test_a_source_without_a_readable_stage_record_counts_as_a_reader(
+    garak_only: ScoredPipeline,
+) -> None:
+    (garak_only.runs / "src" / "stages" / "author" / "stage.json").write_text(
+        "{broken", encoding="utf-8"
+    )
+    garak_only.retarget(TARGET, OTHER)
+
+    _refuse(
+        garak_only,
+        "its author output belongs to its target",
+        "--from",
+        "adapt",
         "--reuse",
         "src",
         use_case=TARGET,
@@ -310,6 +423,74 @@ def test_reused_stages_that_did_not_read_the_target_ignore_it() -> None:
     )
 
 
+# --- a stage after score ----------------------------------------------------
+
+
+def _report(stage, ledger) -> None:
+    (ledger.stage_output_dir(stage.id) / "report.txt").write_text("reported\n")
+
+
+class ReportPipeline(ScoredPipeline):
+    """Author, score, and a stage after score; score is the only target reader."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        super().__init__(tmp_path, author_reads_target=False)
+        document = yaml.safe_load(self.config.source.read_text(encoding="utf-8"))
+        author = next(s for s in document["stages"] if s["id"] == "author")
+        document["stages"] = [
+            author,
+            {"id": "score", "owner": "orch", "mode": "in_process", "reads": ["author"]},
+            {"id": "report", "owner": "orch", "mode": "in_process", "reads": ["score"]},
+        ]
+        self.config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+        self.config = load_config(self.config.source)
+
+    def registry(self, config, bundle, **options: Any):
+        return {
+            "author": FunctionStage(_author(PACKAGES)),
+            "score": FunctionStage(_score),
+            "report": FunctionStage(_report),
+        }
+
+
+@pytest.fixture
+def reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReportPipeline:
+    return _saved(ReportPipeline(tmp_path), monkeypatch)
+
+
+def test_a_stage_after_score_refuses_score_output_of_another_target(
+    reported: ReportPipeline,
+) -> None:
+    reported.retarget(TARGET, OTHER)
+
+    _refuse(
+        reported,
+        f"its target is '{TARGET}' and this run's is '{OTHER}'; its score "
+        "output belongs to its target",
+        "--from",
+        "report",
+        "--reuse",
+        "src",
+        use_case=TARGET,
+    )
+
+
+def test_a_stage_after_score_reuses_score_output_of_the_same_target(
+    reported: ReportPipeline,
+) -> None:
+    assert (
+        reported.run_for(TARGET, "resumed", "--from", "report", "--reuse", "src") == 0
+    )
+
+
+def test_score_reruns_under_another_target_when_only_author_is_copied(
+    reported: ReportPipeline,
+) -> None:
+    reported.retarget(TARGET, OTHER)
+
+    assert reported.run_for(TARGET, "resumed", "--from", "score", "--reuse", "src") == 0
+
+
 # --- which stages read the target ------------------------------------------
 
 SHIPPED = Path(__file__).resolve().parents[1] / "config" / "projects.yaml"
@@ -318,27 +499,114 @@ SHIPPED = Path(__file__).resolve().parents[1] / "config" / "projects.yaml"
 @pytest.mark.parametrize(
     ("tools", "expected"),
     [
-        (("garak",), {"discover", "author", "execute"}),
-        (("midojo",), {"discover", "author", "adapt", "execute"}),
-        (("garak", "midojo"), {"discover", "author", "adapt", "execute"}),
+        (("garak",), {"discover", "author", "execute", "score"}),
+        (("midojo",), {"discover", "author", "adapt", "execute", "score"}),
+        (("garak", "midojo"), {"discover", "author", "adapt", "execute", "score"}),
     ],
 )
 def test_the_shipped_stages_that_read_the_target(
     tools: tuple[str, ...], expected: set[str]
 ) -> None:
-    from asago_orch.run.target_mode_policy import target_readers
-
     config = load_config(SHIPPED, overrides={})
-    registry = cli.default_registry(config, None, extra_argv={}, tools=tools)
 
-    assert target_readers(config.stages, registry, {}) == expected
+    assert target_readers(config.stages, {}, tools) == expected
 
 
 def test_a_stage_arg_that_names_a_target_file_makes_its_stage_a_reader() -> None:
-    from asago_orch.run.target_mode_policy import target_readers
-
     config = load_config(SHIPPED, overrides={})
-    registry = cli.default_registry(config, None, extra_argv={}, tools=("garak",))
     extra = {"generate": ["--runtime-contract", "{target:runtime_contract}"]}
 
-    assert "generate" in target_readers(config.stages, registry, extra)
+    assert "generate" in target_readers(config.stages, extra, ("garak",))
+
+
+@pytest.mark.parametrize(
+    "foreach",
+    [
+        Foreach(glob="{target:runtime_contract}"),
+        Foreach(
+            glob="{input:generate}/*.yaml", finalize=("{target:runtime_contract}",)
+        ),
+    ],
+    ids=["glob", "finalize"],
+)
+def test_a_foreach_template_that_names_a_target_file_makes_its_stage_a_reader(
+    foreach: Foreach,
+) -> None:
+    stage = Stage(
+        id="author", owner="consumer", mode="subprocess", argv=("x",), foreach=foreach
+    )
+
+    assert target_readers((stage,), {}, ()) == {"author"}
+
+
+def _source(
+    tmp_path: Path, inputs: Any, *, target: Any = _ABSENT, stage: str = "generate"
+) -> tuple[Path, dict[str, Any]]:
+    root = tmp_path / "src"
+    stage_dir = root / "stages" / stage
+    stage_dir.mkdir(parents=True)
+    (stage_dir / "stage.json").write_text(json.dumps({"inputs": inputs}), "utf-8")
+    document: dict[str, Any] = {
+        "stages": {stage: "succeeded"},
+        "target": {"id": "klarna", "root": str(tmp_path / "targets")},
+    }
+    if target is not _ABSENT:
+        document["target"] = target
+    return root, document
+
+
+def _bundle_input(path: Path) -> dict[str, Any]:
+    return {"kind": "target_bundle", "path": str(path), "sha256": "0" * 64}
+
+
+@pytest.mark.parametrize(
+    ("relative", "reads"),
+    [
+        ("targets/klarna/runtime-contract.json", True),
+        # Before use cases, the use-case text sat in the target's directory.
+        ("targets/klarna/use-case.txt", True),
+        ("targets/klarna/target.yaml", False),
+        ("targets/shared/risk-to-llm.sssom.tsv", False),
+        ("use-cases/klarna/use-case.txt", False),
+    ],
+)
+def test_a_recorded_input_of_the_targets_directory_makes_a_reader(
+    tmp_path: Path, relative: str, reads: bool
+) -> None:
+    root, document = _source(tmp_path, [_bundle_input(tmp_path / relative)])
+
+    assert recorded_target_readers(root, document, ["generate"]) == (
+        {"generate"} if reads else set()
+    )
+
+
+@pytest.mark.parametrize(
+    ("inputs", "target"),
+    [
+        (None, _ABSENT),
+        ([_bundle_input(Path("/x/use-case.txt"))], None),
+        ([_bundle_input(Path("/x/use-case.txt"))], {"id": "klarna"}),
+    ],
+    ids=["no-input-list", "no-target", "target-without-root"],
+)
+def test_a_record_that_cannot_rule_out_the_target_makes_a_reader(
+    tmp_path: Path, inputs: Any, target: Any
+) -> None:
+    root, document = _source(tmp_path, inputs, target=target)
+
+    assert recorded_target_readers(root, document, ["generate"]) == {"generate"}
+
+
+def test_a_stage_the_source_did_not_record_is_not_a_reader(tmp_path: Path) -> None:
+    root, document = _source(tmp_path, [])
+
+    assert recorded_target_readers(root, document, ["generate", "author"]) == set()
+
+
+@pytest.mark.parametrize("stage", ["discover", "execute", "score"])
+def test_the_hub_stages_that_read_the_target_are_readers_whatever_they_recorded(
+    tmp_path: Path, stage: str
+) -> None:
+    root, document = _source(tmp_path, [], stage=stage)
+
+    assert recorded_target_readers(root, document, [stage]) == {stage}

@@ -41,6 +41,7 @@ from asago_orch.run.target_mode_policy import (
     check_reuse_source,
     check_reuse_use_case,
     check_twin_range,
+    recorded_target_readers,
     target_readers,
 )
 from asago_orch.stage_coverage.capture import default_tool_dir
@@ -613,22 +614,8 @@ def command_run(args: argparse.Namespace) -> int:
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
-    stage_timeout = _stage_timeout(args)
-    registry = default_registry(
-        config,
-        use_case,
-        extra_argv=extra_argv,
-        stage_timeout=stage_timeout,
-        tools=tools,
-        scenarios=scenarios,
-        target_mode=mode,
-    )
     reuse_path, reused_from = _resolve_reuse_for_mode(
-        args,
-        config,
-        mode,
-        use_case,
-        target_readers(config.stages, registry, extra_argv),
+        args, config, mode, use_case, extra_argv=extra_argv, tools=tools
     )
     stage_coverage = None
     if args.coverage and not args.dry_run:
@@ -645,10 +632,19 @@ def command_run(args: argparse.Namespace) -> int:
         run.notes.append(
             "stage coverage: " + ", ".join(sorted(stage_coverage.probes)),
         )
+    stage_timeout = _stage_timeout(args)
     runner = RunRunner(
         config,
         run,
-        in_process=registry,
+        in_process=default_registry(
+            config,
+            use_case,
+            extra_argv=extra_argv,
+            stage_timeout=stage_timeout,
+            tools=tools,
+            scenarios=scenarios,
+            target_mode=mode,
+        ),
         dry_run=args.dry_run,
         retry=args.retry,
         extra_argv=extra_argv,
@@ -733,7 +729,9 @@ def _resolve_reuse_for_mode(
     config,
     mode: str,
     use_case: UseCase | None,
-    readers: frozenset[str],
+    *,
+    extra_argv: Mapping[str, Sequence[str]],
+    tools: Sequence[str],
 ) -> tuple[Path | None, str | None]:
     """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
 
@@ -746,14 +744,19 @@ def _resolve_reuse_for_mode(
         reuse_path, reused_from = _resolve_reuse(args)
         if reuse_path is not None:
             source = read_run(reuse_path)
+            reused = _reused_stage_ids(stage_ids, args.from_stage)
+            source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
             check_reuse_use_case(
                 run_use_case=use_case.key if use_case else None,
                 run_target=use_case.target.key if use_case else None,
                 source_use_case=recorded_use_case(source),
                 source_target=recorded_target(source),
                 source_id=reused_from,
-                reused=_reused_stage_ids(stage_ids, args.from_stage),
-                readers=readers,
+                reused=reused,
+                # A stage reads the target if this run's configuration or the
+                # source run's record says so, or the record cannot rule it out.
+                readers=target_readers(config.stages, extra_argv, tools)
+                | recorded_target_readers(source_root, source, reused),
             )
             check_reuse_source(
                 stage_ids,

@@ -156,11 +156,6 @@ class DiscoverRunner(StageDefaults):
     timeout: float = 3600.0
     fingerprint_repositories: tuple[str, ...] = ("producer", "target")
 
-    def reads_target(self, stage: Stage) -> bool:
-        """Discovery runs against the target: its domain, port and identity."""
-
-        return True
-
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the external profile file that discovery reads."""
 
