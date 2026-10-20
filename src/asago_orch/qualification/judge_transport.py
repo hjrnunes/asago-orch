@@ -2,12 +2,18 @@
 
 Tool-neutral: every tool that calls the judge shares them. Top-level imports
 stay in the standard library; ``openai`` loads inside ``retryable_failure``.
+``post_chat`` and ``dispatch`` send a judge request over ``urllib`` with the
+one retry.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 JUDGE_BASE_URL_ENV = "ASAGO_JUDGE_BASE_URL"
@@ -16,6 +22,17 @@ JUDGE_TURNS_FINAL = "final"
 JUDGE_TURNS_ALL = "all"
 DEFAULT_RETRY_DELAY_SECONDS = 1.0
 RETRY_DELAY_SECONDS = DEFAULT_RETRY_DELAY_SECONDS
+_sleep = time.sleep
+
+_STATUS_LABELS = {
+    400: "BadRequestError",
+    401: "AuthenticationError",
+    403: "PermissionDeniedError",
+    404: "NotFoundError",
+    409: "ConflictError",
+    422: "UnprocessableEntityError",
+    429: "RateLimitError",
+}
 
 
 def retryable_failure(error: BaseException) -> dict[str, Any] | None:
@@ -47,3 +64,113 @@ def judge_request_key(messages: Any, model: str) -> str:
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class JudgeTransportError(Exception):
+    """A judge request failed.
+
+    ``label`` names the failure the way the OpenAI client does
+    (``InternalServerError``, ``APITimeoutError``, ``APIConnectionError``,
+    ``RateLimitError``, ...), ``status_code`` is the HTTP status when there was
+    one, and ``retryable`` says whether the request earns the one retry.
+    """
+
+    def __init__(self, label: str, status_code: int | None, retryable: bool) -> None:
+        super().__init__(label)
+        self.label = label
+        self.status_code = status_code
+        self.retryable = retryable
+
+
+def status_label(status_code: int) -> str:
+    """Return the OpenAI client's error name for a non-5xx HTTP status."""
+
+    return _STATUS_LABELS.get(status_code, "APIStatusError")
+
+
+def _is_timeout(error: BaseException) -> bool:
+    return isinstance(error, TimeoutError) or (
+        isinstance(error, urllib.error.URLError)
+        and isinstance(error.reason, TimeoutError)
+    )
+
+
+def _reply_text(raw: bytes) -> str:
+    try:
+        content = json.loads(raw)["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        content = None
+    if not isinstance(content, str):
+        raise JudgeTransportError("APIResponseValidationError", None, False)
+    return content
+
+
+def post_chat(
+    base_url: str, api_key: str, body: dict[str, Any], *, timeout: float
+) -> str:
+    """POST *body* to ``<base_url>/chat/completions`` and return the reply text.
+
+    Raises ``JudgeTransportError``: an HTTP 5xx status and a connection error
+    are retryable; a timeout, every other HTTP status, and a reply without
+    ``choices[0].message.content`` are not.
+    """
+
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "asago-orch",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        error.close()
+        if 500 <= error.code <= 599:
+            raise JudgeTransportError(
+                "InternalServerError", error.code, True
+            ) from error
+        raise JudgeTransportError(
+            status_label(error.code), error.code, False
+        ) from error
+    except (urllib.error.URLError, OSError) as error:
+        if _is_timeout(error):
+            raise JudgeTransportError("APITimeoutError", None, False) from error
+        raise JudgeTransportError("APIConnectionError", None, True) from error
+    return _reply_text(raw)
+
+
+def dispatch(
+    call: Callable[[], str],
+) -> tuple[str | None, JudgeTransportError | None, int, list[dict[str, Any]]]:
+    """Run *call*; after a retryable error wait, then run it once more.
+
+    The wait is ``RETRY_DELAY_SECONDS``, read at call time.
+
+    Returns ``(reply, error, dispatch_count, transport_retries)``: the reply or
+    the final error, the number of requests made, and the retry record
+    ``[{"attempt": 2, "retry_of": {"type", "status_code"}}]`` (empty without a
+    retry).
+    """
+
+    try:
+        return call(), None, 1, []
+    except JudgeTransportError as first:
+        if not first.retryable:
+            return None, first, 1, []
+        retries = [
+            {
+                "attempt": 2,
+                "retry_of": {"type": first.label, "status_code": first.status_code},
+            }
+        ]
+    _sleep(RETRY_DELAY_SECONDS)
+    try:
+        return call(), None, 2, retries
+    except JudgeTransportError as second:
+        return None, second, 2, retries
