@@ -36,18 +36,22 @@ _RELATIVE = re.compile(r"(?![a-zA-Z][a-zA-Z0-9+.-]*:)(?!/)[^\s\\]+")
 
 
 def stage_strip(
-    run: Mapping[str, Any] | None, summaries: Mapping[str, Mapping[str, Any]]
+    run: Mapping[str, Any] | None,
+    summaries: Mapping[str, Mapping[str, Any]],
+    *,
+    linked: bool = True,
 ) -> Markup:
     """Return one chip per stage: its name, its status and a link to its report.
 
     *run* is the run record (or None); *summaries* holds each stage's parsed
     ``stage-summary.json`` by stage name. A stage without a usable summary has
-    no link. Returns nothing when there is no stage to show.
+    no link, and neither has any stage when the page does not sit in the run's
+    ``report/`` directory (*linked* False), where the relative link would
+    dangle. Returns nothing when there is no stage to show.
     """
 
-    chips = [
-        _chip(stage, status, summaries) for stage, status in _stages(run, summaries)
-    ]
+    shown = summaries if linked else {}
+    chips = [_chip(stage, status, shown) for stage, status in _stages(run, summaries)]
     if not chips:
         return Markup("")
     return Markup(f'<ul class="stages" aria-label="Stages">{kit.join(chips)}</ul>')
