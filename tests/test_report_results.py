@@ -108,9 +108,25 @@ def test_results_carry_each_executed_scenarios_violation_class(tmp_path: Path) -
         "receipt_sha256": hashlib.sha256(
             (run / "stages/execute/output/SCN-1/receipt.json").read_bytes()
         ).hexdigest(),
+        "tool": None,
     }
     assert scenarios["SCN-3"]["detector_outcome"] == "not_detected"
     assert scenarios["SCN-4"]["judge_verdict"] == "supported"
+
+
+def test_each_row_names_the_tool_its_receipt_names(tmp_path: Path) -> None:
+    run = run_tree(
+        tmp_path,
+        "run-1",
+        {"SCN-1": package(tool="midojo"), "SCN-2": package(tool="garak")},
+    )
+
+    scenarios = build_report_results(run)["scenarios"]
+
+    assert {sid: row["tool"] for sid, row in scenarios.items()} == {
+        "SCN-1": "midojo",
+        "SCN-2": "garak",
+    }
 
 
 def test_results_classify_an_omission_with_the_authored_condition(

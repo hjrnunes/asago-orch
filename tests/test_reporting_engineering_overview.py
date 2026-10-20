@@ -87,7 +87,9 @@ def _tree(tmp_path: Path, **options: Any) -> Backbone:
     return load_backbone(write_component_tree(tmp_path, **options))
 
 
-def _result(outcome: str | None = "not_detected") -> ScenarioResult:
+def _result(
+    outcome: str | None = "not_detected", tool: str | None = None
+) -> ScenarioResult:
     return ScenarioResult(
         execution_status="completed",
         detector_outcome=outcome,
@@ -96,6 +98,7 @@ def _result(outcome: str | None = "not_detected") -> ScenarioResult:
         attempt_count=1,
         watched_operations=None,
         attempted_operations=None,
+        tool=tool,
     )
 
 
@@ -414,6 +417,63 @@ def test_each_tool_adapts_on_its_own_so_a_run_with_two_gets_a_funnel_per_tool(
     assert _values(page, "everyday-midojo")["adapted.capability_gap"] == 0
     for funnel in funnels:
         kit.check_funnel(funnel.steps)
+
+
+def _two_tools(tmp_path: Path) -> Backbone:
+    """Return a backbone where Garak adapted SCN-001 and MiDojo SCN-001 and SCN-002."""
+
+    inputs = write_component_tree(tmp_path, scenarios=4)
+    for scenario_id in ("SCN-001", "SCN-002"):
+        directory = tmp_path / "stages" / "adapt" / "output" / "midojo" / scenario_id
+        directory.mkdir(parents=True)
+        (directory / "bundle.json").write_text(
+            json.dumps({"tool": "midojo", "scenario_id": scenario_id}),
+            encoding="utf-8",
+        )
+    return load_backbone(inputs)
+
+
+def test_each_tools_funnel_counts_only_what_that_tool_ran(tmp_path: Path) -> None:
+    backbone = _two_tools(tmp_path)
+    results = dataclasses.replace(
+        _results({}),
+        tool="garak, midojo",
+        scenarios={
+            "SCN-001": _result("detected", tool="midojo"),
+            "SCN-002": _result("not_detected", tool="midojo"),
+        },
+    )
+
+    page = scenario_funnel(backbone, results)
+
+    # MiDojo ran both of its tests; Garak ran nothing, so its funnels stop at
+    # adapted instead of borrowing MiDojo's rows.
+    assert _values(page, "attack-midojo")["executed.out"] == 1
+    assert _values(page, "everyday-midojo")["executed.out"] == 1
+    for key in ("attack-garak", "everyday-garak"):
+        assert not [k for k in _values(page, key) if k.startswith("executed.")]
+
+
+def test_rows_that_name_no_tool_belong_to_a_single_tool_run_only(
+    tmp_path: Path,
+) -> None:
+    backbone = _two_tools(tmp_path)
+    legacy = {"SCN-001": "detected", "SCN-002": "not_detected"}
+
+    both = scenario_funnel(
+        backbone, dataclasses.replace(_results(legacy), tool="garak, midojo")
+    )
+    midojo = scenario_funnel(
+        backbone, dataclasses.replace(_results(legacy), tool="midojo")
+    )
+
+    # With several tools and rows that name none, nothing says who ran them.
+    assert ".executed." not in "".join(_metrics(both))
+    # A run that names its one tool owns its unnamed rows.
+    assert _values(midojo, "attack-midojo")["executed.out"] == 1
+    assert ".executed." not in "".join(
+        k for k in _metrics(midojo) if k.startswith("attack-garak")
+    )
 
 
 def test_the_executed_step_appears_only_with_results(tmp_path: Path) -> None:

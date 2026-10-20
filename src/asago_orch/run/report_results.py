@@ -126,12 +126,20 @@ def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
             "attempt_count": _attempt_count(package_dir),
             **_operations(package_dir),
             "receipt_sha256": outcome["receipt_sha256"],
+            "tool": _receipt_tool(load_execution_receipt(package_dir)),
         }
         # A package that ran once has no list: its row is its only attempt.
         if repeated := evidence.receipts[scenario_id].get("attempts"):
             row["attempts"] = [_attempt(entry) for entry in repeated]
         rows[scenario_id] = row
     return rows
+
+
+def _receipt_tool(receipt: Mapping[str, Any] | None) -> str | None:
+    """Return the id of the tool that wrote *receipt*, or None when it names none."""
+
+    tool = receipt.get("tool") if isinstance(receipt, Mapping) else None
+    return _text(tool.get("id")) if isinstance(tool, Mapping) else None
 
 
 def _attempt(entry: Mapping[str, Any]) -> dict[str, Any]:
