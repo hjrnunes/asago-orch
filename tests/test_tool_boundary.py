@@ -18,7 +18,6 @@ ALLOWED = {
     "qualification/probe_detector.py",
     "score/probes.py",
     "qualification/run_fresh_package_live.py",
-    "qualification/midojo_entry.py",
 }
 NEUTRAL_MODULES = ("stimulus", "judge_transport", "model_limits")
 

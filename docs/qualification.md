@@ -343,7 +343,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `--from adapt`. Reusing it with `--from execute` fails every item: the target
   cannot load an empty environment, and parse refuses the old bundle.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
-  adapter commands with `GarakEntry` through `BundleEntry`. Its phases are
+  adapter commands with `GarakEntry` through `BundleEntry`
+  (`qualification/bundle_entry.py`). Its phases are
   `serve` (`midojo-serve` on `127.0.0.1` and the launcher's service port,
   ready when `GET /health` answers within `serve_ready_s`, 30 seconds) and
   `run` (`run_midojo.py`, which drives `midojo-run` and dumps the control
@@ -756,8 +757,8 @@ The package contains these modules, excluding the package initializer:
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
   `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
-- Tool entries: `tool_entry` (protocol and registry), `garak_entry` (with
-  `BundleEntry`), `midojo_entry`, `tool_runner`, and `tool_values`.
+- Tool entries: `tool_entry` (protocol and registry), `bundle_entry` (the
+  shared `BundleEntry`), `garak_entry`, `midojo_entry`, `tool_runner`, and `tool_values`.
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
   `model_runtime`, `request_ledger`, and `target_profile`.
 

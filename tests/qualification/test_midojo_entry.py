@@ -21,7 +21,7 @@ from fake_midojo import (
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
 from asago_orch.qualification.boundary.records import write_jsonl
-from asago_orch.qualification.garak_entry import AdapterFailed, BundleEntry
+from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.midojo_entry import (
     KEY_PLACEHOLDER,
     MidojoEntry,

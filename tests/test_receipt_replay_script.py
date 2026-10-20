@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from asago_orch.qualification import garak_entry
+from asago_orch.qualification import bundle_entry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -132,7 +132,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 def replay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     module = _load_script()
     parse = FakeParse()
-    monkeypatch.setattr(garak_entry, "run_command", parse)
+    monkeypatch.setattr(bundle_entry, "run_command", parse)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     monkeypatch.setattr(
