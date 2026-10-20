@@ -22,7 +22,12 @@ from asago_orch.beyond_gold.grouping import (
     reading_digest,
     representative,
 )
-from asago_orch.beyond_gold.inventory import dedupe, load_inventory
+from asago_orch.beyond_gold.inventory import (
+    SCORE_FIELDS,
+    dedupe,
+    load_inventory,
+    read_scored_run,
+)
 from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
@@ -218,7 +223,6 @@ def _write_evaluate(run: RunFixture) -> None:
         run.dir / "stages/evaluate/output/evaluate.json",
         {
             "schema": EVALUATE_SCHEMA,
-            "run_id": run.dir.name,
             "target": run.target,
             INVENTORY_KEY: rows,
         },
@@ -275,6 +279,27 @@ def test_the_inventory_copies_only_the_named_score_fields(runs: Path) -> None:
     assert rows[0]["execution"]["receipt_path"].endswith(
         "stages/execute/output/SCN-001/receipt.json"
     )
+
+
+def test_pre_evaluate_score_inventory_and_report_render_from_score_fields(
+    runs: Path, taxonomy: Path, tmp_path: Path
+) -> None:
+    run = RunFixture(runs, "run-before-evaluate")
+    run.package("SCN-001")
+    run_dir = run.finish()
+
+    assert not (run_dir / "stages/evaluate/output").exists()
+    scored = read_scored_run(run_dir)
+    assert set(scored.packages[0]) == set(SCORE_FIELDS)
+    assert [row["package_key"] for row in load_inventory([run_dir]).rows] == [
+        "run-before-evaluate:SCN-001"
+    ]
+
+    out = tmp_path / "legacy-report"
+    summary = write_beyond_gold([run_dir], targets_dir=taxonomy, out_dir=out)
+    assert summary["packages"] == 1
+    assert (out / "inventory.jsonl").is_file()
+    assert (out / "tables.md").is_file()
 
 
 def test_evaluate_inventory_is_filtered_to_score_unmatched_packages(

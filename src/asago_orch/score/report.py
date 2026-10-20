@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from asago_orch.config import ConfigError
 from asago_orch.score import conditions
 from asago_orch.score.evidence import (
     RESPONSE_CLAIM_LEVEL,
@@ -514,8 +515,10 @@ def _unmatched_packages(
         if package.scenario_id not in rows
     ]
     if missing:
-        raise ValueError(
-            "the findings inventory has no row for package(s) " + ", ".join(missing)
+        raise ConfigError(
+            "the findings inventory has no row for package(s) "
+            + ", ".join(missing)
+            + "; re-run evaluate for the same scenario selection before score"
         )
     return [
         dict(rows[package.scenario_id])

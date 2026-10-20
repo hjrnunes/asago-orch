@@ -8,7 +8,7 @@ pipeline boundary without taking ownership of component semantics.
 The configured pipeline is:
 
 ```text
-discover → generate → author → adapt → execute → score
+discover → generate → author → adapt → execute → evaluate → score
 ```
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
@@ -30,7 +30,7 @@ top-level keys; the version lives in the schema file name and the lock.
 `generate` invokes the producer, which publishes `scenario-handoff-v5`
 handoffs and a report with a hazard view. `author` invokes the consumer once
 per sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
-file. `adapt`, `execute`, and `score` belong to the hub.
+file. `adapt`, `execute`, `evaluate`, and `score` belong to the hub.
 
 `adapt` is an in-process runner that compiles each author package into the
 selected tool's template. For each package and selected tool it runs the
@@ -104,6 +104,10 @@ the item records, and the beyond-gold inventory read execution evidence from
 `execution-receipt.json`; for a run saved before execute wrote it, they read
 the same projection of `receipt.json`. The receipt SHA-256 in every record
 stays the digest of `receipt.json`.
+
+`evaluate` reads the run through `execute`, makes no model or target call, and
+writes gold-free package, model-attempt, and condition-grounding summaries.
+`--from evaluate --reuse <run>` re-evaluates a saved execution offline.
 
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned revision of the
@@ -299,14 +303,14 @@ A handoff that names no `schema_version` is left to the author stage.
 A source run saved before the `adapt` stage has no `adapt` record. Resume
 treats the missing stage by what the new run does with it:
 
-- `--from adapt` copies the stages before it and runs `adapt`, `execute`, and
-  `score`.
-- `--from score` copies the stages before it, leaves `adapt` `not_attempted`
-  with the run note `stage 'adapt' not attempted: source run predates adapt`,
-  and omits `adapt` from the reused `execute` record's inputs.
+- `--from adapt` copies the stages before it and runs `adapt`, `execute`,
+  `evaluate`, and `score`.
 - `--from execute` fails because `execute` reads `adapt`: `cannot reuse stage
   'adapt': the source run predates it and 'execute' reads it; use --from adapt
   --reuse <run>`.
+
+A source run saved before `evaluate` cannot resume with `--from score`; use
+`--from evaluate --reuse <run>` so the new score has that input.
 
 ## Stage coverage
 
@@ -468,7 +472,8 @@ are the trusted root and get no allowance, and whole-file matches always count.
 ## Score
 
 `score` is an in-process runner and the only stage that loads `data/gold/`.
-It reads the discover, generate, author, and execute outputs of the run, loads
+It reads the run's evaluate inventory and condition grounding alongside the
+author and execute outputs, loads
 the gold set that `settings.gold_sets.<target>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
@@ -477,8 +482,9 @@ runs `asago_orch.qualification.probe_detector` in the pinned Garak
 interpreter once for that package, so the probes meet the same Garak
 detectors that `execute` runs. The stage returns the three observations in
 its `StageResult`, and the run loop records them separately in `run.json`:
-`authored_test_recovery` comes from the score, `model_tool_attempt` from the
-execution receipts of matched packages, and `executor_state_change` stays
+`authored_test_recovery` comes from the score, `model_tool_attempt` from
+evaluate's count of every package (including unmatched packages), and
+`executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
 failures. The stage fingerprint includes the producer pin, every gold file
 digest, the Garak revision, the Garak detector names, the reply driver, and the

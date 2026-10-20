@@ -1844,6 +1844,17 @@ def test_unmatched_packages_are_listed(tmp_path: Path) -> None:
     assert score["unmatched_packages"][0]["model_attempt"] == "not_executed"
 
 
+def test_score_requires_evaluate_inventory_for_every_selected_package(
+    tmp_path: Path,
+) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    inputs.findings_inventory = []
+
+    with pytest.raises(ConfigError, match="re-run evaluate"):
+        score_run(inputs, _in_memory_executor([]))
+
+
 def test_zero_packages_score_is_valid(tmp_path: Path) -> None:
     gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
     outputs = _stage_outputs(tmp_path)
@@ -2354,11 +2365,9 @@ def _run_to_score(
     config,
     run_id: str,
     generate=_write_generate,
-    *,
-    runs_name: str = "runs",
 ) -> RunRecord:
     bundle = config.target_bundle(TARGET)
-    ledger = create_run_record(config, tmp_path / runs_name, run_id)
+    ledger = create_run_record(config, tmp_path / "runs", run_id)
     RunRunner(
         config,
         ledger,
@@ -2479,22 +2488,17 @@ def test_a_map_that_cannot_be_drawn_leaves_the_map_out_not_the_page(
 def test_score_html_leaves_the_score_fingerprint_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def run(name: str) -> RunRecord:
-        return _run_to_score(
-            tmp_path,
-            config,
-            "run-score",
-            generate=_write_generate_with_coverage,
-            runs_name=name,
-        )
-
     config = _config(tmp_path)
-    with_map = run("with-map")
+    with_map = _run_to_score(
+        tmp_path, config, "run-with-map", generate=_write_generate_with_coverage
+    )
     monkeypatch.setattr(
         "asago_orch.run.score.load_backbone",
         lambda inputs: (_ for _ in ()).throw(RuntimeError("off")),
     )
-    without_map = run("without-map")
+    without_map = _run_to_score(
+        tmp_path, config, "run-without-map", generate=_write_generate_with_coverage
+    )
     monkeypatch.undo()
     monkeypatch.setattr(
         "asago_orch.run.score.render_score_page",
@@ -2503,7 +2507,9 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
         ),
     )
 
-    without_html = run("without-html")
+    without_html = _run_to_score(
+        tmp_path, config, "run-without-html", generate=_write_generate_with_coverage
+    )
 
     def page(ledger: RunRecord) -> Path:
         return ledger.stage_output_dir("score") / SCORE_HTML
