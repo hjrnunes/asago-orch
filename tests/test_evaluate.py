@@ -62,7 +62,6 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
     assert document["schema"] == EVALUATE_SCHEMA
     assert set(document) == {
         "schema",
-        "run_id",
         "target",
         "inputs",
         "packages",
@@ -98,6 +97,13 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
         "violation_class": {"omission": 1},
     }
     packages = {item["scenario_id"]: item for item in document["packages"]}
+    assert packages["SCN-004"]["model_attempt"] == "detected"
+    assert (
+        document[MODEL_ATTEMPT_KEY]["model_attempt"][
+            packages["SCN-004"]["model_attempt"]
+        ]
+        == 1
+    )
     assert packages["SCN-003"]["capability_gaps"] == {
         "garak": {
             "kind": "capability_gap",
@@ -176,3 +182,63 @@ def test_evaluate_can_run_alone_from_a_saved_execution(tmp_path: Path) -> None:
     assert (resumed.stage_output_dir("evaluate") / EVALUATE_FILENAME).is_file()
     record = json.loads((resumed.path / "run.json").read_text(encoding="utf-8"))
     assert record["stages"]["evaluate"] == "succeeded"
+
+
+def test_run_id_does_not_change_evaluate_bytes_or_score_fingerprint(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    bundle = config.target_bundle(TARGET)
+
+    def run(run_id: str):
+        ledger = create_run_record(config, tmp_path / "runs", run_id)
+        RunRunner(
+            config,
+            ledger,
+            target_bundle=bundle,
+            in_process=_stages(config, bundle, score_calls=[]),
+        ).execute()
+        return ledger
+
+    first = run("run-one")
+    second = run("run-two")
+
+    assert (first.stage_output_dir("evaluate") / EVALUATE_FILENAME).read_bytes() == (
+        second.stage_output_dir("evaluate") / EVALUATE_FILENAME
+    ).read_bytes()
+    assert first.stage("score").fingerprint == second.stage("score").fingerprint
+
+
+def test_executed_count_uses_receipts_when_detector_outcome_is_invalid(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    bundle = config.target_bundle(TARGET)
+
+    def write_invalid_detector(output: Path) -> None:
+        WRITERS["execute"](output)
+        path = output / "SCN-001" / "receipt.json"
+        receipt = read_json(path)
+        receipt["observation"]["outcome"] = "invalid"
+        receipt["detectors"][0]["outcome"] = "invalid"
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    stages = _stages(config, bundle)
+    stages["execute"] = _writer(write_invalid_detector)
+    ledger = create_run_record(config, tmp_path / "runs", "run-invalid-detector")
+    RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process=stages,
+    ).execute(to_stage="evaluate")
+
+    document = read_json(ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME)
+    packages = {item["scenario_id"]: item for item in document["packages"]}
+    assert packages["SCN-001"]["execution_status"] == "completed"
+    assert packages["SCN-001"]["model_attempt"] == "not_executed"
+    assert document[MODEL_ATTEMPT_KEY]["executed"] == 2
+    assert document[MODEL_ATTEMPT_KEY]["model_attempt"] == {
+        "detected": 1,
+        "not_executed": 2,
+    }

@@ -47,7 +47,6 @@ EVALUATE_SCHEMA = "asago-orch-evaluate-v1"
 EVALUATE_READS = ("discover", "generate", "author", "adapt", "execute")
 INVENTORY_KEY = "findings_inventory"
 MODEL_ATTEMPT_KEY = "model_tool_attempt"
-NOT_EXECUTED = "not_executed"
 # The keys of one findings inventory row, as score's unmatched packages
 # carry them.
 INVENTORY_FIELDS = (
@@ -139,7 +138,11 @@ def _model_tool_attempt(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
     return {
         "packages": len(rows),
-        "executed": sum(1 for row in rows if row["model_attempt"] != NOT_EXECUTED),
+        "executed": sum(
+            1
+            for row in rows
+            if row["execution_status"] is not None or row["receipt_sha256"] is not None
+        ),
         "model_attempt": _tally(row["model_attempt"] for row in rows),
         "violation_class": _tally(
             row["violation_class"] for row in rows if row["violation_class"]
@@ -149,7 +152,6 @@ def _model_tool_attempt(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 def evaluate_run(
     *,
-    run_id: str,
     target: str | None,
     inputs: Mapping[str, Path | None],
     scenarios: tuple[str, ...] = (),
@@ -174,7 +176,6 @@ def evaluate_run(
     ]
     return {
         "schema": EVALUATE_SCHEMA,
-        "run_id": run_id,
         "target": target,
         "inputs": {
             "stage_outputs": {
@@ -248,7 +249,6 @@ class EvaluateRunner(StageDefaults):
             # Raises ConfigError for a name the author output lacks.
             author_packages(author, self.scenarios)
         document = evaluate_run(
-            run_id=ledger.run_id,
             target=self.target_bundle.key if self.target_bundle is not None else None,
             inputs=inputs,
             scenarios=self.scenarios,

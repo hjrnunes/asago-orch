@@ -235,8 +235,6 @@ class ScoreRunner(StageDefaults):
     def settings(self, stage: Stage) -> ScoreSettings:
         if not stage.reads_gold:
             raise ConfigError("only the score stage may read the gold directory")
-        if "evaluate" not in stage.reads:
-            raise ConfigError("score stage must read 'evaluate'")
         if self.extra_argv:
             raise ConfigError("score stage accepts no --stage-arg values")
         if self.target_bundle is None:
