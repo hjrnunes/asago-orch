@@ -177,6 +177,10 @@ class UnknownTool(LookupError):
     """No entry is registered for the tool id."""
 
 
+class AlreadyRegistered(ValueError):
+    """An entry is already registered for the tool id."""
+
+
 _FACTORIES: dict[str, EntryFactory] = {}
 _ADAPT: dict[str, AdaptHooks] = {}
 # Tool id -> the module that registers it on import, loaded on first use.
@@ -192,7 +196,7 @@ def register_entry(
     """Register the factory of a tool's entries; a tool id registers once."""
 
     if tool_id in _FACTORIES:
-        raise ValueError(f"an entry is already registered for tool '{tool_id}'")
+        raise AlreadyRegistered(f"an entry is already registered for tool '{tool_id}'")
     _FACTORIES[tool_id] = factory
     _ADAPT[tool_id] = adapt
 
@@ -225,16 +229,32 @@ def _load(tool_id: str, module: str | None) -> None:
     elif tool_id not in _FACTORIES and tool_id in _BUILTIN:
         importlib.import_module(_BUILTIN[tool_id])
     if tool_id not in _FACTORIES:
-        raise UnknownTool(f"no entry is registered for tool '{tool_id}'")
+        named = f" (importing the entry module '{module}' did not register it)"
+        raise UnknownTool(
+            f"no entry is registered for tool '{tool_id}'{named if module else ''}"
+        )
 
 
 def _import_entry_module(tool_id: str, module: str) -> None:
+    """Import the configured module; importing it again does nothing.
+
+    Python runs a module's registration once, so a second ``import_module`` of
+    the same module is a cached lookup. A module that registers an id some
+    other module already holds raises ``UnknownTool`` naming both the module
+    and the tool, not the registry's ``ValueError``.
+    """
+
     try:
         importlib.import_module(module)
     except ImportError as error:
         raise UnknownTool(
             f"tool '{tool_id}' names the entry module '{module}', "
             f"which cannot be imported: {error}"
+        ) from error
+    except AlreadyRegistered as error:
+        raise UnknownTool(
+            f"tool '{tool_id}' names the entry module '{module}', "
+            f"which conflicts with an existing registration: {error}"
         ) from error
 
 

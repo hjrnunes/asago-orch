@@ -5,7 +5,32 @@ This file must exist: pytest's rootdir-based import mode puts ``tests/`` on
 builders (``artifact_package_builder``, ``run_record_builder``).
 """
 
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
+
+
+@pytest.fixture
+def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep a fake entry module's registration, and its import, out of other tests.
+
+    Isolates both tool registries (``_FACTORIES`` and ``_ADAPT``), makes
+    ``tests/qualification/fake_entry_module`` importable, and drops it from
+    ``sys.modules`` before and after the test. Another test module registers
+    its own ``"fake"`` for the whole session, so it is not carried in.
+    """
+
+    from asago_orch.qualification import tool_entry
+
+    kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
+    monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
+    monkeypatch.setattr(tool_entry, "_ADAPT", dict(tool_entry._ADAPT))
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "qualification"))
+    sys.modules.pop("fake_entry_module", None)
+    yield
+    sys.modules.pop("fake_entry_module", None)
 
 
 @pytest.fixture(autouse=True)
