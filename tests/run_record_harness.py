@@ -38,6 +38,8 @@ from use_case_fixtures import (
     write_use_case,
 )
 
+# The document ``asago-orch run`` records, so the snapshots show its shape.
+from asago_orch.__main__ import _use_case_document
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import RepositoryPin, capture_pins, sha256_file
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, output_digest
@@ -509,6 +511,7 @@ class Pipeline:
             run_id=run_id,
             reused_from=reused_from,
             target={"key": TARGET},
+            use_case=_use_case_document(self.bundle),
             persist=persist,
         )
 

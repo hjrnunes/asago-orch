@@ -27,6 +27,7 @@ from run_record_harness import (
     load_default_like,
 )
 
+from asago_orch.__main__ import _use_case_document
 from asago_orch.pins import sha256_file
 from asago_orch.run import RunRecord
 from asago_orch.run.adapt import make_adapt_runner
@@ -70,6 +71,7 @@ class AdaptPipeline(Pipeline):
             run_id=run_id,
             reused_from=reused_from,
             target={"key": TARGET},
+            use_case=_use_case_document(self.bundle),
             persist=persist,
             tools=tools,
         )

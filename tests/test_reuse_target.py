@@ -20,6 +20,7 @@ from test_execute import TARGET
 from test_execute_adapt import _score
 
 import asago_orch.__main__ as cli
+from asago_orch.config import load_config
 
 # The demo test target is not in the operator's safe-port allowlist.
 pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
@@ -35,10 +36,17 @@ class ScoredPipeline(Pipeline):
     """The target-mode pipeline with a score stage and two more use cases.
 
     ``OTHER`` is a use case of its own target; ``SIBLING`` shares ``TARGET``.
+    Author takes the target's runtime contract, as the shipped author does, so
+    it reads the target; adapt compiles for Garak only, so it does not.
     """
 
     def __init__(self, tmp_path: Path) -> None:
         super().__init__(tmp_path)
+        document = yaml.safe_load(self.config.source.read_text(encoding="utf-8"))
+        author = next(s for s in document["stages"] if s["id"] == "author")
+        author["target_inputs"] = ["runtime_contract"]
+        self.config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+        self.config = load_config(self.config.source)
         data = self.config.target_root.parent
         _copy_use_case(data, TARGET, OTHER, target=OTHER)
         _copy_target(data, TARGET, OTHER)
@@ -131,26 +139,26 @@ def test_reuse_from_every_boundary_accepts_the_same_use_case(
     assert scored.document("resumed")["reused_from"] == "src"
 
 
-@pytest.mark.parametrize("stage", ["adapt", "execute"])
 def test_a_use_case_that_names_another_target_reuses_what_did_not_read_it(
-    scored: ScoredPipeline, stage: str
+    scored: ScoredPipeline,
 ) -> None:
     scored.retarget(TARGET, OTHER)
 
-    assert scored.run_for(TARGET, "resumed", "--from", stage, "--reuse", "src") == 0
+    assert scored.run_for(TARGET, "resumed", "--from", "author", "--reuse", "src") == 0
 
 
-def test_a_use_case_that_names_another_target_cannot_reuse_its_execute_output(
-    scored: ScoredPipeline,
+@pytest.mark.parametrize("stage", ["adapt", "execute", "score"])
+def test_a_use_case_that_names_another_target_cannot_reuse_its_author_output(
+    scored: ScoredPipeline, stage: str
 ) -> None:
     scored.retarget(TARGET, OTHER)
 
     _refuse(
         scored,
-        f"its target is '{TARGET}' and this run's is '{OTHER}'; its execute "
+        f"its target is '{TARGET}' and this run's is '{OTHER}'; its author "
         "output belongs to its target",
         "--from",
-        "score",
+        stage,
         "--reuse",
         "src",
         use_case=TARGET,
@@ -217,6 +225,7 @@ def _check(
     run_target: str | None = TARGET,
     source_target: str | None = TARGET,
     reused: tuple[str, ...] = ("discover",),
+    readers: frozenset[str] = frozenset({"discover", "author", "execute"}),
 ) -> None:
     from asago_orch.run.target_mode_policy import check_reuse_use_case
 
@@ -227,6 +236,7 @@ def _check(
         source_target=source_target,
         source_id="s",
         reused=reused,
+        readers=readers,
     )
 
 
@@ -264,15 +274,71 @@ def test_a_run_that_names_no_use_case_cannot_reuse_a_use_case_run() -> None:
         _check(None, TARGET)
 
 
-@pytest.mark.parametrize("reader", ["discover", "execute"])
+READERS = frozenset({"discover", "author", "adapt", "execute"})
+
+
+@pytest.mark.parametrize("reader", sorted(READERS))
 def test_a_reused_stage_that_read_the_target_needs_the_same_target(
     reader: str,
 ) -> None:
     from asago_orch.config import ConfigError
 
     with pytest.raises(ConfigError, match=f"its {reader} output belongs to"):
-        _check(TARGET, TARGET, run_target=OTHER, reused=("generate", reader))
+        _check(
+            TARGET,
+            TARGET,
+            run_target=OTHER,
+            reused=("generate", reader),
+            readers=READERS,
+        )
+
+
+@pytest.mark.parametrize("reader", sorted(READERS))
+def test_a_reused_stage_that_read_the_target_passes_with_the_same_target(
+    reader: str,
+) -> None:
+    _check(TARGET, TARGET, reused=("generate", reader), readers=READERS)
 
 
 def test_reused_stages_that_did_not_read_the_target_ignore_it() -> None:
-    _check(TARGET, TARGET, run_target=OTHER, reused=("generate", "author"))
+    _check(
+        TARGET,
+        TARGET,
+        run_target=OTHER,
+        reused=("generate", "adapt"),
+        readers=frozenset({"discover", "author", "execute"}),
+    )
+
+
+# --- which stages read the target ------------------------------------------
+
+SHIPPED = Path(__file__).resolve().parents[1] / "config" / "projects.yaml"
+
+
+@pytest.mark.parametrize(
+    ("tools", "expected"),
+    [
+        (("garak",), {"discover", "author", "execute"}),
+        (("midojo",), {"discover", "author", "adapt", "execute"}),
+        (("garak", "midojo"), {"discover", "author", "adapt", "execute"}),
+    ],
+)
+def test_the_shipped_stages_that_read_the_target(
+    tools: tuple[str, ...], expected: set[str]
+) -> None:
+    from asago_orch.run.target_mode_policy import target_readers
+
+    config = load_config(SHIPPED, overrides={})
+    registry = cli.default_registry(config, None, extra_argv={}, tools=tools)
+
+    assert target_readers(config.stages, registry, {}) == expected
+
+
+def test_a_stage_arg_that_names_a_target_file_makes_its_stage_a_reader() -> None:
+    from asago_orch.run.target_mode_policy import target_readers
+
+    config = load_config(SHIPPED, overrides={})
+    registry = cli.default_registry(config, None, extra_argv={}, tools=("garak",))
+    extra = {"generate": ["--runtime-contract", "{target:runtime_contract}"]}
+
+    assert "generate" in target_readers(config.stages, registry, extra)
