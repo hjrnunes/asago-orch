@@ -126,6 +126,14 @@ class StageDefaults:
     def reuse_output(self, stage: Stage) -> tuple[str, str] | None:
         return None
 
+    def reads_target(self, stage: Stage) -> bool:
+        """Return whether the stage's output depends on the use case's target.
+
+        ``--reuse`` copies such a stage only from a run of the same target.
+        """
+
+        return False
+
 
 __all__ = [
     "Failure",

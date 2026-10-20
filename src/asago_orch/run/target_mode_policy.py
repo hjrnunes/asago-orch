@@ -9,15 +9,14 @@ run never inherits twin receipts and a twin run never inherits safe ones.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
-from asago_orch.config import ConfigError
+from asago_orch.config import TARGET_FILE_KEYS, ConfigError, Stage
 from asago_orch.target_mode import TWIN
 
 _ADAPT = "adapt"
 _EXECUTE = "execute"
-# The stages whose output depends on the target, not only on the use case.
-TARGET_READERS = frozenset({"discover", _EXECUTE})
 
 
 def _starts(first: str) -> str:
@@ -71,6 +70,28 @@ def check_twin_range(
     return _check_end(stage_ids, to_stage)
 
 
+def target_readers(
+    stages: Sequence[Stage],
+    in_process: Mapping[str, Any],
+    extra_argv: Mapping[str, Sequence[str]],
+) -> frozenset[str]:
+    """Return the ids of the stages whose output depends on the target.
+
+    A stage reads the target when one of its inputs is a target-owned file (a
+    ``{target:KEY}`` placeholder or ``target_inputs`` key the target supplies),
+    or when its in-process runner says so for the run's tools.
+    """
+
+    readers = set()
+    for stage in stages:
+        keys = stage.target_keys(extra_argv.get(stage.id, ()))
+        runner = in_process.get(stage.id)
+        reads = getattr(runner, "reads_target", None)
+        if set(keys) & set(TARGET_FILE_KEYS) or (reads is not None and reads(stage)):
+            readers.add(stage.id)
+    return frozenset(readers)
+
+
 def check_reuse_use_case(
     *,
     run_use_case: str | None,
@@ -79,14 +100,16 @@ def check_reuse_use_case(
     source_target: str | None,
     source_id: str | None,
     reused: Sequence[str],
+    readers: frozenset[str],
 ) -> None:
     """Raise when the saved run belongs to another use case or target (D405).
 
     Output digests show a copied stage is intact, not that it was produced for
     the requested use case. A source whose record names no use case cannot
     show that either, so it is refused too. ``reused`` names the stages the
-    run copies; when one of them read the target, the target must match too,
-    because a use case's file may since name another target.
+    run copies and ``readers`` the stages that read the target (see
+    :func:`target_readers`); when a copied stage read it, the target must
+    match too, because a use case's file may since name another target.
     """
 
     if source_id is None:
@@ -105,11 +128,11 @@ def check_reuse_use_case(
             f"cannot reuse run '{source_id}': its use case is "
             f"'{source_use_case}' and {this}"
         )
-    readers = [stage for stage in reused if stage in TARGET_READERS]
-    if readers and source_target != run_target:
+    copied = [stage for stage in reused if stage in readers]
+    if copied and source_target != run_target:
         raise ConfigError(
             f"cannot reuse run '{source_id}': its target is '{source_target}' and "
-            f"this run's is '{run_target}'; its {readers[0]} output belongs to "
+            f"this run's is '{run_target}'; its {copied[0]} output belongs to "
             "its target"
         )
 

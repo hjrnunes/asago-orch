@@ -396,6 +396,32 @@
         },
         "target": {
           "key": "demo"
+        },
+        "use_case": {
+          "files": {
+            "demo/qualification-facts.yaml": {
+              "sha256": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+              "size": 32
+            },
+            "demo/risk-extraction.json": {
+              "sha256": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+              "size": 28
+            },
+            "demo/sssom.tsv": {
+              "sha256": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+              "size": 17
+            },
+            "demo/use-case.txt": {
+              "sha256": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331",
+              "size": 20
+            },
+            "demo/use-case.yaml": {
+              "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+              "size": 196
+            }
+          },
+          "id": "demo",
+          "root": "<ROOT>/data/use-cases"
         }
       },
       "stages": {
