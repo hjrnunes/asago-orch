@@ -10,7 +10,7 @@ scenario table and the harm cards land on it. Its parts run in this order:
 3. the Gherkin;
 4. the attack tree (a slot);
 5. the package, or the author stage's outcome when it made none;
-6. the tool bundles (a slot);
+6. the tool bundles, one panel per tool and a note per capability gap;
 7. the validation (a slot);
 8. the raw files in the run directory, which the page reads without.
 
@@ -33,6 +33,7 @@ from asago_orch.reporting.model import AuthoringItem, Backbone, Harm, Hazard, Sc
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.views.backbone import DEVELOPER, KINDS, USE_CASE, tool_name
+from asago_orch.reporting.views.bundles import NAMES_NOTE, bundle_panel, gap_note
 from asago_orch.reporting.views.funnels import CANONICAL, DEDUPLICATION_DROPS
 from asago_orch.reporting.views.package import package_panel
 from asago_orch.reporting.views.scenario_table import placements
@@ -101,9 +102,23 @@ def _attack_tree(scenario: Scenario, backbone: Backbone) -> Markup:
 
 
 def _bundles(scenario: Scenario, backbone: Backbone) -> Markup:
-    """Return what each tool compiled for the scenario (empty until filled)."""
+    """Return what each tool compiled for the scenario.
 
-    return Markup("")
+    One panel per tool bundle and one note per capability gap, in tool-name
+    order (a panel before a note of the same tool). A scenario no tool adapted
+    has no part. The note about names in angle quotes comes once, before the
+    first panel.
+    """
+
+    sid = scenario.scenario_id
+    entries = [(b.tool, 0, bundle_panel(b)) for b in backbone.bundles.get(sid, ())]
+    has_panel = bool(entries)
+    entries += [(g.tool, 1, gap_note(g)) for g in backbone.gaps.get(sid, ())]
+    if not entries:
+        return Markup("")
+    entries.sort(key=lambda entry: entry[:2])
+    lead = _note(NAMES_NOTE) if has_panel else Markup("")
+    return kit.join([lead, *(markup for _tool, _kind, markup in entries)])
 
 
 def _validation(

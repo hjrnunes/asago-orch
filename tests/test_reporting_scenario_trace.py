@@ -459,8 +459,17 @@ def test_the_slots_that_nothing_fills_leave_no_trace_of_themselves(
 
     trace = scenario_trace(backbone.scenarios["SCN-001"], backbone, None, in_run=True)
 
-    assert _parts(trace) == ["lineage", "narrative", "gherkin", "package", "files"]
-    for words in ("Attack tree", "Tool bundles", "Validation", "placeholder"):
+    # The tool bundles slot is filled (SCN-001 has a Garak bundle); the attack
+    # tree and the validation slots are not.
+    assert _parts(trace) == [
+        "lineage",
+        "narrative",
+        "gherkin",
+        "package",
+        "bundles",
+        "files",
+    ]
+    for words in ("Attack tree", "Validation", "placeholder"):
         assert words.lower() not in trace.lower()
 
 
