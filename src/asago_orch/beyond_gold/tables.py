@@ -34,7 +34,7 @@ NOT_COVERED = (
 
 
 def load_taxonomy(path: Path) -> dict[str, list[str]]:
-    """Map each risk card to its NIST AI RMF classes."""
+    """Map each risk card to its NIST AI 600-1 risks."""
 
     mapping: dict[str, list[str]] = {}
     try:
