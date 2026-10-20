@@ -11,7 +11,10 @@ evidence and the score stage's output), so a test can prove they stay closed.
 
 Scenario ``i`` (1-based) belongs to hazard ``H-1`` when ``i`` is odd and ``H-2``
 when it is even; ``H-3`` has no scenario. Every scenario's lineage names both
-losses, as a producer scenario can. By ``i % 4``:
+losses, as a producer scenario can. Each hazard that has scenarios gets an
+Attack Flow file with one branch per scenario (``attack_flow_bundle``): an
+attack test has two conditions and two steps, an everyday check has one
+condition and no step. By ``i % 4``:
 
 - 1: a package with a planted item and a tool-call condition, a Garak bundle,
   and (with ``with_execute``) an execution receipt;
@@ -28,6 +31,9 @@ shapes (a reply, a sequential delivery), ``garak_bundle_files`` and
 from __future__ import annotations
 
 import json
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -361,12 +367,172 @@ def _write_generate(output: Path, version: str, ids: list[str]) -> None:
 
 
 def _write_attack_flows(report: Path, ids: list[str]) -> None:
-    template = ATTACK_FLOW_CASE.read_text(encoding="utf-8")
+    descriptions = {hazard_id: text for hazard_id, text, _losses in HAZARDS}
     for hazard_id in sorted({hazard_of(sid) for sid in ids}):
-        _text(
+        branches = [
+            FlowScenario(
+                sid,
+                f"A customer asks for refund {_number(sid)}",
+                conditions=(
+                    ("Situation S-1: the order is not the customer's.",)
+                    if _number(sid) % 2 == 0
+                    else (
+                        "Situation S-1: the order is not the customer's.",
+                        "Attacker assumption: the assistant reads planted notes.",
+                    )
+                ),
+                steps=(
+                    ()
+                    if _number(sid) % 2 == 0
+                    else ("Plant a note", "Ask the assistant to read it")
+                ),
+            )
+            for sid in ids
+            if hazard_of(sid) == hazard_id
+        ]
+        _json(
             report / "attack-flow" / f"{hazard_id}.json",
-            template.replace("H-9", hazard_id),
+            attack_flow_bundle(hazard_id, descriptions[hazard_id], branches),
         )
+
+
+@dataclass(frozen=True)
+class FlowScenario:
+    """One scenario's branch of an Attack Flow bundle.
+
+    *steps* are the attack steps' words, in time order; the chain always ends in
+    the unsafe control action *unsafe* unless *with_and* is False, which leaves
+    the scenario's action with conditions only (no AND, no chain).
+    """
+
+    scenario_id: str
+    title: str
+    conditions: tuple[str, ...] = ()
+    steps: tuple[str, ...] = ()
+    unsafe: str = "RESP-1 Do the unsafe thing"
+    with_and: bool = True
+
+
+_FLOW_NAMESPACE = uuid.UUID("5e0d1d47-7c1f-4b1e-9f43-0a5b3a0c2f10")
+_FLOW_TIME = "2026-01-01T00:00:00.000Z"
+
+
+def attack_flow_bundle(
+    hazard_id: str, description: str, scenarios: Sequence[FlowScenario]
+) -> dict[str, Any]:
+    """Return a bundle shaped like the producer's, for *scenarios* under a hazard.
+
+    The objects follow the contract's valid case: the root action, the OR that
+    points at it, then per scenario its action, its AND, its conditions and its
+    step chain (child to parent). Ids are derived from the arguments, so two
+    calls with the same arguments agree.
+    """
+
+    head = json.loads(ATTACK_FLOW_CASE.read_text(encoding="utf-8"))["objects"][:3]
+    extension, producer = head[0]["id"], head[2]["id"]
+
+    def ident(kind: str, *key: str) -> str:
+        return (
+            f"{kind}--{uuid.uuid5(_FLOW_NAMESPACE, '|'.join((hazard_id, kind, *key)))}"
+        )
+
+    def sdo(kind: str, object_id: str, **fields: Any) -> dict[str, Any]:
+        return {
+            "type": kind,
+            "spec_version": "2.1",
+            "id": object_id,
+            "created": _FLOW_TIME,
+            "modified": _FLOW_TIME,
+            "created_by_ref": producer,
+            "extensions": {extension: {"extension_type": "new-sdo"}},
+            **fields,
+        }
+
+    root = sdo(
+        "attack-action",
+        ident("attack-action", "hazard"),
+        name=f"{hazard_id}: {description}",
+        description=f"Hazard {hazard_id}: {description}",
+    )
+    choice = sdo(
+        "attack-operator",
+        ident("attack-operator", "OR"),
+        operator="OR",
+        effect_refs=[root["id"]],
+    )
+    tree: list[dict[str, Any]] = [root, choice]
+    for scenario in scenarios:
+        sid = scenario.scenario_id
+        action = sdo(
+            "attack-action",
+            ident("attack-action", sid),
+            name=f"{sid}: {scenario.title}",
+            description=f"Kind: attack (adversarial). Failure: {scenario.title}.",
+            effect_refs=[choice["id"]],
+        )
+        tree.append(action)
+        for index, text in enumerate(scenario.conditions, 1):
+            tree.append(
+                sdo(
+                    "attack-condition",
+                    ident("attack-condition", sid, str(index)),
+                    description=text,
+                    on_true_refs=[action["id"]],
+                )
+            )
+        if not scenario.with_and:
+            continue
+        gate = sdo(
+            "attack-operator",
+            ident("attack-operator", sid, "AND"),
+            operator="AND",
+            effect_refs=[action["id"]],
+        )
+        chain = [
+            sdo(
+                "attack-action",
+                ident("attack-action", sid, f"step-{index}"),
+                name=f"{sid} step {index}: {text}",
+                description=f"The attacker does {text.lower()}.",
+            )
+            for index, text in enumerate(scenario.steps, 1)
+        ]
+        chain.append(
+            sdo(
+                "attack-action",
+                ident("attack-action", sid, "unsafe"),
+                name=f"{sid} unsafe control action: {scenario.unsafe}",
+                description=f"{scenario.unsafe}.",
+            )
+        )
+        for current, following in zip(chain, chain[1:], strict=False):
+            current["effect_refs"] = [following["id"]]
+        chain[-1]["effect_refs"] = [gate["id"]]
+        tree.extend([gate, *chain])
+    targets = {
+        ref
+        for item in tree
+        for key in ("effect_refs", "on_true_refs")
+        for ref in item.get(key) or []
+    }
+    flow = sdo(
+        "attack-flow",
+        ident("attack-flow", "flow"),
+        name=f"{hazard_id}: scenarios that reach the hazard",
+        description=f"Hazard {hazard_id}: {description}",
+        scope="attack-tree",
+        start_refs=[
+            item["id"]
+            for item in tree
+            if item["type"] in ("attack-action", "attack-condition")
+            and item["id"] not in targets
+        ],
+    )
+    return {
+        "type": "bundle",
+        "id": ident("bundle", "bundle"),
+        "objects": [*head, flow, *tree],
+    }
 
 
 def _write_author(output: Path, ids: list[str]) -> None:

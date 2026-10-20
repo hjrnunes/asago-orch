@@ -17,6 +17,11 @@ other column follows the harms: a risk or a hazard sits where the first harm
 that reaches it sits. Both views read that order from one place.
 
 A hazard that no harm names has no card to land on, so neither view shows it.
+
+A developer's hazard disclosure also holds the hazard's attack tree, drawn from
+its Attack Flow file with a button that saves the file. A hazard that sits under
+several harms is drawn in the first card only; the others point at it, so the
+page embeds each file once.
 """
 
 from __future__ import annotations
@@ -28,6 +33,8 @@ from dataclasses import dataclass
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import MapColumn, MapLink, MapNode, Markup
+from asago_orch.reporting.attack_flow import flow_tree
+from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Risk
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults
@@ -44,6 +51,8 @@ KINDS = {
 }
 # Tests listed open under a hazard (or a harm); the rest fold behind "Show n more".
 OPEN_TESTS = 3
+# What a hazard says when the run has no Attack Flow file for it.
+NO_ATTACK_FLOW = "No Attack Flow file in this run"
 # Detector outcomes -> badge status and text.
 OUTCOMES = {
     "detected": ("fail", "Detected"),
@@ -399,7 +408,8 @@ def harm_cards(
     Each card holds the harm, its policy risks with their tags, how it can
     happen (each hazard in words) and the tests under each hazard. Tests link
     to ``test_href(scenario_id)``. A developer with *results* sees a result
-    badge on each test; no reader sees results change the order.
+    badge on each test, and every developer sees each hazard's attack tree; no
+    reader sees results change the order.
     """
 
     _check_audience(audience)
@@ -408,8 +418,9 @@ def harm_cards(
         return _note("No harms were recorded for this run.")
     shown = results if audience == DEVELOPER else None
     lines = _TestLines(backbone, test_href, shown)
+    trees = _HazardTrees(backbone) if audience == DEVELOPER else None
     anchors = _hazard_anchors(views)
-    cards = [_card(view, backbone.has_hazards, anchors, lines) for view in views]
+    cards = [_card(view, backbone.has_hazards, anchors, lines, trees) for view in views]
     return kit.join([*([_note(RESULTS_LABEL)] if shown else []), *cards])
 
 
@@ -437,6 +448,7 @@ def _card(
     has_hazards: bool,
     anchors: dict[tuple[str, str], str],
     lines: _TestLines,
+    trees: _HazardTrees | None,
 ) -> Markup:
     harm = view.harm
     summary = kit.join(
@@ -449,7 +461,7 @@ def _card(
         ]
     )
     if has_hazards:
-        body = _hazards(view, anchors, lines)
+        body = _hazards(view, anchors, lines, trees)
     else:
         body = kit.join(
             [
@@ -493,7 +505,10 @@ def _policy_risks(view: _HarmView) -> Markup:
 
 
 def _hazards(
-    view: _HarmView, anchors: dict[tuple[str, str], str], lines: _TestLines
+    view: _HarmView,
+    anchors: dict[tuple[str, str], str],
+    lines: _TestLines,
+    trees: _HazardTrees | None,
 ) -> Markup:
     heading = Markup("<h3>How it can happen</h3>")
     if not view.hazards:
@@ -514,12 +529,63 @@ def _hazards(
             ]
         )
         body = lines.block(tests, anchor, "No tests for this hazard.")
+        if trees is not None:
+            body = kit.join([body, trees.block(hazard, anchor)])
         disclosures.append(
             kit.disclosure(summary, body, id=anchor, open=True, level="hazard")
         )
     shared = _overlap(_distinct(h.scenario_ids) for h in view.hazards)
     note = [_note(_overlap_note(shared))] if shared else []
     return kit.join([heading, *disclosures, *note])
+
+
+class _HazardTrees:
+    """Draws the attack tree of each hazard disclosure, once per hazard."""
+
+    def __init__(self, backbone: Backbone) -> None:
+        self._backbone = backbone
+        # Diagram id -> the id of the disclosure that holds it.
+        self._drawn: dict[str, str] = {}
+
+    def block(self, hazard: Hazard, anchor: str) -> Markup:
+        """Return the tree of *hazard*, or the sentence that says why there is none.
+
+        The tree sits in a folded disclosure with a button that saves the
+        hazard's Attack Flow file. A hazard already drawn in an earlier card is
+        pointed at, not drawn again. A file that cannot be drawn is a note: the
+        rest of the page is unaffected.
+        """
+
+        bundle = self._backbone.attack_flow(hazard.hazard_id)
+        if bundle is None:
+            return _note(NO_ATTACK_FLOW + ".")
+        stem = _safe(hazard.hazard_id)
+        tree_id = f"tree-{stem}"
+        earlier = self._drawn.get(tree_id)
+        if earlier is not None:
+            return Markup(
+                '<p class="muted small">The attack tree of '
+                f"{kit.esc(hazard.hazard_id)} is "
+                f'<a href="#{kit.esc(earlier)}">in its first card</a>.</p>'
+            )
+        try:
+            diagram = kit.and_or_diagram(
+                flow_tree(bundle),
+                id=tree_id,
+                label=f"Attack tree of hazard {hazard.hazard_id}",
+                embedded=bundle,
+                embedded_name=f"{stem}.json",
+            )
+        except (ReportError, kit.KitError) as error:
+            return _note(
+                f"The Attack Flow file of {hazard.hazard_id} could not be drawn: "
+                f"{error}"
+            )
+        holder = f"attack-{anchor}"
+        self._drawn[tree_id] = holder
+        return kit.disclosure(
+            "Attack tree", diagram, id=holder, mini=True, level="tree"
+        )
 
 
 class _TestLines:

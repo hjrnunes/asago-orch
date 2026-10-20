@@ -452,24 +452,25 @@ def test_a_trace_shows_its_sections_in_order(
     )
 
 
-def test_the_slots_that_nothing_fills_leave_no_trace_of_themselves(
+def test_the_slot_that_nothing_fills_leaves_no_trace_of_itself(
     tmp_path: Path,
 ) -> None:
     backbone = _tree(tmp_path)
 
     trace = scenario_trace(backbone.scenarios["SCN-001"], backbone, None, in_run=True)
 
-    # The tool bundles slot is filled (SCN-001 has a Garak bundle); the attack
-    # tree and the validation slots are not.
+    # The attack tree and the tool bundles slots are filled (SCN-001 has a
+    # branch in H-1's file and a Garak bundle); the validation slot is not.
     assert _parts(trace) == [
         "lineage",
         "narrative",
         "gherkin",
+        "attack-tree",
         "package",
         "bundles",
         "files",
     ]
-    for words in ("Attack tree", "Validation", "placeholder"):
+    for words in ("Validation", "placeholder"):
         assert words.lower() not in trace.lower()
 
 
