@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import html
+import json
 import re
 from typing import Any
 
@@ -128,6 +129,25 @@ def _score() -> dict[str, Any]:
             "record_fact_refs": 3,
         },
     }
+
+
+def test_the_page_is_the_same_rendered_from_memory_or_from_score_json() -> None:
+    score = _score()
+    # Counts kept in the order the scorer found them, which is not key order.
+    score["condition_grounding"].update(
+        with_condition=3,
+        with_condition_share=0.75,
+        record_selection={"by_id": 2, "all": 1},
+        condition_check={"violated": 1, "satisfied": 2},
+        comparison_kinds={"not_called": 1, "equals": 2},
+        operand_sources={"state": 2, "literal": 1},
+        path_recheck={"checked": 5, "unresolved": 1, "scenarios_with_unresolved": 1},
+    )
+    stored = json.loads(json.dumps(score, indent=2, sort_keys=True, default=str))
+
+    assert render_score_page(score, engineering_href=ENGINEERING) == render_score_page(
+        stored, engineering_href=ENGINEERING
+    )
 
 
 def test_the_page_carries_the_benchmark_answers_banner_in_its_header() -> None:
@@ -303,7 +323,7 @@ def test_grounding_rows_with_a_condition_section_add_the_condition_measures() ->
     rows = dict(grounding_rows(report))
 
     assert rows["With discriminating condition"] == "3 (75%)"
-    assert rows["Record selection"] == "by_id 2, all 1"
+    assert rows["Record selection"] == "all 1, by_id 2"
     assert rows["State paths unresolved (orch re-check)"] == "1 of 5 in 1 scenario(s)"
 
 

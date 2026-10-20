@@ -129,10 +129,29 @@ def _overview(
         kit.join(
             [
                 _run_facts(run),
+                _unreadable(backbone),
                 stage_strip(run, backbone.stage_summaries, linked=in_run),
                 _headline(backbone),
                 _notes(backbone, results, run),
             ]
+        ),
+    )
+
+
+def _unreadable(backbone: Backbone) -> Markup:
+    """Warn about the files the report could not read and so treated as absent."""
+
+    if not backbone.unreadable:
+        return Markup("")
+    names = kit.join(
+        Markup(f"<li><code>{kit.esc(name)}</code></li>") for name in backbone.unreadable
+    )
+    return kit.callout(
+        "warning",
+        f"{count_noun(len(backbone.unreadable), 'file')} could not be read",
+        Markup(
+            "<p>The report treats each as missing, so the counts and panels "
+            f"below leave out what it holds.</p><ul>{names}</ul>"
         ),
     )
 

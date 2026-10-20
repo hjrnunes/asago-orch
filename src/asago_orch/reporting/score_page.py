@@ -142,7 +142,8 @@ def _recovery(by_class: Mapping[str, Mapping[str, Any]]) -> Markup:
         "<p>Counts are per class over scored cases; there is no combined recall. "
         "Variant and capability cases show a status but are not counted.</p>"
     )
-    return Markup(note + kit.join(_class_row(name, c) for name, c in by_class.items()))
+    rows = (_class_row(name, by_class[name]) for name in sorted(by_class))
+    return Markup(note + kit.join(rows))
 
 
 def _class_row(name: str, counts: Mapping[str, Any]) -> Markup:
@@ -554,7 +555,7 @@ def _funnel(score: Mapping[str, Any]) -> Markup:
 
 
 def _tally_line(label: str, tally: Mapping[str, int]) -> Markup:
-    listed = ", ".join(f"{key} {value}" for key, value in tally.items()) or "none"
+    listed = _counts(tally) or "none"
     return Markup(f"<p>{kit.esc(label)}: {kit.esc(listed)}.</p>")
 
 
@@ -617,7 +618,13 @@ def _share(value: float | None) -> str:
 
 
 def _counts(values: Mapping[str, int]) -> str:
-    return ", ".join(f"{key} {count}" for key, count in values.items())
+    """Return ``key count`` pairs in key order, as ``score.json`` stores them.
+
+    Sorting makes a page rendered from the score in memory and one rendered
+    later from ``score.json`` (written with sorted keys) the same bytes.
+    """
+
+    return ", ".join(f"{key} {values[key]}" for key in sorted(values))
 
 
 def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
