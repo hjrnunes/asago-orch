@@ -47,15 +47,20 @@ def test_default_config_path_points_at_the_shipped_file() -> None:
 
 
 def test_repository_paths_resolve_outside_this_checkout(config: ProjectsConfig) -> None:
-    producer = config.repository("producer")
-    consumer = config.repository("consumer")
-    target = config.repository("target")
-    assert producer.path.name == "asago-scenario-generator"
-    assert consumer.path.name == "asago-artifact-generator"
-    assert target.path.name == "mini-agents"
-    # The three orchestrated repositories live outside asago-orch.
-    assert not str(producer.path).startswith(str(REPO_ROOT))
-    assert not str(target.path).startswith(str(REPO_ROOT))
+    default_config = load_config(REPO_ROOT / "config" / "projects.yaml", overrides={})
+    repositories = {
+        "producer": ("asago-scenario-generator", "ASAGO_ORCH_PRODUCER"),
+        "consumer": ("asago-artifact-generator", "ASAGO_ORCH_CONSUMER"),
+        "target": ("mini-agents", "ASAGO_ORCH_TARGET"),
+    }
+
+    for key, (default_name, override_env) in repositories.items():
+        assert default_config.repository(key).path.name == default_name
+
+        repository_path = config.repository(key).path.resolve()
+        assert not repository_path.is_relative_to(REPO_ROOT.resolve())
+        if override := os.environ.get(override_env):
+            assert repository_path == Path(override).resolve()
 
 
 def test_every_declared_repository_exists_on_this_machine(
