@@ -25,12 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.pins import sha256_file
-from asago_orch.qualification.midojo_entry import (
-    MIDOJO_BASE,
-    midojo_compile_options,
-)
-from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
+from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _setting
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.record import RunRecord
@@ -114,8 +109,8 @@ class AdaptRunner(StageDefaults):
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return each selected tool's configured adapter.
 
-        A MiDojo selection adds the digest of the target's MiDojo base file,
-        which its compile reads.
+        A tool's entry may add inputs of its own (MiDojo adds the digest of
+        the target's MiDojo base file, which its compile reads).
         """
 
         selection = self._selection()
@@ -124,8 +119,10 @@ class AdaptRunner(StageDefaults):
                 key: {"adapter": self.config.tools[key].adapter} for key in selection
             }
         }
-        if MIDOJO in selection:
-            inputs["midojo_base_sha256"] = self._midojo_base_digest()
+        for key in selection:
+            extra = self._hooks(key).fingerprint_inputs
+            if extra is not None:
+                inputs.update(extra(self._target_root()))
         if self.scenarios:
             inputs["scenarios"] = list(self.scenarios)
         return inputs
@@ -194,32 +191,25 @@ class AdaptRunner(StageDefaults):
             raise ConfigError("adapt requires a tool: name one with --tool")
         for key in tools:
             self.config.adapter_tool(key)
-        if MIDOJO in tools and self.target_bundle is None:
-            raise ConfigError("midojo adapt needs a target")
+            if self._hooks(key).needs_target and self.target_bundle is None:
+                raise ConfigError(f"{key} adapt needs a target")
         return tools
+
+    def _hooks(self, tool: str) -> AdaptHooks:
+        return adapt_hooks(tool, self.config.tools[tool].entry or None)
 
     def _argv(self, tool: str, package: Path, out: Path) -> tuple[str, ...]:
         adapter = self.config.adapter_for(tool)
         argv = (str(adapter), "compile", str(package), "--out", str(out))
-        if tool != MIDOJO:
+        options = self._hooks(tool).compile_options
+        if options is None:
             return argv
-        assert self.target_bundle is not None  # _selection refused a missing one
-        return (
-            *argv,
-            *midojo_compile_options(self._target_root(), self.target_bundle.key),
-        )
+        if self.target_bundle is None:
+            raise ConfigError(f"{tool} adapt needs a target")
+        return (*argv, *options(self._target_root(), self.target_bundle.key))
 
     def _target_root(self) -> Path:
         return self.config.repository("target").path
-
-    def _midojo_base_digest(self) -> str:
-        base = self._target_root() / MIDOJO_BASE
-        try:
-            return sha256_file(base)
-        except OSError as error:
-            raise ConfigError(
-                f"midojo adapt cannot read the target's MiDojo base {base}: {error}"
-            ) from None
 
     def _adapt(
         self,

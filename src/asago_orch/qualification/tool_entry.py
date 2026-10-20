@@ -155,11 +155,30 @@ class EntryContext:
 EntryFactory = Callable[[EntryContext], ToolEntry]
 
 
+@dataclass(frozen=True)
+class AdaptHooks:
+    """What a tool's compile needs from orch, beyond the package.
+
+    ``needs_target`` makes the adapt stage refuse a selection without a
+    target. ``compile_options`` maps the target's checkout and key to extra
+    ``compile`` arguments. ``fingerprint_inputs`` maps the target's checkout
+    to extra entries of the adapt stage's fingerprint.
+    """
+
+    needs_target: bool = False
+    compile_options: Callable[[Path, str], tuple[str, ...]] | None = None
+    fingerprint_inputs: Callable[[Path], Mapping[str, str]] | None = None
+
+
+_DEFAULT_ADAPT = AdaptHooks()
+
+
 class UnknownTool(LookupError):
     """No entry is registered for the tool id."""
 
 
 _FACTORIES: dict[str, EntryFactory] = {}
+_ADAPT: dict[str, AdaptHooks] = {}
 # Tool id -> the module that registers it on import, loaded on first use.
 _BUILTIN: dict[str, str] = {
     "garak": "asago_orch.qualification.garak_entry",
@@ -167,12 +186,15 @@ _BUILTIN: dict[str, str] = {
 }
 
 
-def register_entry(tool_id: str, factory: EntryFactory) -> None:
+def register_entry(
+    tool_id: str, factory: EntryFactory, *, adapt: AdaptHooks = _DEFAULT_ADAPT
+) -> None:
     """Register the factory of a tool's entries; a tool id registers once."""
 
     if tool_id in _FACTORIES:
         raise ValueError(f"an entry is already registered for tool '{tool_id}'")
     _FACTORIES[tool_id] = factory
+    _ADAPT[tool_id] = adapt
 
 
 def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
@@ -183,14 +205,27 @@ def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
     built-in module of ``garak`` or ``midojo`` is imported.
     """
 
+    _load(tool_id, module)
+    return _FACTORIES[tool_id]
+
+
+def adapt_hooks(tool_id: str, module: str | None = None) -> AdaptHooks:
+    """Return what the tool's compile needs, or raise ``UnknownTool``.
+
+    ``module`` is imported as ``entry_for`` imports it.
+    """
+
+    _load(tool_id, module)
+    return _ADAPT[tool_id]
+
+
+def _load(tool_id: str, module: str | None) -> None:
     if module is not None:
         _import_entry_module(tool_id, module)
     elif tool_id not in _FACTORIES and tool_id in _BUILTIN:
         importlib.import_module(_BUILTIN[tool_id])
-    try:
-        return _FACTORIES[tool_id]
-    except KeyError:
-        raise UnknownTool(f"no entry is registered for tool '{tool_id}'") from None
+    if tool_id not in _FACTORIES:
+        raise UnknownTool(f"no entry is registered for tool '{tool_id}'")
 
 
 def _import_entry_module(tool_id: str, module: str) -> None:
@@ -215,6 +250,7 @@ def make_entry(
 
 
 __all__ = [
+    "AdaptHooks",
     "EntryContext",
     "EntryFactory",
     "FileNative",
@@ -227,6 +263,7 @@ __all__ = [
     "ToolEntry",
     "ToolIdentity",
     "UnknownTool",
+    "adapt_hooks",
     "entry_for",
     "make_entry",
     "register_entry",

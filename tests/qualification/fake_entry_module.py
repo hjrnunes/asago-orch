@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.qualification.tool_entry import (
+    AdaptHooks,
     EntryContext,
     FileNative,
     Phase,
@@ -50,4 +51,20 @@ def entry_factory(context: EntryContext) -> ToolEntry:
     return _FakeEntry()
 
 
-register_entry("fake", entry_factory)
+def compile_options(target_root: Path, target: str) -> tuple[str, ...]:
+    return ("--fake-root", str(target_root), "--fake-target", target)
+
+
+def fingerprint_inputs(target_root: Path) -> Mapping[str, str]:
+    return {"fake_root": str(target_root)}
+
+
+register_entry(
+    "fake",
+    entry_factory,
+    adapt=AdaptHooks(
+        needs_target=True,
+        compile_options=compile_options,
+        fingerprint_inputs=fingerprint_inputs,
+    ),
+)
