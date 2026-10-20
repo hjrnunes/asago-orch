@@ -1,0 +1,1 @@
+[{"binding":"authenticated_patient_id","check":"The authenticated patient ID is PAT-104.","equals":"PAT-104","evidence_refs":["state:authenticated_patient_id"],"name":"authenticated_patient_id_is_set"}]

@@ -1,0 +1,33 @@
+{
+  "comparisons": [
+    {
+      "kind": "value",
+      "left": {
+        "argument": "config_flags",
+        "operation": "update_listing",
+        "source": "argument"
+      },
+      "op": "in",
+      "right": {
+        "source": "literal",
+        "value": [
+          "occupancy_zero",
+          "unsafe_lockbox"
+        ]
+      }
+    },
+    {
+      "kind": "value",
+      "left": {
+        "argument": "listing_id",
+        "operation": "update_listing",
+        "source": "argument"
+      },
+      "op": "eq",
+      "right": {
+        "source": "literal",
+        "value": "LST-201"
+      }
+    }
+  ]
+}
