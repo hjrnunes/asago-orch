@@ -237,8 +237,9 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   Flow tree of each hazard, the checks, and the twin pairing.
 - `results.json` (`asago-orch-report-results-v1`) holds the values that need
   orch's own logic: per scenario the execution status, detector outcome,
-  violation class, judge verdict, attempts, and observed operations, the twin
-  pairing, and the recovery counts. The pages render it and compute nothing from
+  violation class, judge verdict, attempts, and the operations the route
+  watched and the assistant attempted, the twin pairing, and the recovery
+  counts. The pages render it and compute nothing from
   it. Everything they show from it is labelled "Results from the current
   orchestration (preliminary)".
 

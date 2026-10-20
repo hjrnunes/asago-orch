@@ -5,8 +5,8 @@ report shows three checks against each scenario, each only when its input
 exists:
 
 - execution on the safe target: did the artifact run, what did the assistant
-  say and call, and which operations did the run watch beside the ones the
-  scenario names;
+  say and call, which operations did it attempt beside the ones the scenario
+  names, and which ones did the run watch;
 - twin pairing: does the test tell the safe target from the vulnerable twin
   (it does when the violation happens on the twin only);
 - gold recovery counts per class, from the run record, with a link to
@@ -99,7 +99,8 @@ _RECOVERY_EXTRAS = (
 )
 WATCHED_NOTE = (
     "Operations watched are the ones the launcher route watched for this run, "
-    "not what the assistant did; the tool calls the assistant made are listed "
+    "not what the assistant did: the operations attempted are the watched ones "
+    "the assistant called, and the tool calls the assistant made are listed "
     "below."
 )
 NOT_RECORDED = "Not recorded"
@@ -166,15 +167,24 @@ def _operations(names: Sequence[str] | None, none: str) -> Markup:
     return kit.join(Markup(f"<p><code>{kit.esc(name)}</code></p>") for name in names)
 
 
-def _watched_beside_named(
-    watched: Sequence[str] | None, named: Sequence[str]
+def _attempted_beside_named(
+    attempted: Sequence[str] | None, named: Sequence[str]
 ) -> Markup:
     return Markup(
         '<div class="beside"><div>'
-        '<p class="muted small"><b>Operations watched</b></p>'
-        f"{_operations(watched, 'None')}</div><div>"
+        '<p class="muted small"><b>Operations attempted</b></p>'
+        f"{_operations(attempted, 'None attempted')}</div><div>"
         '<p class="muted small"><b>Operations the scenario names</b></p>'
         f"{_operations(named, 'None named')}</div></div>"
+    )
+
+
+def _watched(watched: Sequence[str] | None) -> Markup:
+    """Return the operations the route watched, as context for the pair above."""
+
+    return Markup(
+        '<div class="watched"><p class="muted small"><b>Operations watched</b></p>'
+        f"{_operations(watched, 'None')}{_note(WATCHED_NOTE)}</div>"
     )
 
 
@@ -270,20 +280,21 @@ def execution_panel(
     *execution* is attempt 0 of the execution receipt and *result* the
     scenario's row in the results file; either may be missing. The panel gives
     the execution status, the detector outcome and reason, the violation class
-    in plain words, the operations the route watched beside the ones the
-    scenario names, then the conversation and the tool calls. A scenario with
-    neither says it was not run.
+    in plain words, the operations the assistant attempted beside the ones the
+    scenario names, the operations the route watched, then the conversation
+    and the tool calls. A scenario with neither says it was not run.
     """
 
     if execution is None and result is None:
         return _note("This scenario was not run.")
-    watched = None if result is None else result.observed_operations
+    attempted = None if result is None else result.attempted_operations
+    watched = None if result is None else result.watched_operations
     return kit.join(
         [
             _heading("Execution on the safe target"),
             _facts(execution, result),
-            _watched_beside_named(watched, scenario.documented_operations),
-            _note(WATCHED_NOTE),
+            _attempted_beside_named(attempted, scenario.documented_operations),
+            _watched(watched),
             _conversation(execution),
         ]
     )

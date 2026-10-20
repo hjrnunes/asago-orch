@@ -535,7 +535,7 @@ keys:
 | Key | Content |
 | --- | --- |
 | `schema`, `run_id`, `target`, `tool` | Identity. `tool` joins several tools in recorded order. |
-| `scenarios` | One entry per package `execute` left a receipt for: `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `observed_operations`, `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
+| `scenarios` | One entry per package `execute` left a receipt for: `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
 | `twin` | `null`, or `{twin_run, pairs}` with the pairing cell, reasons, and the twin's outcome, violation class, and execution status per scenario. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
 

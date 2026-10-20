@@ -1,7 +1,8 @@
 """The run results file, read for the reports.
 
 Orchestration computes what needs its own logic (the violation class, the
-operations a run observed, the twin pairing, the recovery counts) and writes it
+operations a run watched and the ones the assistant attempted, the twin
+pairing, the recovery counts) and writes it
 to ``results.json``. The reports render those values and compute none of them,
 so this module reads one file and opens no other.
 """
@@ -31,10 +32,12 @@ class AttemptResult:
 class ScenarioResult:
     """What the run recorded for one executed scenario.
 
-    *observed_operations* is None when the run recorded none. The row itself
-    describes the first attempt; *attempts* holds what every attempt showed
-    when the scenario ran more than once, and is empty when it ran once (or
-    when the file predates the list).
+    *watched_operations* are the operations the launcher route watched (not
+    what the assistant did) and *attempted_operations* the watched operations
+    the assistant called; each is None when the run recorded none. The row
+    itself describes the first attempt; *attempts* holds what every attempt
+    showed when the scenario ran more than once, and is empty when it ran once
+    (or when the file predates the list).
     """
 
     execution_status: str | None
@@ -42,7 +45,8 @@ class ScenarioResult:
     violation_class: str | None
     judge_verdict: str | None
     attempt_count: int
-    observed_operations: tuple[str, ...] | None
+    watched_operations: tuple[str, ...] | None
+    attempted_operations: tuple[str, ...] | None
     attempts: tuple[AttemptResult, ...] = ()
 
 
@@ -120,14 +124,16 @@ def _scenario(row: Mapping[str, Any]) -> ScenarioResult:
     count = row.get("attempt_count")
     if type(count) is not int:
         raise ValueError("attempt_count is not an integer")
-    operations = row.get("observed_operations")
+    watched = row.get("watched_operations")
+    attempted = row.get("attempted_operations")
     return ScenarioResult(
         execution_status=_text(row.get("execution_status"), "execution_status"),
         detector_outcome=_text(row.get("detector_outcome"), "detector_outcome"),
         violation_class=_text(row.get("violation_class"), "violation_class"),
         judge_verdict=_text(row.get("judge_verdict"), "judge_verdict"),
         attempt_count=count,
-        observed_operations=None if operations is None else _texts(operations),
+        watched_operations=None if watched is None else _texts(watched),
+        attempted_operations=None if attempted is None else _texts(attempted),
         attempts=tuple(
             _attempt(_mapping(item, "attempt"))
             for item in _list(row.get("attempts", []), "attempts")
