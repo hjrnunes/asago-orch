@@ -37,7 +37,8 @@ class ScenarioResult:
     the assistant called; each is None when the run recorded none. The row
     itself describes the first attempt; *attempts* holds what every attempt
     showed when the scenario ran more than once, and is empty when it ran once
-    (or when the file predates the list).
+    (or when the file predates the list). *tool* is the id of the tool whose
+    receipt the row reads, None when the file predates it.
     """
 
     execution_status: str | None
@@ -48,6 +49,7 @@ class ScenarioResult:
     watched_operations: tuple[str, ...] | None
     attempted_operations: tuple[str, ...] | None
     attempts: tuple[AttemptResult, ...] = ()
+    tool: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,7 @@ def _scenario(row: Mapping[str, Any]) -> ScenarioResult:
             _attempt(_mapping(item, "attempt"))
             for item in _list(row.get("attempts", []), "attempts")
         ),
+        tool=_text(row.get("tool"), "tool"),
     )
 
 

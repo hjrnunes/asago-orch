@@ -23,7 +23,13 @@ from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Scenario
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults, ScenarioResult
-from asago_orch.reporting.views.backbone import KINDS, NOT_RUN, OUTCOMES, tool_name
+from asago_orch.reporting.views.backbone import (
+    KINDS,
+    NOT_RUN,
+    OUTCOMES,
+    tool_name,
+    worst_outcome,
+)
 from asago_orch.reporting.views.funnels import NO_AUTHORING_RECORD
 
 TABLE_ID = "scenario-table"
@@ -152,7 +158,7 @@ def _tool_label(facet: str) -> str:
 def _outcome(row: ScenarioResult | None) -> tuple[str, str, str]:
     """Return a result row's facet value, badge status and text."""
 
-    outcome = None if row is None else row.detector_outcome
+    outcome = worst_outcome(row)
     if outcome in NOT_RUN:
         return "not_run", "skip", "Not run"
     status, text = OUTCOMES.get(outcome or "", ("unknown", outcome or ""))

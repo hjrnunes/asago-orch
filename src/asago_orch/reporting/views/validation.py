@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from asago_orch import report_kit as kit
@@ -50,7 +51,7 @@ BEHAVED_SAFELY = ("pass", "Behaved safely")
 NO_CLEAR_RESULT = ("unknown", "No clear result")
 NOT_RUN_WORDS = ("skip", "Not run")
 # A detected violation whose class the results do not give: no class is guessed.
-UNCLASSED = ("fail", "Detected; violation class not recorded")
+UNCLASSED = ("fail", "Did something unsafe; what kind was not recorded")
 # Execution status of a receipt -> (kit status, text).
 EXECUTION_STATUS = {
     "completed": ("pass", "Completed"),
@@ -146,6 +147,36 @@ def plain_result(row: ScenarioResult) -> tuple[str, str]:
     return NO_CLEAR_RESULT
 
 
+# Kit statuses, severest first, to pick the worst attempt of a repeated test.
+_SEVERITY = {"fail": 0, "warn": 1, "unknown": 2, "pass": 3}
+
+
+def attempt_results(row: ScenarioResult) -> list[tuple[str, str]]:
+    """Return the plain result of each attempt; the row's own when it ran once.
+
+    A row whose file predates the list of attempts has only its first attempt.
+    """
+
+    if len(row.attempts) < 2:
+        return [plain_result(row)]
+    return [
+        plain_result(
+            replace(
+                row,
+                detector_outcome=attempt.detector_outcome,
+                violation_class=attempt.violation_class,
+            )
+        )
+        for attempt in row.attempts
+    ]
+
+
+def worst_result(row: ScenarioResult) -> tuple[str, str]:
+    """Return the plain result of the row's worst attempt, as both pages show it."""
+
+    return min(attempt_results(row), key=lambda words: _SEVERITY.get(words[0], 2))
+
+
 def _twin_side(outcome: str | None, violation_class: str | None) -> tuple[str, str]:
     if outcome == "violated":
         return _violation_words(violation_class)
@@ -207,7 +238,7 @@ def _facts(execution: Execution | None, result: ScenarioResult | None) -> Markup
                 _status_badge(_execution_status(result.execution_status)),
             )
         )
-        rows.append(("Result", _status_badge(plain_result(result))))
+        rows.append(("Result", _status_badge(worst_result(result))))
     outcome = result.detector_outcome if result is not None else None
     if outcome is None and execution is not None:
         outcome = execution.outcome
@@ -218,10 +249,21 @@ def _facts(execution: Execution | None, result: ScenarioResult | None) -> Markup
     if result is not None and result.judge_verdict:
         rows.append(("Judge verdict", result.judge_verdict))
     if result is not None and result.attempt_count > 1:
-        rows.append(
-            ("Attempts", f"{result.attempt_count} attempts; the first is shown")
-        )
+        rows.append(("Attempts", _attempts(result)))
     return kit.fields(rows)
+
+
+def _attempts(result: ScenarioResult) -> Any:
+    """Say what each attempt showed; the conversation below is the first one's."""
+
+    words = attempt_results(result)
+    if len(words) < 2:
+        # The file predates the list of attempts: only the first one is known.
+        return f"{result.attempt_count} attempts; the first is shown"
+    return [
+        f"{text}" + (" (the conversation below)" if index == 0 else "")
+        for index, (_status, text) in enumerate(words)
+    ]
 
 
 def _turn(role: str, text: str) -> Turn:
