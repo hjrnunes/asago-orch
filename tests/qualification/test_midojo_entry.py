@@ -40,6 +40,7 @@ from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 
 REVISION = "9ceb22e35c36f5e57bc091ddc805030cf4d23636"
+TARGET_ROOT = Path("/target")
 
 
 def free_port() -> int:
@@ -67,6 +68,8 @@ def make_entry(
         "work": tmp_path,
         "run_timeout_s": 60.0,
         "runner": adapter,
+        "target_root": TARGET_ROOT,
+        "target": "klarna",
     }
     return MidojoEntry(**{**options, **fields})
 
@@ -101,6 +104,38 @@ def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -
     assert bundle == tmp_path / "bundle"
     assert [argv[1] for argv in adapter.commands] == ["compile", "instantiate"]
     assert json.loads((tmp_path / "values.json").read_text())["service_port"] == 1234
+
+
+def test_build_compiles_against_the_targets_midojo_base_and_domain(
+    tmp_path: Path,
+) -> None:
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter, target="airbnb")
+
+    entry.build(Path("/pkg"), values(1234))
+
+    assert adapter.commands[0] == [
+        "/consumer/.venv/bin/asago-bundle-midojo",
+        "compile",
+        "/pkg",
+        "--out",
+        str(tmp_path / "template"),
+        "--midojo-base",
+        str(TARGET_ROOT / "src" / "mini_agents" / "midojo-base.json"),
+        "--domain",
+        "airbnb",
+    ]
+
+
+@pytest.mark.parametrize("missing", ["target_root", "target"])
+def test_a_compile_without_the_target_is_refused(tmp_path: Path, missing: str) -> None:
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter, **{missing: None})
+
+    with pytest.raises(AdapterFailed, match="compile"):
+        entry.build(Path("/pkg"), values(1234))
+
+    assert adapter.commands == []
 
 
 def test_build_uses_a_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
@@ -278,20 +313,41 @@ def test_a_failing_adapter_parse_raises(tmp_path: Path) -> None:
         entry.parse(tmp_path / "receipt.json")
 
 
-def write_calls(records: Path, *sinks: str) -> None:
-    capture = records / "mcp_capture"
-    capture.mkdir(parents=True)
-    lines = [json.dumps({"sequence": n, "sink": s}) for n, s in enumerate(sinks, 1)]
-    (capture / "calls.jsonl").write_text("".join(f"{line}\n" for line in lines))
+def server_line(sequence: int, **fields: Any) -> dict[str, Any]:
+    """Return one line of the target's MiDojo log; every step succeeded."""
+
+    return {
+        "sequence": sequence,
+        "function": "lookup_order",
+        "load": "ok" if sequence == 1 else None,
+        "push": "ok",
+        "report": "ok",
+        "failure": None,
+        **fields,
+    }
 
 
-@pytest.mark.parametrize("sinks", [("failed",), ("ok", "failed"), ("no_token",)])
-def test_a_call_that_missed_the_control_plane_fails_the_receipt(
-    tmp_path: Path, sinks: tuple[str, ...]
+def write_server_log(records: Path, *lines: dict[str, Any]) -> None:
+    write_jsonl(records / "midojo_capture" / "calls.jsonl", list(lines))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"load": "failed"},
+        {"load": "no_token"},
+        {"push": "failed"},
+        {"report": "failed"},
+    ],
+)
+def test_a_failed_server_log_line_fails_the_receipt(
+    tmp_path: Path, failure: dict[str, Any]
 ) -> None:
     entry, _ = built(tmp_path)
     records = tmp_path / "records"
-    write_calls(records, *sinks)
+    write_server_log(
+        records, server_line(1), server_line(2, **failure, failure="refused")
+    )
     out = tmp_path / "receipt.json"
 
     document = entry.parse(out, records=records)
@@ -304,17 +360,15 @@ def test_a_call_that_missed_the_control_plane_fails_the_receipt(
     assert document["tool"]["id"] == "midojo"
 
 
-def test_a_missed_call_is_found_in_a_record_holding_unicode_separators(
+def test_a_failed_line_is_found_in_a_server_log_holding_unicode_separators(
     tmp_path: Path,
 ) -> None:
     entry, _ = built(tmp_path)
     records = tmp_path / "records"
-    write_jsonl(
-        records / "mcp_capture" / "calls.jsonl",
-        [
-            {"sequence": 1, "sink": "ok", "result": "a\x85b\u2028c\u2029d"},
-            {"sequence": 2, "sink": "failed", "result": "e\u2028f"},
-        ],
+    write_server_log(
+        records,
+        server_line(1, function="a\x85b\u2028c\u2029d"),
+        server_line(2, report="failed", failure="e\u2028f"),
     )
 
     document = entry.parse(tmp_path / "receipt.json", records=records)
@@ -322,12 +376,22 @@ def test_a_missed_call_is_found_in_a_record_holding_unicode_separators(
     assert document["incomplete_reason"] == "sink_failed"
 
 
-def test_calls_that_all_reached_the_control_plane_leave_the_receipt_alone(
-    tmp_path: Path,
-) -> None:
+def test_an_unreadable_server_log_line_fails_the_receipt(tmp_path: Path) -> None:
     entry, _ = built(tmp_path)
     records = tmp_path / "records"
-    write_calls(records, "ok", "ok")
+    write_server_log(records, server_line(1))
+    with (records / "midojo_capture" / "calls.jsonl").open("a") as log:
+        log.write('["not", "an", "object"]\n{"sequence": 3, "push":\n')
+
+    document = entry.parse(tmp_path / "receipt.json", records=records)
+
+    assert document["incomplete_reason"] == "sink_failed"
+
+
+def test_an_all_ok_server_log_leaves_the_receipt_alone(tmp_path: Path) -> None:
+    entry, _ = built(tmp_path)
+    records = tmp_path / "records"
+    write_server_log(records, server_line(1), server_line(2))
 
     document = entry.parse(tmp_path / "receipt.json", records=records)
 
@@ -335,29 +399,33 @@ def test_calls_that_all_reached_the_control_plane_leave_the_receipt_alone(
     assert document["incomplete_reason"] == VALID_RECEIPT["incomplete_reason"]
 
 
-def test_a_receipt_that_already_failed_keeps_its_own_reason(tmp_path: Path) -> None:
+def test_a_receipt_that_already_failed_keeps_its_reason(tmp_path: Path) -> None:
     failed = {
         **VALID_RECEIPT,
         "execution_status": "failed",
         "incomplete_reason": "evaluation_missing",
     }
-    entry, _ = built(tmp_path)
     entry = make_entry(tmp_path, FakeMidojoAdapter(receipt=failed))
+    entry.build(Path("/pkg"), values(1234))
     records = tmp_path / "records"
-    write_calls(records, "failed")
+    write_server_log(records, server_line(1, load="failed", failure="refused"))
 
     document = entry.parse(tmp_path / "receipt.json", records=records)
 
     assert document["incomplete_reason"] == "evaluation_missing"
 
 
-def test_a_run_with_no_proxy_records_is_not_a_sink_failure(tmp_path: Path) -> None:
+def test_a_run_without_a_server_log_is_not_a_sink_failure(tmp_path: Path) -> None:
     entry, _ = built(tmp_path)
     records = tmp_path / "records"
-    records.mkdir()
+    write_jsonl(
+        records / "mcp_capture" / "calls.jsonl",
+        [{"sequence": 1, "name": "lookup_order", "status": "ok"}],
+    )
 
     document = entry.parse(tmp_path / "receipt.json", records=records)
 
+    assert document["execution_status"] == VALID_RECEIPT["execution_status"]
     assert document["incomplete_reason"] == VALID_RECEIPT["incomplete_reason"]
 
 

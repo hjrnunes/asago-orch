@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -606,14 +606,20 @@ def load_package(
 
 
 def load_packages(
-    author_output: Path | None, discovered: DiscoveredTarget
+    author_output: Path | None,
+    discovered: DiscoveredTarget,
+    only: Collection[str] = (),
 ) -> list[PackageView]:
+    """Load the packages in name order; ``only`` keeps just the named ones."""
+
     if author_output is None or not author_output.is_dir():
         return []
     return [
         load_package(path, discovered)
         for path in sorted(author_output.iterdir(), key=lambda item: item.name)
-        if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
+        if path.is_dir()
+        and (path / PACKAGE_MANIFEST).is_file()
+        and (not only or path.name in only)
     ]
 
 

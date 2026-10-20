@@ -107,8 +107,15 @@ class BundleEntry:
             return self.template
         template = self.work / TEMPLATE
         if not (template / BUNDLE_MANIFEST).is_file():
-            self._adapter("compile", str(package), "--out", str(template))
+            self._adapter(
+                "compile", str(package), "--out", str(template), *self.compile_options()
+            )
         return template
+
+    def compile_options(self) -> tuple[str, ...]:
+        """Return the options the adapter's compile takes beyond ``--out``."""
+
+        return ()
 
     def requires(self, package: Path) -> list[str]:
         """Return the value names the package's template requires."""

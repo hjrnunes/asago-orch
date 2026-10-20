@@ -38,7 +38,8 @@ def twin_target_service(
     """Build the safe target command plus exactly one ``--unsafe``.
 
     ``port`` is a free loopback port and has no default: the twin never takes
-    a port of the boundary, which ``gateway_port`` completes.
+    a port of the boundary, which ``gateway_port`` completes. The twin takes
+    no MiDojo reporting: MiDojo items run on the safe target only.
     """
 
     validate_port(port, label=f"{domain} port")

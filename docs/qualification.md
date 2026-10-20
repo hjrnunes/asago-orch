@@ -34,7 +34,7 @@ Every listener the launcher starts binds `127.0.0.1`:
 | Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
 | Twin target | `--host 127.0.0.1` | `select_free_port` |
 | MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | The OS assigns the port at bind, so no race |
-| `midojo-serve` (MiDojo) | `--host 127.0.0.1`, required by `midojo_entry` | `select_free_port`, shared with the sink |
+| `midojo-serve` (MiDojo) | `--host 127.0.0.1`, required by `midojo_entry` | `select_free_port`, shared with the target's `--midojo-url` |
 
 `select_free_port` picks a random port from 20000-32767, below the OS ephemeral
 range (macOS takes outgoing source ports from 49152-65535), and checks each
@@ -54,7 +54,7 @@ of a service adds `asago-orch: restart <n> of <service> on port <port>` to its
 `service.log`. The receipt keeps its shape and records the ports the services
 ended on in `live_dispatch.target`, `live_dispatch.route` and
 `launcher_controls.ports`. The proxy and the capture follow a moved target port.
-`midojo-serve` starts inside the tool run, after the sink and the bundle name
+`midojo-serve` starts inside the tool run, after the target and the bundle name
 its port, so a conflict there is not restarted.
 
 ## Command templates
@@ -315,7 +315,7 @@ above and in the execute item. The launcher's `limits` strings
 `not separately observable`: they describe what the tool and the gateway log
 show, and the relay's rows are the separate count.
 
-### The MiDojo tool and the call sink
+### The MiDojo tool and the reporting target
 
 `midojo` is the second registered tool (`tools.midojo` in
 `config/projects.yaml`; `default_tools` stays `[garak]`). Select it with
@@ -331,6 +331,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `MIDOJO_SOURCE` names a local clone to avoid a network fetch;
   `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON` override the
   paths. The script is idempotent.
+- **Compile.** The adapter compiles a package against the target's MiDojo
+  base file and domain: `asago-bundle-midojo compile <package> --out <dir>
+  --midojo-base <target>/src/mini_agents/midojo-base.json --domain <target>`.
+  `adapt` passes both and needs `--target` for a `midojo` selection
+  (`midojo adapt needs a target` otherwise); its fingerprint adds
+  `midojo_base_sha256`, the base file's digest, for a `midojo` selection
+  only. The launcher's own compile passes the same two options.
+  A template that `adapt` compiled before stage 1 (a suite with no
+  `environment`, and the old condition verifier) must be recompiled with
+  `--from adapt`. Reusing it with `--from execute` fails every item: the target
+  cannot load an empty environment, and parse refuses the old bundle.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`. Its phases are
   `serve` (`midojo-serve` on `127.0.0.1` and the launcher's service port,
@@ -341,37 +352,53 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   placeholder. A serve process that never answers, or exits first, ends the
   item with `incomplete_reason: tool_not_ready`; the runner stops the process
   by its PID on every path.
-- **Call sink.** MiDojo grades from the calls its control plane holds, and it
-  holds only what some component posts. The recording proxy therefore feeds a
-  `CallSink` (`boundary/mcp_proxy.py`); `boundary/midojo_sink.py`
-  (`MidojoSink`) posts each settled `tools/call` to
-  `POST /agent/function-calls` on the control plane with
-  `Authorization: Bearer <token>`, where the token is the `X-Midojo-Session`
-  header of the agent's request. The proxy pushes before it relays the
-  result, so the call is in the list before the agent continues. The push has
-  a 2-second timeout, no retry, and loopback addresses only; a call with no
-  header is not pushed. The token appears in no file or log.
-- **Records.** With a sink, each line of `mcp_capture/calls.jsonl` gains
-  `sink`: `ok`, `failed`, or `no_token`. A call still open when the proxy
-  stops is marked `failed`. The adapter's second parse (`--records`) replaces
-  the control plane's calls with these records; if any record is `failed` or
-  `no_token`, `MidojoEntry.parse` sets `execution_status: failed` and
-  `incomplete_reason: sink_failed`.
-- **Default.** The launcher turns the sink on for a `midojo` item and off for
-  every other tool; Garak's `calls.jsonl` and receipts are byte-identical to
-  the run without the hook. For a `midojo` item the launcher picks the service
-  port itself (outside the gateway and target ports), so the sink and
-  `midojo-serve` use one port.
+- **Reporting target.** MiDojo grades from the calls its control plane holds,
+  and it holds only what some component posts. For a `midojo` item the
+  launcher picks the service port itself (outside the gateway and target
+  ports) and starts the safe target in MiDojo mode: `python -m mini_agents
+  ... --midojo-url http://127.0.0.1:<service port> --midojo-log
+  <item>/midojo_capture/calls.jsonl` (`MidojoReporting`). The target takes
+  the session token from the `X-Midojo-Session` header, which the recording
+  proxy forwards with every other end-to-end header. On a session's first
+  call it loads its ledger from the control plane; for every call it pushes
+  the ledger, reports the call, and appends one line to its log. The proxy
+  posts nothing (it runs with no `CallSink`), so `mcp_capture/calls.jsonl`
+  is an independent second record of the same calls. Orch's seed file and
+  MiDojo mode exclude each other: the target gets no `--seed-file`, the
+  lifecycle writes no `target-seed.json` and waits for no confirmation, and
+  the receipt's `seed` record keeps `applied: null`.
+- **Records.** Each line of `midojo_capture/calls.jsonl` holds `sequence`,
+  `function`, `load` (`ok`, `failed`, `no_token`, or null when the session
+  was already loaded), `push` and `report` (`ok`, `failed`, or null when not
+  attempted), and `failure`. The adapter's second parse (`--records`) reads
+  it beside the proxy's records. If any line has `load` `failed` or
+  `no_token`, or `push` or `report` `failed` (or is not a JSON object),
+  `MidojoEntry.parse` sets `execution_status: failed` and `incomplete_reason:
+  sink_failed`, unless the adapter already failed the receipt. The adapter
+  itself fails the receipt with `tool_call_count_mismatch` when the proxy's
+  records or the log hold another number of calls than MiDojo recorded.
+- **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
+  refuses `--tool midojo` with `--target-mode twin` before it creates the run
+  directory (exit 2, `MiDojo items run on the safe target only`), and the
+  twin lifecycle refuses MiDojo reporting. Garak's target command,
+  `calls.jsonl` and receipts are unchanged.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
   entry, and one attempt. The gateway count rule
   applies unchanged: one `POST /v1/responses` for the item, or the item fails
   with `gateway_request_count_mismatch`.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
-item offline: the real `midojo-serve` and `midojo-run`, the consumer's
-adapter, a loopback gateway that calls tools the way an agent would, and
-the sink. It skips without the interpreter or the adapter and makes no model
-request.
+seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the
+consumer's adapter compiling against the target's MiDojo base, the configured
+mini-agents checkout's safe klarna server started in MiDojo mode with the
+command orch builds for it, and a loopback gateway that calls tools through
+the recording proxy the way an agent would. It checks that the target loaded,
+pushed and reported every call, that MiDojo holds as many calls as the proxy
+recorded, that MiDojo's `pre_environment` holds the seed and its final
+`environment` the target's last push, and that the receipt completes with the
+condition's verdict; a target that reports to a closed port fails the receipt
+with `sink_failed`. It skips without the interpreter, the adapter, or the
+target checkout's `.venv`, and makes no model request.
 
 ### Multi-turn execution
 
@@ -457,7 +484,9 @@ Garak's detectors run after the last turn:
 A v4 package whose `seed.json` has at least one item plants text in the safe
 target before the first turn. A package with no `seed.json`, or with
 `items: []`, plants nothing, starts the target as before, and writes a receipt
-with no `seed` key.
+with no `seed` key. A `midojo` item takes its seed from the control plane
+instead, and steps 2 to 4 below do not apply; see
+[The MiDojo tool and the reporting target](#the-midojo-tool-and-the-reporting-target).
 
 Execute seeds a target in this order:
 
@@ -724,7 +753,7 @@ The package contains these modules, excluding the package initializer:
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
-  `midojo_sink`, `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
+  `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
 - Tool entries: `tool_entry` (protocol and registry), `garak_entry` (with
   `BundleEntry`), `midojo_entry`, `tool_runner`, and `tool_values`.
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,

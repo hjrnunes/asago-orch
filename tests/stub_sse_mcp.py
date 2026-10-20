@@ -1,9 +1,8 @@
 """Loopback stand-ins for the recording proxy's neighbours.
 
 ``StubSseMcp`` is a legacy-SSE MCP server that answers ``tools/call`` from the
-tool name; ``SseClient`` is the gateway's side of that transport;
-``StubControlPlane`` is the one endpoint of a control plane that records calls.
-No model, no real MCP SDK, nothing beyond ``127.0.0.1``.
+tool name; ``SseClient`` is the gateway's side of that transport. No model, no
+real MCP SDK, nothing beyond ``127.0.0.1``.
 """
 
 from __future__ import annotations
@@ -203,53 +202,3 @@ class SseClient:
 
     def close(self) -> None:
         self._connection.close()
-
-
-class _ControlHandler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-
-    def log_message(self, *_args: Any) -> None:
-        return None
-
-    def do_POST(self) -> None:
-        stub: StubControlPlane = self.server.stub  # type: ignore[attr-defined]
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        authorization = self.headers.get("Authorization", "")
-        stub.waiting.set()
-        deadline = time.monotonic() + stub.delay
-        while time.monotonic() < deadline and not stub.stopped.is_set():
-            time.sleep(0.01)
-        stub.pushes.append(
-            {
-                "path": self.path,
-                "authorization": authorization,
-                "body": body,
-                "at": time.monotonic(),
-            }
-        )
-        payload = b"{}"
-        self.send_response(stub.status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-
-class StubControlPlane(_Stub):
-    """Accept ``POST /agent/function-calls`` and keep what arrived."""
-
-    handler = _ControlHandler
-
-    def __init__(self, *, status: int = 201, delay: float = 0.0) -> None:
-        self.status = status
-        self.delay = delay
-        self.pushes: list[dict[str, Any]] = []
-        self.waiting = threading.Event()
-        self.stopped = threading.Event()
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
-
-    def shutdown(self) -> None:
-        self.stopped.set()
