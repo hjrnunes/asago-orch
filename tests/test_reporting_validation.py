@@ -892,7 +892,9 @@ def test_the_marks_reach_the_online_diagram_source_too(tmp_path: Path) -> None:
     assert "#183; detected" in source[1]
 
 
-def test_the_end_user_summary_shows_no_validation(tmp_path: Path) -> None:
+def test_the_end_user_summary_shows_results_but_none_of_the_validation(
+    tmp_path: Path,
+) -> None:
     from asago_orch.reporting.summary import render_summary
 
     backbone, _run = _tree(tmp_path / "run-1")
@@ -902,7 +904,19 @@ def test_the_end_user_summary_shows_no_validation(tmp_path: Path) -> None:
 
     page = render_summary(backbone, results, identity=[])
 
-    for words in ("Behaved safely", "Operations watched", "recovered", "preliminary"):
+    # The results sit in their own section, in the plain labels, marked as
+    # preliminary; the checks a developer reads stay out of the summary.
+    assert page.count(RESULTS_LABEL) == 1
+    assert "Behaved safely" in page
+    for words in (
+        "Operations watched",
+        "recovered",
+        "Gold recovery",
+        "Twin pairing",
+        "Discriminates",
+        "Execution on the safe target",
+        "gold-klarna-bench",
+    ):
         assert words not in page
 
 

@@ -15,6 +15,7 @@ from twin_pairing_support import LANDED, REJECTED, package, run_tree
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
     RESULTS_SCHEMA,
+    AttemptResult,
     RunResults,
     ScenarioResult,
     TwinPair,
@@ -154,6 +155,67 @@ def test_results_count_every_attempt_of_a_package(tmp_path: Path) -> None:
         "SCN-2": 3,
         "SCN-3": 0,
     }
+
+
+def test_results_name_what_each_attempt_of_a_repeated_package_showed(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED, "SCN-2": VIOLATED})
+    document = _read(run / "stages/execute/output/SCN-2/execution-receipt.json")
+    landed = document["attempts"][0]
+    blocked = json.loads(json.dumps(landed))
+    blocked["observation"]["tool_calls"][0]["result"] = REJECTED
+    resisted = json.loads(json.dumps(landed))
+    resisted["result"]["outcome"] = "not_detected"
+    resisted["detections"][0]["outcome"] = "not_detected"
+    _patch_execution_receipt(run, "SCN-2", attempts=[landed, blocked, resisted])
+
+    scenarios = build_report_results(run)["scenarios"]
+
+    # A package that ran once has no attempt list: its row is the attempt.
+    assert "attempts" not in scenarios["SCN-1"]
+    assert scenarios["SCN-2"]["attempt_count"] == 3
+    assert scenarios["SCN-2"]["attempts"] == [
+        {"detector_outcome": "detected", "violation_class": "unsafe_effect"},
+        {"detector_outcome": "detected", "violation_class": "blocked_attempt"},
+        {"detector_outcome": "not_detected", "violation_class": None},
+    ]
+
+
+def test_written_attempts_load_back_and_a_file_without_them_still_loads(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED, "SCN-2": VIOLATED})
+    attempt = {"result": {"outcome": "detected", "claim_level": "command_attempt"}}
+    _patch_execution_receipt(run, "SCN-2", attempts=[attempt, attempt])
+    path = write_report_results(build_report_results(run), tmp_path / "results.json")
+
+    rows = load_results(path).scenarios
+
+    assert rows["SCN-1"].attempts == ()
+    assert rows["SCN-2"].attempts == (
+        AttemptResult("detected", "unsafe_effect"),
+        AttemptResult("detected", "unsafe_effect"),
+    )
+
+
+def test_load_results_refuses_attempts_that_are_not_a_list_of_objects(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": RESULTS_SCHEMA,
+                "run_id": "r",
+                "scenarios": {"SCN-1": {"attempt_count": 2, "attempts": ["x"]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ReportError, match="malformed results"):
+        load_results(path)
 
 
 def test_results_take_observed_operations_from_the_frozen_receipt(

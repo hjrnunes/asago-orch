@@ -313,5 +313,9 @@ def test_results_do_not_change_the_summary_headline(tmp_path: Path) -> None:
     )
 
     with_results = render_summary(backbone, results, identity=[])
+    without = render_summary(backbone, None, identity=[])
 
-    assert with_results == render_summary(backbone, None, identity=[])
+    # Results add their own section and change nothing else on the page.
+    added = re.search(r'<section id="results">.*?</section>', with_results, re.DOTALL)
+    assert added is not None
+    assert with_results.replace(added[0], "") == without
