@@ -200,6 +200,36 @@ def test_without_a_run_record_the_engineering_page_says_so(tmp_path: Path) -> No
     assert 'data-layer="run-record"' in engineering
 
 
+def test_a_page_sits_in_a_run_only_in_the_report_directory_beside_its_stages(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-1"
+    write_component_tree(root)
+    (tmp_path / "elsewhere" / "report").mkdir(parents=True)
+
+    assert render.sits_in_run(root / "report")
+    assert render.sits_in_run(root / "report" / ".." / "report")
+    assert not render.sits_in_run(tmp_path / "out")
+    assert not render.sits_in_run(root / "pages")
+    # A directory named report needs the run's stages beside it.
+    assert not render.sits_in_run(tmp_path / "elsewhere" / "report")
+
+
+def test_the_engineering_page_links_into_the_run_only_from_its_report_directory(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-1"
+    inputs = write_component_tree(root, with_execute=True)
+
+    render_reports(inputs, root / "report")
+    render_reports(inputs, tmp_path / "out")
+
+    inside = (root / "report" / "engineering.html").read_text(encoding="utf-8")
+    outside = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert 'href="../stages/' in inside
+    assert 'href="../' not in outside
+
+
 # --- the optional inputs, in every combination ---------------------------------------
 
 LAYERS = ("author", "adapt", "execute", "results", "attack_flow")

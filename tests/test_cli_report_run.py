@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,27 @@ def test_report_run_writes_both_pages_and_results_into_out(
     assert results["schema"] == RESULTS_SCHEMA
     assert results["run_id"] == "run-1"
     assert "SCN-001" in results["scenarios"]
+
+
+def test_report_run_elsewhere_writes_no_link_into_the_run_directory(
+    tmp_path: Path,
+) -> None:
+    runs = _runs(tmp_path)
+    record = json.loads((runs / "run-1" / "run.json").read_text(encoding="utf-8"))
+    record["stages"] = {"generate": "reused", "author": "succeeded"}
+    (runs / "run-1" / "run.json").write_text(json.dumps(record), encoding="utf-8")
+
+    assert main(_argv(tmp_path)) == 0
+
+    # The pages sit outside the run, so a link relative to runs/<id>/report/
+    # would dangle: no stage report, author report or raw file is linked.
+    for name in ("summary.html", "engineering.html"):
+        page = (tmp_path / "out" / name).read_text(encoding="utf-8")
+        assert 'href="../stages/' not in page, name
+        assert 'href="../' not in page, name
+    engineering = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert '<li data-stage="generate"><b>generate</b>' in engineering
+    assert 'data-part="files"' not in engineering
 
 
 def test_report_run_takes_a_run_directory_as_well_as_an_id(tmp_path: Path) -> None:
@@ -456,8 +478,14 @@ def test_command_run_writes_the_run_report_into_the_run(
     ]
     results = json.loads((report / "results.json").read_text(encoding="utf-8"))
     assert results["run_id"] == "full"
-    assert "<b>full</b>" in (report / "engineering.html").read_text(encoding="utf-8")
+    engineering = (report / "engineering.html").read_text(encoding="utf-8")
+    assert "<b>full</b>" in engineering
     assert "outcome: succeeded" in capsys.readouterr().out
+    # The pages sit in runs/<id>/report/, so the links into the run resolve.
+    hrefs = re.findall(r'href="(\.\./stages/[^"#]+)', engineering)
+    assert any("/scenarios/SCN-" in href for href in hrefs)
+    for href in hrefs:
+        assert (report / href).exists(), href
 
 
 def test_a_run_that_never_generated_writes_no_report_and_no_warning(

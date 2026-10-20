@@ -21,6 +21,8 @@ from asago_orch.reporting.summary import render_summary
 
 SUMMARY_FILE = "summary.html"
 ENGINEERING_FILE = "engineering.html"
+# The directory of a run that holds its pages: runs/<id>/report/.
+REPORT_DIR = "report"
 
 
 @dataclass(frozen=True)
@@ -47,12 +49,18 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
     run = _read_run(inputs.run_record, warnings)
     identity = _identity(run)
     score_page = _links_to_score_page(out_dir)
+    in_run = sits_in_run(out_dir)
     pages = (
         (SUMMARY_FILE, lambda: render_summary(backbone, results, identity=identity)),
         (
             ENGINEERING_FILE,
             lambda: render_engineering(
-                backbone, results, identity=identity, run=run, score_page=score_page
+                backbone,
+                results,
+                identity=identity,
+                run=run,
+                score_page=score_page,
+                in_run=in_run,
             ),
         ),
     )
@@ -67,6 +75,24 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
         else:
             written.append(out_dir / name)
     return RenderResult(written=tuple(written), warnings=tuple(warnings))
+
+
+def sits_in_run(out_dir: Path) -> bool:
+    """Return whether a page in *out_dir* sits in a run's ``report/`` directory.
+
+    The engineering report links to the stage reports, the author report and
+    the raw files with paths relative to ``runs/<id>/report/``
+    (``../stages/...``), so it carries them only when *out_dir* is a
+    ``report`` directory beside a ``stages`` directory. Where the page is
+    written decides, not whether the run has a record. A path that cannot be
+    checked does not sit in a run.
+    """
+
+    try:
+        resolved = out_dir.resolve()
+        return resolved.name == REPORT_DIR and (resolved.parent / "stages").is_dir()
+    except (OSError, RuntimeError):
+        return False
 
 
 def _links_to_score_page(out_dir: Path) -> bool:

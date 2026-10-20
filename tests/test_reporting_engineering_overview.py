@@ -1099,13 +1099,18 @@ def test_the_stage_strip_links_the_stage_reports_the_backbone_holds(
     record["stages"] = {"generate": "reused", "author": "succeeded", "adapt": "failed"}
     (root / "run.json").write_text(json.dumps(record), encoding="utf-8")
 
-    result = render_reports(inputs, tmp_path / "out")
+    result = render_reports(inputs, root / "report")
+    elsewhere = render_reports(inputs, tmp_path / "out")
 
-    assert result.warnings == ()
-    page = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert result.warnings == () and elsewhere.warnings == ()
+    page = (root / "report" / "engineering.html").read_text(encoding="utf-8")
     assert '<a href="../stages/generate/output/report/index.html">generate</a>' in page
     assert '<a href="../stages/author/output/report/index.html">author</a>' in page
     assert "<b>adapt</b>" in page
+    # Outside the run the relative links would dangle, so the chips carry none.
+    outside = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert "<b>generate</b>" in outside and "<b>author</b>" in outside
+    assert "../stages/" not in outside
 
 
 def test_the_page_carries_the_layout_rules_the_views_need(tmp_path: Path) -> None:
@@ -1246,7 +1251,7 @@ def test_every_link_on_the_engineering_page_has_exactly_one_target(
     pages = {
         "run tree": render_engineering(backbone, None, identity=[], run=run),
         "run tree with results": render_engineering(
-            backbone, results, identity=[], run=run
+            backbone, results, identity=[], run=run, in_run=True
         ),
         "hazard under two harms": render_engineering(
             shared, results, identity=[], run=None

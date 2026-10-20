@@ -839,19 +839,22 @@ def test_the_author_report_link_appears_only_in_a_run(tmp_path: Path) -> None:
     assert AUTHOR_REPORT not in trace
 
 
-def test_the_page_links_the_author_report_only_when_it_has_a_run_record(
+def test_the_page_links_the_author_report_only_when_it_sits_in_the_run(
     tmp_path: Path,
 ) -> None:
     inputs = write_component_tree(tmp_path / "run-1", scenarios=4)
     backbone = load_backbone(inputs)
     run = json.loads((tmp_path / "run-1" / "run.json").read_text(encoding="utf-8"))
 
-    with_run = render_engineering(backbone, None, identity=[], run=run)
-    without = render_engineering(backbone, None, identity=[], run=None)
+    inside = render_engineering(backbone, None, identity=[], run=run, in_run=True)
+    outside = render_engineering(backbone, None, identity=[], run=run)
+    # Where the page sits decides, not whether the run has a record.
+    no_record = render_engineering(backbone, None, identity=[], run=None, in_run=True)
 
-    assert f'href="{AUTHOR_REPORT}#SCN-003"' in with_run
-    assert f'href="{AUTHOR_REPORT}#SCN-003"' not in without
-    assert "../stages/" not in without.split('<section id="traces">')[1]
+    assert f'href="{AUTHOR_REPORT}#SCN-003"' in inside
+    assert f'href="{AUTHOR_REPORT}#SCN-003"' in no_record
+    assert f'href="{AUTHOR_REPORT}#SCN-003"' not in outside
+    assert "../stages/" not in outside
 
 
 def test_the_raw_files_are_listed_as_extras_and_only_in_a_run(tmp_path: Path) -> None:

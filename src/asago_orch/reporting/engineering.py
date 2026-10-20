@@ -74,14 +74,18 @@ def render_engineering(
     identity: Sequence[tuple[str, str]],
     run: Mapping[str, Any] | None,
     score_page: bool = False,
+    in_run: bool = False,
 ) -> str:
     """Return ``engineering.html`` for *backbone*.
 
     *run* is the run record (``run.json``) or None for a report built from
     component outputs alone. *score_page* says the run holds the page the
     score stage wrote, which sits at ``SCORE_HREF`` from the report; the
-    validation summary links to it only when the page also sits in a run (*run*
-    is given).
+    validation summary links to it only when the page is built from a run
+    record (*run* is given). *in_run* says the page is written into the run's
+    ``report/`` directory (``render.sits_in_run``), so the links to the stage
+    reports, the author report and the raw files, relative to it, resolve;
+    without it the page carries none of them.
     """
 
     return kit.page(
@@ -89,7 +93,7 @@ def render_engineering(
         "developer",
         identity,
         [
-            _overview(backbone, results, run),
+            _overview(backbone, results, run, in_run=in_run),
             _funnels(backbone, results),
             _map(backbone, results),
             _validation(
@@ -98,7 +102,7 @@ def render_engineering(
             _scenarios(backbone, results),
             _harms(backbone, results),
             _attack_trees(backbone, results),
-            _traces(backbone, results, in_run=run is not None),
+            _traces(backbone, results, in_run=in_run),
             _provenance(run),
         ],
         extra_css=PAGE_CSS,
@@ -106,7 +110,11 @@ def render_engineering(
 
 
 def _overview(
-    backbone: Backbone, results: RunResults | None, run: Mapping[str, Any] | None
+    backbone: Backbone,
+    results: RunResults | None,
+    run: Mapping[str, Any] | None,
+    *,
+    in_run: bool,
 ) -> Markup:
     return kit.section(
         "overview",
@@ -115,7 +123,7 @@ def _overview(
         kit.join(
             [
                 _run_facts(run),
-                stage_strip(run, backbone.stage_summaries),
+                stage_strip(run, backbone.stage_summaries, linked=in_run),
                 _headline(backbone),
                 _notes(backbone, results, run),
             ]
