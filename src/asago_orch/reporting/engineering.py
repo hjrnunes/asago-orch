@@ -215,7 +215,12 @@ def _harms(backbone: Backbone, results: RunResults | None) -> Markup:
             backbone,
             audience="developer",
             results=results,
-            test_href=lambda scenario_id: f"#{trace_anchor(scenario_id)}",
+            # Only a scenario the run wrote has a trace to land on.
+            test_href=lambda scenario_id: (
+                f"#{trace_anchor(scenario_id)}"
+                if scenario_id in backbone.scenarios
+                else None
+            ),
         ),
     )
 

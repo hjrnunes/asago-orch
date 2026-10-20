@@ -10,6 +10,7 @@ authoring record. Corner cases that the tree cannot hold are built from values.
 from __future__ import annotations
 
 import dataclasses
+import html
 import json
 import re
 import shutil
@@ -19,7 +20,15 @@ from typing import Any
 
 import pytest
 import yaml
-from reporting_support import V1, V2, write_component_tree
+from reporting_support import (
+    V1,
+    V2,
+    make_backbone,
+    make_harm,
+    make_hazard,
+    make_risk,
+    write_component_tree,
+)
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import FootingError
@@ -1175,3 +1184,86 @@ def test_results_reach_the_table_the_map_and_the_cards(tmp_path: Path) -> None:
     assert _values(page, "attack")["executed.out"] == 1
     for text in ("Checks (preliminary)", "Execution", "Detected", "preliminary"):
         assert text not in without
+
+
+# --- links -------------------------------------------------------------------------
+
+
+def _odd_ids_backbone() -> Backbone:
+    """Ids the kit cannot use as they are, a hazard under two harms, a lost test."""
+
+    return make_backbone(
+        risks=[
+            make_risk("odd id/1", "Odd", merged=["odd id 2"]),
+            make_risk("b", "B", coverage="not_applicable"),
+        ],
+        harms=[
+            make_harm("L 1", risks=["odd id 2"], hazards=["H/1", "H 2"]),
+            make_harm("L-2", risks=["odd id/1"], hazards=["H 2"]),
+        ],
+        hazards=[
+            make_hazard("H/1", scenarios=["SCN-001"]),
+            # SCN-404 was never published: the cards still list it.
+            make_hazard("H 2", scenarios=["SCN-001", "SCN-002", "SCN 3/x", "SCN-404"]),
+        ],
+        scenarios=["SCN-001", "SCN-002", "SCN 3/x"],
+        packaged=["SCN-001"],
+        tools={"SCN-001": ["garak"]},
+    )
+
+
+def test_every_link_on_the_engineering_page_has_exactly_one_target(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting import load_results
+    from asago_orch.run.report_results import (
+        build_report_results,
+        write_report_results,
+    )
+
+    root = tmp_path / "run-1"
+    inputs = write_component_tree(
+        root, scenarios=8, with_execute=True, with_midojo=True
+    )
+    backbone = load_backbone(inputs)
+    run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+    shared = dataclasses.replace(
+        backbone,
+        harms=(
+            *backbone.harms,
+            Harm("L-9", "Harm L-9", "", "risk_card", (), (), ("H-1",)),
+        ),
+    )
+    v1 = load_backbone(
+        write_component_tree(
+            tmp_path / "run-v1", coverage_version=V1, scenarios=6, with_execute=True
+        )
+    )
+    pages = {
+        "run tree": render_engineering(backbone, None, identity=[], run=run),
+        "run tree with results": render_engineering(
+            backbone, results, identity=[], run=run
+        ),
+        "hazard under two harms": render_engineering(
+            shared, results, identity=[], run=None
+        ),
+        "v1 with trees": render_engineering(v1, None, identity=[], run=None),
+        "odd ids": render_engineering(_odd_ids_backbone(), None, identity=[], run=None),
+    }
+
+    for name, page in pages.items():
+        ids = re.findall(r'\sid="([^"]+)"', page)
+        links = [html.unescape(t) for t in re.findall(r'href="#([^"]*)"', page)]
+        assert links, name
+        for target in set(links):
+            assert ids.count(target) == 1, f"{name}: #{target} has {ids.count(target)}"
+        # Every id on the page is unique, not only the linked ones.
+        assert len(ids) == len(set(ids)), name
+    # The map's policy risks have no index on this page, so they link nowhere.
+    for page in pages.values():
+        assert 'href="#risk-' not in page
+    assert 'href="#attack-trees"' in pages["v1 with trees"]
+    assert 'href="#attack-hazard-H-1"' in pages["hazard under two harms"]

@@ -310,7 +310,7 @@ def backbone_map(
     views = harm_views(backbone)
     units = _units(backbone, views)
     tools = {unit.id: _tools_of(backbone, unit.tests) for unit in units}
-    risk_nodes, links = _risk_nodes(views)
+    risk_nodes, links = _risk_nodes(views, linked=audience != DEVELOPER)
     columns = [
         MapColumn("risks", "Your policy risks", risk_nodes),
         MapColumn("harms", "Harms", _harm_nodes(views)),
@@ -362,11 +362,15 @@ def backbone_map(
     return kit.join([drawn, *(_note(text) for text in notes)])
 
 
-def _risk_nodes(views: Sequence[HarmView]) -> tuple[list[MapNode], list[MapLink]]:
+def _risk_nodes(
+    views: Sequence[HarmView], *, linked: bool
+) -> tuple[list[MapNode], list[MapLink]]:
     """Return the risks column and its links to the harms.
 
-    A use-case harm is joined from one "From your use case" node, which has no
-    index row to link to.
+    A risk node links to its row in the "Find a policy risk" index when
+    *linked*; only the summary has that index, so a developer's risk nodes
+    link nowhere. A use-case harm is joined from one "From your use case"
+    node, which has no index row to link to.
     """
 
     nodes: dict[str, MapNode] = {}
@@ -376,7 +380,7 @@ def _risk_nodes(views: Sequence[HarmView]) -> tuple[list[MapNode], list[MapLink]
             MapNode(
                 anchor_id("risk", risk.risk_id),
                 risk.display_name,
-                href="#" + anchor_id("risk", risk.risk_id),
+                href="#" + anchor_id("risk", risk.risk_id) if linked else None,
                 tone="neutral-soft",
             )
             for risk in view.risks
@@ -473,15 +477,16 @@ def harm_cards(
     *,
     audience: str,
     results: RunResults | None = None,
-    test_href: Callable[[str], str],
+    test_href: Callable[[str], str | None],
 ) -> Markup:
     """Return one card per harm, in card order.
 
     Each card holds the harm, its policy risks with their tags, how it can
     happen (each hazard in words) and the tests under each hazard. Tests link
-    to ``test_href(scenario_id)``. A developer with *results* sees a result
-    badge on each test, and every developer sees each hazard's attack tree; no
-    reader sees results change the order.
+    to ``test_href(scenario_id)``; a test it gives None for is not linked. A
+    developer with *results* sees a result badge on each test, and every
+    developer sees each hazard's attack tree; no reader sees results change the
+    order.
     """
 
     _check_audience(audience)
@@ -729,7 +734,7 @@ class _TestLines:
     def __init__(
         self,
         backbone: Backbone,
-        test_href: Callable[[str], str],
+        test_href: Callable[[str], str | None],
         results: RunResults | None,
     ) -> None:
         self._backbone = backbone
@@ -763,11 +768,11 @@ class _TestLines:
         """Return one test: its id, kind, title and tools, and its result."""
 
         scenario = self._backbone.scenarios.get(scenario_id)
+        href = self._href(scenario_id)
         parts: list[Markup] = [
-            Markup(
-                f'<a href="{kit.esc(self._href(scenario_id))}">'
-                f"{kit.esc(scenario_id)}</a>"
-            )
+            kit.esc(scenario_id)
+            if href is None
+            else Markup(f'<a href="{kit.esc(href)}">{kit.esc(scenario_id)}</a>')
         ]
         if scenario is None:
             parts.append(

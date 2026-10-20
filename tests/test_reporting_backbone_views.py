@@ -575,6 +575,11 @@ def test_node_links_go_to_the_cards_and_the_index_rows(tmp_path: Path) -> None:
     cards = harm_cards(backbone, audience="end user", test_href=_href)
     for target in hrefs - {"#risk-atlas-hallucination"}:
         assert f'id="{target[1:]}"' in cards
+    # Only the summary has a risk index, so a developer's risk nodes link nowhere.
+    developer = set(
+        re.findall(r'<a href="([^"]+)"', backbone_map(backbone, audience="developer"))
+    )
+    assert developer == hrefs - {"#risk-atlas-hallucination"}
 
 
 def test_a_hazard_under_two_harms_gets_one_anchor_and_unique_ids() -> None:
