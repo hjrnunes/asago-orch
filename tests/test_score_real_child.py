@@ -48,7 +48,10 @@ def _parity_package(name: str, root: Path) -> Path:
 
 @pytest.fixture
 def consumer_python() -> Path:
-    """Return the consumer interpreter, or skip when it cannot run the evaluators."""
+    """Return the consumer interpreter; skip only when the checkout is absent.
+
+    A checkout that exists but cannot import the evaluators fails the test.
+    """
 
     try:
         consumer = load_config().repository("consumer")
@@ -59,7 +62,7 @@ def consumer_python() -> Path:
     try:
         preflight(consumer.interpreter, ORCH)
     except ConfigError as exc:
-        pytest.skip(f"the consumer interpreter cannot import the evaluators: {exc}")
+        pytest.fail(f"the consumer interpreter cannot import the evaluators: {exc}")
     return consumer.interpreter
 
 

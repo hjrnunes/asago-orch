@@ -71,6 +71,8 @@ class ScoreInputs:
     # The configured semantic judge for reply probes; None leaves response
     # oracles unprobed (needs_review).
     judge: Mapping[str, Any] | None = None
+    # The consumer checkout that scored and its evaluators' file hashes.
+    oracle_checks: Mapping[str, Any] | None = None
 
 
 def case_session_path(case: GoldCase, default: Sequence[str]) -> tuple[str, ...]:
@@ -524,6 +526,9 @@ def _inputs_document(inputs: ScoreInputs, session: str | None) -> dict[str, Any]
         "session_identity": session,
         "producer_pin": inputs.producer_pin,
         "probe_command": list(inputs.probe_command),
+        "oracle_checks": (
+            dict(inputs.oracle_checks) if inputs.oracle_checks is not None else None
+        ),
         "judge": (
             {"enabled": True, **dict(inputs.judge)}
             if inputs.judge is not None

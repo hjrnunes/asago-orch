@@ -2233,14 +2233,7 @@ def test_fingerprint_inputs_cover_every_gold_file(tmp_path: Path) -> None:
     assert inputs == {
         "gold_set": "toy",
         "gold_files": {"gold-cases.yaml": file_digest(gold_file)},
-        "oracle_checks": {
-            "consumer": {
-                "commit": None,
-                "dirty": None,
-                "dirty_diff_sha256": None,
-            },
-            "evaluators": EVALUATOR_HASHES,
-        },
+        "oracle_checks": {"evaluators": EVALUATOR_HASHES},
     }
 
 
@@ -2262,37 +2255,76 @@ def _git_commit(path: Path) -> str:
     return git("rev-parse", "HEAD")
 
 
-def test_the_fingerprint_records_the_consumer_and_the_evaluator_hashes(
+def test_the_fingerprint_carries_only_the_evaluator_hashes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = _config(tmp_path)
-    commit = _git_commit(config.repository("consumer").path)
+    consumer = config.repository("consumer").path
+    _git_commit(consumer)
     bundle = config.target_bundle(TARGET)
 
-    inputs = make_score_runner(config, bundle).fingerprint_inputs(config.stage("score"))
+    def inputs() -> dict[str, Any]:
+        return make_score_runner(config, bundle).fingerprint_inputs(
+            config.stage("score")
+        )
 
-    assert "garak" not in inputs
-    assert inputs["oracle_checks"]["consumer"] == {
-        "commit": commit,
-        "dirty": False,
-        "dirty_diff_sha256": None,
-    }
-    assert inputs["oracle_checks"]["evaluators"] == EVALUATOR_HASHES
-    (config.repository("consumer").path / "marker.txt").write_text(
-        "edited\n", encoding="utf-8"
-    )
-    dirty = make_score_runner(config, bundle).fingerprint_inputs(config.stage("score"))
-    assert dirty["oracle_checks"]["consumer"]["dirty"] is True
-    assert dirty["oracle_checks"]["consumer"]["dirty_diff_sha256"]
+    first = inputs()
+
+    assert "garak" not in first
+    assert first["oracle_checks"] == {"evaluators": EVALUATOR_HASHES}
+    assert "commit" not in json.dumps(first)
+    # A consumer commit or an edit that leaves the evaluators alone changes nothing.
+    (consumer / "marker.txt").write_text("edited\n", encoding="utf-8")
+    assert inputs() == first
+    _git_commit_more(consumer)
+    assert inputs() == first
 
     changed = dict(EVALUATOR_HASHES)
     changed["asago_artifact_generator.authoring.rubric_judge"] = "e" * 64
     monkeypatch.setattr(
         "asago_orch.run.score.preflight", lambda interpreter, cwd: dict(changed)
     )
-    other = make_score_runner(config, bundle).fingerprint_inputs(config.stage("score"))
-    assert other["oracle_checks"]["evaluators"] == changed
-    assert other != dirty
+    other = inputs()
+    assert other["oracle_checks"] == {"evaluators": changed}
+    assert other != first
+
+
+def _git_commit_more(path: Path) -> None:
+    subprocess.run(
+        ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+        + ["commit", "-q", "-am", "next"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_score_json_records_the_consumer_provenance_with_and_without_a_judge(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "judged").mkdir()
+    unjudged_config = _config(tmp_path / "plain")
+    commit = _git_commit(unjudged_config.repository("consumer").path)
+    ledger = _run_to_score(tmp_path / "plain", unjudged_config, "run-plain")
+    plain = json.loads(
+        (ledger.stage_output_dir("score") / SCORE_FILENAME).read_text(encoding="utf-8")
+    )
+
+    judged_config = _config(tmp_path / "judged", score_settings=_judge_settings())
+    _git_commit(judged_config.repository("consumer").path)
+    _write_gold(judged_config.gold_dir, cases=_reply_cases())
+    _write_profiles(judged_config)
+    _ledger, judged = _run_score(tmp_path / "judged", judged_config, "run-judged", [])
+
+    assert plain["inputs"]["judge"] == {"enabled": False}
+    for score in (plain, judged):
+        recorded = score["inputs"]["oracle_checks"]
+        assert recorded["evaluators"] == EVALUATOR_HASHES
+        assert recorded["consumer"]["commit"]
+        assert recorded["consumer"]["dirty"] is False
+    assert plain["inputs"]["oracle_checks"]["consumer"]["commit"] == commit
+    assert "oracle_checks" not in judged["inputs"]["judge"]
 
 
 def test_score_runs_probes_in_the_consumer_interpreter(tmp_path: Path) -> None:

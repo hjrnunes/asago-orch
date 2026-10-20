@@ -12,7 +12,9 @@ cannot be drawn the page is written without it, with a warning.
 
 The consumer's interpreter must import the consumer's condition evaluator and
 rubric judge; the stage checks that before it plans any probe and records the
-consumer checkout and both modules' hashes in the stage fingerprint.
+consumer checkout (provenance, in ``score.json`` ``inputs.oracle_checks``,
+written with or without a judge) and both modules' hashes (also in the stage
+fingerprint).
 
 With a ``judge`` setting, reply probes for response oracles go to the
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
@@ -257,8 +259,9 @@ class ScoreRunner(StageDefaults):
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return what the score depends on beyond orch's own code.
 
-        That is the gold file digests, the consumer checkout that scored with
-        the evaluator hashes (the precise invalidation), and the judge profile.
+        That is the gold file digests, the hashes of the consumer's evaluator
+        modules (a saved score is invalid exactly when one changes), and the
+        judge profile.
         """
 
         settings = self.settings(stage)
@@ -271,7 +274,9 @@ class ScoreRunner(StageDefaults):
                 for path in sorted(spec.directory.rglob("*"))
                 if path.is_file()
             },
-            "oracle_checks": self._oracle_checks(),
+            # Only the evaluators invalidate a saved score; the consumer's
+            # commit is provenance in score.json, not part of the fingerprint.
+            "oracle_checks": {"evaluators": self._oracle_checks()["evaluators"]},
         }
         if probe.judge_enabled:
             assert probe.profiles_file is not None
@@ -401,7 +406,8 @@ class ScoreRunner(StageDefaults):
             probe_command=_recorded_probe_command(settings.probe),
             producer_pin=_pin_record(producer_pin),
             skipped=skipped,
-            judge=_judge_record(settings.probe, reuse, judge_access, oracle_checks),
+            judge=_judge_record(settings.probe, reuse, judge_access),
+            oracle_checks=oracle_checks,
         )
         plan = plan_score(score_inputs)
         runs = execute_plan(plan, score_inputs, launcher)
@@ -518,7 +524,6 @@ def _judge_record(
     probe: ProbeCommand,
     reuse: Mapping[str, Any] | None,
     access: JudgeAccess | None,
-    oracle_checks: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     if not probe.judge_enabled:
         return None
@@ -527,7 +532,6 @@ def _judge_record(
         "profiles_file": str(probe.profiles_file),
         "model": access.model if access is not None else None,
         "detectors": [RUBRIC_JUDGE],
-        "oracle_checks": dict(oracle_checks),
         "reuse_source": (
             f"{reuse['source_run']}/stages/{reuse['source_stage']}"
             f"/output/{reuse['directory']}"
