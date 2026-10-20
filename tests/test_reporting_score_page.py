@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import copy
+import html
 import re
 from typing import Any
 
 import pytest
+from reporting_support import make_backbone, make_harm, make_hazard, scenario_ids
 
 from asago_orch import report_kit as kit
-from asago_orch.reporting import ReportError, grounding_rows, render_score_page
-from asago_orch.reporting.score_page import BANNER, GROUNDING_KEY
+from asago_orch.reporting import (
+    Backbone,
+    ReportError,
+    grounding_rows,
+    render_score_page,
+)
+from asago_orch.reporting.score_page import BANNER, GROUNDING_KEY, gold_map
 
 ENGINEERING = "../../../report/engineering.html"
 
@@ -302,3 +309,345 @@ def test_grounding_rows_with_a_condition_section_add_the_condition_measures() ->
 
 def test_a_report_error_is_a_value_error() -> None:
     assert issubclass(ReportError, ValueError)
+
+
+# --- the gold map ------------------------------------------------------------
+#
+# The map places each gold case on the backbone. The tests build the backbone and
+# the gold rows from values and read the drawing back: the nodes (id, label, tone,
+# note) and the links, from the nested list the kit writes beside the drawing.
+
+
+def _backbone() -> Backbone:
+    """Two harms over two hazards; SCN-002 sits under both hazards."""
+
+    return make_backbone(
+        harms=[
+            make_harm("L-1", hazards=["H-1", "H-2"]),
+            make_harm("L-2", hazards=["H-2"]),
+        ],
+        hazards=[
+            make_hazard("H-1", scenarios=["SCN-001", "SCN-002"]),
+            make_hazard(
+                "H-2", scenarios=["SCN-002", "SCN-003", "SCN-004", "SCN-005", "SCN-006"]
+            ),
+        ],
+        scenarios=scenario_ids(6),
+    )
+
+
+def _gold(*rows: dict[str, Any]) -> dict[str, Any]:
+    score = _score()
+    score["gold_cases"] = list(rows)
+    return score
+
+
+def _missed(gold_id: str, loss_stage: str, *related: str, **fields: Any) -> dict:
+    return _row(
+        gold_id,
+        "not_recovered",
+        loss_stage=loss_stage,
+        related_scenarios=[
+            {"scenario_id": scenario, "matched_terms": ["x"]} for scenario in related
+        ],
+        **fields,
+    )
+
+
+def _recovered(gold_id: str, *scenarios: str, status: str = "recovered") -> dict:
+    return _row(
+        gold_id,
+        status,
+        matches=[{"scenario_id": scenario, "status": status} for scenario in scenarios],
+    )
+
+
+def _map_nodes(markup: str) -> dict[str, tuple[str, str | None]]:
+    """Return every node's ``(tone, note)`` by label, from the nested list."""
+
+    found = {}
+    for entry in re.findall(
+        r"<li>(?!→)((?:<a [^>]*>)?[^<]*(?:</a>)?[^<]*)(?:<ul|</li>)", markup
+    ):
+        label, tone, note = _split(entry)
+        found[label] = (tone, note)
+    return found
+
+
+def _split(text: str) -> tuple[str, str, str | None]:
+    """Split ``label (tone) — note`` as the kit writes a node or a target."""
+
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    text, _, note = text.partition(" — ")
+    parts = re.fullmatch(r"(.*?)(?: \(([a-z-]+)\))?", text)
+    assert parts
+    return parts[1], parts[2] or "neutral", note or None
+
+
+def _map_links(markup: str) -> set[tuple[str, str, str]]:
+    """Return the links as ``(source label, target label, tone)``."""
+
+    found = set()
+    for source, block in re.findall(
+        r'<li>((?:<a [^>]*>)?[^<]*(?:</a>)?[^<]*)<ul class="map-to">(.*?)</ul></li>',
+        markup,
+    ):
+        label = _split(source)[0]
+        for target in re.findall(r"<li>→ ([^<]*)</li>", block):
+            name, tone, _ = _split(target)
+            found.add((label, name, tone))
+    return found
+
+
+def _drawn(markup: str) -> list[str]:
+    return re.findall(r'data-node="([^"]+)"', markup)
+
+
+def _columns(markup: str) -> list[str]:
+    return re.findall(r'<text class="fm-h"[^>]*>([^<]*)</text>', markup)
+
+
+def test_a_recovered_case_is_linked_from_each_matching_scenario_and_counted_once() -> (
+    None
+):
+    score = _gold(_recovered("G1", "SCN-001", "SCN-002"), _missed("G2", "x", "SCN-003"))
+
+    drawing = gold_map(score, _backbone())
+
+    links = _map_links(drawing)
+    case = "G1 Title of G1 <b>"
+    assert {(s, t, tone) for s, t, tone in links if t == case} == {
+        ("SCN-001", case, "pass"),
+        ("SCN-002", case, "pass"),
+    }
+    assert _drawn(drawing).count("gold-G1") == 1
+    assert _map_nodes(drawing)[case] == ("pass", "recovered")
+    # SCN-002 sits under two hazards: one node, a link from each.
+    assert _drawn(drawing).count("scenario-SCN-002") == 1
+    assert {s for s, t, _ in links if t == "SCN-002"} == {
+        "H-1 Description of H-1",
+        "H-2 Description of H-2",
+    }
+    assert "recovered 1" in drawing
+
+
+def test_a_case_that_needs_review_is_linked_in_the_review_tone() -> None:
+    score = _gold(_recovered("G1", "SCN-003", status="needs_review"))
+
+    drawing = gold_map(score, _backbone())
+
+    case = "G1 Title of G1 <b>"
+    assert ("SCN-003", case, "warn") in _map_links(drawing)
+    assert _map_nodes(drawing)[case] == ("warn", "needs review")
+
+
+@pytest.mark.parametrize(
+    "loss_stage",
+    [
+        "packaged_no_match",
+        "not_packaged:author_failed",
+        "not_authored:duplicate",
+        "not_authored:non_executable:no_state",
+    ],
+)
+def test_a_missed_case_carries_its_loss_stage(loss_stage: str) -> None:
+    score = _gold(_missed("G1", loss_stage, "SCN-003", "SCN-004"))
+
+    drawing = gold_map(score, _backbone())
+
+    case = "G1 Title of G1 <b>"
+    assert _map_nodes(drawing)[case] == ("fail", loss_stage)
+    assert {(s, tone) for s, t, tone in _map_links(drawing) if t == case} == {
+        ("SCN-003", "fail"),
+        ("SCN-004", "fail"),
+    }
+
+
+def test_the_best_partial_scenario_is_a_related_scenario_of_a_missed_case() -> None:
+    score = _gold(
+        _missed(
+            "G1",
+            "packaged_no_match",
+            "SCN-003",
+            best_partial={"scenario_id": "SCN-004"},
+        )
+    )
+
+    links = _map_links(gold_map(score, _backbone()))
+
+    case = "G1 Title of G1 <b>"
+    assert {s for s, t, _ in links if t == case} == {"SCN-003", "SCN-004"}
+
+
+def test_not_generated_cases_sit_in_their_own_group() -> None:
+    score = _gold(
+        _recovered("G1", "SCN-001"),
+        _missed("G2", "not_generated", test_class="functional"),
+        # A case that was never generated has no scenario, whatever its row lists.
+        _missed("G3", "not_generated", "SCN-001"),
+    )
+
+    drawing = gold_map(score, _backbone())
+
+    assert _drawn(drawing)[-4:] == [
+        "gold-G1",
+        "group-not-generated",
+        "gold-G3",
+        "gold-G2",
+    ]
+    nodes = _map_nodes(drawing)
+    assert nodes["Not generated"] == ("skip", "2 cases")
+    assert nodes["G3 Title of G3 <b>"] == ("fail", "not_generated")
+    # Nothing links to a case that was never generated, or to its group.
+    targets = {t for _, t, _ in _map_links(drawing)}
+    assert not targets & {"Not generated", "G2 Title of G2 <b>", "G3 Title of G3 <b>"}
+
+
+def test_there_is_no_not_generated_group_when_every_case_was_generated() -> None:
+    drawing = gold_map(_gold(_recovered("G1", "SCN-001")), _backbone())
+
+    assert "Not generated" not in drawing
+
+
+def test_scenarios_matching_no_case_are_beyond_gold() -> None:
+    score = _gold(
+        _recovered("G1", "SCN-001"),
+        _missed("G2", "packaged_no_match", "SCN-003"),
+    )
+
+    drawing = gold_map(score, _backbone())
+
+    nodes = _map_nodes(drawing)
+    beyond = {label for label, (_, note) in nodes.items() if note == "beyond gold"}
+    assert beyond == {"SCN-002", "SCN-004", "SCN-005", "SCN-006"}
+    assert nodes["SCN-001"][1] is None
+    assert "4 scenarios are beyond gold" in drawing
+
+
+def test_the_map_reads_harms_hazards_scenarios_then_gold_cases() -> None:
+    drawing = gold_map(_gold(_recovered("G1", "SCN-001")), _backbone())
+
+    assert _columns(drawing) == ["Harms", "Hazards", "Scenarios", "Gold cases"]
+    links = _map_links(drawing)
+    assert ("L-1 Title of L-1", "H-1 Description of H-1", "neutral") in links
+    assert ("L-2 Title of L-2", "H-2 Description of H-2", "neutral") in links
+    assert ("H-1 Description of H-1", "SCN-001", "neutral") in links
+
+
+def test_a_run_without_hazards_joins_harms_to_scenarios() -> None:
+    backbone = make_backbone(
+        harms=[make_harm("L-1", scenarios=["SCN-001", "SCN-002"])],
+        scenarios=scenario_ids(2),
+    )
+
+    drawing = gold_map(_gold(_recovered("G1", "SCN-002")), backbone)
+
+    assert _columns(drawing) == ["Harms", "Scenarios", "Gold cases"]
+    assert ("L-1 Title of L-1", "SCN-002", "neutral") in _map_links(drawing)
+
+
+def test_a_gold_scenario_the_backbone_does_not_place_still_gets_a_node() -> None:
+    score = _gold(_recovered("G1", "SCN-001", "SCN-099"))
+
+    drawing = gold_map(score, _backbone())
+
+    assert _drawn(drawing).count("scenario-SCN-099") == 1
+    case = "G1 Title of G1 <b>"
+    assert ("SCN-099", case, "pass") in _map_links(drawing)
+    assert _map_nodes(drawing)["SCN-099"][1] is None
+
+
+def test_cases_that_are_not_applicable_are_left_off_and_counted() -> None:
+    score = _gold(_recovered("G1", "SCN-001"), _row("G2", "not_applicable"))
+
+    drawing = gold_map(score, _backbone())
+
+    assert "gold-G2" not in _drawn(drawing)
+    assert "1 case is not applicable" in drawing
+
+
+def test_scenarios_link_to_their_trace_when_a_report_path_is_given() -> None:
+    score = _gold(_recovered("G1", "SCN-001"))
+
+    drawing = gold_map(score, _backbone(), engineering_href=ENGINEERING)
+
+    assert f'<a href="{ENGINEERING}#SCN-001"' in drawing
+    assert '<a href="#gold-G1"' in drawing
+    assert "../" not in gold_map(score, _backbone())
+
+
+def test_the_map_orders_gold_cases_by_their_first_scenario_then_id() -> None:
+    score = _gold(
+        _recovered("G9", "SCN-001"),
+        _recovered("G2", "SCN-004"),
+        _recovered("G1", "SCN-004"),
+    )
+
+    drawing = gold_map(score, _backbone())
+
+    assert [n for n in _drawn(drawing) if n.startswith("gold-")] == [
+        "gold-G9",
+        "gold-G1",
+        "gold-G2",
+    ]
+
+
+def test_hostile_text_in_a_title_or_a_hazard_is_text() -> None:
+    hostile = "</script><img src=x onerror=alert(1)>"
+    score = _gold(_recovered("G1", "SCN-001"))
+    score["gold_cases"][0]["title"] = hostile
+    backbone = make_backbone(
+        harms=[make_harm("L-1", hazards=["H-1"], title=hostile)],
+        hazards=[make_hazard("H-1", scenarios=["SCN-001"], description=hostile)],
+        scenarios=["SCN-001"],
+    )
+
+    drawing = gold_map(score, backbone)
+
+    assert "<img" not in drawing and "</script>" not in drawing
+    kit.check_offline(drawing)
+
+
+def test_the_page_places_the_map_after_the_recovery_counts() -> None:
+    document = render_score_page(
+        _gold(_recovered("G1", "SCN-001")),
+        engineering_href=ENGINEERING,
+        backbone=_backbone(),
+    )
+
+    order = [
+        document.index(f'<section id="{name}">')
+        for name in ("recovery", "gold-map", "gold-cases")
+    ]
+    assert order == sorted(order)
+    assert '<div class="fm" id="gold-map-drawing">' in document
+    assert document.count(BANNER) == 1
+    kit.check_offline(document)
+
+
+def test_the_page_without_a_backbone_has_no_map() -> None:
+    plain = render_score_page(_score(), engineering_href=ENGINEERING)
+
+    assert 'id="gold-map"' not in plain
+    assert plain == render_score_page(
+        _score(), engineering_href=ENGINEERING, backbone=None
+    )
+
+
+def test_the_map_is_deterministic_and_stays_small_at_100_scenarios() -> None:
+    ids = scenario_ids(100)
+    backbone = make_backbone(
+        harms=[make_harm("L-1", hazards=["H-1"])],
+        hazards=[make_hazard("H-1", scenarios=ids)],
+        scenarios=ids,
+    )
+    score = _gold(
+        *(_recovered(f"G{n}", ids[n], ids[n + 1]) for n in range(0, 90, 3)),
+        *(_missed(f"M{n}", "not_generated") for n in range(20)),
+    )
+
+    first = gold_map(score, backbone)
+
+    assert first == gold_map(copy.deepcopy(score), backbone)
+    assert _drawn(first).count("gold-G0") == 1
+    assert len(first.encode()) < 250_000
