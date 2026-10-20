@@ -33,3 +33,6 @@ build/
 tmp/
 output/
 /workspace/
+
+# Brainstorming companion mockups (superpowers).
+.superpowers/
