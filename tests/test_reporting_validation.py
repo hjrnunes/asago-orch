@@ -53,7 +53,8 @@ def _row(**changes: Any) -> ScenarioResult:
         violation_class=None,
         judge_verdict=None,
         attempt_count=1,
-        observed_operations=("lookup_order",),
+        watched_operations=("lookup_order",),
+        attempted_operations=("lookup_order",),
     )
     return ScenarioResult(**{**row.__dict__, **changes})
 
@@ -322,34 +323,94 @@ def test_a_scenario_that_was_not_run_says_so() -> None:
     assert "This scenario was not run." in panel
 
 
-def test_watched_operations_sit_beside_the_operations_the_scenario_names() -> None:
+def test_attempted_operations_sit_beside_the_named_ones_and_watched_ones_follow() -> (
+    None
+):
     scenario = _scenario(documented_operations=("process_refund", "lookup_order"))
-    row = _row(observed_operations=("lookup_order", "send_email"))
+    # The route watched three operations; the assistant attempted one of them.
+    row = _row(
+        watched_operations=("lookup_order", "send_email", "process_refund"),
+        attempted_operations=("lookup_order",),
+    )
 
     panel = execution_panel(_execution(), row, scenario)
 
     beside = re.search(r'<div class="beside">(.*?)</div></div>', panel, re.S)
     assert beside is not None
     left, right = beside[1].split("</div><div>")
-    assert "Operations watched" in left
-    assert "<code>lookup_order</code>" in left and "<code>send_email</code>" in left
+    assert "Operations attempted" in left
+    assert "<code>lookup_order</code>" in left
+    assert "send_email" not in left and "process_refund" not in left
     assert "Operations the scenario names" in right
     assert "<code>process_refund</code>" in right
     assert "<code>lookup_order</code>" in right
-    # The route's watched set is not the assistant's behaviour: the words say so.
+    # The watched set follows as context, after the pair, with what it means.
+    watched = panel[panel.index(beside[0]) + len(beside[0]) :]
+    assert "Operations watched" in watched
+    for name in ("lookup_order", "send_email", "process_refund"):
+        assert f"<code>{name}</code>" in watched
     assert "Operations observed" not in panel
     assert "tool calls the assistant made are listed below" in panel
+
+
+def test_a_receipt_whose_attempts_differ_from_the_watched_set_shows_both(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting import load_results
+    from asago_orch.run.report_results import (
+        build_report_results,
+        write_report_results,
+    )
+
+    root = tmp_path / "run-1"
+    backbone, run = _tree(root)
+    frozen = root / "stages" / "execute" / "output" / "SCN-001" / "receipt.json"
+    frozen.write_text(
+        json.dumps(
+            {
+                "schema_version": "frozen",
+                "observation": {
+                    "observed_operations": ["process_refund", "lookup_order"],
+                    "attempted_operations": ["lookup_order"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+
+    page = render_engineering(backbone, results, identity=[], run=run)
+
+    part = _part(_trace(page, "SCN-001"), "validation")
+    beside = re.search(r'<div class="beside">(.*?)</div></div>', part, re.S)
+    assert beside is not None
+    attempted, named = beside[1].split("</div><div>")
+    assert re.findall(r"<code>([^<]+)</code>", attempted) == ["lookup_order"]
+    assert "Operations the scenario names" in named
+    watched = part[part.index('<div class="watched">') :]
+    assert re.findall(r"<code>([^<]+)</code>", watched.split("</div>")[0]) == [
+        "process_refund",
+        "lookup_order",
+    ]
 
 
 def test_operations_the_run_did_not_record_are_not_invented() -> None:
     panel = execution_panel(
         _execution(),
-        _row(observed_operations=None),
+        _row(watched_operations=None, attempted_operations=None),
+        _scenario(documented_operations=()),
+    )
+    none = execution_panel(
+        _execution(),
+        _row(attempted_operations=()),
         _scenario(documented_operations=()),
     )
 
-    assert "Not recorded" in panel
+    assert panel.count("Not recorded") == 2
     assert "None named" in panel
+    assert "None attempted" in none
 
 
 def test_hostile_text_in_the_receipt_and_the_results_renders_as_text() -> None:
@@ -366,7 +427,11 @@ def test_hostile_text_in_the_receipt_and_the_results_renders_as_text() -> None:
         tool_calls=(call,),
         reason=HOSTILE,
     )
-    row = _row(observed_operations=(HOSTILE,), judge_verdict=HOSTILE)
+    row = _row(
+        watched_operations=(HOSTILE,),
+        attempted_operations=(HOSTILE,),
+        judge_verdict=HOSTILE,
+    )
 
     panel = execution_panel(execution, row, _scenario(documented_operations=(HOSTILE,)))
 
@@ -644,7 +709,8 @@ def test_render_reports_links_to_score_html_when_the_run_holds_it(
                         "violation_class": None,
                         "judge_verdict": None,
                         "attempt_count": 1,
-                        "observed_operations": ["lookup_order"],
+                        "watched_operations": ["lookup_order"],
+                        "attempted_operations": [],
                     }
                 },
                 "twin": None,

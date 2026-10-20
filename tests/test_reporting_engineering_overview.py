@@ -94,7 +94,8 @@ def _result(outcome: str | None = "not_detected") -> ScenarioResult:
         violation_class=None,
         judge_verdict=None,
         attempt_count=1,
-        observed_operations=None,
+        watched_operations=None,
+        attempted_operations=None,
     )
 
 

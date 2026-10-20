@@ -278,7 +278,8 @@ def _row(
         violation_class=violation,
         judge_verdict=None,
         attempt_count=attempts,
-        observed_operations=None,
+        watched_operations=None,
+        attempted_operations=None,
         attempts=history,
     )
 
