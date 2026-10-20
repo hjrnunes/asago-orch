@@ -8,11 +8,11 @@ the saved AP3 runs, which the guard test checks against their measured weight:
 summary
     AP3 klarna (38 scenarios)   211,458 B   5.6 KB per scenario
     AP3 airbnb (75 scenarios)   452,805 B   6.0 KB per scenario
-    this fixture (100)          625,999 B   6.3 KB per scenario
+    this fixture (100)          626,799 B   6.3 KB per scenario
 engineering
     AP3 klarna                  478,469 B  12.6 KB per scenario
     AP3 airbnb                1,082,003 B  14.4 KB per scenario
-    this fixture              3,271,038 B  32.7 KB per scenario
+    this fixture              3,271,288 B  32.7 KB per scenario
 engineering, policy coverage v1 (each Attack Flow file drawn in its own section)
     AP3 g1 airbnb (75)        2,622,517 B  35.0 KB per scenario
     the v1 fixture (100)      3,616,725 B  36.2 KB per scenario

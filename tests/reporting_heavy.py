@@ -704,7 +704,8 @@ def write_heavy_v1_run(root: Path, *, scenarios: int = 100) -> ReportInputs:
 
     v1 names no hazard, so the engineering report draws each Attack Flow file in
     its own section and every scenario trace draws the branch of each file that
-    holds the scenario. One scenario in five is in two files.
+    holds the scenario. One scenario in five is in two files. Its OWASP tags use
+    the scheme v1 knows, owasp-llm-2.0.
     """
 
     inputs = write_heavy_run(root, scenarios=scenarios)
@@ -715,6 +716,12 @@ def write_heavy_v1_run(root: Path, *, scenarios: int = 100) -> ReportInputs:
     del coverage["hazards"]
     for harm in coverage["harms"]:
         del harm["hazard_ids"]
+    # v1 predates the edition-named schemes: its OWASP tags are owasp-llm-2.0.
+    for risk in coverage["risks"]:
+        for tag in risk["tags"]:
+            if tag["scheme"] == "owasp-llm-2026":
+                tag["scheme"] = "owasp-llm-2.0"
+                tag["label"] = tag["label"].replace(":2026", "")
     _json(path, coverage)
     return inputs
 
