@@ -11,8 +11,9 @@ the current code and the configured adapter, and keeps a digest of each:
 ``record`` writes ``baseline.jsonl`` (one line per package: path, status,
 sha256, size) and ``baseline.json`` (the revisions it ran against). ``check``
 recomputes each baseline package and prints ``same``, ``changed``,
-``unparsed`` and ``missing`` counts; it exits 1 when a package changed or a
-package that parsed in the baseline no longer does.
+``unparsed`` and ``missing`` counts; it exits 1 when a package changed, a
+package that parsed in the baseline no longer does, a baseline package is
+missing, or no package was found the same.
 
 Runs are immutable records: each package is copied into a temporary
 directory and the copy is parsed, so nothing is written under ``--runs``.
@@ -246,7 +247,9 @@ def check(args: argparse.Namespace) -> int:
         print(f"{name} {count}")
     for path in changed[:LISTED_CHANGES]:
         print(f"changed: {path}")
-    return 1 if counts["changed"] else 0
+    # A check that verified nothing (a wrong --runs) must not pass.
+    failed = counts["changed"] or counts["missing"] or not counts["same"]
+    return 1 if failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
