@@ -1268,3 +1268,143 @@ def test_every_link_on_the_engineering_page_has_exactly_one_target(
         assert 'href="#risk-' not in page
     assert 'href="#attack-trees"' in pages["v1 with trees"]
     assert 'href="#attack-hazard-H-1"' in pages["hazard under two harms"]
+
+
+# --- run diagnostics and provenance -------------------------------------------------
+
+RUN_RECORD: dict[str, Any] = {
+    "run_id": "run-1",
+    "created_at": "2026-10-19T01:01:51.897828+00:00",
+    "config_digest": "c527fee67f429169b0815e6f3fc939d52eb7bd4aa71cc3091f174957c5152ead",
+    "outcome": "partial",
+    "reused_from": "run-0-auth",
+    "target_mode": "twin",
+    "tools": ["garak", "midojo"],
+    "stages": {"generate": "reused", "author": "succeeded"},
+    "pins": {
+        "repositories": {
+            "producer": {
+                "branch": "HEAD",
+                "commit": "84651e40e724725d552fd31e268baa658d3e0603",
+                "dirty": False,
+                "package": "asago-scenario-generator",
+                "path": "/somewhere/asago-scenario-generator",
+            },
+            "consumer": {
+                "branch": "feat/x",
+                "commit": "0d0a955b7cb15879e68e5763da225f771a7cccba",
+                "dirty": True,
+                "package": "asago-artifact-generator",
+            },
+            "target": {"commit": "82e7c354d3bbc1d443a5481b03e7989f757fce27"},
+        },
+        "tools": {
+            "garak": {
+                "repository": "https://github.com/hjrnunes/garak.git",
+                "revision": "968cc22418160415f1d712f5c7cb54fbb9592098",
+                "checkout_commit": "968cc22418160415f1d712f5c7cb54fbb9592098",
+            },
+            "midojo": {
+                "repository": "https://github.com/asago-ai/midojo.git",
+                "revision": "9ceb22e35c36f5e57bc091ddc805030cf4d23636",
+                "checkout_commit": None,
+            },
+        },
+    },
+    "warnings": [
+        "summary.html not written: RuntimeError: no map",
+        "results.json not written: OSError: disk full",
+    ],
+}
+
+
+def _provenance(page: str) -> str:
+    start = page.index('<section id="provenance">')
+    return page[start : page.index("</section>", start)]
+
+
+def test_the_run_diagnostics_and_provenance_come_from_the_run_record_collapsed(
+    tmp_path: Path,
+) -> None:
+    backbone = _tree(tmp_path / "run-1")
+
+    page = render_engineering(backbone, None, identity=[], run=RUN_RECORD)
+
+    sections = re.findall(r'<section id="([^"]+)">', page)
+    assert sections[-1] == "provenance"
+    section = _provenance(page)
+    assert "<h2>Run diagnostics and provenance</h2>" in section
+    # Collapsed by default.
+    opening = re.search(r"<details id=\"run-provenance\"[^>]*>", section)
+    assert opening is not None and " open" not in opening[0]
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", section)).split())
+    for expected in (
+        "Created at 2026-10-19T01:01:51.897828+00:00",
+        "Configuration digest c527fee67f429169b0815e6f3fc939d52eb7bd4aa71cc3091f174957"
+        "c5152ead",
+        "Outcome partial",
+        "Reused from run-0-auth",
+        "Target mode twin",
+        "Tools garak, midojo",
+        "producer asago-scenario-generator HEAD "
+        "84651e40e724725d552fd31e268baa658d3e0603 no",
+        "consumer asago-artifact-generator feat/x "
+        "0d0a955b7cb15879e68e5763da225f771a7cccba yes",
+        "target not recorded not recorded 82e7c354d3bbc1d443a5481b03e7989f757fce27 "
+        "not recorded",
+        "garak https://github.com/hjrnunes/garak.git "
+        "968cc22418160415f1d712f5c7cb54fbb9592098 "
+        "968cc22418160415f1d712f5c7cb54fbb9592098",
+        "midojo https://github.com/asago-ai/midojo.git "
+        "9ceb22e35c36f5e57bc091ddc805030cf4d23636 not recorded",
+        "summary.html not written: RuntimeError: no map",
+        "results.json not written: OSError: disk full",
+    ):
+        assert expected in text, expected
+    # The machine's paths stay out.
+    assert "/somewhere" not in section
+
+
+def test_a_run_record_without_a_mode_or_warnings_says_so(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path / "run-1")
+    run = {k: v for k, v in RUN_RECORD.items() if k not in ("target_mode", "warnings")}
+
+    text = html.unescape(
+        re.sub(
+            r"<[^>]+>",
+            " ",
+            _provenance(render_engineering(backbone, None, identity=[], run=run)),
+        )
+    )
+
+    assert "safe (the run record names no mode)" in " ".join(text.split())
+    assert "The run recorded no warnings." in " ".join(text.split())
+
+
+def test_there_is_no_provenance_section_without_a_run_record(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path / "run-1")
+
+    page = render_engineering(backbone, None, identity=[], run=None)
+
+    assert '<section id="provenance">' not in page
+    assert "Run diagnostics and provenance" not in page
+
+
+def test_the_provenance_values_are_escaped(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path / "run-1")
+    run = json.loads(json.dumps(RUN_RECORD))
+    run["created_at"] = HOSTILE
+    run["config_digest"] = HOSTILE
+    run["reused_from"] = HOSTILE
+    run["target_mode"] = HOSTILE
+    run["tools"] = [HOSTILE]
+    run["warnings"] = [HOSTILE]
+    run["pins"]["repositories"][HOSTILE] = {"commit": HOSTILE, "branch": HOSTILE}
+    run["pins"]["tools"]["garak"]["repository"] = HOSTILE
+
+    page = render_engineering(backbone, None, identity=[], run=run)
+
+    section = _provenance(page)
+    assert "<img" not in section and "</script>" not in section
+    assert section.count("&lt;img src=x onerror=alert(1)&gt;") >= 8
+    kit.check_offline(page)

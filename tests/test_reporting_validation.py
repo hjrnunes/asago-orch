@@ -668,6 +668,7 @@ def test_results_add_a_validation_section_after_the_map(tmp_path: Path) -> None:
         "scenarios",
         "harms",
         "traces",
+        "provenance",
     ]
     section = _sections(page)["validation"]
     assert f"<h3>{RESULTS_LABEL}</h3>" in section
