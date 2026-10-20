@@ -2,8 +2,16 @@
 
 It shows the same backbone as the summary plus what is needed to judge it, from
 the top down. L0 holds the run's identity, the stage strip, a headline sentence
-and a note for every layer the run lacks. L1 holds the two funnels and the map.
-L2 holds the scenario table and the harm cards.
+and a note for every layer the run lacks. L1 holds the two funnels and the map,
+and a validation summary when the run has results: executed scenarios by
+result, the twin cells, the recovery counts per class and a link to the gold
+report. L2 holds the scenario table and the harm cards, whose hazards carry
+their attack trees and a button that saves each hazard's Attack Flow file; a run
+whose coverage predates hazards draws its trees per Attack Flow file in a
+section after the cards. L3 holds one trace per scenario, from its policy risk
+to its package, with the scenario's branch of the attack tree and, with
+results, how running it went. A page built from a run record ends with the
+run's diagnostics and provenance, folded.
 """
 
 from __future__ import annotations
@@ -26,7 +34,13 @@ from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
-from asago_orch.reporting.views.backbone import RESULTS_LABEL
+from asago_orch.reporting.views.backbone import (
+    ATTACK_TREES,
+    RESULTS_LABEL,
+    count_noun,
+    file_trees,
+    noun_form,
+)
 from asago_orch.reporting.views.funnels import (
     packaged_ids,
     risk_funnel,
@@ -34,10 +48,15 @@ from asago_orch.reporting.views.funnels import (
     scenario_funnel,
     sent_ids,
 )
+from asago_orch.reporting.views.provenance import run_provenance
+from asago_orch.reporting.views.scenario import scenario_trace, trace_anchor
 from asago_orch.reporting.views.scenario_table import scenario_table
 from asago_orch.reporting.views.stages import stage_strip
+from asago_orch.reporting.views.validation import validation_summary
 
 TITLE = "Engineering report"
+# Where the score stage's page sits from a page in ``runs/<id>/report/``.
+SCORE_HREF = "../stages/score/output/score.html"
 # What the report lacks when a layer is missing, with the directory it reads.
 NOTES = {
     AUTHOR: "No author output (stages/author/output): scenarios have no package "
@@ -60,11 +79,19 @@ def render_engineering(
     *,
     identity: Sequence[tuple[str, str]],
     run: Mapping[str, Any] | None,
+    score_page: bool = False,
+    in_run: bool = False,
 ) -> str:
     """Return ``engineering.html`` for *backbone*.
 
     *run* is the run record (``run.json``) or None for a report built from
-    component outputs alone.
+    component outputs alone. *score_page* says the run holds the page the
+    score stage wrote, which sits at ``SCORE_HREF`` from the report; the
+    validation summary links to it only when the page is built from a run
+    record (*run* is given). *in_run* says the page is written into the run's
+    ``report/`` directory (``render.sits_in_run``), so the links to the stage
+    reports, the author report and the raw files, relative to it, resolve;
+    without it the page carries none of them.
     """
 
     return kit.page(
@@ -72,18 +99,28 @@ def render_engineering(
         "developer",
         identity,
         [
-            _overview(backbone, results, run),
+            _overview(backbone, results, run, in_run=in_run),
             _funnels(backbone, results),
             _map(backbone, results),
+            _validation(
+                results, SCORE_HREF if score_page and run is not None else None
+            ),
             _scenarios(backbone, results),
             _harms(backbone, results),
+            _attack_trees(backbone, results),
+            _traces(backbone, results, in_run=in_run),
+            _provenance(run),
         ],
         extra_css=PAGE_CSS,
     )
 
 
 def _overview(
-    backbone: Backbone, results: RunResults | None, run: Mapping[str, Any] | None
+    backbone: Backbone,
+    results: RunResults | None,
+    run: Mapping[str, Any] | None,
+    *,
+    in_run: bool,
 ) -> Markup:
     return kit.section(
         "overview",
@@ -92,16 +129,12 @@ def _overview(
         kit.join(
             [
                 _run_facts(run),
-                stage_strip(run, backbone.stage_summaries),
+                stage_strip(run, backbone.stage_summaries, linked=in_run),
                 _headline(backbone),
                 _notes(backbone, results, run),
             ]
         ),
     )
-
-
-def _plural(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def _headline(backbone: Backbone) -> Markup:
@@ -110,8 +143,8 @@ def _headline(backbone: Backbone) -> Markup:
     reached = risk_steps(backbone)[-1].output
     sent = sent_ids(backbone)
     sentence = (
-        f"{reached} of {_plural(backbone.risk_count, 'policy risk')} reached a "
-        f"scenario. {_plural(len(backbone.scenarios), 'scenario')} written, "
+        f"{reached} of {count_noun(backbone.risk_count, 'policy risk')} reached a "
+        f"scenario. {count_noun(len(backbone.scenarios), 'scenario')} written, "
         f"{len(sent)} sent to authoring"
     )
     if AUTHOR not in missing_layers(backbone, None):
@@ -144,7 +177,7 @@ def _funnels(backbone: Backbone, results: RunResults | None) -> Markup:
                             "Harms between the two funnels (a count that does "
                             "not foot: a risk can lead to several harms)",
                             len(backbone.harms),
-                            unit="harms",
+                            unit=noun_form(len(backbone.harms), "harm"),
                         )
                     ]
                 ),
@@ -160,6 +193,20 @@ def _map(backbone: Backbone, results: RunResults | None) -> Markup:
         "Map",
         "How do policy risks lead to harms, tests and tools?",
         backbone_map(backbone, audience="developer", results=results),
+    )
+
+
+def _validation(results: RunResults | None, score_href: str | None) -> Markup:
+    """Return the validation summary, or nothing when the run has no results."""
+
+    if results is None:
+        return Markup("")
+    return kit.section(
+        "validation",
+        "Validation",
+        "Did the tests run, can they tell the safe target from its vulnerable "
+        "twin, and did the run recover the cases we know about?",
+        validation_summary(results, score_href),
     )
 
 
@@ -181,8 +228,52 @@ def _harms(backbone: Backbone, results: RunResults | None) -> Markup:
             backbone,
             audience="developer",
             results=results,
-            test_href=lambda scenario_id: f"#{scenario_id}",
+            # Only a scenario the run wrote has a trace to land on.
+            test_href=lambda scenario_id: (
+                f"#{trace_anchor(scenario_id)}"
+                if scenario_id in backbone.scenarios
+                else None
+            ),
         ),
+    )
+
+
+def _attack_trees(backbone: Backbone, results: RunResults | None) -> Markup:
+    """Return each Attack Flow file's tree when no harm card can hold it."""
+
+    body = file_trees(backbone, results)
+    if not body:
+        return Markup("")
+    return kit.section(
+        ATTACK_TREES,
+        "Attack trees",
+        "How can each hazard come about, and which scenarios reach it?",
+        body,
+    )
+
+
+def _traces(backbone: Backbone, results: RunResults | None, *, in_run: bool) -> Markup:
+    if not backbone.scenarios:
+        return Markup("")
+    return kit.section(
+        "traces",
+        "Scenario traces",
+        "Where does each scenario come from, and what does it send and decide on?",
+        kit.join(
+            scenario_trace(scenario, backbone, results, in_run=in_run)
+            for scenario in backbone.scenarios.values()
+        ),
+    )
+
+
+def _provenance(run: Mapping[str, Any] | None) -> Markup:
+    if run is None:
+        return Markup("")
+    return kit.section(
+        "provenance",
+        "Run diagnostics and provenance",
+        "When and from what was the run made, and what went wrong around it?",
+        run_provenance(run),
     )
 
 

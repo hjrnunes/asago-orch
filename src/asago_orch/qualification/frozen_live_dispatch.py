@@ -55,6 +55,7 @@ from .safe_lifecycle import (
 )
 from .safe_lifecycle import (
     UNSAFE_PORTS,
+    MidojoReporting,
     validate_port,
 )
 from .target_seed import (
@@ -86,6 +87,8 @@ JUDGE_TURNS = frozenset({"final", "all"})
 # A reply package runs RubricJudge, one request.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
+# Why a MiDojo item never meets the unsafe twin.
+MIDOJO_SAFE_ONLY = "MiDojo items run on the safe target only"
 # A service gets this many starts, each on its own port, before a bind
 # conflict ends the item.
 MAX_SERVICE_STARTS = 3
@@ -507,7 +510,11 @@ def gateway_secret_values(environment: Mapping[str, str]) -> list[str]:
 
 
 class SafeOnlyLifecycle:
-    """Production lifecycle facade over the existing safe-only primitives."""
+    """Production lifecycle facade over the existing safe-only primitives.
+
+    With ``midojo``, the target starts in MiDojo mode: the control plane
+    provisions the seed, so no seed file is written.
+    """
 
     def __init__(
         self,
@@ -519,8 +526,10 @@ class SafeOnlyLifecycle:
         environment: Mapping[str, str] | None = None,
         target_ports: Mapping[str, int] | None = None,
         seed: PlantedSeed | None = None,
+        midojo: MidojoReporting | None = None,
     ) -> None:
         self.seed = seed
+        self.midojo = midojo
         self.state_dir = Path(state_dir)
         self.target_root = Path(target_root)
         self.gateway_config_source = Path(gateway_config_source)
@@ -580,6 +589,8 @@ class SafeOnlyLifecycle:
     def _target_service(
         self, topology: safe_lifecycle.TargetTopology, service: str, port: int
     ) -> Any:
+        if self.midojo is not None:
+            return topology.target_service(service, port=port, midojo=self.midojo)
         if self.seed is None:
             return topology.target_service(service, port=port)
         return topology.target_service(
@@ -592,7 +603,8 @@ class SafeOnlyLifecycle:
     def start(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        seed = None if service == "gateway" else self.seed
+        writes_seed = service != "gateway" and self.midojo is None
+        seed = self.seed if writes_seed else None
         if seed is not None:
             write_seed_file(
                 self._seed_file(service), seed, log_path=self._log_path(service)
@@ -765,8 +777,16 @@ class TwinLifecycle(SafeOnlyLifecycle):
 
     Built only for a run started with ``--target-mode twin``. The target runs
     in the target's unsafe mode on the free port the launcher chose, under the
-    twin guard; the gateway stays the safe gateway under the safe guard.
+    twin guard; the gateway stays the safe gateway under the safe guard. A
+    MiDojo item is refused: it runs on the safe target only.
     """
+
+    def __init__(
+        self, *, midojo: MidojoReporting | None = None, **options: Any
+    ) -> None:
+        if midojo is not None:
+            raise ValueError(MIDOJO_SAFE_ONLY)
+        super().__init__(**options)
 
     def _target_service(
         self, topology: safe_lifecycle.TargetTopology, service: str, port: int
@@ -825,8 +845,10 @@ class _DispatchSession:
         target_mode: str = SAFE,
         reserved_ports: Collection[int] = (),
         port_moved: Callable[[str, int], None] | None = None,
+        midojo: MidojoReporting | None = None,
     ) -> None:
         self.lifecycle = lifecycle
+        self.midojo = midojo
         self.reserved_ports = frozenset(reserved_ports)
         self.port_moved = port_moved
         self.observed_ports: dict[int, bool] = {}
@@ -942,10 +964,14 @@ class _DispatchSession:
         self.live_dispatch["service_verifications"] = self.service_verifications
 
     def _confirm_seed(self, service: str, port: int) -> None:
-        """Require the target's own confirmation of the seed before any turn."""
+        """Require the target's own confirmation of the seed before any turn.
+
+        A MiDojo target loads the seed from the control plane on its first
+        call, so it confirms nothing and ``seed_applied`` stays None.
+        """
 
         seed = self.route.seed
-        if seed is None:
+        if seed is None or self.midojo is not None:
             return
         outcome = self.lifecycle.seed_outcome(service, port)
         self.seed_applied = outcome.applied
@@ -1228,6 +1254,7 @@ def _active_lifecycle(
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
     target_mode: str = SAFE,
+    midojo: MidojoReporting | None = None,
 ) -> SafeLifecycle:
     if lifecycle is not None:
         return lifecycle
@@ -1249,6 +1276,7 @@ def _active_lifecycle(
         gateway_port=route.gateway_port,
         target_ports=topology.ports_with(route.target_domain, route.target_port),
         seed=route.seed,
+        midojo=midojo,
     )
 
 
@@ -1319,11 +1347,15 @@ def execute_frozen_live_package(
     target_mode: str = SAFE,
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
+    midojo: MidojoReporting | None = None,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one allowlisted local target.
 
     ``target_mode`` is ``safe`` except for the twin execute pass, where the
     target runs in its unsafe mode and must confirm its seed as unsafe.
+    ``midojo`` starts the safe target in MiDojo mode (a MiDojo item): no
+    seed file is written and no seed confirmation awaited, while the
+    receipt keeps its ``seed`` record. A twin lifecycle refuses it.
 
     A service that exits because another process holds its port starts again
     on a fresh port, at most ``MAX_SERVICE_STARTS`` starts in all.
@@ -1387,6 +1419,7 @@ def execute_frozen_live_package(
             gateway_config_source=gateway_config_source,
             environment=environment,
             target_mode=target_mode,
+            midojo=midojo,
         ),
         loaded=loaded,
         route=route,
@@ -1399,6 +1432,7 @@ def execute_frozen_live_package(
         target_mode=target_mode,
         reserved_ports=reserved_ports,
         port_moved=port_moved,
+        midojo=midojo,
     )
     return session.execute(
         target=target,

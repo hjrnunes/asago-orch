@@ -45,7 +45,6 @@ from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .boundary.gateway_accounting import read_gateway_accounting
-from .boundary.midojo_sink import MidojoSink
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .child_protocol import (
@@ -60,6 +59,7 @@ from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
     MAX_READ_ONLY_PREREQUISITES,
+    MIDOJO_SAFE_ONLY,
     GenerationRequest,
     LiveRoutePolicy,
     Rejection,
@@ -89,11 +89,13 @@ from .garak_entry import (
     VALUES,
     GarakRunFailed,
 )
+from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
+    MidojoReporting,
     TargetTopology,
     loopback_model_url,
     loopback_target_url,
@@ -117,19 +119,35 @@ JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
 
 
 class ControlPlane(NamedTuple):
-    """The port a tool serves its control plane on and the sink that posts to it."""
+    """The port a tool serves its control plane on."""
 
     port: int
-    sink: MidojoSink
 
 
 def _control_plane(tool_id: str, route: Any) -> ControlPlane | None:
-    """Return the control plane a MiDojo item feeds; None for every other tool."""
+    """Return the control plane of a MiDojo item; None for every other tool."""
 
     if tool_id != MIDOJO_TOOL_ID:
         return None
-    port = select_free_port(excluded={route.gateway_port, route.target_port})
-    return ControlPlane(port, MidojoSink(f"http://127.0.0.1:{port}"))
+    return ControlPlane(
+        select_free_port(excluded={route.gateway_port, route.target_port})
+    )
+
+
+def _midojo_reporting(
+    control: ControlPlane | None, run_dir: Path
+) -> MidojoReporting | None:
+    """Return where a MiDojo item's target reports; None for every other tool.
+
+    The target reports to the control plane and logs each call under the
+    package's records directory, where the adapter's parse reads it.
+    """
+
+    if control is None:
+        return None
+    return MidojoReporting(
+        f"http://127.0.0.1:{control.port}", run_dir / MIDOJO_SERVER_CALLS
+    )
 
 
 class PreflightRejected(ValueError):
@@ -473,6 +491,8 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
 def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
     """Validate every package/runtime condition before creating the run dir."""
 
+    if request.tool == MIDOJO_TOOL_ID and request.target_mode == TWIN:
+        raise ValueError(MIDOJO_SAFE_ONLY)
     try:
         package = load_artifact_package(request.package)
     except (ArtifactPackageError, OSError, ValueError):
@@ -800,6 +820,8 @@ class _LiveRunCapture:
                 work=self.capture_dir,
                 run_timeout_s=GENERATION_PROCESS_TIMEOUT_SECONDS,
                 template=getattr(args, "template", None),
+                target_root=Path(args.target_root),
+                target=getattr(args, "target", None),
             ),
         )
         self.parsed: dict[str, Any] | None = None
@@ -1080,8 +1102,13 @@ def _execute(
     receipt_path: Path,
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
+    midojo: MidojoReporting | None = None,
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
-    """Run the admitted package through the safe lifecycle and dispatchers."""
+    """Run the admitted package through the safe lifecycle and dispatchers.
+
+    ``midojo`` starts the target in MiDojo mode; without it the dispatch
+    call carries no ``midojo`` option.
+    """
 
     request = validation.request
     route = validation.route
@@ -1119,6 +1146,7 @@ def _execute(
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         **_mode_marker(request),
+        **({"midojo": midojo} if midojo is not None else {}),
     )
 
 
@@ -1177,6 +1205,7 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
     args.adapter, args.adapter_revision = configured_adapter(request.tool, args.config)
+    # A MiDojo item's target reports its own calls, so the proxy posts none.
     control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
         run_dir=run_dir,
@@ -1184,30 +1213,26 @@ def _run(args: argparse.Namespace) -> int:
         judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
-        sink=control.sink if control else None,
     )
-    try:
-        with boundary:
-            capture = _LiveRunCapture(
-                args,
-                run_dir=run_dir,
-                validation=validation,
-                target_url=target_url,
-                boundary=boundary.endpoints(),
-                service_port=control.port if control else None,
-            )
-            boundary.expected_request_count = capture.expected_request_count
-            result = _execute(
-                args,
-                validation,
-                capture,
-                receipt_path=receipt_path,
-                reserved_ports={control.port} if control else (),
-                port_moved=_retargeting(route.lifecycle_service, capture, boundary),
-            )
-    finally:
-        if control:
-            control.sink.close()
+    with boundary:
+        capture = _LiveRunCapture(
+            args,
+            run_dir=run_dir,
+            validation=validation,
+            target_url=target_url,
+            boundary=boundary.endpoints(),
+            service_port=control.port if control else None,
+        )
+        boundary.expected_request_count = capture.expected_request_count
+        result = _execute(
+            args,
+            validation,
+            capture,
+            receipt_path=receipt_path,
+            reserved_ports={control.port} if control else (),
+            port_moved=_retargeting(route.lifecycle_service, capture, boundary),
+            midojo=_midojo_reporting(control, run_dir),
+        )
     receipt = result.receipt
     _record_moved_ports(run_dir, launcher_controls, receipt)
     receipt["launcher_controls"] = launcher_controls

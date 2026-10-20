@@ -45,6 +45,8 @@ _ROOT = (
 _CHECKS = ("declaration", "values", "slots")
 _IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
 _REASONS = {
+    "consumers_empty": r"^binding_invalid: binding consumers must be non-empty strings",
+    "consumer_not_closed": r"^binding_invalid: binding consumer is not a closed path",
     "selector_undocumented": r"^binding_missing: undocumented selector for binding ",
     "selector_through_array": r"^binding_invalid: selector for binding .* steps into "
     r"the array at ",

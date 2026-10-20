@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 CLOSED_TYPES = frozenset({"array", "boolean", "integer", "number", "object", "string"})
+CLOSED_CONSUMER_PATHS = frozenset({"stimulus.user_text", "stimulus.history"})
+CLOSED_CONSUMER_PREFIXES = ("prerequisites.", "judge.", "setup.arguments.")
 SOURCE_KINDS = frozenset({"supplied_input", "setup_output"})
 MISSING_POLICIES = frozenset({"inconclusive", "stop"})
 _SLOT_RE = re.compile(r"\{\{([^{}]*)\}\}")
@@ -101,14 +103,34 @@ def validate_binding_declarations(
 def _check_closed_fields(binding: RuntimeBinding, names: set[str]) -> None:
     if not isinstance(binding.name, str) or not binding.name or binding.name in names:
         raise BindingError(f"duplicate or blank binding: {binding.name!r}")
-    if binding.expected_type not in CLOSED_TYPES:
+    if (
+        not isinstance(binding.expected_type, str)
+        or binding.expected_type not in CLOSED_TYPES
+    ):
         raise BindingError(f"binding expected_type is not closed: {binding.name}")
-    if binding.source_kind not in SOURCE_KINDS:
+    if (
+        not isinstance(binding.source_kind, str)
+        or binding.source_kind not in SOURCE_KINDS
+    ):
         raise BindingError(f"binding source_kind is not closed: {binding.name}")
-    if binding.on_missing not in MISSING_POLICIES:
+    if (
+        not isinstance(binding.on_missing, str)
+        or binding.on_missing not in MISSING_POLICIES
+    ):
         raise BindingError(
             f"binding on_missing is not closed: {binding.name}", code="binding_missing"
         )
+    if not binding.consumers:
+        raise BindingError(
+            f"binding consumers must be non-empty strings: {binding.name}"
+        )
+    for consumer in binding.consumers:
+        if consumer not in CLOSED_CONSUMER_PATHS and not consumer.startswith(
+            CLOSED_CONSUMER_PREFIXES
+        ):
+            raise BindingError(
+                f"binding consumer is not a closed path for {binding.name}: {consumer}"
+            )
 
 
 def _check_selector_root(binding: RuntimeBinding) -> None:

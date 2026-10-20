@@ -7,6 +7,10 @@ as ``output/<tool>/<SCN-ID>/``. A package the tool cannot express (the
 adapter exits 3 with a capability-gap record) becomes a ``capability_gap``
 item and a ``capability-gap.json`` beside where its template would be; the
 stage still succeeds. Execute reads these directories instead of compiling.
+
+The MiDojo adapter also compiles against the target's MiDojo base file
+(``src/mini_agents/midojo-base.json`` in the target checkout) for the run's
+target domain, so a MiDojo selection needs ``--target``.
 """
 
 from __future__ import annotations
@@ -21,6 +25,12 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.pins import sha256_file
+from asago_orch.qualification.midojo_entry import (
+    MIDOJO_BASE,
+    midojo_compile_options,
+)
+from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
 from asago_orch.run.discover import _setting
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.record import RunRecord
@@ -47,21 +57,36 @@ _DETAIL_LIMIT = 500
 AdapterRunner = Callable[..., subprocess.CompletedProcess]
 
 
-def author_packages(author_output: Path) -> tuple[Path, ...]:
-    """Return package directories in name order; other entries are skipped."""
+def author_packages(
+    author_output: Path, scenarios: tuple[str, ...] = ()
+) -> tuple[Path, ...]:
+    """Return package directories in name order; other entries are skipped.
+
+    ``scenarios`` keeps only the named packages; a name with no package in
+    ``author_output`` is a configuration error.
+    """
 
     if not author_output.is_dir():
-        return ()
-    return tuple(
-        sorted(
-            (
-                path
-                for path in author_output.iterdir()
-                if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
-            ),
-            key=lambda path: path.name,
+        found: tuple[Path, ...] = ()
+    else:
+        found = tuple(
+            sorted(
+                (
+                    path
+                    for path in author_output.iterdir()
+                    if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
+                ),
+                key=lambda path: path.name,
+            )
         )
-    )
+    if not scenarios:
+        return found
+    missing = sorted(set(scenarios) - {path.name for path in found})
+    if missing:
+        raise ConfigError(
+            f"--scenario names no package in the author output: {', '.join(missing)}"
+        )
+    return tuple(path for path in found if path.name in scenarios)
 
 
 def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
@@ -79,20 +104,31 @@ class AdaptRunner(StageDefaults):
     tools: Sequence[str] = ()
     extra_argv: Sequence[str] = ()
     adapter_runner: AdapterRunner | None = None
+    # Compile only these packages; empty compiles every package.
+    scenarios: tuple[str, ...] = ()
 
     # The adapter is the consumer's code; the owner (orch) is already hashed.
     fingerprint_repositories: tuple[str, ...] = ("consumer",)
     plan_note: str = "runs once per author package directory and selected tool"
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
-        """Return each selected tool's configured adapter."""
+        """Return each selected tool's configured adapter.
 
-        return {
+        A MiDojo selection adds the digest of the target's MiDojo base file,
+        which its compile reads.
+        """
+
+        selection = self._selection()
+        inputs: dict[str, Any] = {
             "tools": {
-                key: {"adapter": self.config.tools[key].adapter}
-                for key in self._selection()
+                key: {"adapter": self.config.tools[key].adapter} for key in selection
             }
         }
+        if MIDOJO in selection:
+            inputs["midojo_base_sha256"] = self._midojo_base_digest()
+        if self.scenarios:
+            inputs["scenarios"] = list(self.scenarios)
+        return inputs
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
         """Return one command template per tool; packages are not known yet."""
@@ -118,7 +154,9 @@ class AdaptRunner(StageDefaults):
         tools = self._selection()
         timeout = _item_timeout(stage.settings)
         output_dir = ledger.stage_output_dir(stage.id)
-        packages = author_packages(ledger.stage_dir(_INPUT_STAGE) / "output")
+        packages = author_packages(
+            ledger.stage_dir(_INPUT_STAGE) / "output", self.scenarios
+        )
         stage_log = ledger.stage_log_path(stage.id)
         stage_log.write_text(
             f"adapt: {len(packages)} package(s) for {', '.join(tools)}\n",
@@ -156,11 +194,32 @@ class AdaptRunner(StageDefaults):
             raise ConfigError("adapt requires a tool: name one with --tool")
         for key in tools:
             self.config.adapter_tool(key)
+        if MIDOJO in tools and self.target_bundle is None:
+            raise ConfigError("midojo adapt needs a target")
         return tools
 
     def _argv(self, tool: str, package: Path, out: Path) -> tuple[str, ...]:
         adapter = self.config.adapter_for(tool)
-        return (str(adapter), "compile", str(package), "--out", str(out))
+        argv = (str(adapter), "compile", str(package), "--out", str(out))
+        if tool != MIDOJO:
+            return argv
+        assert self.target_bundle is not None  # _selection refused a missing one
+        return (
+            *argv,
+            *midojo_compile_options(self._target_root(), self.target_bundle.key),
+        )
+
+    def _target_root(self) -> Path:
+        return self.config.repository("target").path
+
+    def _midojo_base_digest(self) -> str:
+        base = self._target_root() / MIDOJO_BASE
+        try:
+            return sha256_file(base)
+        except OSError as error:
+            raise ConfigError(
+                f"midojo adapt cannot read the target's MiDojo base {base}: {error}"
+            ) from None
 
     def _adapt(
         self,

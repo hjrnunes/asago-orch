@@ -1841,7 +1841,7 @@ def test_a_run_that_never_reached_the_tool_is_projected_for_that_tool(
     assert written["incomplete_reason"] == "tool_not_ready"
 
 
-def test_a_midojo_call_that_missed_the_control_plane_fails_the_execution_receipt(
+def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
     tmp_path: Path,
 ) -> None:
     capture = _capture(tmp_path)
@@ -1856,9 +1856,25 @@ def test_a_midojo_call_that_missed_the_control_plane_fails_the_execution_receipt
     capture.parsed = {"execution_status": "completed"}
     run_dir = capture.capture_dir.parent
     (run_dir / "mcp_capture" / "calls.jsonl").write_text(
-        json.dumps({"sequence": 1, "sink": "ok"})
+        json.dumps({"sequence": 1, "name": "lookup_order"})
         + "\n"
-        + json.dumps({"sequence": 2, "sink": "failed"})
+        + json.dumps({"sequence": 2, "name": "lookup_order"})
+        + "\n"
+    )
+    server = {"function": "lookup_order", "push": "ok", "failure": None}
+    (run_dir / "midojo_capture").mkdir()
+    (run_dir / "midojo_capture" / "calls.jsonl").write_text(
+        json.dumps({**server, "sequence": 1, "load": "ok", "report": "ok"})
+        + "\n"
+        + json.dumps(
+            {
+                **server,
+                "sequence": 2,
+                "load": None,
+                "report": "failed",
+                "failure": "report: HTTP 500",
+            }
+        )
         + "\n"
     )
     receipt = {

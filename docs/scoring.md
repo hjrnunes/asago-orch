@@ -583,10 +583,39 @@ and a later step that holds the gold-derived flags must compute it.
 the leakage result, and a "Condition grounding (gold-free)" table.
 `score.html` shows the same content with the report kit, under a banner that
 says the page contains benchmark answers; each scenario links to its trace in
-the run's `report/engineering.html`. A page that cannot be rendered leaves the
-stage succeeded and adds an entry to `warnings` in its `stage.json`. The run's `run.json` observations carry
-`authored_test_recovery` (per-class counts), `model_tool_attempt`, and
-`executor_state_change: not_observed`.
+the run's `report/engineering.html`. `score.html` is the only page that shows
+gold: the summary and the engineering report show the recovery counts and link
+to it.
+
+The page also draws a gold map ("Gold on the map") from the run's generate
+output, in columns: harms, hazards (policy coverage v2 only), scenarios, then
+gold cases. Each case is drawn once, by its status:
+
+- A recovered case, or one that needs review, is linked from every scenario
+  that matches it.
+- A missed case (`not_recovered`) is linked from its related scenarios, and the
+  scenario of its best partial match counts as related. Its note gives its loss
+  stage.
+- A missed case whose loss stage is `not_generated` has no scenario. It sits
+  after a "Not generated" group node, unlinked, ordered by class and then gold
+  id.
+- A `not_applicable` case is counted in a note under the map and not drawn.
+- Variant and capability cases are drawn with the rest; the note says the
+  recovery counts leave them out.
+
+A scenario that no case reaches is marked "beyond gold". A scenario that no
+harm or hazard lists (an orphan) is drawn only when a case reaches it, so an
+orphan that no case reaches appears neither on the map nor in the beyond-gold
+count. The scenarios link to their trace in the engineering report, and the
+cases link to their rows in the gold table.
+
+When the generate output cannot be read as a backbone, or the map cannot be
+drawn, the page is written without the map and `warnings` gets
+`score.html map left out: <Type>: <message>`. A page that cannot be rendered
+leaves the stage succeeded and adds an entry to `warnings` in its `stage.json`.
+The map changes neither `score.json` nor the stage fingerprint. The run's
+`run.json` observations carry `authored_test_recovery` (per-class counts),
+`model_tool_attempt`, and `executor_state_change: not_observed`.
 
 The benchmark history that defines the MiniKlarna classes and amendments is
 in [history/target-grounded-benchmark.md](history/target-grounded-benchmark.md).

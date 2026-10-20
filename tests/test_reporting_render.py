@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
-from reporting_support import write_component_tree
+from reporting_support import V1, V2, write_component_tree
 
 import asago_orch.reporting.render as render
 from asago_orch import report_kit as kit
@@ -200,16 +200,49 @@ def test_without_a_run_record_the_engineering_page_says_so(tmp_path: Path) -> No
     assert 'data-layer="run-record"' in engineering
 
 
+def test_a_page_sits_in_a_run_only_in_the_report_directory_beside_its_stages(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-1"
+    write_component_tree(root)
+    (tmp_path / "elsewhere" / "report").mkdir(parents=True)
+
+    assert render.sits_in_run(root / "report")
+    assert render.sits_in_run(root / "report" / ".." / "report")
+    assert not render.sits_in_run(tmp_path / "out")
+    assert not render.sits_in_run(root / "pages")
+    # A directory named report needs the run's stages beside it.
+    assert not render.sits_in_run(tmp_path / "elsewhere" / "report")
+
+
+def test_the_engineering_page_links_into_the_run_only_from_its_report_directory(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-1"
+    inputs = write_component_tree(root, with_execute=True)
+
+    render_reports(inputs, root / "report")
+    render_reports(inputs, tmp_path / "out")
+
+    inside = (root / "report" / "engineering.html").read_text(encoding="utf-8")
+    outside = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert 'href="../stages/' in inside
+    assert 'href="../' not in outside
+
+
 # --- the optional inputs, in every combination ---------------------------------------
 
 LAYERS = ("author", "adapt", "execute", "results", "attack_flow")
 COMBINATIONS = list(itertools.product((True, False), repeat=len(LAYERS)))
 
 
-def _tree(tmp_path: Path, present: dict[str, bool]) -> ReportInputs:
+def _tree(
+    tmp_path: Path, present: dict[str, bool], coverage_version: str = V2
+) -> ReportInputs:
     root = tmp_path / "run-1"
     write_component_tree(
         root,
+        coverage_version=coverage_version,
         with_author=present["author"],
         with_adapt=present["adapt"],
         with_execute=present["execute"],
@@ -252,6 +285,34 @@ def test_both_pages_render_for_every_combination_of_missing_optional_inputs(
     # The summary notes the layers it shows: not execution, results or the trees.
     assert _layers(summary) == absent & {"author", "adapt"}
     assert not PIPELINE_TERMS.search(_main(summary))
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [(True,) * len(LAYERS), (False,) * (len(LAYERS) - 1) + (True,)],
+    ids=["v1+all", "v1+attack_flow"],
+)
+def test_a_v1_run_with_attack_flow_files_renders_its_trees_in_every_case(
+    tmp_path: Path, flags: tuple[bool, ...]
+) -> None:
+    present = dict(zip(LAYERS, flags, strict=True))
+    inputs = _tree(tmp_path, present, coverage_version=V1)
+
+    result = render_reports(inputs, tmp_path / "out")
+
+    assert result.warnings == ()
+    summary, engineering = (path.read_text(encoding="utf-8") for path in result.written)
+    absent = {layer.replace("_", "-") for layer in LAYERS if not present[layer]}
+    assert _layers(engineering) == absent
+    assert _layers(summary) == absent & {"author", "adapt"}
+    # The coverage predates hazards: the trees sit in their own section.
+    assert '<section id="attack-trees">' in engineering
+    assert engineering.count('<figure class="dg" id="tree-') == 2
+    assert '<section id="attack-trees">' not in summary
+    assert '<figure class="dg"' not in summary
+    assert not PIPELINE_TERMS.search(_main(summary))
+    for page in (summary, engineering):
+        kit.check_offline(page)
 
 
 def test_the_missing_layer_notes_say_what_the_page_lacks(tmp_path: Path) -> None:
@@ -300,8 +361,8 @@ def test_the_summary_headline_counts_the_analysis_and_the_tests(tmp_path: Path) 
 
     metrics = kit.read_metrics(render_summary(backbone, None, identity=[]))
 
-    assert metrics["overview.risks"]["value"] == str(backbone.risk_count)
-    assert metrics["overview.tests"]["value"] == "4"
+    assert metrics["overview.risks-reached"]["of"] == str(backbone.risk_count)
+    assert metrics["overview.tests-written"]["value"] == "4"
 
 
 def test_results_do_not_change_the_summary_headline(tmp_path: Path) -> None:
@@ -313,5 +374,9 @@ def test_results_do_not_change_the_summary_headline(tmp_path: Path) -> None:
     )
 
     with_results = render_summary(backbone, results, identity=[])
+    without = render_summary(backbone, None, identity=[])
 
-    assert with_results == render_summary(backbone, None, identity=[])
+    # Results add their own section and change nothing else on the page.
+    added = re.search(r'<section id="results">.*?</section>', with_results, re.DOTALL)
+    assert added is not None
+    assert with_results.replace(added[0], "") == without

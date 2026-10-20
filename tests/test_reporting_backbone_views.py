@@ -165,7 +165,8 @@ def _result(outcome: str | None = "not_detected") -> ScenarioResult:
         violation_class=None,
         judge_verdict=None,
         attempt_count=1,
-        observed_operations=None,
+        watched_operations=None,
+        attempted_operations=None,
     )
 
 
@@ -434,9 +435,9 @@ def test_the_overlap_note_appears_when_hazard_counts_exceed_the_scenarios() -> N
         ],
         scenarios=scenarios,
     )
-    assert "1 tests appear under more than one hazard" in backbone_map(
-        backbone, audience="end user"
-    )
+    shown = backbone_map(backbone, audience="end user")
+    assert "1 test appears under more than one hazard" in shown
+    assert "1 tests" not in shown
 
 
 def test_results_never_reorder_harm_cards() -> None:
@@ -498,8 +499,9 @@ def test_the_map_has_one_tests_node_per_hazard_at_100_scenarios(
         "tests-H-3",
     ]
     assert len(nodes) < 20
+    # Runnable means a tool prepared it: H-2's packages have a gap, not a bundle.
     assert _node_text(html, "tests-H-1") == "50 written · 25 runnable"
-    assert _node_text(html, "tests-H-2") == "50 written · 25 runnable"
+    assert _node_text(html, "tests-H-2") == "50 written · 0 runnable"
     assert _node_text(html, "tests-H-3").startswith("0 written · 0 runnable")
 
 
@@ -561,23 +563,24 @@ def test_the_tools_column_has_a_node_per_tool_joined_from_the_tests_it_runs(
     assert "2 written · 1 runnable" not in links
 
 
-def test_node_links_go_to_the_cards_and_the_index_rows(tmp_path: Path) -> None:
+def test_node_links_go_to_the_cards_and_risk_nodes_link_nowhere(tmp_path: Path) -> None:
     backbone = _tree(tmp_path, scenarios=4)
 
     html = backbone_map(backbone, audience="end user")
 
     hrefs = set(re.findall(r'<a href="([^"]+)"', html))
-    assert {
-        "#risk-atlas-hallucination",
-        "#harm-L-1",
-        "#harm-L-2",
-        "#hazard-H-1",
-        "#hazard-H-3",
-    } <= hrefs
+    assert {"#harm-L-1", "#harm-L-2", "#hazard-H-1", "#hazard-H-3"} <= hrefs
     # Every harm and hazard link has a card to land on.
     cards = harm_cards(backbone, audience="end user", test_href=_href)
-    for target in hrefs - {"#risk-atlas-hallucination"}:
+    for target in hrefs:
         assert f'id="{target[1:]}"' in cards
+    # A risk node links nowhere, for either reader: a click on it pins its path.
+    assert not any(target.startswith("#risk-") for target in hrefs)
+    assert 'data-node="risk-atlas-hallucination"' in html
+    developer = set(
+        re.findall(r'<a href="([^"]+)"', backbone_map(backbone, audience="developer"))
+    )
+    assert developer == hrefs
 
 
 def test_a_hazard_under_two_harms_gets_one_anchor_and_unique_ids() -> None:
@@ -609,7 +612,8 @@ def test_a_test_the_run_has_no_details_for_still_gets_a_line() -> None:
     html = backbone_map(backbone, audience="end user")
 
     assert 'href="tests/SCN-404.html"' in cards
-    assert _node_text(html, "tests-H-1") == "1 written · 0 runnable"
+    # No tool output: the node counts packaged tests, never runnable ones.
+    assert _node_text(html, "tests-H-1") == "1 written · 0 packaged"
 
 
 def test_text_from_the_run_renders_as_text_and_identifiers_in_code_style() -> None:
