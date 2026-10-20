@@ -3,8 +3,8 @@
 A row says where the scenario sits (its harms and hazards), what the producer
 decided about it (kind, deduplication), how far the pipeline took it
 (authoring outcome, tools) and, when the run has results, what the run found.
-Rows run in natural id order and each carries the scenario id as its anchor, so
-a link to ``#<SCN>`` lands on its row.
+Rows run in natural id order. A row's anchor is ``row-<SCN>``; the id cell links
+to ``#<SCN>``, the anchor the scenario trace owns.
 
 Filters cover the kind, the authoring outcome, the tools and the result
 columns. The kit's filter matches a facet value exactly, so a scenario several
@@ -41,6 +41,8 @@ TWIN_CELLS = {
     "neither": ("pass", "Neither"),
     "not_comparable": ("unknown", "Not comparable"),
 }
+# The anchor of a row, ahead of the scenario id.
+ROW_PREFIX = "row-"
 # A scenario id the kit accepts as an HTML id; any other id gets no anchor.
 _HTML_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]*")
 
@@ -204,7 +206,7 @@ def _row(context: _Context, scenario: Scenario) -> Row:
             pair = results.twin.get(sid)
             facets["twin"] = pair.cell if pair is not None else NONE
             cells.append(_twin_cell(pair.cell if pair is not None else None))
-    return Row(cells, id=sid if anchored else None, facets=facets)
+    return Row(cells, id=f"{ROW_PREFIX}{sid}" if anchored else None, facets=facets)
 
 
 def _twin_cell(cell: str | None) -> Markup:
@@ -295,4 +297,4 @@ def scenario_table(backbone: Backbone, results: RunResults | None) -> Markup:
     )
 
 
-__all__ = ["TABLE_ID", "scenario_table"]
+__all__ = ["ROW_PREFIX", "TABLE_ID", "scenario_table"]

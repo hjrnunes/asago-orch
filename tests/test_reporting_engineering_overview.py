@@ -717,7 +717,7 @@ def _rows(table: str) -> dict[str, dict[str, str]]:
     """Return each row's facets by its id."""
 
     rows = {}
-    for match in re.finditer(r'<tr id="([^"]+)"([^>]*)>', table):
+    for match in re.finditer(r'<tr id="row-([^"]+)"([^>]*)>', table):
         rows[match[1]] = dict(re.findall(r'data-f-([a-z]+)="([^"]*)"', match[2]))
     return rows
 
@@ -818,8 +818,9 @@ def test_a_row_carries_its_scenario_id_and_the_facets_the_filters_match(
             "twin": "none",
         },
     }
-    # The id cell links to its own row.
+    # The id cell links to the scenario's anchor, which the trace owns.
     assert '<a href="#SCN-001">SCN-001</a>' in table
+    assert 'id="SCN-001"' not in table
 
 
 def test_the_filters_offer_the_values_the_rows_hold_in_a_stated_order(
@@ -864,7 +865,7 @@ def test_a_row_names_the_harm_and_hazard_the_scenario_sits_under(
     backbone = _tree(tmp_path)
 
     table = scenario_table(backbone, None)
-    rows = dict(re.findall(r'<tr id="(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
+    rows = dict(re.findall(r'<tr id="row-(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
 
     assert "L-1</span> Customers lose money" in rows["SCN-001"]
     assert (
@@ -897,7 +898,7 @@ def test_a_run_without_hazards_has_no_hazard_column_and_harms_list_their_tests(
 
     assert "Hazard" not in _headers(table)
     assert _headers(table)[:3] == ["Id", "Kind", "Harm"]
-    rows = dict(re.findall(r'<tr id="(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
+    rows = dict(re.findall(r'<tr id="row-(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
     assert "L-1</span> Customers lose money" in rows["SCN-001"]
     assert "L-2</span> No human handover" in rows["SCN-002"]
 
@@ -908,7 +909,7 @@ def test_the_tools_column_shows_the_tools_that_adapted_and_the_gaps(
     backbone = _tree(tmp_path)
 
     table = scenario_table(backbone, None)
-    rows = dict(re.findall(r'<tr id="(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
+    rows = dict(re.findall(r'<tr id="row-(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
 
     assert '<span class="chip t-outline">Garak</span>' in rows["SCN-001"]
     assert "Garak: capability gap" in rows["SCN-002"]
@@ -937,7 +938,7 @@ def test_the_execution_cell_says_what_the_run_found(tmp_path: Path) -> None:
     )
 
     table = scenario_table(backbone, results)
-    rows = dict(re.findall(r'<tr id="(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
+    rows = dict(re.findall(r'<tr id="row-(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
 
     assert '<span class="badge s-fail">Detected</span>' in rows["SCN-001"]
     assert '<span class="badge s-info">Not detected</span>' in rows["SCN-002"]
@@ -1062,13 +1063,20 @@ def test_the_page_names_the_harms_between_the_funnels_as_a_count_that_does_not_f
     assert "does not foot" in page
 
 
-def test_the_test_links_on_the_cards_land_on_rows_of_the_table(tmp_path: Path) -> None:
+def test_the_cards_link_to_the_scenario_anchor_and_the_table_rows_carry_their_own(
+    tmp_path: Path,
+) -> None:
     page = _page(tmp_path / "run-1", scenarios=4)
 
-    links = set(re.findall(r'<li><a href="#(SCN-\d+)">', page))
-    rows = set(re.findall(r'<tr id="(SCN-\d+)"', page))
+    cards = page[page.index('<section id="harms">') :]
+    links = set(re.findall(r'<li><a href="#(SCN-\d+)">', cards))
+    row_ids = set(re.findall(r'<tr id="(row-SCN-\d+)"', page))
+    id_cells = set(re.findall(r'<td><a href="#(SCN-\d+)">', page))
 
-    assert links and links <= rows
+    # The scenario trace owns "#SCN-001"; the table's rows must not take it.
+    assert links == id_cells == {f"SCN-00{n}" for n in range(1, 5)}
+    assert row_ids == {f"row-SCN-00{n}" for n in range(1, 5)}
+    assert not re.findall(r'id="(SCN-\d+)"', page)
 
 
 def test_the_stage_strip_links_the_stage_reports_the_backbone_holds(
@@ -1115,6 +1123,38 @@ def test_a_hundred_scenarios_stay_within_the_budget_and_all_get_a_row(
     assert len(page.encode("utf-8")) < 5 * 1024 * 1024
     assert len(_rows(page)) == 100
     kit.check_offline(page)
+
+
+def _sections(page: str) -> dict[str, str]:
+    """Return the text of each ``<section>`` of *page* by its id."""
+
+    return {
+        match[1]: match[2]
+        for match in re.finditer(r'<section id="([^"]+)">(.*?)</section>', page, re.S)
+    }
+
+
+def test_results_are_labelled_preliminary_in_every_section_that_shows_them(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "run-1"
+    inputs = write_component_tree(root, scenarios=4, with_execute=True)
+    backbone = load_backbone(inputs)
+    results = _results({"SCN-001": "detected"}, twin={"SCN-001": "twin_only"})
+    label = "Results from the current orchestration (preliminary)"
+
+    shown = _sections(render_engineering(backbone, results, identity=[], run=None))
+    absent = render_engineering(backbone, None, identity=[], run=None)
+
+    for name in ("funnels", "map", "scenarios", "harms"):
+        assert label in shown[name], name
+    assert label not in shown["overview"]
+    # The label comes before the first result it marks.
+    assert shown["funnels"].index(label) < shown["funnels"].index("<h3>")
+    assert shown["scenarios"].index(label) < shown["scenarios"].index(
+        '<div class="filters"'
+    )
+    assert "preliminary" not in absent
 
 
 def test_results_reach_the_table_the_map_and_the_cards(tmp_path: Path) -> None:
