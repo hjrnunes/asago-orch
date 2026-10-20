@@ -10,10 +10,11 @@ from typing import Any
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from config_keys import CONFIG_KEYS
 from jsonschema import Draft202012Validator
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
+from use_case_fixtures import write_use_case_with_target
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
@@ -37,31 +38,6 @@ _EXECUTION_RECEIPT_SCHEMA = json.loads(
 )
 
 
-def _write_bundle(root: Path) -> None:
-    bundle = root / TARGET
-    bundle.mkdir(parents=True)
-    names = {
-        "use_case": "use-case.txt",
-        "risk_extraction": "risk-extraction.json",
-        "sssom": "sssom.tsv",
-        "qualification_facts": "qualification-facts.yaml",
-        "runtime_contract": "runtime-contract.json",
-    }
-    for name in names.values():
-        (bundle / name).write_text(f"bundle {name}\n", encoding="utf-8")
-    (bundle / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": TARGET,
-                "discovery": TARGET_DISCOVERY,
-                "inputs": {key: f"{TARGET}/{name}" for key, name in names.items()},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 def _config(
     tmp_path: Path,
     *,
@@ -76,7 +52,7 @@ def _config(
     garak_python = tmp_path / "garak" / "venv" / "bin" / "python"
     garak_python.parent.mkdir(parents=True)
     garak_python.write_text("", encoding="utf-8")
-    _write_bundle(tmp_path / "data" / "targets")
+    write_use_case_with_target(tmp_path / "data", TARGET, port=None)
     gold = tmp_path / "data" / "gold" / "demo"
     gold.mkdir(parents=True)
     if gold_answer is not None:
@@ -87,7 +63,7 @@ def _config(
         **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "gold_guard": {"answers": ["*/gold-cases.yaml"]},
-        "target_bundles": {"root": "data/targets"},
+        "targets": {"root": "data/targets"},
         "repositories": {
             key: {"package": key, "path": str(path), "interpreter": sys.executable}
             for key, path in paths.items()
@@ -201,11 +177,11 @@ def _launcher(calls: list[tuple[str, ...]], behaviors: dict[str, Any]):
 
 
 def _runner(config, ledger, packages, calls, behaviors=None, *, target=TARGET):
-    bundle = config.target_bundle(target) if target else None
+    bundle = config.use_case(target) if target else None
     return RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "author": FunctionStage(_author(packages)),
             "execute": make_execute_runner(
@@ -496,7 +472,7 @@ def test_execute_with_zero_packages_succeeds_with_empty_summary(
     assert summary["items"] == []
 
 
-def test_execute_without_a_target_is_a_config_failure(tmp_path: Path) -> None:
+def test_execute_without_a_use_case_is_a_config_failure(tmp_path: Path) -> None:
     config = _config(tmp_path)
     ledger = _ledger(config, tmp_path)
     calls: list[tuple[str, ...]] = []
@@ -506,7 +482,7 @@ def test_execute_without_a_target_is_a_config_failure(tmp_path: Path) -> None:
     assert result.blocked == ("execute",)
     failure = ledger.stage("execute").failure
     assert failure["kind"] == "config"
-    assert "execute requires --target" in failure["detail"]
+    assert "execute requires a use case" in failure["detail"]
     assert calls == []
 
 
@@ -589,11 +565,11 @@ def test_gold_guard_runs_before_execute(tmp_path: Path) -> None:
     config = _config(tmp_path, gold_answer=answer)
     ledger = _ledger(config, tmp_path)
     calls: list[tuple[str, ...]] = []
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     runner = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "author": FunctionStage(
                 _author(("SCN-001",), extra={"SCN-001/leaked-gold-cases.yaml": answer})
@@ -634,12 +610,12 @@ def test_execute_runs_a_real_launcher_subprocess(tmp_path: Path) -> None:
         settings={"launcher": str(launcher), "item_timeout_s": 60},
     )
     ledger = _ledger(config, tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
 
     result = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "author": FunctionStage(_author(("SCN-001",))),
             "execute": make_execute_runner(config, bundle),
@@ -718,7 +694,7 @@ def test_execute_settings_reject_invalid_stage_settings(
     tmp_path: Path, overrides: dict[str, Any], message: str
 ) -> None:
     config = _config(tmp_path, settings=_settings_with(**overrides))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     with pytest.raises(ConfigError, match=message):
         runner.settings(config.stage("execute"))
@@ -727,7 +703,7 @@ def test_execute_settings_reject_invalid_stage_settings(
 def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> None:
     script = str(tmp_path / "launch.py")
     config = _config(tmp_path, settings=_settings_with(launcher=script))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     settings = runner.settings(config.stage("execute"))
 
@@ -755,7 +731,7 @@ def test_execute_settings_require_a_complete_garak_tool(
     else:
         tools["garak"] = dataclasses.replace(tools["garak"], revision="")
     config = dataclasses.replace(config, tools=tools)
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     with pytest.raises(ConfigError, match=message):
         runner.settings(config.stage("execute"))
@@ -763,7 +739,7 @@ def test_execute_settings_require_a_complete_garak_tool(
 
 def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) -> None:
     config = _config(tmp_path, settings=_settings_with(judge_turns="all"))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
     settings = runner.settings(config.stage("execute"))
     midojo = ToolSettings(
         tool="midojo",
@@ -786,7 +762,7 @@ def test_execute_judges_the_final_turn_by_default_and_passes_no_flag(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path, settings=_settings_with())
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     settings = runner.settings(config.stage("execute"))
 
@@ -796,7 +772,7 @@ def test_execute_judges_the_final_turn_by_default_and_passes_no_flag(
 
 def test_execute_passes_judge_turns_all_to_the_launcher(tmp_path: Path) -> None:
     config = _config(tmp_path, settings=_settings_with(judge_turns="all"))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     settings = runner.settings(config.stage("execute"))
 
@@ -808,7 +784,7 @@ def test_execute_rejects_an_unknown_judge_turns_setting(
     tmp_path: Path, value: Any
 ) -> None:
     config = _config(tmp_path, settings=_settings_with(judge_turns=value))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     with pytest.raises(ConfigError, match="execute judge_turns must be final or all"):
         runner.settings(config.stage("execute"))
@@ -819,7 +795,7 @@ def _authored(tmp_path: Path, packages: tuple[str, ...], launcher):
     ledger = _ledger(config, tmp_path)
     _author(packages)(config.stage("author"), ledger)
     runner = make_execute_runner(
-        config, config.target_bundle(TARGET), command_runner=launcher
+        config, config.use_case(TARGET), command_runner=launcher
     )
     return runner, config.stage("execute"), ledger
 

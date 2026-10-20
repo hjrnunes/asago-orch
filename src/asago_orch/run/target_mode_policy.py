@@ -16,6 +16,8 @@ from asago_orch.target_mode import TWIN
 
 _ADAPT = "adapt"
 _EXECUTE = "execute"
+# The stages whose output depends on the target, not only on the use case.
+TARGET_READERS = frozenset({"discover", _EXECUTE})
 
 
 def _starts(first: str) -> str:
@@ -69,28 +71,47 @@ def check_twin_range(
     return _check_end(stage_ids, to_stage)
 
 
-def check_reuse_target(
-    *, run_target: str | None, source_target: str | None, source_id: str | None
+def check_reuse_use_case(
+    *,
+    run_use_case: str | None,
+    run_target: str | None,
+    source_use_case: str | None,
+    source_target: str | None,
+    source_id: str | None,
+    reused: Sequence[str],
 ) -> None:
-    """Raise when the saved run belongs to another target than this run.
+    """Raise when the saved run belongs to another use case or target (D405).
 
     Output digests show a copied stage is intact, not that it was produced for
-    the requested target. A source whose record names no target cannot show
-    that either, so it is refused too.
+    the requested use case. A source whose record names no use case cannot
+    show that either, so it is refused too. ``reused`` names the stages the
+    run copies; when one of them read the target, the target must match too,
+    because a use case's file may since name another target.
     """
 
     if source_id is None:
         return
-    if source_target is None:
-        if run_target is None:
+    if source_use_case is None:
+        if run_use_case is None:
             return
-        raise ConfigError(f"cannot reuse run '{source_id}': it records no target")
-    if source_target == run_target:
-        return
-    this = f"this run's is '{run_target}'" if run_target else "this run names no target"
-    raise ConfigError(
-        f"cannot reuse run '{source_id}': its target is '{source_target}' and {this}"
-    )
+        raise ConfigError(f"cannot reuse run '{source_id}': it records no use case")
+    if source_use_case != run_use_case:
+        this = (
+            f"this run's is '{run_use_case}'"
+            if run_use_case
+            else "this run names no use case"
+        )
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its use case is "
+            f"'{source_use_case}' and {this}"
+        )
+    readers = [stage for stage in reused if stage in TARGET_READERS]
+    if readers and source_target != run_target:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its target is '{source_target}' and "
+            f"this run's is '{run_target}'; its {readers[0]} output belongs to "
+            "its target"
+        )
 
 
 def check_reuse_source(

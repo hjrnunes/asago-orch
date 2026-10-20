@@ -245,10 +245,11 @@ def configured_tool_revision(tool_id: str, config_path: Path | None = None) -> s
 def configured_read_only_operations(
     target: str, config_path: Path | None = None
 ) -> frozenset[str]:
-    """Return the target bundle's ``discovery.read_only_operations``."""
+    """Return the target's ``discovery.read_only_operations``."""
 
-    bundle = _selected_config(config_path).target_bundle(target)
-    return frozenset(bundle.discovery.read_only_operations)
+    return frozenset(
+        _selected_config(config_path).target(target).discovery.read_only_operations
+    )
 
 
 def _admission_gap(rejection: Rejection, request: PreServiceRequest) -> CapabilityGap:

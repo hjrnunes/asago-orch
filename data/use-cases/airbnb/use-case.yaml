@@ -1,0 +1,8 @@
+schema_version: use-case-v1
+use_case: airbnb
+target: airbnb
+inputs:
+  use_case: use-case.txt
+  risk_extraction: ../../targets/shared/risk-extraction-amadeus.json
+  sssom: ../../targets/shared/risk-to-llm.sssom.tsv
+  qualification_facts: qualification-facts.yaml

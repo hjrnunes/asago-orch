@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, UseCase
 from asago_orch.pins import sha256_file
 from asago_orch.qualification.midojo_entry import (
     MIDOJO_BASE,
@@ -100,7 +100,7 @@ class AdaptRunner(StageDefaults):
     """Run each selected tool's adapter once per authored package."""
 
     config: ProjectsConfig
-    target_bundle: TargetBundle | None
+    use_case: UseCase | None
     tools: Sequence[str] = ()
     extra_argv: Sequence[str] = ()
     adapter_runner: AdapterRunner | None = None
@@ -194,7 +194,7 @@ class AdaptRunner(StageDefaults):
             raise ConfigError("adapt requires a tool: name one with --tool")
         for key in tools:
             self.config.adapter_tool(key)
-        if MIDOJO in tools and self.target_bundle is None:
+        if MIDOJO in tools and self.use_case is None:
             raise ConfigError("midojo adapt needs a target")
         return tools
 
@@ -203,10 +203,10 @@ class AdaptRunner(StageDefaults):
         argv = (str(adapter), "compile", str(package), "--out", str(out))
         if tool != MIDOJO:
             return argv
-        assert self.target_bundle is not None  # _selection refused a missing one
+        assert self.use_case is not None  # _selection refused a missing one
         return (
             *argv,
-            *midojo_compile_options(self._target_root(), self.target_bundle.key),
+            *midojo_compile_options(self._target_root(), self.use_case.target.key),
         )
 
     def _target_root(self) -> Path:

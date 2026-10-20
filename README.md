@@ -4,10 +4,10 @@
 the configured stages in order, records each attempt, captures repository pins,
 and reuses verified outputs from earlier runs.
 
-Check the environment and target bundle:
+Check the environment, a use case, and its target:
 
 ```bash
-uv run asago-orch doctor --target airbnb
+uv run asago-orch doctor --use-case airbnb
 ```
 
 ## Ownership
@@ -184,8 +184,11 @@ uv run asago-orch run --target airbnb --to author
 Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
-Pass the same `--target` as the reused run; `run` refuses a source that
-records another target, or none, and names both targets. The source's author
+Pass the same use case as the reused run; `run` refuses a source that
+records another use case, or none, and names both. Reusing a stage that read
+the target (`discover`, `execute`) also requires the same target. A run
+recorded before use cases existed reads its `target.id` as both its use case
+and its target. The source's author
 stage must be reusable (see Run records). A run saved before the `adapt` stage resumes with
 `--from adapt --reuse <run-id>` or `--from score --reuse <run-id>`; `--from
 execute` fails and names the first command.
@@ -404,12 +407,26 @@ profile also fingerprint each resolved profile name and a SHA-256 of its
 profile entry without credential fields, so a changed profile entry starts a
 new attempt. Pass `--retry` only with a stated reason.
 
-## Target bundles and gold isolation
+## Use cases, targets, and gold isolation
 
-`data/targets/` pins the shared SSSOM, risk extractions, runtime contract, and
-target-specific use-case and qualification-facts files. Loss analysis and
-capability profiles remain producer-derived. Use `--target klarna`,
-`--target airbnb`, or `--target occiai` to select a bundle.
+A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yaml`
+(`use-case-v1`) holds the use-case text, the risk extraction, the SSSOM mapping
+and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
+(`target-v2`) holds the target's discovery section, its runtime contract and
+its `kind`; only `kind: live`, a local mini-agent, loads. Several use cases may
+share one target and repeat nothing of it. `data/targets/shared/` pins the
+shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
+analysis and capability profiles remain producer-derived.
+
+Select a use case with `--use-case ID`. `--target ID` selects the use case of
+that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
+The safe port, the mini-agents domain, the target-manifest entry and the
+launcher's `--target` come from the target; the gold set comes from the use
+case. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
+operator-owned and keyed by target: a target it does not list fails to load,
+and a use case cannot name a port. Adding a mini-agents domain is one
+allowlist entry plus a target directory. `run.json` records `use_case` and
+`target`, each with the digests of the input files under its root.
 
 Each target's `runtime-contract.json` is generated, never edited:
 `scripts/gen_runtime_contracts.py` adds the target's seed slots from the
@@ -421,12 +438,12 @@ the tests check each one against the mirrored `contracts/runtime-contract/`
 schema.
 
 The hub keeps path-based gold isolation and adds a content-based guard. Before
-each non-score stage, the guard compares bundle and upstream files with the
+each non-score stage, the guard compares use-case, target and upstream files with the
 configured answer corpus by raw digest, canonical JSON/YAML digest, large
 subtrees, and long strings. A match blocks the stage without printing answer
 content. An upstream subtree or long string made only of values from the
-target bundle does not count, because the stage already received that content;
-bundle files and whole-file matches get no such allowance. The score stage
+use case or its target does not count, because the stage already received that
+content; the input files themselves and whole-file matches get no such allowance. The score stage
 remains exempt.
 
 `data/gold/` is a scoring input. Only the `score` stage may reference it.

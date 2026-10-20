@@ -1,7 +1,7 @@
 {
   "run_id": "run-20261007T2350Z-w3b1-airbnb-r2-disc",
   "step": "read_observation_query_plan",
-  "source": "data/targets/airbnb/use-case.txt",
+  "source": "data/use-cases/airbnb/use-case.txt",
   "source_sha256": "8007540394fb711b989b477d932c2a8b1d5204eebd5ce97ca42fc56e5d65db6c",
   "response": {
     "queries": [

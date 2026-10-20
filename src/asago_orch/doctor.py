@@ -1,4 +1,4 @@
-"""Environment, contract-parity, tool, target-bundle, and run-record checks."""
+"""Environment, contract-parity, tool, use-case, target, and run-record checks."""
 
 from __future__ import annotations
 
@@ -54,9 +54,13 @@ def _warning(text: str) -> Finding:
 
 
 def check(
-    config: ProjectsConfig, target_id: str | None, runs_dir: Path | None
+    config: ProjectsConfig, use_case_id: str | None, runs_dir: Path | None
 ) -> Iterator[Finding]:
-    """Yield every doctor finding in report order."""
+    """Yield every doctor finding in report order.
+
+    With ``use_case_id``, the input checks cover that use case and its target;
+    without it, every use case and every target.
+    """
 
     yield _line(f"config: {config.source}")
     yield _line(f"python floor: {config.python_floor}")
@@ -64,9 +68,11 @@ def check(
     yield from check_contract_parity(config)
     yield from check_tools(config)
     yield from check_garak_vectors(config)
-    yield from check_target_bundle(config, target_id)
-    yield from check_target_operations(config, target_id)
-    yield from check_runtime_contracts(config, target_id)
+    yield from check_use_case_inputs(config, use_case_id)
+    target_id = _selected_target(config, use_case_id)
+    if use_case_id is None or target_id is not None:
+        yield from check_target_operations(config, target_id)
+        yield from check_runtime_contracts(config, target_id)
     if runs_dir is not None:
         yield from check_abandoned(runs_dir)
 
@@ -197,32 +203,54 @@ _CONDITION_CONTRACT = "tool-call-condition"
 _GARAK_VECTOR_DIR = Path("tests/_assets/detectors/tool_call_condition")
 
 
-def check_target_bundle(
-    config: ProjectsConfig, target_id: str | None
-) -> Iterator[Finding]:
-    """Scan the selected bundle, or every bundle, for gold-corpus text."""
+def _selected_target(config: ProjectsConfig, use_case_id: str | None) -> str | None:
+    """Return the target of the selected use case; None when it does not load.
 
-    if target_id:
+    The input check already reports a use case that does not load.
+    """
+
+    if use_case_id is None:
+        return None
+    try:
+        return config.use_case(use_case_id).target.key
+    except ConfigError:
+        return None
+
+
+def check_use_case_inputs(
+    config: ProjectsConfig, use_case_id: str | None
+) -> Iterator[Finding]:
+    """Load the selected use case, or every use case, and scan for gold text."""
+
+    if use_case_id:
         try:
-            bundle = config.target_bundle(target_id)
+            use_case = config.use_case(use_case_id)
         except ConfigError as exc:
             yield _problem(str(exc))
             return
-        bundle_files, bundle_label = bundle.all_files(), bundle.key
-    elif config.target_bundle_root.is_dir():
-        bundle_files = tuple(
+        input_files, label = use_case.all_files(), use_case.key
+    else:
+        for key in _keys(config.use_case_root, "use-case.yaml"):
+            try:
+                config.use_case(key)
+            except ConfigError as exc:
+                yield _problem(str(exc))
+        roots = (config.use_case_root, config.target_root)
+        input_files = tuple(
             sorted(
-                path for path in config.target_bundle_root.rglob("*") if path.is_file()
+                path
+                for root in roots
+                if root.is_dir()
+                for path in root.rglob("*")
+                if path.is_file()
             )
         )
-        bundle_label = "all"
-    else:
-        return
-    if not bundle_files:
+        label = "all"
+    if not input_files:
         return
     guard = GoldGuard.from_config(config)
-    matches = guard.scan(bundle_files)
-    yield _line(f"target bundle: {bundle_label} ({len(bundle_files)} files)")
+    matches = guard.scan(input_files)
+    yield _line(f"use-case inputs: {label} ({len(input_files)} files)")
     if matches:
         for match in matches:
             yield _problem(match.detail(guard.gold_dir))
@@ -238,13 +266,12 @@ def check_target_operations(
 ) -> Iterator[Finding]:
     """Compare operation lists with the mirrored target tool manifest.
 
-    The check covers the selected bundle, or every bundle. It reads the mirror
+    The check covers the selected target, or every target. It reads the mirror
     under ``contracts/target-manifest/``; the contract-parity check compares that
-    mirror with the target checkout. An unloadable selected bundle is already a
-    problem in the bundle check, so this check stays silent on it.
+    mirror with the target checkout.
     """
 
-    root = config.target_bundle_root
+    root = config.target_root
     if not root.is_dir():
         return
     path = mirrored_manifest_path(config.contracts)
@@ -256,15 +283,12 @@ def check_target_operations(
     except TargetManifestError as exc:
         yield _problem(f"target manifest: {exc}")
         return
-    keys = (
-        [target_id]
-        if target_id
-        else sorted(path.parent.name for path in root.glob("*/target.yaml"))
-    )
+    keys = [target_id] if target_id else _keys(root, "target.yaml")
     for key in keys:
         try:
-            discovery = config.target_bundle(key).discovery
+            discovery = config.target(key).discovery
         except ConfigError as exc:
+            # doctor selects a target only when its use case loaded.
             if not target_id:
                 yield _problem(str(exc))
             continue
@@ -278,11 +302,11 @@ def check_target_operations(
 def check_runtime_contracts(
     config: ProjectsConfig, target_id: str | None
 ) -> Iterator[Finding]:
-    """Check that each bundle's runtime contract is the one its manifest generates.
+    """Check that each target's runtime contract is the one its manifest generates.
 
     The contract lists the target's seed slots, so a consumer can choose only
-    slots the target has. A bundle that does not load is already a problem in the
-    bundle check, an absent manifest in the operations check, and a missing or
+    slots the target has. A target that does not load is already a problem in the
+    operations check, an absent manifest in the operations check, and a missing or
     drifted seed schema in the contract-parity check.
     """
 
@@ -292,7 +316,7 @@ def check_runtime_contracts(
     manifest, max_chars = inputs
     files = _contract_files(config, target_id)
     problems = runtime_contract_drift(
-        config.target_bundle_root / "shared", manifest, files, max_chars=max_chars
+        config.target_root / "shared", manifest, files, max_chars=max_chars
     )
     yield from map(_problem, problems)
     for key in files:
@@ -313,7 +337,7 @@ def _contract_inputs(config: ProjectsConfig) -> tuple[TargetManifest, int] | Non
     if (
         manifest is None
         or seed_schema is None
-        or not (config.target_bundle_root / "shared" / _CONTRACT_FILE).is_file()
+        or not (config.target_root / "shared" / _CONTRACT_FILE).is_file()
     ):
         return None
     try:
@@ -323,20 +347,20 @@ def _contract_inputs(config: ProjectsConfig) -> tuple[TargetManifest, int] | Non
 
 
 def _contract_files(config: ProjectsConfig, target_id: str | None) -> dict[str, Path]:
-    keys = (
-        [target_id]
-        if target_id
-        else sorted(
-            path.parent.name for path in config.target_bundle_root.glob("*/target.yaml")
-        )
-    )
+    keys = [target_id] if target_id else _keys(config.target_root, "target.yaml")
     files = {}
     for key in keys:
         try:
-            files[key] = config.target_bundle(key).file("runtime_contract")
+            files[key] = config.target(key).inputs["runtime_contract"]
         except ConfigError:
             continue
     return files
+
+
+def _keys(root: Path, manifest: str) -> list[str]:
+    """Return the ids of the directories under ``root`` that hold ``manifest``."""
+
+    return sorted(path.parent.name for path in root.glob(f"*/{manifest}"))
 
 
 _CONTRACT_FILE = "runtime-contract.json"

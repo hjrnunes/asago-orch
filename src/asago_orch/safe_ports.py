@@ -1,8 +1,9 @@
 """The local mini-agents port boundary: safe target ports and unsafe ports.
 
 Each target serves a safe and an unsafe MCP endpoint; only the safe ports
-may be contacted. These values are the hub's allowlist, so a target bundle
-cannot supply them. The gateway port comes from ``config/projects.yaml``. The
+may be contacted. These values are the hub's allowlist, keyed by target id,
+so neither a target file nor a use case can supply them, and a target missing
+here fails to load. The gateway port comes from ``config/projects.yaml``. The
 module imports nothing from ``asago_orch`` so that the configuration loader
 and the qualification lifecycle can both use it.
 """

@@ -334,7 +334,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 - **Compile.** The adapter compiles a package against the target's MiDojo
   base file and domain: `asago-bundle-midojo compile <package> --out <dir>
   --midojo-base <target>/src/mini_agents/midojo-base.json --domain <target>`.
-  `adapt` passes both and needs `--target` for a `midojo` selection
+  `adapt` passes both and needs a use case (`--use-case` or `--target`) for a
+  `midojo` selection; the domain is the use case's target
   (`midojo adapt needs a target` otherwise); its fingerprint adds
   `midojo_base_sha256`, the base file's digest, for a `midojo` selection
   only. The launcher's own compile passes the same two options.
@@ -576,7 +577,7 @@ as evidence. The marked profile is the stage output
 also writes `carrier-marking.json`: `status` (`applied`, or
 `no_manifest_entry` when the manifest has no entry for the target) and the
 carrier operation names under `marked`, `unmapped`, `ambiguous`, and `kept`.
-`asago-orch doctor` reads the same manifest to check each target bundle's
+`asago-orch doctor` reads the same manifest to check each target's
 `read_only_operations` against the manifest's `access` labels. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in

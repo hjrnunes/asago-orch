@@ -31,6 +31,12 @@ from unittest import mock
 
 import yaml
 from config_keys import CONFIG_KEYS
+from use_case_fixtures import (
+    RUNTIME_CONTRACT_FILE,
+    USE_CASE_FILES,
+    write_target,
+    write_use_case,
+)
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import RepositoryPin, capture_pins, sha256_file
@@ -65,7 +71,7 @@ def build_config(
     failing: Sequence[str] = (),
     with_report: bool = False,
 ):
-    """Write the repositories, target bundle, profiles and projects.yaml.
+    """Write the repositories, use case, target, profiles and projects.yaml.
 
     ``with_report`` appends an in-process stage no registry supplies.
     """
@@ -93,41 +99,21 @@ def build_config(
         ),
         encoding="utf-8",
     )
-    bundle = root / "data" / "targets" / TARGET
-    bundle.mkdir(parents=True)
-    names = {
-        "use_case": "use-case.txt",
-        "risk_extraction": "risk-extraction.json",
-        "sssom": "sssom.tsv",
-        "qualification_facts": "qualification-facts.yaml",
-        "runtime_contract": "runtime-contract.json",
-    }
-    for name in names.values():
-        (bundle / name).write_text(f"bundle {name}\n", encoding="utf-8")
-    (bundle / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": TARGET,
-                "inputs": {key: f"{TARGET}/{name}" for key, name in names.items()},
-                "discovery": {
-                    "target_id": "mini-demo",
-                    "authorization_scope_id": "demo-safe-local",
-                    "read_only_operations": ["get_item"],
-                    "mutating_operations": ["set_item"],
-                    "mcp": {"port": 8888, "path": "/sse"},
-                    "capture": {"query_source": "use_case"},
-                },
-            }
-        ),
-        encoding="utf-8",
+    data = root / "data"
+    write_use_case(
+        data,
+        TARGET,
+        target=TARGET,
+        contents={key: f"bundle {name}\n" for key, name in USE_CASE_FILES.items()},
     )
+    write_target(data, TARGET, contract=f"bundle {RUNTIME_CONTRACT_FILE}\n")
     document: dict[str, Any] = {
         "version": 1,
         "python_floor": ">=3.11",
         **CONFIG_KEYS,
         "gold_dir": "data/gold",
-        "target_bundles": {"root": "data/targets"},
+        "targets": {"root": "data/targets"},
+        "use_cases": {"root": "data/use-cases"},
         "repositories": {
             key: {"package": key, "path": str(path), "interpreter": PYTHON}
             for key, path in paths.items()
@@ -485,7 +471,7 @@ class Pipeline:
     def __init__(self, root: Path, **config_options: Any) -> None:
         self.root = root
         self.config = build_config(root, **config_options)
-        self.bundle = self.config.target_bundle(TARGET)
+        self.bundle = self.config.use_case(TARGET)
         self.spy = FingerprintSpy()
         self.recorded: list[Recorded] = []
 
@@ -533,7 +519,7 @@ class Pipeline:
             self.config,
             run,
             in_process=registry,
-            target_bundle=self.bundle,
+            use_case=self.bundle,
             **options,
         )
 
