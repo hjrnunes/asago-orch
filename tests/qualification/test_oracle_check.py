@@ -1,5 +1,9 @@
 """``oracle_check.detect`` gives the detector records Garak's ``run_detection`` gives.
 
+How the parity fixture was made, and from which runs and commits, is in
+``fixtures/oracle_parity/PROVENANCE.md``; its recorders are frozen in
+``scripts/parity/``.
+
 The parity fixture (``fixtures/oracle_parity``) was recorded with the Garak
 probe child before ``oracle_check`` existed: four packages from saved runs with
 their probes, saved judge replies, and the results and judge records the child
