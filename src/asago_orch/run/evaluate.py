@@ -30,7 +30,7 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.run.adapt import GAP_FILENAME, author_packages
-from asago_orch.run.record import RunRecord, output_digest
+from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.evidence import (
@@ -232,7 +232,7 @@ class EvaluateRunner(StageDefaults):
             raise ConfigError("the evaluate stage must not read the gold directory")
         if self.extra_argv:
             raise ConfigError("evaluate stage accepts no --stage-arg values")
-        for read in ("author", "execute"):
+        for read in EVALUATE_READS:
             if read not in stage.reads:
                 raise ConfigError(f"evaluate stage must read '{read}'")
 
@@ -267,7 +267,7 @@ class EvaluateRunner(StageDefaults):
             f"{attempts['executed']} executed, model attempts {tally or 'none'}\n",
             encoding="utf-8",
         )
-        return StageResult()
+        return StageResult(observations=_observations(stage.id, document))
 
 
 def _input_dirs(ledger: RunRecord, stage: Stage) -> dict[str, Path | None]:
@@ -286,6 +286,20 @@ def _input_dirs(ledger: RunRecord, stage: Stage) -> dict[str, Path | None]:
 
 
 make_evaluate_runner = EvaluateRunner
+
+
+def _observations(stage_id: str, document: Mapping[str, Any]) -> ObservationSet:
+    """Return the gold-free run observation owned by evaluate."""
+
+    attempts = document[MODEL_ATTEMPT_KEY]
+    return ObservationSet(
+        model_tool_attempt={
+            "source": f"stages/{stage_id}/output/{EVALUATE_FILENAME}",
+            "packages": attempts["packages"],
+            "executed": attempts["executed"],
+            "all_packages": attempts["model_attempt"],
+        }
+    )
 
 
 __all__ = [

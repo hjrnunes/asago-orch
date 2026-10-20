@@ -26,6 +26,7 @@ from asago_orch.beyond_gold.inventory import dedupe, load_inventory
 from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_FIELDS, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 
 POISON = "POISON-GOLD-TEXT"
@@ -205,6 +206,25 @@ def _rows(*run_dirs: Path):
     return load_inventory(list(run_dirs)).rows
 
 
+def _write_evaluate(run: RunFixture) -> None:
+    rows = [
+        {
+            **{key: package.get(key) for key in INVENTORY_FIELDS},
+            "violation_class": "from_evaluate",
+        }
+        for package in run.unmatched
+    ]
+    _write_json(
+        run.dir / "stages/evaluate/output/evaluate.json",
+        {
+            "schema": EVALUATE_SCHEMA,
+            "run_id": run.dir.name,
+            "target": run.target,
+            INVENTORY_KEY: rows,
+        },
+    )
+
+
 def _two_runs(runs: Path) -> tuple[Path, Path]:
     one = RunFixture(runs, "run-1")
     one.package("SCN-001", condition=_condition("CUST-1.id"))
@@ -255,6 +275,41 @@ def test_the_inventory_copies_only_the_named_score_fields(runs: Path) -> None:
     assert rows[0]["execution"]["receipt_path"].endswith(
         "stages/execute/output/SCN-001/receipt.json"
     )
+
+
+def test_evaluate_inventory_is_filtered_to_score_unmatched_packages(
+    runs: Path,
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    run.package("SCN-002")
+    run.finish()
+    _write_evaluate(run)
+    score_path = run.dir / "stages/score/output/score.json"
+    score = json.loads(score_path.read_text(encoding="utf-8"))
+    score["unmatched_packages"] = score["unmatched_packages"][1:]
+    _write_json(score_path, score)
+
+    rows = _rows(run.dir)
+
+    assert [row["package_key"] for row in rows] == ["run-1:SCN-002"]
+    assert rows[0]["score"]["violation_class"] == "from_evaluate"
+
+
+def test_evaluate_inventory_keeps_every_package_without_score(runs: Path) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    run.package("SCN-002")
+    run.finish()
+    _write_evaluate(run)
+    (run.dir / "stages/score/output/score.json").unlink()
+
+    rows = _rows(run.dir)
+
+    assert [row["package_key"] for row in rows] == [
+        "run-1:SCN-001",
+        "run-1:SCN-002",
+    ]
 
 
 def test_the_violation_class_comes_from_the_receipt_not_the_score_document(

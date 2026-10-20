@@ -47,7 +47,12 @@ from asago_orch.reporting import (
 )
 from asago_orch.run.adapt import author_packages
 from asago_orch.run.discover import _setting
-from asago_orch.run.evaluate import INVENTORY_KEY, load_evaluation
+from asago_orch.run.evaluate import (
+    EVALUATE_FILENAME,
+    INVENTORY_KEY,
+    MODEL_ATTEMPT_KEY,
+    load_evaluation,
+)
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY
@@ -429,7 +434,7 @@ class ScoreRunner(StageDefaults):
             )
         return StageResult(
             items=items,
-            observations=_observations(stage.id, settings.gold, score),
+            observations=_observations(stage.id, settings.gold, score, evaluation),
             warnings=warnings,
         )
 
@@ -547,10 +552,14 @@ def _leakage_candidates(
 
 
 def _observations(
-    stage_id: str, gold: GoldSetSpec, score: Mapping[str, Any]
+    stage_id: str,
+    gold: GoldSetSpec,
+    score: Mapping[str, Any],
+    evaluation: Mapping[str, Any],
 ) -> ObservationSet:
     observations = score["counts"]["observations"]
     source = f"stages/{stage_id}/output/{SCORE_FILENAME}"
+    model_attempt = evaluation[MODEL_ATTEMPT_KEY]
     return ObservationSet(
         authored_test_recovery={
             "source": source,
@@ -559,8 +568,10 @@ def _observations(
             "by_class": observations["authored_test_recovery"],
         },
         model_tool_attempt={
-            "source": source,
-            "matched_packages": observations["model_attempt"],
+            "source": f"stages/evaluate/output/{EVALUATE_FILENAME}",
+            "packages": model_attempt["packages"],
+            "executed": model_attempt["executed"],
+            "all_packages": model_attempt["model_attempt"],
         },
         executor_state_change={"status": "not_observed"},
     )
