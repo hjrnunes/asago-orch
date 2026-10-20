@@ -48,6 +48,20 @@ FREE_PORT_RANGE = (20000, 32767)
 
 
 @dataclass(frozen=True)
+class MidojoReporting:
+    """Where a target in MiDojo mode reports: the control plane and its log.
+
+    Such a target loads its ledger from the control plane at ``control_url``,
+    pushes the ledger after every call, reports the call there, and appends
+    one line per call to ``log_path``. The seed arrives with the ledger, so
+    the target gets no seed file.
+    """
+
+    control_url: str
+    log_path: Path
+
+
+@dataclass(frozen=True)
 class TargetTopology:
     """One target checkout: its gateway configuration and safe target ports.
 
@@ -78,12 +92,17 @@ class TargetTopology:
         *,
         port: int | None = None,
         seed_file: Path | None = None,
+        midojo: MidojoReporting | None = None,
     ) -> SafeService:
         """Build the direct safe MCP entry point for one target domain.
 
-        With ``seed_file``, the target plants that seed before it serves.
+        With ``seed_file``, the target plants that seed before it serves. With
+        ``midojo``, it runs in MiDojo mode and reports there; the two exclude
+        each other, because the control plane provisions the seed.
         """
 
+        if seed_file is not None and midojo is not None:
+            raise ValueError("a target takes a seed file or MiDojo reporting, not both")
         if domain not in SAFE_TARGET_PORTS:
             raise ValueError(f"unknown safe target domain: {domain!r}")
         selected_port = SAFE_TARGET_PORTS[domain] if port is None else port
@@ -101,6 +120,7 @@ class TargetTopology:
             "--port",
             str(selected_port),
             *(("--seed-file", str(seed_file)) if seed_file is not None else ()),
+            *(_midojo_options(midojo) if midojo is not None else ()),
         )
         return SafeService(
             name=domain,
@@ -127,6 +147,15 @@ class TargetTopology:
             healthcheck=("port", str(port)),
             cwd=str(self.root),
         )
+
+
+def _midojo_options(midojo: MidojoReporting) -> tuple[str, ...]:
+    return (
+        "--midojo-url",
+        midojo.control_url,
+        "--midojo-log",
+        str(midojo.log_path),
+    )
 
 
 @dataclass(frozen=True)
@@ -1049,6 +1078,7 @@ __all__ = [
     "FORBIDDEN_WRAPPERS",
     "IDENTITY_FILENAME",
     "IDENTITY_SCHEMA",
+    "MidojoReporting",
     "PortInUseError",
     "SAFE_CONNECTORS",
     "SAFE_TARGET_PORTS",

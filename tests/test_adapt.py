@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import shlex
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from adapt_support import (
@@ -15,7 +18,7 @@ from adapt_support import (
     ledger_with_packages,
 )
 
-from asago_orch.config import ConfigError
+from asago_orch.config import ConfigError, Tool
 from asago_orch.run.adapt import SUMMARY_FILENAME, make_adapt_runner
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure
@@ -287,3 +290,69 @@ def test_the_fingerprint_names_the_tools_and_their_adapters(tmp_path: Path) -> N
         "tools": {"garak": {"adapter": "asago-bundle-garak"}}
     }
     assert runner.fingerprint_repositories == ("consumer",)
+
+
+MIDOJO = Tool(
+    key="midojo",
+    repository="https://example.invalid/midojo.git",
+    revision="0" * 40,
+    adapter="asago-bundle-midojo",
+)
+BASE = b'{"schema_version": "mini-agents-midojo-base-v1", "targets": {}}\n'
+
+
+def _midojo_setup(tmp_path: Path, target: object = None):
+    config = adapt_config(tmp_path)
+    config = dataclasses.replace(config, tools={**config.tools, "midojo": MIDOJO})
+    base = tmp_path / "target" / "src" / "mini_agents" / "midojo-base.json"
+    base.parent.mkdir(parents=True)
+    base.write_bytes(BASE)
+    ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
+    compile_command = FakeCompile()
+    runner = make_adapt_runner(
+        config, target, tools=("midojo",), adapter_runner=compile_command
+    )
+    return config, ledger, compile_command, runner, base
+
+
+def test_midojo_adapt_passes_the_base_and_the_domain(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner, base = _midojo_setup(
+        tmp_path, SimpleNamespace(key="airbnb")
+    )
+
+    result = runner.run(config.stage("adapt"), ledger)
+
+    author = ledger.stage_dir("author") / "output"
+    output = ledger.stage_output_dir("adapt")
+    assert compile_command.commands == [
+        [
+            str(config.adapter_for("midojo")),
+            "compile",
+            str(author / "SCN-1"),
+            "--out",
+            str(output / "midojo" / "SCN-1"),
+            "--midojo-base",
+            str(base),
+            "--domain",
+            "airbnb",
+        ]
+    ]
+    assert result.items[0]["argv"] == compile_command.commands[0]
+
+
+def test_midojo_adapt_without_a_target_is_a_config_error(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner, _ = _midojo_setup(tmp_path)
+
+    with pytest.raises(ConfigError, match="midojo adapt needs a target"):
+        runner.run(config.stage("adapt"), ledger)
+
+    assert compile_command.commands == []
+
+
+def test_the_midojo_fingerprint_holds_the_digest_of_the_base(tmp_path: Path) -> None:
+    config, _, _, runner, _ = _midojo_setup(tmp_path, SimpleNamespace(key="klarna"))
+
+    assert runner.fingerprint_inputs(config.stage("adapt")) == {
+        "tools": {"midojo": {"adapter": "asago-bundle-midojo"}},
+        "midojo_base_sha256": hashlib.sha256(BASE).hexdigest(),
+    }

@@ -110,6 +110,8 @@ class FakeMidojoAdapter:
         return getattr(self, f"_{step}")(argv)
 
     def _compile(self, argv: list[str]) -> Any:
+        # ``--midojo-base`` and ``--domain`` are accepted and ignored; the
+        # commands list keeps them for the tests that check them.
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
         (out / "bundle.json").write_text(json.dumps({"requires": self.requires}))

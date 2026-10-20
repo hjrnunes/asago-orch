@@ -14,7 +14,9 @@ from typing import Any
 import pytest
 
 from asago_orch.qualification import safe_lifecycle
+from asago_orch.qualification.frozen_live_dispatch import TwinLifecycle
 from asago_orch.qualification.safe_lifecycle import (
+    MidojoReporting,
     SafeService,
     TargetTopology,
     assert_safe_service,
@@ -156,6 +158,21 @@ def test_the_twin_refuses_an_unknown_domain(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown safe target domain"):
         twin_target_service(
             _topology(tmp_path), "bank", port=FREE, gateway_port=GATEWAY
+        )
+
+
+def test_a_midojo_twin_is_refused(tmp_path: Path) -> None:
+    reporting = MidojoReporting(
+        "http://127.0.0.1:24680", tmp_path / "midojo_capture" / "calls.jsonl"
+    )
+
+    with pytest.raises(ValueError, match="MiDojo items run on the safe target only"):
+        TwinLifecycle(
+            state_dir=tmp_path / "state",
+            target_root=tmp_path,
+            gateway_config_source=tmp_path / "gateway.yaml",
+            gateway_port=GATEWAY,
+            midojo=reporting,
         )
 
 

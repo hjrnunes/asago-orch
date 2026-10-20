@@ -1,16 +1,19 @@
 """The MiDojo entry: the consumer's MiDojo adapter and MiDojo's two processes.
 
-The consumer's adapter (``asago-bundle-midojo``) compiles a package into a
-bundle template and fills it with orch's values. The concrete bundle names a
-``serve`` process (``midojo-serve``, the control plane) with a readiness URL,
-the ``entrypoint`` that runs ``midojo-run`` and reads the control plane back,
-and the ``native_outputs`` that run leaves. The adapter parses those files
-into an ``execution-receipt-v1`` document; orch reads no MiDojo format.
+The consumer's adapter (``asago-bundle-midojo``) compiles a package, against
+the target's MiDojo base file and its domain, into a bundle template and
+fills it with orch's values. The concrete bundle names a ``serve`` process
+(``midojo-serve``, the control plane) with a readiness URL, the
+``entrypoint`` that runs ``midojo-run`` and reads the control plane back, and
+the ``native_outputs`` that run leaves. The adapter parses those files into
+an ``execution-receipt-v1`` document; orch reads no MiDojo format.
 
 MiDojo records only the tool calls some component posts to its control plane.
-The recording proxy posts them (``boundary.midojo_sink``), so a call exists in
-the control plane before the model sees its result. A receipt whose package
-missed one is failed here with ``sink_failed``.
+The target, started in MiDojo mode, does that itself: it loads its ledger
+from the control plane, pushes the ledger after every call, reports the call,
+and writes one line per call to ``midojo_capture/calls.jsonl`` in the
+package's records directory. A receipt whose log holds a call the target
+could not load, push or report is failed here with ``sink_failed``.
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ from typing import Any, ClassVar
 from asago_orch.jsonl import jsonl_lines
 
 from .boundary.loopback import LOOPBACK_HOST, loopback_address
-from .boundary.mcp_proxy import CAPTURE_DIR, RECORD_NAME
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .garak_entry import (
     BUNDLE_MANIFEST,
@@ -50,9 +52,19 @@ KEY_PLACEHOLDER = "asago-midojo-placeholder"
 RUN_KEY = "OPENAI_API_KEY"
 SERVE_READY_SECONDS = 30.0
 SINK_FAILED = "sink_failed"
-# A record whose call never reached the control plane.
-_SINK_MISSED = frozenset({"failed", "no_token"})
+# Where a target in MiDojo mode logs its calls, under the records directory.
+MIDOJO_SERVER_CALLS = Path("midojo_capture") / "calls.jsonl"
+# Where mini-agents keeps the MiDojo base of every domain, in its checkout.
+MIDOJO_BASE = Path("src") / "mini_agents" / "midojo-base.json"
+# The ``load`` values of a call whose ledger never came from the control plane.
+_LOAD_FAILURES = frozenset({"failed", "no_token"})
 _KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]*_KEY$")
+
+
+def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
+    """Return the options ``asago-bundle-midojo compile`` takes for one target."""
+
+    return ("--midojo-base", str(Path(target_root) / MIDOJO_BASE), "--domain", domain)
 
 
 def _refuse(detail: str) -> AdapterFailed:
@@ -95,6 +107,18 @@ class MidojoEntry(BundleEntry):
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
     # How long ``midojo-serve`` has to answer its readiness URL.
     serve_ready_s: float = SERVE_READY_SECONDS
+    # The target checkout whose MiDojo base the compile reads, and its domain.
+    target_root: Path | None = None
+    target: str | None = None
+
+    def compile_options(self) -> tuple[str, ...]:
+        """Return the target's MiDojo base file and the domain to compile for."""
+
+        if self.target_root is None or self.target is None:
+            raise self.failure(
+                "compile", 0, "a MiDojo compile needs the target root and domain"
+            )
+        return midojo_compile_options(self.target_root, self.target)
 
     def phases(self) -> list[Phase]:
         """Return ``serve`` (when the bundle names one), then ``run``."""
@@ -170,11 +194,12 @@ class MidojoEntry(BundleEntry):
 
         With ``records``, the boundary records in that package directory
         replace the control plane's tool calls and request counts, and a
-        record of a call that missed the control plane fails the receipt.
+        line of the target's MiDojo log that records a failure fails the
+        receipt.
         """
 
         document = super().parse(out, records=records)
-        if records is not None and _missed_the_sink(records):
+        if records is not None and _target_failed_to_report(records):
             _fail_sink(document)
             out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         return document
@@ -191,12 +216,32 @@ class MidojoEntry(BundleEntry):
         return manifest
 
 
-def _missed_the_sink(records: Path) -> bool:
-    path = records / CAPTURE_DIR / RECORD_NAME
+def _target_failed_to_report(records: Path) -> bool:
+    """Say whether the target's MiDojo log holds a failure line.
+
+    A line fails when ``load`` is ``failed`` or ``no_token`` or ``push`` or
+    ``report`` is ``failed``; a line that is not a JSON object counts too,
+    because the evidence it should hold is lost. No log is no failure.
+    """
+
+    path = records / MIDOJO_SERVER_CALLS
     if not path.is_file():
         return False
     lines = jsonl_lines(path.read_text(encoding="utf-8"))
-    return any(json.loads(line).get("sink") in _SINK_MISSED for line in lines)
+    return any(_is_failure(line) for line in lines)
+
+
+def _is_failure(line: str) -> bool:
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return True
+    if not isinstance(record, dict):
+        return True
+    return record.get("load") in _LOAD_FAILURES or "failed" in (
+        record.get("push"),
+        record.get("report"),
+    )
 
 
 def _fail_sink(document: dict[str, Any]) -> None:
@@ -218,6 +263,8 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         run_timeout_s=context.run_timeout_s,
         runner=context.runner,
         template=context.template,
+        target_root=context.target_root,
+        target=context.target,
     )
 
 
@@ -226,7 +273,10 @@ register_entry(TOOL_ID, entry_factory)
 __all__ = [
     "ADAPTER",
     "KEY_PLACEHOLDER",
+    "MIDOJO_BASE",
+    "MIDOJO_SERVER_CALLS",
     "MidojoEntry",
     "SINK_FAILED",
     "entry_factory",
+    "midojo_compile_options",
 ]

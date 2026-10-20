@@ -30,6 +30,7 @@ from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
     GAP_FILENAME,
+    author_packages,
     template_dir,
 )
 from asago_orch.run.adapt import (
@@ -42,7 +43,7 @@ from asago_orch.run.execution_receipt import (
 )
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
-from asago_orch.run.receipts import PACKAGE_MANIFEST, classify
+from asago_orch.run.receipts import classify
 from asago_orch.run.record import RunRecord, sha256_file
 from asago_orch.run.stage_runner import (
     Failure,
@@ -120,6 +121,8 @@ class ExecuteRunner(StageDefaults):
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
     tools: Sequence[str] = ()
+    # Run only these packages; empty runs every package.
+    scenarios: tuple[str, ...] = ()
 
     # The launcher runs orch qualification code against the target checkout.
     # The owner repository (orch) is already in the in-process fingerprint.
@@ -149,6 +152,9 @@ class ExecuteRunner(StageDefaults):
         # its fingerprint.
         if settings.tool is not None:
             inputs["tools"] = [settings.tool]
+        # Present only when scenarios are named, so a full run keeps its fingerprint.
+        if self.scenarios:
+            inputs["scenarios"] = list(self.scenarios)
         # Present only for a twin run, so a safe config keeps its fingerprint.
         if settings.target_mode == TWIN:
             inputs["target_mode"] = TWIN
@@ -346,23 +352,6 @@ class ExecuteRunner(StageDefaults):
         )
         return (shlex.join(template),)
 
-    @staticmethod
-    def packages(author_output: Path) -> tuple[Path, ...]:
-        """Return package directories in name order; other entries are skipped."""
-
-        if not author_output.is_dir():
-            return ()
-        return tuple(
-            sorted(
-                (
-                    path
-                    for path in author_output.iterdir()
-                    if path.is_dir() and (path / PACKAGE_MANIFEST).is_file()
-                ),
-                key=lambda path: path.name,
-            )
-        )
-
     def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
         """Execute every package, continuing after item failures."""
 
@@ -372,7 +361,7 @@ class ExecuteRunner(StageDefaults):
         chosen.require_checkout()
 
         output_dir = ledger.stage_output_dir(stage.id)
-        packages = self.packages(_author_output(ledger).resolve())
+        packages = author_packages(_author_output(ledger).resolve(), self.scenarios)
         stage_log = ledger.stage_log_path(stage.id)
         stage_log.write_text(
             f"execute: {len(packages)} package(s) for target {settings.target}\n",
