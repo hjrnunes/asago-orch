@@ -3,7 +3,8 @@
 Tool-neutral: every tool that calls the judge shares them. Top-level imports
 stay in the standard library; ``openai`` loads inside ``retryable_failure``.
 ``post_chat`` and ``dispatch`` send a judge request over ``urllib`` with the
-one retry.
+one retry; ``post_chat_raw`` returns the reply body for a caller that reads
+the reply itself.
 """
 
 from __future__ import annotations
@@ -116,6 +117,18 @@ def post_chat(
     ``choices[0].message.content`` are not.
     """
 
+    return _reply_text(post_chat_raw(base_url, api_key, body, timeout=timeout))
+
+
+def post_chat_raw(
+    base_url: str, api_key: str, body: dict[str, Any], *, timeout: float
+) -> bytes:
+    """POST *body* to ``<base_url>/chat/completions`` and return the reply body.
+
+    Raises ``JudgeTransportError`` as ``post_chat`` does for a failed request;
+    a 200 reply is returned unread, whatever its shape.
+    """
+
     request = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -129,7 +142,7 @@ def post_chat(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read()
+            return response.read()
     except urllib.error.HTTPError as error:
         error.close()
         if 500 <= error.code <= 599:
@@ -143,7 +156,6 @@ def post_chat(
         if _is_timeout(error):
             raise JudgeTransportError("APITimeoutError", None, False) from error
         raise JudgeTransportError("APIConnectionError", None, True) from error
-    return _reply_text(raw)
 
 
 def dispatch(
