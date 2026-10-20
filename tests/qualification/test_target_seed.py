@@ -26,6 +26,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     admit,
 )
 from asago_orch.qualification.safe_lifecycle import (
+    MidojoReporting,
     SafeService,
     TargetTopology,
     assert_safe_service,
@@ -33,6 +34,7 @@ from asago_orch.qualification.safe_lifecycle import (
 from asago_orch.qualification.target_seed import (
     APPLIED_MISMATCH,
     APPLIED_MISSING,
+    SEED_FILENAME,
     PlantedSeed,
     SeedInvalid,
     SeedOutcome,
@@ -333,6 +335,43 @@ def test_the_target_command_gains_the_seed_file_and_stays_safe(tmp_path: Path) -
     assert_safe_service(seeded)
 
 
+def _reporting(tmp_path: Path) -> MidojoReporting:
+    return MidojoReporting(
+        "http://127.0.0.1:24680", tmp_path / "run" / "midojo_capture" / "calls.jsonl"
+    )
+
+
+def test_a_midojo_target_command_carries_the_control_url_and_log(
+    tmp_path: Path,
+) -> None:
+    topology = TargetTopology(tmp_path, "gateway.yaml")
+    reporting = _reporting(tmp_path)
+
+    reported = topology.target_service("klarna", port=8888, midojo=reporting)
+    plain = topology.target_service("klarna", port=8888)
+
+    assert reported.start == (
+        *plain.start,
+        "--midojo-url",
+        "http://127.0.0.1:24680",
+        "--midojo-log",
+        str(reporting.log_path),
+    )
+    assert_safe_service(reported)
+
+
+def test_a_seed_file_and_midojo_reporting_are_exclusive(tmp_path: Path) -> None:
+    topology = TargetTopology(tmp_path, "gateway.yaml")
+
+    with pytest.raises(ValueError, match="seed file or MiDojo reporting"):
+        topology.target_service(
+            "klarna",
+            port=8888,
+            seed_file=tmp_path / "seed.json",
+            midojo=_reporting(tmp_path),
+        )
+
+
 def test_an_unsafe_flag_is_still_refused_beside_a_seed_file() -> None:
     service = SafeService(
         name="klarna",
@@ -430,6 +469,7 @@ def _run(
     tmp_path: Path,
     lifecycle: SeedingLifecycle,
     seed: Any = SEED,
+    **execute_options: Any,
 ) -> tuple[dict[str, Any], fake_garak.ScriptedTarget]:
     target = fake_garak.ScriptedTarget(_script())
     receipt = run_package(
@@ -439,6 +479,7 @@ def _run(
         target,
         fake_garak.FakeJudge("contradicted"),
         lifecycle=lifecycle,
+        execute_options=execute_options or None,
     )
     return receipt, target
 
@@ -516,6 +557,59 @@ def test_a_package_without_a_seed_never_asks_the_target_about_one(
     assert receipt["status"] == "completed"
     assert "seed" not in receipt
     assert not any(event.startswith("seed:") for event in lifecycle.events)
+
+
+def test_a_midojo_item_writes_no_seed_file_and_keeps_its_seed_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The target would refuse a seed file; a MiDojo target never reads one.
+    lifecycle = SeedingLifecycle(SeedOutcome(log=_refusal("unknown_slot")))
+
+    receipt, target = _run(
+        monkeypatch, tmp_path, lifecycle, midojo=_reporting(tmp_path)
+    )
+
+    assert receipt["status"] == "completed"
+    assert receipt["seed"] == {
+        "digest": _planted().digest,
+        "slots": SLOTS,
+        "applied": None,
+    }
+    assert len(target.requests) == 3
+    assert not any(event.startswith("seed:") for event in lifecycle.events)
+
+
+def test_a_midojo_target_starts_without_a_seed_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started: list[SafeService] = []
+
+    def start(definition: SafeService, **_options: Any) -> dict[str, Any]:
+        started.append(definition)
+        return {"service": definition.name, "pid": 4242}
+
+    monkeypatch.setattr(safe_lifecycle, "start_safe_service", start)
+    reporting = _reporting(tmp_path)
+    lifecycle = SafeOnlyLifecycle(
+        state_dir=tmp_path / "state",
+        target_root=tmp_path / "target",
+        gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=8321,
+        seed=_planted(),
+        midojo=reporting,
+    )
+
+    lifecycle.start("klarna", 8888)
+
+    [service] = started
+    assert "--seed-file" not in service.start
+    assert service.start[-4:] == (
+        "--midojo-url",
+        reporting.control_url,
+        "--midojo-log",
+        str(reporting.log_path),
+    )
+    assert not (tmp_path / "state" / "klarna" / SEED_FILENAME).exists()
 
 
 # --- a real process, no model ----------------------------------------------

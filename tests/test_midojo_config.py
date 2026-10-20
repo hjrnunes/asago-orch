@@ -9,7 +9,7 @@ from test_tool_selection import ADAPT_STAGE, BASE, _load
 
 from asago_orch.doctor import check_tool
 
-REVISION = "9ceb22e35c36f5e57bc091ddc805030cf4d23636"
+REVISION = "5efb3de87b824d18c8eff962401333812c487db7"
 
 MIDOJO = f"""tools:
   garak:
@@ -17,8 +17,8 @@ MIDOJO = f"""tools:
     revision: abc
     adapter: asago-bundle-garak
   midojo:
-    repository: https://github.com/asago-ai/midojo.git
-    ref: refs/heads/main
+    repository: https://github.com/hjrnunes/midojo.git
+    ref: refs/heads/asago/stage1
     revision: {REVISION}
     checkout: .runtime/midojo/checkout
     interpreter: .runtime/midojo/venv/bin/python

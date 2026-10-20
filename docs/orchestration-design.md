@@ -138,7 +138,8 @@ styles, script, and `stage-summary-v1` schema; orch mirrors it at
 `src/asago_orch/report_kit/` and the consumer at
 `src/asago_artifact_generator/report_kit/`. The
 producer owns `policy-coverage` (`policy-coverage.json`, which its generate
-report writes), and orch keeps the schema in `contracts/policy-coverage/`. The producer
+report writes), and orch keeps the schemas of versions 1 and 2 in
+`contracts/policy-coverage/`. The producer
 also owns `attack-flow` (the Attack Flow tree it writes per hazard under
 `report/attack-flow/`), mirrored in `contracts/attack-flow/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
@@ -190,11 +191,13 @@ runs/<run-id>/
     stage.json
     output/
     log.txt
+  report/
 ```
 
-The hub writes `run.json` and `stage.json` atomically. A stage record keeps its
-resolved command, declared inputs, output tree digest, timing, status, and
-typed failure. Foreach stages record each item as `{id, argv, exit_code,
+`report/` holds the run reports, which `run` writes once, when it creates the
+run (see Run reports). The hub writes `run.json` and `stage.json` atomically. A
+stage record keeps its resolved command, declared inputs, output tree digest,
+timing, status, and typed failure. Foreach stages record each item as `{id, argv, exit_code,
 log_path}` and continue after item failures; `execute` items add receipt
 fields and `executed`. An item with `kind: capability_gap` (adapt and
 execute) is neither a success nor a failure. When any item is a gap, the stage
@@ -480,6 +483,101 @@ execution receipts of matched packages, and `executor_state_change` stays
 failures. The stage fingerprint includes the producer pin, every gold file
 digest, the Garak revision, the Garak detector names, the reply driver, and the
 digest of the reused judge replies. [Scoring](scoring.md) describes the checks and the report shape.
+
+## Run reports
+
+`src/asago_orch/reporting/` renders a run's pages: `summary.html` for the
+people who own the policy, `engineering.html` for the people who build and
+run the tests, and the gold map on `score.html`. Each page is one
+self-contained file built with the report kit (`kit.page()`), checked with
+`kit.check_offline()`, and loads nothing when it opens. A diagram is drawn as
+SVG; a button on it loads Mermaid from a pinned jsDelivr URL with Subresource
+Integrity, only after a click, for pan, zoom, and highlighting of the same
+nodes and edges. Rendering is deterministic (no clock, random, or environment
+value), and every result the pages show is labelled "Results from the current
+orchestration (preliminary)".
+
+The module imports only the standard library, `yaml`, `asago_orch.report_kit`,
+and itself (`tests/test_reporting_boundary.py` checks this), so it can be
+lifted out of `asago_orch` later. The orchestrator imports it and it never
+imports the orchestrator. What needs orch's own logic (the violation class, the
+operations a run watched and the assistant attempted, the twin pairing, the
+recovery counts) is computed in `asago_orch/run/report_results.py` and handed
+over as a file.
+
+The module reads the generate output (required), then the author, adapt, and
+execute outputs, `run.json`, and the results file when they exist. A missing
+layer renders with a note that says so. It joins them as a backbone: policy
+risks, harms (losses), hazards, scenarios, artifact packages, tool bundles,
+capability gaps, and executions.
+
+- `generate/output/policy-coverage.json` (`policy-coverage-v1` or `-v2`) gives
+  risks, harms, and, in v2, hazards. v2 adds `hazards[]` (`hazard_id`,
+  `description`, `loss_ids`, `scenario_ids`) and `hazard_ids` on each harm; a v1
+  document reads as a run without a hazard layer. Hazard-to-loss links come from
+  the file, never from scenario lineage. The scenarios must be
+  `scenario-handoff-v5`; the module refuses an older handoff or a run with no
+  policy coverage and names what is missing.
+- `generate/output/report/attack-flow/<hazard-id>.json` (`attack-flow-2.0.0`)
+  holds a hazard's attack tree. The engineering report draws the tree from the
+  file, offers the file for download, and does not rebuild a tree; a hazard
+  without a file says so. A v1 run names no hazard, so no harm card can hold a
+  tree: the report draws each file in its own "Attack trees" section, in
+  natural order of the hazard id, and each scenario trace draws its branch from
+  every file that holds the scenario, without deriving a hazard-to-loss link.
+  Each diagram carries its tree as text too (every label whole), folded on
+  screen and shown in print. The consumer reads none of these files.
+- Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
+  the author and adapt output. The module never opens orch's `receipt.json`,
+  `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`
+  (the score stage hands `score.json` to the `score.html` renderer as data), or
+  `data/gold/`. Only `score.html` shows gold; the summary and the engineering
+  report show the recovery counts from the results file and link to
+  `score.html` when the run has one.
+
+`results.json` has schema `asago-orch-report-results-v1`, written with sorted
+keys:
+
+| Key | Content |
+| --- | --- |
+| `schema`, `run_id`, `target`, `tool` | Identity. `tool` joins several tools in recorded order. |
+| `scenarios` | One entry per package `execute` left a receipt for: `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
+| `twin` | `null`, or `{twin_run, pairs}` with the pairing cell, reasons, and the twin's outcome, violation class, and execution status per scenario. |
+| `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
+
+`asago-orch run` writes `runs/<run-id>/report/` (`summary.html`,
+`engineering.html`, `results.json`) as the last step of creating the run, after
+the stages and before the exit code. It does so for every run that is not a dry
+run or an interruption and that has generate output; a run that stopped before
+`generate` has nothing to report and writes nothing, with no warning. The report
+is an extra and never changes the outcome: a results file that cannot be
+written, a results file or `run.json` the pages cannot read (they then render
+without it), or a page that cannot be rendered or written adds a message to the
+`warnings` list in `run.json`. The list is present only when it is not empty, so
+records of runs without a problem keep their earlier shape. A message reads
+`<file> not written: <Type>: <message>`, `results not read: ...`, or
+`run.json not read: ...`; a backbone that cannot load gives `reports not
+written: ...`. The stage-level counterpart is `warnings` in `stage.json` (the
+`score.html` messages).
+
+The engineering report links to the stage reports, the author report and the
+raw files with paths relative to `runs/<run-id>/report/` (`../stages/...`). It
+carries those links only when the page is written into a run's `report/`
+directory, beside the run's `stages/`; a page written anywhere else has none.
+With a run record it ends with a folded "Run diagnostics and provenance"
+section: when the run was created, its configuration digest, outcome, reuse,
+target mode, tools, pinned checkouts and tools (with the dirty state as
+recorded), and the run's warnings.
+
+`asago-orch report run` renders the same pages for a saved run or from
+component outputs, into a new directory. With `--run <id>` (optionally
+`--twin-run`) it computes `results.json` and writes it beside the pages; with
+`--generate <dir>` (optionally `--author` and `--adapt`) it needs no run
+record and writes no results file. It reads no gold and no score output, and it
+never writes under `runs/`: it refuses an `--out` inside the runs directory, the
+run, the twin run, or a component directory, or one that already holds files.
+Only `asago-orch run` writes `runs/<run-id>/report/`, as part of creating the
+run. The commands print a `warning:` line for each message.
 
 ## Next
 

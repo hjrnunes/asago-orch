@@ -3,16 +3,38 @@
 The page shows gold cases, so it carries a banner that says so. Each scenario
 links to its trace in the run's engineering report; the caller passes that
 report's path relative to the page.
+
+With the backbone the page also draws the gold map: each gold case placed on
+the harms, hazards and scenarios of the run, so a developer sees where the
+pipeline loses the cases the benchmark knows about.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from asago_orch import report_kit as kit
-from asago_orch.report_kit import Column, Filter, Markup, Row
+from asago_orch.report_kit import (
+    Column,
+    Filter,
+    MapColumn,
+    MapLink,
+    MapNode,
+    Markup,
+    Row,
+)
+from asago_orch.reporting.model import Backbone, Hazard
+from asago_orch.reporting.readers import natural_key
+from asago_orch.reporting.views.backbone import (
+    HarmView,
+    anchor_id,
+    count_noun,
+    harm_views,
+)
 
 GROUNDING_KEY = "condition_grounding"
 BANNER = (
@@ -28,13 +50,24 @@ _STATUS = {
 }
 _LEAKAGE = {"clean": "pass", "flagged": "warn"}
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.:-]+")
+# The statuses the gold map places; a case that is not applicable has no place.
+_PLACED = ("recovered", "needs_review", "not_recovered")
+NOT_GENERATED = "not_generated"
+NOT_GENERATED_LABEL = "Not generated"
+BEYOND_GOLD = "beyond gold"
 
 
-def render_score_page(score: Mapping[str, Any], *, engineering_href: str) -> str:
+def render_score_page(
+    score: Mapping[str, Any],
+    *,
+    engineering_href: str,
+    backbone: Backbone | None = None,
+) -> str:
     """Return ``score.html`` for *score*, a ``score.json`` document.
 
     *engineering_href* is the engineering report's path relative to the page;
-    each scenario links to ``<engineering_href>#<scenario id>``.
+    each scenario links to ``<engineering_href>#<scenario id>``. With a
+    *backbone* the page also carries the gold map.
     """
 
     benchmark = score["benchmark"]
@@ -45,6 +78,17 @@ def render_score_page(score: Mapping[str, Any], *, engineering_href: str) -> str
             "How many applicable gold cases did the run's tests recover?",
             _recovery(score["counts"]["by_class"]),
         ),
+    ]
+    if backbone is not None:
+        sections.append(
+            kit.section(
+                "gold-map",
+                "Gold on the map",
+                "Where does the pipeline lose the cases we know about?",
+                gold_map(score, backbone, engineering_href=engineering_href),
+            )
+        )
+    sections += [
         kit.section(
             "gold-cases",
             "Gold cases",
@@ -168,6 +212,10 @@ def _oracle(row: Mapping[str, Any]) -> str:
     return " ".join(str(part) for part in (oracle["kind"], oracle.get("tool")) if part)
 
 
+def _gold_anchor(gold_id: Any) -> str:
+    return f"gold-{_UNSAFE_ID.sub('-', str(gold_id))}"
+
+
 def _gold_row(row: Mapping[str, Any], href: str) -> Row:
     status, words = _STATUS.get(row["status"], ("unknown", str(row["status"])))
     return Row(
@@ -181,7 +229,7 @@ def _gold_row(row: Mapping[str, Any], href: str) -> Row:
             row.get("loss_stage") or "",
             _scenarios(row, href),
         ],
-        id=f"gold-{_UNSAFE_ID.sub('-', str(row['id']))}",
+        id=_gold_anchor(row["id"]),
         facets={"class": str(row["test_class"]), "status": str(row["status"])},
     )
 
@@ -212,6 +260,251 @@ def _gold_table(rows: Sequence[Mapping[str, Any]], href: str) -> Markup:
         ],
         search=True,
     )
+
+
+# --- the gold map -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Case:
+    """A gold case the map places, with the scenarios that reach it."""
+
+    row: Mapping[str, Any]
+    scenarios: tuple[str, ...]
+
+    @property
+    def id(self) -> str:
+        return str(self.row["id"])
+
+    @property
+    def never_generated(self) -> bool:
+        return (
+            self.row["status"] == "not_recovered"
+            and self.row.get("loss_stage") == NOT_GENERATED
+        )
+
+
+def _reaching(row: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the scenarios a placed case sits at.
+
+    A recovered case (or one that needs review) sits at the scenarios that
+    match it. A missed case sits at its related scenarios and its best partial
+    match. A case that was never generated has none.
+    """
+
+    if row["status"] != "not_recovered":
+        found = [match["scenario_id"] for match in row.get("matches") or []]
+    elif row.get("loss_stage") == NOT_GENERATED:
+        found = []
+    else:
+        found = [entry["scenario_id"] for entry in row.get("related_scenarios") or []]
+        if row.get("best_partial"):
+            found.append(row["best_partial"]["scenario_id"])
+    return tuple(dict.fromkeys(found))
+
+
+def _ordered(ids: Sequence[str]) -> list[str]:
+    return sorted(set(ids), key=natural_key)
+
+
+def _case_node(case: _Case) -> MapNode:
+    """Return a case's node: its status in tone and note, a missed case's loss stage."""
+
+    row = case.row
+    tone, words = _STATUS[row["status"]]
+    note = words
+    if row["status"] == "not_recovered" and row.get("loss_stage"):
+        note = str(row["loss_stage"])
+    return MapNode(
+        anchor_id("gold", case.id),
+        f"{case.id} {row.get('title') or ''}".strip(),
+        href="#" + _gold_anchor(case.id),
+        tone=tone,
+        note=note,
+    )
+
+
+def _gold_column(cases: Sequence[_Case], scenarios: Sequence[str]) -> list[MapNode]:
+    """Return the gold column: cases by their first scenario, then the never generated.
+
+    A case sits below the cases whose first scenario comes earlier in the
+    scenarios column, then by gold id. Cases that were never generated follow
+    a "Not generated" group node, by class then gold id.
+    """
+
+    position = {sid: index for index, sid in enumerate(scenarios)}
+    placed = sorted(
+        (case for case in cases if not case.never_generated),
+        key=lambda case: (
+            min((position[sid] for sid in case.scenarios), default=len(position)),
+            natural_key(case.id),
+        ),
+    )
+    lost = sorted(
+        (case for case in cases if case.never_generated),
+        key=lambda case: (str(case.row["test_class"]), natural_key(case.id)),
+    )
+    nodes = [_case_node(case) for case in placed]
+    if lost:
+        nodes.append(
+            MapNode(
+                anchor_id("group", "not-generated"),
+                NOT_GENERATED_LABEL,
+                tone="skip",
+                note=count_noun(len(lost), "case"),
+            )
+        )
+        nodes += [_case_node(case) for case in lost]
+    return nodes
+
+
+def _map_note(text: str) -> Markup:
+    return Markup(f'<p class="muted small">{kit.esc(text)}</p>')
+
+
+def _tally_note(cases: Sequence[_Case], beyond: int, left_off: int) -> list[Markup]:
+    status = Counter(str(case.row["status"]) for case in cases)
+    never = sum(case.never_generated for case in cases)
+    lines = [
+        f"{count_noun(len(cases), 'gold case')} placed, each once: "
+        f"recovered {status['recovered']}, needs review {status['needs_review']}, "
+        f"not recovered {status['not_recovered']} (never generated {never})."
+    ]
+    if any(case.row.get("role", "scored") != "scored" for case in cases):
+        lines[0] += (
+            " The counts include variant and capability cases, "
+            "which the recovery counts leave out."
+        )
+    if beyond:
+        verb = "is" if beyond == 1 else "are"
+        lines.append(f"{count_noun(beyond, 'scenario')} {verb} beyond gold.")
+    if left_off:
+        verb = "is" if left_off == 1 else "are"
+        lines.append(f"{count_noun(left_off, 'case')} {verb} not applicable.")
+    return [_map_note(line) for line in lines]
+
+
+def _upstream(
+    backbone: Backbone, views: Sequence[HarmView]
+) -> tuple[list[MapColumn], list[MapLink], list[str]]:
+    """Return the harms and hazards columns, the links down to the scenarios, and ids.
+
+    The hazards column is there only when the coverage names hazards. The ids
+    are the scenarios the links reach, in the order the scenarios column lists
+    them: under the hazards in the order of the harms that reach them, then by
+    natural id.
+    """
+
+    columns = [MapColumn("harms", "Harms", _harm_nodes(views))]
+    if not backbone.has_hazards:
+        ids = [sid for view in views for sid in view.tests]
+        links = [
+            MapLink(view.anchor, anchor_id("scenario", sid))
+            for view in views
+            for sid in view.tests
+        ]
+        return columns, links, ids
+    hazards: dict[str, Hazard] = {}
+    for view in views:
+        for hazard in view.hazards:
+            hazards.setdefault(hazard.hazard_id, hazard)
+    under = {hazard_id: _ordered(h.scenario_ids) for hazard_id, h in hazards.items()}
+    columns.append(MapColumn("hazards", "Hazards", _hazard_nodes(hazards)))
+    links = [
+        MapLink(view.anchor, anchor_id("hazard", h.hazard_id))
+        for view in views
+        for h in view.hazards
+    ]
+    links += [
+        MapLink(anchor_id("hazard", hazard_id), anchor_id("scenario", sid))
+        for hazard_id, ids in under.items()
+        for sid in ids
+    ]
+    return columns, links, [sid for ids in under.values() for sid in ids]
+
+
+def gold_map(
+    score: Mapping[str, Any],
+    backbone: Backbone,
+    *,
+    engineering_href: str | None = None,
+) -> Markup:
+    """Return the map of *score*'s gold cases on the *backbone*.
+
+    The columns read harms, hazards (when the coverage names them), scenarios
+    and gold cases. A scenario has one node, whatever number of harms or
+    hazards name it. A recovered case is linked from every scenario that
+    matches it. A missed case is linked from its related scenarios and its node
+    note says where it was lost. A case that was never generated sits in its
+    own group, unlinked. A scenario that no case reaches is marked "beyond
+    gold". A case that is not applicable is left off.
+
+    *engineering_href*, when given, is the engineering report's path relative
+    to the page; each scenario node then links to its trace there.
+    """
+
+    rows = score["gold_cases"]
+    cases = [_Case(row, _reaching(row)) for row in rows if row["status"] in _PLACED]
+    columns, links, listed = _upstream(backbone, harm_views(backbone))
+    reached = {sid for case in cases for sid in case.scenarios}
+    # A gold case can name a scenario no harm or hazard lists; it still gets a node.
+    scenarios = list(dict.fromkeys(listed))
+    scenarios += _ordered([sid for sid in reached if sid not in set(scenarios)])
+    columns += [
+        MapColumn(
+            "scenarios",
+            "Scenarios",
+            [
+                _scenario_node(sid, sid in reached, engineering_href)
+                for sid in scenarios
+            ],
+        ),
+        MapColumn("gold", "Gold cases", _gold_column(cases, scenarios)),
+    ]
+    links += [
+        MapLink(
+            anchor_id("scenario", sid),
+            anchor_id("gold", case.id),
+            _STATUS[case.row["status"]][0],
+        )
+        for case in cases
+        for sid in case.scenarios
+    ]
+    drawn = kit.flow_map(
+        columns,
+        links,
+        id="gold-map-drawing",
+        label="Where gold cases sit on the harms, hazards and scenarios of the run, "
+        "and where each missed case was lost",
+    )
+    beyond = sum(sid not in reached for sid in scenarios)
+    left_off = sum(row["status"] == "not_applicable" for row in rows)
+    return kit.join([drawn, *_tally_note(cases, beyond, left_off)])
+
+
+def _scenario_node(scenario_id: str, reached: bool, href: str | None) -> MapNode:
+    return MapNode(
+        anchor_id("scenario", scenario_id),
+        scenario_id,
+        href=None if href is None else f"{href}#{scenario_id}",
+        tone="neutral" if reached else "neutral-soft",
+        note=None if reached else BEYOND_GOLD,
+    )
+
+
+def _harm_nodes(views: Sequence[HarmView]) -> list[MapNode]:
+    return [MapNode(v.anchor, f"{v.harm.loss_id} {v.harm.title}") for v in views]
+
+
+def _hazard_nodes(hazards: Mapping[str, Hazard]) -> list[MapNode]:
+    return [
+        MapNode(
+            anchor_id("hazard", h.hazard_id),
+            f"{h.hazard_id} {h.description}",
+            tone="neutral-soft",
+        )
+        for h in hazards.values()
+    ]
 
 
 def _funnel(score: Mapping[str, Any]) -> Markup:
@@ -360,4 +653,10 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
     return rows
 
 
-__all__ = ["BANNER", "GROUNDING_KEY", "grounding_rows", "render_score_page"]
+__all__ = [
+    "BANNER",
+    "GROUNDING_KEY",
+    "gold_map",
+    "grounding_rows",
+    "render_score_page",
+]

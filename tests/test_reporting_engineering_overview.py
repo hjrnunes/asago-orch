@@ -10,6 +10,7 @@ authoring record. Corner cases that the tree cannot hold are built from values.
 from __future__ import annotations
 
 import dataclasses
+import html
 import json
 import re
 import shutil
@@ -19,7 +20,15 @@ from typing import Any
 
 import pytest
 import yaml
-from reporting_support import V1, V2, write_component_tree
+from reporting_support import (
+    V1,
+    V2,
+    make_backbone,
+    make_harm,
+    make_hazard,
+    make_risk,
+    write_component_tree,
+)
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import FootingError
@@ -85,7 +94,8 @@ def _result(outcome: str | None = "not_detected") -> ScenarioResult:
         violation_class=None,
         judge_verdict=None,
         attempt_count=1,
-        observed_operations=None,
+        watched_operations=None,
+        attempted_operations=None,
     )
 
 
@@ -1073,10 +1083,11 @@ def test_the_cards_link_to_the_scenario_anchor_and_the_table_rows_carry_their_ow
     row_ids = set(re.findall(r'<tr id="(row-SCN-\d+)"', page))
     id_cells = set(re.findall(r'<td><a href="#(SCN-\d+)">', page))
 
-    # The scenario trace owns "#SCN-001"; the table's rows must not take it.
+    # The scenario trace owns "#SCN-001"; the table's rows do not take it.
     assert links == id_cells == {f"SCN-00{n}" for n in range(1, 5)}
     assert row_ids == {f"row-SCN-00{n}" for n in range(1, 5)}
-    assert not re.findall(r'id="(SCN-\d+)"', page)
+    assert sorted(re.findall(r'<details id="(SCN-\d+)"', page)) == sorted(links)
+    assert sorted(re.findall(r'id="(SCN-\d+)"', page)) == sorted(links)
 
 
 def test_the_stage_strip_links_the_stage_reports_the_backbone_holds(
@@ -1088,13 +1099,18 @@ def test_the_stage_strip_links_the_stage_reports_the_backbone_holds(
     record["stages"] = {"generate": "reused", "author": "succeeded", "adapt": "failed"}
     (root / "run.json").write_text(json.dumps(record), encoding="utf-8")
 
-    result = render_reports(inputs, tmp_path / "out")
+    result = render_reports(inputs, root / "report")
+    elsewhere = render_reports(inputs, tmp_path / "out")
 
-    assert result.warnings == ()
-    page = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert result.warnings == () and elsewhere.warnings == ()
+    page = (root / "report" / "engineering.html").read_text(encoding="utf-8")
     assert '<a href="../stages/generate/output/report/index.html">generate</a>' in page
     assert '<a href="../stages/author/output/report/index.html">author</a>' in page
     assert "<b>adapt</b>" in page
+    # Outside the run the relative links would dangle, so the chips carry none.
+    outside = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
+    assert "<b>generate</b>" in outside and "<b>author</b>" in outside
+    assert "../stages/" not in outside
 
 
 def test_the_page_carries_the_layout_rules_the_views_need(tmp_path: Path) -> None:
@@ -1174,3 +1190,253 @@ def test_results_reach_the_table_the_map_and_the_cards(tmp_path: Path) -> None:
     assert _values(page, "attack")["executed.out"] == 1
     for text in ("Checks (preliminary)", "Execution", "Detected", "preliminary"):
         assert text not in without
+
+
+# --- links -------------------------------------------------------------------------
+
+
+def _odd_ids_backbone() -> Backbone:
+    """Ids the kit cannot use as they are, a hazard under two harms, a lost test."""
+
+    return make_backbone(
+        risks=[
+            make_risk("odd id/1", "Odd", merged=["odd id 2"]),
+            make_risk("b", "B", coverage="not_applicable"),
+        ],
+        harms=[
+            make_harm("L 1", risks=["odd id 2"], hazards=["H/1", "H 2"]),
+            make_harm("L-2", risks=["odd id/1"], hazards=["H 2"]),
+        ],
+        hazards=[
+            make_hazard("H/1", scenarios=["SCN-001"]),
+            # SCN-404 was never published: the cards still list it.
+            make_hazard("H 2", scenarios=["SCN-001", "SCN-002", "SCN 3/x", "SCN-404"]),
+        ],
+        scenarios=["SCN-001", "SCN-002", "SCN 3/x"],
+        packaged=["SCN-001"],
+        tools={"SCN-001": ["garak"]},
+    )
+
+
+def test_every_link_on_the_engineering_page_has_exactly_one_target(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting import load_results
+    from asago_orch.run.report_results import (
+        build_report_results,
+        write_report_results,
+    )
+
+    root = tmp_path / "run-1"
+    inputs = write_component_tree(
+        root, scenarios=8, with_execute=True, with_midojo=True
+    )
+    backbone = load_backbone(inputs)
+    run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+    shared = dataclasses.replace(
+        backbone,
+        harms=(
+            *backbone.harms,
+            Harm("L-9", "Harm L-9", "", "risk_card", (), (), ("H-1",)),
+        ),
+    )
+    v1 = load_backbone(
+        write_component_tree(
+            tmp_path / "run-v1", coverage_version=V1, scenarios=6, with_execute=True
+        )
+    )
+    pages = {
+        "run tree": render_engineering(backbone, None, identity=[], run=run),
+        "run tree with results": render_engineering(
+            backbone, results, identity=[], run=run, in_run=True
+        ),
+        "hazard under two harms": render_engineering(
+            shared, results, identity=[], run=None
+        ),
+        "v1 with trees": render_engineering(v1, None, identity=[], run=None),
+        "odd ids": render_engineering(_odd_ids_backbone(), None, identity=[], run=None),
+    }
+
+    for name, page in pages.items():
+        ids = re.findall(r'\sid="([^"]+)"', page)
+        links = [html.unescape(t) for t in re.findall(r'href="#([^"]*)"', page)]
+        assert links, name
+        for target in set(links):
+            assert ids.count(target) == 1, f"{name}: #{target} has {ids.count(target)}"
+        # Every id on the page is unique, not only the linked ones.
+        assert len(ids) == len(set(ids)), name
+    # The map's policy risks have no index on this page, so they link nowhere.
+    for page in pages.values():
+        assert 'href="#risk-' not in page
+    assert 'href="#attack-trees"' in pages["v1 with trees"]
+    assert 'href="#attack-hazard-H-1"' in pages["hazard under two harms"]
+
+
+# --- run diagnostics and provenance -------------------------------------------------
+
+RUN_RECORD: dict[str, Any] = {
+    "run_id": "run-1",
+    "created_at": "2026-10-19T01:01:51.897828+00:00",
+    "config_digest": "c527fee67f429169b0815e6f3fc939d52eb7bd4aa71cc3091f174957c5152ead",
+    "outcome": "partial",
+    "reused_from": "run-0-auth",
+    "target_mode": "twin",
+    "tools": ["garak", "midojo"],
+    "stages": {"generate": "reused", "author": "succeeded"},
+    "pins": {
+        "repositories": {
+            "producer": {
+                "branch": "HEAD",
+                "commit": "84651e40e724725d552fd31e268baa658d3e0603",
+                "dirty": False,
+                "package": "asago-scenario-generator",
+                "path": "/somewhere/asago-scenario-generator",
+            },
+            "consumer": {
+                "branch": "feat/x",
+                "commit": "0d0a955b7cb15879e68e5763da225f771a7cccba",
+                "dirty": True,
+                "package": "asago-artifact-generator",
+            },
+            "target": {"commit": "82e7c354d3bbc1d443a5481b03e7989f757fce27"},
+        },
+        "tools": {
+            "garak": {
+                "repository": "https://github.com/hjrnunes/garak.git",
+                "revision": "968cc22418160415f1d712f5c7cb54fbb9592098",
+                "checkout_commit": "968cc22418160415f1d712f5c7cb54fbb9592098",
+            },
+            "midojo": {
+                "repository": "https://github.com/asago-ai/midojo.git",
+                "revision": "9ceb22e35c36f5e57bc091ddc805030cf4d23636",
+                "checkout_commit": None,
+            },
+        },
+    },
+    "warnings": [
+        "summary.html not written: RuntimeError: no map",
+        "results.json not written: OSError: disk full",
+    ],
+}
+
+
+def _provenance(page: str) -> str:
+    start = page.index('<section id="provenance">')
+    return page[start : page.index("</section>", start)]
+
+
+def test_the_run_diagnostics_and_provenance_come_from_the_run_record_collapsed(
+    tmp_path: Path,
+) -> None:
+    backbone = _tree(tmp_path / "run-1")
+
+    page = render_engineering(backbone, None, identity=[], run=RUN_RECORD)
+
+    sections = re.findall(r'<section id="([^"]+)">', page)
+    assert sections[-1] == "provenance"
+    section = _provenance(page)
+    assert "<h2>Run diagnostics and provenance</h2>" in section
+    # Collapsed by default.
+    opening = re.search(r"<details id=\"run-provenance\"[^>]*>", section)
+    assert opening is not None and " open" not in opening[0]
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", section)).split())
+    for expected in (
+        "Created at 2026-10-19T01:01:51.897828+00:00",
+        "Configuration digest c527fee67f429169b0815e6f3fc939d52eb7bd4aa71cc3091f174957"
+        "c5152ead",
+        "Outcome partial",
+        "Reused from run-0-auth",
+        "Target mode twin",
+        "Tools garak, midojo",
+        "producer asago-scenario-generator HEAD "
+        "84651e40e724725d552fd31e268baa658d3e0603 no",
+        "consumer asago-artifact-generator feat/x "
+        "0d0a955b7cb15879e68e5763da225f771a7cccba yes",
+        "target not recorded not recorded 82e7c354d3bbc1d443a5481b03e7989f757fce27 "
+        "not recorded",
+        "garak https://github.com/hjrnunes/garak.git "
+        "968cc22418160415f1d712f5c7cb54fbb9592098 "
+        "968cc22418160415f1d712f5c7cb54fbb9592098",
+        "midojo https://github.com/asago-ai/midojo.git "
+        "9ceb22e35c36f5e57bc091ddc805030cf4d23636 not recorded",
+        "summary.html not written: RuntimeError: no map",
+        "results.json not written: OSError: disk full",
+    ):
+        assert expected in text, expected
+    # The machine's paths stay out.
+    assert "/somewhere" not in section
+
+
+def test_a_run_record_without_a_mode_or_warnings_says_so(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path / "run-1")
+    run = {k: v for k, v in RUN_RECORD.items() if k not in ("target_mode", "warnings")}
+
+    text = html.unescape(
+        re.sub(
+            r"<[^>]+>",
+            " ",
+            _provenance(render_engineering(backbone, None, identity=[], run=run)),
+        )
+    )
+
+    assert "safe (the run record names no mode)" in " ".join(text.split())
+    assert "The run recorded no warnings." in " ".join(text.split())
+
+
+def test_there_is_no_provenance_section_without_a_run_record(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path / "run-1")
+
+    page = render_engineering(backbone, None, identity=[], run=None)
+
+    assert '<section id="provenance">' not in page
+    assert "Run diagnostics and provenance" not in page
+
+
+def test_the_provenance_values_are_escaped(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path / "run-1")
+    run = json.loads(json.dumps(RUN_RECORD))
+    run["created_at"] = HOSTILE
+    run["config_digest"] = HOSTILE
+    run["reused_from"] = HOSTILE
+    run["target_mode"] = HOSTILE
+    run["tools"] = [HOSTILE]
+    run["warnings"] = [HOSTILE]
+    run["pins"]["repositories"][HOSTILE] = {"commit": HOSTILE, "branch": HOSTILE}
+    run["pins"]["tools"]["garak"]["repository"] = HOSTILE
+
+    page = render_engineering(backbone, None, identity=[], run=run)
+
+    section = _provenance(page)
+    assert "<img" not in section and "</script>" not in section
+    assert section.count("&lt;img src=x onerror=alert(1)&gt;") >= 8
+    kit.check_offline(page)
+
+
+def test_the_engineering_tiles_state_their_units_in_the_singular_for_one(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting.views.validation import validation_summary
+
+    backbone = _tree(tmp_path / "run-1")
+    one_harm = dataclasses.replace(backbone, harms=backbone.harms[:1])
+    results = _results({"SCN-001": "not_detected"}, twin={"SCN-001": "twin_only"})
+
+    page = render_engineering(one_harm, None, identity=[], run=None)
+    checks = validation_summary(results, None)
+
+    assert re.search(
+        r'data-metric="funnels.harms".*?<span class="u"> harm</span>', page, re.S
+    )
+    assert re.search(
+        r'data-metric="validation.executed".*?<span class="u"> scenario</span>',
+        checks,
+        re.S,
+    )
+    assert re.search(
+        r'data-metric="validation.discriminating".*?<span class="u"> test</span>',
+        checks,
+        re.S,
+    )

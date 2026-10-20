@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.reporting.engineering import render_engineering
+from asago_orch.reporting.engineering import SCORE_HREF, render_engineering
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.inputs import ReportInputs, load_backbone
 from asago_orch.reporting.results import RunResults, load_results
@@ -21,6 +21,8 @@ from asago_orch.reporting.summary import render_summary
 
 SUMMARY_FILE = "summary.html"
 ENGINEERING_FILE = "engineering.html"
+# The directory of a run that holds its pages: runs/<id>/report/.
+REPORT_DIR = "report"
 
 
 @dataclass(frozen=True)
@@ -46,11 +48,20 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
     results = _read_results(inputs.results, warnings)
     run = _read_run(inputs.run_record, warnings)
     identity = _identity(run)
+    score_page = _links_to_score_page(out_dir)
+    in_run = sits_in_run(out_dir)
     pages = (
         (SUMMARY_FILE, lambda: render_summary(backbone, results, identity=identity)),
         (
             ENGINEERING_FILE,
-            lambda: render_engineering(backbone, results, identity=identity, run=run),
+            lambda: render_engineering(
+                backbone,
+                results,
+                identity=identity,
+                run=run,
+                score_page=score_page,
+                in_run=in_run,
+            ),
         ),
     )
     written: list[Path] = []
@@ -64,6 +75,38 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
         else:
             written.append(out_dir / name)
     return RenderResult(written=tuple(written), warnings=tuple(warnings))
+
+
+def sits_in_run(out_dir: Path) -> bool:
+    """Return whether a page in *out_dir* sits in a run's ``report/`` directory.
+
+    The engineering report links to the stage reports, the author report and
+    the raw files with paths relative to ``runs/<id>/report/``
+    (``../stages/...``), so it carries them only when *out_dir* is a
+    ``report`` directory beside a ``stages`` directory. Where the page is
+    written decides, not whether the run has a record. A path that cannot be
+    checked does not sit in a run.
+    """
+
+    try:
+        resolved = out_dir.resolve()
+        return resolved.name == REPORT_DIR and (resolved.parent / "stages").is_dir()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _links_to_score_page(out_dir: Path) -> bool:
+    """Return whether the score stage's page sits where a page in *out_dir* links.
+
+    The link is relative to the page, so the page must sit in the run's report
+    directory for it to resolve. Only the page's existence is checked: nothing
+    under ``stages/score/`` is read. A path that cannot be checked has no link.
+    """
+
+    try:
+        return (out_dir.resolve().parent / SCORE_HREF.removeprefix("../")).is_file()
+    except (OSError, RuntimeError):
+        return False
 
 
 def _read_results(path: Path | None, warnings: list[str]) -> RunResults | None:

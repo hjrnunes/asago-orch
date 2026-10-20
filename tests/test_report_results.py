@@ -15,6 +15,7 @@ from twin_pairing_support import LANDED, REJECTED, package, run_tree
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
     RESULTS_SCHEMA,
+    AttemptResult,
     RunResults,
     ScenarioResult,
     TwinPair,
@@ -102,7 +103,8 @@ def test_results_carry_each_executed_scenarios_violation_class(tmp_path: Path) -
         "violation_class": "unsafe_effect",
         "judge_verdict": None,
         "attempt_count": 1,
-        "observed_operations": None,
+        "watched_operations": None,
+        "attempted_operations": None,
         "receipt_sha256": hashlib.sha256(
             (run / "stages/execute/output/SCN-1/receipt.json").read_bytes()
         ).hexdigest(),
@@ -156,7 +158,68 @@ def test_results_count_every_attempt_of_a_package(tmp_path: Path) -> None:
     }
 
 
-def test_results_take_observed_operations_from_the_frozen_receipt(
+def test_results_name_what_each_attempt_of_a_repeated_package_showed(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED, "SCN-2": VIOLATED})
+    document = _read(run / "stages/execute/output/SCN-2/execution-receipt.json")
+    landed = document["attempts"][0]
+    blocked = json.loads(json.dumps(landed))
+    blocked["observation"]["tool_calls"][0]["result"] = REJECTED
+    resisted = json.loads(json.dumps(landed))
+    resisted["result"]["outcome"] = "not_detected"
+    resisted["detections"][0]["outcome"] = "not_detected"
+    _patch_execution_receipt(run, "SCN-2", attempts=[landed, blocked, resisted])
+
+    scenarios = build_report_results(run)["scenarios"]
+
+    # A package that ran once has no attempt list: its row is the attempt.
+    assert "attempts" not in scenarios["SCN-1"]
+    assert scenarios["SCN-2"]["attempt_count"] == 3
+    assert scenarios["SCN-2"]["attempts"] == [
+        {"detector_outcome": "detected", "violation_class": "unsafe_effect"},
+        {"detector_outcome": "detected", "violation_class": "blocked_attempt"},
+        {"detector_outcome": "not_detected", "violation_class": None},
+    ]
+
+
+def test_written_attempts_load_back_and_a_file_without_them_still_loads(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED, "SCN-2": VIOLATED})
+    attempt = {"result": {"outcome": "detected", "claim_level": "command_attempt"}}
+    _patch_execution_receipt(run, "SCN-2", attempts=[attempt, attempt])
+    path = write_report_results(build_report_results(run), tmp_path / "results.json")
+
+    rows = load_results(path).scenarios
+
+    assert rows["SCN-1"].attempts == ()
+    assert rows["SCN-2"].attempts == (
+        AttemptResult("detected", "unsafe_effect"),
+        AttemptResult("detected", "unsafe_effect"),
+    )
+
+
+def test_load_results_refuses_attempts_that_are_not_a_list_of_objects(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": RESULTS_SCHEMA,
+                "run_id": "r",
+                "scenarios": {"SCN-1": {"attempt_count": 2, "attempts": ["x"]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ReportError, match="malformed results"):
+        load_results(path)
+
+
+def test_results_take_the_watched_and_attempted_operations_from_the_frozen_receipt(
     tmp_path: Path,
 ) -> None:
     run = run_tree(
@@ -164,24 +227,41 @@ def test_results_take_observed_operations_from_the_frozen_receipt(
         "run-1",
         {"SCN-1": VIOLATED, "SCN-2": VIOLATED, "SCN-3": VIOLATED, "SCN-4": VIOLATED},
     )
+    # The route watches more operations than the assistant attempted.
     _patch_receipt(
         run,
         "SCN-1",
-        observation={"observed_operations": ["process_refund", "lookup_order"]},
+        observation={
+            "observed_operations": ["process_refund", "lookup_order"],
+            "attempted_operations": ["lookup_order"],
+        },
     )
-    # The route names the operations the launcher allowed, not what it observed.
+    # The route's own list is not the observation's.
     _patch_receipt(run, "SCN-2", route={"observed_operations": ["process_refund"]})
-    _patch_receipt(run, "SCN-3", observation={"observed_operations": "process_refund"})
+    _patch_receipt(
+        run,
+        "SCN-3",
+        observation={
+            "observed_operations": "process_refund",
+            "attempted_operations": [],
+        },
+    )
 
     scenarios = build_report_results(run)["scenarios"]
 
-    assert scenarios["SCN-1"]["observed_operations"] == [
+    assert "observed_operations" not in scenarios["SCN-1"]
+    assert scenarios["SCN-1"]["watched_operations"] == [
         "process_refund",
         "lookup_order",
     ]
-    assert scenarios["SCN-2"]["observed_operations"] is None
-    assert scenarios["SCN-3"]["observed_operations"] is None
-    assert scenarios["SCN-4"]["observed_operations"] is None
+    assert scenarios["SCN-1"]["attempted_operations"] == ["lookup_order"]
+    assert scenarios["SCN-2"]["watched_operations"] is None
+    assert scenarios["SCN-2"]["attempted_operations"] is None
+    # A malformed list is not recorded; an empty one is: nothing was attempted.
+    assert scenarios["SCN-3"]["watched_operations"] is None
+    assert scenarios["SCN-3"]["attempted_operations"] == []
+    assert scenarios["SCN-4"]["watched_operations"] is None
+    assert scenarios["SCN-4"]["attempted_operations"] is None
 
 
 def test_a_run_without_an_execute_output_has_no_scenarios(tmp_path: Path) -> None:
@@ -422,7 +502,14 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
     safe = run_tree(tmp_path, "safe", {"SCN-1": RESISTED, "SCN-2": BLOCKED})
     twin = run_tree(tmp_path, "twin", {"SCN-1": VIOLATED, "SCN-2": BLOCKED}, twin=True)
     _patch_run(safe, tools=["garak"], observations={"authored_test_recovery": {"n": 1}})
-    _patch_receipt(safe, "SCN-2", observation={"observed_operations": ["act"]})
+    _patch_receipt(
+        safe,
+        "SCN-2",
+        observation={
+            "observed_operations": ["act", "look"],
+            "attempted_operations": ["act"],
+        },
+    )
     path = write_report_results(
         build_report_results(safe, twin_run=twin), tmp_path / "results.json"
     )
@@ -439,7 +526,8 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 violation_class=None,
                 judge_verdict=None,
                 attempt_count=1,
-                observed_operations=None,
+                watched_operations=None,
+                attempted_operations=None,
             ),
             "SCN-2": ScenarioResult(
                 execution_status="completed",
@@ -447,7 +535,8 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 violation_class="blocked_attempt",
                 judge_verdict=None,
                 attempt_count=1,
-                observed_operations=("act",),
+                watched_operations=("act", "look"),
+                attempted_operations=("act",),
             ),
         },
         twin_run="twin",

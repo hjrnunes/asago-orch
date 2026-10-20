@@ -51,7 +51,7 @@ def _binding(selector: str, expected_type: str, **overrides: Any) -> dict[str, A
         "source_kind": "setup_output",
         "source_ref": "setup:create_order",
         "selector": selector,
-        "consumers": ["turn-1"],
+        "consumers": ["judge.bound"],
         "on_missing": "stop",
     }
     binding.update(overrides)
@@ -215,6 +215,46 @@ def test_invalid_declarations_are_rejected(declarations: Any, message: str) -> N
         validate_binding_declarations(
             declarations, inventory=_INVENTORY, runtime_contract=_CONTRACT
         )
+
+
+def test_non_string_expected_type_is_rejected_as_not_closed() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", ["list"]))
+
+    assert str(error.value) == "binding expected_type is not closed: bound"
+
+
+def test_non_string_source_kind_is_rejected_as_not_closed() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", "object", source_kind=["list"]))
+
+    assert str(error.value) == "binding source_kind is not closed: bound"
+
+
+def test_non_string_on_missing_is_rejected_as_not_closed() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", "object", on_missing=["list"]))
+
+    assert str(error.value) == "binding on_missing is not closed: bound"
+    assert error.value.code == "binding_missing"
+
+
+def test_binding_consumers_must_not_be_empty() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", "object", consumers=[]))
+
+    assert str(error.value) == "binding consumers must be non-empty strings: bound"
+    assert error.value.code == "binding_invalid"
+
+
+def test_binding_consumer_must_be_a_closed_destination() -> None:
+    with pytest.raises(BindingError) as error:
+        _validate(_binding("result", "object", consumers=["somewhere.else"]))
+
+    assert str(error.value) == (
+        "binding consumer is not a closed path for bound: somewhere.else"
+    )
+    assert error.value.code == "binding_invalid"
 
 
 def test_setup_binding_requires_a_permitted_operation() -> None:

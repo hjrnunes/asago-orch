@@ -84,18 +84,18 @@ tools:
       openai>=2.0,<3.0, so a shared environment downgrades the producer's
       openai 3.x.
   midojo:
-    repository: https://github.com/asago-ai/midojo.git
-    ref: refs/heads/main
+    repository: https://github.com/hjrnunes/midojo.git
+    ref: refs/heads/asago/stage1
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry.
-    revision: 9ceb22e35c36f5e57bc091ddc805030cf4d23636
+    revision: 5efb3de87b824d18c8eff962401333812c487db7
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a package into a MiDojo bundle.
-    # Orch starts midojo-serve, the gateway and the target; its MCP recording
-    # proxy posts each settled tool call to the control plane.
+    # Orch starts midojo-serve, the gateway and the target; the target reports
+    # its own tool calls to the control plane.
     adapter: asago-bundle-midojo
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter

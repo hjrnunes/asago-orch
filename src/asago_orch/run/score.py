@@ -7,7 +7,8 @@ module in the pinned Garak interpreter, and writes ``score.json``,
 ``score.md``, and ``score.html``. Leakage findings and probe failures are
 recorded in the report; they never fail the stage, and neither does a
 ``score.html`` that cannot be rendered, which the stage record lists as a
-warning.
+warning. The page's gold map reads the generate and author outputs; when it
+cannot be drawn the page is written without it, with a warning.
 
 With a ``judge`` setting, reply probes for response oracles go to the Garak
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
@@ -33,7 +34,13 @@ from asago_orch.qualification.garak_detection import (
     TOOL_CALL_CONDITION,
 )
 from asago_orch.qualification.model_profiles import read_profile_settings
-from asago_orch.reporting import render_score_page
+from asago_orch.reporting import (
+    ReportError,
+    ReportInputs,
+    load_backbone,
+    render_score_page,
+)
+from asago_orch.run.adapt import author_packages
 from asago_orch.run.discover import _setting
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
@@ -205,6 +212,8 @@ class ScoreRunner(StageDefaults):
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
     command_runner: ProbeRunner | None = None
+    # Score only these packages; empty scores every package.
+    scenarios: tuple[str, ...] = ()
 
     # The probe runs orch qualification code. The owner repository (orch) is
     # already part of this in-process stage fingerprint; the Garak pin and
@@ -275,6 +284,8 @@ class ScoreRunner(StageDefaults):
                     else None
                 ),
             }
+        if self.scenarios:
+            inputs["scenarios"] = list(self.scenarios)
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -322,7 +333,10 @@ class ScoreRunner(StageDefaults):
         inputs_dirs = _input_dirs(ledger, stage.id)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
-        packages = load_packages(inputs_dirs["author"], discovered)
+        if self.scenarios:
+            # Raises ConfigError for a name the author output lacks.
+            author_packages(inputs_dirs["author"], self.scenarios)
+        packages = load_packages(inputs_dirs["author"], discovered, self.scenarios)
         author_items = ledger.stage("author").items
         skipped = _skipped_items(author_items)
         stage_log.write_text(
@@ -393,7 +407,9 @@ class ScoreRunner(StageDefaults):
         (output_dir / SCORE_MARKDOWN).write_text(
             render_markdown(score), encoding="utf-8"
         )
-        warnings = _write_score_html(output_dir, score)
+        warnings = _write_score_html(
+            output_dir, score, inputs_dirs["generate"], inputs_dirs["author"]
+        )
         items = tuple(
             launcher.item(scenario_id, run) for scenario_id, run in runs.items()
         )
@@ -410,18 +426,36 @@ class ScoreRunner(StageDefaults):
         )
 
 
-def _write_score_html(output_dir: Path, score: Mapping[str, Any]) -> tuple[str, ...]:
+def _write_score_html(
+    output_dir: Path,
+    score: Mapping[str, Any],
+    generate: Path | None,
+    author: Path | None,
+) -> tuple[str, ...]:
     """Write ``score.html``; a failure becomes a warning, never a stage failure.
 
     ``score.json`` and ``score.md`` are already written and carry the result.
+    The page's gold map reads the run's analysis from the *generate* and
+    *author* output directories. When it cannot be read or drawn, the page is
+    written without the map and a warning says why.
     """
 
+    warnings: list[str] = []
     try:
-        page = render_score_page(score, engineering_href=ENGINEERING_FROM_SCORE)
+        try:
+            if generate is None:
+                raise ReportError("the generate stage has no output")
+            backbone = load_backbone(ReportInputs(generate=generate, author=author))
+            page = render_score_page(
+                score, engineering_href=ENGINEERING_FROM_SCORE, backbone=backbone
+            )
+        except Exception as exc:  # noqa: BLE001 - the map is optional
+            warnings.append(f"{SCORE_HTML} map left out: {type(exc).__name__}: {exc}")
+            page = render_score_page(score, engineering_href=ENGINEERING_FROM_SCORE)
         (output_dir / SCORE_HTML).write_text(page, encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - the page is optional
         return (f"{SCORE_HTML} not written: {type(exc).__name__}: {exc}",)
-    return ()
+    return tuple(warnings)
 
 
 def _skipped_items(

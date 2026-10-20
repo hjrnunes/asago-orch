@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from asago_orch.qualification.garak_detection import GARAK_VALUES
 from asago_orch.reporting.results import RESULTS_SCHEMA
 from asago_orch.run.execution_receipt import attempts, load_execution_receipt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
@@ -117,16 +118,30 @@ def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
         outcome = evidence.outcome(scenario_id)
         judge = outcome["judge"]
         package_dir = execute_output / scenario_id
-        rows[scenario_id] = {
+        row = {
             "execution_status": outcome["execution_status"],
             "detector_outcome": outcome["model_attempt"],
             "violation_class": outcome["violation_class"],
             "judge_verdict": judge["verdict"] if judge else None,
             "attempt_count": _attempt_count(package_dir),
-            "observed_operations": _observed_operations(package_dir),
+            **_operations(package_dir),
             "receipt_sha256": outcome["receipt_sha256"],
         }
+        # A package that ran once has no list: its row is its only attempt.
+        if repeated := evidence.receipts[scenario_id].get("attempts"):
+            row["attempts"] = [_attempt(entry) for entry in repeated]
+        rows[scenario_id] = row
     return rows
+
+
+def _attempt(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """Return what one attempt showed, with the outcome normalized as the row's is."""
+
+    detector = entry.get("detector_outcome")
+    return {
+        "detector_outcome": detector if detector in GARAK_VALUES else "not_executed",
+        "violation_class": entry.get("violation_class"),
+    }
 
 
 def _attempt_count(package_dir: Path) -> int:
@@ -134,18 +149,29 @@ def _attempt_count(package_dir: Path) -> int:
     return len(attempts(document)) if document is not None else 0
 
 
-def _observed_operations(package_dir: Path) -> list[str] | None:
-    """Return ``observation.observed_operations`` of the frozen receipt, or None."""
+def _operations(package_dir: Path) -> dict[str, list[str] | None]:
+    """Return the operations the frozen receipt's observation records.
+
+    ``watched_operations`` is ``observation.observed_operations``: the
+    operations the launcher route watched, not what the assistant did.
+    ``attempted_operations`` is ``observation.attempted_operations``: the
+    watched operations the assistant actually called. Each is None when the
+    receipt records no list of names.
+    """
 
     receipt, _ = read_object(package_dir / RECEIPT_FILENAME)
     observation = (receipt or {}).get("observation")
-    operations = (
-        observation.get("observed_operations")
-        if isinstance(observation, Mapping)
-        else None
-    )
-    if isinstance(operations, list) and all(isinstance(op, str) for op in operations):
-        return list(operations)
+    if not isinstance(observation, Mapping):
+        observation = {}
+    return {
+        "watched_operations": _names(observation.get("observed_operations")),
+        "attempted_operations": _names(observation.get("attempted_operations")),
+    }
+
+
+def _names(value: Any) -> list[str] | None:
+    if isinstance(value, list) and all(isinstance(name, str) for name in value):
+        return list(value)
     return None
 
 

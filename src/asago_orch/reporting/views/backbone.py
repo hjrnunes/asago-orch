@@ -17,6 +17,14 @@ other column follows the harms: a risk or a hazard sits where the first harm
 that reaches it sits. Both views read that order from one place.
 
 A hazard that no harm names has no card to land on, so neither view shows it.
+
+A developer's hazard disclosure also holds the hazard's attack tree, drawn from
+its Attack Flow file with a button that saves the file. A hazard that sits under
+several harms is drawn in the first card only; the others point at it, so the
+page embeds each file once. With results, each scenario node in a tree carries
+a short mark of what the run found (``result_marks``). A run without hazards has
+no hazard disclosure to hold a tree, so a developer gets each Attack Flow file
+drawn on its own instead (``file_trees``), and its cards say where.
 """
 
 from __future__ import annotations
@@ -28,6 +36,9 @@ from dataclasses import dataclass
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import MapColumn, MapLink, MapNode, Markup
+from asago_orch.reporting.attack_flow import flow_tree
+from asago_orch.reporting.errors import ReportError
+from asago_orch.reporting.layers import ADAPT, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Risk
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults
@@ -44,6 +55,19 @@ KINDS = {
 }
 # Tests listed open under a hazard (or a harm); the rest fold behind "Show n more".
 OPEN_TESTS = 3
+# What a hazard says when the run has no Attack Flow file for it.
+NO_ATTACK_FLOW = "No Attack Flow file in this run"
+# Where a run without hazards shows its attack trees: one per Attack Flow file.
+ATTACK_TREES = "attack-trees"
+PREDATES_HAZARDS = (
+    "This run's coverage predates hazards, so its tests are listed directly "
+    "under the harm."
+)
+PER_FILE = (
+    "This run's coverage predates hazards, so no harm names one: the attack "
+    "trees are shown per Attack Flow file, in the order of the hazard ids the "
+    "files are named after, and are not linked to a harm."
+)
 # Detector outcomes -> badge status and text.
 OUTCOMES = {
     "detected": ("fail", "Detected"),
@@ -54,6 +78,56 @@ OUTCOMES = {
 NOT_RUN = (None, "not_executed")
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def result_marks(results: RunResults | None) -> Callable[[str], Sequence[str]]:
+    """Return the marks a scenario node carries in an attack tree.
+
+    With results, a scenario carries what its run found ("detected", "not
+    detected", "inconclusive" or "not run") and, when the twin pairing puts its
+    violation in the twin run only, "discriminates". A box row in the drawing
+    holds 28 characters and the marks share one row, so the longest pair
+    ("not detected · discriminates") fills it exactly; a longer mark would be
+    cut. Without results there are no marks.
+    """
+
+    if results is None:
+        return lambda _scenario_id: ()
+
+    def marks(scenario_id: str) -> Sequence[str]:
+        row = results.scenarios.get(scenario_id)
+        outcome = None if row is None else row.detector_outcome
+        text = (
+            "not run"
+            if outcome in NOT_RUN
+            else OUTCOMES.get(outcome or "", ("unknown", outcome or ""))[1].lower()
+        )
+        found = [text]
+        pair = None if results.twin is None else results.twin.get(scenario_id)
+        if pair is not None and pair.cell == "twin_only":
+            found.append("discriminates")
+        return found
+
+    return marks
+
+
+RUNNABLE = "runnable"
+PACKAGED = "packaged"
+
+
+def readiness(backbone: Backbone) -> tuple[str, Callable[[str], bool]]:
+    """Return the word for how far the pages count a test, and the test for it.
+
+    A test is runnable once a tool has prepared it: with adapt output, the
+    pages count the tests that have at least one tool bundle as ``runnable``.
+    A run without adapt output has no tool to have prepared a test, so the
+    pages count the tests that have an artifact package as ``packaged`` and
+    never call one runnable.
+    """
+
+    if ADAPT in missing_layers(backbone, None):
+        return PACKAGED, lambda scenario_id: scenario_id in backbone.packages
+    return RUNNABLE, lambda scenario_id: bool(backbone.bundles.get(scenario_id))
 
 
 def tool_name(tool: str) -> str:
@@ -73,14 +147,22 @@ def _safe(raw: str) -> str:
     return _UNSAFE_ID.sub("-", raw)
 
 
-def _anchor(kind: str, raw: str) -> str:
+def anchor_id(kind: str, raw: str) -> str:
     """Return the HTML id, and the map node id, of a harm, hazard, risk or tool."""
 
     return f"{kind}-{_safe(raw)}"
 
 
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+def noun_form(number: int, noun: str) -> str:
+    """Return *noun* as it reads after *number*: "test" for 1, "tests" otherwise."""
+
+    return noun if number == 1 else f"{noun}s"
+
+
+def count_noun(number: int, noun: str) -> str:
+    """Return "1 test" or "3 tests": *number* and *noun*, pluralised with an "s"."""
+
+    return f"{number} {noun_form(number, noun)}"
 
 
 def _words(text: str) -> Markup:
@@ -108,14 +190,15 @@ def _overlap(groups: Iterable[Sequence[str]]) -> int:
 
 
 def _overlap_note(shared: int) -> str:
-    return f"{shared} tests appear under more than one hazard"
+    verb = "appears" if shared == 1 else "appear"
+    return f"{count_noun(shared, 'test')} {verb} under more than one hazard"
 
 
 # --- the backbone, ordered ----------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class _HarmView:
+class HarmView:
     """A harm with what it reaches: its policy risks, hazards and tests.
 
     *tests* are the distinct scenarios the card lists, in natural id order.
@@ -128,7 +211,7 @@ class _HarmView:
 
     @property
     def anchor(self) -> str:
-        return _anchor("harm", self.harm.loss_id)
+        return anchor_id("harm", self.harm.loss_id)
 
 
 @dataclass(frozen=True)
@@ -148,11 +231,13 @@ def _distinct(ids: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(set(ids), key=natural_key))
 
 
-def _risk_order(risk: Risk) -> tuple[str, tuple[tuple[int | str, ...], str]]:
+def risk_order(risk: Risk) -> tuple[str, tuple[tuple[int | str, ...], str]]:
+    """Return the sort key of a policy risk: its name, then its natural id."""
+
     return risk.display_name.casefold(), natural_key(risk.risk_id)
 
 
-def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
+def harm_views(backbone: Backbone) -> tuple[HarmView, ...]:
     """Return the harms in card order, each with what it reaches.
 
     A harm cites policy risks by any id of a merged risk; two ids of one risk
@@ -175,9 +260,7 @@ def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
             else _distinct(harm.scenario_ids)
         )
         views.append(
-            _HarmView(
-                harm, tuple(sorted(cited.values(), key=_risk_order)), named, tests
-            )
+            HarmView(harm, tuple(sorted(cited.values(), key=risk_order)), named, tests)
         )
     return tuple(
         sorted(
@@ -187,7 +270,7 @@ def _harm_views(backbone: Backbone) -> tuple[_HarmView, ...]:
     )
 
 
-def _units(backbone: Backbone, views: Sequence[_HarmView]) -> tuple[_Unit, ...]:
+def _units(backbone: Backbone, views: Sequence[HarmView]) -> tuple[_Unit, ...]:
     """Return the units in the order of the harms that reach them."""
 
     if not backbone.has_hazards:
@@ -202,7 +285,7 @@ def _units(backbone: Backbone, views: Sequence[_HarmView]) -> tuple[_Unit, ...]:
     return tuple(
         _Unit(
             h.hazard_id,
-            _anchor("hazard", h.hazard_id),
+            anchor_id("hazard", h.hazard_id),
             f"{h.hazard_id} {h.description}",
             _distinct(h.scenario_ids),
         )
@@ -231,7 +314,7 @@ def backbone_map(
     """
 
     _check_audience(audience)
-    views = _harm_views(backbone)
+    views = harm_views(backbone)
     units = _units(backbone, views)
     tools = {unit.id: _tools_of(backbone, unit.tests) for unit in units}
     risk_nodes, links = _risk_nodes(views)
@@ -242,24 +325,24 @@ def backbone_map(
     if backbone.has_hazards:
         columns.append(MapColumn("hazards", "How it can happen", _hazard_nodes(units)))
         links += [
-            MapLink(v.anchor, _anchor("hazard", h.hazard_id))
+            MapLink(v.anchor, anchor_id("hazard", h.hazard_id))
             for v in views
             for h in v.hazards
         ]
     columns.append(MapColumn("tests", "Tests", _test_nodes(backbone, units)))
-    links += [MapLink(u.anchor, _anchor("tests", u.id)) for u in units]
+    links += [MapLink(u.anchor, anchor_id("tests", u.id)) for u in units]
     columns.append(
         MapColumn(
             "tools",
             "Tools that run them",
             [
-                MapNode(_anchor("tool", t), tool_name(t), tone="neutral-soft")
+                MapNode(anchor_id("tool", t), tool_name(t), tone="neutral-soft")
                 for t in backbone.tools
             ],
         )
     )
     links += [
-        MapLink(_anchor("tests", u.id), _anchor("tool", t))
+        MapLink(anchor_id("tests", u.id), anchor_id("tool", t))
         for u in units
         for t in tools[u.id]
     ]
@@ -269,7 +352,7 @@ def backbone_map(
             MapColumn("checks", "Checks (preliminary)", _check_nodes(units, results))
         )
         links += [
-            MapLink(_anchor("tool", t), _anchor("checks", u.id))
+            MapLink(anchor_id("tool", t), anchor_id("checks", u.id))
             for u in units
             for t in tools[u.id]
         ]
@@ -286,11 +369,13 @@ def backbone_map(
     return kit.join([drawn, *(_note(text) for text in notes)])
 
 
-def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink]]:
+def _risk_nodes(views: Sequence[HarmView]) -> tuple[list[MapNode], list[MapLink]]:
     """Return the risks column and its links to the harms.
 
-    A use-case harm is joined from one "From your use case" node, which has no
-    index row to link to.
+    A risk node links nowhere: a click on it pins its path in the map, which
+    is what a reader starting from a risk wants to see. The summary's "Find a
+    policy risk" index stays reachable from its own section. A use-case harm
+    is joined from one "From your use case" node.
     """
 
     nodes: dict[str, MapNode] = {}
@@ -298,9 +383,8 @@ def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink
     for view in views:
         sources = [
             MapNode(
-                _anchor("risk", risk.risk_id),
+                anchor_id("risk", risk.risk_id),
                 risk.display_name,
-                href="#" + _anchor("risk", risk.risk_id),
                 tone="neutral-soft",
             )
             for risk in view.risks
@@ -313,7 +397,7 @@ def _risk_nodes(views: Sequence[_HarmView]) -> tuple[list[MapNode], list[MapLink
     return list(nodes.values()), links
 
 
-def _harm_nodes(views: Sequence[_HarmView]) -> list[MapNode]:
+def _harm_nodes(views: Sequence[HarmView]) -> list[MapNode]:
     return [
         MapNode(v.anchor, f"{v.harm.loss_id} {v.harm.title}", href="#" + v.anchor)
         for v in views
@@ -328,15 +412,20 @@ def _hazard_nodes(units: Sequence[_Unit]) -> list[MapNode]:
 
 
 def _test_nodes(backbone: Backbone, units: Sequence[_Unit]) -> list[MapNode]:
-    """Return one node per unit: how many tests it has and how many can run."""
+    """Return one node per unit: how many tests it has and how many can run.
 
+    Without adapt output no test can run yet, so the node counts the packaged
+    tests instead (``readiness``).
+    """
+
+    word, ready = readiness(backbone)
     nodes = []
     for unit in units:
-        runnable = sum(sid in backbone.packages for sid in unit.tests)
+        count = sum(ready(sid) for sid in unit.tests)
         nodes.append(
             MapNode(
-                _anchor("tests", unit.id),
-                f"{len(unit.tests)} written · {runnable} runnable",
+                anchor_id("tests", unit.id),
+                f"{len(unit.tests)} written · {count} {word}",
                 href="#" + unit.anchor,
                 tone="neutral-strong" if unit.tests else "skip",
                 note=None if unit.tests else "No tests",
@@ -355,7 +444,7 @@ def _check_nodes(units: Sequence[_Unit], results: RunResults) -> list[MapNode]:
 
     nodes = []
     for unit in units:
-        node_id, href = _anchor("checks", unit.id), "#" + unit.anchor
+        node_id, href = anchor_id("checks", unit.id), "#" + unit.anchor
         if not unit.tests:
             nodes.append(MapNode(node_id, "No tests", href=href, tone="skip"))
             continue
@@ -392,28 +481,37 @@ def harm_cards(
     *,
     audience: str,
     results: RunResults | None = None,
-    test_href: Callable[[str], str],
+    test_href: Callable[[str], str | None],
 ) -> Markup:
     """Return one card per harm, in card order.
 
     Each card holds the harm, its policy risks with their tags, how it can
     happen (each hazard in words) and the tests under each hazard. Tests link
-    to ``test_href(scenario_id)``. A developer with *results* sees a result
-    badge on each test; no reader sees results change the order.
+    to ``test_href(scenario_id)``; a test it gives None for is not linked. A
+    developer with *results* sees a result badge on each test, and every
+    developer sees each hazard's attack tree; no reader sees results change the
+    order.
     """
 
     _check_audience(audience)
-    views = _harm_views(backbone)
+    views = harm_views(backbone)
     if not views:
         return _note("No harms were recorded for this run.")
     shown = results if audience == DEVELOPER else None
     lines = _TestLines(backbone, test_href, shown)
+    trees = _HazardTrees(backbone, shown) if audience == DEVELOPER else None
     anchors = _hazard_anchors(views)
-    cards = [_card(view, backbone.has_hazards, anchors, lines) for view in views]
+    # Without hazards, a developer's trees sit in their own section, per file.
+    per_file = trees is not None and not backbone.has_hazards
+    per_file = per_file and bool(backbone.attack_flows)
+    cards = [
+        _card(view, backbone.has_hazards, anchors, lines, trees, per_file)
+        for view in views
+    ]
     return kit.join([*([_note(RESULTS_LABEL)] if shown else []), *cards])
 
 
-def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
+def _hazard_anchors(views: Sequence[HarmView]) -> dict[tuple[str, str], str]:
     """Return the HTML id of each hazard disclosure, by harm and hazard.
 
     A hazard under several harms is drawn in each card, and an id can appear
@@ -424,7 +522,7 @@ def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
     taken: set[str] = set()
     for view in views:
         for hazard in view.hazards:
-            own = _anchor("hazard", hazard.hazard_id)
+            own = anchor_id("hazard", hazard.hazard_id)
             anchors[view.harm.loss_id, hazard.hazard_id] = (
                 f"{own}--{_safe(view.harm.loss_id)}" if own in taken else own
             )
@@ -433,10 +531,12 @@ def _hazard_anchors(views: Sequence[_HarmView]) -> dict[tuple[str, str], str]:
 
 
 def _card(
-    view: _HarmView,
+    view: HarmView,
     has_hazards: bool,
     anchors: dict[tuple[str, str], str],
     lines: _TestLines,
+    trees: _HazardTrees | None,
+    per_file: bool = False,
 ) -> Markup:
     harm = view.harm
     summary = kit.join(
@@ -445,18 +545,15 @@ def _card(
                 f'<span><span class="nid">{kit.esc(harm.loss_id)}</span> '
                 f"{kit.esc(harm.title)}</span>"
             ),
-            kit.chip(_count(len(view.tests), "test")),
+            kit.chip(count_noun(len(view.tests), "test")),
         ]
     )
     if has_hazards:
-        body = _hazards(view, anchors, lines)
+        body = _hazards(view, anchors, lines, trees)
     else:
         body = kit.join(
             [
-                _note(
-                    "This run's coverage predates hazards, so its tests are "
-                    "listed directly under the harm."
-                ),
+                _predates_note(per_file),
                 lines.block(view.tests, view.anchor, "No tests for this harm."),
             ]
         )
@@ -469,7 +566,20 @@ def _card(
     )
 
 
-def _policy_risks(view: _HarmView) -> Markup:
+def _predates_note(per_file: bool) -> Markup:
+    """Say why a harm lists its tests directly, and where its trees are."""
+
+    if not per_file:
+        return _note(PREDATES_HAZARDS)
+    return Markup(
+        '<p class="muted small">This run\'s coverage predates hazards, so its '
+        "tests are listed directly under the harm and its attack trees are shown "
+        f'per Attack Flow file, under <a href="#{ATTACK_TREES}">Attack trees</a>.'
+        "</p>"
+    )
+
+
+def _policy_risks(view: HarmView) -> Markup:
     """Return the harm's policy risks, each with its NIST and OWASP tags."""
 
     items = [
@@ -493,7 +603,10 @@ def _policy_risks(view: _HarmView) -> Markup:
 
 
 def _hazards(
-    view: _HarmView, anchors: dict[tuple[str, str], str], lines: _TestLines
+    view: HarmView,
+    anchors: dict[tuple[str, str], str],
+    lines: _TestLines,
+    trees: _HazardTrees | None,
 ) -> Markup:
     heading = Markup("<h3>How it can happen</h3>")
     if not view.hazards:
@@ -510,10 +623,12 @@ def _hazards(
                     f'<span><span class="nid">{kit.esc(hazard.hazard_id)}</span> '
                     f"{_words(hazard.description)}</span>"
                 ),
-                kit.chip(_count(len(tests), "test")),
+                kit.chip(count_noun(len(tests), "test")),
             ]
         )
         body = lines.block(tests, anchor, "No tests for this hazard.")
+        if trees is not None:
+            body = kit.join([body, trees.block(hazard, anchor)])
         disclosures.append(
             kit.disclosure(summary, body, id=anchor, open=True, level="hazard")
         )
@@ -522,13 +637,108 @@ def _hazards(
     return kit.join([heading, *disclosures, *note])
 
 
+class _HazardTrees:
+    """Draws the attack tree of each hazard disclosure, once per hazard.
+
+    With *results* each scenario node carries its marks (``result_marks``).
+    """
+
+    def __init__(self, backbone: Backbone, results: RunResults | None = None) -> None:
+        self._backbone = backbone
+        self._marks = result_marks(results)
+        # Diagram id -> the id of the disclosure that holds it.
+        self._drawn: dict[str, str] = {}
+
+    def block(self, hazard: Hazard, anchor: str) -> Markup:
+        """Return the tree of *hazard*, or the sentence that says why there is none.
+
+        The tree sits in a folded disclosure with a button that saves the
+        hazard's Attack Flow file. A hazard already drawn in an earlier card is
+        pointed at, not drawn again. A file that cannot be drawn is a note: the
+        rest of the page is unaffected.
+        """
+
+        bundle = self._backbone.attack_flow(hazard.hazard_id)
+        if bundle is None:
+            return _note(NO_ATTACK_FLOW + ".")
+        stem = _safe(hazard.hazard_id)
+        tree_id = f"tree-{stem}"
+        earlier = self._drawn.get(tree_id)
+        if earlier is not None:
+            return Markup(
+                '<p class="muted small">The attack tree of '
+                f"{kit.esc(hazard.hazard_id)} is "
+                f'<a href="#{kit.esc(earlier)}">in its first card</a>.</p>'
+            )
+        try:
+            diagram = kit.and_or_diagram(
+                flow_tree(bundle, tags=self._marks),
+                id=tree_id,
+                label=f"Attack tree of hazard {hazard.hazard_id}",
+                embedded=bundle,
+                embedded_name=f"{stem}.json",
+            )
+        except (ReportError, kit.KitError) as error:
+            return _note(
+                f"The Attack Flow file of {hazard.hazard_id} could not be drawn: "
+                f"{error}"
+            )
+        holder = f"attack-{anchor}"
+        self._drawn[tree_id] = holder
+        return kit.disclosure(
+            "Attack tree", diagram, id=holder, mini=True, level="tree"
+        )
+
+
+def file_trees(backbone: Backbone, results: RunResults | None = None) -> Markup:
+    """Return the attack tree of each Attack Flow file of a run without hazards.
+
+    A policy-coverage v1 run names no hazard, so no harm card can hold a tree.
+    Each file is drawn on its own instead, in natural order of the hazard id it
+    is named after, titled with its root's label and with a button that saves
+    it. A file that cannot be drawn is a note for that file only. With
+    *results* each scenario node carries its marks. A run with hazards, or
+    without files, gets nothing: its trees sit in the harm cards.
+    """
+
+    if backbone.has_hazards or not backbone.attack_flows:
+        return Markup("")
+    marks = result_marks(results)
+    entries: list[Markup] = [_note(PER_FILE)]
+    if results is not None:
+        entries.append(_note(RESULTS_LABEL))
+    for key in sorted(backbone.attack_flows, key=natural_key):
+        bundle = backbone.attack_flows[key]
+        stem = _safe(key)
+        try:
+            tree = flow_tree(bundle, tags=marks)
+            diagram = kit.and_or_diagram(
+                tree,
+                id=f"tree-{stem}",
+                label=f"Attack tree of the Attack Flow file {stem}.json",
+                embedded=bundle,
+                embedded_name=f"{stem}.json",
+            )
+        except (ReportError, kit.KitError) as error:
+            entries.append(
+                _note(f"The Attack Flow file {stem}.json could not be drawn: {error}")
+            )
+            continue
+        entries.append(
+            kit.disclosure(
+                tree.label or stem, diagram, id=f"attack-{stem}", level="tree"
+            )
+        )
+    return kit.join(entries)
+
+
 class _TestLines:
     """Draws the test lines of a hazard or a harm."""
 
     def __init__(
         self,
         backbone: Backbone,
-        test_href: Callable[[str], str],
+        test_href: Callable[[str], str | None],
         results: RunResults | None,
     ) -> None:
         self._backbone = backbone
@@ -562,11 +772,11 @@ class _TestLines:
         """Return one test: its id, kind, title and tools, and its result."""
 
         scenario = self._backbone.scenarios.get(scenario_id)
+        href = self._href(scenario_id)
         parts: list[Markup] = [
-            Markup(
-                f'<a href="{kit.esc(self._href(scenario_id))}">'
-                f"{kit.esc(scenario_id)}</a>"
-            )
+            kit.esc(scenario_id)
+            if href is None
+            else Markup(f'<a href="{kit.esc(href)}">{kit.esc(scenario_id)}</a>')
         ]
         if scenario is None:
             parts.append(
