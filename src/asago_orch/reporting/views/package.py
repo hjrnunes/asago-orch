@@ -6,8 +6,8 @@ and criteria or the tool-call condition as a sentence, the prerequisites, the
 examples and the author's explanation. An end user sees the same without the
 pipeline's terms: the judge becomes "an automatic reviewer" that only states its
 question, a comparison the condition sentence cannot state in words is said
-without raw JSON, the author's explanation reads "Why this test is built this
-way", and the claim, the prerequisites and the judge's criteria stay out.
+without raw JSON, and the claim, the prerequisites, the judge's criteria and the
+author's explanation (written in the pipeline's terms) stay out.
 
 The wording of the condition sentence follows the artifact generator's report,
 so a reader sees the same sentence in both places. A ``{{slot}}`` in a message
@@ -188,19 +188,19 @@ def _examples(package: Package) -> Markup:
     return kit.fields(rows) if rows else Markup("")
 
 
-def _explanation(package: Package, developer: bool) -> Markup:
+def _explanation(package: Package) -> Markup:
     if not package.explanation:
         return Markup("")
-    label = "Author's explanation:" if developer else "Why this test is built this way:"
-    return Markup(f"<p><b>{label}</b> {kit.esc(package.explanation)}</p>")
+    return Markup(f"<p><b>Author's explanation:</b> {kit.esc(package.explanation)}</p>")
 
 
 def package_panel(package: Package, *, audience: str) -> Markup:
     """Return what the test sends and how it decides.
 
-    A developer also sees the claim, the delivery, what decides and the
-    prerequisites. An end user sees an automatic reviewer's question where a
-    developer sees the judge's question and criteria.
+    A developer also sees the claim, the delivery, what decides, the
+    prerequisites and the author's explanation. An end user sees an automatic
+    reviewer's question where a developer sees the judge's question and
+    criteria.
     """
 
     _check_audience(audience)
@@ -215,7 +215,7 @@ def package_panel(package: Package, *, audience: str) -> Markup:
             decides,
             _prerequisites(package) if developer else Markup(""),
             _examples(package),
-            _explanation(package, developer),
+            _explanation(package) if developer else Markup(""),
         ]
     )
 
