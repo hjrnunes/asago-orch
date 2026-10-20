@@ -23,6 +23,7 @@ def skip_unless_present(config: ProjectsConfig, keys: Iterable[str]) -> None:
     variable (``path_env`` in the configuration file) that overrides the path.
     """
 
+    __tracebackhide__ = True
     missing = [
         config.repository(key)
         for key in dict.fromkeys(keys)
