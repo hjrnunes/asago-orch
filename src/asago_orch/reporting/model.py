@@ -69,12 +69,26 @@ class Hazard:
 
 
 @dataclass(frozen=True)
+class NarrationFallback:
+    """The producer's plain write-up of a scenario whose narration fell back.
+
+    *fields* are the write-up's labelled lines ("Fails if", "Worst case", ...)
+    in the producer's order; *steps* are the attack steps' words, in time order.
+    """
+
+    fields: tuple[tuple[str, str], ...]
+    steps: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Scenario:
     """One scenario handoff (v5), with the handoff itself in *handoff*.
 
     *title* is the Gherkin scenario name. *gherkin_text* is the ``.feature``
     file when the producer wrote one, else the text composed from the handoff.
-    *deduplication* is the handoff's deduplication status.
+    *deduplication* is the handoff's deduplication status. *fallback* is set
+    when the model's narration was rejected: the handoff's narrative is then
+    the producer's code-built account, written for analysts.
     """
 
     scenario_id: str
@@ -85,6 +99,7 @@ class Scenario:
     deduplication: str | None
     documented_operations: tuple[str, ...]
     handoff: Mapping[str, Any]
+    fallback: NarrationFallback | None = None
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,7 @@ absent, and a file in it that cannot be read counts as absent.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Iterator, Mapping
@@ -31,6 +32,7 @@ from asago_orch.reporting.model import (
     Execution,
     Harm,
     Hazard,
+    NarrationFallback,
     Package,
     Risk,
     Scenario,
@@ -46,6 +48,10 @@ GAP_FILE = "capability-gap.json"
 RECEIPT_FILE = "execution-receipt.json"
 STAGE_SUMMARY = Path("report") / "stage-summary.json"
 ATTACK_FLOW_DIR = Path("report") / "attack-flow"
+NARRATIVES_FILE = "narratives.json"
+NARRATIVES_SCHEMA = "scenario-narratives-v1"
+# The labelled lines of the producer's plain write-up, in the order it writes them.
+WRITEUP_LABELS = ("Misuser", "Fails if", "Worst case", "Safe outcome", "Rules")
 _HANDOFF_VERSION = re.compile(r"scenario-handoff-v(\d+)")
 _DOCUMENT_SUFFIXES = (".json", ".yaml", ".yml")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -159,13 +165,64 @@ def _hazard(raw: Mapping[str, Any]) -> Hazard:
 
 
 def read_scenarios(generate: Path) -> dict[str, Scenario]:
-    """Read every ``scenarios/SCN-*.yaml`` (scenario-handoff-v5) and its feature."""
+    """Read every ``scenarios/SCN-*.yaml`` (scenario-handoff-v5) and its feature.
 
+    A scenario whose narration fell back carries the plain write-up that
+    ``narratives.json`` holds for it (see :func:`read_narration_fallbacks`).
+    """
+
+    fallbacks = read_narration_fallbacks(generate)
     scenarios: dict[str, Scenario] = {}
     for path in (generate / "scenarios").glob("SCN-*.yaml"):
         scenario = _scenario(path)
+        if (fallback := fallbacks.get(scenario.scenario_id)) is not None:
+            scenario = dataclasses.replace(scenario, fallback=fallback)
         scenarios[scenario.scenario_id] = scenario
     return _ordered(scenarios)
+
+
+def read_narration_fallbacks(generate: Path) -> dict[str, NarrationFallback]:
+    """Return the plain write-up of each scenario whose narration fell back.
+
+    When the producer rejects the model's narration it keeps its code-built
+    account in the handoff, full of analysis identifiers. Its
+    ``narratives.json`` (``scenario-narratives-v1``, not a contract) marks those
+    scenarios ``source: fallback`` and holds a plain write-up of each. A file
+    that is absent or of another schema gives nothing, and the handoff's
+    narrative stands.
+    """
+
+    document = _json(generate / NARRATIVES_FILE)
+    if not isinstance(document, Mapping):
+        return {}
+    if document.get("schema") != NARRATIVES_SCHEMA:
+        return {}
+    found: dict[str, NarrationFallback] = {}
+    for item in _items(document.get("scenarios")):
+        entry = _mapping(item)
+        scenario_id = _text(entry.get("scenario_id"))
+        if scenario_id is None or entry.get("source") != "fallback":
+            continue
+        steps = tuple(
+            text
+            for step in _items(entry.get("steps"))
+            if (text := _text(_mapping(step).get("text")))
+        )
+        fields = _writeup_fields(_text(entry.get("writeup")) or "")
+        if fields or steps:
+            found[scenario_id] = NarrationFallback(fields, steps)
+    return found
+
+
+def _writeup_fields(writeup: str) -> tuple[tuple[str, str], ...]:
+    """Return the write-up's ``Label: text`` lines whose label is a known one."""
+
+    rows = []
+    for line in writeup.splitlines():
+        label, colon, text = line.partition(": ")
+        if colon and label in WRITEUP_LABELS and text.strip():
+            rows.append((label, text.strip()))
+    return tuple(rows)
 
 
 def _scenario(path: Path) -> Scenario:

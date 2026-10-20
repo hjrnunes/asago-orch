@@ -38,6 +38,7 @@ from asago_orch.reporting.model import (
     AuthoringItem,
     Harm,
     Hazard,
+    NarrationFallback,
     Package,
     Risk,
     Scenario,
@@ -698,6 +699,18 @@ def test_the_narrative_is_rendered_and_empty_when_the_scenario_has_none() -> Non
     assert "<p>First paragraph.</p>" in trace
     assert "<b>bold</b>" in trace
     assert "This scenario has no narrative." in empty
+
+
+def test_a_fallen_back_narrative_is_kept_with_a_note_for_developers() -> None:
+    scenario = dataclasses.replace(
+        _scenario(narrative="Established context (source: CL-4)."),
+        fallback=NarrationFallback((("Fails if", "It refunds."),), ()),
+    )
+
+    trace = scenario_trace(scenario, _holding(scenario), None)
+
+    assert kit.esc(scenario_view.FALLBACK_NOTE) in trace
+    assert "Established context (source: CL-4)." in trace
 
 
 def test_the_gherkin_is_highlighted(tmp_path: Path) -> None:
