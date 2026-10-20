@@ -438,6 +438,45 @@ def test_a_packaged_test_no_tool_prepared_is_packaged_but_not_runnable(
     assert "packaged" not in how
 
 
+def _units(markup: str) -> dict[str, str]:
+    """Return the unit each tile states, by metric key."""
+
+    return {
+        key: html.unescape(unit).strip()
+        for key, unit in re.findall(
+            r'data-metric="([^"]+)".*?<span class="u">([^<]*)</span>', markup, re.S
+        )
+    }
+
+
+def test_the_tiles_state_their_units_in_the_singular_for_one() -> None:
+    one = make_backbone(
+        risks=[make_risk("a", "A")],
+        harms=[make_harm("L-1", risks=["a"], hazards=["H-1"])],
+        hazards=[make_hazard("H-1", scenarios=["SCN-001"], losses=["L-1"])],
+        scenarios=["SCN-001"],
+        packaged=["SCN-001"],
+        tools={"SCN-001": ["garak"]},
+    )
+
+    units = _units(summary_headline(one))
+    many = _units(summary_headline(_backbone()))
+
+    # "1 of 1 risk", "1 of 1 harm", "1 test", "1 test".
+    assert units == {
+        "overview.risks-reached": "risk",
+        "overview.harms-reached": "harm",
+        "overview.tests-written": "test",
+        "overview.tests-runnable": "test",
+    }
+    assert many == {
+        "overview.risks-reached": "risks",
+        "overview.harms-reached": "harms",
+        "overview.tests-written": "tests",
+        "overview.tests-runnable": "tests",
+    }
+
+
 def test_the_headline_counts_the_value_backbone() -> None:
     headline = summary_headline(_backbone())
 
