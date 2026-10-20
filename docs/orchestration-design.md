@@ -303,14 +303,15 @@ A handoff that names no `schema_version` is left to the author stage.
 A source run saved before the `adapt` stage has no `adapt` record. Resume
 treats the missing stage by what the new run does with it:
 
-- `--from adapt` copies the stages before it and runs `adapt`, `execute`,
-  `evaluate`, and `score`.
+- `--from adapt` copies the stages before it and runs `adapt`, then re-runs
+  `execute` against the target before `evaluate` and `score`.
 - `--from execute` fails because `execute` reads `adapt`: `cannot reuse stage
   'adapt': the source run predates it and 'execute' reads it; use --from adapt
   --reuse <run>`.
 
-A source run saved before `evaluate` cannot resume with `--from score`; use
-`--from evaluate --reuse <run>` so the new score has that input.
+A source run with `adapt` output but saved before `evaluate` cannot resume with
+`--from score`; use `--from evaluate --reuse <run>`. Older runs need `--from
+adapt`, while reports still render from their existing `score.json`.
 
 ## Stage coverage
 
@@ -472,8 +473,8 @@ are the trusted root and get no allowance, and whole-file matches always count.
 ## Score
 
 `score` is an in-process runner and the only stage that loads `data/gold/`.
-It reads the run's evaluate inventory and condition grounding alongside the
-author and execute outputs, loads
+It still reads discover, generate, author, and execute, and consumes evaluate's
+inventory and condition grounding before it loads
 the gold set that `settings.gold_sets.<target>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
