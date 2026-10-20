@@ -26,7 +26,7 @@ def skip_unless_present(config: ProjectsConfig, keys: Iterable[str]) -> None:
     missing = [
         config.repository(key)
         for key in dict.fromkeys(keys)
-        if not config.repository(key).path.exists()
+        if not config.repository(key).path.is_dir()
     ]
     if not missing:
         return
