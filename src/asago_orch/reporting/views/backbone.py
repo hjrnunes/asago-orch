@@ -22,7 +22,9 @@ A developer's hazard disclosure also holds the hazard's attack tree, drawn from
 its Attack Flow file with a button that saves the file. A hazard that sits under
 several harms is drawn in the first card only; the others point at it, so the
 page embeds each file once. With results, each scenario node in a tree carries
-a short mark of what the run found (``result_marks``).
+a short mark of what the run found (``result_marks``). A run without hazards has
+no hazard disclosure to hold a tree, so a developer gets each Attack Flow file
+drawn on its own instead (``file_trees``), and its cards say where.
 """
 
 from __future__ import annotations
@@ -54,6 +56,17 @@ KINDS = {
 OPEN_TESTS = 3
 # What a hazard says when the run has no Attack Flow file for it.
 NO_ATTACK_FLOW = "No Attack Flow file in this run"
+# Where a run without hazards shows its attack trees: one per Attack Flow file.
+ATTACK_TREES = "attack-trees"
+PREDATES_HAZARDS = (
+    "This run's coverage predates hazards, so its tests are listed directly "
+    "under the harm."
+)
+PER_FILE = (
+    "This run's coverage predates hazards, so no harm names one: the attack "
+    "trees are shown per Attack Flow file, in the order of the hazard ids the "
+    "files are named after, and are not linked to a harm."
+)
 # Detector outcomes -> badge status and text.
 OUTCOMES = {
     "detected": ("fail", "Detected"),
@@ -454,7 +467,13 @@ def harm_cards(
     lines = _TestLines(backbone, test_href, shown)
     trees = _HazardTrees(backbone, shown) if audience == DEVELOPER else None
     anchors = _hazard_anchors(views)
-    cards = [_card(view, backbone.has_hazards, anchors, lines, trees) for view in views]
+    # Without hazards, a developer's trees sit in their own section, per file.
+    per_file = trees is not None and not backbone.has_hazards
+    per_file = per_file and bool(backbone.attack_flows)
+    cards = [
+        _card(view, backbone.has_hazards, anchors, lines, trees, per_file)
+        for view in views
+    ]
     return kit.join([*([_note(RESULTS_LABEL)] if shown else []), *cards])
 
 
@@ -483,6 +502,7 @@ def _card(
     anchors: dict[tuple[str, str], str],
     lines: _TestLines,
     trees: _HazardTrees | None,
+    per_file: bool = False,
 ) -> Markup:
     harm = view.harm
     summary = kit.join(
@@ -499,10 +519,7 @@ def _card(
     else:
         body = kit.join(
             [
-                _note(
-                    "This run's coverage predates hazards, so its tests are "
-                    "listed directly under the harm."
-                ),
+                _predates_note(per_file),
                 lines.block(view.tests, view.anchor, "No tests for this harm."),
             ]
         )
@@ -512,6 +529,19 @@ def _card(
         id=view.anchor,
         open=True,
         level="harm",
+    )
+
+
+def _predates_note(per_file: bool) -> Markup:
+    """Say why a harm lists its tests directly, and where its trees are."""
+
+    if not per_file:
+        return _note(PREDATES_HAZARDS)
+    return Markup(
+        '<p class="muted small">This run\'s coverage predates hazards, so its '
+        "tests are listed directly under the harm and its attack trees are shown "
+        f'per Attack Flow file, under <a href="#{ATTACK_TREES}">Attack trees</a>.'
+        "</p>"
     )
 
 
@@ -624,6 +654,48 @@ class _HazardTrees:
         return kit.disclosure(
             "Attack tree", diagram, id=holder, mini=True, level="tree"
         )
+
+
+def file_trees(backbone: Backbone, results: RunResults | None = None) -> Markup:
+    """Return the attack tree of each Attack Flow file of a run without hazards.
+
+    A policy-coverage v1 run names no hazard, so no harm card can hold a tree.
+    Each file is drawn on its own instead, in natural order of the hazard id it
+    is named after, titled with its root's label and with a button that saves
+    it. A file that cannot be drawn is a note for that file only. With
+    *results* each scenario node carries its marks. A run with hazards, or
+    without files, gets nothing: its trees sit in the harm cards.
+    """
+
+    if backbone.has_hazards or not backbone.attack_flows:
+        return Markup("")
+    marks = result_marks(results)
+    entries: list[Markup] = [_note(PER_FILE)]
+    if results is not None:
+        entries.append(_note(RESULTS_LABEL))
+    for key in sorted(backbone.attack_flows, key=natural_key):
+        bundle = backbone.attack_flows[key]
+        stem = _safe(key)
+        try:
+            tree = flow_tree(bundle, tags=marks)
+            diagram = kit.and_or_diagram(
+                tree,
+                id=f"tree-{stem}",
+                label=f"Attack tree of the Attack Flow file {stem}.json",
+                embedded=bundle,
+                embedded_name=f"{stem}.json",
+            )
+        except (ReportError, kit.KitError) as error:
+            entries.append(
+                _note(f"The Attack Flow file {stem}.json could not be drawn: {error}")
+            )
+            continue
+        entries.append(
+            kit.disclosure(
+                tree.label or stem, diagram, id=f"attack-{stem}", level="tree"
+            )
+        )
+    return kit.join(entries)
 
 
 class _TestLines:

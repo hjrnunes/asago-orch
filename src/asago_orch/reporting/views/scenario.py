@@ -8,7 +8,8 @@ scenario table and the harm cards land on it. Its parts run in this order:
    governing rule beside the failure criterion;
 2. the narrative;
 3. the Gherkin;
-4. the attack tree: the scenario's branch of each hazard's tree;
+4. the attack tree: the scenario's branch of each hazard's tree (in a run
+   without hazards, of each Attack Flow file that holds the scenario);
 5. the package, or the author stage's outcome when it made none;
 6. the tool bundles, one panel per tool and a note per capability gap;
 7. the validation: execution on the safe target and the twin pairing, shown
@@ -28,7 +29,7 @@ from typing import Any
 from urllib.parse import quote
 
 from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
+from asago_orch.report_kit import DiagramNode, Markup
 from asago_orch.reporting.attack_flow import flow_tree, scenario_branch
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import AUTHOR, missing_layers
@@ -107,35 +108,98 @@ def _part(key: str, heading: str, body: Markup) -> Markup:
 # --- the attack tree and the tool bundles ------------------------------------------
 
 
+def _draw_branch(
+    branch: DiagramNode, scenario_id: str, key: str, label: str
+) -> tuple[Markup, bool]:
+    """Draw a branch; the flag says whether it was drawn or is a note instead.
+
+    The tree's own disclosure (or section) embeds the file; a branch only draws.
+    """
+
+    try:
+        drawn = kit.and_or_diagram(
+            branch,
+            id=f"branch-{trace_anchor(scenario_id)}-{_NOT_ID.sub('-', key)}",
+            label=label,
+        )
+    except kit.KitError as error:
+        return _note(
+            f"The Attack Flow file of {key} could not be drawn: {error}"
+        ), False
+    return drawn, True
+
+
 def _branch(
     scenario: Scenario,
     hazard: Hazard,
     backbone: Backbone,
     results: RunResults | None,
-) -> Markup:
+) -> tuple[Markup, bool]:
     """Return the scenario's branch of one hazard's tree, or why there is none.
 
-    With *results* the scenario's node carries its marks.
+    With *results* the scenario's node carries its marks. The flag says
+    whether a branch was drawn.
     """
 
     bundle = backbone.attack_flow(hazard.hazard_id)
     if bundle is None:
-        return _note(NO_ATTACK_FLOW + ".")
+        return _note(NO_ATTACK_FLOW + "."), False
     sid = scenario.scenario_id
     try:
         branch = scenario_branch(flow_tree(bundle, tags=result_marks(results)), sid)
-        if branch is None:
-            return _note(f"{sid} is not in the Attack Flow file of {hazard.hazard_id}.")
-        # The hazard's own disclosure embeds the file; a branch only draws it.
-        return kit.and_or_diagram(
-            branch,
-            id=f"branch-{trace_anchor(sid)}-{_NOT_ID.sub('-', hazard.hazard_id)}",
-            label=f"Attack tree of {sid} under hazard {hazard.hazard_id}",
+    except ReportError as error:
+        return (
+            _note(
+                f"The Attack Flow file of {hazard.hazard_id} could not be drawn: "
+                f"{error}"
+            ),
+            False,
         )
-    except (ReportError, kit.KitError) as error:
-        return _note(
-            f"The Attack Flow file of {hazard.hazard_id} could not be drawn: {error}"
+    if branch is None:
+        return (
+            _note(f"{sid} is not in the Attack Flow file of {hazard.hazard_id}."),
+            False,
         )
+    return _draw_branch(
+        branch,
+        sid,
+        hazard.hazard_id,
+        f"Attack tree of {sid} under hazard {hazard.hazard_id}",
+    )
+
+
+def _file_branches(
+    scenario: Scenario, backbone: Backbone, results: RunResults | None
+) -> list[tuple[str, Markup, bool]]:
+    """Return the scenario's branch in each Attack Flow file that holds it.
+
+    A run without hazards cannot say which file is the scenario's, so every
+    file is searched, in natural order of the hazard id it is named after. A
+    file that cannot be read holds no branch; when no file holds one, a note
+    says so.
+    """
+
+    sid = scenario.scenario_id
+    marks = result_marks(results)
+    found: list[tuple[str, Markup, bool]] = []
+    unreadable = False
+    for key in sorted(backbone.attack_flows, key=natural_key):
+        try:
+            branch = scenario_branch(
+                flow_tree(backbone.attack_flows[key], tags=marks), sid
+            )
+        except ReportError:
+            unreadable = True
+            continue
+        if branch is not None:
+            label = f"Attack tree of {sid} in the Attack Flow file {key}.json"
+            found.append((key, *_draw_branch(branch, sid, key, label)))
+    if found:
+        return found
+    readable = " that could be read" if unreadable else ""
+    return [
+        ("", _note(f"{sid} is in no Attack Flow file of this run{readable}."), False)
+    ]
 
 
 def _attack_tree(
@@ -144,20 +208,32 @@ def _attack_tree(
     """Return the scenario's branch of the attack tree of each of its hazards.
 
     A scenario under several hazards gets one branch per hazard, each led by
-    the hazard's id. A scenario under no hazard has no part.
+    the hazard's id. A run without hazards searches its Attack Flow files
+    instead and draws the branch of each file that holds the scenario, each led
+    by the file's hazard id when there are several. A scenario under no hazard,
+    in a run with no file to search, has no part. With results, a drawn branch
+    carries marks, so the label that marks results as preliminary leads.
     """
 
-    _harms, hazards = placements(backbone)(scenario.scenario_id)
+    if backbone.has_hazards:
+        _harms, hazards = placements(backbone)(scenario.scenario_id)
+        entries = [
+            (hazard.hazard_id, *_branch(scenario, hazard, backbone, results))
+            for hazard in hazards
+        ]
+    elif backbone.attack_flows:
+        entries = _file_branches(scenario, backbone, results)
+    else:
+        entries = []
     parts = []
-    for hazard in hazards:
-        if len(hazards) > 1:
+    if results is not None and any(drawn for _key, _markup, drawn in entries):
+        parts.append(_note(RESULTS_LABEL))
+    for key, markup, _drawn in entries:
+        if len(entries) > 1:
             parts.append(
-                Markup(
-                    '<p class="small"><span class="nid">'
-                    f"{kit.esc(hazard.hazard_id)}</span></p>"
-                )
+                Markup(f'<p class="small"><span class="nid">{kit.esc(key)}</span></p>')
             )
-        parts.append(_branch(scenario, hazard, backbone, results))
+        parts.append(markup)
     return kit.join(parts)
 
 

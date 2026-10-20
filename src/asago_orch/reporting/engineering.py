@@ -6,9 +6,11 @@ and a note for every layer the run lacks. L1 holds the two funnels and the map,
 and a validation summary when the run has results: executed scenarios by
 result, the twin cells, the recovery counts per class and a link to the gold
 report. L2 holds the scenario table and the harm cards, whose hazards carry
-their attack trees and a button that saves each hazard's Attack Flow file. L3
-holds one trace per scenario, from its policy risk to its package, with the
-scenario's branch of the attack tree and, with results, how running it went.
+their attack trees and a button that saves each hazard's Attack Flow file; a run
+whose coverage predates hazards draws its trees per Attack Flow file in a
+section after the cards. L3 holds one trace per scenario, from its policy risk
+to its package, with the scenario's branch of the attack tree and, with
+results, how running it went.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
-from asago_orch.reporting.views.backbone import RESULTS_LABEL
+from asago_orch.reporting.views.backbone import ATTACK_TREES, RESULTS_LABEL, file_trees
 from asago_orch.reporting.views.funnels import (
     packaged_ids,
     risk_funnel,
@@ -93,6 +95,7 @@ def render_engineering(
             ),
             _scenarios(backbone, results),
             _harms(backbone, results),
+            _attack_trees(backbone, results),
             _traces(backbone, results, in_run=run is not None),
         ],
         extra_css=PAGE_CSS,
@@ -214,6 +217,20 @@ def _harms(backbone: Backbone, results: RunResults | None) -> Markup:
             results=results,
             test_href=lambda scenario_id: f"#{trace_anchor(scenario_id)}",
         ),
+    )
+
+
+def _attack_trees(backbone: Backbone, results: RunResults | None) -> Markup:
+    """Return each Attack Flow file's tree when no harm card can hold it."""
+
+    body = file_trees(backbone, results)
+    if not body:
+        return Markup("")
+    return kit.section(
+        ATTACK_TREES,
+        "Attack trees",
+        "How can each hazard come about, and which scenarios reach it?",
+        body,
     )
 
 

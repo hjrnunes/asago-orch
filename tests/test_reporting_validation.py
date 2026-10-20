@@ -879,6 +879,39 @@ def test_the_scenario_branch_carries_the_same_marks(tmp_path: Path) -> None:
     assert _node_tags(other) == {"SCN-003": "not detected · discriminates"}
 
 
+def test_the_trace_tree_leads_with_the_results_label_when_it_shows_marks(
+    tmp_path: Path,
+) -> None:
+    results = _results({"SCN-001": _row(detector_outcome="detected")})
+
+    marked = _part(_trace(_page(tmp_path / "a", results), "SCN-001"), "attack-tree")
+    plain = _part(_trace(_page(tmp_path / "b", None), "SCN-001"), "attack-tree")
+    undrawn = _page(tmp_path / "c", results, with_attack_flow=False)
+
+    label = f'<p class="muted small">{RESULTS_LABEL}</p>'
+    assert marked.index(label) < marked.index('<figure class="dg"')
+    assert marked.count(label) == 1
+    assert RESULTS_LABEL not in plain
+    # No branch drawn, no marks shown: the part does not carry the label.
+    assert RESULTS_LABEL not in _part(_trace(undrawn, "SCN-001"), "attack-tree")
+
+
+def test_a_v1_trace_and_its_file_trees_carry_the_marks_and_the_label(
+    tmp_path: Path,
+) -> None:
+    results = _results({"SCN-001": _row(detector_outcome="detected")})
+
+    page = _page(tmp_path / "run-1", results, coverage_version="policy-coverage-v1")
+
+    part = _part(_trace(page, "SCN-001"), "attack-tree")
+    assert _node_tags(part) == {"SCN-001": "detected"}
+    assert part.index(RESULTS_LABEL) < part.index('<figure class="dg"')
+    section = page[page.index('<section id="attack-trees">') :]
+    section = section[: section.index("</section>")]
+    assert _node_tags(_figure(section, "tree-H-1"))["SCN-001"] == "detected"
+    assert RESULTS_LABEL in section
+
+
 def test_the_marks_reach_the_online_diagram_source_too(tmp_path: Path) -> None:
     results = _results({"SCN-001": _row(detector_outcome="detected")})
 
