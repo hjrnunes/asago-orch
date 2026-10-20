@@ -630,6 +630,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "runtime-contract": ("consumer", "orch"),
         "target-manifest": ("target", "orch"),
         "policy-coverage": ("producer", "orch"),
+        "attack-flow": ("producer", "orch"),
         "model-profile": ("producer", "consumer", "orch"),
         "report-kit": ("producer", "orch", "consumer"),
     }

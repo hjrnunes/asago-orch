@@ -223,6 +223,57 @@ A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
 score output and never writes under `runs/`. See [Twin
 mode](docs/qualification.md#twin-mode).
 
+## Run reports
+
+Every run that produced a `generate` output gets two pages in
+`runs/<run-id>/report/`, written by `asago-orch run` as the last step of
+creating the run (a dry run, an interrupted run, and a run that stopped before
+`generate` write none):
+
+- `summary.html` is for the people who own the policy. It follows the policy
+  risks to the harms, the hazards (with policy coverage v2), and the tests
+  written for them, in plain words, with what each test sends and the controls
+  the policy sources name.
+- `engineering.html` is for the people who build and run the tests. It adds the
+  scenario trace (test, artifact package, tool bundle, execution), the Attack
+  Flow tree of each hazard (each file on its own when the coverage predates
+  hazards), the checks, the twin pairing, and the run's diagnostics and
+  provenance. Its links into the run directory (`../stages/...`) resolve only
+  from `runs/<run-id>/report/`, so a page written elsewhere carries none.
+- `results.json` (`asago-orch-report-results-v1`) holds the values that need
+  orch's own logic: per scenario the execution status, detector outcome,
+  violation class, judge verdict, attempts, and the operations the route
+  watched and the assistant attempted, the twin pairing, and the recovery
+  counts. The pages render it and compute nothing from
+  it. Everything they show from it is labelled "Results from the current
+  orchestration (preliminary)".
+
+Each page is one self-contained HTML file: it opens from disk, loads nothing
+remote, and can be sent alone. A button on a diagram loads the interactive
+version from a pinned CDN URL after a click. Only `score.html` shows gold; the
+two pages show recovery counts and link to it. A page that cannot be rendered
+becomes a `warnings` entry in `run.json` and never changes the run outcome.
+
+Render the pages for a saved run, or from component outputs, into a new
+directory:
+
+```bash
+uv run asago-orch report run --run <run-id> [--runs-dir <dir>] [--twin-run <run-id>] --out <dir>
+uv run asago-orch report run --generate <dir> [--author <dir>] [--adapt <dir>] --out <dir>
+```
+
+The first form takes a run id under `--runs-dir` (or a run directory), computes
+`results.json` from the run, and writes it into `--out` beside the pages;
+`--twin-run` pairs a twin run into it. The second form takes component output
+directories (the generate output is required) and needs no run record, so the
+pages render without results. `report run` reads no gold and no score output,
+and never writes under `runs/`: `--out` must not exist or must be empty, and
+must not be inside `--runs-dir`, the run, the twin run, or a component
+directory. It prints one line per page and a `warning:` line for each problem.
+It exits nonzero, writing nothing, when the analysis cannot be read or `--out`
+is refused, and exits `1` when no page could be written. See
+[the orchestration design](docs/orchestration-design.md#run-reports).
+
 ## Stage coverage
 
 Add `--coverage` to `run` to record which producer and consumer code the run
@@ -282,10 +333,12 @@ component starts are not measured.
 Every run gets a new identifier. The hub never edits an existing run:
 
 ```text
-runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt}}
+runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt},report/}
 ```
 
-`run.json` records configuration, pins, statuses, and outcome. Each
+`run.json` records configuration, pins, statuses, and outcome, plus `warnings`
+when the run recorded a problem that did not fail it (a report page that could
+not be written). `report/` holds the run reports (see Run reports). Each
 `stage.json` records the command, inputs, output digest, timing, failure, and
 attempt fingerprint.
 

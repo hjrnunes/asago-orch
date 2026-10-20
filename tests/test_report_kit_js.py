@@ -10,7 +10,7 @@ JS = (KIT / "kit.js").read_text(encoding="utf-8")
 
 
 def test_the_script_stays_inside_its_size_budget() -> None:
-    assert len(JS.encode("utf-8")) <= 6 * 1024
+    assert len(JS.encode("utf-8")) <= 8 * 1024
 
 
 def test_the_script_contacts_nothing_and_writes_no_content() -> None:
@@ -44,6 +44,10 @@ def test_the_script_implements_each_listed_behavior() -> None:
         "filter chips and search": "data-f",
         "filters in the hash": "replaceState",
         "controls need the script": "classList.add('js')",
+        "load the interactive diagram on a click": "data-dg-load",
+        "save an embedded file": "data-save",
+        "light a map path on hover or focus": "mouseover",
+        "pin a map path on a click, unpin on Escape": "'Escape'",
     }
     missing = [name for name, marker in markers.items() if marker not in JS]
 

@@ -322,7 +322,14 @@ def test_report_inputs_are_only_generate_and_discover_output() -> None:
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in node.names
     }
-    assert not any(name and name.startswith("asago_orch") for name in imported)
+    # The reporting module is gold-free by its own boundary test: it takes data,
+    # imports only the standard library, yaml and the report kit, and no score code.
+    assert not any(
+        name
+        and name.startswith("asago_orch")
+        and name.split(".")[:2] != ["asago_orch", "reporting"]
+        for name in imported
+    )
     docstrings = {
         id(node.value)
         for node in ast.walk(tree)
