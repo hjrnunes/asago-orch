@@ -494,8 +494,9 @@ def test_the_map_has_one_tests_node_per_hazard_at_100_scenarios(
         "tests-H-3",
     ]
     assert len(nodes) < 20
+    # Runnable means a tool prepared it: H-2's packages have a gap, not a bundle.
     assert _node_text(html, "tests-H-1") == "50 written · 25 runnable"
-    assert _node_text(html, "tests-H-2") == "50 written · 25 runnable"
+    assert _node_text(html, "tests-H-2") == "50 written · 0 runnable"
     assert _node_text(html, "tests-H-3").startswith("0 written · 0 runnable")
 
 
@@ -605,7 +606,8 @@ def test_a_test_the_run_has_no_details_for_still_gets_a_line() -> None:
     html = backbone_map(backbone, audience="end user")
 
     assert 'href="tests/SCN-404.html"' in cards
-    assert _node_text(html, "tests-H-1") == "1 written · 0 runnable"
+    # No tool output: the node counts packaged tests, never runnable ones.
+    assert _node_text(html, "tests-H-1") == "1 written · 0 packaged"
 
 
 def test_text_from_the_run_renders_as_text_and_identifiers_in_code_style() -> None:

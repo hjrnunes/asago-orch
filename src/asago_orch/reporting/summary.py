@@ -41,10 +41,13 @@ from asago_orch.reporting.views import backbone_map, harm_cards
 from asago_orch.reporting.views.backbone import (
     KINDS,
     NOT_RUN,
+    PACKAGED,
     RESULTS_LABEL,
+    RUNNABLE,
     anchor_id,
     count_noun,
     harm_views,
+    readiness,
     tool_name,
 )
 from asago_orch.reporting.views.coverage import (
@@ -71,7 +74,7 @@ NOTES = {
     ADAPT: "No tool-specific tests were found, so the report does not show which "
     "tools can run each test.",
 }
-# Scenario kind -> its place in the runnable split.
+# Scenario kind -> its place in the split of the runnable (or packaged) tests.
 ATTACK = "adversarial"
 EVERYDAY = "functional"
 # The kind of anchor a test's detail carries (``test-<id>``) and its expand level.
@@ -122,16 +125,26 @@ TOOL_BLURBS = {
     "midojo": "is a test harness that runs a task against the assistant in a "
     "simulated environment and checks the outcome.",
 }
-METHOD_AND_LIMITS = (
+METHOD = (
     "Tests are written from your policy risks, through the harms they can lead "
     "to and the ways those harms can happen. The counts at the top describe "
     "that analysis and the tests written; they do not say whether the "
-    "assistant behaved safely.",
-    "A test is runnable once a tool has prepared it. A test that could not be "
-    "prepared is reported as not run, not as safe.",
+    "assistant behaved safely."
+)
+# What the count at the top means: runnable with tool output, else packaged.
+DEFINITIONS = {
+    RUNNABLE: "A test is runnable once a tool has prepared it. A test that could "
+    "not be prepared is reported as not run, not as safe.",
+    PACKAGED: "A test is packaged once what it sends and how it decides are "
+    "written down; a tool still has to prepare it before it can run. No tool "
+    "has prepared the tests of this run yet, so the counts at the top say how "
+    "many are packaged. A test that was not prepared is reported as not run, "
+    "not as safe.",
+}
+LIMITS = (
     "Results, where this report shows them, come from a local test copy of the "
     "assistant, not production. They are preliminary and can vary between "
-    "runs: the same test can behave differently when it is repeated.",
+    "runs: the same test can behave differently when it is repeated."
 )
 
 
@@ -177,8 +190,10 @@ def summary_headline(backbone: Backbone) -> Markup:
     The numbers count the analysis and the artifacts: the policy risks that
     reached tests, the harms they lead to that have tests, the tests written
     (the published scenarios) and the runnable tests, which are the written
-    tests that have an artifact package, split into attack tests and everyday
-    checks. There is no ``results`` argument, so execution cannot reach L0.
+    tests a tool prepared (they have a tool bundle), split into attack tests
+    and everyday checks. A run without tool output counts the packaged tests
+    instead, the written tests that have an artifact package, and calls none
+    runnable. There is no ``results`` argument, so execution cannot reach L0.
 
     A harm that comes from the use case cites no policy risk, so no policy
     risk reached tests through it; a line after the tiles counts those apart.
@@ -192,12 +207,11 @@ def summary_headline(backbone: Backbone) -> Markup:
     from_use_case = len(with_tests) - len(through)
 
     written = len(backbone.scenarios)
-    runnable = [
-        s for s in backbone.scenarios.values() if s.scenario_id in backbone.packages
-    ]
-    attack = sum(s.kind == ATTACK for s in runnable)
-    everyday = sum(s.kind == EVERYDAY for s in runnable)
-    split = _split(attack, everyday, len(runnable) - attack - everyday)
+    word, ready = readiness(backbone)
+    counted = [s for s in backbone.scenarios.values() if ready(s.scenario_id)]
+    attack = sum(s.kind == ATTACK for s in counted)
+    everyday = sum(s.kind == EVERYDAY for s in counted)
+    split = _split(attack, everyday, len(counted) - attack - everyday)
 
     first = (
         f"{reached} of your {count_noun(backbone.risk_count, 'policy risk')} "
@@ -208,8 +222,8 @@ def summary_headline(backbone: Backbone) -> Markup:
     if not written:
         second = "No tests were written"
     else:
-        second = f"{count_noun(written, 'test')} written; {len(runnable)} runnable"
-        if runnable:
+        second = f"{count_noun(written, 'test')} written; {len(counted)} {word}"
+        if counted:
             second += f" ({split})"
     tiles = kit.metrics(
         [
@@ -231,9 +245,9 @@ def summary_headline(backbone: Backbone) -> Markup:
                 "overview.tests-written", "Tests written", written, unit="tests"
             ),
             kit.metric(
-                "overview.tests-runnable",
-                f"Runnable tests ({split})" if runnable else "Runnable tests",
-                len(runnable),
+                f"overview.tests-{word}",
+                f"{word.capitalize()} tests" + (f" ({split})" if counted else ""),
+                len(counted),
                 unit="tests",
             ),
         ]
@@ -720,7 +734,8 @@ def _tool_lines(backbone: Backbone) -> Markup:
 
 
 def _how_to_read(backbone: Backbone) -> Markup:
-    limits = "".join(f"<li>{kit.esc(line)}</li>" for line in METHOD_AND_LIMITS)
+    lines = (METHOD, DEFINITIONS[readiness(backbone)[0]], LIMITS)
+    limits = "".join(f"<li>{kit.esc(line)}</li>" for line in lines)
     return kit.section(
         "how-to-read",
         "How to read this report",

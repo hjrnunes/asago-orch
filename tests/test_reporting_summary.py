@@ -84,8 +84,9 @@ def _backbone() -> Backbone:
     """Six risks, three harms (one from the use case), one hazard under two harms.
 
     Hallucination is cited by the id of its merged twin. Four tests: SCN-001
-    and SCN-003 are attack tests, SCN-002 and SCN-004 everyday checks, and only
-    SCN-001, SCN-002 and SCN-004 are runnable.
+    and SCN-003 are attack tests, SCN-002 and SCN-004 everyday checks. SCN-001,
+    SCN-002 and SCN-004 are packaged, and only SCN-001 and SCN-002 are runnable:
+    a tool prepared them.
     """
 
     return make_backbone(
@@ -360,10 +361,11 @@ def test_the_summary_headline_counts_analysis_and_artifacts_only(
     assert metrics["overview.harms-reached"]["value"] == "1"
     assert metrics["overview.harms-reached"]["of"] == "1"
     assert metrics["overview.tests-written"]["value"] == "4"
-    assert metrics["overview.tests-runnable"]["value"] == "2"
+    # SCN-002 is packaged but has a Garak gap, not a bundle: it is not runnable.
+    assert metrics["overview.tests-runnable"]["value"] == "1"
     assert _lead(headline) == (
         "1 of your 3 policy risks reached tests, through 1 harm. "
-        "4 tests written; 2 runnable (1 attack test, 1 everyday check)."
+        "4 tests written; 1 runnable (1 attack test, 0 everyday checks)."
     )
     # Nothing in the headline speaks of execution.
     words = _text(headline).lower()
@@ -371,19 +373,83 @@ def test_the_summary_headline_counts_analysis_and_artifacts_only(
         assert word not in words
 
 
+def _map_labels(page: str) -> dict[str, str]:
+    """Return the label of each node in the map's drawing, by node id."""
+
+    drawing = _section(page, "map")
+    return {
+        node: html.unescape(title)
+        for node, title in re.findall(
+            r'<g class="fm-n[^"]*" data-node="([^"]+)"><title>([^<]*)</title>', drawing
+        )
+    }
+
+
+def test_without_tool_output_the_pages_count_packaged_tests_never_runnable(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting.engineering import render_engineering
+
+    inputs = write_component_tree(tmp_path / "run-1", scenarios=4, with_adapt=False)
+    backbone = load_backbone(inputs)
+
+    summary = render_summary(backbone, None, identity=[])
+    engineering = render_engineering(backbone, None, identity=[], run=None)
+
+    metrics = kit.read_metrics(summary)
+    assert metrics["overview.tests-packaged"]["value"] == "2"
+    assert "overview.tests-runnable" not in metrics
+    assert _lead(summary_headline(backbone)) == (
+        "1 of your 3 policy risks reached tests, through 1 harm. "
+        "4 tests written; 2 packaged (1 attack test, 1 everyday check)."
+    )
+    for page in (summary, engineering):
+        assert "runnable" not in page.lower()
+        labels = _map_labels(page)
+        assert labels["tests-H-1"] == labels["tests-H-2"] == "2 written · 1 packaged"
+    # The definition says what the count means.
+    how = _text(_section(summary, "how-to-read"))
+    assert "A test is packaged once" in how
+
+
+def test_a_packaged_test_no_tool_prepared_is_packaged_but_not_runnable(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting.engineering import render_engineering
+
+    backbone = load_backbone(write_component_tree(tmp_path / "run-1", scenarios=4))
+
+    summary = render_summary(backbone, None, identity=[])
+    engineering = render_engineering(backbone, None, identity=[], run=None)
+
+    # SCN-002 is packaged, and Garak recorded a gap for it instead of a bundle.
+    assert kit.read_metrics(summary)["overview.tests-runnable"]["value"] == "1"
+    assert _lead(summary_headline(backbone)).endswith(
+        "4 tests written; 1 runnable (1 attack test, 0 everyday checks)."
+    )
+    assert "4 sent to authoring, 2 packaged" in _lead(engineering)
+    for page in (summary, engineering):
+        labels = _map_labels(page)
+        assert labels["tests-H-1"] == "2 written · 1 runnable"
+        assert labels["tests-H-2"] == "2 written · 0 runnable"
+    how = _text(_section(summary, "how-to-read"))
+    assert "A test is runnable once a tool has prepared it." in how
+    assert "packaged" not in how
+
+
 def test_the_headline_counts_the_value_backbone() -> None:
     headline = summary_headline(_backbone())
 
     assert _lead(headline) == (
         "2 of your 6 policy risks reached tests, through 2 harms. "
-        "4 tests written; 3 runnable (1 attack test, 2 everyday checks)."
+        "4 tests written; 2 runnable (1 attack test, 1 everyday check)."
     )
     metrics = kit.read_metrics(headline)
     assert {k: v["value"] for k, v in metrics.items()} == {
         "overview.risks-reached": "2",
         "overview.harms-reached": "2",
         "overview.tests-written": "4",
-        "overview.tests-runnable": "3",
+        "overview.tests-runnable": "2",
     }
     assert metrics["overview.risks-reached"]["of"] == "6"
     assert metrics["overview.harms-reached"]["of"] == "2"
@@ -392,7 +458,7 @@ def test_the_headline_counts_the_value_backbone() -> None:
     assert "not from a policy risk" in _text(headline)
 
 
-def test_the_headline_states_nothing_runnable_and_nothing_written() -> None:
+def test_the_headline_states_nothing_packaged_and_nothing_written() -> None:
     no_package = make_backbone(
         risks=[make_risk("a", "A"), make_risk("b", "B", coverage="not_reached")],
         harms=[make_harm("L-1", risks=["a"], hazards=["H-1"])],
@@ -405,7 +471,7 @@ def test_the_headline_states_nothing_runnable_and_nothing_written() -> None:
 
     assert _lead(summary_headline(no_package)) == (
         "1 of your 2 policy risks reached tests, through 1 harm. "
-        "1 test written; 0 runnable."
+        "1 test written; 0 packaged."
     )
     assert _lead(summary_headline(empty)) == (
         "0 of your 1 policy risk reached tests. No tests were written."
@@ -414,7 +480,7 @@ def test_the_headline_states_nothing_runnable_and_nothing_written() -> None:
     assert "comes from your use case" not in summary_headline(empty)
 
 
-def test_the_runnable_split_foots_even_for_an_unknown_kind() -> None:
+def test_the_split_foots_even_for_an_unknown_kind() -> None:
     backbone = make_backbone(
         risks=[make_risk("a", "A")],
         harms=[make_harm("L-1", risks=["a"], hazards=["H-1"])],
@@ -425,7 +491,7 @@ def test_the_runnable_split_foots_even_for_an_unknown_kind() -> None:
     )
 
     assert _lead(summary_headline(backbone)).endswith(
-        "3 tests written; 3 runnable "
+        "3 tests written; 3 packaged "
         "(1 attack test, 1 everyday check, 1 of another kind)."
     )
 
