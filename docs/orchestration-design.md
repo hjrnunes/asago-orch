@@ -485,9 +485,12 @@ its `StageResult`, and the run loop records them separately in `run.json`:
 `authored_test_recovery` comes from the score, `model_tool_attempt` from the
 execution receipts of matched packages, and `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
-failures. The stage fingerprint includes the producer pin, every gold file
-digest, the Garak revision, the Garak detector names, the reply driver, and the
-digest of the reused judge replies. [Scoring](scoring.md) describes the checks and the report shape.
+failures. The stage fingerprint includes every gold file digest, the sha256 of
+the consumer's condition evaluator and rubric judge modules, the judge profile
+(its name and its profiles file's digest, when a judge is configured), and the
+selected scenarios. A consumer commit that leaves both evaluators unchanged
+keeps a saved score valid; the commit is recorded in `score.json` as
+provenance. [Scoring](scoring.md) describes the checks and the report shape.
 
 ## Run reports
 
