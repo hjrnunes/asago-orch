@@ -53,6 +53,10 @@ def test_the_catalog_shows_every_component() -> None:
         "glossary": 'class="glossary"',
         "artifact": 'class="artifact"',
         "missing artifact": 'class="artifact missing"',
+        "flow_map": 'class="map-list"',
+        "and_or_diagram": '<figure class="dg"',
+        "and_or_diagram text": '<ul class="dg-list">',
+        "save_embedded": 'data-save="emb-',
     }
 
     missing = [name for name, marker in markers.items() if marker not in catalog]

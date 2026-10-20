@@ -11,11 +11,14 @@ from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import ConfigError, ProjectsConfig, TargetBundle, load_config
 from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.reporting import ReportError as ReportingError
+from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
+from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
 from asago_orch.run.stage_runner import StageRunner
 from asago_orch.run.status import (
@@ -42,6 +45,10 @@ from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
 from asago_orch.twin_pairing import PairingError, write_twin_pairing
 
 DEFAULT_RUNS_DIR = "runs"
+# The reports ``asago-orch run`` writes into the run it finishes.
+REPORT_DIRNAME = "report"
+RESULTS_FILENAME = "results.json"
+GENERATE_OUTPUT = Path("stages") / "generate" / "output"
 
 
 def _add_config_flag(parser: argparse.ArgumentParser) -> None:
@@ -330,6 +337,55 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Output directory; it must not exist or must be empty, outside any run.",
     )
+    run_report = report_commands.add_parser(
+        "run",
+        help=(
+            "Render the summary and engineering reports of a run, or of component "
+            "output directories, into a new directory. Reads no gold and no score "
+            "output; writes nothing under --runs-dir."
+        ),
+    )
+    source = run_report.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--run",
+        metavar="RUN",
+        help="Run id under --runs-dir, or a run directory; also writes results.json.",
+    )
+    source.add_argument(
+        "--generate",
+        type=Path,
+        metavar="DIR",
+        help="A generate output directory; reports need no run record.",
+    )
+    run_report.add_argument(
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
+    )
+    run_report.add_argument(
+        "--twin-run",
+        metavar="RUN",
+        help="With --run: a twin run id or directory to pair into results.json.",
+    )
+    run_report.add_argument(
+        "--author",
+        type=Path,
+        metavar="DIR",
+        help="With --generate: the author output directory.",
+    )
+    run_report.add_argument(
+        "--adapt",
+        type=Path,
+        metavar="DIR",
+        help="With --generate: the adapt output directory.",
+    )
+    run_report.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help=(
+            "Output directory; it must not exist or must be empty, and must not "
+            "be under --runs-dir."
+        ),
+    )
 
     return parser
 
@@ -590,8 +646,54 @@ def command_run(args: argparse.Namespace) -> int:
         print(f"outcome: {run.outcome} ({exc.signal_name})")
         return exc.exit_code
 
+    if not args.dry_run:
+        _record_run_report(run)
     _print_run_result(result)
+    for message in run.warnings:
+        print(f"warning: {message}")
     return run_exit_code(result)
+
+
+def _record_run_report(run: RunRecord) -> None:
+    """Write the run's report and record what went wrong as run warnings.
+
+    The report is an extra: no failure here changes the run's outcome.
+    """
+
+    warnings = _write_run_report(run.path)
+    if warnings:
+        run.add_warnings(warnings)
+        run.write()
+
+
+def _write_run_report(run_dir: Path) -> list[str]:
+    """Write ``report/`` into *run_dir*; return a message for each problem.
+
+    A run with no generate output never produced an analysis, so there is
+    nothing to report: it writes nothing and records no warning.
+    """
+
+    if not (run_dir / GENERATE_OUTPUT).is_dir():
+        return []
+    out = run_dir / REPORT_DIRNAME
+    results = out / RESULTS_FILENAME
+    warnings: list[str] = []
+    try:
+        write_report_results(build_report_results(run_dir), results)
+    except Exception as exc:  # noqa: BLE001 - a report never fails the run
+        warnings.append(f"{RESULTS_FILENAME} not written: {type(exc).__name__}: {exc}")
+    try:
+        rendered = render_reports(
+            ReportInputs.from_run(
+                run_dir, results=results if results.is_file() else None
+            ),
+            out,
+        )
+    except Exception as exc:  # noqa: BLE001 - a report never fails the run
+        warnings.append(f"reports not written: {type(exc).__name__}: {exc}")
+    else:
+        warnings.extend(rendered.warnings)
+    return warnings
 
 
 def _stage_timeout(args: argparse.Namespace) -> float:
@@ -724,7 +826,87 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
 def command_report(args: argparse.Namespace) -> int:
     if args.report_command == "twin-pairing":
         return _report_twin_pairing(args)
+    if args.report_command == "run":
+        return _report_run(args)
     return _report_beyond_gold(args)
+
+
+def _report_run(args: argparse.Namespace) -> int:
+    if args.run is None:
+        if args.twin_run is not None:
+            raise SystemExit("error: --twin-run needs --run")
+    else:
+        for flag in ("author", "adapt"):
+            if getattr(args, flag) is not None:
+                raise SystemExit(f"error: --{flag} needs --generate")
+    out = args.out.resolve()
+    run_dir = None if args.run is None else _coverage_run_dir(args.runs_dir, args.run)
+    twin_dir = (
+        None
+        if args.twin_run is None
+        else _coverage_run_dir(args.runs_dir, args.twin_run)
+    )
+    _check_report_out(out, _report_run_roots(args, run_dir, twin_dir))
+    try:
+        inputs, results = _report_run_inputs(args, out, run_dir, twin_dir)
+        # Nothing is written when the analysis cannot be read.
+        load_backbone(inputs)
+        if results is not None:
+            write_report_results(results, out / RESULTS_FILENAME)
+        rendered = render_reports(inputs, out)
+    except (PairingError, ReportingError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    for path in rendered.written:
+        print(f"{path.stem}: {path}")
+    for message in rendered.warnings:
+        print(f"warning: {message}")
+    return 0 if rendered.written else 1
+
+
+def _report_run_roots(
+    args: argparse.Namespace, run_dir: Path | None, twin_dir: Path | None
+) -> list[tuple[str, Path]]:
+    """Return the directories ``report run`` must not write into, resolved.
+
+    Each is a label for the error message and a path: the runs directory, the
+    run and the twin run (wherever they are), and the component directories.
+    """
+
+    roots = [("the runs directory", args.runs_dir)]
+    if run_dir is not None:
+        roots.append(("the run", run_dir))
+    if twin_dir is not None:
+        roots.append(("the twin run", twin_dir))
+    for flag in ("generate", "author", "adapt"):
+        path = getattr(args, flag)
+        if path is not None:
+            roots.append((f"the --{flag} directory", path))
+    return [(label, path.resolve()) for label, path in roots]
+
+
+def _check_report_out(out: Path, roots: Sequence[tuple[str, Path]]) -> None:
+    """Refuse an output directory inside a root or already in use."""
+
+    for label, root in roots:
+        if out == root or out.is_relative_to(root):
+            raise SystemExit(f"error: output directory {out} is inside {label} {root}")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise SystemExit(f"error: output directory {out} is not empty")
+
+
+def _report_run_inputs(
+    args: argparse.Namespace, out: Path, run_dir: Path | None, twin_dir: Path | None
+) -> tuple[ReportInputs, dict[str, object] | None]:
+    """Return what ``report run`` reads, and the results to write for a run."""
+
+    if run_dir is None:
+        return ReportInputs(
+            generate=args.generate, author=args.author, adapt=args.adapt
+        ), None
+    if not run_dir.is_dir():
+        raise SystemExit(f"error: run not found: {args.run}")
+    results = build_report_results(run_dir, twin_run=twin_dir)
+    return ReportInputs.from_run(run_dir, results=out / RESULTS_FILENAME), results
 
 
 def _report_twin_pairing(args: argparse.Namespace) -> int:

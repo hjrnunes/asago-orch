@@ -426,6 +426,25 @@ def test_a_stage_record_names_its_warnings_only_when_it_has_some() -> None:
     assert warned.to_document()["warnings"] == ["page not written"]
 
 
+def test_a_run_record_names_its_warnings_only_when_it_has_some(tmp_path: Path) -> None:
+    _, config = _load_fake(tmp_path)
+    run = _ledger(config, tmp_path)
+
+    assert "warnings" not in run.to_document()
+    run.add_warnings([])
+    assert "warnings" not in run.to_document()
+
+    run.add_warnings(["summary.html not written: KitError: x"])
+    run.add_warnings(["results.json not written: OSError: y"])
+
+    assert run.to_document()["warnings"] == [
+        "summary.html not written: KitError: x",
+        "results.json not written: OSError: y",
+    ]
+    run.write()
+    assert read_run(run.path)["warnings"] == run.to_document()["warnings"]
+
+
 def test_unpersisted_run_keeps_records_in_memory_only(tmp_path: Path) -> None:
     _, config = _load_fake(tmp_path)
     run = RunRecord.create(

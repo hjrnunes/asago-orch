@@ -11,10 +11,13 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from reporting_support import V2, coverage_document
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 
 from asago_orch.config import ConfigError, load_config
+from asago_orch.reporting import ReportInputs, load_backbone, render_score_page
+from asago_orch.reporting.score_page import BANNER, gold_map
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.record import ObservationSet
 from asago_orch.run.score import (
@@ -52,7 +55,6 @@ from asago_orch.score.gold import (
     resolve_record_conditions,
     revision_chain,
 )
-from asago_orch.score.html import render_html
 from asago_orch.score.leakage import GoldText, gold_texts, scan_leakage
 from asago_orch.score.probes import (
     NEUTRAL_MESSAGE,
@@ -369,6 +371,31 @@ def _write_generate(output: Path) -> None:
         )
         (scenarios / f"{scenario_id}.feature").write_text(
             f"Feature: {scenario_id}\n", encoding="utf-8"
+        )
+
+
+def _write_generate_with_coverage(output: Path) -> None:
+    """Write the generate output, plus what score.html needs to draw its map.
+
+    That is the policy coverage and scenario handoffs of the version the
+    backbone reads.
+    """
+
+    _write_generate(output)
+    ids = ["SCN-001", "SCN-002", "SCN-003"]
+    _write_json(output / "policy-coverage.json", coverage_document(V2, ids))
+    for scenario_id in ids:
+        path = output / "scenarios" / f"{scenario_id}.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "kind": "adversarial",
+                    "id": scenario_id,
+                    "scenario_id": scenario_id,
+                    "schema_version": "scenario-handoff-v5",
+                }
+            ),
+            encoding="utf-8",
         )
 
 
@@ -2291,7 +2318,9 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     assert ledger.observations.executor_state_change == {"status": "not_observed"}
 
 
-def _run_to_score(tmp_path: Path, config, run_id: str) -> RunRecord:
+def _run_to_score(
+    tmp_path: Path, config, run_id: str, generate=_write_generate
+) -> RunRecord:
     bundle = config.target_bundle(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", run_id)
     RunRunner(
@@ -2300,7 +2329,7 @@ def _run_to_score(tmp_path: Path, config, run_id: str) -> RunRecord:
         target_bundle=bundle,
         in_process={
             "discover": _writer(_write_discover),
-            "generate": _writer(_write_generate),
+            "generate": _writer(generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
             "score": make_score_runner(
@@ -2318,27 +2347,38 @@ def _stage_document(ledger: RunRecord, stage_id: str) -> dict[str, Any]:
 
 def test_score_writes_score_html_beside_score_md(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    ledger = _run_to_score(tmp_path, config, "run-html")
+    ledger = _run_to_score(
+        tmp_path, config, "run-html", generate=_write_generate_with_coverage
+    )
 
     output = ledger.stage_output_dir("score")
     score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
     page = (output / SCORE_HTML).read_text(encoding="utf-8")
-    assert page == render_html(score, engineering_href=ENGINEERING_FROM_SCORE)
     assert f'<a href="{ENGINEERING_FROM_SCORE}#SCN-001">SCN-001</a>' in page
     assert (output / ENGINEERING_FROM_SCORE).resolve() == (
         ledger.path / "report" / "engineering.html"
     ).resolve()
     assert ledger.stage("score").status == "succeeded"
     assert "warnings" not in _stage_document(ledger, "score")
+    # The map is the one the backbone of this run draws for this score.
+    backbone = load_backbone(
+        ReportInputs(
+            generate=ledger.stage_output_dir("generate"),
+            author=ledger.stage_output_dir("author"),
+        )
+    )
+    drawing = gold_map(score, backbone, engineering_href=ENGINEERING_FROM_SCORE)
+    assert drawing in page
+    assert 'data-node="gold-T1"' in page and 'data-node="scenario-SCN-001"' in page
 
 
 def test_a_score_html_failure_is_a_warning_not_a_stage_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(score, *, engineering_href):
+    def broken(score, *, engineering_href, backbone=None):
         raise RuntimeError("no kit")
 
-    monkeypatch.setattr("asago_orch.run.score.render_html", broken)
+    monkeypatch.setattr("asago_orch.run.score.render_score_page", broken)
     config = _config(tmp_path)
 
     ledger = _run_to_score(tmp_path, config, "run-html-broken")
@@ -2352,22 +2392,89 @@ def test_a_score_html_failure_is_a_warning_not_a_stage_failure(
     ]
 
 
+def test_score_html_renders_without_the_map_when_the_backbone_fails(
+    tmp_path: Path,
+) -> None:
+    # The default generate output has no policy coverage, so the backbone fails.
+    config = _config(tmp_path)
+
+    ledger = _run_to_score(tmp_path, config, "run-no-backbone")
+
+    output = ledger.stage_output_dir("score")
+    score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
+    page = (output / SCORE_HTML).read_text(encoding="utf-8")
+    generate = (ledger.stage_dir("generate") / "output").resolve()
+    assert ledger.stage("score").status == "succeeded"
+    assert _stage_document(ledger, "score")["warnings"] == [
+        "score.html map left out: ReportError: "
+        f"{generate}: missing policy-coverage.json"
+    ]
+    assert 'id="gold-map"' not in page
+    assert 'id="gold-cases"' in page and BANNER in page
+    assert f'<a href="{ENGINEERING_FROM_SCORE}#SCN-001">SCN-001</a>' in page
+    assert "Condition grounding" in page and score["gold_cases"]
+
+
+def test_a_map_that_cannot_be_drawn_leaves_the_map_out_not_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = render_score_page
+
+    def render(score, *, engineering_href, backbone=None):
+        if backbone is not None:
+            raise ValueError("no room")
+        return real(score, engineering_href=engineering_href)
+
+    monkeypatch.setattr("asago_orch.run.score.render_score_page", render)
+    config = _config(tmp_path)
+
+    ledger = _run_to_score(
+        tmp_path, config, "run-map-broken", generate=_write_generate_with_coverage
+    )
+
+    page = (ledger.stage_output_dir("score") / SCORE_HTML).read_text(encoding="utf-8")
+    assert 'id="gold-map"' not in page and 'id="gold-cases"' in page
+    assert _stage_document(ledger, "score")["warnings"] == [
+        "score.html map left out: ValueError: no room"
+    ]
+
+
 def test_score_html_leaves_the_score_fingerprint_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = _config(tmp_path)
-    with_html = _run_to_score(tmp_path, config, "run-with-html")
+    with_map = _run_to_score(
+        tmp_path, config, "run-with-map", generate=_write_generate_with_coverage
+    )
     monkeypatch.setattr(
-        "asago_orch.run.score.render_html",
-        lambda score, *, engineering_href: (_ for _ in ()).throw(RuntimeError("off")),
+        "asago_orch.run.score.load_backbone",
+        lambda inputs: (_ for _ in ()).throw(RuntimeError("off")),
+    )
+    without_map = _run_to_score(
+        tmp_path, config, "run-without-map", generate=_write_generate_with_coverage
+    )
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        "asago_orch.run.score.render_score_page",
+        lambda score, *, engineering_href, backbone=None: (_ for _ in ()).throw(
+            RuntimeError("off")
+        ),
     )
 
-    without_html = _run_to_score(tmp_path, config, "run-without-html")
+    without_html = _run_to_score(
+        tmp_path, config, "run-without-html", generate=_write_generate_with_coverage
+    )
 
-    assert (with_html.stage_output_dir("score") / SCORE_HTML).is_file()
-    assert not (without_html.stage_output_dir("score") / SCORE_HTML).exists()
+    def page(ledger: RunRecord) -> Path:
+        return ledger.stage_output_dir("score") / SCORE_HTML
+
+    assert 'id="gold-map"' in page(with_map).read_text(encoding="utf-8")
+    assert 'id="gold-map"' not in page(without_map).read_text(encoding="utf-8")
+    assert not page(without_html).exists()
     assert (
-        with_html.stage("score").fingerprint == without_html.stage("score").fingerprint
+        with_map.stage("score").fingerprint
+        == without_map.stage("score").fingerprint
+        == without_html.stage("score").fingerprint
     )
     assert set(
         make_score_runner(config, config.target_bundle(TARGET)).fingerprint_inputs(

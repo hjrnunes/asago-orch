@@ -28,7 +28,10 @@ from typing import Any
 
 import yaml
 
-REPORT_KEY = "condition_grounding"
+from asago_orch.reporting import grounding_rows
+from asago_orch.reporting.score_page import GROUNDING_KEY
+
+REPORT_KEY = GROUNDING_KEY
 STATE_REF = "TARGET-STATE"
 HANDOFF_PREFIX = "scenario-handoff-"
 NON_EXECUTABLE = frozenset({"analytical_only", "duplicate"})
@@ -288,47 +291,6 @@ class _ConditionTally:
                 "unresolved_paths": unresolved,
             },
         }
-
-
-def _share(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.0%}"
-
-
-def _counts(values: Mapping[str, int]) -> str:
-    return ", ".join(f"{key} {count}" for key, count in values.items())
-
-
-def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """Return the condition grounding measures as ``(measure, value)`` rows."""
-
-    proxy = report.get("record_fact_refs")
-    rows = [
-        ("Handoff schema", str(report["schema"])),
-        ("Executable scenarios", f"{report['executable']} of {report['scenarios']}"),
-        (
-            "Safe outcome cites a discovered record",
-            "n/a (no runtime state)" if proxy is None else str(proxy),
-        ),
-    ]
-    if "with_condition" in report:
-        recheck = report["path_recheck"]
-        rows += [
-            (
-                "With discriminating condition",
-                f"{report['with_condition']} "
-                f"({_share(report['with_condition_share'])})",
-            ),
-            ("Record selection", _counts(report["record_selection"])),
-            ("Condition check", _counts(report["condition_check"])),
-            ("Comparison kinds", _counts(report["comparison_kinds"])),
-            ("Operand sources", _counts(report["operand_sources"])),
-            (
-                "State paths unresolved (orch re-check)",
-                f"{recheck['unresolved']} of {recheck['checked']} in "
-                f"{recheck['scenarios_with_unresolved']} scenario(s)",
-            ),
-        ]
-    return rows
 
 
 def render_markdown(report: Mapping[str, Any]) -> list[str]:

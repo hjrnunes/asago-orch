@@ -159,6 +159,9 @@ class RunRecord:
     tools: tuple[str, ...] = ()
     # ``twin`` for a run of the twin execute pass; a safe run adds no key.
     target_mode: str = SAFE
+    # Problems that did not fail the run, such as a report page it could not
+    # write; a run without one adds no key.
+    warnings: list[str] = field(default_factory=list)
 
     @classmethod
     def create(
@@ -240,6 +243,11 @@ class RunRecord:
         self.write()
         return self
 
+    def add_warnings(self, messages: Sequence[str]) -> None:
+        """Append *messages* to the run's warnings; the caller writes ``run.json``."""
+
+        self.warnings.extend(messages)
+
     def stage(self, stage_id: str) -> StageRecord:
         for record in self.stages:
             if record.id == stage_id:
@@ -293,6 +301,10 @@ class RunRecord:
             document["tools"] = list(self.tools)
         if self.target_mode == TWIN:
             document["target_mode"] = TWIN
+        # Present only when the run recorded a problem that did not fail it, so
+        # records of runs without one keep their earlier shape.
+        if self.warnings:
+            document["warnings"] = list(self.warnings)
         return document
 
     def write(self) -> Path:
