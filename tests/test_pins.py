@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
+from repository_presence import skip_unless_present
 
 from asago_orch.config import (
     ContractEndpoint,
@@ -95,6 +96,7 @@ def test_sha256_file_matches_a_known_value(tmp_path: Path) -> None:
 
 
 def test_capture_records_every_configured_repository(config) -> None:
+    skip_unless_present(config, config.repositories)
     pins = capture_pins(config, captured_at="2026-09-14T00:00:00+00:00")
     assert pins.schema_version == PINS_SCHEMA_VERSION
     assert set(pins.repositories) == {"orch", "producer", "consumer", "target"}
@@ -105,6 +107,7 @@ def test_capture_records_every_configured_repository(config) -> None:
 
 
 def test_capture_records_contract_digests_without_script_digests(config) -> None:
+    skip_unless_present(config, config.repositories)
     pins = capture_pins(config)
     assert pins.contract_locks["scenario-handoff:authority"]
     assert set(pins.contract_locks) == {
