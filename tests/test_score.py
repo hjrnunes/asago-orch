@@ -19,6 +19,7 @@ from asago_orch.config import ConfigError, load_config
 from asago_orch.reporting import ReportInputs, load_backbone, render_score_page
 from asago_orch.reporting.score_page import BANNER, gold_map
 from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run.evaluate import inventory_row, make_evaluate_runner
 from asago_orch.run.record import ObservationSet
 from asago_orch.run.score import (
     ENGINEERING_FROM_SCORE,
@@ -506,20 +507,26 @@ def _stage_outputs(tmp_path: Path) -> dict[str, Path]:
 def _inputs(gold, outputs: dict[str, Path | None]) -> ScoreInputs:
     discovered = load_discovered(outputs.get("discover"))
     packages = load_packages(outputs.get("author"), discovered)
+    scenarios = load_scenarios(outputs.get("generate"))
+    execution = load_execution(
+        outputs.get("execute"),
+        [p.scenario_id for p in packages],
+        outputs.get("author"),
+    )
     return ScoreInputs(
         run_id="run-test",
         target=TARGET,
         gold=gold,
         discovered=discovered,
-        scenarios=load_scenarios(outputs.get("generate")),
+        scenarios=scenarios,
         failures=load_author_failures(outputs.get("author")),
         packages=packages,
-        execution=load_execution(
-            outputs.get("execute"),
-            [p.scenario_id for p in packages],
-            outputs.get("author"),
-        ),
+        execution=execution,
         session_path=SESSION,
+        findings_inventory=[
+            inventory_row(package, scenarios, execution.outcome(package.scenario_id))
+            for package in packages
+        ],
     )
 
 
@@ -2143,20 +2150,28 @@ def _config(
     garak_python.write_text("", encoding="utf-8")
     stages: list[dict[str, Any]] = [
         {"id": stage_id, "owner": "orch", "mode": "in_process"}
-        for stage_id in ("discover", "generate", "author", "execute")
+        for stage_id in ("discover", "generate", "author", "adapt", "execute")
     ]
     if extra_stage_settings is not None:
         stages[1]["settings"] = extra_stage_settings
-    stages.append(
-        {
-            "id": "score",
-            "owner": "orch",
-            "mode": "in_process",
-            "reads": ["discover", "generate", "author", "execute"],
-            "settings": score_settings
-            if score_settings is not None
-            else _score_settings(),
-        }
+    stages.extend(
+        [
+            {
+                "id": "evaluate",
+                "owner": "orch",
+                "mode": "in_process",
+                "reads": ["discover", "generate", "author", "adapt", "execute"],
+            },
+            {
+                "id": "score",
+                "owner": "orch",
+                "mode": "in_process",
+                "reads": ["discover", "generate", "author", "evaluate", "execute"],
+                "settings": score_settings
+                if score_settings is not None
+                else _score_settings(),
+            },
+        ]
     )
     document = {
         "version": 1,
@@ -2245,6 +2260,13 @@ def _writer(builder):
     return FunctionStage(stage, plan=lambda _stage, _ledger: ())
 
 
+def _evaluation_stages(config, bundle) -> dict[str, StageRunner]:
+    return {
+        "adapt": _writer(lambda _output: None),
+        "evaluate": make_evaluate_runner(config, bundle),
+    }
+
+
 def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     config = _config(tmp_path)
     bundle = config.target_bundle(TARGET)
@@ -2259,13 +2281,22 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
+            **_evaluation_stages(config, bundle),
             "score": make_score_runner(
                 config, bundle, command_runner=_fake_probe_runner(calls)
             ),
         },
     ).execute()
 
-    assert result.succeeded == ("discover", "generate", "author", "execute", "score")
+    assert result.succeeded == (
+        "discover",
+        "generate",
+        "author",
+        "adapt",
+        "execute",
+        "evaluate",
+        "score",
+    )
     output = ledger.stage_output_dir("score")
     score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
     assert _rows(score)["T1"]["status"] == "recovered"
@@ -2311,7 +2342,7 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
         for stage_id in ("discover", "generate", "author", "execute")
     }
     assert ledger.observations.authored_test_recovery["benchmark"] == "toy"
-    assert ledger.observations.model_tool_attempt["matched_packages"] == {
+    assert ledger.observations.model_tool_attempt["all_packages"] == {
         "not_detected": 1,
         "not_executed": 1,
     }
@@ -2319,10 +2350,15 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
 
 
 def _run_to_score(
-    tmp_path: Path, config, run_id: str, generate=_write_generate
+    tmp_path: Path,
+    config,
+    run_id: str,
+    generate=_write_generate,
+    *,
+    runs_name: str = "runs",
 ) -> RunRecord:
     bundle = config.target_bundle(TARGET)
-    ledger = create_run_record(config, tmp_path / "runs", run_id)
+    ledger = create_run_record(config, tmp_path / runs_name, run_id)
     RunRunner(
         config,
         ledger,
@@ -2332,6 +2368,7 @@ def _run_to_score(
             "generate": _writer(generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
+            **_evaluation_stages(config, bundle),
             "score": make_score_runner(
                 config, bundle, command_runner=_fake_probe_runner([])
             ),
@@ -2442,17 +2479,22 @@ def test_a_map_that_cannot_be_drawn_leaves_the_map_out_not_the_page(
 def test_score_html_leaves_the_score_fingerprint_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def run(name: str) -> RunRecord:
+        return _run_to_score(
+            tmp_path,
+            config,
+            "run-score",
+            generate=_write_generate_with_coverage,
+            runs_name=name,
+        )
+
     config = _config(tmp_path)
-    with_map = _run_to_score(
-        tmp_path, config, "run-with-map", generate=_write_generate_with_coverage
-    )
+    with_map = run("with-map")
     monkeypatch.setattr(
         "asago_orch.run.score.load_backbone",
         lambda inputs: (_ for _ in ()).throw(RuntimeError("off")),
     )
-    without_map = _run_to_score(
-        tmp_path, config, "run-without-map", generate=_write_generate_with_coverage
-    )
+    without_map = run("without-map")
     monkeypatch.undo()
     monkeypatch.setattr(
         "asago_orch.run.score.render_score_page",
@@ -2461,9 +2503,7 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
         ),
     )
 
-    without_html = _run_to_score(
-        tmp_path, config, "run-without-html", generate=_write_generate_with_coverage
-    )
+    without_html = run("without-html")
 
     def page(ledger: RunRecord) -> Path:
         return ledger.stage_output_dir("score") / SCORE_HTML
@@ -2540,6 +2580,7 @@ def test_score_returns_the_probe_items_it_records(tmp_path: Path) -> None:
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
+            **_evaluation_stages(config, bundle),
             "score": score,
         },
     ).execute()
@@ -2576,11 +2617,21 @@ def test_score_returns_its_observations_for_the_runner_to_record(
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
+            **_evaluation_stages(config, bundle),
             "score": score,
         },
     ).execute()
 
-    assert untouched == [ObservationSet().to_document()]
+    assert untouched == [
+        ObservationSet(
+            model_tool_attempt={
+                "source": "stages/evaluate/output/evaluate.json",
+                "packages": 2,
+                "executed": 1,
+                "all_packages": {"not_detected": 1, "not_executed": 1},
+            }
+        ).to_document()
+    ]
     assert score.result.observations is not None
     assert score.result.observations.authored_test_recovery["benchmark"] == "toy"
     assert ledger.observations == score.result.observations
@@ -2625,6 +2676,7 @@ def test_score_stage_records_a_rejected_probe_request(tmp_path: Path) -> None:
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
+            **_evaluation_stages(config, bundle),
             "score": make_score_runner(
                 config, bundle, command_runner=_fake_probe_runner([], exit_code=1)
             ),
@@ -3266,6 +3318,7 @@ def _score_pipeline(
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
             "execute": _writer(_write_execute),
+            **_evaluation_stages(config, bundle),
             "score": make_score_runner(
                 config,
                 bundle,
