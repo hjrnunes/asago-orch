@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 POLICY_COVERAGE_V1 = "policy-coverage-v1"
@@ -168,6 +168,8 @@ class Backbone:
     The mappings are keyed by scenario id and hold the scenarios in natural id
     order. *attack_flows* is keyed by the Attack Flow file name without
     ``.json``; use :meth:`attack_flow` to look one up by hazard id.
+    *stage_summaries* holds each stage's ``stage-summary.json`` as parsed, keyed
+    by the stage it names; a stage without a readable summary has no entry.
     """
 
     coverage_version: str
@@ -183,6 +185,7 @@ class Backbone:
     authoring: Mapping[str, AuthoringItem]
     executions: Mapping[str, Execution]
     attack_flows: Mapping[str, Mapping[str, Any]]
+    stage_summaries: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     @property
     def has_hazards(self) -> bool:

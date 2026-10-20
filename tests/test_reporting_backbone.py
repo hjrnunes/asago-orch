@@ -11,6 +11,7 @@ from __future__ import annotations
 import builtins
 import io
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ from reporting_support import (
     write_component_tree,
 )
 
-from asago_orch.reporting import ReportError, ReportInputs, load_backbone
+from asago_orch.reporting import Backbone, ReportError, ReportInputs, load_backbone
 from asago_orch.reporting.model import (
     AuthoringItem,
     Bundle,
@@ -461,6 +462,91 @@ def test_authoring_items_come_from_the_author_stage_summary(tmp_path: Path) -> N
         ),
         "SCN-004": AuthoringItem("SCN-004", "skip", "No authoring record", None),
     }
+
+
+def test_stage_summaries_are_keyed_by_the_stage_each_one_names(
+    tmp_path: Path,
+) -> None:
+    inputs = write_component_tree(tmp_path)
+
+    summaries = load_backbone(inputs).stage_summaries
+
+    assert list(summaries) == ["author", "generate"]
+    assert summaries["author"] == _load(
+        tmp_path / "stages" / "author" / "output" / "report" / "stage-summary.json"
+    )
+    assert summaries["generate"]["owner"] == "producer"
+    assert summaries["generate"]["report"] == "index.html"
+
+
+def test_stage_summaries_are_read_from_component_outputs_without_a_run_layout(
+    tmp_path: Path,
+) -> None:
+    source = write_component_tree(tmp_path / "run-1")
+    assert source.author is not None
+    # Component outputs copied anywhere: the directory names say nothing, and
+    # the stage each summary names is the key, whichever component held it.
+    generate, author = tmp_path / "parts" / "g", tmp_path / "parts" / "a"
+    shutil.copytree(source.generate, generate)
+    shutil.copytree(source.author, author)
+    summary = author / "report" / "stage-summary.json"
+    document = _load(summary)
+    document["stage"] = "authoring"
+    summary.write_text(json.dumps(document), encoding="utf-8")
+
+    summaries = load_backbone(
+        ReportInputs(generate=generate, author=author)
+    ).stage_summaries
+
+    assert list(summaries) == ["authoring", "generate"]
+    assert summaries["authoring"]["owner"] == "consumer"
+    assert summaries["generate"]["owner"] == "producer"
+
+
+def test_a_summary_that_names_no_stage_is_keyed_by_its_component(
+    tmp_path: Path,
+) -> None:
+    inputs = write_component_tree(tmp_path)
+    assert inputs.author is not None
+    summary = inputs.author / "report" / "stage-summary.json"
+    document = _load(summary)
+    del document["stage"]
+    summary.write_text(json.dumps(document), encoding="utf-8")
+
+    assert list(load_backbone(inputs).stage_summaries) == ["author", "generate"]
+
+
+def test_a_stage_without_a_readable_summary_has_none(tmp_path: Path) -> None:
+    inputs = write_component_tree(tmp_path, with_adapt=False)
+    assert inputs.author is not None
+    (inputs.author / "report" / "stage-summary.json").write_text(
+        "{not json", encoding="utf-8"
+    )
+    (inputs.generate / "report" / "stage-summary.json").write_text(
+        "[1, 2]", encoding="utf-8"
+    )
+
+    assert load_backbone(inputs).stage_summaries == {}
+
+
+def test_a_backbone_built_by_hand_has_no_stage_summaries() -> None:
+    backbone = Backbone(
+        coverage_version=V2,
+        entry_count=0,
+        risk_count=0,
+        risks=(),
+        harms=(),
+        hazards=(),
+        scenarios={},
+        packages={},
+        bundles={},
+        gaps={},
+        authoring={},
+        executions={},
+        attack_flows={},
+    )
+
+    assert backbone.stage_summaries == {}
 
 
 # --- tool bundles and capability gaps -----------------------------------------------

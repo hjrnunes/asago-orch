@@ -419,6 +419,31 @@ def read_attack_flows(generate: Path) -> dict[str, Mapping[str, Any]]:
     return _ordered(flows)
 
 
+# --- stage summaries ----------------------------------------------------------------
+
+
+def read_stage_summaries(
+    components: Mapping[str, Path | None],
+) -> dict[str, Mapping[str, Any]]:
+    """Read ``report/stage-summary.json`` under each component directory.
+
+    *components* maps a stage name to the directory holding its output. The
+    summary is keyed by the stage it names (``stage``), so output copied under
+    another name still lands on its stage; a summary that names none is keyed
+    by the component. A directory without a readable summary adds nothing.
+    """
+
+    summaries: dict[str, Mapping[str, Any]] = {}
+    for component, directory in components.items():
+        if directory is None:
+            continue
+        document = _json(directory / STAGE_SUMMARY)
+        if isinstance(document, Mapping):
+            stage = _text(document.get("stage")) or component
+            summaries[stage] = document
+    return _ordered(summaries)
+
+
 # --- shared helpers -----------------------------------------------------------------
 
 

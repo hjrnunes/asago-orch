@@ -1,7 +1,9 @@
 """Render ``engineering.html``: the report for the people who run the pipeline.
 
-It shows the same backbone as the summary plus what is needed to judge it. This
-level holds the run's identity and a note for every layer the run lacks.
+It shows the same backbone as the summary plus what is needed to judge it, from
+the top down. L0 holds the run's identity, the stage strip, a headline sentence
+and a note for every layer the run lacks. L1 holds the two funnels and the map.
+L2 holds the scenario table and the harm cards.
 """
 
 from __future__ import annotations
@@ -22,6 +24,17 @@ from asago_orch.reporting.layers import (
 )
 from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.results import RunResults
+from asago_orch.reporting.styles import PAGE_CSS
+from asago_orch.reporting.views import backbone_map, harm_cards
+from asago_orch.reporting.views.funnels import (
+    packaged_ids,
+    risk_funnel,
+    risk_steps,
+    scenario_funnel,
+    sent_ids,
+)
+from asago_orch.reporting.views.scenario_table import scenario_table
+from asago_orch.reporting.views.stages import stage_strip
 
 TITLE = "Engineering report"
 # What the report lacks when a layer is missing, with the directory it reads.
@@ -57,7 +70,14 @@ def render_engineering(
         TITLE,
         "developer",
         identity,
-        [_overview(backbone, results, run)],
+        [
+            _overview(backbone, results, run),
+            _funnels(backbone, results),
+            _map(backbone, results),
+            _scenarios(backbone, results),
+            _harms(backbone, results),
+        ],
+        extra_css=PAGE_CSS,
     )
 
 
@@ -68,7 +88,91 @@ def _overview(
         "overview",
         "Run",
         "Which run is this, and which of its outputs does the report have?",
-        kit.join([_run_facts(run), _notes(backbone, results, run)]),
+        kit.join(
+            [
+                _run_facts(run),
+                stage_strip(run, backbone.stage_summaries),
+                _headline(backbone),
+                _notes(backbone, results, run),
+            ]
+        ),
+    )
+
+
+def _plural(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def _headline(backbone: Backbone) -> Markup:
+    """Return one sentence: how far the policy risks and the scenarios got."""
+
+    reached = risk_steps(backbone)[-1].output
+    sent = sent_ids(backbone)
+    sentence = (
+        f"{reached} of {_plural(backbone.risk_count, 'policy risk')} reached a "
+        f"scenario. {_plural(len(backbone.scenarios), 'scenario')} written, "
+        f"{len(sent)} sent to authoring"
+    )
+    if AUTHOR not in missing_layers(backbone, None):
+        sentence += f", {len(packaged_ids(backbone, sent))} packaged"
+    return Markup(f'<p class="lead">{kit.esc(sentence)}.</p>')
+
+
+def _funnels(backbone: Backbone, results: RunResults | None) -> Markup:
+    return kit.section(
+        "funnels",
+        "Funnels",
+        "Where did policy risks and scenarios drop out, and why?",
+        kit.join(
+            [
+                Markup("<h3>Policy risks</h3>"),
+                risk_funnel(backbone),
+                kit.metrics(
+                    [
+                        kit.metric(
+                            "funnels.harms",
+                            "Harms between the two funnels (a count that does "
+                            "not foot: a risk can lead to several harms)",
+                            len(backbone.harms),
+                            unit="harms",
+                        )
+                    ]
+                ),
+                scenario_funnel(backbone, results),
+            ]
+        ),
+    )
+
+
+def _map(backbone: Backbone, results: RunResults | None) -> Markup:
+    return kit.section(
+        "map",
+        "Map",
+        "How do policy risks lead to harms, tests and tools?",
+        backbone_map(backbone, audience="developer", results=results),
+    )
+
+
+def _scenarios(backbone: Backbone, results: RunResults | None) -> Markup:
+    return kit.section(
+        "scenarios",
+        "Scenarios",
+        "Which scenarios exist, and how far did each one get?",
+        scenario_table(backbone, results),
+    )
+
+
+def _harms(backbone: Backbone, results: RunResults | None) -> Markup:
+    return kit.section(
+        "harms",
+        "Harms",
+        "What can go wrong, how can it happen, and which tests cover it?",
+        harm_cards(
+            backbone,
+            audience="developer",
+            results=results,
+            test_href=lambda scenario_id: f"#{scenario_id}",
+        ),
     )
 
 
@@ -82,11 +186,6 @@ def _run_facts(run: Mapping[str, Any] | None) -> Markup:
     reused = run.get("reused_from")
     if isinstance(reused, str):
         rows.append(("Reused from", reused))
-    stages = run.get("stages")
-    if isinstance(stages, Mapping) and stages:
-        rows.append(
-            ("Stages", ", ".join(f"{name} {status}" for name, status in stages.items()))
-        )
     return kit.fields(rows) if rows else Markup("")
 
 
