@@ -411,15 +411,17 @@ def test_the_panel_lists_the_examples_then_the_authors_explanation() -> None:
     )
 
 
-def test_an_end_user_reads_why_the_test_is_built_this_way_not_the_authors_words() -> (
-    None
-):
+def test_an_end_user_panel_leaves_out_the_authors_explanation() -> None:
     package = _package(explanation=EXPLANATION)
 
     end_user = package_panel(package, audience="end user")
+    developer = package_panel(package, audience="developer")
 
-    assert f"<b>Why this test is built this way:</b> {EXPLANATION}" in end_user
+    # The explanation is written in the pipeline's terms, for developers.
+    assert EXPLANATION not in end_user
+    assert "Why this test is built this way" not in end_user
     assert "Author" not in end_user
+    assert f"<b>Author's explanation:</b> {EXPLANATION}" in developer
 
 
 def test_an_example_without_a_description_is_left_out() -> None:
