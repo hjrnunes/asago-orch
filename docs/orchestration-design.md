@@ -535,6 +535,12 @@ capability gaps, and executions.
   `Worst case`, `Safe outcome` and `Rules` lines, and the step words). The
   engineering trace keeps the handoff's narrative and says it fell back. A
   missing file, or one of another schema, leaves every narrative as written.
+- An optional file that exists but cannot be read (bad JSON or YAML, not
+  UTF-8, no permission) reads as absent, and the engineering report's overview
+  names it in a warning, so a corrupt receipt or summary never drops out of the
+  counts unseen. An absent file raises no warning. `score.html` lists counts
+  in key order, so a page rendered from the score in memory and one rendered
+  later from `score.json` (written with sorted keys) are the same bytes.
 - Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
   the author and adapt output. The module never opens orch's `receipt.json`,
   `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`

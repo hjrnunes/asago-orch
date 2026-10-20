@@ -476,6 +476,40 @@ def test_rows_that_name_no_tool_belong_to_a_single_tool_run_only(
     )
 
 
+def test_a_file_that_exists_but_cannot_be_read_is_named_not_dropped(
+    tmp_path: Path,
+) -> None:
+    inputs = write_component_tree(tmp_path, scenarios=4, with_execute=True)
+    receipt = inputs.execute / "SCN-001" / "execution-receipt.json"
+    receipt.write_text("{not json", encoding="utf-8")
+    bundle = next((tmp_path / "stages" / "adapt" / "output").glob("*/*/bundle.json"))
+    bundle.write_bytes(b"\xff\xfe not text")
+    (inputs.generate / "narratives.json").write_text("[", encoding="utf-8")
+
+    backbone = load_backbone(inputs)
+    page = render_engineering(backbone, None, identity=[], run=None)
+
+    assert backbone.unreadable == (
+        "stages/generate/output/narratives.json",
+        bundle.relative_to(tmp_path).as_posix(),
+        "stages/execute/output/SCN-001/execution-receipt.json",
+    )
+    assert "SCN-001" not in backbone.executions
+    overview = page[page.index('<section id="overview">') :]
+    assert "3 files could not be read" in overview
+    for name in backbone.unreadable:
+        assert f"<code>{name}</code>" in overview
+
+
+def test_absent_optional_files_raise_no_warning(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path, with_execute=True)
+
+    page = render_engineering(backbone, None, identity=[], run=None)
+
+    assert backbone.unreadable == ()
+    assert "could not be read" not in page
+
+
 def test_the_executed_step_appears_only_with_results(tmp_path: Path) -> None:
     backbone = _tree(tmp_path, with_execute=True)
 

@@ -16,6 +16,8 @@ import dataclasses
 import json
 import re
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -501,13 +503,46 @@ def read_stage_summaries(
     return _ordered(summaries)
 
 
+# --- unreadable files ---------------------------------------------------------------
+
+# The files that exist but could not be read, while collect_unreadable() runs.
+_UNREADABLE: ContextVar[list[Path] | None] = ContextVar("_UNREADABLE", default=None)
+
+
+@contextmanager
+def collect_unreadable() -> Iterator[list[Path]]:
+    """Collect each optional file that exists but could not be read, in order.
+
+    The readers treat such a file as absent, so a corrupt receipt or summary
+    would vanish from the report without a trace; the list says which.
+    """
+
+    found: list[Path] = []
+    token = _UNREADABLE.set(found)
+    try:
+        yield found
+    finally:
+        _UNREADABLE.reset(token)
+
+
+def _unreadable(path: Path) -> None:
+    found = _UNREADABLE.get()
+    if found is not None and path not in found:
+        found.append(path)
+
+
 # --- shared helpers -----------------------------------------------------------------
 
 
 def _read_text(path: Path) -> str | None:
+    """Return the file's text, or None when it is absent or unreadable."""
+
     try:
         return path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        return None
     except (OSError, UnicodeDecodeError):
+        _unreadable(path)
         return None
 
 
@@ -520,6 +555,7 @@ def _json(path: Path) -> Any:
     try:
         return json.loads(text)
     except ValueError:
+        _unreadable(path)
         return None
 
 
@@ -534,6 +570,7 @@ def _document(path: Path) -> Any:
     try:
         return yaml.load(text, Loader=_YAML_LOADER)
     except yaml.YAMLError:
+        _unreadable(path)
         return None
 
 

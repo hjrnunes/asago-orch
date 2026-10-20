@@ -185,6 +185,8 @@ class Backbone:
     ``.json``; use :meth:`attack_flow` to look one up by hazard id.
     *stage_summaries* holds each stage's ``stage-summary.json`` as parsed, keyed
     by the stage it names; a stage without a readable summary has no entry.
+    *unreadable* names each optional file that exists but could not be read
+    (read as absent), relative to the directory that holds the inputs.
     """
 
     coverage_version: str
@@ -201,6 +203,7 @@ class Backbone:
     executions: Mapping[str, Execution]
     attack_flows: Mapping[str, Mapping[str, Any]]
     stage_summaries: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    unreadable: tuple[str, ...] = ()
 
     @property
     def has_hazards(self) -> bool:
