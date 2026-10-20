@@ -48,6 +48,7 @@ from .artifact_package_runtime import ArtifactPackageError, load_artifact_packag
 from .boundary.gateway_accounting import read_gateway_accounting
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
+from .bundle_entry import VALUES
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     MCP_PROCESS_TIMEOUT_SECONDS,
@@ -77,7 +78,6 @@ from .garak_entry import (
     GARAK_STATUS,
     GARAK_STDERR,
     GARAK_STDOUT,
-    VALUES,
     GarakRunFailed,
 )
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL

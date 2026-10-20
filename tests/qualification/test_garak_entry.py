@@ -12,13 +12,10 @@ import pytest
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
 from asago_orch.qualification import garak_entry, tool_evidence, tool_runner
+from asago_orch.qualification.bundle_entry import AdapterFailed
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
-from asago_orch.qualification.garak_entry import (
-    AdapterFailed,
-    GarakEntry,
-    GarakRunFailed,
-)
+from asago_orch.qualification.garak_entry import GarakEntry, GarakRunFailed
 from asago_orch.qualification.tool_entry import (
     EntryContext,
     FileNative,

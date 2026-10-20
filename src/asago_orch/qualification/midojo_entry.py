@@ -28,14 +28,14 @@ from typing import Any, ClassVar
 from asago_orch.jsonl import jsonl_lines
 
 from .boundary.loopback import LOOPBACK_HOST, loopback_address
-from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .garak_entry import (
+from .bundle_entry import (
     BUNDLE_MANIFEST,
     TOOL_PYTHON_SLOT,
     VALUES,
     AdapterFailed,
     BundleEntry,
 )
+from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .tool_entry import (
     EntryContext,
     FileNative,
