@@ -107,7 +107,7 @@ def test_capture_records_every_configured_repository(config) -> None:
 
 
 def test_capture_records_contract_digests_without_script_digests(config) -> None:
-    skip_unless_present(config, config.repositories)
+    skip_unless_present(config, ("producer",))
     pins = capture_pins(config)
     assert pins.contract_locks["scenario-handoff:authority"]
     assert set(pins.contract_locks) == {

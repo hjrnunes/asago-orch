@@ -12,10 +12,12 @@ from repository_presence import skip_unless_present
 from asago_orch.config import ProjectsConfig, load_config
 
 
-def _config(tmp_path: Path) -> ProjectsConfig:
-    """A configuration whose consumer directory is absent."""
+def _config(
+    tmp_path: Path, present: tuple[str, ...] = ("producer", "target")
+) -> ProjectsConfig:
+    """A configuration where only the ``present`` repository directories exist."""
 
-    for key in ("producer", "target"):
+    for key in present:
         (tmp_path / key).mkdir()
     document = {
         "version": 1,
@@ -48,4 +50,31 @@ def test_an_absent_repository_skips_naming_its_path_and_variable(
     assert str(skipped.value) == (
         f"consumer checkout absent at {tmp_path / 'consumer'} "
         "(set TEST_consumer to override)"
+    )
+
+
+def test_a_regular_file_at_the_repository_path_skips(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    (tmp_path / "consumer").write_text("not a checkout\n", encoding="utf-8")
+
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        skip_unless_present(config, ("consumer",))
+
+    assert str(skipped.value) == (
+        f"consumer checkout absent at {tmp_path / 'consumer'} "
+        "(set TEST_consumer to override)"
+    )
+
+
+def test_every_absent_repository_is_named_in_one_reason(tmp_path: Path) -> None:
+    config = _config(tmp_path, present=("producer",))
+
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        skip_unless_present(config, ("producer", "consumer", "target"))
+
+    assert str(skipped.value) == (
+        f"consumer checkout absent at {tmp_path / 'consumer'} "
+        "(set TEST_consumer to override); "
+        f"target checkout absent at {tmp_path / 'target'} "
+        "(set TEST_target to override)"
     )
