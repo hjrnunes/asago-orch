@@ -363,6 +363,17 @@ def test_the_risk_index_can_be_searched_and_filtered_by_what_happened() -> None:
     assert 'data-v="outside"' not in reached_only
 
 
+def test_the_risk_index_has_a_title_a_reader_can_find() -> None:
+    page = render_summary(_backbone(), None, identity=[])
+
+    # The table is named "Find a policy risk", not by its id.
+    table = _section(page, "coverage")
+    table = table[table.index('<table id="policy-risk-index"') :]
+    assert table.index("<caption>Find a policy risk</caption>") < table.index("<thead>")
+    assert page.count("<caption>") == 1
+    assert "<caption>Find a policy risk</caption>" in risk_index(_backbone())
+
+
 def test_the_map_the_strip_and_the_index_agree_on_the_risk_anchors() -> None:
     page = render_summary(_backbone(), None, identity=[])
 

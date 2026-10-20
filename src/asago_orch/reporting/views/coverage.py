@@ -42,6 +42,7 @@ from asago_orch.reporting.views.funnels import (
 # The coverage code of a risk that reached tests.
 REACHED = SCENARIOS
 INDEX_ID = "policy-risk-index"
+INDEX_TITLE = "Find a policy risk"
 NO_RISKS = "No policy risks were recorded for this run."
 NO_MAPPING = "No NIST or OWASP mapping in your policy bundle"
 NO_REASON = "No reason was recorded."
@@ -194,7 +195,9 @@ def risk_index(backbone: Backbone) -> Markup:
             "status", "What happened", [(s.key, s.name) for s, _ in _groups(backbone)]
         )
     ]
-    return kit.table(_COLUMNS, rows, INDEX_ID, filters=filters, search=True)
+    return kit.table(
+        _COLUMNS, rows, INDEX_ID, filters=filters, search=True, caption=INDEX_TITLE
+    )
 
 
 def _harms_by_risk(views: Sequence[HarmView]) -> dict[str, list[HarmView]]:
