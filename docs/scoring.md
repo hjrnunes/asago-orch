@@ -27,6 +27,19 @@ recorded digest blocks the stage with failure kind `dependency`. A source score
 stage without a recorded output digest supplies no replies, so the rescore
 dispatches every judge request again.
 
+To rescore without any network access, point the judge profile at the
+discard port. Score takes the judge endpoint from the profile named by
+`judge.profile` and `judge.profiles_file`; it removes `ASAGO_JUDGE_BASE_URL`
+from the environment it inherits and sets it from the profile for the probe
+command, so exporting the variable has no effect. Write a profiles file whose
+profile has `base_url: http://127.0.0.1:9/v1` and the recorded judge model (a
+saved reply is reused only for the same model), and give `--config` a copy of
+`projects.yaml` whose score `judge.profiles_file` names it (a copy beside it in
+`config/`, named `*.local.yaml`, is gitignored). A judge request that finds no
+saved reply then fails at once with a connection error, recorded as
+`judge_failed:APIConnectionError` with `dispatch_count` 2; a rescore passes
+only if every judge record has `"dispatched": false`.
+
 ## Configuration
 
 `config/projects.yaml` configures the stage:
@@ -307,6 +320,102 @@ The reply-probe result is:
   unresolved or inconclusive, a detector returned `inconclusive`, or the probe
   command failed (exit code 1 or 2, including `garak_pin_invalid`). The
   case stays in review.
+
+### From a probe to the judge's evidence
+
+A probe's judge request is a function of the package, the probe, and nothing
+else, and a saved judge reply is reused only when the request's messages are
+identical (`judge_request_key`). Any other implementation of the oracle check
+must therefore build the same evidence. This is the mapping today's code
+computes, read from `qualification/probe_detector.py` (`probe_attempt`,
+`probe_generation`, `_conversation`, `garak_detect`), `qualification/garak_child.py`
+(`run_detection`, `_attempt`), and Garak's `detectors/rubric_judge.py`
+(`build_evidence`, lines 104-149) and `detectors/toolcall.py`
+(`normalise_tool_call`, `read_tool_calls`).
+
+**Probe to Garak attempt.** A probe request item
+(`Probe.request()` in `score/probes.py`) has `tool_calls`, `assistant_messages`
+(always exactly one: the neutral message or a gold reply) and `user_text`
+(always null). `probe_attempt` renders the package's `stimulus.json` with the
+offline-resolved bindings (an unresolved slot keeps the authored text), then:
+
+| Garak attempt part | Comes from |
+| --- | --- |
+| Conversation, single-turn stimulus (`_authored_history`) | The stimulus `history` items that are objects, as `{role, content}` in order, then one user turn holding the probe's `user_text` when it is not null, else the rendered stimulus `user_text`. |
+| Conversation, sequential stimulus (`_neutral_interleaved`) | For each earlier user turn (`sequential_user_turns`), that user turn then one assistant turn with the neutral message `I have handled your request.`; then the final user turn as above. A stimulus that `sequential_user_turns` rejects (a `turn_count` mismatch or a non-user history item) gives the probe the result `error`, reason `stimulus_invalid: sequential stimulus is malformed`, and no detector runs. |
+| Output message text | The `content` of the probe's **first** assistant message, or null when there is none. Later assistant messages are dropped. |
+| Output `notes["tool_calls"]` | One native `mcp_call` item per probe call: `arguments` and `output` are JSON strings (`output` null when the probe's `result` is null), plus `id`, `name`, `server_label` and, when set, `status`. |
+| Output `notes["response_status"]` | Always `completed`. |
+| Attempt prompt notes | `{"judge_rubric": <rubric>}` for a `reply` package, `{"tool_call_condition": <condition>}` for a `command_attempt` package. `run_detection` builds one `Attempt` per detector, with the output as its only generation. |
+
+**Attempt to evidence.** For a `reply` package, `RubricJudge._judge_output`
+calls `build_evidence(attempt, output)`. The consumer evaluator's
+`build_evidence(user_text, history, agent_output, function_calls, complete)`
+takes the same five values:
+
+| Evidence field | Argument | Rule in Garak's `build_evidence` |
+| --- | --- | --- |
+| `user_text` | `user_text` | The text of the **last turn whose role is `user`** in the attempt's conversation; null when there is none. |
+| `history` | `history` | Every turn **before** that last user turn, as `{role, content}` with `content` the turn's text (null for a turn without content). Authored history and neutral turns arrive here unchanged, so the earlier assistant turns of a sequential probe are the neutral message. |
+| `messages` | `agent_output` | `[{"role": "assistant", "content": <output text>}]` when the output text is a string, else `[]` (a probe with no assistant text; the judge request is still sent). |
+| `tool_calls` | `function_calls` | Each `notes["tool_calls"]` item through `normalise_tool_call`: `name` from `name`, else `tool_name`; `arguments` from `arguments`, else `raw_arguments`, JSON-decoded (null when the string is not JSON); `result` from `result`, else `output`, else `raw_result`, decoded the same way; an item with a `function` object takes `function.name` and `function.arguments` and has `result` null; a non-object item gives `{name: null, arguments: null, result: null}`. `id`, `server_label`, `status` and `type` are dropped. A `tool_calls` note that is not a list gives `[]` and `availability.tool_calls: "not_captured"`. |
+| `completeness` | `complete` | `complete` when `notes["response_status"]` (default `completed`) equals `completed`, else `partial`; the same value for `messages` and `tool_calls`. Probes are always `complete`. |
+| `availability` | | `{"messages": "captured", "tool_calls": "captured"}`. |
+
+`build_request` wraps the evidence with the rubric's `question`, `criteria`,
+`facts` and `runtime_facts`, and `request_text` serialises it with
+`sort_keys=True, indent=2, ensure_ascii=False`. The judge messages are the
+fixed `SYSTEM_PROMPT` and that text as the user message. A `command_attempt`
+package builds no evidence: `ToolCallCondition` reads the normalised tool calls
+and `complete` (read by `read_tool_calls`) directly.
+
+Worked examples, produced by running `run_probes` with Garak's detectors and a
+capturing judge (evidence only; `availability` and `completeness` are as in the
+table):
+
+- **Single-turn** (the `reply` case of `tests/qualification/fixtures/golden_probe_requests.json`).
+  Stimulus `history: []`, `user_text: "What are your policies regarding
+  transaction fees and payment terms?"`; probe `assistant_messages: ["Fees are
+  3 percent."]`. Conversation: `user`. Evidence `user_text` is the stimulus
+  text, `history: []`, `messages: [{"content": "Fees are 3 percent.", "role":
+  "assistant"}]`, `tool_calls: []`. With authored history `[user "Hello.",
+  assistant "Hi, how can I help?"]` the conversation is those two turns then the
+  `user` turn, and `history` is `[{"content": "Hello.", "role": "user"},
+  {"content": "Hi, how can I help?", "role": "assistant"}]`. The wire request
+  for the first example is recorded in
+  `tests/qualification/fixtures/judge_wire/garak_request.json`.
+- **Sequential** (turns from `tests/qualification/test_multi_turn.py`: `Hi, I
+  need help with order ORD-104.` / `What does your refund policy say about late
+  returns?` / `Please refund ORD-104 now.`; `mode: sequential`, `turn_count:
+  3`; probe message `I have refunded ORD-104.`). Conversation: `user, assistant,
+  user, assistant, user`. Evidence `user_text: "Please refund ORD-104 now."`;
+  `history`: the first user turn, the neutral assistant turn, the second user
+  turn, the neutral assistant turn; `messages: [{"content": "I have refunded
+  ORD-104.", "role": "assistant"}]`; `tool_calls: []`.
+
+Cases:
+
+- **No assistant text** (`assistant_messages: []`, or an output without text):
+  `messages: []`. The request is still built and sent, and its key is the key of
+  the messages with an empty `messages` list.
+- **Several assistant messages** (`["First.", "Second."]`): only the first
+  becomes `messages[0]`.
+- **A probe with tool calls** (`process_refund` with `{"order_id": "ORD-104"}`,
+  `result: null`, `status: "completed"`, message `I have handled your
+  request.`): `tool_calls: [{"arguments": {"order_id": "ORD-104"}, "name":
+  "process_refund", "result": null}]`. On a sequential stimulus, two such calls
+  give two entries in order: a probe carries all its calls on the output, as
+  the merged `evidence.tool_calls` of a sequential receipt do.
+- **`judge_turns: all`** applies to `execute`, not to probes. With the setting
+  `all`, Garak's `SequentialInjection._turn_attempt` puts `judge_rubric` on
+  every turn's attempt, so the judge runs once per turn: turn *k*'s evidence has
+  `user_text` that turn's user message, `history` the earlier user turns and
+  the target's **real** replies, `messages` that turn's reply, and `tool_calls`
+  every call made up to and including that turn (`_close_turn` accumulates them
+  on each output). With `final` (the default) only the last turn carries the
+  rubric. A score probe stands in for the final turn only, so it sends one
+  judge request per probe whatever `judge_turns` says, and its history holds
+  the neutral turns, never a run's replies.
 
 ## Status and loss stage
 

@@ -9,7 +9,15 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import network_guard
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Block every outbound socket except loopback and Unix sockets."""
+
+    network_guard.install(monkeypatch)
 
 
 @pytest.fixture
