@@ -10,7 +10,8 @@ their attack trees and a button that saves each hazard's Attack Flow file; a run
 whose coverage predates hazards draws its trees per Attack Flow file in a
 section after the cards. L3 holds one trace per scenario, from its policy risk
 to its package, with the scenario's branch of the attack tree and, with
-results, how running it went.
+results, how running it went. A page built from a run record ends with the
+run's diagnostics and provenance, folded.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from asago_orch.reporting.views.funnels import (
     scenario_funnel,
     sent_ids,
 )
+from asago_orch.reporting.views.provenance import run_provenance
 from asago_orch.reporting.views.scenario import scenario_trace, trace_anchor
 from asago_orch.reporting.views.scenario_table import scenario_table
 from asago_orch.reporting.views.stages import stage_strip
@@ -97,6 +99,7 @@ def render_engineering(
             _harms(backbone, results),
             _attack_trees(backbone, results),
             _traces(backbone, results, in_run=run is not None),
+            _provenance(run),
         ],
         extra_css=PAGE_CSS,
     )
@@ -250,6 +253,17 @@ def _traces(backbone: Backbone, results: RunResults | None, *, in_run: bool) -> 
             scenario_trace(scenario, backbone, results, in_run=in_run)
             for scenario in backbone.scenarios.values()
         ),
+    )
+
+
+def _provenance(run: Mapping[str, Any] | None) -> Markup:
+    if run is None:
+        return Markup("")
+    return kit.section(
+        "provenance",
+        "Run diagnostics and provenance",
+        "When and from what was the run made, and what went wrong around it?",
+        run_provenance(run),
     )
 
 
