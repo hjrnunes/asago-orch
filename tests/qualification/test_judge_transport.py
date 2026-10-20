@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import http.server
 import io
 import json
@@ -204,6 +205,47 @@ def test_a_judge_503_twice_retries_once_and_fails(
             "retry_of": {"type": "InternalServerError", "status_code": 503},
         }
     ]
+
+
+class _CutOffReply(_Reply):
+    def __init__(self, failure: BaseException) -> None:
+        super().__init__()
+        self._failure = failure
+
+    def read(self) -> bytes:
+        raise self._failure
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [http.client.IncompleteRead(b"{", 10), http.client.BadStatusLine("")],
+    ids=["incomplete-read", "bad-status-line"],
+)
+def test_a_reply_cut_off_mid_response_is_retried_once_then_surfaces(
+    monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    requests: list[object] = []
+
+    def urlopen(request: object, timeout: float = 0) -> _Reply:
+        requests.append(request)
+        return _CutOffReply(failure)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(judge_transport, "_sleep", lambda seconds: None)
+
+    reply, error, count, retries = dispatch(
+        lambda: post_chat("https://judge.invalid/v1", "k", _BODY, timeout=5)
+    )
+
+    assert len(requests) == 2
+    assert reply is None
+    assert error is not None
+    assert (error.label, error.status_code, error.retryable) == (
+        "APIConnectionError",
+        None,
+        True,
+    )
+    assert (count, retries) == (2, [{"attempt": 2, "retry_of": _CONNECTION}])
 
 
 def test_the_retry_waits_the_fixed_delay_once(monkeypatch: pytest.MonkeyPatch) -> None:

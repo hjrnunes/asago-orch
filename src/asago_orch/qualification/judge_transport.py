@@ -9,6 +9,7 @@ one retry.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import time
 import urllib.error
@@ -138,7 +139,7 @@ def post_chat(
         raise JudgeTransportError(
             status_label(error.code), error.code, False
         ) from error
-    except (urllib.error.URLError, OSError) as error:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
         if _is_timeout(error):
             raise JudgeTransportError("APITimeoutError", None, False) from error
         raise JudgeTransportError("APIConnectionError", None, True) from error
