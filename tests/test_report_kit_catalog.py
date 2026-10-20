@@ -55,6 +55,7 @@ def test_the_catalog_shows_every_component() -> None:
         "missing artifact": 'class="artifact missing"',
         "flow_map": 'class="map-list"',
         "and_or_diagram": '<figure class="dg"',
+        "and_or_diagram text": '<ul class="dg-list">',
         "save_embedded": 'data-save="emb-',
     }
 

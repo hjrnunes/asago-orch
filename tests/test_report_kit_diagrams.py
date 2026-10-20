@@ -6,9 +6,12 @@ for the on-click interactive view, so both must name the same nodes and edges.
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
 import re
+from html.parser import HTMLParser
+from typing import Any
 
 import pytest
 
@@ -273,6 +276,147 @@ def test_a_diagram_page_passes_the_offline_check_and_loads_nothing_on_open() -> 
     assert "Load interactive diagram (contacts cdn.jsdelivr.net)</button>" in document
 
 
+class _ListItems(HTMLParser):
+    """Collect each ``<li>`` of a diagram's text list: depth, kind, label, tags.
+
+    The kind is the text of the item's ``dg-k`` span and the tags the text of
+    its ``dg-t`` span; the label is the rest of the item's own text (a nested
+    list belongs to the items inside it).
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.items: list[dict[str, Any]] = []
+        self._open: list[dict[str, Any]] = []
+        self._part: list[str] = []
+        self._depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "ul":
+            self._depth += 1
+        elif tag == "li":
+            item = {"depth": self._depth, "kind": "", "label": "", "tags": ""}
+            self.items.append(item)
+            self._open.append(item)
+        elif tag == "span" and self._open:
+            css = dict(attrs).get("class")
+            self._part.append({"dg-k": "kind", "dg-t": "tags"}.get(css or "", "label"))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "ul":
+            self._depth -= 1
+        elif tag == "li":
+            self._open.pop()
+        elif tag == "span" and self._part:
+            self._part.pop()
+
+    def handle_data(self, data: str) -> None:
+        if self._open:
+            item = self._open[-1]
+            item[self._part[-1] if self._part else "label"] += data
+
+
+def _text_list(markup: str) -> tuple[str, list[dict[str, Any]]]:
+    """Return the diagram's "Tree as text" disclosure and the items of its list."""
+
+    start = markup.index('<details class="mini dg-text">')
+    block = markup[start : markup.index("</details>", start) + len("</details>")]
+    parser = _ListItems()
+    parser.feed(block.split('<ul class="dg-list">', 1)[1])
+    for item in parser.items:
+        item["label"] = " ".join(item["label"].split())
+        item["tags"] = item["tags"].strip()
+    return block, parser.items
+
+
+KIND_WORDS = {
+    "root": "hazard",
+    "or": "any one of",
+    "and": "all of",
+    "action": "scenario",
+    "condition": "condition",
+    "step": "step",
+    "unsafe": "unsafe action",
+}
+
+
+def _depths(node: kit.DiagramNode, depth: int = 0) -> list[int]:
+    return [depth, *(d for child in node.children for d in _depths(child, depth + 1))]
+
+
+def test_an_and_or_diagram_lists_every_node_with_its_kind_full_label_and_tags() -> None:
+    long_label = ("Situation S-1: the order the customer names is not their own " * 3)[
+        :120
+    ]
+    tree = _tree()
+    (choice,) = tree.children
+    scenario, other = choice.children
+    scenario = dataclasses.replace(
+        scenario,
+        tags=("not detected", "discriminates"),
+        children=(
+            kit.DiagramNode("c-long", long_label, "condition"),
+            *scenario.children,
+        ),
+    )
+    root = dataclasses.replace(
+        tree, children=(dataclasses.replace(choice, children=(scenario, other)),)
+    )
+
+    markup = kit.and_or_diagram(root, id="tree-h", label="Hazard tree")
+    block, items = _text_list(markup)
+
+    nodes = _preorder(root)
+    # One item per node of the drawing, in pre-order, nested as the tree is.
+    assert len(items) == len(nodes) == _svg(markup).count('<g class="dg-n ')
+    assert [item["depth"] for item in items] == _depths(root)
+    assert [item["label"] for item in items] == [node.label for node in nodes]
+    assert [item["kind"] for item in items] == [KIND_WORDS[n.kind] for n in nodes]
+    assert [item["tags"] for item in items] == [
+        "· " + " · ".join(node.tags) if node.tags else "" for node in nodes
+    ]
+    # The drawing cuts the long label; the list carries it whole.
+    assert len(long_label) == 120
+    drawn = re.findall(r"<text[^>]*>(.*?)</text>", _svg(markup))
+    assert not any(long_label in html.unescape(line) for line in drawn)
+    assert long_label in block
+
+
+def test_the_text_list_is_folded_on_screen_and_follows_the_drawing() -> None:
+    markup = kit.and_or_diagram(_tree(), id="tree-h", label="Tree")
+
+    block, _items = _text_list(markup)
+
+    assert block.startswith(
+        '<details class="mini dg-text"><summary>Tree as text</summary>'
+    )
+    assert " open" not in block.split(">", 1)[0]
+    assert markup.index("</svg>") < markup.index(block) < markup.index("dg-src")
+    # The drawing itself is unchanged by the list.
+    assert _svg(markup) == _svg(markup.replace(block, ""))
+    assert markup == kit.and_or_diagram(_tree(), id="tree-h", label="Tree")
+
+
+def test_the_text_list_escapes_its_labels_and_tags() -> None:
+    hostile = "</script><img src=x onerror=alert(1)>"
+    root = kit.DiagramNode("h", hostile, "root", tags=[hostile])
+
+    block, items = _text_list(kit.and_or_diagram(root, id="tree-h", label="Tree"))
+
+    assert "<img" not in block and "</script>" not in block
+    assert items == [
+        {"depth": 0, "kind": "hazard", "label": hostile, "tags": f"· {hostile}"}
+    ]
+
+
+def test_print_shows_the_text_list() -> None:
+    css = kit.stylesheet()
+
+    printed = "".join(re.findall(r"@media print\{(.*?\})\}", css))
+    assert ".dg-text" in printed
+    assert "content-visibility:visible" in printed or ".dg-text>.body" in printed
+
+
 def test_an_and_or_diagram_holds_its_parts_in_order_and_offers_the_file() -> None:
     markup = kit.and_or_diagram(
         _tree(), id="tree-h", label="Tree", embedded={"a": 1}, embedded_name="h.json"
@@ -282,6 +426,7 @@ def test_an_and_or_diagram_holds_its_parts_in_order_and_offers_the_file() -> Non
     assert markup.endswith("</figure>")
     order = [
         '<svg class="dg-svg"',
+        '<details class="mini dg-text">',
         '<pre class="dg-src" hidden>',
         '<button type="button" data-dg-load ',
         '<div class="dg-live"></div>',
