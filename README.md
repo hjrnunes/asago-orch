@@ -242,11 +242,12 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
 - `results.json` (`asago-orch-report-results-v1`) holds the values that need
   orch's own logic: per scenario the execution status, detector outcome,
-  violation class, judge verdict, attempts, and the operations the route
-  watched and the assistant attempted, the twin pairing, and the recovery
-  counts. The pages render it and compute nothing from
-  it. Everything they show from it is labelled "Results from the current
-  orchestration (preliminary)".
+  violation class, judge verdict, attempts, the tool whose receipt it reads,
+  and the operations the route watched and the assistant attempted, the twin
+  pairing, and the recovery counts. The pages render it and compute nothing
+  from it. A test that ran more than once shows its worst attempt on both
+  pages; the engineering page lists every attempt. Everything they show from it
+  is labelled "Results from the current orchestration (preliminary)".
 
 Each page is one self-contained HTML file: it opens from disk, loads nothing
 remote, and can be sent alone. A button on a diagram loads the interactive

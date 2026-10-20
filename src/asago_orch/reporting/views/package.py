@@ -31,6 +31,17 @@ CLAIMS = {"command_attempt": "tool call", "reply": "reply"}
 DELIVERIES = {"planted_item": "planted item", "direct_user_message": "direct message"}
 NO_CHECK = "The test has no check that decides."
 NO_MESSAGE = "No message is recorded for this test."
+# A literal comparison's operator, in an end user's words.
+OPERATOR_WORDS = {
+    "eq": "equal to",
+    "ne": "other than",
+    "gt": "greater than",
+    "ge": "at least",
+    "lt": "less than",
+    "le": "at most",
+    "in": "one of",
+    "not_in": "none of",
+}
 _SLOT = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}")
 
 
@@ -72,10 +83,12 @@ def _comparison_text(comparison: Mapping[str, Any], developer: bool) -> str:
     if kind == "called":
         return f"calls {operation}"
     left, right = _mapping(comparison.get("left")), _mapping(comparison.get("right"))
-    if kind == "value" and right.get("source") == "literal":
+    argument, op = _text(left.get("argument")), _text(comparison.get("op"))
+    words = op if developer else OPERATOR_WORDS.get(op)
+    if kind == "value" and right.get("source") == "literal" and argument and words:
         return (
-            f"calls {left.get('operation')} with {left.get('argument')} "
-            f"{comparison.get('op')} {json.dumps(right.get('value'))}"
+            f"calls {left.get('operation')} with {argument} "
+            f"{words} {json.dumps(right.get('value'))}"
         )
     if not developer:
         return _plain_fallback(comparison)
