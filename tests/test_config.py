@@ -833,6 +833,18 @@ def test_environment_override_changes_the_path(
     assert loaded.repository("producer").package == "p"
 
 
+def test_repository_keeps_the_name_of_its_path_override_variable(
+    tmp_path: Path,
+) -> None:
+    body = MINIMAL.replace(
+        "    package: p\n    path: ../p\n",
+        "    package: p\n    path: ../p\n    path_env: ASAGO_ORCH_TEST_PRODUCER\n",
+    )
+    loaded = load_config(_write(tmp_path, body), {})
+    assert loaded.repository("producer").path_env == "ASAGO_ORCH_TEST_PRODUCER"
+    assert loaded.repository("consumer").path_env is None
+
+
 def test_explicit_overrides_replace_the_process_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

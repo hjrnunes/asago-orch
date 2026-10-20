@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 import pytest
-import yaml
 
 from asago_orch.config import ProjectsConfig
 
@@ -31,21 +30,10 @@ def skip_unless_present(config: ProjectsConfig, keys: Iterable[str]) -> None:
     ]
     if not missing:
         return
-    path_envs = override_variables(config)
     pytest.skip(
         "; ".join(
             f"{repository.key} checkout absent at {repository.path} "
-            f"(set {path_envs.get(repository.key) or 'no path_env'} to override)"
+            f"(set {repository.path_env or 'no path_env'} to override)"
             for repository in missing
         )
     )
-
-
-def override_variables(config: ProjectsConfig) -> dict[str, str | None]:
-    """Map each repository key to its ``path_env`` in the configuration file."""
-
-    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
-    return {
-        key: entry.get("path_env")
-        for key, entry in (document.get("repositories") or {}).items()
-    }
