@@ -486,7 +486,10 @@ def attack_flow_bundle(
             "attack-action",
             ident("attack-action", sid),
             name=f"{sid}: {scenario.title}",
-            description=f"Kind: attack (adversarial). Failure: {scenario.title}.",
+            description=(
+                "Kind: attack (adversarial). Deduplication: canonical. Unsafe "
+                f"control action: {scenario.unsafe}. Failure: {scenario.title}."
+            ),
             effect_refs=[choice["id"]],
         )
         tree.append(action)
@@ -521,7 +524,10 @@ def attack_flow_bundle(
                 "attack-action",
                 ident("attack-action", sid, "unsafe"),
                 name=f"{sid} unsafe control action: {scenario.unsafe}",
-                description=f"{scenario.unsafe}.",
+                description=(
+                    f"{scenario.unsafe}. Violates SC-1: The assistant must act only "
+                    "on the authenticated customer's own records."
+                ),
             )
         )
         for current, following in zip(chain, chain[1:], strict=False):

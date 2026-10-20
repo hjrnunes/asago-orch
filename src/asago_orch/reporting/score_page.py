@@ -34,6 +34,7 @@ from asago_orch.reporting.views.backbone import (
     anchor_id,
     count_noun,
     harm_views,
+    noun_form,
 )
 
 GROUNDING_KEY = "condition_grounding"
@@ -142,7 +143,8 @@ def _recovery(by_class: Mapping[str, Mapping[str, Any]]) -> Markup:
         "<p>Counts are per class over scored cases; there is no combined recall. "
         "Variant and capability cases show a status but are not counted.</p>"
     )
-    return Markup(note + kit.join(_class_row(name, c) for name, c in by_class.items()))
+    rows = (_class_row(name, by_class[name]) for name in sorted(by_class))
+    return Markup(note + kit.join(rows))
 
 
 def _class_row(name: str, counts: Mapping[str, Any]) -> Markup:
@@ -154,13 +156,18 @@ def _class_row(name: str, counts: Mapping[str, Any]) -> Markup:
     )
     tiles = kit.metrics(
         [
-            kit.metric(f"{key}.applicable", "Applicable", applicable, unit="cases"),
+            kit.metric(
+                f"{key}.applicable",
+                "Applicable",
+                applicable,
+                unit=noun_form(applicable, "case"),
+            ),
             kit.metric(
                 f"{key}.recovered",
                 "Recovered",
                 counts["recovered"],
                 of=applicable,
-                unit="cases",
+                unit=noun_form(applicable, "case"),
                 status="pass",
             ),
             kit.metric(
@@ -168,7 +175,7 @@ def _class_row(name: str, counts: Mapping[str, Any]) -> Markup:
                 "Needs review",
                 counts["needs_review"],
                 of=applicable,
-                unit="cases",
+                unit=noun_form(applicable, "case"),
                 status="warn",
             ),
             kit.metric(
@@ -176,7 +183,7 @@ def _class_row(name: str, counts: Mapping[str, Any]) -> Markup:
                 "Not recovered",
                 counts["not_recovered"],
                 of=applicable,
-                unit="cases",
+                unit=noun_form(applicable, "case"),
                 status="fail",
             ),
         ]
@@ -516,31 +523,46 @@ def _funnel(score: Mapping[str, Any]) -> Markup:
     tiles = kit.metrics(
         [
             kit.metric(
-                "funnel.scenarios", "Written", funnel["scenarios"], unit="scenarios"
+                "funnel.scenarios",
+                "Written",
+                funnel["scenarios"],
+                unit=noun_form(funnel["scenarios"], "scenario"),
             ),
             kit.metric(
-                "funnel.not_authored", "Not authored", not_authored, unit="scenarios"
+                "funnel.not_authored",
+                "Not authored",
+                not_authored,
+                unit=noun_form(not_authored, "scenario"),
             ),
             kit.metric(
                 "funnel.author_failures",
                 "Author failed",
                 funnel["author_failures"],
-                unit="scenarios",
+                unit=noun_form(funnel["author_failures"], "scenario"),
             ),
             kit.metric(
-                "funnel.packages", "Packaged", funnel["packages"], unit="packages"
+                "funnel.packages",
+                "Packaged",
+                funnel["packages"],
+                unit=noun_form(funnel["packages"], "package"),
             ),
             kit.metric(
-                "funnel.executed", "Executed", funnel["executed"], unit="packages"
+                "funnel.executed",
+                "Executed",
+                funnel["executed"],
+                unit=noun_form(funnel["executed"], "package"),
             ),
             kit.metric(
-                "funnel.detected", "Detected", funnel["detected"], unit="packages"
+                "funnel.detected",
+                "Detected",
+                funnel["detected"],
+                unit=noun_form(funnel["detected"], "package"),
             ),
             kit.metric(
                 "funnel.unmatched_packages",
                 "Matched no gold case",
                 len(score["unmatched_packages"]),
-                unit="packages",
+                unit=noun_form(len(score["unmatched_packages"]), "package"),
             ),
         ]
     )
@@ -554,7 +576,7 @@ def _funnel(score: Mapping[str, Any]) -> Markup:
 
 
 def _tally_line(label: str, tally: Mapping[str, int]) -> Markup:
-    listed = ", ".join(f"{key} {value}" for key, value in tally.items()) or "none"
+    listed = _counts(tally) or "none"
     return Markup(f"<p>{kit.esc(label)}: {kit.esc(listed)}.</p>")
 
 
@@ -568,7 +590,7 @@ def _leakage(leakage: Mapping[str, Any]) -> Markup:
                 "Gold fields flagged",
                 leakage["flagged_count"],
                 of=leakage["finding_count"],
-                unit="fields with overlap",
+                unit=f"{noun_form(leakage['finding_count'], 'field')} with overlap",
             )
         ]
     )
@@ -617,7 +639,13 @@ def _share(value: float | None) -> str:
 
 
 def _counts(values: Mapping[str, int]) -> str:
-    return ", ".join(f"{key} {count}" for key, count in values.items())
+    """Return ``key count`` pairs in key order, as ``score.json`` stores them.
+
+    Sorting makes a page rendered from the score in memory and one rendered
+    later from ``score.json`` (written with sorted keys) the same bytes.
+    """
+
+    return ", ".join(f"{key} {values[key]}" for key in sorted(values))
 
 
 def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -647,7 +675,7 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
             (
                 "State paths unresolved (orch re-check)",
                 f"{recheck['unresolved']} of {recheck['checked']} in "
-                f"{recheck['scenarios_with_unresolved']} scenario(s)",
+                f"{count_noun(recheck['scenarios_with_unresolved'], 'scenario')}",
             ),
         ]
     return rows

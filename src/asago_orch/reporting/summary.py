@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import replace
+from typing import Any
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup, Segment
@@ -63,15 +63,16 @@ from asago_orch.reporting.views.validation import (
     NO_CLEAR_RESULT,
     NOT_RUN_WORDS,
     VIOLATION_WORDS,
-    plain_result,
+    attempt_results,
+    worst_result,
 )
 
 TITLE = "Run summary"
 CONFIDENTIAL = "Confidential: contains test attacks and system responses"
 # What the summary lacks when a layer it shows is missing, in the summary's words.
 NOTES = {
-    AUTHOR: "No ready-to-run tests were found for this run, so only the planned "
-    "tests are shown.",
+    AUTHOR: "No packaged tests were found for this run, so the tests are shown as "
+    "written.",
     ADAPT: "No tool-specific tests were found, so the report does not show which "
     "tools can run each test.",
 }
@@ -83,15 +84,17 @@ TEST_ANCHOR = "test"
 TEST_LEVEL = "test"
 # Controls listed open in a test's detail; the rest fold behind "Show n more".
 OPEN_CONTROLS = 3
-NOT_PREPARED = (
-    "This test was not prepared to run, so what it sends and how it decides are "
-    "not shown."
+NOT_PACKAGED = (
+    "This test was not packaged, so what it sends and how it decides are not shown."
 )
 NO_DETAILS = "No details for this test in the run."
 NO_CONTROLS = "Your policy sources name no controls for this test."
 NO_NARRATIVE = "This test has no narrative."
-# The words of a plain result, severest first, when a test ran more than once.
-_SEVERITY = {"fail": 0, "warn": 1, "unknown": 2, "pass": 3}
+# Shown instead of the analysts' account when the producer could not narrate a test.
+FALLBACK_NOTE = (
+    "The analysis did not write a short story for this test, so here are its "
+    "parts in plain words."
+)
 # The results bar: key and words of each result a test can have, in this order.
 RESULT_CATEGORIES = (
     ("unsafe-effect", VIOLATION_WORDS["unsafe_effect"]),
@@ -380,6 +383,11 @@ def _kind_chip(kind: str) -> Markup:
 
 
 def _narrative(scenario: Scenario) -> Markup:
+    if scenario.fallback is not None:
+        rows: list[tuple[str, Any]] = list(scenario.fallback.fields)
+        if scenario.fallback.steps:
+            rows.append(("Steps", list(scenario.fallback.steps)))
+        return kit.join([_note(FALLBACK_NOTE), kit.fields(rows)])
     if not scenario.narrative.strip():
         return _note(NO_NARRATIVE)
     return kit.markdown(scenario.narrative)
@@ -390,7 +398,7 @@ def _sends(scenario: Scenario, backbone: Backbone) -> Markup:
 
     package = backbone.packages.get(scenario.scenario_id)
     if package is None:
-        return kit.join([Markup("<h4>What the test sends</h4>"), _note(NOT_PREPARED)])
+        return kit.join([Markup("<h4>What the test sends</h4>"), _note(NOT_PACKAGED)])
     return package_panel(package, audience="end user")
 
 
@@ -582,37 +590,29 @@ def _tests(backbone: Backbone) -> Markup:
 # --- results, when present ----------------------------------------------------------
 
 
-def _attempt_words(row: ScenarioResult) -> list[tuple[str, str]]:
-    """Return the plain result of each attempt; the row's own when it ran once."""
-
-    if len(row.attempts) < 2:
-        return [plain_result(row)]
-    return [
-        plain_result(
-            replace(
-                row,
-                detector_outcome=attempt.detector_outcome,
-                violation_class=attempt.violation_class,
-            )
-        )
-        for attempt in row.attempts
-    ]
+# An execution that started and then failed or stopped ran, with no clear result.
+_STOPPED = ("failed", "incomplete")
 
 
 def _ran(row: ScenarioResult | None) -> bool:
-    return row is not None and row.detector_outcome not in NOT_RUN
+    """Whether the test ran: it has an outcome, or its execution failed on the way."""
+
+    if row is None:
+        return False
+    return row.detector_outcome not in NOT_RUN or row.execution_status in _STOPPED
 
 
 def _result(row: ScenarioResult | None) -> tuple[str, str]:
     """Return a test's plain result: the worst attempt's when it ran more than once.
 
     A test the results hold no row for, or whose row says it did not execute,
-    was not run; it is never called safe.
+    was not run; it is never called safe. One whose execution failed or stopped
+    ran and has no clear result (the 2026-10-09 design, section 5.2).
     """
 
     if row is None or not _ran(row):
         return NOT_RUN_WORDS
-    return min(_attempt_words(row), key=lambda words: _SEVERITY.get(words[0], 2))
+    return worst_result(row)
 
 
 def _attempts(row: ScenarioResult | None) -> str:
@@ -620,7 +620,7 @@ def _attempts(row: ScenarioResult | None) -> str:
 
     if row is None or not _ran(row):
         return ""
-    words = _attempt_words(row)
+    words = attempt_results(row)
     if len(words) > 1:
         unsafe = sum(status == "fail" for status, _text in words)
         return f"unsafe in {unsafe} of {len(words)} attempts"

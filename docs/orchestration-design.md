@@ -527,6 +527,20 @@ capability gaps, and executions.
   every file that holds the scenario, without deriving a hazard-to-loss link.
   Each diagram carries its tree as text too (every label whole), folded on
   screen and shown in print. The consumer reads none of these files.
+- `generate/output/narratives.json` (`scenario-narratives-v1`, a producer file,
+  not a contract) marks each scenario whose model narration was rejected
+  (`source: fallback`). The handoff then carries the producer's code-built
+  account, written for analysts and full of analysis identifiers, so the
+  summary shows the file's plain write-up instead (its `Misuser`, `Fails if`,
+  `Worst case`, `Safe outcome` and `Rules` lines, and the step words). The
+  engineering trace keeps the handoff's narrative and says it fell back. A
+  missing file, or one of another schema, leaves every narrative as written.
+- An optional file that exists but cannot be read (bad JSON or YAML, not
+  UTF-8, no permission) reads as absent, and the engineering report's overview
+  names it in a warning, so a corrupt receipt or summary never drops out of the
+  counts unseen. An absent file raises no warning. `score.html` lists counts
+  in key order, so a page rendered from the score in memory and one rendered
+  later from `score.json` (written with sorted keys) are the same bytes.
 - Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
   the author and adapt output. The module never opens orch's `receipt.json`,
   `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`
@@ -541,7 +555,7 @@ keys:
 | Key | Content |
 | --- | --- |
 | `schema`, `run_id`, `target`, `tool` | Identity. `tool` joins several tools in recorded order. |
-| `scenarios` | One entry per package `execute` left a receipt for: `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
+| `scenarios` | One entry per package `execute` left a receipt for: `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, `tool` (the id of the tool the execution receipt names, `null` when it names none; the engineering funnels count a scenario as executed only under that tool), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
 | `twin` | `null`, or `{twin_run, pairs}` with the pairing cell, reasons, and the twin's outcome, violation class, and execution status per scenario. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
 

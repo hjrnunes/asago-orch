@@ -22,6 +22,7 @@ def package(
     user_text: str | None = "refund order 7",
     failure: str | None = None,
     receipt: bool = True,
+    tool: str | None = None,
 ) -> dict[str, Any]:
     """Return the spec of one package directory."""
 
@@ -36,6 +37,7 @@ def package(
         "user_text": user_text,
         "failure": failure,
         "receipt": receipt,
+        "tool": tool,
     }
 
 
@@ -49,12 +51,15 @@ def _execution_receipt(spec: dict[str, Any]) -> dict[str, Any]:
     }
     if spec["verdict"] is not None:
         attempt["judge"] = {"verdict": spec["verdict"], "reason": "r"}
-    return {
+    document: dict[str, Any] = {
         "execution_status": spec["status"],
         "incomplete_reason": spec["failure"],
         "package": {"digest": spec["digest"]},
         "attempts": [attempt],
     }
+    if spec.get("tool") is not None:
+        document["tool"] = {"id": spec["tool"], "revision": None}
+    return document
 
 
 def _write(path: Path, document: Any) -> None:

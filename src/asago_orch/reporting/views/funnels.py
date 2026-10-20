@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Drop, FunnelStep, Markup
@@ -236,10 +236,33 @@ def _kind_funnels(
             ScenarioFunnel(
                 f"{key}-{_slug(tool)}" if several else key,
                 f"{label} · {tool_name(tool)}" if several else label,
-                [*steps, adapted, *_executed(results, ids)],
+                [*steps, adapted, *_executed(_for_tool(results, tool, several), ids)],
             )
         )
     return found
+
+
+def _for_tool(
+    results: RunResults | None, tool: str, several: bool
+) -> RunResults | None:
+    """Return the part of *results* that *tool* produced, or None if it ran nothing.
+
+    A row names the tool whose receipt it reads. A row from a file that
+    predates that field belongs to the run's tool when the run had one tool;
+    with several, it is nobody's, since nothing says which tool wrote it.
+    """
+
+    if results is None:
+        return None
+    rows = {
+        sid: row
+        for sid, row in results.scenarios.items()
+        if row.tool == tool
+        or (row.tool is None and (not several or results.tool == tool))
+    }
+    if not rows and several:
+        return None
+    return replace(results, scenarios=rows)
 
 
 def _head(

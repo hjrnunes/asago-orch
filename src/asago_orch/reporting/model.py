@@ -69,12 +69,26 @@ class Hazard:
 
 
 @dataclass(frozen=True)
+class NarrationFallback:
+    """The producer's plain write-up of a scenario whose narration fell back.
+
+    *fields* are the write-up's labelled lines ("Fails if", "Worst case", ...)
+    in the producer's order; *steps* are the attack steps' words, in time order.
+    """
+
+    fields: tuple[tuple[str, str], ...]
+    steps: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Scenario:
     """One scenario handoff (v5), with the handoff itself in *handoff*.
 
     *title* is the Gherkin scenario name. *gherkin_text* is the ``.feature``
     file when the producer wrote one, else the text composed from the handoff.
-    *deduplication* is the handoff's deduplication status.
+    *deduplication* is the handoff's deduplication status. *fallback* is set
+    when the model's narration was rejected: the handoff's narrative is then
+    the producer's code-built account, written for analysts.
     """
 
     scenario_id: str
@@ -85,6 +99,7 @@ class Scenario:
     deduplication: str | None
     documented_operations: tuple[str, ...]
     handoff: Mapping[str, Any]
+    fallback: NarrationFallback | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +185,8 @@ class Backbone:
     ``.json``; use :meth:`attack_flow` to look one up by hazard id.
     *stage_summaries* holds each stage's ``stage-summary.json`` as parsed, keyed
     by the stage it names; a stage without a readable summary has no entry.
+    *unreadable* names each optional file that exists but could not be read
+    (read as absent), relative to the directory that holds the inputs.
     """
 
     coverage_version: str
@@ -186,6 +203,7 @@ class Backbone:
     executions: Mapping[str, Execution]
     attack_flows: Mapping[str, Mapping[str, Any]]
     stage_summaries: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    unreadable: tuple[str, ...] = ()
 
     @property
     def has_hazards(self) -> bool:

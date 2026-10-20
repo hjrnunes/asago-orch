@@ -90,6 +90,13 @@ def _muted(text: str) -> Markup:
     return Markup(f'<span class="muted">{kit.esc(text)}</span>')
 
 
+FALLBACK_NOTE = (
+    "The model's narration was rejected, so this is the producer's code-built "
+    "account (narratives.json: source fallback). The summary shows the plain "
+    "write-up instead."
+)
+
+
 def _note(text: str) -> Markup:
     return Markup(f'<p class="muted small">{kit.esc(text)}</p>')
 
@@ -390,6 +397,8 @@ def _lineage(scenario: Scenario, backbone: Backbone) -> Markup:
 def _narrative(scenario: Scenario) -> Markup:
     if not scenario.narrative.strip():
         return _note("This scenario has no narrative.")
+    if scenario.fallback is not None:
+        return kit.join([_note(FALLBACK_NOTE), kit.markdown(scenario.narrative)])
     return kit.markdown(scenario.narrative)
 
 

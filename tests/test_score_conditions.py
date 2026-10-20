@@ -281,10 +281,10 @@ def test_markdown_renders_v2_and_v1_sections(tmp_path: Path) -> None:
     assert "| With discriminating condition | 1 (50%) |" in v2
     assert "| Record selection | observed 1, unavailable 0 |" in v2
     assert (
-        "| Condition check | satisfied 1, not_checkable 0, violated 0, missing 1 |"
+        "| Condition check | missing 1, not_checkable 0, satisfied 1, violated 0 |"
         in v2
     )
-    assert "| State paths unresolved (orch re-check) | 0 of 4 in 0 scenario(s) |" in v2
+    assert "| State paths unresolved (orch re-check) | 0 of 4 in 0 scenarios |" in v2
 
     v1 = render_markdown(
         _report(

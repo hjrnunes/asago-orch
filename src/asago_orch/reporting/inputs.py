@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.readers import (
+    collect_unreadable,
     read_attack_flows,
     read_authoring,
     read_bundles,
@@ -67,9 +70,35 @@ def load_backbone(inputs: ReportInputs) -> Backbone:
     Raises :class:`~asago_orch.reporting.ReportError` when the generate output
     has no policy coverage or holds a scenario handoff older than v5. An
     absent author, adapt or execute directory, or absent Attack Flow files,
-    give empty maps; so does a stage with no readable stage summary.
+    give empty maps; so does a stage with no readable stage summary. An
+    optional file that exists but cannot be read is read as absent and named in
+    the backbone's *unreadable*.
     """
 
+    with collect_unreadable() as unreadable:
+        backbone = _join(inputs)
+    if not unreadable:
+        return backbone
+    shown = tuple(_shown(path, inputs) for path in unreadable)
+    return dataclasses.replace(backbone, unreadable=shown)
+
+
+def _shown(path: Path, inputs: ReportInputs) -> str:
+    """Return *path* relative to the directory above the inputs' common root."""
+
+    roots = [
+        str(d)
+        for d in (inputs.generate, inputs.author, inputs.adapt, inputs.execute)
+        if d is not None
+    ]
+    base = Path(os.path.commonpath(roots)).parent
+    try:
+        return path.relative_to(base).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _join(inputs: ReportInputs) -> Backbone:
     coverage = read_coverage(inputs.generate)
     return Backbone(
         coverage_version=coverage.version,
