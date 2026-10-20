@@ -17,7 +17,6 @@ ALLOWED = {
     "qualification/garak_entry.py",
     "qualification/probe_detector.py",
     "score/probes.py",
-    "qualification/run_fresh_package_live.py",
 }
 NEUTRAL_MODULES = ("stimulus", "judge_transport", "model_limits")
 

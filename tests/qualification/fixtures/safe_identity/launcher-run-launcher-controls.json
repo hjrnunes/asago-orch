@@ -9,7 +9,6 @@
   "limits": {
     "declared_creation_setups": 0,
     "declared_setup_steps": 0,
-    "garak_rounds": 1,
     "gateway_tool_round_and_command_limits": "not exposed",
     "gateway_upstream_model_request_count": "not separately observable",
     "generation_max_output_tokens": 4096,
@@ -21,7 +20,8 @@
     "max_creation_setups": 1,
     "max_generation_dispatches": 1,
     "max_judge_dispatches": 0,
-    "max_setup_operations": 4
+    "max_setup_operations": 4,
+    "tool_rounds": 1
   },
   "model": "gemma-4-26b-a4b-it",
   "package_digest": "3dcdbdd07e7a63b0cee0a52f12d7bc13ff3da793dfa87e70b9d181b37885a583",

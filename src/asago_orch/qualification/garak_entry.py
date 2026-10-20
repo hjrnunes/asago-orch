@@ -47,6 +47,14 @@ GARAK_LOG = "garak.log"
 GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
 
 
+class GarakRunFailed(ToolRunFailed):
+    """The parsed receipt holds no completed run; its reason says why."""
+
+    def __init__(self, reason: str | None, error_type: str | None) -> None:
+        super().__init__(reason, error_type)
+        self.args = (f"Garak run did not complete: {reason}",)
+
+
 @dataclass(frozen=True)
 class GarakEntry(BundleEntry):
     """The adapter and Garak interpreter one package run uses."""
@@ -54,6 +62,12 @@ class GarakEntry(BundleEntry):
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
     identity = ToolIdentity("garak")
     adapter_name: ClassVar[str] = ADAPTER
+    run_failed: ClassVar[type[ToolRunFailed]] = GarakRunFailed
+
+    def capture_names(self) -> tuple[str, ...]:
+        """Return the files Garak's run capture leaves beside the bundle."""
+
+        return (GARAK_STDOUT, GARAK_STDERR, GARAK_STATUS, GARAK_LOG)
 
     def phases(self) -> list[Phase]:
         """Return the one ``run`` phase: the bundle's entrypoint, built first."""
@@ -128,14 +142,6 @@ def _garak_entry(context: EntryContext) -> GarakEntry:
 
 
 register_entry("garak", _garak_entry)
-
-
-class GarakRunFailed(ToolRunFailed):
-    """The parsed receipt holds no completed run; its reason says why."""
-
-    def __init__(self, reason: str | None, error_type: str | None) -> None:
-        super().__init__(reason, error_type)
-        self.args = (f"Garak run did not complete: {reason}",)
 
 
 __all__ = [

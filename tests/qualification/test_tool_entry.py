@@ -24,6 +24,7 @@ from asago_orch.qualification.tool_entry import (
     make_entry,
     register_entry,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 
 def _phase(name: str = "run", **fields: Any) -> Phase:
@@ -42,10 +43,14 @@ class _Entry:
     """A one-shot entry that satisfies the protocol."""
 
     identity: ToolIdentity = ToolIdentity("fake")
+    run_failed: Any = ToolRunFailed
     run_phases: Sequence[Phase] = field(default_factory=lambda: (_phase(),))
     files: Sequence[tool_entry.FileNative] = (tool_entry.FileNative(("out.json",)),)
     receipt: Mapping[str, Any] = field(default_factory=lambda: dict(VALID_RECEIPT))
     value_names: Any = field(default_factory=lambda: ["model"])
+
+    def capture_names(self) -> Sequence[str]:
+        return ("run-stdout.bin",)
 
     def requires(self, package: Path) -> Any:
         return self.value_names

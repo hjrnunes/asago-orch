@@ -14,10 +14,15 @@ from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     register_entry,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 
 class _FakeEntry:
     identity = ToolIdentity("fake")
+    run_failed = ToolRunFailed
+
+    def capture_names(self) -> Sequence[str]:
+        return ()
 
     def requires(self, package: Path) -> Sequence[str]:
         return []

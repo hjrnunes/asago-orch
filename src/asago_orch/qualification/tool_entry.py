@@ -12,7 +12,8 @@ Native output is read from files the ``run`` phase writes under the bundle;
 an entry declares them with ``FileNative``. ``parse`` runs offline.
 
 ``phases()`` reads the concrete bundle's manifest, so call ``build`` first.
-This module imports nothing from orch, so any layer can import it.
+This module imports nothing from orch at run time (``ToolRunFailed`` is a
+type-checking import), so any layer can import it.
 """
 
 from __future__ import annotations
@@ -21,7 +22,10 @@ import importlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from .tool_evidence import ToolRunFailed
 
 PHASE_SERVE = "serve"
 PHASE_RUN = "run"
@@ -85,6 +89,8 @@ class ToolIdentity:
 @runtime_checkable
 class ToolEntry(Protocol):
     identity: ToolIdentity
+    # What the launcher raises when the tool's run or its evidence fails.
+    run_failed: type[ToolRunFailed]
 
     def requires(self, package: Path) -> Sequence[str]:
         """Return the value names the package's template requires.
@@ -99,6 +105,10 @@ class ToolEntry(Protocol):
 
     def phases(self) -> Sequence[Phase]:
         """Return the processes to run, ending in the ``run`` phase."""
+        ...
+
+    def capture_names(self) -> Sequence[str]:
+        """Return the file names the ``run`` phase's capture leaves in ``work``."""
         ...
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
