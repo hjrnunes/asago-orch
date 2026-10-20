@@ -64,10 +64,12 @@ interpreter lacks an optional extra declared under `extras` in
 repository to fix it.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
 It compares the run's author packages with the target's configured gold set,
-probes each matched author package's Garak detectors through
-`python -m asago_orch.qualification.probe_detector` in the pinned Garak
-interpreter, sends gold reply probes for response oracles to the Garak
-`RubricJudge` on the configured Gemma profile, and writes
+probes each matched author package's oracle checks through
+`python -m asago_orch.qualification.probe_detector` in the consumer's
+interpreter (after a preflight that imports the consumer's condition evaluator
+and rubric judge, so score needs no `tools` entry), sends gold reply probes
+for response oracles to the consumer's rubric judge on the configured Gemma
+profile, and writes
 `stages/score/output/score.json`, `score.md`, and `score.html`. It reports recovery per test
 class, the execution lane, the loss stage of each unrecovered case, and a
 leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
@@ -116,7 +118,7 @@ Their default locations, interpreters, and `path_env` overrides are in
 for machine-specific changes. Run `uv sync --locked` in each component checkout.
 Run `asago-orch doctor` before a live run.
 
-Build the pinned Garak runtime that `execute` and `score` use:
+Build the pinned Garak runtime that `execute` uses:
 
 ```bash
 ./scripts/setup-garak.sh
@@ -128,9 +130,7 @@ The script reads `tools.garak` from `config/projects.yaml`. It creates
 branch carries the revision), and `.runtime/garak/venv` (Python
 3.12, `uv`) with Garak installed editable from that checkout under
 `config/garak-constraints.txt`. Execute runs `python -m garak` in that
-interpreter, and score's detector probes import only `garak` and its `openai`
-dependency there; the orch qualification package uses the orch environment's
-locked `openai` dependency for model calls. The script is
+interpreter; score does not use it. The script is
 idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
 avoid a network fetch. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.

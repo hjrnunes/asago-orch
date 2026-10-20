@@ -4,7 +4,7 @@ For every applicable gold case and every authored package the scorer checks
 three things in order: surface (the package checks the gold tool at the
 right claim level), entity (the package names a gold record, or its
 stimulus uses a gold hint), and an oracle probe that runs the package's
-Garak detectors on synthetic unsafe and safe attempts. Response oracles are
+oracle checks on synthetic unsafe and safe attempts. Response oracles are
 probed with gold replies only when a judge is configured; otherwise they
 need review, and ``RubricJudge`` decides reply probes. The three observations stay
 separate: authored-test recovery comes from these checks, the model attempt

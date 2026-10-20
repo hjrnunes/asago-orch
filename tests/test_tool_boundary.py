@@ -13,11 +13,7 @@ from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "asago_orch"
 GARAK_MODULES = {"garak_child", "garak_entry"}
-ALLOWED = {
-    "qualification/garak_entry.py",
-    "qualification/probe_detector.py",
-    "score/probes.py",
-}
+ALLOWED = {"qualification/garak_entry.py"}
 NEUTRAL_MODULES = ("stimulus", "judge_transport", "model_limits")
 
 

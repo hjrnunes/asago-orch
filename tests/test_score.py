@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,7 @@ from asago_orch.score.probes import (
     NEUTRAL_MESSAGE,
     REQUEST_SCHEMA,
     RESULT_SCHEMA,
+    JudgeAccess,
     Probe,
     ProbeCommand,
     ProbeRun,
@@ -1601,13 +1604,11 @@ def test_fill_arguments_types() -> None:
 
 def _command(tmp_path: Path) -> ProbeCommand:
     return ProbeCommand(
-        python=Path("/garak/venv/bin/python"),
+        python=Path("/consumer/venv/bin/python"),
         launcher="asago_orch.qualification.probe_detector",
         cwd=tmp_path,
         source_root=tmp_path / "src",
         timeout_s=30.0,
-        garak_checkout=Path("/garak/checkout"),
-        garak_revision="a" * 40,
     )
 
 
@@ -1642,17 +1643,16 @@ def test_run_probes_reads_results_and_records_errors(tmp_path: Path) -> None:
     assert ok.package_digest == "pkg"
     assert ok.driver == "ToolCallCondition"
     assert calls[0][:3] == (
-        "/garak/venv/bin/python",
+        "/consumer/venv/bin/python",
         "-m",
         "asago_orch.qualification.probe_detector",
     )
-    assert calls[0][calls[0].index("--garak-checkout") + 1] == "/garak/checkout"
-    assert calls[0][calls[0].index("--garak-revision") + 1] == "a" * 40
+    assert not any(part.startswith("--garak-") for part in calls[0])
     assert "--reply-driver" not in calls[0]
     assert "--judge-model" not in calls[0]
     assert environments[0]["PYTHONPATH"] == str(tmp_path / "src")
     assert "ASAGO_JUDGE_API_KEY" not in environments[0]
-    assert environments[0]["GARAK_LOG_FILE"] == str(tmp_path / "w0" / "garak.log")
+    assert "GARAK_LOG_FILE" not in environments[0]
     request = json.loads((tmp_path / "w0" / "probes.json").read_text(encoding="utf-8"))
     assert set(request) == {"schema", "probes"}
 
@@ -2111,7 +2111,24 @@ def _write_bundle(root: Path) -> None:
     )
 
 
-GARAK_REVISION = "b" * 40
+EVALUATOR_HASHES = {
+    "asago_artifact_generator.authoring.condition_eval": "c" * 64,
+    "asago_artifact_generator.authoring.rubric_judge": "d" * 64,
+}
+
+
+@pytest.fixture(autouse=True)
+def consumer_preflight(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, Path]]:
+    """Stand in for the import preflight; keep what it was asked to check."""
+
+    asked: list[tuple[Path, Path]] = []
+
+    def fake(interpreter: Path, cwd: Path) -> dict[str, str]:
+        asked.append((interpreter, cwd))
+        return dict(EVALUATOR_HASHES)
+
+    monkeypatch.setattr("asago_orch.run.score.preflight", fake)
+    return asked
 
 
 def _score_settings(**gold_overrides: Any) -> dict[str, Any]:
@@ -2136,11 +2153,6 @@ def _config(
         path.mkdir(exist_ok=True)
     _write_bundle(tmp_path / "data" / "targets")
     _write_gold(tmp_path / "data" / "gold")
-    garak_checkout = tmp_path / "garak" / "checkout"
-    garak_checkout.mkdir(parents=True, exist_ok=True)
-    garak_python = tmp_path / "garak" / "venv" / "bin" / "python"
-    garak_python.parent.mkdir(parents=True, exist_ok=True)
-    garak_python.write_text("", encoding="utf-8")
     stages: list[dict[str, Any]] = [
         {"id": stage_id, "owner": "orch", "mode": "in_process"}
         for stage_id in ("discover", "generate", "author", "execute")
@@ -2168,16 +2180,7 @@ def _config(
             key: {"package": key, "path": str(path), "interpreter": sys.executable}
             for key, path in paths.items()
         },
-        "tools": {
-            "garak": {
-                "repository": "https://example.invalid/garak.git",
-                "revision": GARAK_REVISION,
-                "checkout": str(garak_checkout),
-                "checkout_env": "ASAGO_ORCH_TEST_GARAK_CHECKOUT",
-                "interpreter": str(garak_python),
-                "interpreter_env": "ASAGO_ORCH_TEST_GARAK_PYTHON",
-            }
-        },
+        "tools": {},
         "stages": stages,
     }
     config_path = tmp_path / "config" / "projects.yaml"
@@ -2230,11 +2233,159 @@ def test_fingerprint_inputs_cover_every_gold_file(tmp_path: Path) -> None:
     assert inputs == {
         "gold_set": "toy",
         "gold_files": {"gold-cases.yaml": file_digest(gold_file)},
-        "garak": {
-            "revision": GARAK_REVISION,
-            "detectors": ["ToolCallCondition", "RubricJudge"],
+        "oracle_checks": {
+            "consumer": {
+                "commit": None,
+                "dirty": None,
+                "dirty_diff_sha256": None,
+            },
+            "evaluators": EVALUATOR_HASHES,
         },
     }
+
+
+def _git_commit(path: Path) -> str:
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args],
+            cwd=path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    (path / "marker.txt").write_text("x\n", encoding="utf-8")
+    git("add", "marker.txt")
+    git("commit", "-q", "-m", "init")
+    return git("rev-parse", "HEAD")
+
+
+def test_the_fingerprint_records_the_consumer_and_the_evaluator_hashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    commit = _git_commit(config.repository("consumer").path)
+    bundle = config.target_bundle(TARGET)
+
+    inputs = make_score_runner(config, bundle).fingerprint_inputs(config.stage("score"))
+
+    assert "garak" not in inputs
+    assert inputs["oracle_checks"]["consumer"] == {
+        "commit": commit,
+        "dirty": False,
+        "dirty_diff_sha256": None,
+    }
+    assert inputs["oracle_checks"]["evaluators"] == EVALUATOR_HASHES
+    (config.repository("consumer").path / "marker.txt").write_text(
+        "edited\n", encoding="utf-8"
+    )
+    dirty = make_score_runner(config, bundle).fingerprint_inputs(config.stage("score"))
+    assert dirty["oracle_checks"]["consumer"]["dirty"] is True
+    assert dirty["oracle_checks"]["consumer"]["dirty_diff_sha256"]
+
+    changed = dict(EVALUATOR_HASHES)
+    changed["asago_artifact_generator.authoring.rubric_judge"] = "e" * 64
+    monkeypatch.setattr(
+        "asago_orch.run.score.preflight", lambda interpreter, cwd: dict(changed)
+    )
+    other = make_score_runner(config, bundle).fingerprint_inputs(config.stage("score"))
+    assert other["oracle_checks"]["evaluators"] == changed
+    assert other != dirty
+
+
+def test_score_runs_probes_in_the_consumer_interpreter(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    ledger = create_run_record(config, tmp_path / "runs", "run-plan")
+    runner = make_score_runner(config, config.target_bundle(TARGET))
+
+    (planned,) = runner.plan(config.stage("score"), ledger)
+
+    argv = shlex.split(planned)
+    assert tuple(argv[:3]) == (
+        str(config.repository("consumer").interpreter),
+        "-m",
+        "asago_orch.qualification.probe_detector",
+    )
+    assert not any(part.startswith("--garak-") for part in argv)
+    assert runner.settings(config.stage("score")).probe.python == (
+        config.repository("consumer").interpreter
+    )
+
+
+def test_score_needs_no_tools_entry(
+    tmp_path: Path, consumer_preflight: list[tuple[Path, Path]]
+) -> None:
+    config = _config(tmp_path)
+    assert config.tools == {}
+    calls: list[tuple[str, ...]] = []
+    bundle = config.target_bundle(TARGET)
+    ledger = create_run_record(config, tmp_path / "runs", "run-no-tools")
+
+    result = RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "execute": _writer(_write_execute),
+            "score": make_score_runner(
+                config, bundle, command_runner=_fake_probe_runner(calls)
+            ),
+        },
+    ).execute()
+
+    assert result.succeeded[-1] == "score"
+    assert len(calls) == 1
+    consumer = config.repository("consumer")
+    assert (consumer.interpreter, config.repository("orch").path) in consumer_preflight
+
+
+def test_a_consumer_that_cannot_import_the_evaluators_fails_score_before_any_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    interpreter = config.repository("consumer").interpreter
+
+    def refuse(_interpreter: Path, _cwd: Path) -> dict[str, str]:
+        raise ConfigError(
+            f"consumer interpreter {interpreter} cannot import "
+            "asago_artifact_generator.authoring.rubric_judge: no module"
+        )
+
+    monkeypatch.setattr("asago_orch.run.score.preflight", refuse)
+    calls: list[tuple[str, ...]] = []
+    bundle = config.target_bundle(TARGET)
+    ledger = create_run_record(config, tmp_path / "runs", "run-bad-consumer")
+    runner = RunRunner(
+        config,
+        ledger,
+        target_bundle=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "execute": _writer(_write_execute),
+            "score": make_score_runner(
+                config, bundle, command_runner=_fake_probe_runner(calls)
+            ),
+        },
+    )
+
+    try:
+        result = runner.execute()
+    except ConfigError as exc:
+        message = str(exc)
+    else:
+        assert "score" not in result.succeeded
+        message = json.dumps(_stage_document(ledger, "score"))
+
+    assert calls == []
+    assert str(interpreter) in message
+    assert "asago_artifact_generator.authoring.rubric_judge" in message
 
 
 def _writer(builder):
@@ -2276,11 +2427,11 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     assert len(calls) == 1
     argv = calls[0]
     assert argv[:3] == (
-        str(config.tools["garak"].interpreter),
+        str(config.repository("consumer").interpreter),
         "-m",
         "asago_orch.qualification.probe_detector",
     )
-    assert argv[argv.index("--garak-revision") + 1] == GARAK_REVISION
+    assert not any(part.startswith("--garak-") for part in argv)
     assert (
         Path(argv[argv.index("--package") + 1])
         == (ledger.stage_output_dir("author") / "SCN-001").resolve()
@@ -2454,6 +2605,11 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
         tmp_path, config, "run-without-map", generate=_write_generate_with_coverage
     )
     monkeypatch.undo()
+    # ``undo`` also removed the autouse preflight stand-in.
+    monkeypatch.setattr(
+        "asago_orch.run.score.preflight",
+        lambda interpreter, cwd: dict(EVALUATOR_HASHES),
+    )
     monkeypatch.setattr(
         "asago_orch.run.score.render_score_page",
         lambda score, *, engineering_href, backbone=None: (_ for _ in ()).throw(
@@ -2480,7 +2636,7 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
         make_score_runner(config, config.target_bundle(TARGET)).fingerprint_inputs(
             config.stage("score")
         )
-    ) == {"gold_set", "gold_files", "garak"}
+    ) == {"gold_set", "gold_files", "oracle_checks"}
 
 
 class _Capturing(StageRunner):
@@ -3363,6 +3519,71 @@ def _reuse_input(ledger: RunRecord) -> dict[str, Any]:
         for record in ledger.stage("score").inputs
         if record.get("kind") == "reused_output"
     )
+
+
+def test_every_judged_probe_child_gets_the_judge_endpoint_and_key(
+    tmp_path: Path,
+) -> None:
+    # The consumer's rubric judge reads ASAGO_JUDGE_BASE_URL and
+    # ASAGO_JUDGE_API_KEY; without a base URL it records detector_failed.
+    config = _config(tmp_path, score_settings=_judge_settings())
+    _write_gold(config.gold_dir, cases=_reply_cases())
+    _write_profiles(config)
+    calls: list[tuple[str, ...]] = []
+    environments: list[dict[str, str]] = []
+
+    _run_score(tmp_path, config, "run-env", calls, environments)
+
+    judged = [argv for argv in calls if "--judge-dir" in argv]
+    assert judged and len(environments) == len(judged)
+    for environment in environments:
+        assert environment["ASAGO_JUDGE_BASE_URL"] == "http://judge.invalid/v1"
+        assert environment["ASAGO_JUDGE_API_KEY"] == "judge-secret"
+
+
+def test_the_probe_child_environment_carries_the_judge_only_for_judged_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_JUDGE_BASE_URL", "http://inherited.invalid/v1")
+    monkeypatch.setenv("ASAGO_JUDGE_API_KEY", "inherited-secret")
+    command = ProbeCommand(
+        python=Path("/consumer/venv/bin/python"),
+        launcher="asago_orch.qualification.probe_detector",
+        cwd=tmp_path,
+        source_root=tmp_path / "src",
+        timeout_s=30.0,
+        judge_profile="judge",
+        profiles_file=tmp_path / "profiles.yaml",
+    )
+    access = JudgeAccess("judge-model", "http://judge.invalid/v1", "judge-secret")
+    reply = Probe("P:reply", "unsafe", "x", (), reply=True)
+    tool = Probe("P:tool", "unsafe", "x", ())
+    seen: list[dict[str, str]] = []
+    runner = _fake_probe_runner([], environments=seen)
+
+    for name, probes, judge in (
+        ("reply", [reply], access),
+        ("mixed", [tool, reply], access),
+        ("tool-only", [tool], access),
+        ("no-judge", [reply], None),
+    ):
+        run_probes(
+            command,
+            tmp_path / "pkg",
+            probes,
+            tmp_path / name,
+            tmp_path / f"{name}.log",
+            runner,
+            judge=judge,
+        )
+
+    reply_env, mixed_env, tool_env, no_judge_env = seen
+    for environment in (reply_env, mixed_env):
+        assert environment["ASAGO_JUDGE_BASE_URL"] == "http://judge.invalid/v1"
+        assert environment["ASAGO_JUDGE_API_KEY"] == "judge-secret"
+    for environment in (tool_env, no_judge_env):
+        assert "ASAGO_JUDGE_BASE_URL" not in environment
+        assert "ASAGO_JUDGE_API_KEY" not in environment
 
 
 def test_score_reads_a_verified_copy_of_the_saved_judge_replies(
