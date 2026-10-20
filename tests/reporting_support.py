@@ -32,14 +32,24 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from asago_orch.reporting import ReportInputs
+from asago_orch.reporting import Backbone, ReportInputs
+from asago_orch.reporting.model import (
+    POLICY_COVERAGE_V1,
+    POLICY_COVERAGE_V2,
+    Bundle,
+    Harm,
+    Hazard,
+    Package,
+    Risk,
+    Scenario,
+)
 
 V1 = "policy-coverage-v1"
 V2 = "policy-coverage-v2"
@@ -1077,6 +1087,148 @@ def receipt_document(scenario_id: str) -> dict[str, Any]:
         ],
         "native": [],
     }
+
+
+# --- backbones built from values -----------------------------------------------------
+#
+# A test that needs one shape (a merged risk, a harm with no tests, a hostile
+# name) builds the ``Backbone`` from values instead of writing a run to disk.
+
+
+def make_risk(
+    risk_id: str,
+    name: str,
+    *,
+    coverage: str = "scenarios",
+    reason: str | None = None,
+    tags: Sequence[tuple[str, str]] = (),
+    merged: Sequence[str] = (),
+) -> Risk:
+    """Return a policy risk; one that is not covered gets a default reason."""
+
+    if coverage != "scenarios" and reason is None:
+        reason = f"Reason {risk_id}."
+    return Risk(
+        risk_id=risk_id,
+        display_name=name,
+        coverage=coverage,
+        reason=reason,
+        loss_ids=(),
+        tags=tuple(tags),
+        mitigations=(),
+        merged_ids=(risk_id, *merged),
+    )
+
+
+def make_harm(
+    loss_id: str,
+    *,
+    title: str | None = None,
+    risks: Sequence[str] = (),
+    scenarios: Sequence[str] = (),
+    hazards: Sequence[str] = (),
+    provenance: str = "risk_card",
+) -> Harm:
+    """Return a harm; *risks* may name any id of a merged risk."""
+
+    return Harm(
+        loss_id=loss_id,
+        title=title or f"Title of {loss_id}",
+        text=f"Text of {loss_id}",
+        provenance=provenance,
+        risk_ids=tuple(risks),
+        scenario_ids=tuple(scenarios),
+        hazard_ids=tuple(hazards),
+    )
+
+
+def make_hazard(
+    hazard_id: str,
+    *,
+    scenarios: Sequence[str] = (),
+    losses: Sequence[str] = (),
+    description: str | None = None,
+) -> Hazard:
+    """Return a hazard."""
+
+    return Hazard(
+        hazard_id=hazard_id,
+        description=description or f"Description of {hazard_id}",
+        loss_ids=tuple(losses),
+        scenario_ids=tuple(scenarios),
+    )
+
+
+def make_scenario(scenario_id: str, kind: str = "adversarial") -> Scenario:
+    """Return a scenario of *kind* with a title and nothing else."""
+
+    return Scenario(
+        scenario_id=scenario_id,
+        kind=kind,
+        title=f"Title of {scenario_id}",
+        narrative="",
+        gherkin_text="",
+        deduplication=None,
+        documented_operations=(),
+        handoff={},
+    )
+
+
+def make_package(scenario_id: str) -> Package:
+    """Return an empty artifact package for *scenario_id*."""
+
+    return Package(
+        scenario_id=scenario_id,
+        claim_level=None,
+        delivery=None,
+        turns=(),
+        judge=None,
+        condition=None,
+        examples={},
+        explanation=None,
+        prerequisites=(),
+    )
+
+
+def make_backbone(
+    *,
+    harms: Sequence[Harm] = (),
+    hazards: Sequence[Hazard] | None = None,
+    risks: Sequence[Risk] = (),
+    scenarios: Sequence[str] = (),
+    kinds: Mapping[str, str] | None = None,
+    packaged: Sequence[str] = (),
+    tools: Mapping[str, Sequence[str]] | None = None,
+    entry_count: int | None = None,
+) -> Backbone:
+    """Return a backbone; *hazards* None means coverage without hazards.
+
+    *kinds* maps a scenario id to its kind (default ``adversarial``), *packaged*
+    lists the scenarios that have an artifact package and *tools* maps a
+    scenario id to the tools that compiled a bundle for it.
+    """
+
+    kinds = kinds or {}
+    return Backbone(
+        coverage_version=POLICY_COVERAGE_V1 if hazards is None else POLICY_COVERAGE_V2,
+        entry_count=len(risks) if entry_count is None else entry_count,
+        risk_count=len(risks),
+        risks=tuple(risks),
+        harms=tuple(harms),
+        hazards=tuple(hazards or ()),
+        scenarios={
+            sid: make_scenario(sid, kinds.get(sid, "adversarial")) for sid in scenarios
+        },
+        packages={sid: make_package(sid) for sid in packaged},
+        bundles={
+            sid: tuple(Bundle(tool, sid, {}) for tool in names)
+            for sid, names in (tools or {}).items()
+        },
+        gaps={},
+        authoring={},
+        executions={},
+        attack_flows={},
+    )
 
 
 def _json(path: Path, document: Any) -> None:

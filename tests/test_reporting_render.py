@@ -300,8 +300,8 @@ def test_the_summary_headline_counts_the_analysis_and_the_tests(tmp_path: Path) 
 
     metrics = kit.read_metrics(render_summary(backbone, None, identity=[]))
 
-    assert metrics["overview.risks"]["value"] == str(backbone.risk_count)
-    assert metrics["overview.tests"]["value"] == "4"
+    assert metrics["overview.risks-reached"]["of"] == str(backbone.risk_count)
+    assert metrics["overview.tests-written"]["value"] == "4"
 
 
 def test_results_do_not_change_the_summary_headline(tmp_path: Path) -> None:
