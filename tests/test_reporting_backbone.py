@@ -85,8 +85,8 @@ def test_a_backbone_joins_risks_harms_hazards_and_scenarios(tmp_path: Path) -> N
     assert (hallucination.coverage, hallucination.reason) == ("scenarios", None)
     assert hallucination.loss_ids == ("L-1",)
     assert hallucination.tags == (
-        ("nist-ai-rmf", "NIST Confabulation"),
-        ("owasp-llm-2.0", "OWASP LLM09 Misinformation"),
+        ("nist-ai-rmf", "NIST AI 600-1 Confabulation"),
+        ("owasp-llm-2026", "OWASP LLM07:2026 Misinformation"),
     )
     assert hallucination.mitigations == (
         ("aiuc1-req-a002", "Establish output policies."),

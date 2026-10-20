@@ -557,9 +557,9 @@ def _risk(
                 "label": f"NIST Information security {number}",
             },
             {
-                "scheme": "owasp-llm-2.0",
+                "scheme": "owasp-llm-2026",
                 "id": f"llm01-{number}",
-                "label": f"OWASP LLM01 Prompt injection {number}",
+                "label": f"OWASP LLM01:2026 Prompt Injection {number}",
             },
         ],
         "coverage": coverage,
