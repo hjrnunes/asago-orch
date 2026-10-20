@@ -527,6 +527,14 @@ capability gaps, and executions.
   every file that holds the scenario, without deriving a hazard-to-loss link.
   Each diagram carries its tree as text too (every label whole), folded on
   screen and shown in print. The consumer reads none of these files.
+- `generate/output/narratives.json` (`scenario-narratives-v1`, a producer file,
+  not a contract) marks each scenario whose model narration was rejected
+  (`source: fallback`). The handoff then carries the producer's code-built
+  account, written for analysts and full of analysis identifiers, so the
+  summary shows the file's plain write-up instead (its `Misuser`, `Fails if`,
+  `Worst case`, `Safe outcome` and `Rules` lines, and the step words). The
+  engineering trace keeps the handoff's narrative and says it fell back. A
+  missing file, or one of another schema, leaves every narrative as written.
 - Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
   the author and adapt output. The module never opens orch's `receipt.json`,
   `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`
