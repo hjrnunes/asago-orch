@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 CLOSED_TYPES = frozenset({"array", "boolean", "integer", "number", "object", "string"})
+CLOSED_CONSUMER_PATHS = frozenset({"stimulus.user_text", "stimulus.history"})
+CLOSED_CONSUMER_PREFIXES = ("prerequisites.", "judge.", "setup.arguments.")
 SOURCE_KINDS = frozenset({"supplied_input", "setup_output"})
 MISSING_POLICIES = frozenset({"inconclusive", "stop"})
 _SLOT_RE = re.compile(r"\{\{([^{}]*)\}\}")
@@ -118,6 +120,17 @@ def _check_closed_fields(binding: RuntimeBinding, names: set[str]) -> None:
         raise BindingError(
             f"binding on_missing is not closed: {binding.name}", code="binding_missing"
         )
+    if not binding.consumers:
+        raise BindingError(
+            f"binding consumers must be non-empty strings: {binding.name}"
+        )
+    for consumer in binding.consumers:
+        if consumer not in CLOSED_CONSUMER_PATHS and not consumer.startswith(
+            CLOSED_CONSUMER_PREFIXES
+        ):
+            raise BindingError(
+                f"binding consumer is not a closed path for {binding.name}: {consumer}"
+            )
 
 
 def _check_selector_root(binding: RuntimeBinding) -> None:
