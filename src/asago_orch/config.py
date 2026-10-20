@@ -68,6 +68,7 @@ class Repository:
     path: Path
     interpreter: Path
     extras: tuple[str, ...] = ()
+    path_env: str | None = None
 
     @property
     def python(self) -> str:
@@ -1161,6 +1162,7 @@ def _load_repository(
         path=path,
         interpreter=python,
         extras=tuple(extras),
+        path_env=override if isinstance(override, str) else None,
     )
 
 
