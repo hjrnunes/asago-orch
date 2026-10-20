@@ -153,10 +153,16 @@ def anchor_id(kind: str, raw: str) -> str:
     return f"{kind}-{_safe(raw)}"
 
 
+def noun_form(number: int, noun: str) -> str:
+    """Return *noun* as it reads after *number*: "test" for 1, "tests" otherwise."""
+
+    return noun if number == 1 else f"{noun}s"
+
+
 def count_noun(number: int, noun: str) -> str:
     """Return "1 test" or "3 tests": *number* and *noun*, pluralised with an "s"."""
 
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+    return f"{number} {noun_form(number, noun)}"
 
 
 def _words(text: str) -> Markup:
@@ -184,7 +190,8 @@ def _overlap(groups: Iterable[Sequence[str]]) -> int:
 
 
 def _overlap_note(shared: int) -> str:
-    return f"{shared} tests appear under more than one hazard"
+    verb = "appears" if shared == 1 else "appear"
+    return f"{count_noun(shared, 'test')} {verb} under more than one hazard"
 
 
 # --- the backbone, ordered ----------------------------------------------------------

@@ -34,7 +34,13 @@ from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
-from asago_orch.reporting.views.backbone import ATTACK_TREES, RESULTS_LABEL, file_trees
+from asago_orch.reporting.views.backbone import (
+    ATTACK_TREES,
+    RESULTS_LABEL,
+    count_noun,
+    file_trees,
+    noun_form,
+)
 from asago_orch.reporting.views.funnels import (
     packaged_ids,
     risk_funnel,
@@ -131,18 +137,14 @@ def _overview(
     )
 
 
-def _plural(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
-
-
 def _headline(backbone: Backbone) -> Markup:
     """Return one sentence: how far the policy risks and the scenarios got."""
 
     reached = risk_steps(backbone)[-1].output
     sent = sent_ids(backbone)
     sentence = (
-        f"{reached} of {_plural(backbone.risk_count, 'policy risk')} reached a "
-        f"scenario. {_plural(len(backbone.scenarios), 'scenario')} written, "
+        f"{reached} of {count_noun(backbone.risk_count, 'policy risk')} reached a "
+        f"scenario. {count_noun(len(backbone.scenarios), 'scenario')} written, "
         f"{len(sent)} sent to authoring"
     )
     if AUTHOR not in missing_layers(backbone, None):
@@ -175,7 +177,7 @@ def _funnels(backbone: Backbone, results: RunResults | None) -> Markup:
                             "Harms between the two funnels (a count that does "
                             "not foot: a risk can lead to several harms)",
                             len(backbone.harms),
-                            unit="harms",
+                            unit=noun_form(len(backbone.harms), "harm"),
                         )
                     ]
                 ),

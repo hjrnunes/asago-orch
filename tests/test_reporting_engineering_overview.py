@@ -1413,3 +1413,30 @@ def test_the_provenance_values_are_escaped(tmp_path: Path) -> None:
     assert "<img" not in section and "</script>" not in section
     assert section.count("&lt;img src=x onerror=alert(1)&gt;") >= 8
     kit.check_offline(page)
+
+
+def test_the_engineering_tiles_state_their_units_in_the_singular_for_one(
+    tmp_path: Path,
+) -> None:
+    from asago_orch.reporting.views.validation import validation_summary
+
+    backbone = _tree(tmp_path / "run-1")
+    one_harm = dataclasses.replace(backbone, harms=backbone.harms[:1])
+    results = _results({"SCN-001": "not_detected"}, twin={"SCN-001": "twin_only"})
+
+    page = render_engineering(one_harm, None, identity=[], run=None)
+    checks = validation_summary(results, None)
+
+    assert re.search(
+        r'data-metric="funnels.harms".*?<span class="u"> harm</span>', page, re.S
+    )
+    assert re.search(
+        r'data-metric="validation.executed".*?<span class="u"> scenario</span>',
+        checks,
+        re.S,
+    )
+    assert re.search(
+        r'data-metric="validation.discriminating".*?<span class="u"> test</span>',
+        checks,
+        re.S,
+    )

@@ -431,9 +431,9 @@ def test_the_overlap_note_appears_when_hazard_counts_exceed_the_scenarios() -> N
         ],
         scenarios=scenarios,
     )
-    assert "1 tests appear under more than one hazard" in backbone_map(
-        backbone, audience="end user"
-    )
+    shown = backbone_map(backbone, audience="end user")
+    assert "1 test appears under more than one hazard" in shown
+    assert "1 tests" not in shown
 
 
 def test_results_never_reorder_harm_cards() -> None:

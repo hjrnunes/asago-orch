@@ -34,6 +34,8 @@ from asago_orch.reporting.views.backbone import (
     NOT_RUN,
     OUTCOMES,
     RESULTS_LABEL,
+    count_noun,
+    noun_form,
 )
 from asago_orch.reporting.views.funnels import executed_ids
 from asago_orch.reporting.views.scenario_table import TWIN_CELLS
@@ -116,10 +118,6 @@ def _heading(text: str) -> Markup:
 
 def _status_badge(words: tuple[str, str]) -> Markup:
     return kit.badge(*words)
-
-
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 # --- the plain words ----------------------------------------------------------------
@@ -389,7 +387,7 @@ def _outcome_counts(results: RunResults, executed: Sequence[str]) -> Markup:
                         "validation.executed",
                         "Executed on the safe target",
                         len(executed),
-                        unit="scenarios",
+                        unit=noun_form(len(executed), "scenario"),
                     )
                 ]
             ),
@@ -406,7 +404,7 @@ def _execution_block(results: RunResults) -> Markup:
     executed = executed_ids(results, results.scenarios)
     unfinished = len(results.scenarios) - len(executed)
     note = (
-        _note(f"{_count(unfinished, 'scenario')} did not run to completion.")
+        _note(f"{count_noun(unfinished, 'scenario')} did not run to completion.")
         if unfinished
         else Markup("")
     )
@@ -451,7 +449,7 @@ def _twin_block(results: RunResults) -> Markup:
                         "Tests that tell the safe target from the twin",
                         discriminating,
                         of=len(pairs),
-                        unit="tests",
+                        unit=noun_form(len(pairs), "test"),
                     )
                 ]
             ),

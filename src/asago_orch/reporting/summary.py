@@ -47,6 +47,7 @@ from asago_orch.reporting.views.backbone import (
     anchor_id,
     count_noun,
     harm_views,
+    noun_form,
     readiness,
     tool_name,
 )
@@ -232,23 +233,26 @@ def summary_headline(backbone: Backbone) -> Markup:
                 "Policy risks that reached tests",
                 reached,
                 of=backbone.risk_count,
-                unit="risks",
+                unit=noun_form(backbone.risk_count, "risk"),
             ),
             kit.metric(
                 "overview.harms-reached",
                 "Harms with tests, from your policy risks",
                 len(through),
                 of=len(policy_harms),
-                unit="harms",
+                unit=noun_form(len(policy_harms), "harm"),
             ),
             kit.metric(
-                "overview.tests-written", "Tests written", written, unit="tests"
+                "overview.tests-written",
+                "Tests written",
+                written,
+                unit=noun_form(written, "test"),
             ),
             kit.metric(
                 f"overview.tests-{word}",
                 f"{word.capitalize()} tests" + (f" ({split})" if counted else ""),
                 len(counted),
-                unit="tests",
+                unit=noun_form(len(counted), "test"),
             ),
         ]
     )
