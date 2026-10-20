@@ -5,16 +5,13 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
-import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from adapt_support import FakeCompile, adapt_config, ledger_with_packages
 
 from asago_orch.config import ConfigError, Tool
-from asago_orch.qualification import tool_entry
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run import adapt as adapt_module
 from asago_orch.run.adapt import make_adapt_runner
@@ -26,19 +23,6 @@ FAKE = Tool(
     adapter="asago-bundle-fake",
     entry="fake_entry_module",
 )
-
-
-@pytest.fixture
-def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Keep the fake module's registration, and its import, out of other tests."""
-
-    kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
-    monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
-    monkeypatch.setattr(tool_entry, "_ADAPT", dict(tool_entry._ADAPT))
-    monkeypatch.syspath_prepend(str(Path(__file__).parent / "qualification"))
-    sys.modules.pop("fake_entry_module", None)
-    yield
-    sys.modules.pop("fake_entry_module", None)
 
 
 def _fake_setup(tmp_path: Path, target: object = None):
