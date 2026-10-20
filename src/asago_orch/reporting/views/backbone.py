@@ -38,6 +38,7 @@ from asago_orch import report_kit as kit
 from asago_orch.report_kit import MapColumn, MapLink, MapNode, Markup
 from asago_orch.reporting.attack_flow import flow_tree
 from asago_orch.reporting.errors import ReportError
+from asago_orch.reporting.layers import ADAPT, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Risk
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults
@@ -108,6 +109,25 @@ def result_marks(results: RunResults | None) -> Callable[[str], Sequence[str]]:
         return found
 
     return marks
+
+
+RUNNABLE = "runnable"
+PACKAGED = "packaged"
+
+
+def readiness(backbone: Backbone) -> tuple[str, Callable[[str], bool]]:
+    """Return the word for how far the pages count a test, and the test for it.
+
+    A test is runnable once a tool has prepared it: with adapt output, the
+    pages count the tests that have at least one tool bundle as ``runnable``.
+    A run without adapt output has no tool to have prepared a test, so the
+    pages count the tests that have an artifact package as ``packaged`` and
+    never call one runnable.
+    """
+
+    if ADAPT in missing_layers(backbone, None):
+        return PACKAGED, lambda scenario_id: scenario_id in backbone.packages
+    return RUNNABLE, lambda scenario_id: bool(backbone.bundles.get(scenario_id))
 
 
 def tool_name(tool: str) -> str:
@@ -384,15 +404,20 @@ def _hazard_nodes(units: Sequence[_Unit]) -> list[MapNode]:
 
 
 def _test_nodes(backbone: Backbone, units: Sequence[_Unit]) -> list[MapNode]:
-    """Return one node per unit: how many tests it has and how many can run."""
+    """Return one node per unit: how many tests it has and how many can run.
 
+    Without adapt output no test can run yet, so the node counts the packaged
+    tests instead (``readiness``).
+    """
+
+    word, ready = readiness(backbone)
     nodes = []
     for unit in units:
-        runnable = sum(sid in backbone.packages for sid in unit.tests)
+        count = sum(ready(sid) for sid in unit.tests)
         nodes.append(
             MapNode(
                 anchor_id("tests", unit.id),
-                f"{len(unit.tests)} written · {runnable} runnable",
+                f"{len(unit.tests)} written · {count} {word}",
                 href="#" + unit.anchor,
                 tone="neutral-strong" if unit.tests else "skip",
                 note=None if unit.tests else "No tests",
