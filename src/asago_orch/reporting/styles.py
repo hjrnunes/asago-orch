@@ -29,6 +29,14 @@ PAGE_CSS = (
     "ul.layers li{margin:3px 0}"
     # The sentence that opens a page.
     "p.lead{font-size:17px;margin:12px 0;max-width:78ch}"
+    # The governing rule beside the failure criterion in a scenario's lineage.
+    ".beside{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0}"
+    ".beside>div{border:1px solid var(--line);border-radius:6px;padding:6px 12px;"
+    "background:var(--surface)}"
+    ".beside p{margin:4px 0}"
+    "@media (max-width:760px){.beside{grid-template-columns:1fr}}"
+    # Sub-headings inside a panel (what the test sends, how it decides).
+    "h4{font-size:14.5px;margin:14px 0 4px}"
     # A table cell holding a few lines (harms, hazards) keeps them apart.
     "td .stack{display:flex;flex-direction:column;gap:2px}"
 )

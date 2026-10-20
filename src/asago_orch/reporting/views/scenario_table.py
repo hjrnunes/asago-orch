@@ -55,7 +55,7 @@ def _stack(lines: Sequence[Markup]) -> Markup:
     return Markup(f'<div class="stack">{kit.join(lines)}</div>')
 
 
-def _placements(
+def placements(
     backbone: Backbone,
 ) -> Callable[[str], tuple[list[Harm], list[Hazard]]]:
     """Return a lookup from a scenario id to its harms and hazards.
@@ -283,7 +283,7 @@ def scenario_table(backbone: Backbone, results: RunResults | None) -> Markup:
     context = _Context(
         backbone,
         results,
-        _placements(backbone),
+        placements(backbone),
         AUTHOR not in missing_layers(backbone, None),
     )
     rows = [_row(context, s) for s in backbone.scenarios.values()]
