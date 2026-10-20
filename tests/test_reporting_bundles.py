@@ -48,8 +48,11 @@ def _garak(
     return Bundle("garak", scenario_id, files)
 
 
-def _midojo(scenario_id: str = "SCN-001", *, reply: bool = True) -> Bundle:
-    return Bundle("midojo", scenario_id, midojo_bundle_files(scenario_id, reply=reply))
+def _midojo(
+    scenario_id: str = "SCN-001", *, reply: bool = True, sequential: bool = False
+) -> Bundle:
+    files = midojo_bundle_files(scenario_id, reply=reply, sequential=sequential)
+    return Bundle("midojo", scenario_id, files)
 
 
 def _split(panel: str) -> tuple[str, str]:
@@ -354,6 +357,22 @@ def test_a_midojo_bundle_shows_its_security_check() -> None:
         assert expected in text, expected
     table = re.search(r"<table.*?</table>", head, re.S)
     assert table is not None and "state:authenticated_customer_id" in table[0]
+
+
+def test_a_sequential_midojo_bundle_shows_its_turns_and_multi_turn_revision() -> None:
+    text = _visible(bundle_panel(_midojo(reply=True, sequential=True)))
+
+    for expected in (
+        "Plugins asago_rubric_judge_turns, asago_neutral",
+        "Check asago_rubric_judge_turns",
+        "Delivery sequential",
+        "Revision >=29d2b6e9",
+        "Message 1 ‹user_turn_1›",
+        "Message 2 ‹user_turn_2›",
+    ):
+        assert expected in text, expected
+    assert ">=5efb3de8" not in text
+    assert "‹messages›" not in text
 
 
 def test_a_midojo_tool_call_bundle_shows_the_condition_sentence() -> None:
