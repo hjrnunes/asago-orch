@@ -15,6 +15,7 @@ from asago_orch.reporting.readers import (
     read_gaps,
     read_packages,
     read_scenarios,
+    read_stage_summaries,
 )
 
 
@@ -66,7 +67,7 @@ def load_backbone(inputs: ReportInputs) -> Backbone:
     Raises :class:`~asago_orch.reporting.ReportError` when the generate output
     has no policy coverage or holds a scenario handoff older than v5. An
     absent author, adapt or execute directory, or absent Attack Flow files,
-    give empty maps.
+    give empty maps; so does a stage with no readable stage summary.
     """
 
     coverage = read_coverage(inputs.generate)
@@ -84,4 +85,12 @@ def load_backbone(inputs: ReportInputs) -> Backbone:
         authoring=read_authoring(inputs.author),
         executions=read_executions(inputs.execute),
         attack_flows=read_attack_flows(inputs.generate),
+        stage_summaries=read_stage_summaries(
+            {
+                "generate": inputs.generate,
+                "author": inputs.author,
+                "adapt": inputs.adapt,
+                "execute": inputs.execute,
+            }
+        ),
     )

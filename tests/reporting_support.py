@@ -317,6 +317,19 @@ def _write_generate(output: Path, version: str, ids: list[str]) -> None:
         )
         _text(scenarios / f"{sid}.feature", feature_text(document["gherkin"]))
     _text(output / "loss-analysis.yaml", "losses: []\n")
+    _json(
+        output / "report" / "stage-summary.json",
+        {
+            "schema_version": "stage-summary-v1",
+            "stage": "generate",
+            "owner": "producer",
+            "status": "pass",
+            "report": "index.html",
+            "headline": [],
+            "alerts": [],
+            "items": [],
+        },
+    )
 
 
 def _write_attack_flows(report: Path, ids: list[str]) -> None:
