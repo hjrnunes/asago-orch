@@ -69,6 +69,25 @@ def test_shipped_config_declares_the_garak_adapter() -> None:
     assert shipped.default_tools == ("garak",)
 
 
+def test_shipped_config_names_each_tools_entry_module() -> None:
+    shipped = load_config(REPO_ROOT / "config" / "projects.yaml", {})
+
+    assert shipped.tools["garak"].entry == "asago_orch.qualification.garak_entry"
+    assert shipped.tools["midojo"].entry == "asago_orch.qualification.midojo_entry"
+
+
+def test_a_tool_without_an_entry_has_an_empty_entry(tmp_path: Path) -> None:
+    assert _load(tmp_path, BASE + TOOLS).tools["bare"].entry == ""
+
+
+@pytest.mark.parametrize("entry", ["entry: 7", 'entry: ""'])
+def test_rejects_a_malformed_entry_declaration(tmp_path: Path, entry: str) -> None:
+    body = BASE + f"tools:\n  t:\n    repository: r\n    revision: v\n    {entry}\n"
+
+    with pytest.raises(ConfigError, match=r"tools\.t\.entry must be a non-empty"):
+        _load(tmp_path, body)
+
+
 def test_a_tool_without_an_adapter_has_an_empty_adapter(tmp_path: Path) -> None:
     loaded = _load(tmp_path, BASE + TOOLS)
 

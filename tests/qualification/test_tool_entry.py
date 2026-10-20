@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -232,3 +234,78 @@ def test_a_builtin_tool_registers_when_its_module_is_first_asked_for(
         entry_for("lazy-fake")
 
     assert calls == ["json"]
+
+
+@pytest.fixture
+def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Keep a module's registration, and its import, out of other tests."""
+
+    # Another test module registers its own "fake" for the whole session.
+    kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
+    monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
+    sys.modules.pop("fake_entry_module", None)
+    yield
+    sys.modules.pop("fake_entry_module", None)
+
+
+def test_an_entry_module_named_in_config_is_used(isolated_registry: None) -> None:
+    factory = entry_for("fake", "fake_entry_module")
+
+    assert factory is sys.modules["fake_entry_module"].entry_factory
+    assert entry_for("fake") is factory
+
+
+def test_make_entry_imports_the_module_named_in_config(
+    isolated_registry: None, tmp_path: Path
+) -> None:
+    context = tool_entry.EntryContext(
+        adapter=Path("adapter"),
+        adapter_revision=None,
+        tool_python=Path("python"),
+        tool_checkout=Path("checkout"),
+        tool_revision="rev",
+        work=tmp_path,
+        run_timeout_s=3.0,
+    )
+
+    entry = make_entry("fake", context, module="fake_entry_module")
+
+    assert entry.identity.tool_id == "fake"
+
+
+def test_an_unimportable_entry_module_is_an_unknown_tool() -> None:
+    with pytest.raises(UnknownTool) as raised:
+        entry_for("x", "no.such.module")
+
+    assert "x" in str(raised.value)
+    assert "no.such.module" in str(raised.value)
+
+
+def test_importing_an_entry_first_does_not_load_the_runner() -> None:
+    code = (
+        "import sys\n"
+        "import asago_orch.qualification.midojo_entry\n"
+        "print('asago_orch.run.runner' in sys.modules)\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert done.stdout.strip() == "False"
+
+
+def test_the_run_package_loads_its_exports_on_first_use() -> None:
+    code = (
+        "import sys\n"
+        "import asago_orch.run\n"
+        "before = 'asago_orch.run.runner' in sys.modules\n"
+        "from asago_orch.run import RunRunner\n"
+        "print(before, RunRunner.__module__, 'asago_orch.run.runner' in sys.modules)\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert done.stdout.split() == ["False", "asago_orch.run.runner", "True"]

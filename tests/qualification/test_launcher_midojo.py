@@ -18,7 +18,7 @@ from test_run_fresh_package_live import (
 
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.safe_lifecycle import MidojoReporting
-from asago_orch.qualification.tool_entry import ToolIdentity
+from asago_orch.qualification.tool_entry import ToolIdentity, UnknownTool
 
 
 class _Spy:
@@ -67,7 +67,7 @@ def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         fresh,
         "make_entry",
-        lambda tool, context: SimpleNamespace(
+        lambda tool, context, module=None: SimpleNamespace(
             identity=ToolIdentity(tool),
             requires=lambda package: ["service_port"],
         ),
@@ -104,6 +104,52 @@ def test_a_garak_item_runs_without_a_sink_or_a_service_port(
     (call,) = captured
     assert "midojo" not in call
     assert call["reserved_ports"] == ()
+
+
+def test_the_launcher_hands_the_entry_module_of_config_to_make_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    modules: list[Any] = []
+    monkeypatch.setattr(
+        fresh, "configured_entry_module", lambda tool, config=None: f"{tool}.module"
+    )
+    monkeypatch.setattr(
+        fresh,
+        "make_entry",
+        lambda tool, context, module=None: (
+            modules.append((tool, module))
+            or SimpleNamespace(identity=ToolIdentity(tool), requires=lambda package: [])
+        ),
+    )
+
+    _launch(tmp_path, monkeypatch, "midojo")
+
+    assert modules == [("midojo", "midojo.module")]
+
+
+def test_an_unimportable_entry_module_fails_the_launcher_before_the_target_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    monkeypatch.setattr(
+        fresh,
+        "configured_adapter",
+        lambda tool_id, config_path=None: (tmp_path / "adapter", None),
+    )
+    monkeypatch.setattr(
+        fresh, "configured_entry_module", lambda tool, config=None: "no.such.module"
+    )
+    args = _arguments(
+        tmp_path, package=_package(tmp_path / "package"), run_dir=tmp_path / "run"
+    )
+    args.tool = "midojo"
+
+    with pytest.raises(UnknownTool, match=r"midojo.*no\.such\.module"):
+        fresh._run(args)
+
+    assert captured == []
 
 
 def test_the_launcher_refuses_midojo_in_twin_mode(

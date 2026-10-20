@@ -241,6 +241,15 @@ def configured_tool_revision(tool_id: str, config_path: Path | None = None) -> s
     return tool.revision
 
 
+def configured_entry_module(
+    tool_id: str, config_path: Path | None = None
+) -> str | None:
+    """Return ``tools.<tool_id>.entry`` from the selected configuration, if any."""
+
+    tool = _selected_config(config_path).tools.get(tool_id)
+    return (tool.entry or None) if tool else None
+
+
 def configured_read_only_operations(
     target: str, config_path: Path | None = None
 ) -> frozenset[str]:
@@ -821,6 +830,9 @@ class _LiveRunCapture:
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
+            ),
+            module=configured_entry_module(
+                validation.request.tool, getattr(args, "config", None)
             ),
         )
         self.parsed: dict[str, Any] | None = None
