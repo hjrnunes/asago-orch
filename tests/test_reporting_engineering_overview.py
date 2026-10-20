@@ -1073,10 +1073,11 @@ def test_the_cards_link_to_the_scenario_anchor_and_the_table_rows_carry_their_ow
     row_ids = set(re.findall(r'<tr id="(row-SCN-\d+)"', page))
     id_cells = set(re.findall(r'<td><a href="#(SCN-\d+)">', page))
 
-    # The scenario trace owns "#SCN-001"; the table's rows must not take it.
+    # The scenario trace owns "#SCN-001"; the table's rows do not take it.
     assert links == id_cells == {f"SCN-00{n}" for n in range(1, 5)}
     assert row_ids == {f"row-SCN-00{n}" for n in range(1, 5)}
-    assert not re.findall(r'id="(SCN-\d+)"', page)
+    assert sorted(re.findall(r'<details id="(SCN-\d+)"', page)) == sorted(links)
+    assert sorted(re.findall(r'id="(SCN-\d+)"', page)) == sorted(links)
 
 
 def test_the_stage_strip_links_the_stage_reports_the_backbone_holds(

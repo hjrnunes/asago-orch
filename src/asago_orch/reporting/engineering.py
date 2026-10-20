@@ -3,7 +3,8 @@
 It shows the same backbone as the summary plus what is needed to judge it, from
 the top down. L0 holds the run's identity, the stage strip, a headline sentence
 and a note for every layer the run lacks. L1 holds the two funnels and the map.
-L2 holds the scenario table and the harm cards.
+L2 holds the scenario table and the harm cards. L3 holds one trace per scenario,
+from its policy risk to its package.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from asago_orch.reporting.views.funnels import (
     scenario_funnel,
     sent_ids,
 )
+from asago_orch.reporting.views.scenario import scenario_trace, trace_anchor
 from asago_orch.reporting.views.scenario_table import scenario_table
 from asago_orch.reporting.views.stages import stage_strip
 
@@ -77,6 +79,7 @@ def render_engineering(
             _map(backbone, results),
             _scenarios(backbone, results),
             _harms(backbone, results),
+            _traces(backbone, results, in_run=run is not None),
         ],
         extra_css=PAGE_CSS,
     )
@@ -181,7 +184,21 @@ def _harms(backbone: Backbone, results: RunResults | None) -> Markup:
             backbone,
             audience="developer",
             results=results,
-            test_href=lambda scenario_id: f"#{scenario_id}",
+            test_href=lambda scenario_id: f"#{trace_anchor(scenario_id)}",
+        ),
+    )
+
+
+def _traces(backbone: Backbone, results: RunResults | None, *, in_run: bool) -> Markup:
+    if not backbone.scenarios:
+        return Markup("")
+    return kit.section(
+        "traces",
+        "Scenario traces",
+        "Where does each scenario come from, and what does it send and decide on?",
+        kit.join(
+            scenario_trace(scenario, backbone, results, in_run=in_run)
+            for scenario in backbone.scenarios.values()
         ),
     )
 
