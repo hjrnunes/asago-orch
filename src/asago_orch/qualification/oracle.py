@@ -1,10 +1,15 @@
-"""Garak detection requests and results for one executed package.
+"""The oracle: Asago's verdict vocabulary and detection requests and results.
 
-At execute, the Garak helper runs the Garak detectors on the attempt it just
-generated. This module builds the helper's ``detection`` block from the
-package and turns the helper's ``detections`` into the receipt's closed
-``rich_result``: ``ToolCallCondition`` drives ``command_attempt`` packages,
-and ``RubricJudge`` drives ``reply`` packages.
+Asago owns the words an oracle speaks, whatever tool runs it. The oracle kinds
+are ``tool_call_condition``, which drives ``command_attempt`` packages, and
+``semantic_judge``, which drives ``reply`` packages. A verdict is one of
+``detected``, ``not_detected`` or ``inconclusive`` (``VERDICTS``); a probe adds
+``error`` (``PROBE_OUTCOMES``). The detector record names, ``ToolCallCondition``
+and ``RubricJudge``, are the ones execution receipts and saved judge records
+carry.
+
+This module builds a tool's ``detection`` block from the package and turns the
+tool's ``detections`` into the receipt's closed ``rich_result``.
 """
 
 from __future__ import annotations
@@ -28,10 +33,10 @@ REQUIRED_MEMBERS = {
 DETECTED = "detected"
 NOT_DETECTED = "not_detected"
 INCONCLUSIVE = "inconclusive"
-# Detector scores are floats; the receipt's Garak value is an integer.
+VERDICTS: frozenset[str] = frozenset({DETECTED, NOT_DETECTED, INCONCLUSIVE})
+# Detector scores are floats; a verdict is one of the words above.
 OUTCOMES = {1.0: DETECTED, 0.0: NOT_DETECTED, None: INCONCLUSIVE}
-GARAK_VALUES = {DETECTED: 1, NOT_DETECTED: 0, INCONCLUSIVE: None}
-PROBE_OUTCOMES = frozenset({*GARAK_VALUES, "error"})
+PROBE_OUTCOMES = VERDICTS | {"error"}
 
 
 def missing_detection_member(
@@ -50,7 +55,7 @@ def canonical(value: Any) -> str:
 
 
 def judge_rubric(judge: Mapping[str, Any], bindings: Any) -> dict[str, Any]:
-    """Return the Garak ``judge_rubric``: ``judge.json`` plus resolved bindings."""
+    """Return the tool's ``judge_rubric``: ``judge.json`` plus resolved bindings."""
 
     return {
         "question": judge.get("question"),
@@ -153,7 +158,6 @@ def judge_summary(detections: Any) -> dict[str, Any] | None:
 
 __all__ = [
     "DETECTED",
-    "GARAK_VALUES",
     "INCONCLUSIVE",
     "NOT_DETECTED",
     "OUTCOMES",
@@ -161,6 +165,7 @@ __all__ = [
     "REQUIRED_MEMBERS",
     "RUBRIC_JUDGE",
     "TOOL_CALL_CONDITION",
+    "VERDICTS",
     "detection_request",
     "driver_name",
     "driver_result",

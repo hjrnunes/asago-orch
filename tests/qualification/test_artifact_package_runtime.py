@@ -141,7 +141,7 @@ def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
         "evidence_adapter.py",
         "safe_lifecycle.py",
         "frozen_runtime.py",
-        "garak_detection.py",
+        "oracle.py",
         "live_helpers.py",
         "garak_child.py",
         "stimulus.py",

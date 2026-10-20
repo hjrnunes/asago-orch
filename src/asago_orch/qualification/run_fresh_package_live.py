@@ -72,7 +72,6 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
-from .garak_detection import driver_name
 from .garak_entry import (
     GARAK_LOG,
     GARAK_STATUS,
@@ -90,6 +89,7 @@ from .model_limits import (
     JUDGE_MAX_COMPLETION_TOKENS,
 )
 from .model_profiles import read_profile_settings
+from .oracle import driver_name
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (

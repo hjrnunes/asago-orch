@@ -29,11 +29,11 @@ from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.pins import sha256_file
-from asago_orch.qualification.garak_detection import (
+from asago_orch.qualification.model_profiles import read_profile_settings
+from asago_orch.qualification.oracle import (
     RUBRIC_JUDGE,
     TOOL_CALL_CONDITION,
 )
-from asago_orch.qualification.model_profiles import read_profile_settings
 from asago_orch.reporting import (
     ReportError,
     ReportInputs,

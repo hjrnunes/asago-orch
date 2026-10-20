@@ -307,7 +307,7 @@ def test_a_failing_turn_leaves_the_run_incomplete_at_that_turn(
         None,
         "TurnFailed",
     ]
-    assert receipt["garak_value"] is None
+    assert "garak_value" not in receipt
 
 
 def test_a_single_turn_v4_package_keeps_the_single_turn_receipt_shape(

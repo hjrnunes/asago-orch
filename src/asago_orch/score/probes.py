@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.garak_detection import (
+from asago_orch.qualification.oracle import (
     DETECTED,
     INCONCLUSIVE,
     NOT_DETECTED,

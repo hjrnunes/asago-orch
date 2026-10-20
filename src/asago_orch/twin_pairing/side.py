@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
-from asago_orch.qualification.garak_detection import GARAK_VALUES
+from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.run.execution_receipt import first_attempt, load_execution_receipt
 from asago_orch.run.receipts import (
     RECEIPT_FILENAME,
@@ -145,7 +145,7 @@ def read_side(tree: RunTree, scenario_id: str) -> Side:
         failure=fields["incomplete_reason"] or _runtime_failure(package_dir),
         package_digest=fields["package_digest"],
         claim_level=claim_level if isinstance(claim_level, str) else None,
-        model_attempt=detector if detector in GARAK_VALUES else "not_executed",
+        model_attempt=detector if detector in VERDICTS else "not_executed",
         judge_verdict=judge["verdict"] if judge else None,
         violation_class=violation_class(document, _condition(tree, scenario_id)),
         receipt_sha256=receipt_digest(package_dir),
