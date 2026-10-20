@@ -13,7 +13,10 @@ sha256, size) and ``baseline.json`` (the revisions it ran against). ``check``
 recomputes each baseline package and prints ``same``, ``changed``,
 ``unparsed`` and ``missing`` counts; it exits 1 when a package changed, a
 package that parsed in the baseline no longer does, a baseline package is
-missing, or no package was found the same.
+missing, or no package was found the same. It first warns when the consumer's
+revision or dirty flag differs from the one in ``baseline.json``, since the
+consumer's adapter, not orch, may then explain a change; the exit code does
+not depend on the warning.
 
 Runs are immutable records: each package is copied into a temporary
 directory and the copy is parsed, so nothing is written under ``--runs``.
@@ -188,6 +191,39 @@ def _git(repository: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def consumer_state(consumer: Path) -> tuple[str | None, bool]:
+    """Return the consumer checkout's revision and whether tracked files differ."""
+
+    # Tracked changes only: untracked files do not change the adapter.
+    dirty = bool(_git(consumer, "status", "--porcelain", "-uno"))
+    return _git(consumer, "rev-parse", "HEAD"), dirty
+
+
+def consumer_drift(baseline: Path, consumer: Path) -> str | None:
+    """Return a warning when the consumer is not as the baseline recorded it.
+
+    A moved consumer changes the adapter, so a difference in the counts may
+    come from it and not from orch. A baseline without ``baseline.json`` has
+    nothing to compare and gives no warning.
+    """
+
+    meta = _read_object(baseline / BASELINE_META)
+    if meta is None:
+        return None
+    recorded = (meta.get("consumer_revision"), bool(meta.get("consumer_dirty")))
+    current = consumer_state(consumer)
+    if recorded == current:
+        return None
+
+    def describe(state: tuple[str | None, bool]) -> str:
+        return f"{state[0]}{' (dirty)' if state[1] else ''}"
+
+    return (
+        f"warning: consumer revision differs: baseline {describe(recorded)}, "
+        f"now {describe(current)}"
+    )
+
+
 def record(args: argparse.Namespace) -> int:
     configured = load_configured(args.config)
     runs = args.runs.resolve()
@@ -200,11 +236,11 @@ def record(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
     consumer = configured.consumer
+    revision, dirty = consumer_state(consumer)
     meta = {
         "orch_revision": _git(ROOT, "rev-parse", "HEAD"),
-        "consumer_revision": _git(consumer, "rev-parse", "HEAD"),
-        # Tracked changes only: untracked files do not change the adapter.
-        "consumer_dirty": bool(_git(consumer, "status", "--porcelain", "-uno")),
+        "consumer_revision": revision,
+        "consumer_dirty": dirty,
         "garak_revision": configured.garak_revision,
         "jpcb_in_consumer": bool(
             _git(consumer, "log", "--grep", JPCB_MESSAGE, "--format=%H", "-1")
@@ -243,6 +279,9 @@ def check(args: argparse.Namespace) -> int:
         else:
             counts["changed"] += 1
             changed.append(f"{then['package']} ({then['status']} -> {now['status']})")
+    drift = consumer_drift(args.baseline, configured.consumer)
+    if drift:
+        print(drift)
     for name, count in counts.items():
         print(f"{name} {count}")
     for path in changed[:LISTED_CHANGES]:
