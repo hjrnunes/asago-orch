@@ -165,10 +165,17 @@ def register_entry(tool_id: str, factory: EntryFactory) -> None:
     _FACTORIES[tool_id] = factory
 
 
-def entry_for(tool_id: str) -> EntryFactory:
-    """Return the factory of a tool's entries, or raise ``UnknownTool``."""
+def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
+    """Return the factory of a tool's entries, or raise ``UnknownTool``.
 
-    if tool_id not in _FACTORIES and tool_id in _BUILTIN:
+    ``module`` is the entry module the configuration names for the tool
+    (``tools.<id>.entry``); importing it registers the tool. Without it, the
+    built-in module of ``garak`` or ``midojo`` is imported.
+    """
+
+    if module is not None:
+        _import_entry_module(tool_id, module)
+    elif tool_id not in _FACTORIES and tool_id in _BUILTIN:
         importlib.import_module(_BUILTIN[tool_id])
     try:
         return _FACTORIES[tool_id]
@@ -176,10 +183,25 @@ def entry_for(tool_id: str) -> EntryFactory:
         raise UnknownTool(f"no entry is registered for tool '{tool_id}'") from None
 
 
-def make_entry(tool_id: str, context: EntryContext) -> ToolEntry:
-    """Build the entry of ``tool_id`` for one package."""
+def _import_entry_module(tool_id: str, module: str) -> None:
+    try:
+        importlib.import_module(module)
+    except ImportError as error:
+        raise UnknownTool(
+            f"tool '{tool_id}' names the entry module '{module}', "
+            f"which cannot be imported: {error}"
+        ) from error
 
-    return entry_for(tool_id)(context)
+
+def make_entry(
+    tool_id: str, context: EntryContext, *, module: str | None = None
+) -> ToolEntry:
+    """Build the entry of ``tool_id`` for one package.
+
+    ``module`` is the entry module the configuration names for the tool.
+    """
+
+    return entry_for(tool_id, module)(context)
 
 
 __all__ = [

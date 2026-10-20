@@ -106,6 +106,10 @@ class Tool:
     # The consumer executable that compiles a package for this tool: a bare
     # name sits beside the consumer interpreter. Empty for a tool with none.
     adapter: str = ""
+    # The module that registers this tool's orch-side entry on import.
+    # Empty for a configuration that names none: the built-in garak and
+    # midojo modules are then used.
+    entry: str = ""
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -1197,6 +1201,7 @@ def _load_tools(
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
             adapter=_tool_adapter(entry, where),
+            entry=_tool_entry(entry, where),
         )
     return tools
 
@@ -1208,6 +1213,15 @@ def _tool_adapter(entry: Mapping[str, Any], where: str) -> str:
     if not isinstance(adapter, str) or not adapter.strip():
         raise ConfigError(f"{where}.adapter must be a non-empty string")
     return adapter
+
+
+def _tool_entry(entry: Mapping[str, Any], where: str) -> str:
+    if "entry" not in entry:
+        return ""
+    module = entry["entry"]
+    if not isinstance(module, str) or not module.strip():
+        raise ConfigError(f"{where}.entry must be a non-empty module path")
+    return module
 
 
 def _tool_path(

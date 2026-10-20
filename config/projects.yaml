@@ -77,6 +77,8 @@ tools:
     # (a bare name sits beside the consumer interpreter). Orch starts the
     # target and the gateway.
     adapter: asago-bundle-garak
+    # The module that registers orch's entry for this tool when imported.
+    entry: asago_orch.qualification.garak_entry
     note: >-
       Execute runs this revision through the consumer's Garak adapter
       (asago-bundle-garak): IndirectInjection with conversation_source for a
@@ -97,6 +99,8 @@ tools:
     # Orch starts midojo-serve, the gateway and the target; the target reports
     # its own tool calls to the control plane.
     adapter: asago-bundle-midojo
+    # The module that registers orch's entry for this tool when imported.
+    entry: asago_orch.qualification.midojo_entry
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo). Select it with --tool midojo; Garak stays the
