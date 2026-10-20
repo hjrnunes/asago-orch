@@ -758,10 +758,10 @@ The package contains these modules, excluding the package initializer:
   `oracle` (the verdict vocabulary and detection requests), `garak_entry` (runs
   the consumer's Garak adapter and Garak, and reads the parsed receipt),
   `live_helpers` (the MCP child-process entry script) with `mcp_child`,
-  `child_protocol` (the launcher's side of the child protocol), `garak_child`
-  (the detectors score probes run in library mode), and the tool-neutral
-  helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
-  `judge_transport` (judge environment names, the retry rule, the request key)
+  `child_protocol` (the launcher's side of the child protocol), `oracle_check`
+  (the consumer's condition evaluator and rubric judge on one score probe), and
+  the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
+  `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)
   and `model_limits`.
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).

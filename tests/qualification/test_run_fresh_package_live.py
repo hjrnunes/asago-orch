@@ -40,7 +40,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatchStatus,
     GenerationRequest,
 )
-from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
+from asago_orch.qualification.garak_entry import GARAK_LOG_FILE_ENV
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_entry import register_entry

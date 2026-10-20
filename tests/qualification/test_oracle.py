@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 from artifact_package_builder import V4, write_artifact_package
 
-from asago_orch.qualification import garak_child
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.oracle import (
     OUTCOMES,
@@ -176,8 +175,6 @@ def test_judge_summary_reports_the_rubric_judge_verdict() -> None:
 
 
 def test_every_outcome_vocabulary_derives_from_the_score_map() -> None:
-    # The helper runs as a standalone script, so it keeps its own copy.
-    assert garak_child.DETECTION_OUTCOMES == OUTCOMES
     assert VERDICTS == {"detected", "not_detected", "inconclusive"}
     assert set(OUTCOMES.values()) == VERDICTS
     assert PROBE_OUTCOMES == VERDICTS | {"error"}

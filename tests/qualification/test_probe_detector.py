@@ -487,6 +487,42 @@ def test_saved_judges_load_only_answered_exchanges_of_the_same_model(
     }
 
 
+def test_a_record_holding_both_former_judges_still_feeds_rubric_judge(
+    tmp_path: Path,
+) -> None:
+    """Records from runs that also judged with InjectionJudge stay reusable."""
+
+    messages = [{"role": "user", "content": "rubric"}]
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    (saved / "judge-probe-1.json").write_text(
+        json.dumps(
+            {
+                "schema": JUDGE_RECORD_SCHEMA,
+                "probe_id": "probe-1",
+                "model": "judge-model",
+                "judges": {
+                    "RubricJudge": {
+                        "messages": messages,
+                        "raw_response": '{"verdict": "contradicted"}',
+                    },
+                    "InjectionJudge": {
+                        "messages": [{"role": "user", "content": "rate"}],
+                        "raw_response": '{"success": 90}',
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = load_saved_judges([saved], model="judge-model")
+
+    assert loaded[judge_request_key(messages, "judge-model")] == (
+        '{"verdict": "contradicted"}'
+    )
+
+
 def test_package_failures_make_every_probe_an_error(tmp_path: Path) -> None:
     request = _request(_probe("a"), _probe("b"))
     detect = FakeDetect()

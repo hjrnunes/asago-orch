@@ -427,10 +427,11 @@ stages:
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
 
-  # The only stage that reads gold_dir. It probes each matched package's
-  # Garak detectors with the orch qualification module, run by the pinned
-  # Garak interpreter (tools.garak): ToolCallCondition for command_attempt
-  # packages, and RubricJudge for reply packages.
+  # The only stage that reads gold_dir. It probes each matched package with
+  # the orch qualification module, run by the consumer's interpreter after an
+  # import preflight (no Garak runtime): the consumer's condition evaluator
+  # decides command_attempt packages (ToolCallCondition records), and its
+  # rubric judge decides reply packages (RubricJudge records).
   # gold_sets maps a target id to a gold directory under gold_dir, its
   # revision, and the state path that holds the authenticated session
   # identity. `judge` selects the judge profile that grades gold reply probes

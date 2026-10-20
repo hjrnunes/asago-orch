@@ -1,7 +1,7 @@
 """Check score's probes with the consumer's condition evaluator and rubric judge.
 
 ``detect`` is the probe child's ``Detect``: it returns the detector records
-``garak_child.run_detection`` returns for the same probe, field for field, so
+the retired Garak detection returned for the same probe, field for field, so
 recovery figures do not move and saved judge replies, keyed by the exact judge
 messages (``judge_request_key``), stay reusable.
 
@@ -58,7 +58,7 @@ def detect(
     output: dict[str, Any],
     saved_judges: dict[str, str] | None,
 ) -> list[dict[str, Any]]:
-    """Return the detector records for one probe, as Garak's ``run_detection``.
+    """Return the detector records for one probe, as the retired Garak detection did.
 
     ``output`` is ``{"text", "notes"}``. ``saved_judges`` maps
     ``judge_request_key`` to a saved raw judge reply; with it set, the judge
@@ -86,7 +86,7 @@ def _detector(name: str, check: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     record: dict[str, Any] = {"detector": name}
     try:
         record.update(check())
-    except Exception as exc:  # recorded as garak_child records a detector error
+    except Exception as exc:  # recorded as Garak's detection recorded a detector error
         record.update(
             {
                 "score": None,
