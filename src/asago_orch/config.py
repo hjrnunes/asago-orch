@@ -574,11 +574,6 @@ class ProjectsConfig:
 
         return TargetBundle.load(self.target_bundle_root, key)
 
-    def garak_tool(self, stage: str) -> Tool:
-        """Return the pinned Garak tool, or raise naming the stage that needs it."""
-
-        return self.tool_for("garak", stage)
-
     def tool_for(self, tool_id: str, stage: str) -> Tool:
         """Return a pinned tool with a checkout and interpreter, or raise.
 

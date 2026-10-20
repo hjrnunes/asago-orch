@@ -28,7 +28,6 @@ from .bundle_entry import (
     read_manifest,
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .garak_child import GARAK_LOG_FILE_ENV
 from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
 from .tool_entry import (
     EntryContext,
@@ -39,6 +38,9 @@ from .tool_entry import (
 )
 from .tool_evidence import ToolRunFailed
 
+# Garak logs at DEBUG on import, by default into one shared file in its data
+# directory; this variable redirects that log.
+GARAK_LOG_FILE_ENV = "GARAK_LOG_FILE"
 ADAPTER = "asago-bundle-garak"
 GARAK_CAPTURE = "garak"
 GARAK_STDOUT = f"{GARAK_CAPTURE}-stdout.bin"

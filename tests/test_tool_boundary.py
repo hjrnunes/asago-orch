@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "asago_orch"
-GARAK_MODULES = {"garak_child", "garak_entry"}
-ALLOWED = {"qualification/garak_entry.py"}
+GARAK_MODULES = {"garak_entry"}
+ALLOWED: set[str] = set()
 NEUTRAL_MODULES = ("stimulus", "judge_transport", "model_limits")
 
 

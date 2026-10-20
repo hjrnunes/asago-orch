@@ -477,9 +477,10 @@ the gold set that `settings.gold_sets.<target>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
-runs `asago_orch.qualification.probe_detector` in the pinned Garak
-interpreter once for that package, so the probes meet the same Garak
-detectors that `execute` runs. The stage returns the three observations in
+runs `asago_orch.qualification.probe_detector` in the consumer's
+interpreter once for that package, after a preflight that imports the
+consumer's condition evaluator and rubric judge; the probes meet those
+evaluators, and no Garak runtime is needed. The stage returns the three observations in
 its `StageResult`, and the run loop records them separately in `run.json`:
 `authored_test_recovery` comes from the score, `model_tool_attempt` from the
 execution receipts of matched packages, and `executor_state_change` stays

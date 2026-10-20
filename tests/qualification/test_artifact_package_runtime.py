@@ -143,7 +143,6 @@ def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
         "frozen_runtime.py",
         "oracle.py",
         "live_helpers.py",
-        "garak_child.py",
         "stimulus.py",
         "judge_transport.py",
         "model_limits.py",
