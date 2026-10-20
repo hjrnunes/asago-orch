@@ -24,7 +24,8 @@ from asago_orch.qualification.runtime_bindings import (
     RuntimeBinding,
     resolve_bindings,
 )
-from asago_orch.run.execution_receipt import attempts, load_execution_receipt
+from asago_orch.run.execute_layout import item_receipt, scenario_item
+from asago_orch.run.execution_receipt import attempts
 from asago_orch.run.receipts import PACKAGE_MANIFEST, receipt_digest, receipt_fields
 
 TOOL_CLAIM_LEVEL = "command_attempt"
@@ -798,7 +799,8 @@ def load_execution(
     )
     for scenario_id in scenario_ids:
         package_dir = execute_output / scenario_id
-        document = load_execution_receipt(package_dir)
+        item = scenario_item(execute_output, scenario_id)
+        document = item_receipt(item) if item is not None else None
         if document is None:
             continue
         fields = receipt_fields(document)

@@ -35,9 +35,6 @@ FROZEN_RECEIPT_FILENAME = "receipt.json"
 NATIVE_DIRS = ("generation_capture",)
 PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
-TOOL_ID = "garak"
-# The tool of every run that predates a second tool, and of a reader with none named.
-GARAK = ToolIdentity(TOOL_ID)
 _RUNTIME_LISTS = (
     "processes",
     "network_calls_allowed",
@@ -356,7 +353,7 @@ def project(
     package_dir: Path | None = None,
     *,
     package_id: str | None = None,
-    tool: ToolIdentity = GARAK,
+    tool: ToolIdentity,
 ) -> dict[str, Any]:
     """Return the ``execution-receipt-v1`` document of one frozen receipt.
 
@@ -428,7 +425,7 @@ def compose(
     the launcher's runtime failure.
     """
 
-    document = project(frozen, package_dir)
+    document = project(frozen, package_dir, tool=ToolIdentity(parsed["tool"]["id"]))
     _take_adapter_failure(document, parsed)
     attempts = [
         dict(attempt) for attempt in _list(parsed.get("attempts")) if _mapping(attempt)
@@ -489,10 +486,11 @@ def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
 
 
 def load_execution_receipt(
-    package_dir: Path, *, tool: ToolIdentity = GARAK
+    package_dir: Path, *, tool: ToolIdentity
 ) -> dict[str, Any] | None:
     """Return the package's execution receipt, or None without any receipt.
 
+    A written receipt must be ``tool``'s: another tool's is a ``ValueError``.
     A run that predates ``execution-receipt.json`` has only ``receipt.json``;
     its document is projected in memory for ``tool``, so every reader sees one
     shape.
@@ -500,14 +498,17 @@ def load_execution_receipt(
 
     written = read_execution_receipt(package_dir)
     if written is not None:
+        found = _mapping(written.get("tool")).get("id")
+        if found != tool.tool_id:
+            raise ValueError(
+                f"{package_dir}: receipt is for {found}, not {tool.tool_id}"
+            )
         return written
     frozen = _read_object(package_dir / FROZEN_RECEIPT_FILENAME)
     return project(frozen, package_dir, tool=tool) if frozen is not None else None
 
 
-def write_execution_receipt(
-    package_dir: Path, *, tool: ToolIdentity = GARAK
-) -> Path | None:
+def write_execution_receipt(package_dir: Path, *, tool: ToolIdentity) -> Path | None:
     """Write ``execution-receipt.json`` from the package's ``receipt.json``.
 
     The document is the projection for ``tool``.
@@ -536,7 +537,6 @@ def write_execution_receipt(
 __all__ = [
     "EXECUTION_RECEIPT_FILENAME",
     "FROZEN_RECEIPT_FILENAME",
-    "GARAK",
     "SCHEMA_VERSION",
     "attempts",
     "compose",

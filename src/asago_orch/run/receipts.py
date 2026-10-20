@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import (
     FROZEN_RECEIPT_FILENAME,
     attempts,
@@ -112,10 +113,10 @@ def receipt_digest(run_dir: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-def read_receipt(run_dir: Path) -> dict[str, Any] | None:
+def read_receipt(run_dir: Path, *, tool: ToolIdentity) -> dict[str, Any] | None:
     """Return the receipt fields and digest, or None without a readable receipt."""
 
-    document = load_execution_receipt(run_dir)
+    document = load_execution_receipt(run_dir, tool=tool)
     if document is None:
         return None
     fields = receipt_fields(document)
@@ -132,8 +133,8 @@ def preflight_reason(preflight: Mapping[str, Any]) -> str | None:
     return _text(rejection.get("reason")) or _text(rejection.get("code"))
 
 
-def classify(run_dir: Path, exit_code: int) -> dict[str, Any]:
-    """Classify one launcher attempt from the files in its run directory."""
+def classify(run_dir: Path, exit_code: int, *, tool: ToolIdentity) -> dict[str, Any]:
+    """Classify one launcher attempt of ``tool`` from its run directory's files."""
 
     outcome: dict[str, Any] = {
         "executed": False,
@@ -155,7 +156,9 @@ def classify(run_dir: Path, exit_code: int) -> dict[str, Any]:
         ).hexdigest()
         receipt, error = read_object(receipt_path)
         if receipt is not None:
-            document = read_execution_receipt(run_dir) or project(receipt, run_dir)
+            document = read_execution_receipt(run_dir) or project(
+                receipt, run_dir, tool=tool
+            )
             outcome.update(receipt_fields(document))
             reason = outcome["incomplete_reason"]
             if (
