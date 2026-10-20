@@ -44,10 +44,14 @@ gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
 directory and records a `capability_gap` item. Any other exit, a missing
 adapter, a timeout, or an unusable template fails the item and removes its
 partial output. The stage writes `summary.json` with the counts of packages,
-executed, `capability_gap`, and failed items. Selection of the tool comes from
-`--tool` (repeatable, `run` and `plan`), then `default_tools` in the
-configuration, then `garak` when the configuration has an `adapt` stage; the
-selection lands in `run.json` `tools`.
+executed, `capability_gap`, and failed items. Tools come only from `--tool`
+(repeatable, `run` and `plan`), else `default_tools` in the configuration; no
+tool is chosen on the run's behalf, and a configuration with an `adapt` stage
+and neither is a configuration error (`no tool selected: pass --tool or set
+default_tools`). The selection lands in `run.json` `tools`. Each tool's
+`tools.<id>.entry` names the module that registers orch's entry for it, and
+`tools.<id>.condition_vectors` names its copy of the tool-call-condition
+vectors (see [Qualification](qualification.md)).
 
 `execute` is an in-process runner that invokes the orch
 `asago_orch.qualification.run_fresh_package_live` module once per author

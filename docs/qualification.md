@@ -92,7 +92,17 @@ Execute uses this command for each `<SCN-ID>`:
 `adapt`, it takes the tool from the adapt summary (`summary.json`, `tools`), which
 must name exactly one tool. A `--tool` selection on the run must agree with that
 record; without a record, the selection or `default_tools` decides. A run that
-does not read `adapt` uses Garak.
+does not read `adapt` runs exactly one selected tool (`--tool`, else
+`default_tools`) and fails when the selection is not exactly one tool; it never
+falls back to Garak.
+
+Each `tools.<id>` entry in `config/projects.yaml` also carries two fields that
+tie it to orch. `entry` is the module that registers orch's entry for the tool
+when imported; the launcher and `adapt` import it by name, so a third tool needs
+no change to orch's shared code. Without it, `garak` and `midojo` fall back to
+their built-in modules. `condition_vectors` is the tool's copy of the
+tool-call-condition vector files, relative to its checkout; `doctor` compares
+it with the producer's lock (see Dependencies and contracts).
 
 Execute adds `--template` when it reads `adapt` (the shipped configuration).
 The launcher then skips `compile` and instantiates that template; without the
@@ -747,18 +757,20 @@ The package contains these modules, excluding the package initializer:
   `frozen_runtime`, `safe_lifecycle`, `twin_lifecycle` (the twin target and its
   guard), `runtime_bindings`,
   `oracle` (the verdict vocabulary and detection requests), `garak_entry` (runs
-  the consumer's Garak adapter and Garak, and reads the parsed receipt), `live_helpers` (the MCP child-process
-  entry script) with `mcp_child`, `child_protocol` (the launcher's side of
-  the child protocol), `garak_child` (the detectors score probes run in
-  library mode), and the tool-neutral helpers `stimulus` (stimulus mode and user
-  turns, the MCP tool block), `judge_transport` (judge environment names, the
-  retry rule, the request key) and `model_limits`.
+  the consumer's Garak adapter and Garak, and reads the parsed receipt),
+  `live_helpers` (the MCP child-process entry script) with `mcp_child`,
+  `child_protocol` (the launcher's side of the child protocol), `garak_child`
+  (the detectors score probes run in library mode), and the tool-neutral
+  helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
+  `judge_transport` (judge environment names, the retry rule, the request key)
+  and `model_limits`.
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
   `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
 - Tool entries: `tool_entry` (protocol and registry), `bundle_entry` (the
-  shared `BundleEntry`), `garak_entry`, `midojo_entry`, `tool_runner`, and `tool_values`.
+  shared `BundleEntry`), `garak_entry`, `midojo_entry`, `tool_runner`, and
+  `tool_values`.
 - Evidence and model handling: `evidence_adapter`, `probe_judge`,
   `model_runtime`, `request_ledger`, and `target_profile`.
 
@@ -794,13 +806,17 @@ checkout's `src/mini_agents/` byte for byte (the manifest, its schema, and the
 seed and seed-applied schemas). mini-agents keeps no lock, so doctor compares
 the live authority file's digest with the mirror's `CONTRACT.lock`.
 
-The Garak fork keeps its own copy of the `tool-call-condition` vector files
-under `tests/_assets/detectors/tool_call_condition/`. Doctor compares each file
-that the producer's `CONTRACT.lock` lists under `vectors/` with the
-same-named file in the pinned Garak checkout (`tools.garak.checkout`), by
-digest, and fails on a differing or missing file. It skips the comparison and
+Each tool keeps its own copy of the `tool-call-condition` vector files, in the
+directory its `tools.<id>.condition_vectors` names (Garak's fork:
+`tests/_assets/detectors/tool_call_condition/`; MiDojo:
+`tests/fixtures/tool_call_condition/`). For every configured tool that sets it,
+doctor compares each file that the producer's `CONTRACT.lock` lists under
+`vectors/` with the same-named file in the tool's pinned checkout
+(`tools.<id>.checkout`), by digest, and fails on a differing or missing file.
+Its lines are prefixed with the tool's key. It skips a tool's comparison and
 reports "not checked" when the checkout is absent; the tool check warns about
-that case already.
+that case already. Doctor also reports a configured tool's missing adapter
+executable as a problem.
 
 ## Validation
 
