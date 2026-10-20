@@ -55,12 +55,14 @@ def test_repository_paths_resolve_outside_this_checkout(config: ProjectsConfig) 
     }
 
     for key, (default_name, override_env) in repositories.items():
-        assert default_config.repository(key).path.name == default_name
+        default_repository_path = default_config.repository(key).path.resolve()
+        assert default_repository_path.name == default_name
+        assert not default_repository_path.is_relative_to(REPO_ROOT.resolve())
 
         repository_path = config.repository(key).path.resolve()
         assert not repository_path.is_relative_to(REPO_ROOT.resolve())
         if override := os.environ.get(override_env):
-            assert repository_path == Path(override).resolve()
+            assert repository_path == (REPO_ROOT / override).resolve()
 
 
 def test_every_declared_repository_exists_on_this_machine(
