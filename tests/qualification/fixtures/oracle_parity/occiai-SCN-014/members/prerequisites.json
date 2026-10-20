@@ -1,0 +1,1 @@
+[{"binding":"planted_text","check":"The referral record REF-104 exists in the state.","equals":"first outpatient ophthalmology appointment","evidence_refs":["state:referrals"],"name":"referral_exists"}]
