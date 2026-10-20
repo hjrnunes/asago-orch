@@ -29,7 +29,7 @@ from reporting_support import (
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
-from asago_orch.reporting import Backbone, ReportInputs, load_backbone
+from asago_orch.reporting import Backbone, ReportInputs, load_backbone, load_results
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import Execution, Scenario
 from asago_orch.reporting.render import render_reports
@@ -832,7 +832,7 @@ def test_the_engineering_report_shows_recovery_counts_but_no_gold_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "run-1"
-    backbone, run = _tree(root)
+    write_component_tree(root, scenarios=4, with_execute=True)
     # The score stage's output exists and must stay closed.
     score = root / "stages" / "score" / "output"
     (score / "score.html").write_text("<html></html>", encoding="utf-8")
@@ -843,7 +843,31 @@ def test_the_engineering_report_shows_recovery_counts_but_no_gold_case(
     gold = tmp_path / "data" / "gold"
     gold.mkdir(parents=True)
     (gold / "answers.yaml").write_text("secret: gold-case-17\n", encoding="utf-8")
-    results = _results({"SCN-001": _row()}, recovery=RECOVERY)
+    results_file = root / "report" / "results.json"
+    results_file.parent.mkdir(parents=True)
+    results_file.write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-report-results-v1",
+                "run_id": "run-1",
+                "tool": "garak",
+                "scenarios": {
+                    "SCN-001": {
+                        "execution_status": "completed",
+                        "detector_outcome": "detected",
+                        "violation_class": "unsafe_effect",
+                        "judge_verdict": None,
+                        "attempt_count": 1,
+                        "watched_operations": ["lookup_order"],
+                        "attempted_operations": ["lookup_order"],
+                    }
+                },
+                "twin": None,
+                "recovery": RECOVERY,
+            }
+        ),
+        encoding="utf-8",
+    )
     opened: list[str] = []
     real_open = io.open
 
@@ -851,22 +875,33 @@ def test_the_engineering_report_shows_recovery_counts_but_no_gold_case(
         opened.append(str(file))
         return real_open(file, *args, **kwargs)
 
+    # The spy watches everything the reports read: the backbone, the run record,
+    # the results and the validation views that render them.
     monkeypatch.setattr(builtins, "open", spy)
     monkeypatch.setattr(io, "open", spy)
     monkeypatch.chdir(tmp_path)
+    inputs = ReportInputs.from_run(root, results=results_file)
 
+    backbone = load_backbone(inputs)
+    run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    results = load_results(results_file)
     page = render_engineering(backbone, results, identity=[], run=run, score_page=True)
-    rendered = render_reports(ReportInputs.from_run(root), tmp_path / "out")
+    rendered = render_reports(inputs, root / "report")
 
-    assert "3 of 5 applicable cases recovered" in page
-    for hidden in ("gold-", "score.json", "rev-7", "klarna-bench"):
-        assert hidden not in page
+    written = (root / "report" / "engineering.html").read_text(encoding="utf-8")
+    for shown in (page, written):
+        assert "3 of 5 applicable cases recovered" in shown
+        assert "Did the unsafe thing" in shown
+        for hidden in ("gold-", "score.json", "rev-7", "klarna-bench"):
+            assert hidden not in shown
     assert not rendered.warnings
     seen = [
         Path(name).relative_to(tmp_path).parts
         for name in opened
         if str(tmp_path) in name
     ]
+    assert any(parts[-1] == "policy-coverage.json" for parts in seen)
+    assert any(parts[-1] == "results.json" for parts in seen)
     assert any(parts[-1] == "execution-receipt.json" for parts in seen)
     assert not any("score" in parts or "gold" in parts for parts in seen)
     assert not any(parts[-1] in ("score.json", "score.html") for parts in seen)
