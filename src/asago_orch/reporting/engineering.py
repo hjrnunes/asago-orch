@@ -2,11 +2,13 @@
 
 It shows the same backbone as the summary plus what is needed to judge it, from
 the top down. L0 holds the run's identity, the stage strip, a headline sentence
-and a note for every layer the run lacks. L1 holds the two funnels and the map.
-L2 holds the scenario table and the harm cards, whose hazards carry their attack
-trees and a button that saves each hazard's Attack Flow file. L3 holds one trace
-per scenario, from its policy risk to its package, with the scenario's branch of
-the attack tree.
+and a note for every layer the run lacks. L1 holds the two funnels and the map,
+and a validation summary when the run has results: executed scenarios by
+result, the twin cells, the recovery counts per class and a link to the gold
+report. L2 holds the scenario table and the harm cards, whose hazards carry
+their attack trees and a button that saves each hazard's Attack Flow file. L3
+holds one trace per scenario, from its policy risk to its package, with the
+scenario's branch of the attack tree and, with results, how running it went.
 """
 
 from __future__ import annotations
@@ -40,8 +42,11 @@ from asago_orch.reporting.views.funnels import (
 from asago_orch.reporting.views.scenario import scenario_trace, trace_anchor
 from asago_orch.reporting.views.scenario_table import scenario_table
 from asago_orch.reporting.views.stages import stage_strip
+from asago_orch.reporting.views.validation import validation_summary
 
 TITLE = "Engineering report"
+# Where the score stage's page sits from a page in ``runs/<id>/report/``.
+SCORE_HREF = "../stages/score/output/score.html"
 # What the report lacks when a layer is missing, with the directory it reads.
 NOTES = {
     AUTHOR: "No author output (stages/author/output): scenarios have no package "
@@ -64,11 +69,15 @@ def render_engineering(
     *,
     identity: Sequence[tuple[str, str]],
     run: Mapping[str, Any] | None,
+    score_page: bool = False,
 ) -> str:
     """Return ``engineering.html`` for *backbone*.
 
     *run* is the run record (``run.json``) or None for a report built from
-    component outputs alone.
+    component outputs alone. *score_page* says the run holds the page the
+    score stage wrote, which sits at ``SCORE_HREF`` from the report; the
+    validation summary links to it only when the page also sits in a run (*run*
+    is given).
     """
 
     return kit.page(
@@ -79,6 +88,9 @@ def render_engineering(
             _overview(backbone, results, run),
             _funnels(backbone, results),
             _map(backbone, results),
+            _validation(
+                results, SCORE_HREF if score_page and run is not None else None
+            ),
             _scenarios(backbone, results),
             _harms(backbone, results),
             _traces(backbone, results, in_run=run is not None),
@@ -165,6 +177,20 @@ def _map(backbone: Backbone, results: RunResults | None) -> Markup:
         "Map",
         "How do policy risks lead to harms, tests and tools?",
         backbone_map(backbone, audience="developer", results=results),
+    )
+
+
+def _validation(results: RunResults | None, score_href: str | None) -> Markup:
+    """Return the validation summary, or nothing when the run has no results."""
+
+    if results is None:
+        return Markup("")
+    return kit.section(
+        "validation",
+        "Validation",
+        "Did the tests run, can they tell the safe target from its vulnerable "
+        "twin, and did the run recover the cases we know about?",
+        validation_summary(results, score_href),
     )
 
 

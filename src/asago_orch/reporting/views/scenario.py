@@ -11,12 +11,12 @@ scenario table and the harm cards land on it. Its parts run in this order:
 4. the attack tree: the scenario's branch of each hazard's tree;
 5. the package, or the author stage's outcome when it made none;
 6. the tool bundles, one panel per tool and a note per capability gap;
-7. the validation (a slot);
+7. the validation: execution on the safe target and the twin pairing, shown
+   only when the run has results and marked as preliminary;
 8. the raw files in the run directory, which the page reads without.
 
-A slot is a small function that returns nothing until the view that owns its
-content fills it; a part with nothing to show leaves no trace of itself. The
-validation slot is still empty.
+A part with nothing to show leaves no trace of itself. With results, the
+scenario nodes of the attack tree carry marks of what the run found.
 """
 
 from __future__ import annotations
@@ -39,13 +39,16 @@ from asago_orch.reporting.views.backbone import (
     DEVELOPER,
     KINDS,
     NO_ATTACK_FLOW,
+    RESULTS_LABEL,
     USE_CASE,
+    result_marks,
     tool_name,
 )
 from asago_orch.reporting.views.bundles import NAMES_NOTE, bundle_panel, gap_note
 from asago_orch.reporting.views.funnels import CANONICAL, DEDUPLICATION_DROPS
 from asago_orch.reporting.views.package import package_panel
 from asago_orch.reporting.views.scenario_table import placements
+from asago_orch.reporting.views.validation import execution_panel, twin_cell
 
 TRACE_LEVEL = "trace"
 # Where the author stage's own report sits from a page in ``runs/<id>/report/``.
@@ -101,18 +104,26 @@ def _part(key: str, heading: str, body: Markup) -> Markup:
     )
 
 
-# --- the slots ----------------------------------------------------------------------
+# --- the attack tree and the tool bundles ------------------------------------------
 
 
-def _branch(scenario: Scenario, hazard: Hazard, backbone: Backbone) -> Markup:
-    """Return the scenario's branch of one hazard's tree, or why there is none."""
+def _branch(
+    scenario: Scenario,
+    hazard: Hazard,
+    backbone: Backbone,
+    results: RunResults | None,
+) -> Markup:
+    """Return the scenario's branch of one hazard's tree, or why there is none.
+
+    With *results* the scenario's node carries its marks.
+    """
 
     bundle = backbone.attack_flow(hazard.hazard_id)
     if bundle is None:
         return _note(NO_ATTACK_FLOW + ".")
     sid = scenario.scenario_id
     try:
-        branch = scenario_branch(flow_tree(bundle), sid)
+        branch = scenario_branch(flow_tree(bundle, tags=result_marks(results)), sid)
         if branch is None:
             return _note(f"{sid} is not in the Attack Flow file of {hazard.hazard_id}.")
         # The hazard's own disclosure embeds the file; a branch only draws it.
@@ -127,7 +138,9 @@ def _branch(scenario: Scenario, hazard: Hazard, backbone: Backbone) -> Markup:
         )
 
 
-def _attack_tree(scenario: Scenario, backbone: Backbone) -> Markup:
+def _attack_tree(
+    scenario: Scenario, backbone: Backbone, results: RunResults | None
+) -> Markup:
     """Return the scenario's branch of the attack tree of each of its hazards.
 
     A scenario under several hazards gets one branch per hazard, each led by
@@ -144,7 +157,7 @@ def _attack_tree(scenario: Scenario, backbone: Backbone) -> Markup:
                     f"{kit.esc(hazard.hazard_id)}</span></p>"
                 )
             )
-        parts.append(_branch(scenario, hazard, backbone))
+        parts.append(_branch(scenario, hazard, backbone, results))
     return kit.join(parts)
 
 
@@ -168,12 +181,31 @@ def _bundles(scenario: Scenario, backbone: Backbone) -> Markup:
     return kit.join([lead, *(markup for _tool, _kind, markup in entries)])
 
 
+# --- validation ---------------------------------------------------------------------
+
+
 def _validation(
     scenario: Scenario, backbone: Backbone, results: RunResults | None
 ) -> Markup:
-    """Return what running the scenario showed (empty until filled)."""
+    """Return what running the scenario showed: nothing without results.
 
-    return Markup("")
+    The label that marks the results as preliminary leads. The execution panel
+    follows (a scenario the run did not execute says so) and, when the results
+    pair a twin run and this scenario, the twin pair beside the safe result.
+    """
+
+    if results is None:
+        return Markup("")
+    sid = scenario.scenario_id
+    row = results.scenarios.get(sid)
+    pair = None if results.twin is None else results.twin.get(sid)
+    return kit.join(
+        [
+            _note(RESULTS_LABEL),
+            execution_panel(backbone.executions.get(sid), row, scenario),
+            twin_cell(pair, safe=row),
+        ]
+    )
 
 
 # --- lineage ------------------------------------------------------------------------
@@ -413,7 +445,8 @@ def scenario_trace(
 
     *in_run* says the page sits in ``runs/<id>/report/``, so the paths to the
     author report and the raw files resolve; without it the trace links to
-    neither. *results* reaches the validation slot.
+    neither. *results* adds the validation part and the marks on the attack
+    tree.
     """
 
     body = kit.join(
@@ -421,7 +454,11 @@ def scenario_trace(
             _part("lineage", "Lineage", _lineage(scenario, backbone)),
             _part("narrative", "Narrative", _narrative(scenario)),
             _part("gherkin", "Gherkin", _gherkin(scenario)),
-            _part("attack-tree", "Attack tree", _attack_tree(scenario, backbone)),
+            _part(
+                "attack-tree",
+                "Attack tree",
+                _attack_tree(scenario, backbone, results),
+            ),
             _part("package", "Package", _package_part(scenario, backbone, in_run)),
             _part("bundles", "Tool bundles", _bundles(scenario, backbone)),
             _part(
