@@ -110,6 +110,9 @@ class Tool:
     # Empty for a configuration that names none: the built-in garak and
     # midojo modules are then used.
     entry: str = ""
+    # The directory, relative to the checkout, holding this tool's copy of the
+    # tool-call-condition vectors; doctor compares it with the producer lock.
+    condition_vectors: str = ""
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -1202,8 +1205,25 @@ def _load_tools(
             ref=str(entry.get("ref", "")),
             adapter=_tool_adapter(entry, where),
             entry=_tool_entry(entry, where),
+            condition_vectors=_tool_condition_vectors(entry, where),
         )
     return tools
+
+
+def _tool_condition_vectors(entry: Mapping[str, Any], where: str) -> str:
+    if "condition_vectors" not in entry:
+        return ""
+    directory = entry["condition_vectors"]
+    if (
+        not isinstance(directory, str)
+        or not directory.strip()
+        or Path(directory).is_absolute()
+    ):
+        raise ConfigError(
+            f"{where}.condition_vectors must be a non-empty path relative to "
+            "the checkout"
+        )
+    return directory
 
 
 def _tool_adapter(entry: Mapping[str, Any], where: str) -> str:

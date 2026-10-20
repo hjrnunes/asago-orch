@@ -63,7 +63,7 @@ def check(
     yield from check_repositories(config)
     yield from check_contract_parity(config)
     yield from check_tools(config)
-    yield from check_garak_vectors(config)
+    yield from check_condition_vectors(config)
     yield from check_target_bundle(config, target_id)
     yield from check_target_operations(config, target_id)
     yield from check_runtime_contracts(config, target_id)
@@ -109,55 +109,63 @@ def check_tools(config: ProjectsConfig) -> Iterator[Finding]:
         if warning:
             yield _warning(warning)
         yield _line(f"tool {key:10s} {tool.revision[:12]}… {state}")
+        if tool.adapter:
+            adapter = config.adapter_for(key)
+            if not adapter.is_file():
+                yield _problem(f"tool {key}: adapter {adapter} is missing")
 
 
-def check_garak_vectors(config: ProjectsConfig) -> Iterator[Finding]:
-    """Compare the pinned Garak checkout's condition vectors with the producer lock.
+def check_condition_vectors(config: ProjectsConfig) -> Iterator[Finding]:
+    """Compare each tool's copy of the condition vectors with the producer lock.
 
-    Garak keeps its own copy of the vector files that the producer's
+    A tool keeps its own copy of the vector files that the producer's
     tool-call-condition lock lists under ``vectors/``, so the contract-parity
     check, which covers the producer and consumer copies, cannot see it go
-    stale. An absent checkout is already a warning in the tool check, and an
-    unusable lock a problem in the parity check; this check reports neither
-    again.
+    stale. Each tool that names a ``condition_vectors`` directory is checked
+    and its lines are prefixed with the tool's key. An absent checkout is
+    already a warning in the tool check, and an unusable lock a problem in the
+    parity check; this check reports neither again.
     """
 
-    configured = _garak_vector_inputs(config)
-    if configured is None:
-        return
-    contract, checkout = configured
-    if not checkout.is_dir():
-        yield _line(f"garak vectors: not checked (no checkout at {checkout})")
+    contract = next((c for c in config.contracts if c.id == _CONDITION_CONTRACT), None)
+    if contract is None:
         return
     recorded = _locked_vectors(contract)
-    if recorded is None:
-        yield _line("garak vectors: not checked (the producer lock is unusable)")
+    for key, tool in sorted(config.tools.items()):
+        if tool.condition_vectors:
+            yield from _tool_vectors(key, tool, recorded)
+
+
+def _tool_vectors(
+    key: str, tool: Tool, recorded: dict[str, str] | None
+) -> Iterator[Finding]:
+    prefix = f"{key} vectors"
+    checkout = tool.checkout
+    if checkout is None:
+        yield _line(f"{prefix}: not checked (no checkout configured)")
         return
-    problems = _vector_problems(checkout, recorded)
+    if not checkout.is_dir():
+        yield _line(f"{prefix}: not checked (no checkout at {checkout})")
+        return
+    if recorded is None:
+        yield _line(f"{prefix}: not checked (the producer lock is unusable)")
+        return
+    problems = _vector_problems(prefix, checkout / tool.condition_vectors, recorded)
     if problems:
-        yield _line("garak vectors: DIFFERS")
+        yield _line(f"{prefix}: DIFFERS")
     else:
         yield _line(
-            f"garak vectors: ok ({len(recorded)} files match the producer lock "
+            f"{prefix}: ok ({len(recorded)} files match the producer lock "
             f"in {checkout})"
         )
     yield from map(_problem, problems)
 
 
-def _garak_vector_inputs(config: ProjectsConfig) -> tuple[SharedContract, Path] | None:
-    contract = next((c for c in config.contracts if c.id == _CONDITION_CONTRACT), None)
-    tool = config.tools.get("garak")
-    if contract is None or tool is None or tool.checkout is None:
-        return None
-    return contract, tool.checkout
-
-
-def _vector_problems(checkout: Path, recorded: dict[str, str]) -> list[str]:
+def _vector_problems(prefix: str, copies: Path, recorded: dict[str, str]) -> list[str]:
     if not recorded:
-        return ["garak vectors: the producer lock lists no vector file"]
-    copies = checkout / _GARAK_VECTOR_DIR
+        return [f"{prefix}: the producer lock lists no vector file"]
     checks = (
-        _vector_copy_problem(copies / name, digest)
+        _vector_copy_problem(prefix, copies / name, digest)
         for name, digest in sorted(recorded.items())
     )
     return [problem for problem in checks if problem is not None]
@@ -181,20 +189,19 @@ def _locked_vectors(contract: SharedContract) -> dict[str, str] | None:
     return vectors
 
 
-def _vector_copy_problem(copy: Path, recorded: str) -> str | None:
+def _vector_copy_problem(prefix: str, copy: Path, recorded: str) -> str | None:
     if not copy.is_file():
-        return f"garak vectors: {copy.name} is missing from the checkout: {copy}"
+        return f"{prefix}: {copy.name} is missing from the checkout: {copy}"
     live = sha256_file(copy)
     if live != recorded:
         return (
-            f"garak vectors: {copy.name} differs from the producer lock "
+            f"{prefix}: {copy.name} differs from the producer lock "
             f"(recorded {recorded}, checkout {live}): {copy}"
         )
     return None
 
 
 _CONDITION_CONTRACT = "tool-call-condition"
-_GARAK_VECTOR_DIR = Path("tests/_assets/detectors/tool_call_condition")
 
 
 def check_target_bundle(
