@@ -188,11 +188,6 @@ class AdaptRunner(StageDefaults):
             raise StageFailure(StageResult(items=tuple(items), failure=failure))
         return StageResult(items=tuple(items))
 
-    def reads_target(self, stage: Stage) -> bool:
-        """A MiDojo compile takes the target as its ``--domain``; Garak's does not."""
-
-        return MIDOJO in (tuple(self.tools) or self.config.select_tools(()))
-
     def _selection(self) -> tuple[str, ...]:
         tools = tuple(dict.fromkeys(self.tools)) or self.config.select_tools(())
         if not tools:

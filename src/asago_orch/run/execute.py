@@ -136,11 +136,6 @@ class ExecuteRunner(StageDefaults):
         if self.target_mode == TWIN:
             self.plan_note += "; target mode twin (the unsafe target)"
 
-    def reads_target(self, stage: Stage) -> bool:
-        """The launcher runs every package against the target."""
-
-        return True
-
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the producer profile file passed to the orch launcher."""
 

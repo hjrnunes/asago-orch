@@ -9,14 +9,23 @@ run never inherits twin receipts and a twin run never inherits safe ones.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from asago_orch.config import TARGET_FILE_KEYS, ConfigError, Stage
+from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
+from asago_orch.run.record import STAGE_FILENAME
 from asago_orch.target_mode import TWIN
 
 _ADAPT = "adapt"
 _EXECUTE = "execute"
+# Hub stages whose output depends on the target whatever their configuration:
+# discover and execute run against it, and score's leakage scan reads the
+# target's files (the use case's ``used_files()`` include them).
+TARGET_STAGES = frozenset({"discover", _EXECUTE, "score"})
+_MANIFEST = "target.yaml"
 
 
 def _starts(first: str) -> str:
@@ -72,24 +81,86 @@ def check_twin_range(
 
 def target_readers(
     stages: Sequence[Stage],
-    in_process: Mapping[str, Any],
     extra_argv: Mapping[str, Sequence[str]],
+    tools: Sequence[str],
 ) -> frozenset[str]:
-    """Return the ids of the stages whose output depends on the target.
+    """Return the stages that read the target in this run's configuration.
 
-    A stage reads the target when one of its inputs is a target-owned file (a
-    ``{target:KEY}`` placeholder or ``target_inputs`` key the target supplies),
-    or when its in-process runner says so for the run's tools.
+    A stage reads the target when one of its templates names a target-owned
+    file (``{target:KEY}`` or a ``target_inputs`` key the target supplies),
+    when it is a hub stage of :data:`TARGET_STAGES`, or when it is adapt and
+    the run compiles for MiDojo.
     """
 
-    readers = set()
-    for stage in stages:
-        keys = stage.target_keys(extra_argv.get(stage.id, ()))
-        runner = in_process.get(stage.id)
-        reads = getattr(runner, "reads_target", None)
-        if set(keys) & set(TARGET_FILE_KEYS) or (reads is not None and reads(stage)):
-            readers.add(stage.id)
-    return frozenset(readers)
+    return frozenset(
+        stage.id
+        for stage in stages
+        if stage.id in TARGET_STAGES
+        or (stage.id == _ADAPT and MIDOJO in tools)
+        or set(stage.target_keys(extra_argv.get(stage.id, ()))) & set(TARGET_FILE_KEYS)
+    )
+
+
+def recorded_target_readers(
+    source_root: Path, source: Mapping[str, Any], stage_ids: Sequence[str]
+) -> frozenset[str]:
+    """Return the source run's stages that read the target, or may have.
+
+    The source record decides, not this run's configuration: a hub stage of
+    :data:`TARGET_STAGES`; an adapt stage of a run whose ``tools`` name MiDojo
+    or that recorded no tools; and a stage whose recorded inputs hold a file
+    of the target's directory other than its manifest, which every stage of a
+    run with a use case records. A stage whose record cannot rule it out (no
+    readable ``stage.json`` or input list, or no recorded target) counts too.
+    Stages the source run did not record are not copied, so they are skipped.
+    """
+
+    recorded = source.get("stages") or {}
+    target = _recorded_target_dir(source)
+    return frozenset(
+        stage_id
+        for stage_id in stage_ids
+        if stage_id in recorded
+        and (
+            stage_id in TARGET_STAGES
+            or (stage_id == _ADAPT and _compiled_for_midojo(source))
+            or _inputs_read_target(source_root / "stages" / stage_id, target)
+        )
+    )
+
+
+def _recorded_target_dir(source: Mapping[str, Any]) -> Path | None:
+    target = source.get("target")
+    if not isinstance(target, Mapping):
+        return None
+    key, root = target.get("id"), target.get("root")
+    if not isinstance(key, str) or not isinstance(root, str):
+        return None
+    return Path(root) / key
+
+
+def _compiled_for_midojo(source: Mapping[str, Any]) -> bool:
+    tools = source.get("tools")
+    return not isinstance(tools, list) or MIDOJO in tools
+
+
+def _inputs_read_target(stage_dir: Path, target: Path | None) -> bool:
+    try:
+        record = json.loads((stage_dir / STAGE_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return True
+    inputs = record.get("inputs") if isinstance(record, Mapping) else None
+    if not isinstance(inputs, list):
+        return True
+    for item in inputs:
+        if not isinstance(item, Mapping) or item.get("kind") != "target_bundle":
+            continue
+        path = item.get("path")
+        if target is None or not isinstance(path, str):
+            return True
+        if Path(path).is_relative_to(target) and Path(path).name != _MANIFEST:
+            return True
+    return False
 
 
 def check_reuse_use_case(
@@ -108,7 +179,8 @@ def check_reuse_use_case(
     the requested use case. A source whose record names no use case cannot
     show that either, so it is refused too. ``reused`` names the stages the
     run copies and ``readers`` the stages that read the target (see
-    :func:`target_readers`); when a copied stage read it, the target must
+    :func:`target_readers` and :func:`recorded_target_readers`); when a copied
+    stage read it, the target must
     match too, because a use case's file may since name another target.
     """
 

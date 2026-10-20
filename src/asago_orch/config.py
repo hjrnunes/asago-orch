@@ -598,11 +598,16 @@ class Stage:
         )
 
     def target_keys(self, extra_values: Iterable[str] = ()) -> tuple[str, ...]:
-        """Return target-input keys referenced by this stage template."""
+        """Return target-input keys referenced by this stage's templates.
+
+        The templates are the command, the foreach glob and finalize command,
+        and ``extra_values`` (the run's ``--stage-arg`` values).
+        """
 
         keys: list[str] = []
         keys.extend(self.target_inputs)
-        for value in (*self.argv, *extra_values):
+        foreach = (self.foreach.glob, *self.foreach.finalize) if self.foreach else ()
+        for value in (*self.argv, *foreach, *extra_values):
             keys.extend(
                 match.group(2)
                 for match in _PLACEHOLDER.finditer(str(value))
