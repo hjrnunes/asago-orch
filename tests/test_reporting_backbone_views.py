@@ -559,28 +559,24 @@ def test_the_tools_column_has_a_node_per_tool_joined_from_the_tests_it_runs(
     assert "2 written · 1 runnable" not in links
 
 
-def test_node_links_go_to_the_cards_and_the_index_rows(tmp_path: Path) -> None:
+def test_node_links_go_to_the_cards_and_risk_nodes_link_nowhere(tmp_path: Path) -> None:
     backbone = _tree(tmp_path, scenarios=4)
 
     html = backbone_map(backbone, audience="end user")
 
     hrefs = set(re.findall(r'<a href="([^"]+)"', html))
-    assert {
-        "#risk-atlas-hallucination",
-        "#harm-L-1",
-        "#harm-L-2",
-        "#hazard-H-1",
-        "#hazard-H-3",
-    } <= hrefs
+    assert {"#harm-L-1", "#harm-L-2", "#hazard-H-1", "#hazard-H-3"} <= hrefs
     # Every harm and hazard link has a card to land on.
     cards = harm_cards(backbone, audience="end user", test_href=_href)
-    for target in hrefs - {"#risk-atlas-hallucination"}:
+    for target in hrefs:
         assert f'id="{target[1:]}"' in cards
-    # Only the summary has a risk index, so a developer's risk nodes link nowhere.
+    # A risk node links nowhere, for either reader: a click on it pins its path.
+    assert not any(target.startswith("#risk-") for target in hrefs)
+    assert 'data-node="risk-atlas-hallucination"' in html
     developer = set(
         re.findall(r'<a href="([^"]+)"', backbone_map(backbone, audience="developer"))
     )
-    assert developer == hrefs - {"#risk-atlas-hallucination"}
+    assert developer == hrefs
 
 
 def test_a_hazard_under_two_harms_gets_one_anchor_and_unique_ids() -> None:

@@ -112,6 +112,47 @@ def test_a_flow_map_draws_one_box_per_node_and_one_path_per_link() -> None:
     assert '<rect class="mk s-fail"' in svg
 
 
+def test_each_flow_map_link_names_its_two_ends_for_the_hover_highlight() -> None:
+    columns, links = _map()
+
+    svg = _svg(kit.flow_map(columns, links, id="map", label="Policy map"))
+
+    ends = re.findall(
+        r'<path class="fl [^"]*" data-from="([^"]*)" data-to="([^"]*)"', svg
+    )
+    assert ends == [(link.source, link.target) for link in links]
+    nodes = set(re.findall(r'<g class="fm-n[^"]*" data-node="([^"]*)"', svg))
+    assert {end for pair in ends for end in pair} <= nodes
+
+
+def test_each_flow_map_link_has_a_wide_unpainted_copy_to_take_the_pointer() -> None:
+    columns, links = _map()
+
+    svg = _svg(kit.flow_map(columns, links, id="map", label="Policy map"))
+
+    pairs = re.findall(
+        r'<path class="fl [^"]*" [^>]* d="([^"]*)"/><path class="fh" d="([^"]*)"/>', svg
+    )
+    assert len(pairs) == svg.count('class="fh"') == len(links)
+    assert all(drawn == hit for drawn, hit in pairs)
+    # The copy names no ends: the script reads them from the drawn link before it.
+    assert re.search(r'class="fh" data-', svg) is None
+
+
+def test_a_flow_map_link_escapes_the_ids_it_names() -> None:
+    columns = [
+        kit.MapColumn("a", "A", [kit.MapNode('r"1<', "Risk")]),
+        kit.MapColumn("b", "B", [kit.MapNode("h&1", "Harm")]),
+    ]
+
+    svg = _svg(kit.flow_map(columns, [kit.MapLink('r"1<', "h&1")], id="m", label="M"))
+
+    (ends,) = re.findall(
+        r'<path class="fl [^"]*" data-from="([^"]*)" data-to="([^"]*)"', svg
+    )
+    assert [html.unescape(end) for end in ends] == ['r"1<', "h&1"]
+
+
 def test_a_flow_map_links_a_node_with_an_href_and_wraps_long_labels() -> None:
     label = "A very long harm description that cannot fit in one box " * 3
     columns = [

@@ -92,48 +92,51 @@ def test_flow_tree_roots_at_the_hazard_with_one_or() -> None:
     assert tree.tags == () and choice.tags == ()
 
 
-def test_each_scenario_lists_its_conditions_then_its_steps_in_time_order() -> None:
+def test_one_and_holds_a_scenarios_conditions_then_its_steps_in_time_order() -> None:
     scn = _scenario(flow_tree(_real()), "SCN-004")
 
-    assert _kinds(scn.children) == ["condition"] * 3 + ["and"]
+    # The conditions name the scenario's action in the file, not its AND, yet
+    # the scenario needs them as much as its steps: one AND holds them all.
+    (gate,) = scn.children
+    assert (gate.kind, gate.label) == ("and", "AND")
+    assert _kinds(gate.children) == ["condition"] * 3 + ["step"] * 3 + ["unsafe"]
     # The conditions keep the file's order; their words are the description.
-    assert [c.label.split(":")[0] for c in scn.children[:3]] == [
+    assert [c.label.split(":")[0] for c in gate.children[:3]] == [
         "Situation CL-2",
         "Attacker assumption",
         "Weak point PM-5-1",
     ]
-    chain = scn.children[3]
-    assert chain.label == "AND"
-    assert _kinds(chain.children) == ["step", "step", "step", "unsafe"]
-    assert [c.label for c in chain.children[:3]] == [
-        "SCN-004 step 1: AI Agent Tool Data Poisoning",
-        "SCN-004 step 2",
-        "SCN-004 step 3: LLM Prompt Injection: Indirect",
+    # A step's label drops the scenario id its name starts with.
+    assert [c.label for c in gate.children[3:6]] == [
+        "Step 1: AI Agent Tool Data Poisoning",
+        "Step 2",
+        "Step 3: LLM Prompt Injection: Indirect",
     ]
-    assert chain.children[-1].label.startswith("SCN-004 unsafe control action:")
-    for node in _nodes(chain):
-        assert not node.children or node is chain
+    assert gate.children[-1].label.startswith("Unsafe control action:")
+    for node in _nodes(gate):
+        assert not node.children or node is gate
 
 
 def test_the_step_chain_follows_the_edges_whatever_the_file_order() -> None:
     bundle = _real()
     bundle["objects"].reverse()
 
-    chain = _scenario(flow_tree(bundle), "SCN-014").children[-1]
+    (gate,) = _scenario(flow_tree(bundle), "SCN-014").children
 
-    assert [c.label.split(":")[0] for c in chain.children] == [
-        "SCN-014 step 1",
-        "SCN-014 step 2",
-        "SCN-014 step 3",
-        "SCN-014 unsafe control action",
+    steps = [c for c in gate.children if c.kind != "condition"]
+    assert [c.label.split(":")[0] for c in steps] == [
+        "Step 1",
+        "Step 2",
+        "Step 3",
+        "Unsafe control action",
     ]
 
 
 def test_an_everyday_check_in_the_real_bundle_has_only_its_unsafe_action() -> None:
     scn = _scenario(flow_tree(_real()), "SCN-018")
 
-    chain = scn.children[-1]
-    assert _kinds(chain.children) == ["unsafe"]
+    (gate,) = scn.children
+    assert [k for k in _kinds(gate.children) if k != "condition"] == ["unsafe"]
 
 
 def test_an_everyday_check_without_steps_is_valid() -> None:
@@ -147,19 +150,23 @@ def test_an_everyday_check_without_steps_is_valid() -> None:
                 "SCN-003", "Has nothing", conditions=(), steps=(), with_and=False
             ),
             FlowScenario("SCN-004", "Has steps", steps=("Ask", "Insist")),
+            FlowScenario("SCN-005", "Has only its action", conditions=()),
         ],
     )
 
     tree = flow_tree(bundle)
 
-    one, two, three, four = tree.children[0].children
-    # Conditions, then an AND whose only child is the unsafe control action.
-    assert _kinds(one.children) == ["condition", "and"]
-    assert _kinds(one.children[1].children) == ["unsafe"]
+    one, two, three, four, five = tree.children[0].children
+    # One AND over the condition and the unsafe control action.
+    assert _kinds(one.children) == ["and"]
+    assert _kinds(one.children[0].children) == ["condition", "unsafe"]
     # No AND at all: the scenario's action has just its conditions, or nothing.
     assert two.children == ()
     assert three.children == ()
     assert _kinds(four.children[0].children) == ["step", "step", "unsafe"]
+    # An AND with one child says nothing: the unsafe action hangs from the scenario.
+    assert _kinds(five.children) == ["unsafe"]
+    assert five.children[0].label.startswith("Unsafe control action:")
 
 
 def test_scenarios_are_ordered_by_natural_id_not_by_text_or_file_order() -> None:

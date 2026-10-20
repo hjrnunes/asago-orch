@@ -680,11 +680,14 @@ def test_the_map_the_strip_and_the_index_agree_on_the_risk_anchors() -> None:
     page = render_summary(_backbone(), None, identity=[])
 
     index_ids = set(re.findall(r'<tr id="(risk-[^"]+)"', page))
-    from_map = set(re.findall(r'href="#(risk-[^"]+)"', _section(page, "map")))
+    the_map = _section(page, "map")
+    from_map = set(re.findall(r'data-node="(risk-[^"]+)"', the_map))
     from_strip = set(re.findall(r'href="#(risk-[^"]+)"', _section(page, "coverage")))
 
     # The map draws the risks that reached a harm; the strip draws every risk.
+    # A map risk links nowhere (a click pins its path) but keeps the same id.
     assert from_map == {"risk-atlas-hallucination", "risk-atlas-fraud"}
+    assert 'href="#risk-' not in the_map
     assert from_strip == index_ids
     assert from_map <= index_ids
     assert len(index_ids) == 6

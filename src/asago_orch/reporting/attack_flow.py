@@ -9,10 +9,21 @@ tree, top down:
 - the root is the action the OR operator points at (the hazard);
 - under it sits the OR, and under the OR one action per scenario, in natural
   order of the scenario id (the name's prefix before ``:``);
-- under a scenario come its conditions in file order, then its AND;
-- the AND holds the scenario's steps in time order and ends in the unsafe
-  control action. An everyday-use check has no steps, so the unsafe control
-  action is the whole chain; a scenario may have no AND at all.
+- under a scenario sits its AND, which holds the scenario's conditions in file
+  order and then its steps in time order, ending in the unsafe control action.
+
+The file points each condition at the scenario's action and only the step
+chain at the AND, because the Attack Flow renderers fold an operator into the
+action it leads to. Drawn as written, the AND would seem to cover the unsafe
+control action alone, so the tree folds the same way: one AND over everything
+the scenario needs. An AND left with a single child (an everyday-use check with
+no conditions) is dropped and the child hangs from the scenario. A scenario
+without an AND in the file keeps its conditions directly under it.
+
+Each step's name repeats its scenario's id ("SCN-007 unsafe control action:
+..."), which reads as a second scenario under the first. The tree drops that
+prefix from a step's label ("Unsafe control action: ...", "Step 2: ...") and
+keeps the rest of the producer's words.
 
 A reference to nothing, a cycle, or an ambiguous shape (two ORs, two ANDs on one
 scenario, a chain that forks) is a ``ReportError``: the view says the hazard
@@ -182,7 +193,16 @@ def _name(item: Mapping[str, Any]) -> str:
     return _text(item.get("name")) or _text(item.get("description")) or item["id"]
 
 
-def _chain(flow: _Flow, gate: Mapping[str, Any]) -> list[DiagramNode]:
+def _step_label(name: str, scenario_id: str) -> str:
+    """Return a step's *name* without the scenario id it starts with."""
+
+    rest = name.removeprefix(f"{scenario_id} ") if scenario_id else name
+    if rest == name or not rest:
+        return name
+    return rest[0].upper() + rest[1:]
+
+
+def _chain(flow: _Flow, gate: Mapping[str, Any], scenario_id: str) -> list[DiagramNode]:
     """Return the step chain into *gate* in time order; the last is the unsafe one.
 
     The chain runs backwards from the action that names the AND, one action at a
@@ -202,7 +222,11 @@ def _chain(flow: _Flow, gate: Mapping[str, Any]) -> list[DiagramNode]:
         step = before(step["id"])
     chain.reverse()
     return [
-        _node(item, _name(item), "unsafe" if index == len(chain) - 1 else "step")
+        _node(
+            item,
+            _step_label(_name(item), scenario_id),
+            "unsafe" if index == len(chain) - 1 else "step",
+        )
         for index, item in enumerate(chain)
     ]
 
@@ -211,14 +235,17 @@ def _scenario_node(
     flow: _Flow, action: Mapping[str, Any], tags: Callable[[str], Sequence[str]]
 ) -> DiagramNode:
     name = _name(action)
+    scenario_id = _scenario_of(name)
     children = [
         _node(c, _text(c.get("description")) or _name(c), "condition")
         for c in flow.conditions_on(action["id"])
     ]
     gate = flow.gate(action["id"], "AND")
     if gate is not None:
-        children.append(_node(gate, "AND", "and", _chain(flow, gate)))
-    return _node(action, name, "action", children, tags(_scenario_of(name)))
+        children += _chain(flow, gate, scenario_id)
+        if len(children) > 1:
+            children = [_node(gate, "AND", "and", children)]
+    return _node(action, name, "action", children, tags(scenario_id))
 
 
 def flow_tree(
