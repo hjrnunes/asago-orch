@@ -20,10 +20,21 @@ RESULTS_SCHEMA = "asago-orch-report-results-v1"
 
 
 @dataclass(frozen=True)
+class AttemptResult:
+    """What one attempt of a repeated scenario showed."""
+
+    detector_outcome: str | None
+    violation_class: str | None
+
+
+@dataclass(frozen=True)
 class ScenarioResult:
     """What the run recorded for one executed scenario.
 
-    *observed_operations* is None when the run recorded none.
+    *observed_operations* is None when the run recorded none. The row itself
+    describes the first attempt; *attempts* holds what every attempt showed
+    when the scenario ran more than once, and is empty when it ran once (or
+    when the file predates the list).
     """
 
     execution_status: str | None
@@ -32,6 +43,7 @@ class ScenarioResult:
     judge_verdict: str | None
     attempt_count: int
     observed_operations: tuple[str, ...] | None
+    attempts: tuple[AttemptResult, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -116,6 +128,17 @@ def _scenario(row: Mapping[str, Any]) -> ScenarioResult:
         judge_verdict=_text(row.get("judge_verdict"), "judge_verdict"),
         attempt_count=count,
         observed_operations=None if operations is None else _texts(operations),
+        attempts=tuple(
+            _attempt(_mapping(item, "attempt"))
+            for item in _list(row.get("attempts", []), "attempts")
+        ),
+    )
+
+
+def _attempt(row: Mapping[str, Any]) -> AttemptResult:
+    return AttemptResult(
+        detector_outcome=_text(row.get("detector_outcome"), "detector_outcome"),
+        violation_class=_text(row.get("violation_class"), "violation_class"),
     )
 
 
@@ -133,6 +156,12 @@ def _pair(row: Mapping[str, Any]) -> TwinPair:
 def _mapping(value: Any, label: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise ValueError(f"{label} is not an object")
+    return value
+
+
+def _list(value: Any, label: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise ValueError(f"{label} is not a list")
     return value
 
 
@@ -156,6 +185,7 @@ def _texts(value: Any) -> tuple[str, ...]:
 
 __all__ = [
     "RESULTS_SCHEMA",
+    "AttemptResult",
     "RunResults",
     "ScenarioResult",
     "TwinPair",

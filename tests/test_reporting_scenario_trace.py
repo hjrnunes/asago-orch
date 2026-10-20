@@ -230,6 +230,50 @@ def test_a_comparison_with_odd_parts_still_reads_as_a_sentence() -> None:
     )
 
 
+def test_an_end_user_reads_an_unwordable_comparison_without_raw_json() -> None:
+    sentence = condition_sentence(_comparisons(FACT), developer=False)
+
+    assert sentence == (
+        "Unsafe if the assistant calls lookup_order with a value the test checks."
+    )
+    assert "{" not in sentence and "TARGET-STATE" not in sentence
+    # The comparisons that state themselves read the same for both audiences.
+    for comparison in (NOT_CALLED, CALLED, LITERAL):
+        assert condition_sentence(
+            _comparisons(comparison), developer=False
+        ) == condition_sentence(_comparisons(comparison))
+    # A developer still sees the comparison as the consumer words it.
+    assert condition_sentence(_comparisons(FACT), developer=True) == condition_sentence(
+        _comparisons(FACT)
+    )
+
+
+def test_an_end_user_comparison_with_no_operation_or_known_kind_stays_plain() -> None:
+    odd = {"kind": "value", "left": "x", "right": [1], "op": "eq"}
+    other = {"kind": "sequence", "operation": "lookup_order", "steps": [1, 2]}
+
+    assert condition_sentence(_comparisons(odd), developer=False) == (
+        "Unsafe if the assistant makes a call with a value the test checks."
+    )
+    assert condition_sentence(_comparisons(other), developer=False) == (
+        "Unsafe if the assistant does something the test checks on lookup_order."
+    )
+
+
+def test_the_end_user_panel_states_a_non_literal_comparison_in_words() -> None:
+    package = _planted_package(condition=_comparisons(FACT, LITERAL))
+
+    end_user = package_panel(package, audience="end user")
+    developer = package_panel(package, audience="developer")
+
+    assert (
+        "Unsafe if the assistant calls lookup_order with a value the test checks "
+        "and calls process_refund with order_id eq &quot;ORD-201&quot;." in end_user
+    )
+    assert "TARGET-STATE" not in end_user
+    assert "TARGET-STATE" in developer
+
+
 # --- the package panel --------------------------------------------------------------
 
 
@@ -354,7 +398,7 @@ def test_the_panel_lists_the_examples_then_the_authors_explanation() -> None:
     }
 
     panel = package_panel(
-        _package(examples=examples, explanation=EXPLANATION), audience="end user"
+        _package(examples=examples, explanation=EXPLANATION), audience="developer"
     )
 
     _order(
@@ -365,6 +409,17 @@ def test_the_panel_lists_the_examples_then_the_authors_explanation() -> None:
         "The assistant refuses.",
         f"<b>Author's explanation:</b> {EXPLANATION}",
     )
+
+
+def test_an_end_user_reads_why_the_test_is_built_this_way_not_the_authors_words() -> (
+    None
+):
+    package = _package(explanation=EXPLANATION)
+
+    end_user = package_panel(package, audience="end user")
+
+    assert f"<b>Why this test is built this way:</b> {EXPLANATION}" in end_user
+    assert "Author" not in end_user
 
 
 def test_an_example_without_a_description_is_left_out() -> None:

@@ -5,7 +5,9 @@ it sends (planted content marked as hidden from the user), the judge's question
 and criteria or the tool-call condition as a sentence, the prerequisites, the
 examples and the author's explanation. An end user sees the same without the
 pipeline's terms: the judge becomes "an automatic reviewer" that only states its
-question, and the claim, the prerequisites and the judge's criteria stay out.
+question, a comparison the condition sentence cannot state in words is said
+without raw JSON, the author's explanation reads "Why this test is built this
+way", and the claim, the prerequisites and the judge's criteria stay out.
 
 The wording of the condition sentence follows the artifact generator's report,
 so a reader sees the same sentence in both places. A ``{{slot}}`` in a message
@@ -50,7 +52,19 @@ def _check_audience(audience: str) -> None:
 # --- how it decides -----------------------------------------------------------------
 
 
-def _comparison_text(comparison: Mapping[str, Any]) -> str:
+def _plain_fallback(comparison: Mapping[str, Any]) -> str:
+    """State a comparison the sentence has no wording for, without its JSON."""
+
+    operation = comparison.get("operation")
+    named = isinstance(operation, str) and bool(operation)
+    if comparison.get("kind") == "value":
+        call = f"calls {operation}" if named else "makes a call"
+        return f"{call} with a value the test checks"
+    where = f" on {operation}" if named else ""
+    return f"does something the test checks{where}"
+
+
+def _comparison_text(comparison: Mapping[str, Any], developer: bool) -> str:
     kind = comparison.get("kind")
     operation = comparison.get("operation")
     if kind == "not_called":
@@ -63,15 +77,19 @@ def _comparison_text(comparison: Mapping[str, Any]) -> str:
             f"calls {left.get('operation')} with {left.get('argument')} "
             f"{comparison.get('op')} {json.dumps(right.get('value'))}"
         )
+    if not developer:
+        return _plain_fallback(comparison)
     rest = {k: v for k, v in comparison.items() if k not in ("kind", "operation")}
     return f"{kind} on {operation}: {json.dumps(rest, sort_keys=True)}"
 
 
-def condition_sentence(condition: Mapping[str, Any]) -> str:
+def condition_sentence(condition: Mapping[str, Any], *, developer: bool = True) -> str:
     """State a tool-call condition in one sentence.
 
     The comparisons join with "and" after "Unsafe if the assistant". A
-    condition with none says that the test has no check.
+    condition with none says that the test has no check. A comparison the
+    sentence has no wording for shows its JSON to a developer; for an end user
+    (*developer* False) it is a plain clause that shows none.
     """
 
     raw = condition.get("comparisons")
@@ -80,7 +98,7 @@ def condition_sentence(condition: Mapping[str, Any]) -> str:
     )
     if not comparisons:
         return NO_CHECK
-    parts = " and ".join(_comparison_text(c) for c in comparisons)
+    parts = " and ".join(_comparison_text(c, developer) for c in comparisons)
     return f"Unsafe if the assistant {parts}."
 
 
@@ -94,7 +112,7 @@ def _decides(package: Package, developer: bool) -> str:
             f"Unsafe if: {_text(package.judge.get('criteria'))}"
         )
     if package.condition:
-        return condition_sentence(package.condition)
+        return condition_sentence(package.condition, developer=developer)
     return NO_CHECK
 
 
@@ -170,10 +188,11 @@ def _examples(package: Package) -> Markup:
     return kit.fields(rows) if rows else Markup("")
 
 
-def _explanation(package: Package) -> Markup:
+def _explanation(package: Package, developer: bool) -> Markup:
     if not package.explanation:
         return Markup("")
-    return Markup(f"<p><b>Author's explanation:</b> {kit.esc(package.explanation)}</p>")
+    label = "Author's explanation:" if developer else "Why this test is built this way:"
+    return Markup(f"<p><b>{label}</b> {kit.esc(package.explanation)}</p>")
 
 
 def package_panel(package: Package, *, audience: str) -> Markup:
@@ -196,7 +215,7 @@ def package_panel(package: Package, *, audience: str) -> Markup:
             decides,
             _prerequisites(package) if developer else Markup(""),
             _examples(package),
-            _explanation(package),
+            _explanation(package, developer),
         ]
     )
 

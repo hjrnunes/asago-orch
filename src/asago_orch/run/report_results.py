@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from asago_orch.qualification.garak_detection import GARAK_VALUES
 from asago_orch.reporting.results import RESULTS_SCHEMA
 from asago_orch.run.execution_receipt import attempts, load_execution_receipt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
@@ -117,7 +118,7 @@ def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
         outcome = evidence.outcome(scenario_id)
         judge = outcome["judge"]
         package_dir = execute_output / scenario_id
-        rows[scenario_id] = {
+        row = {
             "execution_status": outcome["execution_status"],
             "detector_outcome": outcome["model_attempt"],
             "violation_class": outcome["violation_class"],
@@ -126,7 +127,21 @@ def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
             "observed_operations": _observed_operations(package_dir),
             "receipt_sha256": outcome["receipt_sha256"],
         }
+        # A package that ran once has no list: its row is its only attempt.
+        if repeated := evidence.receipts[scenario_id].get("attempts"):
+            row["attempts"] = [_attempt(entry) for entry in repeated]
+        rows[scenario_id] = row
     return rows
+
+
+def _attempt(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """Return what one attempt showed, with the outcome normalized as the row's is."""
+
+    detector = entry.get("detector_outcome")
+    return {
+        "detector_outcome": detector if detector in GARAK_VALUES else "not_executed",
+        "violation_class": entry.get("violation_class"),
+    }
 
 
 def _attempt_count(package_dir: Path) -> int:
