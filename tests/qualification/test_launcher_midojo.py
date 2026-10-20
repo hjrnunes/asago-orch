@@ -69,6 +69,7 @@ def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
         "make_entry",
         lambda tool, context, module=None: SimpleNamespace(
             identity=ToolIdentity(tool),
+            capture_names=lambda: (),
             requires=lambda package: ["service_port"],
         ),
     )
@@ -118,7 +119,11 @@ def test_the_launcher_hands_the_entry_module_of_config_to_make_entry(
         "make_entry",
         lambda tool, context, module=None: (
             modules.append((tool, module))
-            or SimpleNamespace(identity=ToolIdentity(tool), requires=lambda package: [])
+            or SimpleNamespace(
+                identity=ToolIdentity(tool),
+                capture_names=lambda: (),
+                requires=lambda package: [],
+            )
         ),
     )
 

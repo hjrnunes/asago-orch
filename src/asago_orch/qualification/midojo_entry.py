@@ -44,6 +44,7 @@ from .tool_entry import (
     ToolIdentity,
     register_entry,
 )
+from .tool_evidence import ToolRunFailed
 
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
@@ -103,6 +104,7 @@ class MidojoEntry(BundleEntry):
 
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
+    run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
     # How long ``midojo-serve`` has to answer its readiness URL.
@@ -110,6 +112,12 @@ class MidojoEntry(BundleEntry):
     # The target checkout whose MiDojo base the compile reads, and its domain.
     target_root: Path | None = None
     target: str | None = None
+
+    def capture_names(self) -> tuple[str, ...]:
+        """Return the files the ``run`` phase's capture stem leaves."""
+
+        stem = "run"
+        return (f"{stem}-stdout.bin", f"{stem}-stderr.bin", f"{stem}-status.json")
 
     def compile_options(self) -> tuple[str, ...]:
         """Return the target's MiDojo base file and the domain to compile for."""
