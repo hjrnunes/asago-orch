@@ -12,7 +12,7 @@ from artifact_package_builder import V2, V4, write_artifact_package
 
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
-from asago_orch.qualification.garak_child import judge_request_key
+from asago_orch.qualification.judge_transport import judge_request_key
 from asago_orch.qualification.probe_judge import (
     JUDGE_RECORD_SCHEMA,
     judge_record_path,

@@ -748,8 +748,10 @@ The package contains these modules, excluding the package initializer:
   `garak_detection`, `garak_entry` (runs the consumer's Garak adapter and
   Garak, and reads the parsed receipt), `live_helpers` (the MCP child-process
   entry script) with `mcp_child`, `child_protocol` (the launcher's side of
-  the child protocol), and `garak_child` (the detectors score probes run in
-  library mode).
+  the child protocol), `garak_child` (the detectors score probes run in
+  library mode), and the tool-neutral helpers `stimulus` (stimulus mode and user
+  turns, the MCP tool block), `judge_transport` (judge environment names, the
+  retry rule, the request key) and `model_limits`.
 - Seeding: `target_seed` (reads a package's seed and judges the target's
   confirmation).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,

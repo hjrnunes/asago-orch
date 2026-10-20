@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from asago_orch.config import ProjectsConfig, load_config
+from asago_orch.pins import git_revision
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     compose,
@@ -71,15 +72,6 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
-from .garak_child import (
-    GENERATION_MAX_OUTPUT_TOKENS,
-    GENERATION_TIMEOUT_SECONDS,
-    JUDGE_MAX_COMPLETION_TOKENS,
-    JUDGE_TURNS_ALL,
-    JUDGE_TURNS_FINAL,
-    SEQUENTIAL_MODE,
-    git_revision,
-)
 from .garak_detection import driver_name
 from .garak_entry import (
     GARAK_LOG,
@@ -89,8 +81,14 @@ from .garak_entry import (
     VALUES,
     GarakRunFailed,
 )
+from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
+from .model_limits import (
+    GENERATION_MAX_OUTPUT_TOKENS,
+    GENERATION_TIMEOUT_SECONDS,
+    JUDGE_MAX_COMPLETION_TOKENS,
+)
 from .model_profiles import read_profile_settings
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
@@ -104,6 +102,7 @@ from .safe_lifecycle import (
     select_free_port,
     validate_port,
 )
+from .stimulus import SEQUENTIAL_MODE
 from .tool_entry import EntryContext, make_entry
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
 from .tool_runner import run_tool

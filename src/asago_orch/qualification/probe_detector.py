@@ -59,15 +59,7 @@ from .frozen_runtime import (
     _null_prerequisite_bindings,
     _render_stimulus,
 )
-from .garak_child import (
-    MCP_SERVER_LABEL,
-    SEQUENTIAL_MODE,
-    check_garak_pin,
-    load_garak_config,
-    run_detection,
-    sequential_user_turns,
-    stimulus_mode,
-)
+from .garak_child import check_garak_pin, load_garak_config, run_detection
 from .garak_detection import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
@@ -84,6 +76,12 @@ from .runtime_bindings import (
     RuntimeBinding,
     resolve_bindings,
     validate_binding_declarations,
+)
+from .stimulus import (
+    MCP_SERVER_LABEL,
+    SEQUENTIAL_MODE,
+    sequential_user_turns,
+    stimulus_mode,
 )
 
 # The text of a probe's assistant message, and of the assistant turns a probe

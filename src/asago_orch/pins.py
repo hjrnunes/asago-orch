@@ -9,9 +9,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from asago_orch.config import ProjectsConfig, Repository, SharedContract, Tool
+if TYPE_CHECKING:
+    from asago_orch.config import ProjectsConfig, Repository, SharedContract, Tool
 
 PINS_SCHEMA_VERSION = 1
 
@@ -42,6 +43,23 @@ def _git(repository: Path, *args: str) -> str | None:
     if completed.returncode != 0:
         return None
     return completed.stdout.strip()
+
+
+def git_revision(repository: Path) -> str | None:
+    """Return the checked-out commit of one repository, or None."""
+
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repository), "rev-parse", "HEAD"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 def git_diff_sha256(repository: Path) -> str | None:

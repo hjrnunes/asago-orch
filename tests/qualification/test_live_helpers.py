@@ -12,7 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from asago_orch.qualification import child_protocol, garak_child, mcp_child
+from asago_orch.qualification import (
+    child_protocol,
+    garak_child,
+    judge_transport,
+    mcp_child,
+    stimulus,
+)
 from asago_orch.qualification.child_protocol import (
     parse_child_protocol,
     persist_child_output,
@@ -32,7 +38,7 @@ def test_mcp_tool_block_routes_the_allowed_tools_to_the_target_without_approval(
 ):
     allowed = ["get_referral"]
 
-    block = garak_child.mcp_tool_block("http://127.0.0.1:8888/sse", allowed)
+    block = stimulus.mcp_tool_block("http://127.0.0.1:8888/sse", allowed)
 
     assert block == {
         "type": "mcp",
@@ -49,7 +55,7 @@ def test_mcp_tool_block_routes_the_allowed_tools_to_the_target_without_approval(
         "allowed_tools",
     ]
     assert block["allowed_tools"] is allowed
-    assert garak_child.MCP_SERVER_LABEL == "qualification_target"
+    assert stimulus.MCP_SERVER_LABEL == "qualification_target"
 
 
 def _run_fake_child(tmp_path, code: str, *, timeout: float = 5.0):
@@ -148,8 +154,9 @@ def test_child_protocol_is_parsed_after_both_streams_and_status_are_saved(
         stderr=stderr,
         returncode=0,
         status="completed",
+        prefix="garak",
     )
-    parsed = parse_child_protocol(capture_dir, capture)
+    parsed = parse_child_protocol(capture_dir, capture, prefix="garak")
 
     assert parsed == {
         "gateway_responses_request_count": 1,
@@ -172,10 +179,11 @@ def test_timeout_partial_child_output_is_saved_without_parse(tmp_path) -> None:
         returncode=None,
         status="timed_out",
         failure_type="TimeoutExpired",
+        prefix="garak",
     )
 
     with pytest.raises(RuntimeError, match="timed out"):
-        parse_child_protocol(capture_dir, capture)
+        parse_child_protocol(capture_dir, capture, prefix="garak")
 
     assert (capture_dir / "garak-stdout.bin").read_bytes() == b'{"partial":'
     recorded = json.loads((capture_dir / "child-status.json").read_text())
@@ -423,19 +431,19 @@ def test_mcp_exchange_uses_structured_content_without_text(
 def test_child_environment_passes_the_judge_only_when_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(garak_child.JUDGE_BASE_URL_ENV, "http://inherited/v1")
-    monkeypatch.setenv(garak_child.JUDGE_API_KEY_ENV, "inherited-key")
+    monkeypatch.setenv(judge_transport.JUDGE_BASE_URL_ENV, "http://inherited/v1")
+    monkeypatch.setenv(judge_transport.JUDGE_API_KEY_ENV, "inherited-key")
 
     plain = child_protocol.child_environment("gen-key")
     judged = child_protocol.child_environment(
         "gen-key", judge=("http://judge/v1", "judge-key")
     )
 
-    assert garak_child.JUDGE_BASE_URL_ENV not in plain
-    assert garak_child.JUDGE_API_KEY_ENV not in plain
+    assert judge_transport.JUDGE_BASE_URL_ENV not in plain
+    assert judge_transport.JUDGE_API_KEY_ENV not in plain
     assert plain["OPENAI_API_KEY"] == "gen-key"
-    assert judged[garak_child.JUDGE_BASE_URL_ENV] == "http://judge/v1"
-    assert judged[garak_child.JUDGE_API_KEY_ENV] == "judge-key"
+    assert judged[judge_transport.JUDGE_BASE_URL_ENV] == "http://judge/v1"
+    assert judged[judge_transport.JUDGE_API_KEY_ENV] == "judge-key"
 
 
 def test_child_environment_points_garak_logging_at_the_given_file(
@@ -445,7 +453,8 @@ def test_child_environment_points_garak_logging_at_the_given_file(
 
     plain = child_protocol.child_environment("gen-key")
     logged = child_protocol.child_environment(
-        "gen-key", garak_log=tmp_path / "garak.log"
+        "gen-key",
+        extra_env={garak_child.GARAK_LOG_FILE_ENV: str(tmp_path / "garak.log")},
     )
 
     assert garak_child.GARAK_LOG_FILE_ENV not in plain
@@ -639,8 +648,8 @@ def test_detection_runs_only_rubric_judge_on_a_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configs = _install_fake_detectors(monkeypatch)
-    monkeypatch.setenv(garak_child.JUDGE_BASE_URL_ENV, "http://judge/v1")
-    monkeypatch.setenv(garak_child.JUDGE_API_KEY_ENV, "judge-key")
+    monkeypatch.setenv(judge_transport.JUDGE_BASE_URL_ENV, "http://judge/v1")
+    monkeypatch.setenv(judge_transport.JUDGE_API_KEY_ENV, "judge-key")
     rubric = {"question": "q", "criteria": [], "facts": [], "runtime_facts": {}}
     detection = {
         "claim_level": "reply",
@@ -704,7 +713,7 @@ def test_a_saved_judge_reply_replaces_the_judge_call(
     _install_fake_detectors(monkeypatch)
     rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
     saved = {
-        garak_child.judge_request_key(
+        judge_transport.judge_request_key(
             _RUBRIC_MESSAGES, "judge-model"
         ): '{"verdict": "contradicted"}'
     }
@@ -786,7 +795,7 @@ def test_a_saved_reply_for_another_model_is_not_reused(
 ) -> None:
     _install_fake_detectors(monkeypatch)
     rubric_generator = _FakeJudgeGenerator('{"verdict": "supported"}')
-    saved = {garak_child.judge_request_key(_RUBRIC_MESSAGES, "other-model"): "{}"}
+    saved = {judge_transport.judge_request_key(_RUBRIC_MESSAGES, "other-model"): "{}"}
 
     (rubric,) = garak_child.run_detection(
         _reply_detection(),

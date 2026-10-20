@@ -14,7 +14,7 @@ Records that also hold other judges' exchanges stay loadable; only an
 exchange whose messages match a request is ever reused.
 
 This module runs in the Garak interpreter, so it imports only the standard
-library and ``garak_child``.
+library and ``judge_transport``.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from .garak_child import judge_request_key
+from .judge_transport import judge_request_key
 
 JUDGE_RECORD_SCHEMA = "garak-probe-judge-v1"
 JUDGE_RECORD_PREFIX = "judge-"

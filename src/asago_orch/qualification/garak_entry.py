@@ -24,11 +24,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .garak_child import (
-    GARAK_LOG_FILE_ENV,
-    GENERATION_MAX_OUTPUT_TOKENS,
-    GENERATION_TIMEOUT_SECONDS,
-)
+from .garak_child import GARAK_LOG_FILE_ENV
+from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
 from .tool_entry import (
     EntryContext,
     FileNative,
