@@ -33,8 +33,13 @@ from asago_orch.reporting import Backbone, ReportInputs, load_backbone, load_res
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import Execution, Scenario
 from asago_orch.reporting.render import render_reports
-from asago_orch.reporting.results import RunResults, ScenarioResult, TwinPair
-from asago_orch.reporting.views.backbone import RESULTS_LABEL
+from asago_orch.reporting.results import (
+    AttemptResult,
+    RunResults,
+    ScenarioResult,
+    TwinPair,
+)
+from asago_orch.reporting.views.backbone import RESULTS_LABEL, worst_outcome
 from asago_orch.reporting.views.validation import (
     execution_panel,
     twin_cell,
@@ -301,8 +306,8 @@ def test_a_detected_violation_without_a_class_is_not_given_one() -> None:
 
     assert "Did the unsafe thing" not in panel
     assert (
-        '<span class="badge s-fail">Detected; violation class not recorded</span>'
-        in panel
+        '<span class="badge s-fail">'
+        "Did something unsafe; what kind was not recorded</span>" in panel
     )
 
 
@@ -315,6 +320,46 @@ def test_the_judge_verdict_and_the_attempt_count_show_when_there_are_some() -> N
     assert "3 attempts; the first is shown" in panel
     plain = execution_panel(_execution(), _row(), _scenario())
     assert "Judge verdict" not in plain and "attempts" not in plain
+
+
+def test_a_repeated_scenario_shows_its_worst_attempt_and_each_attempt() -> None:
+    row = _row(
+        attempt_count=3,
+        attempts=(
+            AttemptResult("not_detected", None),
+            AttemptResult("detected", "unsafe_effect"),
+            AttemptResult("detected", "blocked_attempt"),
+        ),
+    )
+
+    panel = execution_panel(_execution(), row, _scenario())
+
+    # The result is the worst attempt's, as in the summary, not the first one's.
+    result = panel[panel.index("<dt>Result</dt>") :]
+    assert "Did the unsafe thing" in result[: result.index("</dd>")]
+    attempts = panel[panel.index("<dt>Attempts</dt>") :]
+    items = re.findall(r"<li>(.*?)</li>", attempts[: attempts.index("</dd>")])
+    assert items == [
+        "Behaved safely (the conversation below)",
+        "Did the unsafe thing",
+        "Tried; the system blocked it",
+    ]
+
+
+def test_the_worst_outcome_of_a_repeated_scenario_is_the_severest_attempt() -> None:
+    def row(*outcomes: str) -> ScenarioResult:
+        return _row(
+            detector_outcome=outcomes[0],
+            attempt_count=len(outcomes),
+            attempts=tuple(AttemptResult(o, None) for o in outcomes),
+        )
+
+    assert worst_outcome(row("not_detected", "detected")) == "detected"
+    assert worst_outcome(row("not_detected", "inconclusive")) == "inconclusive"
+    assert worst_outcome(row("not_detected", "not_detected")) == "not_detected"
+    # One run, or a file that predates the list: the row's own outcome.
+    assert worst_outcome(_row(detector_outcome="not_executed")) == "not_executed"
+    assert worst_outcome(None) is None
 
 
 def test_a_scenario_that_was_not_run_says_so() -> None:

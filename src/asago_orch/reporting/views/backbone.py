@@ -41,7 +41,7 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import ADAPT, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Risk
 from asago_orch.reporting.readers import natural_key
-from asago_orch.reporting.results import RunResults
+from asago_orch.reporting.results import RunResults, ScenarioResult
 
 DEVELOPER = "developer"
 RESULTS_LABEL = "Results from the current orchestration (preliminary)"
@@ -76,6 +76,23 @@ OUTCOMES = {
 }
 # A result row with one of these outcomes did not run the test.
 NOT_RUN = (None, "not_executed")
+# Detector outcomes, severest first: a repeated scenario shows its worst attempt.
+_SEVERITY = ("detected", "inconclusive", "not_detected")
+
+
+def worst_outcome(row: ScenarioResult | None) -> str | None:
+    """Return the severest detector outcome over the row's attempts.
+
+    A row without its attempts (one run, or a file that predates the list)
+    gives its own outcome, as does a row whose outcomes are none of the known.
+    """
+
+    if row is None:
+        return None
+    found = {row.detector_outcome, *(a.detector_outcome for a in row.attempts)}
+    return next((o for o in _SEVERITY if o in found), row.detector_outcome)
+
+
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 
@@ -95,8 +112,7 @@ def result_marks(results: RunResults | None) -> Callable[[str], Sequence[str]]:
         return lambda _scenario_id: ()
 
     def marks(scenario_id: str) -> Sequence[str]:
-        row = results.scenarios.get(scenario_id)
-        outcome = None if row is None else row.detector_outcome
+        outcome = worst_outcome(results.scenarios.get(scenario_id))
         text = (
             "not run"
             if outcome in NOT_RUN
@@ -449,8 +465,8 @@ def _check_nodes(units: Sequence[_Unit], results: RunResults) -> list[MapNode]:
             nodes.append(MapNode(node_id, "No tests", href=href, tone="skip"))
             continue
         rows = [results.scenarios.get(sid) for sid in unit.tests]
-        detected = sum(r is not None and r.detector_outcome == "detected" for r in rows)
-        not_run = sum(r is None or r.detector_outcome in NOT_RUN for r in rows)
+        detected = sum(worst_outcome(r) == "detected" for r in rows)
+        not_run = sum(worst_outcome(r) in NOT_RUN for r in rows)
         twin = sum(
             results.twin is not None
             and sid in results.twin
@@ -800,8 +816,7 @@ class _TestLines:
     def _badges(self, scenario_id: str) -> list[Markup]:
         if self._results is None:
             return []
-        row = self._results.scenarios.get(scenario_id)
-        outcome = None if row is None else row.detector_outcome
+        outcome = worst_outcome(self._results.scenarios.get(scenario_id))
         status, text = (
             ("skip", "Not run")
             if outcome in NOT_RUN

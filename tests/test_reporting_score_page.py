@@ -324,7 +324,7 @@ def test_grounding_rows_with_a_condition_section_add_the_condition_measures() ->
 
     assert rows["With discriminating condition"] == "3 (75%)"
     assert rows["Record selection"] == "all 1, by_id 2"
-    assert rows["State paths unresolved (orch re-check)"] == "1 of 5 in 1 scenario(s)"
+    assert rows["State paths unresolved (orch re-check)"] == "1 of 5 in 1 scenario"
 
 
 def test_a_report_error_is_a_value_error() -> None:

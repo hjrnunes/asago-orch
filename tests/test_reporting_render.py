@@ -326,7 +326,7 @@ def test_the_missing_layer_notes_say_what_the_page_lacks(tmp_path: Path) -> None
     render_reports(inputs, tmp_path / "out")
 
     summary = _main((tmp_path / "out" / "summary.html").read_text(encoding="utf-8"))
-    assert "No ready-to-run tests were found" in summary
+    assert "No packaged tests were found" in summary
     assert "No tool-specific tests were found" in summary
     engineering = _main(
         (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
