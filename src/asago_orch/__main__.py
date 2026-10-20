@@ -495,6 +495,15 @@ def default_registry(
             scenarios=scenarios,
             target_mode=target_mode,
         )
+    if config.has_stage("evaluate"):
+        from asago_orch.run.evaluate import make_evaluate_runner
+
+        registry["evaluate"] = make_evaluate_runner(
+            config,
+            target_bundle,
+            extra_argv=extra_argv.get("evaluate", ()),
+            scenarios=scenarios,
+        )
     if config.has_stage("score") and config.stage("score").mode == "in_process":
         from asago_orch.run.score import make_score_runner
 
