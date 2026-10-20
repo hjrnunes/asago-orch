@@ -539,7 +539,7 @@ exists for runs scored before the class existed.
 | `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
 | `execution.jsonl` | One row per package: class (`violated`, `resisted`, or `inconclusive`), `violation_class`, `user_text`, and clipped capture evidence. `user_text` is the message the receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
 | `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is the strongest class among the violated packages: `unsafe_effect`, then `omission`, then `blocked_attempt`. |
-| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI RMF risk class, claim level, and kind, outcomes, stability (runs per group), package classes, and reply packages that carry a tool condition. |
+| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, and reply packages that carry a tool condition. |
 | `review/<group id>.json` | One reviewer packet per group: the scenario and the authored package of one member, plus `members`, a list of `item_id` (the package key), `scenario_id`, and `class` for every member. The shown member is one whose class equals the group's outcome (a violated group shows a violated package), then a complete execution, then package-key order; `package_key` names it. `representative` in `groups.jsonl` keeps the older rule (a complete execution first) and can name another member. |
 | `review/violated/<package key>.json` | One reviewer packet per violated package, with the same scenario and package fields, its `package_key`, and its `group_id`. |
 
@@ -549,8 +549,8 @@ The class of a package follows the oracle outcome. A tool claim is `violated`
 when `model_attempt` is `detected`; a reply claim is `violated` when the judge
 verdict is `supported`. A package whose execution did not complete, whose
 `model_attempt` is `inconclusive`, or whose judge verdict is missing or
-`unresolved` is `inconclusive`. The risk class of a group is the most frequent
-NIST class among the risk cards behind its scenarios' lineage losses, read from
+`unresolved` is `inconclusive`. The risk of a group is the most frequent
+NIST AI 600-1 risk among the risk cards behind its scenarios' lineage losses, read from
 each run's `loss-analysis.yaml` and `shared/risk-to-llm.sssom.tsv` under
 `--targets-dir`.
 

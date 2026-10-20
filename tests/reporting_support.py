@@ -155,12 +155,12 @@ def coverage_document(version: str, ids: list[str]) -> dict[str, Any]:
                 {
                     "scheme": "nist-ai-rmf",
                     "id": "nist-confabulation",
-                    "label": "NIST Confabulation",
+                    "label": "NIST AI 600-1 Confabulation",
                 },
                 {
-                    "scheme": "owasp-llm-2.0",
-                    "id": "llm092025-misinformation",
-                    "label": "OWASP LLM09 Misinformation",
+                    "scheme": "owasp-llm-2026",
+                    "id": "llm072026-misinformation",
+                    "label": "OWASP LLM07:2026 Misinformation",
                 },
             ],
             "coverage": "scenarios",
@@ -228,6 +228,15 @@ def coverage_document(version: str, ids: list[str]) -> dict[str, Any]:
         del document["hazards"]
         for harm in harms:
             del harm["hazard_ids"]
+        # Version 1 predates the 2026 schemes and names only the 2025 OWASP one.
+        for risk in risks:
+            for tag in risk["tags"]:
+                if tag["scheme"] == "owasp-llm-2026":
+                    tag.update(
+                        scheme="owasp-llm-2.0",
+                        id="llm092025-misinformation",
+                        label="OWASP LLM09 Misinformation",
+                    )
     return document
 
 

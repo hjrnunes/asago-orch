@@ -285,7 +285,11 @@ def test_a_harm_card_groups_tests_under_its_hazards(tmp_path: Path) -> None:
     first = _card(html, "L-1")
     assert "Customers lose money" in first
     # The policy risk, with the tags the coverage lists.
-    for text in ("Hallucination", "NIST Confabulation", "OWASP LLM09 Misinformation"):
+    for text in (
+        "Hallucination",
+        "NIST AI 600-1 Confabulation",
+        "OWASP LLM07:2026 Misinformation",
+    ):
         assert text in first
     assert "How it can happen" in first
     under_h1 = _hazard_section(first, "H-1")
