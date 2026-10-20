@@ -39,15 +39,8 @@ from .frozen_runtime import (
     execute_frozen_package,
     judge_request_total,
 )
-from .garak_child import (
-    JUDGE_TURNS_ALL,
-    JUDGE_TURNS_FINAL,
-    SEQUENTIAL_MODE,
-    SINGLE_MODE,
-    sequential_user_turns,
-    stimulus_mode,
-)
 from .garak_detection import GARAK_VALUES, INCONCLUSIVE
+from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .package_view import PackageView
 from .runtime_bindings import BindingError, select_value
 from .safe_lifecycle import (
@@ -57,6 +50,12 @@ from .safe_lifecycle import (
     UNSAFE_PORTS,
     MidojoReporting,
     validate_port,
+)
+from .stimulus import (
+    SEQUENTIAL_MODE,
+    SINGLE_MODE,
+    sequential_user_turns,
+    stimulus_mode,
 )
 from .target_seed import (
     SEED_FILENAME,

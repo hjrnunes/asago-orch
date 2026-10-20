@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ..garak_child import judge_request_key
+from ..judge_transport import judge_request_key
 from ..safe_lifecycle import scrub_service_log
 from .loopback import LoopbackService, QuietHandler
 from .records import BOUNDARY_DIR, write_jsonl

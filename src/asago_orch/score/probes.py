@@ -990,10 +990,13 @@ class ProbeCommand:
         """Return the child environment: no inherited keys, judge access only."""
 
         from asago_orch.qualification.child_protocol import child_environment
+        from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
 
         environment = child_environment(
             judge=(judge.base_url, judge.api_key) if judge is not None else None,
-            garak_log=garak_log,
+            extra_env={GARAK_LOG_FILE_ENV: str(garak_log)}
+            if garak_log is not None
+            else None,
         )
         environment["PYTHONPATH"] = str(self.source_root)
         return environment

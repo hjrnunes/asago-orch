@@ -12,6 +12,6 @@ import pytest
 def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the judge's retry after a transport error from sleeping in tests."""
 
-    from asago_orch.qualification import garak_child
+    from asago_orch.qualification import judge_transport
 
-    monkeypatch.setattr(garak_child, "RETRY_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(judge_transport, "RETRY_DELAY_SECONDS", 0.0)

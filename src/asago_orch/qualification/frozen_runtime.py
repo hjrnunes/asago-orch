@@ -17,7 +17,6 @@ from .artifact_package_runtime import (
     load_artifact_package,
 )
 from .evidence_adapter import adapt_generation_evidence
-from .garak_child import sequential_user_turns
 from .garak_detection import (
     REQUIRED_MEMBERS,
     detection_request,
@@ -37,6 +36,7 @@ from .runtime_bindings import (
     validate_binding_declarations,
     validate_slot_references,
 )
+from .stimulus import sequential_user_turns
 
 
 class FrozenExecutionStatus(StrEnum):

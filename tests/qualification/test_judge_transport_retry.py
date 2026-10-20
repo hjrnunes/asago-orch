@@ -14,7 +14,7 @@ from test_live_helpers import (
     _reply_detection,
 )
 
-from asago_orch.qualification import garak_child
+from asago_orch.qualification import garak_child, judge_transport
 from asago_orch.qualification.probe_judge import judge_record
 
 _REQUEST = httpx.Request("POST", "https://judge.invalid/v1")
@@ -124,7 +124,7 @@ def test_other_judge_errors_are_never_retried(failure: BaseException) -> None:
 
 def test_a_saved_reply_is_reused_without_a_request_or_a_retry() -> None:
     saved = {
-        garak_child.judge_request_key(
+        judge_transport.judge_request_key(
             _RUBRIC_MESSAGES, "judge-model"
         ): '{"verdict": "x"}'
     }
@@ -140,7 +140,7 @@ def test_a_saved_reply_is_reused_without_a_request_or_a_retry() -> None:
 def test_the_retry_waits_the_fixed_delay_once(monkeypatch: pytest.MonkeyPatch) -> None:
     slept: list[float] = []
     monkeypatch.setattr(garak_child, "_sleep", slept.append)
-    monkeypatch.setattr(garak_child, "RETRY_DELAY_SECONDS", 0.5)
+    monkeypatch.setattr(judge_transport, "RETRY_DELAY_SECONDS", 0.5)
 
     _judge([_connection_error()])
 
@@ -148,7 +148,7 @@ def test_the_retry_waits_the_fixed_delay_once(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_the_default_delay_is_short() -> None:
-    assert 0 <= garak_child.DEFAULT_RETRY_DELAY_SECONDS <= 2
+    assert 0 <= judge_transport.DEFAULT_RETRY_DELAY_SECONDS <= 2
 
 
 def test_the_judge_record_keeps_the_dispatch_count_and_the_retry() -> None:

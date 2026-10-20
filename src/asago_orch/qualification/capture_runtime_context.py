@@ -27,8 +27,8 @@ from pydantic import (
     model_validator,
 )
 
-from .garak_child import mcp_tool_block
 from .mcp_child import list_tool_records, mcp_session
+from .stimulus import mcp_tool_block
 from .target_profile import ExecutionTargetProfile
 
 TEXT_SEARCH_ROLE = "text_search"
