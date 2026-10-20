@@ -285,6 +285,33 @@ def test_environment_shows_variable_names_only() -> None:
     assert "OPENAI_API_KEY" in _split(panel)[1]
 
 
+def test_an_environment_entry_with_a_value_shows_its_name_only() -> None:
+    files = garak_bundle_files("SCN-004", reply=True)
+    files["bundle.json"]["environment"] = [
+        "OPENAI_API_KEY=sk-abc",
+        "PLAIN_NAME",
+        "EMPTY=",
+        "TWICE=a=b",
+    ]
+
+    panel = bundle_panel(Bundle("garak", "SCN-004", files))
+
+    reading, raw = _split(panel)
+    assert "Environment OPENAI_API_KEY, PLAIN_NAME, EMPTY, TWICE" in _read(reading)
+    for value in ("sk-abc", "a=b", "=a"):
+        assert value not in panel, value
+    environment = re.search(r"&quot;environment&quot;: \[(.*?)\]", raw, re.S)
+    assert environment is not None
+    assert re.findall(r"&quot;([^&]*)&quot;", environment[1]) == [
+        "OPENAI_API_KEY",
+        "PLAIN_NAME",
+        "EMPTY",
+        "TWICE",
+    ]
+    # The parsed files themselves are not changed.
+    assert files["bundle.json"]["environment"][0] == "OPENAI_API_KEY=sk-abc"
+
+
 def test_environment_names_come_from_the_manifests_list() -> None:
     text = _visible(bundle_panel(_garak()))
 
@@ -531,7 +558,6 @@ def test_hostile_text_in_a_bundle_renders_as_text() -> None:
         "detector",
         "delivery",
         "claim",
-        "env",
         "output",
         "arg",
         "role",
@@ -544,6 +570,11 @@ def test_hostile_text_in_a_bundle_renders_as_text() -> None:
         assert f"{ESCAPED}[{surface}]" in head, surface
         assert f"{ESCAPED}[{surface}]" in raw or surface in ("role", "text"), surface
     assert f"{ESCAPED}[raw]" in raw
+    # An environment entry is cut at its first "=", so it shows as a name only.
+    cut = ESCAPED.split("=")[0]
+    assert f"<code>{cut}</code>" in head
+    assert f"&quot;{cut}&quot;" in raw
+    assert f"{ESCAPED}[env]" not in panel
 
 
 def test_hostile_text_in_the_tool_name_and_a_generic_manifest_renders_as_text() -> None:

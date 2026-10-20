@@ -22,8 +22,9 @@ changes none of the others.
 Three choices, stated once:
 
 - Environment shows variable names only. A manifest is meant to hold a list of
-  names; if one holds a mapping, the panel and the raw file keep its names and
-  drop its values.
+  names; an entry written as ``NAME=value`` is cut at its first ``=``, and a
+  mapping keeps its names and drops its values, in the panel and in the raw
+  file alike.
 - The panel never shows ``serve.ready_url``. It is a URL template (MiDojo's
   names loopback), and what a reader needs is the command that starts the
   service. The raw file still holds it as written.
@@ -162,6 +163,20 @@ def _names(value: Any) -> Markup:
     return kit.join(names, ", ") if names else _muted("none")
 
 
+def _variable(name: str) -> str:
+    """Return an environment entry's name: ``NAME=value`` is cut at the ``=``."""
+
+    return name.partition("=")[0]
+
+
+def _environment(value: Any) -> Markup:
+    """Return the names of the environment variables, never their values."""
+
+    if isinstance(value, list):
+        value = [_variable(item) if isinstance(item, str) else item for item in value]
+    return _names(value)
+
+
 def _paths(value: Any) -> Markup:
     if not isinstance(value, list):
         return _muted(NOT_STATED)
@@ -242,7 +257,7 @@ def _runs(manifest: Mapping[str, Any]) -> Markup:
         rows.append(("Starts first", _command(_mapping(manifest["serve"]).get("argv"))))
     rows += [
         ("Command", _command(manifest.get("entrypoint"))),
-        ("Environment", _names(manifest.get("environment"))),
+        ("Environment", _environment(manifest.get("environment"))),
         ("Outputs", _paths(manifest.get("native_outputs"))),
     ]
     return _section("How it runs", kit.fields(rows))
@@ -479,6 +494,14 @@ def _raw_text(name: str, document: Any) -> str:
         document = {
             **document,
             "environment": {variable: NOT_SHOWN for variable in environment},
+        }
+    elif isinstance(environment, list):
+        document = {
+            **document,
+            "environment": [
+                _variable(item) if isinstance(item, str) else item
+                for item in environment
+            ],
         }
     return json.dumps(document, indent=2, ensure_ascii=False, default=str)
 
