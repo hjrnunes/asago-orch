@@ -72,7 +72,7 @@ class TargetEntry:
 
 @dataclass(frozen=True)
 class TargetManifest:
-    """The manifest of every domain, keyed by target bundle key."""
+    """The manifest of every domain, keyed by target id."""
 
     targets: Mapping[str, TargetEntry]
 

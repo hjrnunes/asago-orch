@@ -20,6 +20,9 @@ import asago_orch.reporting.render as render
 from asago_orch.__main__ import build_parser, main
 from asago_orch.reporting.results import RESULTS_SCHEMA
 
+# The demo test target is not in the operator's safe-port allowlist.
+pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
+
 # --- report run ----------------------------------------------------------------------
 
 

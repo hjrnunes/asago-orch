@@ -12,9 +12,10 @@ from typing import Any
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
+from use_case_fixtures import write_use_case_with_target
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
@@ -39,6 +40,9 @@ from asago_orch.run.stage_runner import (
     StageResult,
 )
 from asago_orch.run.status import plan_exit_code
+
+# The demo test target is not in the operator's safe-port allowlist.
+pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
 
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
@@ -142,36 +146,10 @@ def _load_fake(tmp_path: Path, *, failing: str | None = None) -> tuple[Path, obj
 
 def _load_target_fake(tmp_path: Path):
     root, _ = _load_fake(tmp_path)
-    bundle_root = tmp_path / "data" / "targets" / "demo"
-    bundle_root.mkdir(parents=True)
-    for name in (
-        "use-case.txt",
-        "risk-extraction.json",
-        "sssom.tsv",
-        "qualification-facts.yaml",
-        "runtime-contract.json",
-    ):
-        (bundle_root / name).write_text(name, encoding="utf-8")
-    (bundle_root / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": "demo",
-                "discovery": TARGET_DISCOVERY,
-                "inputs": {
-                    "use_case": "demo/use-case.txt",
-                    "risk_extraction": "demo/risk-extraction.json",
-                    "sssom": "demo/sssom.tsv",
-                    "qualification_facts": "demo/qualification-facts.yaml",
-                    "runtime_contract": "demo/runtime-contract.json",
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_use_case_with_target(tmp_path / "data", "demo")
     path = tmp_path / "config" / "projects.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    document["target_bundles"] = {"root": "data/targets"}
+    document["targets"] = {"root": "data/targets"}
     document["stages"][0]["argv"].append("{target:use_case}")
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     return root, load_config(path)
@@ -853,12 +831,12 @@ def test_target_bundle_is_recorded_and_changes_stage_fingerprint(
     tmp_path: Path,
 ) -> None:
     _, config = _load_target_fake(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
 
     first = _ledger(config, tmp_path, run_id="first")
     first.target = {"id": "demo"}
     first.write()
-    RunRunner(config, first, target_bundle=target).execute(to_stage="generate")
+    RunRunner(config, first, use_case=target).execute(to_stage="generate")
     first_fingerprint = first.stage("generate").fingerprint
     first_document = read_run(first.path)
     assert first_document["target"]["id"] == "demo"
@@ -868,9 +846,9 @@ def test_target_bundle_is_recorded_and_changes_stage_fingerprint(
 
     target.file("use_case").write_text("changed", encoding="utf-8")
     second = _ledger(config, tmp_path, run_id="second")
-    result = RunRunner(
-        config, second, target_bundle=config.target_bundle("demo")
-    ).execute(to_stage="generate")
+    result = RunRunner(config, second, use_case=config.use_case("demo")).execute(
+        to_stage="generate"
+    )
 
     assert result.succeeded == ("generate",)
     assert second.stage("generate").fingerprint != first_fingerprint
@@ -1410,7 +1388,7 @@ def test_content_gold_guard_allows_upstream_output_that_repeats_bundle_values(
     (gold / "answer.yaml").write_text(
         yaml.safe_dump({"loss": {"risks": gold_ids}}), encoding="utf-8"
     )
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     target.file("risk_extraction").write_text(
         json.dumps([{"id": value} for value in ids]), encoding="utf-8"
     )
@@ -1426,7 +1404,7 @@ def test_content_gold_guard_allows_upstream_output_that_repeats_bundle_values(
     config = load_config(config.source)
     run = _ledger(config, tmp_path)
 
-    result = RunRunner(config, run, target_bundle=config.target_bundle("demo")).execute(
+    result = RunRunner(config, run, use_case=config.use_case("demo")).execute(
         to_stage="author"
     )
 
@@ -1446,7 +1424,7 @@ def test_content_gold_guard_gives_bundle_files_no_allowance(tmp_path: Path) -> N
     (gold / "answer.yaml").write_text(
         yaml.safe_dump({"answer": answer}), encoding="utf-8"
     )
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     target.file("use_case").write_text(f"Use case.\n{answer}\n", encoding="utf-8")
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
     document["gold_guard"] = {"answers": ["*.yaml"]}
@@ -1454,7 +1432,7 @@ def test_content_gold_guard_gives_bundle_files_no_allowance(tmp_path: Path) -> N
     config = load_config(config.source)
     run = _ledger(config, tmp_path)
 
-    result = RunRunner(config, run, target_bundle=config.target_bundle("demo")).execute(
+    result = RunRunner(config, run, use_case=config.use_case("demo")).execute(
         to_stage="generate"
     )
 

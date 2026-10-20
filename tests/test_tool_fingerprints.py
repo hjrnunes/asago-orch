@@ -27,7 +27,7 @@ def _with_midojo(config):
 def _code_fingerprint(config, tmp_path: Path, run_id: str, stage_id: str, tools=()):
     runner = _pipeline(config, _ledger(config, tmp_path, run_id), (), [], tools=tools)
     if stage_id == "discover":
-        stage_runner = DiscoverRunner(config, config.target_bundle(TARGET))
+        stage_runner = DiscoverRunner(config, config.use_case(TARGET))
     else:
         stage_runner = runner.in_process[stage_id]
     return runner._code_repository_fingerprint(stage_runner)

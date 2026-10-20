@@ -9,7 +9,13 @@ from pathlib import Path
 
 from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
-from asago_orch.config import ConfigError, ProjectsConfig, TargetBundle, load_config
+from asago_orch.config import (
+    ConfigError,
+    ProjectsConfig,
+    TargetBundle,
+    UseCase,
+    load_config,
+)
 from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
@@ -18,6 +24,7 @@ from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
+from asago_orch.run.record import recorded_target, recorded_use_case
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
 from asago_orch.run.stage_runner import StageRunner
@@ -32,7 +39,7 @@ from asago_orch.run.status import (
 )
 from asago_orch.run.target_mode_policy import (
     check_reuse_source,
-    check_reuse_target,
+    check_reuse_use_case,
     check_twin_range,
 )
 from asago_orch.stage_coverage.capture import default_tool_dir
@@ -91,13 +98,27 @@ def _add_profile_override_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_target_flag(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--target",
-        dest="target_id",
+def _add_use_case_flags(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--use-case",
+        dest="use_case_id",
         default=None,
         metavar="ID",
-        help="Use the gold-free input bundle for a local target.",
+        help=(
+            "Use the gold-free use case with this id under data/use-cases/; it "
+            "names the local target it runs against."
+        ),
+    )
+    group.add_argument(
+        "--target",
+        dest="use_case_id",
+        default=None,
+        metavar="ID",
+        help=(
+            "Use the use case with this id. Each of the klarna, airbnb and "
+            "occiai targets has a use case of its own id."
+        ),
     )
 
 
@@ -164,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", help="Validate the environment and contract parity."
     )
     _add_config_flag(doctor)
-    _add_target_flag(doctor)
+    _add_use_case_flags(doctor)
     doctor.add_argument(
         "--runs-dir",
         type=Path,
@@ -179,7 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     plan = subparsers.add_parser("plan", help="Resolve stages without running them.")
     _add_config_flag(plan)
-    _add_target_flag(plan)
+    _add_use_case_flags(plan)
     plan.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
     plan.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     _add_stage_arg_flag(plan)
@@ -202,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_config_flag(run)
-    _add_target_flag(run)
+    _add_use_case_flags(run)
     run.add_argument("--from", dest="from_stage", default=None, metavar="STAGE")
     run.add_argument("--to", dest="to_stage", default=None, metavar="STAGE")
     run.add_argument(
@@ -307,7 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--targets-dir",
         type=Path,
         default=Path("data/targets"),
-        help="Target bundle root; its shared/ folder holds the risk taxonomy.",
+        help="Target root; its shared/ folder holds the risk taxonomy.",
     )
     beyond_gold.add_argument(
         "--out",
@@ -401,7 +422,7 @@ def command_doctor(args: argparse.Namespace) -> int:
     config = _load(args)
     collected: dict[str, list[str]] = {"problem": [], "warning": []}
     runs_dir = getattr(args, "runs_dir", None)
-    for finding in doctor.check(config, args.target_id, runs_dir):
+    for finding in doctor.check(config, args.use_case_id, runs_dir):
         if finding.kind == "line":
             print(finding.text)
         else:
@@ -425,7 +446,7 @@ def _new_run(
     args: argparse.Namespace,
     *,
     reused_from: str | None = None,
-    target_bundle=None,
+    use_case: UseCase | None = None,
     persist: bool = True,
     tools: Sequence[str] = (),
     target_mode: str = SAFE,
@@ -440,7 +461,8 @@ def _new_run(
             run_id=args.run_id,
             reused_from=reused_from,
             notes=["plan only"] if getattr(args, "dry_run", False) else [],
-            target=_target_document(target_bundle),
+            target=_target_document(use_case),
+            use_case=_use_case_document(use_case),
             persist=persist,
             tools=tools,
             target_mode=target_mode,
@@ -509,13 +531,11 @@ def default_registry(
 
 def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
-    target_bundle = _target_bundle(config, args.target_id)
+    use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
     tools = _selected_tools(args, config)
     scenarios = tuple(args.scenarios or ())
-    run = _new_run(
-        config, args, target_bundle=target_bundle, persist=False, tools=tools
-    )
+    run = _new_run(config, args, use_case=use_case, persist=False, tools=tools)
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
     _print_tools(run)
@@ -525,13 +545,13 @@ def command_plan(args: argparse.Namespace) -> int:
         run,
         in_process=default_registry(
             config,
-            target_bundle,
+            use_case,
             extra_argv=extra_argv,
             tools=tools,
             scenarios=scenarios,
         ),
         extra_argv=extra_argv,
-        target_bundle=target_bundle,
+        use_case=use_case,
     )
     try:
         planned = runner.plan(from_stage=args.from_stage, to_stage=args.to_stage)
@@ -585,14 +605,14 @@ def _extra_argv(
 
 def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
-    target_bundle = _target_bundle(config, args.target_id)
+    use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
     tools = _selected_tools(args, config)
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
-    reuse_path, reused_from = _resolve_reuse_for_mode(args, config, mode)
+    reuse_path, reused_from = _resolve_reuse_for_mode(args, config, mode, use_case)
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
@@ -600,7 +620,7 @@ def command_run(args: argparse.Namespace) -> int:
         config,
         args,
         reused_from=reused_from,
-        target_bundle=target_bundle,
+        use_case=use_case,
         tools=tools,
         target_mode=mode,
     )
@@ -614,7 +634,7 @@ def command_run(args: argparse.Namespace) -> int:
         run,
         in_process=default_registry(
             config,
-            target_bundle,
+            use_case,
             extra_argv=extra_argv,
             stage_timeout=stage_timeout,
             tools=tools,
@@ -624,7 +644,7 @@ def command_run(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         retry=args.retry,
         extra_argv=extra_argv,
-        target_bundle=target_bundle,
+        use_case=use_case,
         coverage=stage_coverage,
         stage_timeout=stage_timeout,
     )
@@ -701,7 +721,7 @@ def _stage_timeout(args: argparse.Namespace) -> float:
 
 
 def _resolve_reuse_for_mode(
-    args: argparse.Namespace, config, mode: str
+    args: argparse.Namespace, config, mode: str, use_case: UseCase | None
 ) -> tuple[Path | None, str | None]:
     """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
 
@@ -714,10 +734,13 @@ def _resolve_reuse_for_mode(
         reuse_path, reused_from = _resolve_reuse(args)
         if reuse_path is not None:
             source = read_run(reuse_path)
-            check_reuse_target(
-                run_target=args.target_id,
-                source_target=(source.get("target") or {}).get("id"),
+            check_reuse_use_case(
+                run_use_case=use_case.key if use_case else None,
+                run_target=use_case.target.key if use_case else None,
+                source_use_case=recorded_use_case(source),
+                source_target=recorded_target(source),
                 source_id=reused_from,
+                reused=_reused_stage_ids(stage_ids, args.from_stage),
             )
             check_reuse_source(
                 stage_ids,
@@ -729,6 +752,14 @@ def _resolve_reuse_for_mode(
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
     return reuse_path, reused_from
+
+
+def _reused_stage_ids(stage_ids: Sequence[str], from_stage: str | None) -> list[str]:
+    """Return the configured stages before ``from_stage``: the ones reuse copies."""
+
+    if from_stage not in stage_ids:
+        return []
+    return list(stage_ids[: stage_ids.index(from_stage)])
 
 
 def _resolve_reuse(args: argparse.Namespace) -> tuple[Path | None, str | None]:
@@ -939,30 +970,43 @@ def _report_beyond_gold(args: argparse.Namespace) -> int:
     return 0
 
 
-def _target_bundle(config: ProjectsConfig, target_id: str | None):
-    if target_id is None:
+def _use_case(config: ProjectsConfig, use_case_id: str | None) -> UseCase | None:
+    if use_case_id is None:
         return None
     try:
-        return config.target_bundle(target_id)
+        return config.use_case(use_case_id)
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
 
 
-def _target_document(target_bundle) -> dict[str, object] | None:
-    if target_bundle is None:
+def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
+    if use_case is None:
         return None
+    return _input_document(use_case.target.key, use_case.target.root, use_case)
+
+
+def _use_case_document(use_case: UseCase | None) -> dict[str, object] | None:
+    if use_case is None:
+        return None
+    return _input_document(use_case.key, use_case.root, use_case)
+
+
+def _input_document(key: str, root: Path, use_case: UseCase) -> dict[str, object]:
+    """Return one id, its root, and the run's input files that lie under it.
+
+    Each input file is listed once, under the root that holds it: a shared risk
+    extraction under the target root is listed in the target document.
+    """
+
     files = {
-        target_bundle.relative_path(path): {
+        path.relative_to(root).as_posix(): {
             "sha256": sha256_file(path),
             "size": path.stat().st_size,
         }
-        for path in target_bundle.used_files()
+        for path in use_case.used_files()
+        if path.is_relative_to(root)
     }
-    return {
-        "id": target_bundle.key,
-        "root": str(target_bundle.root),
-        "files": files,
-    }
+    return {"id": key, "root": str(root), "files": files}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
