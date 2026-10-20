@@ -41,6 +41,29 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     sys.modules.pop("fake_entry_module", None)
 
 
+@pytest.fixture
+def consumer_src(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put the consumer checkout's ``src`` on ``sys.path`` and return it.
+
+    The checkout is ``repositories.consumer`` of ``config/projects.yaml``
+    (``ASAGO_ORCH_CONSUMER`` overrides it). Skips when the checkout is absent
+    or predates the shared rubric judge (``authoring/rubric_judge.py``).
+    """
+
+    from asago_orch.config import ConfigError, load_config
+
+    try:
+        checkout = load_config().repository("consumer").path
+    except ConfigError as exc:
+        pytest.skip(f"the consumer checkout is not configured: {exc}")
+    source = checkout / "src"
+    judge = source / "asago_artifact_generator" / "authoring" / "rubric_judge.py"
+    if not judge.is_file():
+        pytest.skip(f"the consumer checkout has no shared rubric judge: {judge}")
+    monkeypatch.syspath_prepend(str(source))
+    return source
+
+
 @pytest.fixture(autouse=True)
 def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the judge's retry after a transport error from sleeping in tests."""

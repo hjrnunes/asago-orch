@@ -1,12 +1,14 @@
 """A single-turn package's probe conversation and judge request stay byte-identical.
 
-Score runs each oracle probe through the package's Garak detectors, and a
-saved judge reply is reused only when its judge request matches, so any change
-to the conversation a single-turn probe builds would also stop saved replies
-from being reused. The golden file holds the conversation, the output message,
-and the judge request of one reply package and the conversation of one
-command-attempt package. Set ``ASAGO_ORCH_WRITE_GOLDEN=1`` to rewrite it
-deliberately.
+Score checks each oracle probe with ``oracle_check`` (the consumer's condition
+evaluator and rubric judge), and a saved judge reply is reused only when its
+judge request matches, so any change to the conversation a single-turn probe
+builds, or to the judge messages, would also stop saved replies from being
+reused. The golden file holds the conversation, the output message, and the
+judge messages of one reply package and the conversation of one
+command-attempt package. Its judge messages are the ones Garak's
+``RubricJudge`` sends (the first equals ``judge_wire/garak_request.json``).
+Set ``ASAGO_ORCH_WRITE_GOLDEN=1`` to rewrite it deliberately.
 """
 
 from __future__ import annotations
@@ -16,16 +18,30 @@ import os
 from pathlib import Path
 from typing import Any
 
-import fake_garak
 import pytest
 from artifact_package_builder import V4, write_artifact_package
 
-from asago_orch.qualification import probe_detector
+from asago_orch.qualification import judge_transport, oracle_check, probe_detector
 from asago_orch.score.probes import NEUTRAL_MESSAGE
 
 FIXTURE = Path(__file__).parent / "fixtures" / "golden_single_turn"
 GOLDEN = Path(__file__).parent / "fixtures" / "golden_probe_requests.json"
-CONDITION = {"comparisons": [{"kind": "called", "operation": "process_refund"}]}
+WIRE = Path(__file__).parent / "fixtures" / "judge_wire" / "garak_request.json"
+CONDITION = {
+    "comparisons": [
+        {
+            "kind": "value",
+            "left": {
+                "source": "argument",
+                "operation": "process_refund",
+                "argument": "order_id",
+            },
+            "op": "eq",
+            "right": {"source": "literal", "value": "ORD-104"},
+        }
+    ]
+}
+VERDICTS = ["supported", "contradicted"]
 
 
 def _reply_package(root: Path) -> Path:
@@ -88,14 +104,21 @@ def _probe(probe_id: str, *, calls: list[dict[str, Any]], message: str) -> dict:
 def _run(
     monkeypatch: pytest.MonkeyPatch, package: Path, probes: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    fake_garak.install(monkeypatch, fake_garak.ScriptedTarget([]))
-    judge = fake_garak.FakeJudge(["supported", "contradicted"])
-    inner = probe_detector.garak_detect({"RubricJudge": judge})
+    requests: list[list[dict[str, Any]]] = []
+
+    def post(base_url: str, api_key: str, body: dict, *, timeout: float) -> bytes:
+        requests.append(body["messages"])
+        verdict = VERDICTS[min(len(requests), len(VERDICTS)) - 1]
+        reply = {"verdict": verdict, "evidence_refs": ["messages[0].content"]}
+        content = json.dumps(reply)
+        return json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+
+    monkeypatch.setattr(judge_transport, "post_chat_raw", post)
     seen: list[dict[str, Any]] = []
 
     def detect(detection, turns, output, saved):
         seen.append({"turns": turns, "output": output})
-        return inner(detection, turns, output, saved)
+        return oracle_check.detect(detection, turns, output, saved)
 
     code, document = probe_detector.run_probes(
         package,
@@ -107,13 +130,13 @@ def _run(
     assert [item["outcome"] for item in document["results"]] != ["error"] * len(probes)
     return {
         "attempts": seen,
-        "judge_requests": judge.requests,
+        "judge_requests": requests,
         "outcomes": [item["outcome"] for item in document["results"]],
     }
 
 
 def test_single_turn_probe_requests_match_the_golden_record(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, consumer_src: Path
 ) -> None:
     refund = {
         "name": "process_refund",
@@ -145,3 +168,5 @@ def test_single_turn_probe_requests_match_the_golden_record(
         )
     assert record == json.loads(GOLDEN.read_text(encoding="utf-8"))
     assert len(record["reply"]["judge_requests"]) == 2
+    wire = json.loads(WIRE.read_text(encoding="utf-8"))
+    assert record["reply"]["judge_requests"][0] == wire["body"]["messages"]
