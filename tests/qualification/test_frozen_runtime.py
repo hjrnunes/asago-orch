@@ -344,7 +344,7 @@ def test_valid_execution_keeps_rendered_binding_and_separate_ledgers(
         == "prepare"
     )
     assert result.receipt["generation_ledger"]["dispatches"][0]["generation"] == 1
-    assert result.receipt["garak_value"] == 0
+    assert "garak_value" not in result.receipt
 
 
 def test_canonical_prerequisite_resolves_declared_binding_before_generation(
@@ -570,7 +570,7 @@ def test_receipt_separates_assumptions_observations_static_facts_and_judge(
         "claim_level": "reply",
     }
     assert result.receipt["detector"]["driver"] == "RubricJudge"
-    assert result.receipt["garak_value"] == 1
+    assert "garak_value" not in result.receipt
     assert result.receipt["totals"]["semantic_judge"] == 1
     assert [
         entry["detector"] for entry in result.receipt["judge_ledger"]["dispatches"]
@@ -667,7 +667,7 @@ def test_a_missing_or_failed_driver_detection_fails_the_execution(
     assert result.status is FrozenExecutionStatus.FAILED
     assert result.receipt["runtime_failure"] == failure
     assert result.receipt["rich_result"] is None
-    assert result.receipt["garak_value"] is None
+    assert "garak_value" not in result.receipt
 
 
 def test_setup_binding_records_actual_operation_result_for_draft_identity(

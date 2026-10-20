@@ -745,8 +745,8 @@ The package contains these modules, excluding the package initializer:
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
   `frozen_runtime`, `safe_lifecycle`, `twin_lifecycle` (the twin target and its
   guard), `runtime_bindings`,
-  `garak_detection`, `garak_entry` (runs the consumer's Garak adapter and
-  Garak, and reads the parsed receipt), `live_helpers` (the MCP child-process
+  `oracle` (the verdict vocabulary and detection requests), `garak_entry` (runs
+  the consumer's Garak adapter and Garak, and reads the parsed receipt), `live_helpers` (the MCP child-process
   entry script) with `mcp_child`, `child_protocol` (the launcher's side of
   the child protocol), `garak_child` (the detectors score probes run in
   library mode), and the tool-neutral helpers `stimulus` (stimulus mode and user

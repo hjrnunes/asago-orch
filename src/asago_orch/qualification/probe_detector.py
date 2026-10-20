@@ -60,7 +60,7 @@ from .frozen_runtime import (
     _render_stimulus,
 )
 from .garak_child import check_garak_pin, load_garak_config, run_detection
-from .garak_detection import (
+from .oracle import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
     detection_request,

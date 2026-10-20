@@ -12,21 +12,13 @@ import sys
 from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "asago_orch"
-GARAK_MODULES = {"garak_child", "garak_entry", "garak_detection"}
+GARAK_MODULES = {"garak_child", "garak_entry"}
 ALLOWED = {
     "qualification/garak_entry.py",
     "qualification/probe_detector.py",
     "score/probes.py",
     "qualification/run_fresh_package_live.py",
     "qualification/midojo_entry.py",
-    "qualification/frozen_runtime.py",
-    "qualification/frozen_live_dispatch.py",
-    "qualification/request_ledger.py",
-    "qualification/tool_evidence.py",
-    "score/evidence.py",
-    "run/score.py",
-    "run/report_results.py",
-    "twin_pairing/side.py",
 }
 NEUTRAL_MODULES = ("stimulus", "judge_transport", "model_limits")
 

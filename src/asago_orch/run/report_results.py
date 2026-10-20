@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.garak_detection import GARAK_VALUES
+from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.reporting.results import RESULTS_SCHEMA
 from asago_orch.run.execution_receipt import attempts, load_execution_receipt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
@@ -139,7 +139,7 @@ def _attempt(entry: Mapping[str, Any]) -> dict[str, Any]:
 
     detector = entry.get("detector_outcome")
     return {
-        "detector_outcome": detector if detector in GARAK_VALUES else "not_executed",
+        "detector_outcome": detector if detector in VERDICTS else "not_executed",
         "violation_class": entry.get("violation_class"),
     }
 

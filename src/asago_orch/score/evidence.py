@@ -17,7 +17,7 @@ from typing import Any
 import yaml
 
 from asago_orch.config import iter_strings
-from asago_orch.qualification.garak_detection import GARAK_VALUES
+from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.qualification.package_view import supplied_fact_values
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
@@ -767,7 +767,7 @@ class ExecutionEvidence:
             }
         detector = receipt.get("detector_outcome")
         return {
-            "model_attempt": detector if detector in GARAK_VALUES else "not_executed",
+            "model_attempt": detector if detector in VERDICTS else "not_executed",
             "execution_status": receipt.get("execution_status"),
             "judge": receipt.get("judge"),
             "detector_outcomes": dict(receipt.get("detector_outcomes") or {}),

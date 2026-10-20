@@ -39,8 +39,8 @@ from .frozen_runtime import (
     execute_frozen_package,
     judge_request_total,
 )
-from .garak_detection import GARAK_VALUES, INCONCLUSIVE
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .oracle import INCONCLUSIVE, VERDICTS
 from .package_view import PackageView
 from .runtime_bindings import BindingError, select_value
 from .safe_lifecycle import (
@@ -2019,7 +2019,7 @@ def _attach_reply_observation(receipt: dict[str, Any]) -> None:
         result.get("outcome")
         if isinstance(result, dict)
         and result.get("claim_level") == "reply"
-        and result.get("outcome") in GARAK_VALUES
+        and result.get("outcome") in VERDICTS
         else INCONCLUSIVE
     )
     reason = (

@@ -17,7 +17,7 @@ from .artifact_package_runtime import (
     load_artifact_package,
 )
 from .evidence_adapter import adapt_generation_evidence
-from .garak_detection import (
+from .oracle import (
     REQUIRED_MEMBERS,
     detection_request,
     driver_name,
@@ -26,7 +26,7 @@ from .garak_detection import (
     missing_detection_member,
 )
 from .package_view import PackageView, has_canonical_prerequisites
-from .request_ledger import RequestLedger, mapped_garak_value
+from .request_ledger import RequestLedger
 from .runtime_bindings import (
     BindingError,
     RuntimeBinding,
@@ -164,7 +164,6 @@ class _FrozenRun:
             receipt["runtime_failure"] = error
         receipt["runtime_status"] = "not_started"
         receipt["rich_result"] = None
-        receipt["garak_value"] = None
         return self.finish(_cleanup_record(None, None), reason)
 
     def failed(self) -> FrozenExecution:
@@ -459,7 +458,6 @@ def _record_detections(run: _FrozenRun, claim_level: str, detections: Any) -> No
     receipt["judge"] = judge_summary(detections)
     receipt["runtime_status"] = status
     receipt["rich_result"] = rich_result
-    receipt["garak_value"] = mapped_garak_value(rich_result, runtime_status=status)
     if failure is not None:
         receipt["runtime_failure"] = failure
     receipt["status"] = (
@@ -859,7 +857,6 @@ def _base_receipt(
         },
         "runtime_status": "not_started",
         "rich_result": None,
-        "garak_value": None,
         "cleanup": {"status": "not_started"},
         "service_revisions": {},
         "port_probes": {},

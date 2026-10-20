@@ -13,7 +13,7 @@ from typing import Any
 from asago_orch.run.execution_receipt import attempts
 
 from .frozen_runtime import TurnFailed
-from .garak_detection import RUBRIC_JUDGE
+from .oracle import RUBRIC_JUDGE
 
 # A detection outcome as the detector score the frozen record holds.
 SCORES = {"detected": 1.0, "not_detected": 0.0}
