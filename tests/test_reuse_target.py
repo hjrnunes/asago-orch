@@ -328,6 +328,239 @@ def test_a_source_that_records_no_use_case_is_refused(scored: ScoredPipeline) ->
     assert scored.calls == []
 
 
+# --- a chain of reuses --------------------------------------------------------
+
+
+def _relay(pipeline: ScoredPipeline, from_stage: str) -> None:
+    """Reuse ``src`` on its own target as ``mid``, then forget the calls."""
+
+    assert pipeline.run_for(TARGET, "mid", "--from", from_stage, "--reuse", "src") == 0
+    pipeline.calls.clear()
+
+
+def test_a_reuse_chain_cannot_carry_author_output_to_another_target(
+    scored: ScoredPipeline,
+) -> None:
+    # After the drift, mid records its copied author without the runtime
+    # contract, so only src's record shows that the output read the target.
+    scored.set_author_reads_target(False)
+    _relay(scored, "adapt")
+    scored.retarget(TARGET, OTHER)
+
+    _refuse(
+        scored,
+        "cannot reuse run 'mid': its target is "
+        f"'{TARGET}' and this run's is '{OTHER}'; its author output belongs to "
+        "its target",
+        "--from",
+        "adapt",
+        "--reuse",
+        "mid",
+        use_case=TARGET,
+    )
+
+
+def test_a_reuse_chain_cannot_carry_midojo_adapt_output_to_another_target(
+    garak_only: ScoredPipeline,
+) -> None:
+    # src compiled for MiDojo; mid selects Garak, so its record of the copied
+    # adapt does not show that the output read the target's domain.
+    garak_only.edit_source(tools=["midojo"])
+    _relay(garak_only, "execute")
+    garak_only.retarget(TARGET, OTHER)
+
+    _refuse(
+        garak_only,
+        "cannot reuse run 'mid': its target is "
+        f"'{TARGET}' and this run's is '{OTHER}'; its adapt output belongs to "
+        "its target",
+        "--from",
+        "execute",
+        "--reuse",
+        "mid",
+        use_case=TARGET,
+    )
+
+
+@pytest.mark.parametrize("from_stage", ["adapt", "execute"])
+def test_a_reuse_chain_on_one_target_is_accepted(
+    scored: ScoredPipeline, from_stage: str
+) -> None:
+    scored.set_author_reads_target(False)
+    _relay(scored, from_stage)
+
+    assert (
+        scored.run_for(TARGET, "resumed", "--from", from_stage, "--reuse", "mid") == 0
+    )
+    assert scored.document("resumed")["reused_from"] == "mid"
+
+
+def test_a_reuse_chain_whose_producer_did_not_read_the_target_crosses_targets(
+    garak_only: ScoredPipeline,
+) -> None:
+    _relay(garak_only, "execute")
+    garak_only.retarget(TARGET, OTHER)
+
+    assert (
+        garak_only.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "mid")
+        == 0
+    )
+
+
+def _remove_source(runs: Path) -> None:
+    shutil.rmtree(runs / "src")
+
+
+def _break_source_record(runs: Path) -> None:
+    (runs / "src" / "run.json").write_text("{broken", encoding="utf-8")
+
+
+def _break_source_stage(runs: Path) -> None:
+    (runs / "src" / "stages" / "author" / "stage.json").write_text(
+        "{broken", encoding="utf-8"
+    )
+
+
+def _drop_reuse_link(runs: Path) -> None:
+    path = runs / "mid" / "stages" / "author" / "stage.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["reused_from"] = None
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def _drop_source_stage(runs: Path) -> None:
+    path = runs / "src" / "run.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    del document["stages"]["author"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "breakage",
+    [
+        _remove_source,
+        _break_source_record,
+        _break_source_stage,
+        _drop_reuse_link,
+        _drop_source_stage,
+    ],
+    ids=[
+        "source-run-missing",
+        "source-record-unreadable",
+        "source-stage-unreadable",
+        "reused-without-link",
+        "source-without-the-stage",
+    ],
+)
+def test_a_broken_reuse_chain_counts_as_a_reader(
+    garak_only: ScoredPipeline, breakage: Any
+) -> None:
+    # Followed intact, this chain would cross targets (see the test above).
+    _relay(garak_only, "execute")
+    breakage(garak_only.runs)
+    garak_only.retarget(TARGET, OTHER)
+
+    _refuse(
+        garak_only,
+        "its author output belongs to its target",
+        "--from",
+        "execute",
+        "--reuse",
+        "mid",
+        use_case=TARGET,
+    )
+
+
+def _reused_stage(
+    runs: Path, run_id: str, link: Any, *, stage: str = "generate"
+) -> tuple[Path, dict[str, Any]]:
+    """Write a run that reused ``stage`` over ``link``; return its root and record.
+
+    Without a link, the run produced ``stage`` and recorded no inputs.
+    """
+
+    root = runs / run_id
+    stage_dir = root / "stages" / stage
+    stage_dir.mkdir(parents=True)
+    record: dict[str, Any] = {"status": "succeeded", "inputs": []}
+    if link is not None:
+        record.update(status="reused", reused_from=link)
+    (stage_dir / "stage.json").write_text(json.dumps(record), "utf-8")
+    document: dict[str, Any] = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "stages": {stage: "reused"},
+        "target": {"id": "klarna", "root": str(runs.parent / "targets")},
+    }
+    (root / "run.json").write_text(json.dumps(document), "utf-8")
+    return root, document
+
+
+def _link(run_id: str, stage: str = "generate") -> dict[str, Any]:
+    return {"run_id": run_id, "stage": stage}
+
+
+def test_a_reuse_cycle_counts_as_a_reader(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    root, document = _reused_stage(runs, "a", _link("b"))
+    _reused_stage(runs, "b", _link("a"))
+
+    assert recorded_target_readers(root, document, ["generate"]) == {"generate"}
+
+
+def test_a_run_that_reuses_itself_counts_as_a_reader(tmp_path: Path) -> None:
+    root, document = _reused_stage(tmp_path / "runs", "a", _link("a"))
+
+    assert recorded_target_readers(root, document, ["generate"]) == {"generate"}
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        _link("../a"),
+        _link(""),
+        _link("b", stage="author"),
+        {"stage": "generate"},
+        "b",
+    ],
+    ids=["path", "empty-id", "other-stage", "no-run-id", "not-a-mapping"],
+)
+def test_a_reuse_link_that_names_no_sibling_run_counts_as_a_reader(
+    tmp_path: Path, link: Any
+) -> None:
+    runs = tmp_path / "runs"
+    root, document = _reused_stage(runs, "c", link)
+    # Producers that did not read the target, beside the run and above it.
+    _reused_stage(runs, "b", None)
+    _reused_stage(tmp_path, "a", None)
+
+    assert recorded_target_readers(root, document, ["generate"]) == {"generate"}
+
+
+@pytest.mark.parametrize(
+    ("relative", "reads"),
+    [
+        ("targets/klarna/runtime-contract.json", True),
+        ("use-cases/klarna/use-case.txt", False),
+    ],
+)
+def test_the_producing_run_two_reuses_back_decides(
+    tmp_path: Path, relative: str, reads: bool
+) -> None:
+    runs = tmp_path / "runs"
+    root, document = _reused_stage(runs, "c", _link("b"))
+    _reused_stage(runs, "b", _link("a"))
+    producer, _ = _reused_stage(runs, "a", None)
+    record = {"status": "succeeded", "inputs": [_bundle_input(tmp_path / relative)]}
+    (producer / "stages" / "generate" / "stage.json").write_text(
+        json.dumps(record), "utf-8"
+    )
+
+    assert recorded_target_readers(root, document, ["generate"]) == (
+        {"generate"} if reads else set()
+    )
+
+
 # --- the rule on its own ---------------------------------------------------
 
 
