@@ -10,6 +10,11 @@ recorded in the report; they never fail the stage, and neither does a
 warning. The page's gold map reads the generate and author outputs; when it
 cannot be drawn the page is written without it, with a warning.
 
+Score reads the evaluate stage's ``evaluate.json`` for the gold-free parts:
+the condition grounding, copied as is, and the findings inventory, which it
+filters to the packages no gold case matched. It computes neither itself and
+keeps only gold matching and recovery.
+
 With a ``judge`` setting, reply probes for response oracles go to the Garak
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
 ``--reuse`` reuses the judge replies the source run's score stage saved, so a
@@ -42,9 +47,10 @@ from asago_orch.reporting import (
 )
 from asago_orch.run.adapt import author_packages
 from asago_orch.run.discover import _setting
+from asago_orch.run.evaluate import INVENTORY_KEY, load_evaluation
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
-from asago_orch.score.conditions import REPORT_KEY, condition_grounding
+from asago_orch.score.conditions import REPORT_KEY
 from asago_orch.score.evidence import (
     PackageView,
     load_author_failures,
@@ -224,6 +230,8 @@ class ScoreRunner(StageDefaults):
     def settings(self, stage: Stage) -> ScoreSettings:
         if not stage.reads_gold:
             raise ConfigError("only the score stage may read the gold directory")
+        if "evaluate" not in stage.reads:
+            raise ConfigError("score stage must read 'evaluate'")
         if self.extra_argv:
             raise ConfigError("score stage accepts no --stage-arg values")
         if self.target_bundle is None:
@@ -331,6 +339,7 @@ class ScoreRunner(StageDefaults):
         assert target_bundle is not None
 
         inputs_dirs = _input_dirs(ledger, stage.id)
+        evaluation = _evaluation(ledger, stage.id)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
         if self.scenarios:
@@ -375,6 +384,7 @@ class ScoreRunner(StageDefaults):
                 inputs_dirs["author"],
             ),
             session_path=settings.gold.session_path,
+            findings_inventory=evaluation[INVENTORY_KEY],
             stage_digests={
                 stage_id: (output_digest(path) or {}).get("tree_sha256")
                 for stage_id, path in inputs_dirs.items()
@@ -396,9 +406,7 @@ class ScoreRunner(StageDefaults):
                 discovered.runtime_context,
                 run_root=ledger.path,
             ),
-            REPORT_KEY: condition_grounding(
-                inputs_dirs["generate"], inputs_dirs["discover"]
-            ),
+            REPORT_KEY: evaluation[REPORT_KEY],
         }
         (output_dir / SCORE_FILENAME).write_text(
             json.dumps(score, indent=2, sort_keys=True, default=str) + "\n",
@@ -591,6 +599,22 @@ def _input_dirs(ledger: RunRecord, stage_id: str) -> dict[str, Path | None]:
         read: recorded.get(read)
         for read in ("discover", "generate", "author", "execute")
     }
+
+
+def _evaluation(ledger: RunRecord, stage_id: str) -> dict[str, Any]:
+    """Return the evaluate stage's document, read from its verified output."""
+
+    directory = next(
+        (
+            Path(record["output_dir"])
+            for record in ledger.stage(stage_id).inputs
+            if isinstance(record, Mapping) and record.get("stage") == "evaluate"
+        ),
+        None,
+    )
+    if directory is None:
+        raise ConfigError("score stage has no evaluate output to read")
+    return load_evaluation(directory.resolve())
 
 
 @dataclass(frozen=True)
