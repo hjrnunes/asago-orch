@@ -400,3 +400,68 @@ def test_the_consumer_state_is_recorded(
     assert re.fullmatch(r"[0-9a-f]{40}", meta["consumer_revision"])
     assert clean["consumer_dirty"] is False  # untracked files do not count
     assert meta["consumer_dirty"] is True
+
+
+def _consumer_repo(consumer: Path) -> Callable[..., None]:
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(consumer), "-c", "user.name=t", "-c", "user.email=t@t"]
+            + list(args),
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q")
+    (consumer / "a.txt").write_text("a")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "first")
+    return git
+
+
+def test_a_moved_consumer_is_warned_about_before_the_counts(
+    replay: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    consumer = tmp_path / "consumer"
+    git = _consumer_repo(consumer)
+    _package(replay.runs, "run-a", "SCN-001")
+    _run(replay, "record")
+    recorded = json.loads((replay.baseline / "baseline.json").read_text())
+    capsys.readouterr()
+
+    assert _run(replay, "check") == 0
+    assert "warning" not in capsys.readouterr().out
+
+    (consumer / "a.txt").write_text("b")
+    git("commit", "-q", "-am", "second")
+    code = _run(replay, "check")
+
+    output = capsys.readouterr().out
+    head = subprocess.run(
+        ["git", "-C", str(consumer), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert code == 0  # the exit code does not depend on the warning
+    warning = next(line for line in output.splitlines() if line.startswith("warning"))
+    assert recorded["consumer_revision"] in warning
+    assert head in warning
+    assert output.index(warning) < output.index("same 1")
+
+
+def test_a_dirty_consumer_is_warned_about(
+    replay: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    consumer = tmp_path / "consumer"
+    _consumer_repo(consumer)
+    _package(replay.runs, "run-a", "SCN-001")
+    _run(replay, "record")
+    capsys.readouterr()
+
+    (consumer / "a.txt").write_text("edited")
+    code = _run(replay, "check")
+
+    output = capsys.readouterr().out
+    assert code == 0
+    assert "(dirty)" in output
+    assert "warning" in output.split("same")[0]
