@@ -140,7 +140,11 @@ To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
 
 The script reads `tools.midojo` from `config/projects.yaml` (repository, full
 revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
-`.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. Set
+`.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. The pin is the
+fork's `asago/main` branch: upstream plus the fork's stage-1 control-plane
+changes, multi-turn user tasks (a sequential package's turns go out one
+Responses request each, chained by `previous_response_id`), and call IDs on
+function-call records. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
 paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
 `default_tools` stays `[garak]`. For a `midojo` item the launcher starts the
