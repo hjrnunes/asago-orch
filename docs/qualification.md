@@ -12,7 +12,7 @@ model-profile data.
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
 | `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs the tool that `adapt` compiled for (Garak in the shipped configuration) through the consumer's adapter and the tool's `ToolEntry`. | The target checkout provides the system under test. The consumer's adapter (`asago-bundle-garak` for Garak) compiles the package and parses the tool's report; the tool runs in its pinned, separate environment. |
-| `score` | Run `probe_detector` in the Garak interpreter for each matched package; it runs the package's Garak detectors on synthetic probes, and reply probes call the Garak `RubricJudge`. | The score stage remains the only reader of `data/gold/`. |
+| `score` | Run `probe_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and rubric judge; it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call the consumer's rubric judge. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway, the target, and the boundary services, and writes evidence under
@@ -543,22 +543,21 @@ order), and `applied` (the confirmation file's content, or
 stay in `runtime_state/<target>/`. The agent can read the planted text only
 through the carrier tool; a state-summary tool is never a carrier.
 
-Score uses this command for each package. The pinned Garak interpreter runs
-the orch module, with `PYTHONPATH=<orch>/src` in its environment:
+Score uses this command for each package. The consumer's interpreter runs
+the orch module, with `PYTHONPATH=<orch>/src` in its environment, after a
+preflight (`score/consumer_preflight.py`) that imports the consumer's
+`condition_eval` and `rubric_judge` there and hashes both files:
 
 ```text
-<garak-python> -m asago_orch.qualification.probe_detector \
+<consumer-python> -m asago_orch.qualification.probe_detector \
   --package <author-output>/<SCN-ID> \
   --probes <score-output>/probes/<SCN-ID>/probes.json \
-  --output <score-output>/probes/<SCN-ID>/results.json \
-  --garak-checkout <garak-checkout> \
-  --garak-revision <tools.garak.revision>
+  --output <score-output>/probes/<SCN-ID>/results.json
 ```
 
-The module refuses a Garak checkout off the pinned revision. It builds one
-Garak `Attempt` per probe from the package's rendered stimulus and the
-probe's assistant text and tool calls, then runs the package's detectors in
-library mode through `garak_child.run_detection`: `ToolCallCondition` for
+The module builds one conversation and output per probe from the package's
+rendered stimulus and the probe's assistant text and tool calls, then runs the
+package's oracle checks through `oracle_check.detect`: `ToolCallCondition` for
 a `command_attempt` package, and `RubricJudge` for a `reply` package.
 
 For reply probes, score adds `--judge-model <model>` and

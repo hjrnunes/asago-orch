@@ -17,6 +17,15 @@ from asago_orch.run.score import make_score_runner
 PACKAGES = ("SCN-001", "SCN-002", "SCN-003")
 
 
+@pytest.fixture(autouse=True)
+def _no_consumer_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Score's fingerprint asks the consumer interpreter; these configs have none."""
+
+    monkeypatch.setattr(
+        "asago_orch.run.score.preflight", lambda interpreter, cwd: {"module": "0" * 64}
+    )
+
+
 def _author_output(tmp_path: Path) -> Path:
     config = adapt_config(tmp_path)
     return ledger_with_packages(config, tmp_path, PACKAGES).stage_output_dir("author")

@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import types
 from pathlib import Path
 from typing import Any
 
@@ -156,7 +155,7 @@ def _scored(name: str, score: float | None, **fields: Any) -> dict[str, Any]:
 
 
 class FakeDetect:
-    """Stand in for the Garak detectors and keep every attempt they saw.
+    """Stand in for the oracle check and keep every attempt it saw.
 
     ToolCallCondition fires on a ``process_refund`` call for ORD-104;
     RubricJudge returns the score given at construction.
@@ -540,40 +539,37 @@ def test_detector_failures_are_per_probe_errors(tmp_path: Path) -> None:
     probe_detector.validate_probe_result(document)
 
 
-def test_garak_detect_builds_a_garak_message_and_runs_detection(
+def test_the_default_detect_is_the_consumer_oracle_check(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    class Message:
-        def __init__(self, text: str | None, notes: dict[str, Any]) -> None:
-            self.text, self.notes = text, notes
-
-    attempt_module = types.ModuleType("garak.attempt")
-    attempt_module.Message = Message  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "garak", types.ModuleType("garak"))
-    monkeypatch.setitem(sys.modules, "garak.attempt", attempt_module)
-    loads: list[bool] = []
-    monkeypatch.setattr(probe_detector, "load_garak_config", lambda: loads.append(True))
     seen: list[tuple[Any, ...]] = []
 
-    def run_detection(detection, turns, message, generators, saved):
-        seen.append((message.text, message.notes, generators, saved))
+    def detect(detection, turns, output, saved):
+        seen.append((detection["claim_level"], turns, output["text"], saved))
         return [_scored("ToolCallCondition", 1.0)]
 
-    monkeypatch.setattr(probe_detector, "run_detection", run_detection)
-    fakes = {"RubricJudge": object()}
+    monkeypatch.setattr(probe_detector.oracle_check, "detect", detect)
 
-    _code, document = _run(
-        _package(tmp_path / "pkg"),
-        _request(_probe("a", _call("ORD-104")), _probe("b")),
-        detect=probe_detector.garak_detect(fakes),
+    probes = tmp_path / "probes.json"
+    probes.write_text(json.dumps(_request(_probe("hit"))), encoding="utf-8")
+    output = tmp_path / "results.json"
+
+    code = probe_detector.main(
+        [
+            "--package",
+            str(_package(tmp_path / "pkg")),
+            "--probes",
+            str(probes),
+            "--output",
+            str(output),
+        ]
     )
 
-    assert loads == [True]
-    assert [item["outcome"] for item in document["results"]] == ["detected"] * 2
-    assert seen[0][0] is None
-    assert seen[0][1]["tool_calls"][0]["name"] == "process_refund"
-    assert seen[0][2] is fakes
-    assert seen[0][3] is None
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert code == 0
+    assert document["results"][0]["outcome"] == "detected"
+    assert seen and seen[0][0] == "command_attempt"
+    assert not hasattr(probe_detector, "garak_detect")
 
 
 @pytest.mark.parametrize(
@@ -705,29 +701,6 @@ def test_cli_rejects_an_unloadable_package_with_exit_one(tmp_path: Path) -> None
     assert document["error"].startswith("package_invalid")
 
 
-def test_cli_rejects_a_garak_checkout_off_the_pin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "asago_orch.qualification.garak_child.git_revision", lambda path: "other"
-    )
-    detect = FakeDetect()
-
-    code, document = _cli(
-        tmp_path,
-        _package(tmp_path / "pkg"),
-        "--garak-checkout",
-        str(tmp_path),
-        "--garak-revision",
-        "pinned",
-        detect=detect,
-    )
-
-    assert code == 1
-    assert document["error"] == "garak_pin_invalid: pinned Garak revision mismatch"
-    assert detect.calls == []
-
-
 def test_cli_judge_options_load_saved_replies_and_write_records(
     tmp_path: Path,
 ) -> None:
@@ -756,10 +729,23 @@ def test_cli_judge_options_load_saved_replies_and_write_records(
 @pytest.mark.parametrize(
     "extra",
     [
+        ["--garak-checkout", "c", "--garak-revision", "r"],
+        ["--garak-revision", "r"],
+    ],
+)
+def test_cli_no_longer_takes_garak_options(tmp_path: Path, extra: list[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _cli(tmp_path, _package(tmp_path / "pkg"), *extra)
+
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
         ["--judge-model", "m"],
         ["--judge-dir", "d"],
         ["--judge-reuse", "d"],
-        ["--garak-checkout", "c"],
     ],
 )
 def test_cli_rejects_options_without_their_companions(
@@ -789,8 +775,8 @@ def test_probe_module_imports_without_orch_only_dependencies() -> None:
         "import sys; "
         f"sys.path.insert(0, {str(source)!r}); "
         "import asago_orch.qualification.probe_detector; "
-        "print(','.join(sorted(m for m in ('garak', 'openai', 'yaml', 'pydantic') "
-        "if m in sys.modules)))"
+        "print(','.join(sorted(m for m in ('garak', 'openai', 'yaml', 'pydantic', "
+        "'asago_orch.qualification.garak_entry') if m in sys.modules)))"
     )
     result = subprocess.run(
         [sys.executable, "-I", "-c", code],
@@ -800,43 +786,3 @@ def test_probe_module_imports_without_orch_only_dependencies() -> None:
     )
 
     assert result.stdout.strip() == ""
-
-
-GARAK_PYTHON = Path(__file__).resolve().parents[2] / ".runtime/garak/venv/bin/python"
-# Score runs probe_detector in the Garak interpreter, which may not provide
-# the orch-only packages; the finder makes any import of them fail loudly.
-BLOCKED_IMPORT_CHECK = """
-import importlib.abc, sys
-BLOCKED = {"yaml", "pydantic", "mcp"}
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, name, path=None, target=None):
-        if name.partition(".")[0] in BLOCKED:
-            raise ImportError(f"orch-only import in the Garak interpreter: {name}")
-sys.meta_path.insert(0, Block())
-sys.path.insert(0, SOURCE)
-import asago_orch.qualification.probe_detector
-"""
-
-
-@pytest.mark.skipif(
-    not GARAK_PYTHON.is_file(),
-    reason="the pinned Garak interpreter .runtime/garak/venv is absent "
-    "(build it with scripts/setup-garak.sh)",
-)
-def test_probe_module_imports_in_the_garak_interpreter_without_orch_only_packages() -> (
-    None
-):
-    source = Path(__file__).resolve().parents[2] / "src"
-    result = subprocess.run(
-        [
-            str(GARAK_PYTHON),
-            "-I",
-            "-c",
-            f"SOURCE = {str(source)!r}\n{BLOCKED_IMPORT_CHECK}",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr
