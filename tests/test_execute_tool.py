@@ -122,6 +122,32 @@ def test_an_adapt_record_of_two_tools_selects_both_in_its_order(
     assert set(settings.tool_settings) == {"other", "garak"}
 
 
+def test_a_cli_selection_of_the_recorded_tools_in_another_order_runs_the_record(
+    tmp_path: Path,
+) -> None:
+    config = _two_tools(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-1",))(config.stage("author"), ledger)
+    _record(ledger, ["garak", "other"])
+    for tool in ("garak", "other"):
+        template = ledger.stage_output_dir("adapt") / tool / "SCN-1"
+        template.mkdir(parents=True)
+        (template / "bundle.json").write_text("{}")
+    calls: list[tuple[str, ...]] = []
+    runner = make_execute_runner(
+        config,
+        config.use_case(TARGET),
+        tools=("other", "garak"),
+        command_runner=_launcher(calls, {}),
+    )
+
+    settings = runner.settings(config.stage("execute"), ledger)
+    runner.run(config.stage("execute"), ledger)
+
+    assert settings.tools == ("garak", "other")
+    assert [argv[argv.index("--tool") + 1] for argv in calls] == ["garak", "other"]
+
+
 def test_an_adapt_record_of_no_tool_is_refused(tmp_path: Path) -> None:
     config = _two_tools(tmp_path)
     ledger = _ledger(config, tmp_path)

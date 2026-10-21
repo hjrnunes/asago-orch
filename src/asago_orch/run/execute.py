@@ -273,14 +273,15 @@ class ExecuteRunner(StageDefaults):
         """Return the tools whose adapt output execute runs, or raise.
 
         The adapt record names the tools adapt compiled for; a CLI selection
-        is the fallback when no record exists and must agree when one does.
+        is the fallback when no record exists and must name the same tools,
+        in any order, when one does. The record's order is the run order.
         """
 
         selected = tuple(dict.fromkeys(self.tools))
         recorded = _recorded_tools(ledger)
         if recorded is None:
             tools = selected or self.config.select_tools(())
-        elif selected and selected != recorded:
+        elif selected and set(selected) != set(recorded):
             raise ConfigError(
                 f"the adapt record names '{', '.join(recorded)}' but the run "
                 f"selects '{', '.join(selected)}'"

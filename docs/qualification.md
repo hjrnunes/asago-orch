@@ -91,8 +91,9 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
 `adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
-in that order. The run's selection (`--tool`, else `default_tools`) must agree
-with that record; without a record, the selection decides. The shipped
+in that order. The run's selection (`--tool`, else `default_tools`) must name
+the same tools, in any order, as that record; without a record, the selection
+decides. The shipped
 `default_tools` is `[garak, midojo]`, so reusing a saved run whose adapt
 compiled for Garak alone at `--from execute` needs `--tool garak`; without it
 execute refuses with `the adapt record names 'garak' but the run selects
