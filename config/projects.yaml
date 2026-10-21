@@ -123,9 +123,9 @@ tools:
     # Dockerfile.sandbox is not at this revision yet: it arrives with
     # asago-eysb.2 in mini-agents, and the first real build waits for it.
     image:
-      revision: 5f6fe51ed2a9c4f83b77f705b4b92c8af0c1fdec
+      revision: 81d31ac023945f5a71928e63ce9c96f4cfbbe17f
       dockerfile: Dockerfile.sandbox
-      tag: asago-mini-agents-sandbox:5f6fe51
+      tag: asago-mini-agents-sandbox:81d31ac
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a
