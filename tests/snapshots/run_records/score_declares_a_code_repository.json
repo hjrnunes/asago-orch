@@ -219,7 +219,11 @@
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "score",
-        "stage_settings": {},
+        "stage_settings": {
+          "gold_sets": {
+            "demo": {}
+          }
+        },
         "tools": {
           "garak": {
             "repository": "https://example.invalid/garak.git",

@@ -458,31 +458,17 @@ class RunRunner:
                 for index, stage in enumerate(self.config.stages)
                 if stage.id == "score"
             )
-            if score_index == 0:
-                raise ConfigError(
-                    f"use case '{self.use_case.key}' has no gold set and score "
-                    "has no preceding stage to plan"
-                )
             selected_to = self.config.stages[score_index - 1].id
 
-        stages = select_stage_range(
+        return select_stage_range(
             self.config, from_stage=from_stage, to_stage=selected_to
         )
-        if any(stage.id == "score" for stage in stages):
-            raise ConfigError(
-                f"use case '{self.use_case.key}' has no gold set; "
-                "the score stage cannot be selected"
-            )
-        self._record_score_not_planned()
-        return stages
 
     def _score_lacks_gold_set(self) -> bool:
         if self.use_case is None or not self.config.has_stage("score"):
             return False
-        score = self.config.stage("score")
-        return "gold_sets" in score.settings and not self.config.has_gold_set(
-            self.use_case.key
-        )
+        # Score is opt-in: only a mapping entry for this use case enables it.
+        return not self.config.has_gold_set(self.use_case.key)
 
     def _record_score_not_planned(self) -> None:
         """Keep the unsupported score stage and recovery observation explicit."""
@@ -499,6 +485,8 @@ class RunRunner:
         """Resolve the selected commands without starting any stage."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if self._score_lacks_gold_set():
+            self._record_score_not_planned()
         input_dirs: dict[str, Path] = {}
         planned: list[StageOutcome] = []
         for stage in stages:
@@ -550,6 +538,8 @@ class RunRunner:
         """Execute the selected inclusive pipeline range."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if self._score_lacks_gold_set():
+            self._record_score_not_planned()
         if (
             not self.dry_run
             and from_stage is not None

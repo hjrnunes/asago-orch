@@ -212,7 +212,11 @@
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "score",
-        "stage_settings": {}
+        "stage_settings": {
+          "gold_sets": {
+            "demo": {}
+          }
+        }
       },
       "run": "run-1"
     },
@@ -250,7 +254,11 @@
           "probes": "322458d7f971ffc91b2afe2ec6b2dccc24dbc0c00566cf22a65838d5b7cd51cb"
         },
         "stage_id": "score",
-        "stage_settings": {}
+        "stage_settings": {
+          "gold_sets": {
+            "demo": {}
+          }
+        }
       },
       "run": "run-2"
     }

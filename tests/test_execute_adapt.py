@@ -36,6 +36,7 @@ def _variants(tmp_path: Path, *, score: bool = False):
                 "owner": "orch",
                 "mode": "in_process",
                 "reads": ["author", "execute"],
+                "settings": {"gold_sets": {TARGET: {}}},
             }
         ]
         if score
