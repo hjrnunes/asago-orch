@@ -224,6 +224,9 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
     if document is None or item.directory is None:
         return _unrun(item, NOT_EXECUTED, INTERRUPTED_REASON)
     fields = receipt_fields(document)
+    if not attempts(document):
+        # The tool stopped before it made an attempt: nothing executed.
+        return _unrun(item, FAILED, fields["incomplete_reason"])
     fields["receipt_sha256"] = receipt_digest(item.directory)
     return ToolResult(
         tool=item.tool,

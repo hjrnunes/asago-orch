@@ -201,7 +201,9 @@ and `stimulus_digest`, and one `agreement`:
 | `no_verdict` | No tool reached a verdict |
 
 The verdict is the first attempt's. An incomplete receipt never reads as
-`not_detected`: it is `inconclusive` with the incomplete reason. `counts` tallies
+`not_detected`: it is `inconclusive` with the incomplete reason. A receipt
+that holds no attempt (the tool stopped before it wrote a result) reads as
+`failed` with the receipt's reason. `counts` tallies
 the scenarios per agreement. No reader picks a winner when tools disagree.
 
 The CLI prints the execute line's totals as before and, when the stage's items
