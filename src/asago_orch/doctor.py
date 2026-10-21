@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from asago_orch import openshell_preflight
 from asago_orch.config import (
     ConfigError,
     ContractEndpoint,
@@ -117,6 +118,7 @@ def check_tools(config: ProjectsConfig) -> Iterator[Finding]:
             yield _warning(warning)
         yield _line(f"tool {key:10s} {tool.revision[:12]}… {state}")
         yield from check_tool_image(tool)
+        yield from check_tool_openshell(tool)
         if tool.adapter:
             adapter = config.adapter_for(key)
             if not adapter.is_file():
@@ -146,6 +148,32 @@ def check_tool_image(tool: Tool) -> Iterator[Finding]:
         f"tool {tool.key}: sandbox image {image.tag} is not built "
         f"({checked.problem}; run scripts/setup-{tool.key}-image.sh)"
     )
+
+
+def check_tool_openshell(
+    tool: Tool, runner: openshell_preflight.Runner | None = None
+) -> Iterator[Finding]:
+    """Report the openshell preflight for a tool that pins an OpenShell release.
+
+    Each failed check is a warning, never a problem: no run selects the
+    openshell runtime yet, so an absent gateway, openshell, or docker must not
+    fail doctor. ``runner`` defaults to running the commands, looked up when
+    called so tests can replace it.
+    """
+
+    if not tool.openshell_version:
+        return
+    run = runner or openshell_preflight.run_command
+    for result in openshell_preflight.run_preflight(tool, run).checks:
+        label = f"tool {tool.key:10s} openshell {result.name:9s}"
+        if result.ok:
+            yield _line(f"{label} ok  {result.detail}")
+            continue
+        yield _line(f"{label} {result.reason}")
+        yield _warning(
+            f"tool {tool.key}: openshell preflight {result.name} failed: "
+            f"{result.reason} ({result.detail}; required by an openshell run)"
+        )
 
 
 def check_condition_vectors(config: ProjectsConfig) -> Iterator[Finding]:
@@ -706,4 +734,11 @@ def _lock_file_digest(
     return digest
 
 
-__all__ = ["Finding", "check", "check_tool", "check_tool_image", "summary"]
+__all__ = [
+    "Finding",
+    "check",
+    "check_tool",
+    "check_tool_image",
+    "check_tool_openshell",
+    "summary",
+]
