@@ -130,9 +130,9 @@ tools:
     # 1500, the per-server interpreter copies, the sandbox policy and the
     # in-sandbox agent command.
     image:
-      revision: 728b731c2500580c0427dca87130c01cf4586832
+      revision: fcaf8f60f32b037d150fc94ab562a852d01ffb0f
       dockerfile: Dockerfile.sandbox
-      tag: asago-mini-agents-sandbox:728b731
+      tag: asago-mini-agents-sandbox:fcaf8f6
     # The OpenShell release that runs the image: the openshell preflight
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.
