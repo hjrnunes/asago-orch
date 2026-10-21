@@ -264,7 +264,10 @@ After the boundary services stop, the adapter parses the report again with
 counts replace Garak's own; the result is `adapter-receipt-recorded.json`.
 The launcher writes `execution-receipt.json` from it: the adapter supplies
 `tool`, `bundle_digest`, `target`, `attempts`, and `native`; the launcher's
-`receipt.json` supplies the execution status and incomplete reason. A failed
+`receipt.json` supplies the execution status and incomplete reason. A run the
+launcher failed without naming a reason, whose adapter receipt did not complete
+and says why, takes the adapter's status and reason instead: only the adapter
+read the tool's output. A failed
 attempt whose adapter names no error (Garak finishes no attempt after a
 transport failure) takes `generation_failed:gateway_status_<code>` from the
 gateway's failing status, else the launcher's runtime failure. A package that

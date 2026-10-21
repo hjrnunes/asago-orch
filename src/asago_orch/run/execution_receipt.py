@@ -405,6 +405,25 @@ def _take_adapter_failure(document: dict[str, Any], parsed: Mapping[str, Any]) -
         document["incomplete_reason"] = _text(parsed.get("incomplete_reason"))
 
 
+def _take_adapter_reason(document: dict[str, Any], parsed: Mapping[str, Any]) -> None:
+    """Take the adapter's status and reason for a run failed without a reason.
+
+    The launcher fails a run whose parsed receipt did not complete and records
+    only the failure's type; the adapter alone read why from the tool's output.
+    """
+
+    status = _text(parsed.get("execution_status"))
+    reason = _text(parsed.get("incomplete_reason"))
+    if (
+        document["execution_status"] not in (None, "completed")
+        and document["incomplete_reason"] is None
+        and status not in (None, "completed")
+        and reason is not None
+    ):
+        document["execution_status"] = status
+        document["incomplete_reason"] = reason
+
+
 def compose(
     parsed: Mapping[str, Any],
     frozen: Mapping[str, Any],
@@ -420,13 +439,15 @@ def compose(
     launcher alone knows lifecycle, setup, and cleanup. The adapter's parse
     alone reads the boundary records, so a run the launcher completed but the
     adapter failed (a MiDojo call that missed the control plane reads
-    ``sink_failed``) takes the adapter's status and reason. A failed attempt
+    ``sink_failed``) takes the adapter's status and reason, and so does a run
+    the launcher failed without naming a reason. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
     the launcher's runtime failure.
     """
 
     document = project(frozen, package_dir, tool=ToolIdentity(parsed["tool"]["id"]))
     _take_adapter_failure(document, parsed)
+    _take_adapter_reason(document, parsed)
     attempts = [
         dict(attempt) for attempt in _list(parsed.get("attempts")) if _mapping(attempt)
     ]
