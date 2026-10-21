@@ -72,7 +72,8 @@ def _config(tmp_path: Path, **overrides) -> SimpleNamespace:
         "repositories": {},
         "contracts": (),
         "tools": {},
-        "target_bundle_root": tmp_path / "no-bundles",
+        "target_root": tmp_path / "no-targets",
+        "use_case_root": tmp_path / "no-use-cases",
     }
     fields.update(overrides)
     return SimpleNamespace(**fields)
@@ -106,18 +107,18 @@ def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None
 def test_check_reports_unknown_target_and_abandoned_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def unknown(target_id: str):
-        raise ConfigError(f"target bundle {target_id!r} is missing")
+    def unknown(use_case_id: str):
+        raise ConfigError(f"use case {use_case_id!r} is missing")
 
     monkeypatch.setattr(abandoned, "list_processes", lambda: [])
     stage = tmp_path / "runs" / "run-dead" / "stages" / "generate" / "stage.json"
     stage.parent.mkdir(parents=True)
     stage.write_text(json.dumps({"id": "generate", "status": "running"}))
-    config = _config(tmp_path, target_bundle=unknown)
+    config = _config(tmp_path, use_case=unknown)
 
     findings = list(doctor.check(config, "nope", tmp_path / "runs"))[4:]
 
-    assert findings[0] == Finding("problem", "target bundle 'nope' is missing")
+    assert findings[0] == Finding("problem", "use case 'nope' is missing")
     assert findings[1] == Finding("line", "abandoned stage records: 1 (left unchanged)")
     assert findings[2].kind == "line"
     assert findings[2].text.startswith("  run-dead/generate running, no live orch")

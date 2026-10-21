@@ -69,7 +69,7 @@ def _runner(tmp_path: Path, packages: tuple[str, ...], launcher: Any, **settings
     ledger = _ledger(config, tmp_path)
     _author(packages)(config.stage("author"), ledger)
     runner = make_execute_runner(
-        config, config.target_bundle(TARGET), command_runner=launcher
+        config, config.use_case(TARGET), command_runner=launcher
     )
     return runner, config.stage("execute"), ledger
 
@@ -234,8 +234,8 @@ def test_the_cap_enters_the_fingerprint_and_a_changed_cap_changes_it(
     (tmp_path / "other").mkdir()
     config = _config(tmp_path, settings=_settings_with(max_model_requests=20))
     other = _config(tmp_path / "other", settings=_settings_with(max_model_requests=30))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
-    other_runner = make_execute_runner(other, other.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
+    other_runner = make_execute_runner(other, other.use_case(TARGET))
 
     assert (
         runner.fingerprint_inputs(config.stage("execute"))["max_model_requests"] == 20
@@ -259,7 +259,7 @@ def test_the_plan_shows_the_flag_with_a_residual_placeholder(tmp_path: Path) -> 
 @pytest.mark.parametrize("value", [0, -1, True, "5", 2.5])
 def test_the_cap_must_be_a_positive_integer(tmp_path: Path, value: object) -> None:
     config = _config(tmp_path, settings=_settings_with(max_model_requests=value))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     with pytest.raises(
         ConfigError, match="execute max_model_requests must be a positive integer"
@@ -269,7 +269,7 @@ def test_the_cap_must_be_a_positive_integer(tmp_path: Path, value: object) -> No
 
 def test_a_null_cap_means_no_cap(tmp_path: Path) -> None:
     config = _config(tmp_path, settings=_settings_with(max_model_requests=None))
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     assert runner.settings(config.stage("execute")).max_model_requests is None
 

@@ -25,6 +25,12 @@ FAKE = Tool(
 )
 
 
+def _use_case(key: str) -> SimpleNamespace:
+    """Stand in for a use case whose target has the same key."""
+
+    return SimpleNamespace(key=key, target=SimpleNamespace(key=key))
+
+
 def _fake_setup(tmp_path: Path, target: object = None):
     config = adapt_config(tmp_path)
     config = dataclasses.replace(config, tools={**config.tools, "fake": FAKE})
@@ -50,9 +56,7 @@ def test_a_tool_whose_hooks_need_a_target_is_refused_without_one(
 def test_extra_compile_options_come_from_the_entry(
     isolated_registry: None, tmp_path: Path
 ) -> None:
-    config, ledger, compile_command, runner = _fake_setup(
-        tmp_path, SimpleNamespace(key="airbnb")
-    )
+    config, ledger, compile_command, runner = _fake_setup(tmp_path, _use_case("airbnb"))
 
     runner.run(config.stage("adapt"), ledger)
 
@@ -68,7 +72,7 @@ def test_extra_compile_options_come_from_the_entry(
 def test_extra_fingerprint_inputs_come_from_the_entry(
     isolated_registry: None, tmp_path: Path
 ) -> None:
-    config, _, _, runner = _fake_setup(tmp_path, SimpleNamespace(key="airbnb"))
+    config, _, _, runner = _fake_setup(tmp_path, _use_case("airbnb"))
 
     assert runner.fingerprint_inputs(config.stage("adapt")) == {
         "tools": {"fake": {"adapter": "asago-bundle-fake"}},

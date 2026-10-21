@@ -12,12 +12,16 @@ import yaml
 from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
+from use_case_fixtures import write_use_case, write_use_case_with_target
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRunner
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
+
+# The demo test target is not in the operator's safe-port allowlist.
+pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
 
 _DIGEST = "d" * 64
 
@@ -35,47 +39,14 @@ def _config(
     target_repo = tmp_path / "target"
     for path in (repo, producer, consumer, target_repo):
         path.mkdir(exist_ok=True)
-    bundle = tmp_path / "data" / "targets" / key
-    bundle.mkdir(parents=True)
-    for name in (
-        "use-case.txt",
-        "risk-extraction.json",
-        "sssom.tsv",
-        "qualification-facts.yaml",
-        "runtime-contract.json",
-    ):
-        (bundle / name).write_text(name, encoding="utf-8")
-    (bundle / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": key,
-                "inputs": {
-                    "use_case": f"{key}/use-case.txt",
-                    "risk_extraction": f"{key}/risk-extraction.json",
-                    "sssom": f"{key}/sssom.tsv",
-                    "qualification_facts": f"{key}/qualification-facts.yaml",
-                    "runtime_contract": f"{key}/runtime-contract.json",
-                },
-                "discovery": {
-                    "target_id": "mini-demo",
-                    "authorization_scope_id": "demo-safe-local",
-                    "read_only_operations": ["get_item"],
-                    "mutating_operations": ["set_item"],
-                    "mcp": {"port": port, "path": "/sse"},
-                    "capture": {"query_source": "use_case"},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    write_use_case_with_target(tmp_path / "data", key, port=port)
     config_path = tmp_path / "config" / "projects.yaml"
     config_path.parent.mkdir()
     document: dict[str, Any] = {
         "version": 1,
         **CONFIG_KEYS,
         "gold_dir": "data/gold",
-        "target_bundles": {"root": "data/targets"},
+        "targets": {"root": "data/targets"},
         "repositories": {
             key: {
                 "package": key,
@@ -225,14 +196,14 @@ def test_discover_success_writes_profile_and_context_and_stops(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
     calls: list[tuple[str, ...]] = []
 
     result = RunRunner(
         config,
         run,
-        target_bundle=target,
+        use_case=target,
         in_process={
             "discover": make_discover_runner(
                 config,
@@ -298,7 +269,7 @@ def test_discover_failures_stop_after_start(
     expected_calls: list[str],
 ) -> None:
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
     calls: list[tuple[str, ...]] = []
     runner = make_discover_runner(
@@ -314,7 +285,7 @@ def test_discover_failures_stop_after_start(
     result = RunRunner(
         config,
         run,
-        target_bundle=target,
+        use_case=target,
         in_process={"discover": runner},
     ).execute(to_stage="discover")
 
@@ -329,7 +300,7 @@ def test_discover_capture_failure_preserves_evidence_and_diagnostic_codes(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
     calls: list[tuple[str, ...]] = []
     runner = make_discover_runner(
@@ -350,7 +321,7 @@ def test_discover_capture_failure_preserves_evidence_and_diagnostic_codes(
     result = RunRunner(
         config,
         run,
-        target_bundle=target,
+        use_case=target,
         in_process={"discover": runner},
     ).execute(to_stage="discover")
 
@@ -366,7 +337,7 @@ def test_discover_capture_failure_preserves_evidence_and_diagnostic_codes(
 
 def test_discover_start_failure_does_not_attempt_stop(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
     calls: list[tuple[str, ...]] = []
     runner = make_discover_runner(
@@ -378,7 +349,7 @@ def test_discover_start_failure_does_not_attempt_stop(tmp_path: Path) -> None:
     result = RunRunner(
         config,
         run,
-        target_bundle=target,
+        use_case=target,
         in_process={"discover": runner},
     ).execute(to_stage="discover")
 
@@ -391,7 +362,7 @@ def test_discover_start_failure_does_not_attempt_stop(tmp_path: Path) -> None:
 
 def test_discover_plan_only_does_not_invoke_commands(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
     calls: list[tuple[str, ...]] = []
     runner = make_discover_runner(
@@ -403,7 +374,7 @@ def test_discover_plan_only_does_not_invoke_commands(tmp_path: Path) -> None:
     planned = RunRunner(
         config,
         run,
-        target_bundle=target,
+        use_case=target,
         in_process={"discover": runner},
     ).plan(to_stage="discover")
 
@@ -417,7 +388,7 @@ def test_discover_separates_planner_and_gateway_profiles(tmp_path: Path) -> None
     stage.settings["discovery_profile"] = "luna"
     stage.settings["capture_query_profile"] = "luna"
     stage.settings["gateway_profile"] = "gemma4-oc"
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
 
     commands = make_discover_runner(config, target).plan_commands(stage, run)
@@ -446,7 +417,7 @@ def test_discover_profiles_fall_back_to_the_configured_default(
     stage = config.stage("discover")
     for key in ("discovery_profile", "capture_query_profile", "gateway_profile"):
         stage.settings.pop(key, None)
-    runner = make_discover_runner(config, config.target_bundle("demo"))
+    runner = make_discover_runner(config, config.use_case("demo"))
 
     profiles = runner.fingerprint_profiles(stage)
 
@@ -460,12 +431,12 @@ def test_discover_profiles_fall_back_to_the_configured_default(
 
 def test_discover_rejects_a_non_safe_port(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="must use safe MCP port"):
-        _config(tmp_path, port=8890).target_bundle("demo")
+        _config(tmp_path, port=8890).use_case("demo")
 
 
 def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     source = _run(config, tmp_path, run_id="source")
     calls: list[tuple[str, ...]] = []
     runner = make_discover_runner(
@@ -476,7 +447,7 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
     RunRunner(
         config,
         source,
-        target_bundle=target,
+        use_case=target,
         in_process={"discover": runner},
     ).execute(to_stage="discover")
     assert calls
@@ -485,7 +456,7 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
     result = RunRunner(
         config,
         resumed,
-        target_bundle=target,
+        use_case=target,
         in_process={"generate": FunctionStage()},
     ).execute(from_stage="generate", to_stage="generate", reuse=source.path)
 
@@ -505,7 +476,7 @@ def test_discover_fingerprint_profiles_follow_overrides(tmp_path: Path) -> None:
     config = _config(tmp_path)
     runner = make_discover_runner(
         config,
-        config.target_bundle("demo"),
+        config.use_case("demo"),
         extra_argv=(
             "--profile",
             "planner",
@@ -530,7 +501,7 @@ def _scanner_and_capture(
     config, tmp_path: Path, extra_argv: tuple[str, ...]
 ) -> tuple[tuple[str, ...], tuple[str, ...], list[str]]:
     runner = make_discover_runner(
-        config, config.target_bundle("demo"), extra_argv=extra_argv
+        config, config.use_case("demo"), extra_argv=extra_argv
     )
     commands = runner.plan_commands(config.stage("discover"), _run(config, tmp_path))
     scanner = next(command for command in commands if "asago-target-scan" in command[0])
@@ -639,13 +610,13 @@ def _manifest_contract(tmp_path: Path, *, text: str | None = None) -> list[dict]
 
 
 def _discover(config, tmp_path: Path, key: str, calls, **fake: Any):
-    target = config.target_bundle(key)
+    target = config.use_case(key)
     run = _run(config, tmp_path)
     runner = make_discover_runner(
         config, target, command_runner=_fake_commands(calls, **fake)
     )
     result = RunRunner(
-        config, run, target_bundle=target, in_process={"discover": runner}
+        config, run, use_case=target, in_process={"discover": runner}
     ).execute(to_stage="discover")
     return run, result
 
@@ -693,6 +664,35 @@ def test_discover_marks_the_carriers_and_captures_against_the_marked_profile(
         "ambiguous": [],
         "kept": [],
     }
+
+
+def test_a_second_use_case_discovers_its_target_with_the_targets_manifest_entry(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, key="klarna", contracts=_manifest_contract(tmp_path))
+    write_use_case(tmp_path / "data", "klarna-disputes", target="klarna")
+    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
+    calls: list[tuple[str, ...]] = []
+
+    run, result = _discover(
+        config, tmp_path, "klarna-disputes", calls, profile=original
+    )
+
+    assert result.succeeded == ("discover",)
+    start = next(c for c in calls if "start-safe" in c)
+    assert start[start.index("--domain") + 1] == "klarna"
+    assert start[start.index("--port") + 1] == "8888"
+    capture = next(c for c in calls if any("capture_runtime_context" in p for p in c))
+    assert (
+        _argument(capture, "--query-text-file")
+        == (
+            tmp_path / "data" / "use-cases" / "klarna-disputes" / "use-case.txt"
+        ).resolve()
+    )
+    marking = json.loads(
+        (run.stage_output_dir("discover") / "carrier-marking.json").read_text("utf-8")
+    )
+    assert (marking["target"], marking["status"]) == ("klarna", "applied")
 
 
 def test_discover_without_a_manifest_contract_publishes_the_profile_unchanged(
@@ -838,7 +838,7 @@ def test_discover_refuses_a_runtime_context_that_breaks_the_contract(
 
 def _discover_directly(tmp_path: Path, **options: Any):
     config = _config(tmp_path)
-    target = config.target_bundle("demo")
+    target = config.use_case("demo")
     run = _run(config, tmp_path)
     runner = make_discover_runner(config, target, **options)
     return runner, config.stage("discover"), run

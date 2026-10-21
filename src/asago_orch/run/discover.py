@@ -20,7 +20,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, Target, UseCase
 from asago_orch.qualification import orch_root
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.interrupt import StageInterrupted
@@ -150,7 +150,7 @@ class DiscoverRunner(StageDefaults):
     """Run the lifecycle, scanner, and capture commands for one target."""
 
     config: ProjectsConfig
-    target_bundle: TargetBundle | None
+    use_case: UseCase | None
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
     timeout: float = 3600.0
@@ -187,7 +187,10 @@ class DiscoverRunner(StageDefaults):
         stage: Stage,
         ledger: RunRecord,
     ) -> tuple[tuple[str, ...], ...]:
-        target, producer, target_repository = self._require_inputs()
+        use_case, producer, target_repository = self._require_inputs()
+        # The target supplies the domain, port and discovery identity; the use
+        # case supplies the capture query text.
+        target = use_case.target
         options = self._options(stage)
         output_dir = ledger.stage_output_dir(stage.id)
         lifecycle_dir = ledger.stage_dir(stage.id) / "lifecycle"
@@ -238,7 +241,7 @@ class DiscoverRunner(StageDefaults):
             "--target-profile",
             str((output_dir / "execution-target-profile.json").resolve()),
             "--query-text-file",
-            str(target.file(target.discovery.query_source).resolve()),
+            str(use_case.file(target.discovery.query_source).resolve()),
             "--query-profile",
             str(options["capture_query_profile"]),
             "--profiles",
@@ -462,7 +465,7 @@ class DiscoverRunner(StageDefaults):
         if manifest_path is None:
             shutil.copy2(source, published)
             return
-        key = self._require_inputs()[0].key
+        key = self._require_inputs()[0].target.key
         entry = read_manifest(manifest_path).targets.get(key)
         if entry is None:
             shutil.copy2(source, published)
@@ -581,12 +584,12 @@ class DiscoverRunner(StageDefaults):
                 subprocesses=subprocesses,
             )
 
-    def _require_inputs(self) -> tuple[Any, Any, Any]:
-        if self.target_bundle is None:
-            raise ConfigError("discover requires --target and a target bundle")
+    def _require_inputs(self) -> tuple[UseCase, Any, Any]:
+        if self.use_case is None:
+            raise ConfigError("discover requires a use case (--use-case or --target)")
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
-        return self.target_bundle, producer, target_repository
+        return self.use_case, producer, target_repository
 
     def _options(self, stage: Stage) -> dict[str, Any]:
         settings = stage.settings
@@ -657,7 +660,7 @@ class DiscoverRunner(StageDefaults):
     def _lifecycle_command(
         command: str,
         *,
-        target: TargetBundle,
+        target: Target,
         orch_python: Path,
         target_repository: Any,
         lifecycle_dir: Path,

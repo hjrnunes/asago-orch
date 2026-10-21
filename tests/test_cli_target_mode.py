@@ -18,6 +18,9 @@ from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.record import RunRecord
 
+# The demo test target is not in the operator's safe-port allowlist.
+pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
+
 PACKAGES = ("SCN-1", "SCN-2")
 
 
@@ -107,7 +110,7 @@ def test_only_run_has_the_flag(command: str) -> None:
 
 def test_the_registry_hands_the_mode_to_execute(tmp_path: Path) -> None:
     config = _variants(tmp_path)[1]
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
 
     safe = default_registry(config, bundle, extra_argv={})
     twin = default_registry(config, bundle, extra_argv={}, target_mode="twin")

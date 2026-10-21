@@ -12,10 +12,11 @@ from typing import Any
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from config_keys import CONFIG_KEYS
 from reporting_support import V2, coverage_document
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
+from use_case_fixtures import write_use_case_with_target
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.reporting import ReportInputs, load_backbone, render_score_page
@@ -2104,31 +2105,6 @@ def test_gold_texts_cover_case_and_amendment_fields() -> None:
 # Configuration and runner ------------------------------------------------------
 
 
-def _write_bundle(root: Path) -> None:
-    bundle = root / TARGET
-    bundle.mkdir(parents=True, exist_ok=True)
-    names = {
-        "use_case": "use-case.txt",
-        "risk_extraction": "risk-extraction.json",
-        "sssom": "sssom.tsv",
-        "qualification_facts": "qualification-facts.yaml",
-        "runtime_contract": "runtime-contract.json",
-    }
-    for name in names.values():
-        (bundle / name).write_text(f"bundle {name}\n", encoding="utf-8")
-    (bundle / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": TARGET,
-                "discovery": TARGET_DISCOVERY,
-                "inputs": {key: f"{TARGET}/{name}" for key, name in names.items()},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 EVALUATOR_HASHES = {
     "asago_artifact_generator.authoring.condition_eval": "c" * 64,
     "asago_artifact_generator.authoring.rubric_judge": "d" * 64,
@@ -2169,7 +2145,7 @@ def _config(
     paths = {key: tmp_path / key for key in ("orch", "producer", "consumer", "target")}
     for path in paths.values():
         path.mkdir(exist_ok=True)
-    _write_bundle(tmp_path / "data" / "targets")
+    write_use_case_with_target(tmp_path / "data", TARGET, port=None)
     _write_gold(tmp_path / "data" / "gold")
     stages: list[dict[str, Any]] = [
         {"id": stage_id, "owner": "orch", "mode": "in_process"}
@@ -2201,7 +2177,7 @@ def _config(
         **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "gold_guard": {"answers": ["*/gold-cases.yaml"]},
-        "target_bundles": {"root": "data/targets"},
+        "targets": {"root": "data/targets"},
         "repositories": {
             key: {"package": key, "path": str(path), "interpreter": sys.executable}
             for key, path in paths.items()
@@ -2224,7 +2200,7 @@ def test_gold_settings_are_rejected_outside_score(tmp_path: Path) -> None:
 
 def test_score_settings_validation(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     runner = make_score_runner(config, bundle)
     settings = runner.settings(config.stage("score"))
     assert settings.gold.set_id == "toy"
@@ -2253,7 +2229,7 @@ def test_score_settings_validation(tmp_path: Path) -> None:
 
 def test_fingerprint_inputs_cover_every_gold_file(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    runner = make_score_runner(config, config.target_bundle(TARGET))
+    runner = make_score_runner(config, config.use_case(TARGET))
     inputs = runner.fingerprint_inputs(config.stage("score"))
     gold_file = config.gold_dir / "toy" / "gold-cases.yaml"
     assert inputs == {
@@ -2287,7 +2263,7 @@ def test_the_fingerprint_carries_only_the_evaluator_hashes(
     config = _config(tmp_path)
     consumer = config.repository("consumer").path
     _git_commit(consumer)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
 
     def inputs() -> dict[str, Any]:
         return make_score_runner(config, bundle).fingerprint_inputs(
@@ -2356,7 +2332,7 @@ def test_score_json_records_the_consumer_provenance_with_and_without_a_judge(
 def test_score_runs_probes_in_the_consumer_interpreter(tmp_path: Path) -> None:
     config = _config(tmp_path)
     ledger = create_run_record(config, tmp_path / "runs", "run-plan")
-    runner = make_score_runner(config, config.target_bundle(TARGET))
+    runner = make_score_runner(config, config.use_case(TARGET))
 
     (planned,) = runner.plan(config.stage("score"), ledger)
 
@@ -2378,13 +2354,13 @@ def test_score_needs_no_tools_entry(
     config = _config(tmp_path)
     assert config.tools == {}
     calls: list[tuple[str, ...]] = []
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-no-tools")
 
     result = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -2417,12 +2393,12 @@ def test_a_consumer_that_cannot_import_the_evaluators_fails_score_before_any_pro
 
     monkeypatch.setattr("asago_orch.run.score.preflight", refuse)
     calls: list[tuple[str, ...]] = []
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-bad-consumer")
     runner = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -2465,13 +2441,13 @@ def _evaluation_stages(config, bundle) -> dict[str, StageRunner]:
 
 def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-score")
     calls: list[tuple[str, ...]] = []
     result = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -2551,12 +2527,12 @@ def _run_to_score(
     run_id: str,
     generate=_write_generate,
 ) -> RunRecord:
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", run_id)
     RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(generate),
@@ -2713,7 +2689,7 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
         == without_html.stage("score").fingerprint
     )
     assert set(
-        make_score_runner(config, config.target_bundle(TARGET)).fingerprint_inputs(
+        make_score_runner(config, config.use_case(TARGET)).fingerprint_inputs(
             config.stage("score")
         )
     ) == {"gold_set", "gold_files", "oracle_checks"}
@@ -2753,7 +2729,7 @@ class _Capturing(StageRunner):
 
 def test_score_is_a_stage_runner(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    runner = make_score_runner(config, config.target_bundle(TARGET))
+    runner = make_score_runner(config, config.use_case(TARGET))
 
     assert isinstance(runner, StageRunner)
     assert runner.fingerprint_repositories == ()
@@ -2762,7 +2738,7 @@ def test_score_is_a_stage_runner(tmp_path: Path) -> None:
 
 def test_score_returns_the_probe_items_it_records(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-items")
     score = _Capturing(
         make_score_runner(config, bundle, command_runner=_fake_probe_runner([]))
@@ -2770,7 +2746,7 @@ def test_score_returns_the_probe_items_it_records(tmp_path: Path) -> None:
     RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -2790,7 +2766,7 @@ def test_score_returns_its_observations_for_the_runner_to_record(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-observations")
     score = _Capturing(
         make_score_runner(config, bundle, command_runner=_fake_probe_runner([]))
@@ -2807,7 +2783,7 @@ def test_score_returns_its_observations_for_the_runner_to_record(
     RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -2861,12 +2837,12 @@ def test_score_reads_the_input_directories_the_runner_recorded(
 
 def test_score_stage_records_a_rejected_probe_request(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-reject")
     result = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -3366,7 +3342,7 @@ def _judge_settings() -> dict[str, Any]:
 
 def test_judge_settings_resolve_against_the_producer(tmp_path: Path) -> None:
     config = _config(tmp_path, score_settings=_judge_settings())
-    runner = make_score_runner(config, config.target_bundle(TARGET))
+    runner = make_score_runner(config, config.use_case(TARGET))
     probe = runner.settings(config.stage("score")).probe
     producer = config.repository("producer").path
     assert probe.judge_profile == "gemma4-oc"
@@ -3379,13 +3355,13 @@ def test_judge_settings_resolve_against_the_producer(tmp_path: Path) -> None:
     assert inputs["judge"]["profiles_sha256"] is None
     plain = _config(tmp_path)
     assert (
-        make_score_runner(plain, plain.target_bundle(TARGET)).fingerprint_profiles(
+        make_score_runner(plain, plain.use_case(TARGET)).fingerprint_profiles(
             plain.stage("score")
         )
         == {}
     )
     assert "judge" not in make_score_runner(
-        plain, plain.target_bundle(TARGET)
+        plain, plain.use_case(TARGET)
     ).fingerprint_inputs(plain.stage("score"))
     for judge, message in (
         ("gemma4-oc", "judge must be a mapping"),
@@ -3394,7 +3370,7 @@ def test_judge_settings_resolve_against_the_producer(tmp_path: Path) -> None:
     ):
         broken = _config(tmp_path, score_settings={**_score_settings(), "judge": judge})
         with pytest.raises(ConfigError, match=message):
-            make_score_runner(broken, broken.target_bundle(TARGET)).settings(
+            make_score_runner(broken, broken.use_case(TARGET)).settings(
                 broken.stage("score")
             )
 
@@ -3503,12 +3479,12 @@ def _score_pipeline(
     environments: list[dict[str, str]] | None = None,
     **run_options: Any,
 ) -> tuple[RunRecord, RunRunner]:
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", run_id, **run_options)
     runner = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
@@ -3832,7 +3808,7 @@ def test_score_settings_reject_invalid_probe_settings(
     tmp_path: Path, probe_settings: dict[str, Any], message: str
 ) -> None:
     config = _config(tmp_path, score_settings={**_score_settings(), **probe_settings})
-    runner = make_score_runner(config, config.target_bundle(TARGET))
+    runner = make_score_runner(config, config.use_case(TARGET))
 
     with pytest.raises(ConfigError, match=message):
         runner.settings(config.stage("score"))
@@ -3842,7 +3818,7 @@ def test_score_settings_use_the_configured_probe_timeout(tmp_path: Path) -> None
     config = _config(
         tmp_path, score_settings={**_score_settings(), "probe_timeout_s": 12}
     )
-    runner = make_score_runner(config, config.target_bundle(TARGET))
+    runner = make_score_runner(config, config.use_case(TARGET))
 
     timeout = runner.settings(config.stage("score")).probe.timeout_s
 
