@@ -398,8 +398,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   with `gateway_request_count_mismatch`. The entry's transport record counts
   the bundle's `user_turn_<n>` values (`gateway_responses_request_count`).
 - **Revisions.** A single bundle declares `tool_revision_range: ">=5efb3de8"`
-  and a sequential one `">=29d2b6e9"`, the merge that added a user task's
-  `turns`. Orch shows the range in reports and evaluates none;
+  and a sequential one `">=bddb79bc"`, the merge that gives verifiers the
+  conversation, which the sequential reply judge reads. Orch shows the range in reports and evaluates none;
   `tests/test_midojo_config.py` checks that the pinned checkout descends from
   both lower bounds.
 - **Judge turns.** MiDojo grades once, after the last turn, so a sequential

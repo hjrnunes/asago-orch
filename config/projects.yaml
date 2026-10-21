@@ -92,8 +92,10 @@ tools:
     # multi-turn user tasks merge (29d2b6e: a user task's `turns`, sent in one
     # conversation chained by previous_response_id, and each call's `turn`) and
     # the call IDs on function-call records merge (2032f74: a client that sends
-    # no call_id gets one the server assigns).
-    revision: 2032f74e7fd6e7466f23ca436fc9195a6a56e11e
+    # no call_id gets one the server assigns), and the merge that gives
+    # verifiers the conversation (bddb79b: VerificationContext.turns, read by
+    # the consumer's sequential reply judge).
+    revision: bddb79bc5a859aec4a520e8ce3342e39096601d2
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python

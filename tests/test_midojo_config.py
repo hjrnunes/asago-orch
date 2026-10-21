@@ -10,7 +10,7 @@ from test_tool_selection import ADAPT_STAGE, BASE, _load
 
 from asago_orch.doctor import check_tool
 
-REVISION = "2032f74e7fd6e7466f23ca436fc9195a6a56e11e"
+REVISION = "bddb79bc5a859aec4a520e8ce3342e39096601d2"
 
 MIDOJO = f"""tools:
   garak:
@@ -95,9 +95,10 @@ def test_the_committed_config_names_midojo_and_keeps_garak_the_default() -> None
 
 
 # The ranges the consumer's MiDojo bundles declare: a single package, then a
-# sequential one (a user task's turns arrived at 29d2b6e). Orch shows a
+# sequential one (its reply judge reads the conversation verifiers get from
+# bddb79b). Orch shows a
 # bundle's range and evaluates none; the pin must contain each lower bound.
-BUNDLE_RANGES = (">=5efb3de8", ">=29d2b6e9")
+BUNDLE_RANGES = (">=5efb3de8", ">=bddb79bc")
 
 
 @pytest.mark.parametrize("declared", BUNDLE_RANGES)

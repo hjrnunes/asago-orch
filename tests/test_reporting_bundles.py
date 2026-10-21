@@ -366,7 +366,7 @@ def test_a_sequential_midojo_bundle_shows_its_turns_and_multi_turn_revision() ->
         "Plugins asago_rubric_judge_turns, asago_neutral",
         "Check asago_rubric_judge_turns",
         "Delivery sequential",
-        "Revision >=29d2b6e9",
+        "Revision >=bddb79bc",
         "Message 1 ‹user_turn_1›",
         "Message 2 ‹user_turn_2›",
     ):
