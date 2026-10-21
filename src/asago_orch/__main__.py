@@ -10,6 +10,7 @@ from pathlib import Path
 from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import (
+    DECLARED,
     ConfigError,
     ProjectsConfig,
     TargetBundle,
@@ -20,11 +21,15 @@ from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
-from asago_orch.run.adapt import make_adapt_runner
+from asago_orch.run.adapt import check_declared_tools, make_adapt_runner
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
-from asago_orch.run.record import recorded_target, recorded_use_case
+from asago_orch.run.record import (
+    recorded_target,
+    recorded_target_kind,
+    recorded_use_case,
+)
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
 from asago_orch.run.stage_runner import StageRunner
@@ -39,6 +44,7 @@ from asago_orch.run.status import (
 )
 from asago_orch.run.target_mode_policy import (
     check_reuse_source,
+    check_reuse_target_kind,
     check_reuse_use_case,
     check_twin_range,
     recorded_target_readers,
@@ -474,12 +480,17 @@ def _new_run(
 
 
 def _selected_tools(
-    args: argparse.Namespace, config: ProjectsConfig
+    args: argparse.Namespace, config: ProjectsConfig, use_case: UseCase | None
 ) -> tuple[str, ...]:
+    """Return the run's tools; refuse one a declared target cannot compile for."""
+
     try:
-        return config.select_tools(getattr(args, "tools", None) or ())
+        tools = config.select_tools(getattr(args, "tools", None) or ())
+        if config.has_stage("adapt"):
+            check_declared_tools(config, use_case, tools)
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
+    return tools
 
 
 def default_registry(
@@ -544,11 +555,12 @@ def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools = _selected_tools(args, config)
+    tools = _selected_tools(args, config, use_case)
     scenarios = tuple(args.scenarios or ())
     run = _new_run(config, args, use_case=use_case, persist=False, tools=tools)
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
+    _print_target(run)
     _print_tools(run)
 
     runner = RunRunner(
@@ -618,7 +630,7 @@ def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools = _selected_tools(args, config)
+    tools = _selected_tools(args, config, use_case)
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
@@ -755,6 +767,11 @@ def _resolve_reuse_for_mode(
             source = read_run(reuse_path)
             reused = _reused_stage_ids(stage_ids, args.from_stage)
             source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+            # A stage reads the target if this run's configuration or the
+            # source run's record says so, or the record cannot rule it out.
+            readers = target_readers(
+                config.stages, extra_argv, tools
+            ) | recorded_target_readers(source_root, source, reused)
             check_reuse_use_case(
                 run_use_case=use_case.key if use_case else None,
                 run_target=use_case.target.key if use_case else None,
@@ -762,10 +779,14 @@ def _resolve_reuse_for_mode(
                 source_target=recorded_target(source),
                 source_id=reused_from,
                 reused=reused,
-                # A stage reads the target if this run's configuration or the
-                # source run's record says so, or the record cannot rule it out.
-                readers=target_readers(config.stages, extra_argv, tools)
-                | recorded_target_readers(source_root, source, reused),
+                readers=readers,
+            )
+            check_reuse_target_kind(
+                run_kind=use_case.target.kind if use_case else None,
+                source_kind=recorded_target_kind(source),
+                source_id=reused_from,
+                reused=reused,
+                readers=readers,
             )
             check_reuse_source(
                 stage_ids,
@@ -836,6 +857,14 @@ def _count_detail(items: Sequence[Mapping[str, object]]) -> str:
     return f" ({', '.join(parts)})"
 
 
+def _print_target(run: RunRecord) -> None:
+    """Print the target line of a run whose target is declared."""
+
+    target = run.target or {}
+    if target.get("kind") == DECLARED:
+        print(f"target: {target.get('id')} (declared: never started, nothing executes)")
+
+
 def _print_tools(run: RunRecord) -> None:
     if run.tools:
         print(f"tools: {', '.join(run.tools)}")
@@ -844,6 +873,7 @@ def _print_tools(run: RunRecord) -> None:
 def _print_run_result(result) -> None:
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
+    _print_target(result.ledger)
     _print_tools(result.ledger)
     document = read_run(result.ledger.path)
     for stage_id, status in document["stages"].items():
@@ -1005,9 +1035,19 @@ def _use_case(config: ProjectsConfig, use_case_id: str | None) -> UseCase | None
 
 
 def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
+    """Return the run's target record.
+
+    A declared target's record also states its kind, and that discover's
+    profile was declared (built from the target's tools list), not scanned
+    from a running agent; a live target's record keeps its earlier shape.
+    """
+
     if use_case is None:
         return None
-    return _input_document(use_case.target.key, use_case.target.root, use_case)
+    document = _input_document(use_case.target.key, use_case.target.root, use_case)
+    if use_case.target.is_declared:
+        document.update(kind=DECLARED, profile=DECLARED)
+    return document
 
 
 def _use_case_document(use_case: UseCase | None) -> dict[str, object] | None:

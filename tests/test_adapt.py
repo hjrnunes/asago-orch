@@ -318,7 +318,10 @@ def _midojo_setup(tmp_path: Path, target: object = None):
 def _use_case(target: str) -> SimpleNamespace:
     """Stand in for a use case whose target is ``target``; adapt reads only that."""
 
-    return SimpleNamespace(key=f"{target}-use-case", target=SimpleNamespace(key=target))
+    return SimpleNamespace(
+        key=f"{target}-use-case",
+        target=SimpleNamespace(key=target, is_declared=False),
+    )
 
 
 def test_midojo_adapt_passes_the_base_and_the_domain(tmp_path: Path) -> None:

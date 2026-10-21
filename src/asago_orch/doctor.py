@@ -293,11 +293,23 @@ def check_target_operations(
     keys = [target_id] if target_id else _keys(root, "target.yaml")
     for key in keys:
         try:
-            discovery = config.target(key).discovery
+            target = config.target(key)
         except ConfigError as exc:
             # doctor selects a target only when its use case loaded.
             if not target_id:
                 yield _problem(str(exc))
+            continue
+        discovery = target.discovery
+        if target.declared is not None:
+            # A declared target's annotations and runtime spec classify its
+            # tools at load; the mini-agents manifest does not list it.
+            yield _line(
+                f"target operations: {key} declared, "
+                f"{len(target.declared.tools)} tools "
+                f"({len(discovery.read_only_operations)} read-only, "
+                f"{len(discovery.mutating_operations)} mutating), "
+                f"{len(target.declared.seed_slots)} seed slots"
+            )
             continue
         entry = manifest.targets.get(key)
         if entry is None:
@@ -358,9 +370,12 @@ def _contract_files(config: ProjectsConfig, target_id: str | None) -> dict[str, 
     files = {}
     for key in keys:
         try:
-            files[key] = config.target(key).inputs["runtime_contract"]
+            target = config.target(key)
         except ConfigError:
             continue
+        # A declared target's contract is built and checked when it loads.
+        if target.declared is None:
+            files[key] = target.inputs["runtime_contract"]
     return files
 
 

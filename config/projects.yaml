@@ -302,12 +302,15 @@ gold_guard:
 # Gold-free, owner-reviewed inputs. A use case (use-case-v1, under
 # use_cases.root) holds the use-case text, risk extraction, SSSOM mapping and
 # qualification facts, and names one target by id. A target (target-v2, under
-# targets.root) holds discovery and the runtime contract; its id is the
-# mini-agents domain and the key of the operator's safe-port allowlist
-# (src/asago_orch/safe_ports.py). `--use-case ID` selects a use case, and
-# `--target ID` selects the use case of that id. A stage's `{target:KEY}`
-# placeholders and `target_inputs` name the run's inputs: `runtime_contract`
-# comes from the target, every other key from the use case.
+# targets.root) holds discovery and the runtime contract. A live target's id is
+# the mini-agents domain and the key of the operator's safe-port allowlist
+# (src/asago_orch/safe_ports.py). A declared target (kind: declared) is an agent
+# not built yet: its tools-list.json and runtime-spec.yaml describe it, it is
+# never started, and its use case plans no execute and no score. `--use-case
+# ID` selects a use case, and `--target ID` selects the use case of that id. A
+# stage's `{target:KEY}` placeholders and `target_inputs` name the run's
+# inputs: `runtime_contract` comes from the target, every other key from the
+# use case.
 targets:
   root: data/targets
 use_cases:
@@ -374,6 +377,9 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+    # A declared target's discover captures no runtime context, so these
+    # options and their values are left out for one.
+    live_target_args: ["--target-observations"]
     profile_flags: ["--profile", "{profile}"]
     summary: Generate the producer-owned scenario handoff.
 
@@ -410,6 +416,9 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+    # For a declared target, {target:runtime_contract} is the contract its
+    # discover wrote, and no observations are passed.
+    live_target_args: ["--target-observations"]
     # The consumer's review model follows the authoring profile.
     profile_flags:
       - "--profile"
