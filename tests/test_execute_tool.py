@@ -16,6 +16,7 @@ from test_execute import TARGET, _author, _config, _launcher, _ledger, _settings
 from test_execute_adapt import _adapt_config
 
 from asago_orch.config import ConfigError, Tool, load_config
+from asago_orch.qualification.bundle_entry import bundle_commands, fill_tool_python
 from asago_orch.run.comparison import COMPARISON_FILENAME, compare
 from asago_orch.run.execute import ToolSettings, make_execute_runner
 from asago_orch.run.execute_layout import read_manifest
@@ -216,8 +217,22 @@ def test_a_tool_without_an_interpreter_runs_without_a_tool_python_flag(
     assert result.items[0]["executed"] is True
 
 
-def _bare_other_run(tmp_path: Path, manifest: dict[str, Any], calls: list):
-    """Return a run of 'other', which names no interpreter, on ``manifest``."""
+SLOT_COMMAND = {"entrypoint": ["{tool_python}", "-m", "other"]}
+
+
+def _bare_other_run(
+    tmp_path: Path,
+    manifests: dict[str, dict[str, Any] | None],
+    calls: list,
+    *,
+    target_mode: str = "safe",
+    gaps: tuple[str, ...] = (),
+):
+    """Return a run of 'other', which names no interpreter, on ``manifests``.
+
+    ``manifests`` maps each scenario to its template's ``bundle.json`` (None
+    writes none); a scenario in ``gaps`` also gets a capability-gap record.
+    """
 
     config = _two_tools(tmp_path)
     bare = dataclasses.replace(
@@ -225,22 +240,30 @@ def _bare_other_run(tmp_path: Path, manifest: dict[str, Any], calls: list):
     )
     config = dataclasses.replace(config, tools={**config.tools, "other": bare})
     ledger = _ledger(config, tmp_path)
-    _author(("SCN-1", "SCN-2"))(config.stage("author"), ledger)
+    _author(tuple(manifests))(config.stage("author"), ledger)
     _record(ledger, ["other"])
-    for scenario in ("SCN-1", "SCN-2"):
+    for scenario, manifest in manifests.items():
         template = ledger.stage_output_dir("adapt") / "other" / scenario
         template.mkdir(parents=True)
-        (template / "bundle.json").write_text(json.dumps(manifest))
+        if manifest is not None:
+            (template / "bundle.json").write_text(json.dumps(manifest))
+        if scenario in gaps:
+            gap = {**GAP_RECORD, "tool": "other", "scenario_id": scenario}
+            (template / "capability-gap.json").write_text(json.dumps(gap))
     runner = make_execute_runner(
-        config, config.use_case(TARGET), command_runner=_launcher(calls, {})
+        config,
+        config.use_case(TARGET),
+        command_runner=_launcher(calls, {}),
+        target_mode=target_mode,
     )
     return runner, config.stage("execute"), ledger
 
 
+@pytest.mark.parametrize("target_mode", ["safe", "twin"])
 @pytest.mark.parametrize(
     "manifest",
     [
-        {"entrypoint": ["{tool_python}", "-m", "other"]},
+        SLOT_COMMAND,
         {
             "entrypoint": ["other-run"],
             "serve": {"argv": ["{tool_python}", "-m", "other.serve"]},
@@ -249,10 +272,12 @@ def _bare_other_run(tmp_path: Path, manifest: dict[str, Any], calls: list):
     ids=["entrypoint", "serve"],
 )
 def test_a_tool_python_command_without_an_interpreter_is_refused_at_stage_start(
-    tmp_path: Path, manifest: dict[str, Any]
+    tmp_path: Path, manifest: dict[str, Any], target_mode: str
 ) -> None:
     calls: list[tuple[str, ...]] = []
-    runner, stage, ledger = _bare_other_run(tmp_path, manifest, calls)
+    runner, stage, ledger = _bare_other_run(
+        tmp_path, {"SCN-1": manifest, "SCN-2": manifest}, calls, target_mode=target_mode
+    )
 
     with pytest.raises(
         ConfigError,
@@ -267,18 +292,66 @@ def test_a_tool_python_command_without_an_interpreter_is_refused_at_stage_start(
     assert read_manifest(ledger.stage_output_dir("execute")) is None
 
 
+@pytest.mark.parametrize("target_mode", ["safe", "twin"])
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {"entrypoint": ["other-run", "--bundle", "{bundle}"]},
+        {"entrypoint": ["other-run"], "native_outputs": ["{tool_python}"]},
+        {"entrypoint": ["other-run"], "metadata": {"argv": ["{tool_python}"]}},
+        {"entrypoint": ["other-run"], "x-other": [["{tool_python}", "-m", "x"]]},
+        {"entrypoint": ["prefix-{tool_python}", "-m", "other"]},
+        {"entrypoint": ["other-run"], "serve": {"argv": ["{tool_python}-serve"]}},
+    ],
+    ids=[
+        "no-slot",
+        "native-outputs",
+        "metadata",
+        "extension",
+        "prefix",
+        "serve-suffix",
+    ],
+)
 def test_a_command_without_the_slot_runs_without_an_interpreter(
-    tmp_path: Path,
+    tmp_path: Path, manifest: dict[str, Any], target_mode: str
 ) -> None:
     calls: list[tuple[str, ...]] = []
-    manifest = {"entrypoint": ["other-run", "--bundle", "{bundle}"]}
-    runner, stage, ledger = _bare_other_run(tmp_path, manifest, calls)
+    runner, stage, ledger = _bare_other_run(
+        tmp_path, {"SCN-1": manifest, "SCN-2": manifest}, calls, target_mode=target_mode
+    )
 
     result = runner.run(stage, ledger)
 
     assert [_item(argv) for argv in calls] == ["other/SCN-1", "other/SCN-2"]
     assert all("--tool-python" not in argv for argv in calls)
     assert [item["executed"] for item in result.items] == [True, True]
+    # The stage-start rule is the one that fills each command.
+    for command in bundle_commands(manifest):
+        assert fill_tool_python(command, None, adapter="other") == command
+
+
+@pytest.mark.parametrize("target_mode", ["safe", "twin"])
+def test_a_gap_or_a_missing_template_is_not_checked_for_the_slot(
+    tmp_path: Path, target_mode: str
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, ledger = _bare_other_run(
+        tmp_path,
+        {"SCN-1": SLOT_COMMAND, "SCN-2": None},
+        calls,
+        target_mode=target_mode,
+        gaps=("SCN-1",),
+    )
+
+    # The missing template fails its own item, not the stage's start.
+    with pytest.raises(StageFailure) as failure:
+        runner.run(stage, ledger)
+
+    assert calls == []
+    items = failure.value.result.items
+    assert [item.get("kind") for item in items] == ["capability_gap", None]
+    assert [item["executed"] for item in items] == [False, False]
+    assert read_manifest(ledger.stage_output_dir("execute")) is not None
 
 
 def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(

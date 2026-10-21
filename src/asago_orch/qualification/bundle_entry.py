@@ -180,7 +180,7 @@ def fill_tool_python(
     bundle the tool's runtime cannot start, which ``AdapterFailed`` says.
     """
 
-    if tool_python is None and TOOL_PYTHON_SLOT in command:
+    if tool_python is None and runs_tool_python(command):
         raise AdapterFailed(
             "instantiate",
             0,
@@ -189,6 +189,35 @@ def fill_tool_python(
             adapter=adapter,
         )
     return [str(tool_python) if part == TOOL_PYTHON_SLOT else part for part in command]
+
+
+def runs_tool_python(command: Sequence[str]) -> bool:
+    """Return whether one of ``command``'s parts is the ``{tool_python}`` slot.
+
+    Only a whole part is the slot: ``prefix-{tool_python}`` is not filled.
+    """
+
+    return TOOL_PYTHON_SLOT in command
+
+
+def bundle_commands(manifest: Mapping[str, Any]) -> list[list[str]]:
+    """Return the commands a ``tool-bundle-v1`` manifest names.
+
+    The contract has two: ``entrypoint`` and, for a tool that serves first,
+    ``serve.argv``. One that is not a list of strings is left out; the entry
+    that runs it refuses it.
+    """
+
+    serve = manifest.get("serve")
+    candidates = [
+        manifest.get("entrypoint"),
+        serve.get("argv") if isinstance(serve, Mapping) else None,
+    ]
+    return [
+        command
+        for command in candidates
+        if isinstance(command, list) and all(isinstance(a, str) for a in command)
+    ]
 
 
 def read_manifest(bundle: Path) -> dict[str, Any]:
@@ -208,7 +237,9 @@ __all__ = [
     "TEMPLATE",
     "TOOL_PYTHON_SLOT",
     "VALUES",
+    "bundle_commands",
     "fill_tool_python",
     "read_manifest",
     "run_command",
+    "runs_tool_python",
 ]
