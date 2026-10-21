@@ -19,6 +19,7 @@ from asago_orch.config import load_config
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.record import RunRecord
+from asago_orch.run.runner import RunRunner
 
 # The demo test target is not in the operator's safe-port allowlist.
 pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
@@ -457,21 +458,112 @@ def test_a_twin_run_may_not_reuse_an_adapt_output_that_holds_midojo(
     )
 
 
-def test_the_default_selection_disagrees_with_a_garak_only_adapt_record(
-    saved: Pipeline,
+# --- the tools of a reused adapt record ------------------------------------
+
+
+REUSE_ADAPT = ("--from", "execute", "--to", "execute", "--reuse", "safe-1")
+
+
+def _variant(config_path: Path, name: str, **changes: Any) -> Path:
+    """Write a copy of a configuration with top-level keys replaced."""
+
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    document.update(changes)
+    path = config_path.with_name(name)
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+def _with_budgets(config_path: Path, budgets: Any) -> Path:
+    """Write a copy of a configuration whose execute stage has these budgets."""
+
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    for stage in document["stages"]:
+        if stage["id"] == "execute":
+            stage.setdefault("settings", {})["max_model_requests"] = budgets
+    path = config_path.with_name("budgets.yaml")
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def fingerprints(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    """Capture the in-process part of every stage fingerprint the runner hashes."""
+
+    captured: list[tuple[str, dict]] = []
+    real = RunRunner._in_process_fingerprint
+
+    def spy(self: RunRunner, stage: Any) -> dict[str, Any]:
+        document = real(self, stage)
+        captured.append((stage.id, document))
+        return document
+
+    monkeypatch.setattr(RunRunner, "_in_process_fingerprint", spy)
+    return captured
+
+
+def _execute_fingerprint(fingerprints: list[tuple[str, dict]]) -> dict[str, Any]:
+    return [document for stage, document in fingerprints if stage == "execute"][-1]
+
+
+def test_a_reused_two_tool_adapt_record_selects_both_tools(
+    pipeline: Pipeline, fingerprints: list[tuple[str, dict]]
+) -> None:
+    budgets = {"garak": 3, "midojo": 4}
+    two = load_config(_with_budgets(_two_tools(pipeline.config.source), budgets))
+    pipeline.config = two
+    assert pipeline.run("--run-id", "safe-1", "--to", "execute") == 0
+    pipeline.calls.clear()
+    # The default selection now names Garak alone; the reused record decides.
+    pipeline.config = load_config(
+        _variant(two.source, "garak-default.yaml", default_tools=["garak"])
+    )
+    fingerprints.clear()
+
+    assert pipeline.run("--run-id", "safe-2", *REUSE_ADAPT) == 0
+
+    assert pipeline.document("safe-2")["tools"] == ["garak", "midojo"]
+    document = _execute_fingerprint(fingerprints)
+    assert "error" not in json.dumps(document)
+    assert document["extra_inputs"]["tools"] == ["garak", "midojo"]
+    assert document["extra_inputs"]["max_model_requests"] == budgets
+    assert document["tools"] == {
+        key: {
+            "repository": two.tools[key].repository,
+            "revision": two.tools[key].revision,
+        }
+        for key in ("garak", "midojo")
+    }
+    assert {call[call.index("--tool") + 1] for call in pipeline.calls} == {
+        "garak",
+        "midojo",
+    }
+
+
+def test_a_reused_garak_only_adapt_record_runs_garak_alone(
+    saved: Pipeline, fingerprints: list[tuple[str, dict]]
 ) -> None:
     # safe-1 adapted for Garak alone; the default selection now names both.
     saved.config = load_config(_two_tools(saved.config.source))
+    fingerprints.clear()
+
+    assert saved.run("--run-id", "safe-2", *REUSE_ADAPT) == 0
+
+    assert saved.document("safe-2")["tools"] == ["garak"]
+    document = _execute_fingerprint(fingerprints)
+    assert document["extra_inputs"]["tools"] == ["garak"]
+    assert list(document["tools"]) == ["garak"]
+    assert len(saved.calls) == len(PACKAGES)
+    assert all("midojo" not in call for call in saved.calls)
+
+
+def test_a_tool_flag_that_disagrees_with_the_reused_adapt_record_is_refused(
+    saved: Pipeline,
+) -> None:
+    saved.config = load_config(_two_tools(saved.config.source))
 
     code = saved.run(
-        "--run-id",
-        "safe-2",
-        "--from",
-        "execute",
-        "--to",
-        "execute",
-        "--reuse",
-        "safe-1",
+        "--run-id", "safe-2", *REUSE_ADAPT, "--tool", "garak", "--tool", "midojo"
     )
 
     assert code != 0
@@ -481,3 +573,35 @@ def test_the_default_selection_disagrees_with_a_garak_only_adapt_record(
         record
     )
     assert saved.calls == []
+
+
+def test_a_reused_adapt_record_naming_an_unconfigured_tool_is_refused(
+    both: Pipeline,
+) -> None:
+    document = yaml.safe_load(both.config.source.read_text(encoding="utf-8"))
+    del document["tools"]["midojo"]
+    path = both.config.source.with_name("garak-only.yaml")
+    path.write_text(
+        yaml.safe_dump({**document, "default_tools": ["garak"]}), encoding="utf-8"
+    )
+    both.config = load_config(path)
+
+    _refused(
+        both,
+        r"error: cannot reuse the adapt output of run 'safe-1': unknown tool "
+        r"'midojo'",
+        *REUSE_ADAPT,
+    )
+
+
+def test_a_fresh_run_without_tool_selects_the_default_tools(
+    pipeline: Pipeline, fingerprints: list[tuple[str, dict]]
+) -> None:
+    pipeline.config = load_config(_two_tools(pipeline.config.source))
+
+    assert pipeline.run("--run-id", "fresh", "--to", "execute") == 0
+
+    assert pipeline.document("fresh")["tools"] == ["garak", "midojo"]
+    document = _execute_fingerprint(fingerprints)
+    assert document["extra_inputs"]["tools"] == ["garak", "midojo"]
+    assert list(document["tools"]) == ["garak", "midojo"]

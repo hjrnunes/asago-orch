@@ -138,7 +138,8 @@ def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
         help=(
             "Run the tool with this id (a tool in projects.yaml that has an "
             "adapter). Repeat the flag for several tools. Without it, the "
-            "run uses default_tools."
+            "run uses the tools of the adapt stage it reuses, else "
+            "default_tools."
         ),
     )
 
@@ -627,7 +628,7 @@ def command_run(args: argparse.Namespace) -> int:
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
-    reuse_path, reused_from = _resolve_reuse_for_mode(
+    reuse_path, reused_from, tools = _resolve_reuse_for_mode(
         args, config, mode, use_case, extra_argv=extra_argv, tools=tools
     )
     stage_coverage = None
@@ -745,8 +746,13 @@ def _resolve_reuse_for_mode(
     *,
     extra_argv: Mapping[str, Sequence[str]],
     tools: Sequence[str],
-) -> tuple[Path | None, str | None]:
-    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
+) -> tuple[Path | None, str | None, tuple[str, ...]]:
+    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal.
+
+    Return the reuse source, its run id, and the run's tool selection: the
+    tools the reused adapt record names when the run reuses adapt and names
+    no ``--tool``, else ``tools``.
+    """
 
     stage_ids = [stage.id for stage in config.stages]
     try:
@@ -758,6 +764,8 @@ def _resolve_reuse_for_mode(
             if not reuses_adapt:
                 _check_twin_tools(config, tools)
         reuse_path, reused_from = _resolve_reuse(args)
+        if reuses_adapt and reuse_path is not None and not getattr(args, "tools", None):
+            tools = _reused_adapt_tools(config, reuse_path, reused_from) or tools
         if mode == TWIN and reuses_adapt:
             _check_twin_tools(config, tools, reuse_path, reused_from)
         if reuse_path is not None:
@@ -785,7 +793,30 @@ def _resolve_reuse_for_mode(
             )
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
-    return reuse_path, reused_from
+    return reuse_path, reused_from, tuple(tools)
+
+
+def _reused_adapt_tools(
+    config, reuse_path: Path, reused_from: str | None
+) -> tuple[str, ...] | None:
+    """Return the tools a reused adapt record names, in its order, or None.
+
+    Execute runs the tools adapt compiled for, so a run that reuses adapt
+    without ``--tool`` selects them. A record that names no tools, or cannot
+    be read, leaves the run's selection to ``default_tools``; one that names a
+    tool without an adapter in this configuration is refused.
+    """
+
+    source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+    recorded = recorded_adapt_tools(source_root)
+    if not recorded:
+        return None
+    try:
+        return config.select_tools(recorded)
+    except ConfigError as exc:
+        raise ConfigError(
+            f"cannot reuse the adapt output of run '{reused_from}': {exc}"
+        ) from exc
 
 
 def _check_twin_tools(
