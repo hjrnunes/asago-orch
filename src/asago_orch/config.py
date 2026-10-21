@@ -868,22 +868,26 @@ def _check_id(key: str, kind: str) -> None:
 def _read_manifest(
     manifest: Path, label: str, schema: str, id_field: str, key: str
 ) -> dict[str, Any]:
-    """Read one manifest and check its schema version and its own id."""
+    """Read one manifest and check its schema version and its own id.
+
+    Every error names the manifest file.
+    """
 
     if not manifest.is_file():
         raise ConfigError(f"{label} is missing: {manifest}")
+    where = f"{label} ({manifest})"
     try:
         document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise ConfigError(f"{label} manifest is invalid") from exc
-    entry = _as_mapping(document, label)
+        raise ConfigError(f"{where} manifest is invalid") from exc
+    entry = _as_mapping(document, where)
     if entry.get("schema_version") != schema:
         raise ConfigError(
-            f"{label} has unsupported schema_version: "
+            f"{where} has unsupported schema_version: "
             f"{entry.get('schema_version')!r} (expected {schema!r})"
         )
     if entry.get(id_field) != key:
-        raise ConfigError(f"{label} manifest {id_field} does not match its id")
+        raise ConfigError(f"{where} manifest {id_field} does not match its id")
     return entry
 
 
@@ -992,11 +996,14 @@ def _load_target_discovery(
 def _load_declared_discovery(
     raw: Any, declared: DeclaredTarget, *, label: str, manifest: Path
 ) -> TargetDiscoverySettings:
-    """Load a declared target's discovery identity; its tools give the rest."""
+    """Load a declared target's discovery identity; its tools give the rest.
+
+    Every error names the manifest file.
+    """
 
     if raw is None:
         raise ConfigError(f"{label} ({manifest}): missing required key 'discovery'")
-    entry = _as_mapping(raw, f"{label}.discovery")
+    entry = _as_mapping(raw, f"{label} ({manifest}): discovery")
     if "mcp" in entry:
         raise ConfigError(
             f"{label} ({manifest}) is declared: it is never started, so "
@@ -1012,9 +1019,11 @@ def _load_declared_discovery(
     _reject_unknown_keys(entry, _DECLARED_DISCOVERY_KEYS, "discovery", label, manifest)
     for name in _DECLARED_DISCOVERY_KEYS:
         _require_key(entry, name, f"discovery.{name}", label, manifest)
-    _check_discovery_identity(
-        entry["target_id"], entry["authorization_scope_id"], label
-    )
+        value = entry[name]
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(
+                f"{label} ({manifest}): discovery.{name} must be a non-empty string"
+            )
     return TargetDiscoverySettings(
         target_id=entry["target_id"].strip(),
         authorization_scope_id=entry["authorization_scope_id"].strip(),
