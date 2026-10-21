@@ -665,6 +665,14 @@ class ProjectsConfig:
     def has_stage(self, stage_id: str) -> bool:
         return any(stage.id == stage_id for stage in self.stages)
 
+    def has_gold_set(self, use_case_id: str) -> bool:
+        """Return whether score config has an entry for ``use_case_id``."""
+
+        if not self.has_stage("score"):
+            return False
+        gold_sets = self.stage("score").settings.get("gold_sets")
+        return isinstance(gold_sets, Mapping) and use_case_id in gold_sets
+
     def target(self, key: str) -> Target:
         """Load one configured target."""
 
