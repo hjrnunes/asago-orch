@@ -10,6 +10,12 @@ started.
 Each phase writes ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and
 ``<stem>-status.json`` (``{argv, returncode, timeout_seconds}``) beside the
 bundle; ``stem`` is ``Phase.capture_stem``.
+
+A ``run`` phase with ``process_group`` starts in a session of its own. When it
+exits or times out, the runner signals the whole group (SIGTERM, then SIGKILL
+after ``STOP_GRACE_SECONDS``) and waits until no process of it is left, so a
+child the phase started cannot keep running or writing its captures after
+``run_tool`` returns.
 """
 
 from __future__ import annotations
@@ -130,6 +136,8 @@ def _start(
 
 
 def _run(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
+    if phase.process_group:
+        return _run_group(phase, work, environment)
     with (
         _capture(phase, work, "stdout.bin").open("wb") as out,
         _capture(phase, work, "stderr.bin").open("wb") as err,
@@ -147,6 +155,42 @@ def _run(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
         except subprocess.TimeoutExpired:
             return -1
     return completed.returncode
+
+
+def _run_group(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
+    """Run the phase in its own session; stop its whole group before returning."""
+
+    process = _start(phase, work, environment)
+    try:
+        returncode = process.wait(timeout=phase.timeout_s)
+    except subprocess.TimeoutExpired:
+        returncode = -1
+    finally:
+        _end_group(process)
+    return returncode
+
+
+def _end_group(process: subprocess.Popen[bytes]) -> None:
+    """Stop every process of ``process``'s group and wait until none is left."""
+
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        _signal_group(process, sent)
+        deadline = time.monotonic() + STOP_GRACE_SECONDS
+        while time.monotonic() < deadline:
+            if process.poll() is not None and not _group_alive(process.pid):
+                return
+            time.sleep(POLL_SECONDS)
+    process.wait()
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _wait_ready(

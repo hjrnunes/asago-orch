@@ -11,6 +11,8 @@ This module holds the item's own pieces:
 - ``OpenshellItem``: the run's OpenShell gateway, the agent timeout, the image
   ID the run's preflight resolved, and the item's control token.
 - ``sandbox_values``: the six sandbox values the bundle's template requires.
+- ``run_timeout`` and ``item_timeout``: how long the item's ``run`` phase and
+  its whole launcher may take, from the agent timeout and the planned turns.
 - ``check_sandboxes``: after the item, list the sandboxes left in the
   workspace of the item's MiDojo run, through the OpenShell SDK in MiDojo's
   interpreter. A sandbox left is ``openshell_sandbox_left``.
@@ -43,6 +45,18 @@ SANDBOX_CHECK = "openshell-sandboxes.json"
 # The label MiDojo puts on the OpenShell workspace of each of its runs.
 RUN_LABEL = "midojo.run-id"
 LIST_TIMEOUT_SECONDS = 60.0
+# What one openshell run spends besides its agent's turns. MiDojo waits up to
+# 120 s for the sandbox to be ready, 120 s for its deletion and 120 s for the
+# run's workspace to drain, and up to 15 s for the sandbox's log sync; then it
+# grades (a reply package's judge included), and run_midojo.py reads the run
+# and the evaluation back, up to 30 s each. 600 s covers those 435 s and
+# the grading.
+RUN_HEADROOM_SECONDS = 600.0
+# What the launcher spends around the run phase: midojo-serve's readiness
+# (30 s), the adapter's compile, instantiate and two parses (up to 120 s
+# each), the sandbox listing (up to 60 s) and stopping the run's process
+# group, with room for the launcher's own checks.
+LAUNCHER_HEADROOM_SECONDS = 900.0
 # Where midojo-run records its run: results.json under the bundle, and the
 # ``run <id>`` line it prints when it creates the run.
 RESULTS = Path("midojo-logs") / "results.json"
@@ -79,6 +93,27 @@ class OpenshellItem:
     # The bare ``sha256:<id>`` of the sandbox image, from the run's preflight.
     image_id: str
     control_token: str = field(repr=False)
+
+
+def run_timeout(agent_timeout_s: float, turns: int) -> float:
+    """Return the seconds an openshell item's ``run`` phase may take.
+
+    MiDojo runs the agent command once per turn, each run bounded by the
+    agent timeout, inside one sandbox, so the phase gets the agent timeout per
+    planned turn plus ``RUN_HEADROOM_SECONDS``.
+    """
+
+    return agent_timeout_s * max(turns, 1) + RUN_HEADROOM_SECONDS
+
+
+def item_timeout(agent_timeout_s: float, turns: int) -> float:
+    """Return the seconds the launcher of an openshell item may take.
+
+    Execute's per-item timeout must not fire before the run phase's own, so it
+    is at least ``run_timeout`` plus ``LAUNCHER_HEADROOM_SECONDS``.
+    """
+
+    return run_timeout(agent_timeout_s, turns) + LAUNCHER_HEADROOM_SECONDS
 
 
 def new_control_token() -> str:
@@ -247,10 +282,14 @@ __all__ = [
     "SANDBOX_CHECK",
     "SANDBOX_CHECK_FAILED",
     "SANDBOX_LEFT",
+    "LAUNCHER_HEADROOM_SECONDS",
+    "RUN_HEADROOM_SECONDS",
     "check_sandboxes",
+    "item_timeout",
     "midojo_run_id",
     "new_control_token",
     "redact_token",
+    "run_timeout",
     "sandbox_failure",
     "sandbox_values",
 ]

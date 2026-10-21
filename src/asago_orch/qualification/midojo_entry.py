@@ -200,7 +200,18 @@ class MidojoEntry(BundleEntry):
         if manifest.get("serve") is not None:
             phases.append(self._serve_phase(manifest["serve"]))
         run = _argv(manifest.get("entrypoint"), self.tool_python, "run")
-        phases.append(Phase("run", run, self.bundle_dir, None, self.run_timeout_s))
+        # An openshell run's midojo-run drives sandboxes; none of its processes
+        # may outlive the phase.
+        phases.append(
+            Phase(
+                "run",
+                run,
+                self.bundle_dir,
+                None,
+                self.run_timeout_s,
+                process_group=self.runtime == RUNTIME_OPENSHELL,
+            )
+        )
         return phases
 
     def _serve_phase(self, serve: Any) -> Phase:
@@ -227,9 +238,10 @@ class MidojoEntry(BundleEntry):
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
         """Return ``base`` plus the bundle on ``PYTHONPATH`` and placeholder keys.
 
-        An item with a control token adds it as ``MIDOJO_CONTROL_TOKEN``: the
-        one variable besides the placeholder keys the entry sets, and never
-        one a bundle may ask for.
+        ``MIDOJO_CONTROL_TOKEN`` from ``base`` is dropped; an item with a
+        control token (an openshell item) sets its own: the one variable
+        besides the placeholder keys the entry sets, and never one a bundle
+        may ask for.
         """
 
         listed = self._manifest().get("environment") or []
@@ -241,6 +253,8 @@ class MidojoEntry(BundleEntry):
                     f"the bundle reads {name}; the entry supplies placeholder keys only"
                 )
             environment[name] = KEY_PLACEHOLDER
+        # A token inherited from the launcher's environment is never the item's.
+        environment.pop(CONTROL_TOKEN_ENV, None)
         if self.control_token is not None:
             environment[CONTROL_TOKEN_ENV] = self.control_token
         return environment

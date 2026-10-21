@@ -15,7 +15,11 @@ A tool whose runtime is ``openshell`` (``tools.<id>.runtime``, which
 first item, when any of its items will launch. The preflight's record goes to
 ``output/openshell-preflight.json``. A failed check fails the stage with its
 named reason before any item starts, so before any model request; a passing
-one gives the image ID every item of the tool hands MiDojo.
+one gives the image ID every item of the tool hands MiDojo. An openshell
+item's launcher gets at least ``midojo_openshell.item_timeout`` (the agent
+timeout per planned turn plus the run's and the launcher's headroom) instead
+of ``item_timeout_s`` when that is longer, so execute never kills a launcher
+whose run phase is still within its own timeout.
 """
 
 from __future__ import annotations
@@ -45,7 +49,10 @@ from asago_orch.openshell_preflight import Runner as PreflightRunner
 from asago_orch.openshell_preflight import run_command as preflight_command
 from asago_orch.openshell_preflight import run_preflight
 from asago_orch.qualification import orch_root
+from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
+from asago_orch.qualification.frozen_live_dispatch import package_turn_plan
+from asago_orch.qualification.midojo_openshell import item_timeout
 from asago_orch.qualification.tool_entry import ToolIdentity, adapt_hooks
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
@@ -727,7 +734,7 @@ class ExecuteRunner(StageDefaults):
             argv,
             settings.orch_root,
             log_path,
-            settings.item_timeout_s,
+            _launcher_timeout(settings, tool, package),
         )
         record: dict[str, Any] = {
             "id": item_id,
@@ -746,6 +753,35 @@ class ExecuteRunner(StageDefaults):
         record.update(classify(run_dir, exit_code, tool=identity))
         record.update(_model_figures(run_dir))
         return record
+
+
+def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> float:
+    """Return how long one item's launcher may run.
+
+    ``item_timeout_s``, or for an openshell tool the longer of it and
+    ``item_timeout`` of the agent timeout and the package's planned turns.
+    """
+
+    chosen = settings.tool_settings[tool]
+    if chosen.runtime != RUNTIME_OPENSHELL:
+        return settings.item_timeout_s
+    return max(
+        settings.item_timeout_s,
+        item_timeout(chosen.openshell.agent_timeout_s, _planned_turns(package)),
+    )
+
+
+def _planned_turns(package: Path) -> int:
+    """Return the package's planned turns; 1 when it cannot be read.
+
+    A package that cannot be read fails at the launcher's preflight, long
+    before any timeout.
+    """
+
+    try:
+        return package_turn_plan(load_artifact_package(package))[1]
+    except Exception:  # noqa: BLE001 - any unreadable package
+        return 1
 
 
 def _runtime_argv(tool: ToolSettings, image_id: str | None) -> tuple[str, ...]:
