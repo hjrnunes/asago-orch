@@ -212,7 +212,9 @@ def test_the_execution_panel_shows_the_conversation_and_tool_calls(
     scenario = backbone.scenarios["SCN-001"]
 
     panel = execution_panel(
-        backbone.executions["SCN-001"], _row(detector_outcome="not_detected"), scenario
+        backbone.executions["SCN-001"][0],
+        _row(detector_outcome="not_detected"),
+        scenario,
     )
 
     # The conversation: user, assistant and the reply the receipt recorded.

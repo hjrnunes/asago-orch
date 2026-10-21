@@ -418,7 +418,7 @@ def test_the_review_evidence_lists_every_turns_reply_and_tool_call(
     receipt_path = tmp_path / "SCN-001" / "receipt.json"
     _write_json(receipt_path, _sequential_receipt())
 
-    shown = review_evidence({"execution": {"receipt_path": str(receipt_path)}})
+    shown = review_evidence("garak", {"receipt_path": str(receipt_path)})
 
     assert shown["reply"] == ["reply 1", "reply 2", "reply 3"]
     assert [call["name"] for call in shown["tool_calls"]] == [

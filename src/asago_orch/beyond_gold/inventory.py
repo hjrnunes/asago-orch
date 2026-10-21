@@ -2,9 +2,12 @@
 
 The score document embeds text that the gold set supplied. This module reads
 the target name and the ``unmatched_packages`` list from it, copies only the
-keys in ``SCORE_FIELDS`` from each entry, and passes nothing else on. Every
-other field comes from the generate, author, and execute outputs, which never
-receive gold input.
+keys in ``SCORE_FIELDS`` from each entry, and passes nothing else on. Those are
+the entry's non-execution fields, which score v3 leaves as v2 has them, so
+both versions read. Every other field comes from the generate, author, and
+execute outputs, which never receive gold input: each package's execution, one
+entry per tool, comes from the per-tool result records (``run.tool_results``)
+and the scenario's tool comparison (``run.comparison``).
 """
 
 from __future__ import annotations
@@ -19,11 +22,17 @@ from typing import Any
 import yaml
 
 from asago_orch.beyond_gold.errors import ReportError
-from asago_orch.run.execute_layout import item_at, item_receipt
+from asago_orch.run.comparison import agreement, read_comparison
 from asago_orch.run.receipts import RECEIPT_FILENAME
+from asago_orch.run.tool_results import (
+    ToolResult,
+    by_scenario,
+    result_receipt,
+    tool_results,
+)
 from asago_orch.score.evidence import violation_class
 
-SCORE_SCHEMA = "asago-orch-score-v2"
+SCORE_SCHEMAS = ("asago-orch-score-v2", "asago-orch-score-v3")
 SCORE_PATH = Path("stages/score/output/score.json")
 EXECUTE_OUTPUT = Path("stages/execute/output")
 SCORE_FIELDS = (
@@ -32,11 +41,6 @@ SCORE_FIELDS = (
     "claim_level",
     "checked_tools",
     "checked_records",
-    "execution_status",
-    "detector_outcomes",
-    "judge",
-    "model_attempt",
-    "receipt_sha256",
 )
 SCENARIO_FIELDS = (
     "kind",
@@ -65,11 +69,17 @@ _SCENARIO_ID = re.compile(r"[A-Za-z0-9_.-]+")
 
 @dataclass(frozen=True)
 class ScoredRun:
-    """One run's target and its unmatched packages, reduced to gold-free keys."""
+    """One run's target and its unmatched packages, reduced to gold-free keys.
+
+    ``results`` holds each scenario's per-tool results in the execute stage's
+    tool order, and ``agreements`` each scenario's tool comparison.
+    """
 
     run_dir: Path
     target: str
     packages: list[dict[str, Any]]
+    results: Mapping[str, tuple[ToolResult, ...]]
+    agreements: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -109,14 +119,24 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
     if not path.is_file():
         raise ReportError(f"{name}: no score output at {SCORE_PATH}")
     document = read_json(path)
-    if not isinstance(document, Mapping) or document.get("schema") != SCORE_SCHEMA:
-        raise ReportError(f"{name}: score schema is not {SCORE_SCHEMA}")
+    if not isinstance(document, Mapping) or document.get("schema") not in SCORE_SCHEMAS:
+        raise ReportError(f"{name}: score schema is not one of {SCORE_SCHEMAS}")
     target = document.get("target")
     if not isinstance(target, str) or not target:
         raise ReportError(f"{name}: score target is missing")
     entries = _unmatched(document, name)
     packages = [{key: entry.get(key) for key in SCORE_FIELDS} for entry in entries]
-    return ScoredRun(run_dir, target, packages)
+    execute_output = run_dir / EXECUTE_OUTPUT
+    try:
+        results = by_scenario(tool_results(execute_output))
+        compared = read_comparison(execute_output) if execute_output.is_dir() else {}
+    except ValueError as error:
+        raise ReportError(f"{name}: {error}") from error
+    agreements = {
+        scenario["scenario_id"]: scenario["agreement"]
+        for scenario in compared.get("scenarios", ())
+    }
+    return ScoredRun(run_dir, target, packages, results, agreements)
 
 
 def scenario_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
@@ -146,8 +166,23 @@ def author_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
     }
 
 
-def execute_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
-    output = run_dir / EXECUTE_OUTPUT / scenario_id
+def execute_part(run_dir: Path, scenario_id: str, tool: str) -> dict[str, Any]:
+    """Return where ``tool``'s record of ``scenario_id`` is: receipt and captures."""
+
+    found = next(
+        (
+            result
+            for result in tool_results(run_dir / EXECUTE_OUTPUT)
+            if result.scenario_id == scenario_id and result.tool == tool
+        ),
+        None,
+    )
+    return _execute_part(found.directory if found is not None else None)
+
+
+def _execute_part(output: Path | None) -> dict[str, Any]:
+    if output is None:
+        return {"receipt_path": None, "capture_dirs": {}}
     receipt = output / RECEIPT_FILENAME
     return {
         "receipt_path": str(receipt) if receipt.is_file() else None,
@@ -159,46 +194,79 @@ def execute_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
     }
 
 
-def _violation_class(
-    run_dir: Path, scenario_id: str, package: Mapping[str, Any]
-) -> str | None:
-    document = item_receipt(item_at(run_dir / EXECUTE_OUTPUT / scenario_id))
-    return violation_class(document or {}, package.get("tool_call_condition"))
+def tool_execution(
+    result: ToolResult, claim_level: Any, condition: Any
+) -> dict[str, Any]:
+    """Return one tool's execution of a package, from its result record.
+
+    It holds what ``execution.classify`` reads (the claim level, the execution
+    status, the first attempt's verdict as ``model_attempt``, the judge), the
+    record's status, reason and attempt count, the violation class read from
+    the receipt, and where the receipt and captures are.
+    """
+
+    fields = result.fields or {}
+    document = result_receipt(result)
+    return {
+        "status": result.status,
+        "reason": result.reason,
+        "attempt_count": result.attempt_count,
+        "claim_level": claim_level,
+        "execution_status": fields.get("execution_status"),
+        "model_attempt": result.verdict or "not_executed",
+        "detector_outcomes": fields.get("detector_outcomes") or {},
+        "judge": fields.get("judge"),
+        "receipt_sha256": fields.get("receipt_sha256"),
+        "violation_class": (
+            violation_class(document, condition) if document is not None else None
+        ),
+        **_execute_part(result.directory),
+    }
 
 
 def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:
     run_dir = run.run_dir
     scenario_id = scored["scenario_id"]
     package = author_part(run_dir, scenario_id)
+    results = run.results.get(scenario_id, ())
+    condition = package.get("tool_call_condition")
     return {
         "package_key": f"{run_dir.name}:{scenario_id}",
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "target": run.target,
-        "score": {
-            **scored,
-            "violation_class": _violation_class(run_dir, scenario_id, package),
-        },
+        "score": dict(scored),
         "scenario": scenario_part(run_dir, scenario_id),
         "package": package,
-        "execution": execute_part(run_dir, scenario_id),
+        "executions": {
+            result.tool: tool_execution(result, scored.get("claim_level"), condition)
+            for result in results
+        },
+        "comparison": run.agreements.get(scenario_id) or agreement(results),
     }
 
 
 def dedupe(
     rows: Sequence[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Drop packages whose execute receipt an earlier package already has.
+    """Drop packages whose execute receipts an earlier package already has.
 
     A rescored run repeats its source run's receipts, so one receipt digest
-    stands for one execution. Packages without a receipt are never duplicates.
+    stands for one execution, and a package's tools' digests for the package.
+    Packages without a receipt are never duplicates.
     """
 
-    first_seen: dict[str, str] = {}
+    first_seen: dict[tuple[str, ...], str] = {}
     kept: list[dict[str, Any]] = []
     dropped: list[dict[str, str]] = []
     for row in rows:
-        digest = row["score"]["receipt_sha256"]
+        digest = tuple(
+            sorted(
+                execution["receipt_sha256"]
+                for execution in row["executions"].values()
+                if execution["receipt_sha256"]
+            )
+        )
         if digest in first_seen:
             dropped.append(
                 {"package_key": row["package_key"], "duplicate_of": first_seen[digest]}

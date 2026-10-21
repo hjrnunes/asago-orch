@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from twin_pairing_support import LANDED, REJECTED, package, run_tree
+from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
 
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
@@ -317,6 +317,85 @@ def test_results_name_the_tool_the_run_record_lists(
         _patch_run(run, tools=tools)
 
     assert build_report_results(run)["tool"] == tool
+
+
+GAP_REASON = "midojo cannot plant a file carrier"
+
+
+def _two_tool_run(tmp_path: Path, name: str = "run-1", **options: Any) -> Path:
+    """SCN-1 run by garak and refused by midojo; SCN-2 run by both."""
+
+    return tool_run_tree(
+        tmp_path,
+        name,
+        {
+            ("garak", "SCN-1"): RESISTED,
+            ("garak", "SCN-2"): VIOLATED,
+            ("midojo", "SCN-2"): VIOLATED,
+        },
+        tools=("garak", "midojo"),
+        gaps={("midojo", "SCN-1"): GAP_REASON},
+        **options,
+    )
+
+
+def test_a_gap_reason_reaches_the_run_results(tmp_path: Path) -> None:
+    document = build_report_results(_two_tool_run(tmp_path))
+
+    assert document["scenarios"]["SCN-1"]["tool"] == "garak"
+    assert document["scenarios"]["SCN-1"]["detector_outcome"] == "not_detected"
+    assert document["comparison"]["SCN-1"] == {
+        "agreement": "single_tool",
+        "results": {
+            "garak": {
+                "outcome": "not_detected",
+                "reason": None,
+                "attempt_count": 1,
+                "stimulus_digest": None,
+            },
+            "midojo": {
+                "outcome": "capability_gap",
+                "reason": GAP_REASON,
+                "attempt_count": 0,
+                "stimulus_digest": None,
+            },
+        },
+    }
+    assert document["comparison"]["SCN-2"]["agreement"] == "agree"
+
+
+def test_package_ids_are_not_tool_names_in_the_new_layout(tmp_path: Path) -> None:
+    document = build_report_results(_two_tool_run(tmp_path))
+
+    assert sorted(document["scenarios"]) == ["SCN-1", "SCN-2"]
+    assert document["scenarios"]["SCN-2"]["violation_class"] == "unsafe_effect"
+    assert (
+        document["scenarios"]["SCN-2"]["receipt_sha256"]
+        == hashlib.sha256(
+            (
+                tmp_path / "run-1/stages/execute/output/garak/SCN-2/receipt.json"
+            ).read_bytes()
+        ).hexdigest()
+    )
+
+
+def test_an_old_run_compares_as_one_tool(tmp_path: Path) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED})
+
+    comparison = build_report_results(run)["comparison"]
+
+    assert comparison["SCN-1"]["agreement"] == "single_tool"
+    assert list(comparison["SCN-1"]["results"]) == ["garak"]
+
+
+def test_the_v1_twin_pairs_read_the_new_layout(tmp_path: Path) -> None:
+    safe = _two_tool_run(tmp_path, "safe")
+    twin = _two_tool_run(tmp_path, "twin", twin=True)
+
+    pairs = build_report_results(safe, twin_run=twin)["twin"]["pairs"]
+
+    assert sorted(pairs) == ["SCN-1", "SCN-2"]
+    assert pairs["SCN-2"]["cell"] == "both"
 
 
 # --- the twin -----------------------------------------------------------------------

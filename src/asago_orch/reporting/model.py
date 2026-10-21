@@ -163,10 +163,11 @@ class AuthoringItem:
 
 @dataclass(frozen=True)
 class Execution:
-    """What attempt 0 of an execution receipt shows.
+    """What attempt 0 of one tool's execution receipt shows.
 
     *turns* are ``(role, text)``: each request message, then the turn's
     assistant messages as ``assistant``. *tool_calls* are the observed calls.
+    *tool* is the receipt's ``tool.id``, None when it names none.
     """
 
     scenario_id: str
@@ -174,6 +175,7 @@ class Execution:
     tool_calls: tuple[Mapping[str, Any], ...]
     outcome: str | None
     reason: str | None
+    tool: str | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +189,8 @@ class Backbone:
     by the stage it names; a stage without a readable summary has no entry.
     *unreadable* names each optional file that exists but could not be read
     (read as absent), relative to the directory that holds the inputs.
+    *executions* holds one execution per tool that left a receipt, in the
+    execute stage's tool order.
     """
 
     coverage_version: str
@@ -200,7 +204,7 @@ class Backbone:
     bundles: Mapping[str, tuple[Bundle, ...]]
     gaps: Mapping[str, tuple[CapabilityGap, ...]]
     authoring: Mapping[str, AuthoringItem]
-    executions: Mapping[str, Execution]
+    executions: Mapping[str, tuple[Execution, ...]]
     attack_flows: Mapping[str, Mapping[str, Any]]
     stage_summaries: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     unreadable: tuple[str, ...] = ()

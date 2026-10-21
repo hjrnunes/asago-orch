@@ -285,7 +285,10 @@ def _validation(
     return kit.join(
         [
             _note(RESULTS_LABEL),
-            execution_panel(backbone.executions.get(sid), row, scenario),
+            # Until the views show every tool, the first tool's execution.
+            execution_panel(
+                next(iter(backbone.executions.get(sid, ())), None), row, scenario
+            ),
             twin_cell(pair, safe=row),
         ]
     )

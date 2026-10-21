@@ -730,7 +730,9 @@ lists the package as `not_comparable`. Orch does not rewrite the authored seed.
 
 **Pairing report.** `asago-orch report twin-pairing --safe-run <id> --twin-run
 <id> --out <dir>` (`reports` is an alias of `report`) pairs the two execute
-outputs by scenario and package digest. It reads only `run.json`, the execute
+outputs per tool: each tool's result on a scenario in the safe run with the
+same tool's result in the twin run, in either execute layout, through the
+per-tool result records. It reads only `run.json`, the execute
 output and the author output of each run, never a score document or gold, and
 writes `pairs.jsonl`, `summary.json` and `summary.md` to `--out`, which must be
 empty or absent and outside both runs. The cell of a pair is `both`,
@@ -738,8 +740,14 @@ empty or absent and outside both runs. The cell of a pair is `both`,
 `beyond_gold.execution.classify` reads them), or `not_comparable` with every
 reason that applies: `safe_missing`, `twin_missing`, `*_no_receipt`,
 `*_seed_failed:<code>`, `*_not_completed`, `*_inconclusive`,
-`package_digest_mismatch`, `claim_level_mismatch`. The summary breaks the cells
-down by claim level and by the twin's violation class, tabulates the safe
+`package_digest_mismatch`, `claim_level_mismatch`. Each row names its `tool`.
+A (tool, scenario) only one run has is unpaired: its row is `not_comparable`
+with `safe_missing` or `twin_missing`, and the summary lists it under
+`unpaired` with the tool and the run that lacks it. An item that did not
+execute (a capability gap, a failure) is present without a receipt, its
+failure the record's reason. The summary breaks the cells down by tool, by
+claim level and by the twin's violation class, names a pair `<tool>/<scenario>`
+when the pairs span several tools, tabulates the safe
 against the twin violation class (`blocked_attempt`, `omission`,
 `unsafe_effect`, or `none`), counts the `blocked_attempt` to `unsafe_effect`
 packages as the attribution row, and checks that both runs sent the same
