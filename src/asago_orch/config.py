@@ -878,6 +878,8 @@ def _read_manifest(
     where = f"{label} ({manifest})"
     try:
         document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{where} is not valid UTF-8 text: {exc}") from exc
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigError(f"{where} manifest is invalid") from exc
     entry = _as_mapping(document, where)
