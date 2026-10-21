@@ -17,9 +17,14 @@ written with or without a judge) and both modules' hashes (also in the stage
 fingerprint).
 
 Score reads the evaluate stage's ``evaluate.json`` for the gold-free parts:
-the condition grounding, copied as is, and the findings inventory, which it
-filters to the packages no gold case matched. It computes neither itself and
-keeps only gold matching and recovery.
+the condition grounding, copied as is, the findings inventory, which it
+filters to the packages no gold case matched (each with its per-tool
+executions and comparison), and the model attempt counts of every package,
+which become run.json's ``model_tool_attempt``. It computes none of them
+itself (for an ``asago-orch-evaluate-v1`` document, ``current_findings``
+re-reads the execution per tool) and keeps only gold matching and recovery.
+The matched packages' execution lane is score's own read of the execute
+stage.
 
 With a ``judge`` setting, reply probes for response oracles go to the
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
@@ -50,8 +55,7 @@ from asago_orch.reporting import (
 from asago_orch.run.adapt import author_packages
 from asago_orch.run.evaluate import (
     EVALUATE_FILENAME,
-    INVENTORY_KEY,
-    MODEL_ATTEMPT_KEY,
+    current_findings,
     load_evaluation,
 )
 from asago_orch.run.probe_stage import (
@@ -295,6 +299,7 @@ class ScoreRunner(StageDefaults):
 
         inputs_dirs = _input_dirs(ledger, stage.id)
         evaluation = _evaluation(ledger, stage.id)
+        findings, model_attempt = current_findings(evaluation, inputs_dirs)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
         if self.scenarios:
@@ -339,7 +344,7 @@ class ScoreRunner(StageDefaults):
                 inputs_dirs["author"],
             ),
             session_path=settings.gold.session_path,
-            findings_inventory=evaluation[INVENTORY_KEY],
+            findings_inventory=findings,
             stage_digests={
                 stage_id: (output_digest(path) or {}).get("tree_sha256")
                 for stage_id, path in inputs_dirs.items()
@@ -385,7 +390,7 @@ class ScoreRunner(StageDefaults):
             )
         return StageResult(
             items=items,
-            observations=_observations(stage.id, settings.gold, score, evaluation),
+            observations=_observations(stage.id, settings.gold, score, model_attempt),
             warnings=warnings,
         )
 
@@ -495,11 +500,12 @@ def _observations(
     stage_id: str,
     gold: GoldSetSpec,
     score: Mapping[str, Any],
-    evaluation: Mapping[str, Any],
+    model_attempt: Mapping[str, Any],
 ) -> ObservationSet:
+    """Return the run observations; ``model_attempt`` is evaluate's counts."""
+
     observations = score["counts"]["observations"]
     source = f"stages/{stage_id}/output/{SCORE_FILENAME}"
-    model_attempt = evaluation[MODEL_ATTEMPT_KEY]
     return ObservationSet(
         authored_test_recovery={
             "source": source,

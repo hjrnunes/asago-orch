@@ -25,7 +25,7 @@ import yaml
 
 from asago_orch.beyond_gold.errors import ReportError
 from asago_orch.run.comparison import agreement, read_comparison
-from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_KEY
+from asago_orch.run.evaluate import EVALUATE_SCHEMAS, INVENTORY_KEY
 from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.run.tool_results import (
     ToolResult,
@@ -149,9 +149,9 @@ def _evaluated_entries(
     evaluation = read_json(evaluate_path)
     if (
         not isinstance(evaluation, Mapping)
-        or evaluation.get("schema") != EVALUATE_SCHEMA
+        or evaluation.get("schema") not in EVALUATE_SCHEMAS
     ):
-        raise ReportError(f"{name}: evaluate schema is not {EVALUATE_SCHEMA}")
+        raise ReportError(f"{name}: evaluate schema is not one of {EVALUATE_SCHEMAS}")
     target = _target(evaluation, name)
     entries = _evaluated(evaluation, name)
     if score_path.is_file():

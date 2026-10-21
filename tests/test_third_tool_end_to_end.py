@@ -71,7 +71,7 @@ from asago_orch.qualification import run_fresh_package_live as launcher
 from asago_orch.run import RunRecord
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.comparison import COMPARISON_FILENAME
-from asago_orch.run.evaluate import make_evaluate_runner
+from asago_orch.run.evaluate import load_evaluation, make_evaluate_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.execute_layout import read_manifest
 from asago_orch.run.score import SCORE_FILENAME, make_score_runner
@@ -771,6 +771,15 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
         for tool, result in changed_turn["results"].items()
     }
     assert changed["garak"] == changed["midojo"] != changed[FAKE_TOOL]
+
+    # Evaluate v2 carries every tool's execution and the same comparison.
+    evaluation = load_evaluation(run / "stages" / "evaluate" / "output")
+    assert evaluation["comparison"] == comparison
+    assert {p["scenario_id"]: p["comparison"] for p in evaluation["packages"]} == (
+        expected
+    )
+    # evaluate.json is written with sorted keys, so the tools compare as a set.
+    assert all(set(p["executions"]) == set(TOOLS) for p in evaluation["packages"])
 
     # Score v3 lists the three tools (score writes its keys sorted) and the
     # same comparisons.
