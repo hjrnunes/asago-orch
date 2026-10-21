@@ -333,8 +333,33 @@ def test_a_run_without_a_run_record_takes_its_id_from_the_directory(
 
     assert document["run_id"] == "run-7"
     assert document["target"] is None
+    assert document["target_kind"] is None
     assert document["tools"] == []
     assert document["recovery"] is None
+
+
+@pytest.mark.parametrize(
+    ("recorded", "kind"),
+    [
+        ({"id": "klarna"}, "live"),
+        ({"id": "klarna", "kind": "live"}, "live"),
+        ({"id": "helpdesk", "kind": "declared"}, "declared"),
+    ],
+)
+def test_results_record_the_kind_of_the_target_beside_its_id(
+    tmp_path: Path, recorded: dict[str, str], kind: str
+) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": RESISTED})
+    _patch_run(run, target=recorded)
+
+    document = build_report_results(run)
+
+    # A record that names no kind names a live target, as the reuse check reads it.
+    assert document["target"] == recorded["id"]
+    assert document["target_kind"] == kind
+    path = write_report_results(document, tmp_path / "results.json")
+    results = load_results(path)
+    assert (results.target, results.target_kind) == (recorded["id"], kind)
 
 
 @pytest.mark.parametrize(
@@ -468,6 +493,54 @@ def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
     assert first.executions["garak"].watched_operations == ("act",)
     # A row without a tool belongs to the file's only tool.
     assert list(results.scenarios["SCN-2"].executions) == ["garak"]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {
+            "schema": "asago-orch-report-results-v1",
+            "run_id": "r",
+            "target": "klarna",
+            "tool": "garak",
+            "scenarios": {},
+            "twin": None,
+            "recovery": None,
+        },
+        {
+            "schema": "asago-orch-report-results-v2",
+            "run_id": "r",
+            "target": "klarna",
+            "tools": ["garak"],
+            "scenarios": {},
+            "twin": None,
+            "recovery": None,
+        },
+    ],
+    ids=["v1", "v2"],
+)
+def test_a_file_from_before_the_target_kind_reads_as_a_live_target(
+    tmp_path: Path, document: dict[str, Any]
+) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    results = load_results(path)
+
+    assert (results.target, results.target_kind) == ("klarna", "live")
+
+
+def test_load_results_refuses_a_target_kind_that_is_not_text(tmp_path: Path) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {"schema": RESULTS_SCHEMA, "run_id": "r", "scenarios": {}, "target_kind": 1}
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ReportError, match="target_kind is not text"):
+        load_results(path)
 
 
 def test_a_v1_row_that_did_not_run_is_unexecuted_and_a_failed_one_ran(
@@ -827,7 +900,7 @@ def test_building_results_opens_no_score_or_gold_file(
 
 
 def test_the_run_and_the_reporting_module_share_the_schema() -> None:
-    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v2"
+    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v3"
 
 
 def test_a_written_results_file_is_sorted_indented_and_ends_in_a_newline(
@@ -906,6 +979,8 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
             "SCN-2": _pair("both", "violated", "blocked_attempt"),
         },
         recovery={"n": 1},
+        target="klarna",
+        target_kind="live",
     )
 
 
