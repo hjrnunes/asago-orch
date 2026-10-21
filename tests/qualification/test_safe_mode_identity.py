@@ -84,12 +84,15 @@ def _settings(tmp_path: Path, **overrides: Any) -> ExecuteSettings:
         "profiles_file": tmp_path / "profiles.yaml",
         "target_root": tmp_path / "target",
         "target_python": tmp_path / "target" / "python",
-        "tool_settings": ToolSettings(
-            tool="garak",
-            python=tmp_path / "garak" / "python",
-            checkout=tmp_path / "garak" / "checkout",
-            revision="0" * 40,
-        ),
+        "tools": ("garak",),
+        "tool_settings": {
+            "garak": ToolSettings(
+                tool="garak",
+                python=tmp_path / "garak" / "python",
+                checkout=tmp_path / "garak" / "checkout",
+                revision="0" * 40,
+            )
+        },
         "item_timeout_s": 30.0,
         "safe_gateway_port": 8321,
         "gateway_config_name": "ogx-config.yaml",

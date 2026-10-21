@@ -18,6 +18,12 @@ revision or dirty flag differs from the one in ``baseline.json``, since the
 consumer's adapter, not orch, may then explain a change; the exit code does
 not depend on the warning.
 
+Both execute layouts are read. A run whose execute output holds
+``manifest.json`` keeps each Garak package in ``output/garak/<SCN>/``; an older
+run keeps it in ``output/<SCN>/``. A baseline key is always the old-layout
+path (``<run>/stages/execute/output/<SCN>``), so a package that moved to the
+per-tool layout is compared with the digest recorded before it moved.
+
 Runs are immutable records: each package is copied into a temporary
 directory and the copy is parsed, so nothing is written under ``--runs``.
 A package today's adapter cannot parse (an older bundle format) is recorded
@@ -46,6 +52,11 @@ sys.path.insert(0, str(ROOT / "src"))
 from asago_orch.config import load_config  # noqa: E402
 from asago_orch.qualification.child_protocol import write_private_json  # noqa: E402
 from asago_orch.qualification.garak_entry import GarakEntry  # noqa: E402
+from asago_orch.run.execute_layout import (  # noqa: E402
+    MANIFEST_FILENAME,
+    item_dir,
+    read_manifest,
+)
 from asago_orch.run.execution_receipt import compose  # noqa: E402
 
 TOOL = "garak"
@@ -89,10 +100,39 @@ def find_packages(runs: Path) -> list[Path]:
         output = run / OUTPUT
         if run.name == "legacy" or not output.is_dir():
             continue
-        for package in sorted(output.iterdir()):
+        for package in _output_packages(output):
             if is_replayable(package):
                 found.append(package)
     return found
+
+
+def _output_packages(output: Path) -> list[Path]:
+    """Return the Garak package directories of one execute output, either layout."""
+
+    manifest = read_manifest(output)
+    if manifest is None:
+        return sorted(output.iterdir())
+    if TOOL not in manifest["tools"]:
+        return []
+    return [item_dir(output, TOOL, scenario) for scenario in manifest["scenarios"]]
+
+
+def package_key(runs: Path, package: Path) -> str:
+    """Return the baseline key of a package: its old-layout path under ``runs``."""
+
+    output = package.parent.parent
+    if package.parent.name == TOOL and (output / MANIFEST_FILENAME).is_file():
+        package = output / package.name
+    return package.relative_to(runs).as_posix()
+
+
+def package_at(runs: Path, key: str) -> Path:
+    """Return where the package of a baseline key is now, in either layout."""
+
+    old = runs / key
+    if (old.parent / MANIFEST_FILENAME).is_file():
+        return item_dir(old.parent, TOOL, old.name)
+    return old
 
 
 def is_replayable(package: Path) -> bool:
@@ -163,7 +203,7 @@ def replay_all(
     """Replay each key's package; None marks a package no longer replayable."""
 
     def one(key: str) -> dict[str, Any] | None:
-        package = runs / key
+        package = package_at(runs, key)
         return (
             replay_package(package, key, configured) if is_replayable(package) else None
         )
@@ -228,7 +268,7 @@ def record(args: argparse.Namespace) -> int:
     configured = load_configured(args.config)
     runs = args.runs.resolve()
     packages = find_packages(runs)
-    keys = [package.relative_to(runs).as_posix() for package in packages]
+    keys = [package_key(runs, package) for package in packages]
     lines = [line for line in replay_all(runs, keys, configured, args.jobs) if line]
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / BASELINE_LINES).write_text(

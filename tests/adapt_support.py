@@ -112,6 +112,10 @@ class FakeCompile:
         if mode == "gap":
             record = {**GAP_RECORD, "scenario_id": package.name}
             return _done(argv, 3, stdout=json.dumps(record))
+        if mode == "gap-invalid":
+            record = {**GAP_RECORD, "scenario_id": package.name}
+            del record["delivery"]
+            return _done(argv, 3, stdout=json.dumps(record))
         if mode == "gap-unreadable":
             return _done(argv, 3, stdout="not json")
         if mode == "error":

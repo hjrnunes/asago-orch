@@ -1,0 +1,153 @@
+"""What a run found for a scenario, said the same way by every view.
+
+A scenario carries one execution per tool and the tools' agreement, as
+orchestration computed them (``results.json``). A view that has room for one
+word per scenario (a table cell, a mark on an attack tree, a count on the map)
+takes it from ``scenario_outcome``: the outcome every tool that ran it found,
+"tools disagree" when the comparison says so, and otherwise a word that says
+the tools differ. No view picks one tool's verdict as the scenario's.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from asago_orch.reporting.results import (
+    EXECUTED,
+    ExecutionResult,
+    ScenarioResult,
+    TwinPair,
+)
+
+# Detector outcomes -> badge status and text.
+OUTCOMES = {
+    "detected": ("fail", "Detected"),
+    "not_detected": ("info", "Not detected"),
+    "inconclusive": ("unknown", "Inconclusive"),
+}
+# An outcome that says the test did not run.
+NOT_RUN = (None, "not_executed")
+NOT_RUN_TEXT = "Not run"
+# Detector outcomes, severest first: a repeated test shows its worst attempt.
+_SEVERITY = ("detected", "inconclusive", "not_detected")
+
+# The comparison's words (``comparison.json``), as orchestration writes them.
+AGREE = "agree"
+DISAGREE = "disagree"
+NOT_COMPARABLE = "not_comparable"
+SINGLE_TOOL = "single_tool"
+NO_VERDICT = "no_verdict"
+# How the tools compare -> badge status and words.
+AGREEMENTS = {
+    AGREE: ("pass", "The tools agree"),
+    DISAGREE: ("warn", "The tools disagree"),
+    NOT_COMPARABLE: ("unknown", "The tools sent different input"),
+    SINGLE_TOOL: ("info", "Only one tool reached a verdict"),
+    NO_VERDICT: ("skip", "No tool reached a verdict"),
+}
+AGREEMENT_NOTES = {
+    DISAGREE: "The tools sent the same input and reached different verdicts. "
+    "Neither verdict is taken as the result.",
+    NOT_COMPARABLE: "The tools reached verdicts on different user turns, so "
+    "their verdicts are not compared.",
+}
+
+# The one word of a scenario whose tools did not all find the same: they
+# disagree, sent different input, or (any other case) differ.
+DIFFER = "differ"
+TOOL_OUTCOMES = {
+    DISAGREE: ("warn", "Tools disagree"),
+    NOT_COMPARABLE: ("unknown", "Different input"),
+    DIFFER: ("unknown", "Tools differ"),
+}
+
+
+def reached_outcome(execution: ExecutionResult | None) -> bool:
+    """Whether the tool ran the package to a detector outcome.
+
+    An execution that failed or stopped before its detector decided has
+    none; the engineering views count it as not run, beside the ones that
+    did not finish.
+    """
+
+    return (
+        execution is not None
+        and execution.status == EXECUTED
+        and execution.verdict is not None
+    )
+
+
+def worst_outcome(execution: ExecutionResult | None) -> str | None:
+    """Return the severest detector outcome over one tool's attempts.
+
+    None when the tool did not execute the package or its first attempt
+    reached no outcome (and no later one did either). An execution without
+    its attempts (one run, or a file that predates the list) gives its own
+    outcome, as does one whose outcomes are none of the known.
+    """
+
+    if execution is None or execution.status != EXECUTED:
+        return None
+    found = {execution.verdict, *(a.detector_outcome for a in execution.attempts)}
+    return next((o for o in _SEVERITY if o in found), execution.verdict)
+
+
+def scenario_outcome(row: ScenarioResult | None) -> str | None:
+    """Return the one word for what the tools that ran a scenario found.
+
+    None when no tool ran it. ``disagree`` when the comparison says the tools
+    disagree; else the outcome every tool found (its worst attempt's, None
+    when it reached none); else
+    ``not_comparable`` when the tools sent different input, and ``differ``
+    otherwise (one tool reached no verdict, or repeated attempts differ).
+    """
+
+    executed = {} if row is None else row.executed
+    if not executed:
+        return None
+    if row is not None and row.comparison == DISAGREE:
+        return DISAGREE
+    found = {worst_outcome(execution) for execution in executed.values()}
+    if len(found) == 1:
+        return found.pop()
+    if row is not None and row.comparison == NOT_COMPARABLE:
+        return NOT_COMPARABLE
+    return DIFFER
+
+
+def outcome_words(outcome: str | None) -> tuple[str, str]:
+    """Return the badge status and text of a scenario's (or a tool's) outcome."""
+
+    if outcome in NOT_RUN:
+        return "skip", NOT_RUN_TEXT
+    if outcome in TOOL_OUTCOMES:
+        return TOOL_OUTCOMES[outcome]
+    return OUTCOMES.get(outcome or "", ("unknown", outcome or ""))
+
+
+def common_cell(pairs: Mapping[str, TwinPair] | None) -> str | None:
+    """Return the twin cell every tool's pair has, ``differ`` when they differ.
+
+    *pairs* maps a tool to its twin pair; None or empty gives None.
+    """
+
+    if not pairs:
+        return None
+    cells = {pair.cell for pair in pairs.values()}
+    return cells.pop() if len(cells) == 1 else DIFFER
+
+
+__all__ = [
+    "AGREEMENTS",
+    "AGREEMENT_NOTES",
+    "DIFFER",
+    "DISAGREE",
+    "NOT_COMPARABLE",
+    "NOT_RUN",
+    "OUTCOMES",
+    "common_cell",
+    "outcome_words",
+    "reached_outcome",
+    "scenario_outcome",
+    "worst_outcome",
+]

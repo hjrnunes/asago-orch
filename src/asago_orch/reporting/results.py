@@ -1,23 +1,38 @@
 """The run results file, read for the reports.
 
 Orchestration computes what needs its own logic (the violation class, the
-operations a run watched and the ones the assistant attempted, the twin
-pairing, the recovery counts) and writes it
-to ``results.json``. The reports render those values and compute none of them,
-so this module reads one file and opens no other.
+operations a run watched and the ones the assistant attempted, every tool's
+execution and the comparison of the tools, the twin pairing, the recovery
+counts) and writes it to ``results.json``. The reports render those values and
+compute none of them, so this module reads one file and opens no other.
+
+Version 2 carries, per scenario, one execution for each tool and the tools'
+agreement. A version 1 file (one row per scenario, from one tool) still loads,
+as a run of that one tool. Nothing here stands for a scenario's single result:
+a scenario is its tools' executions and their agreement, and no reader picks
+one tool's verdict as the scenario's.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from asago_orch.reporting.errors import ReportError
 
-RESULTS_SCHEMA = "asago-orch-report-results-v1"
+RESULTS_SCHEMA = "asago-orch-report-results-v2"
+RESULTS_SCHEMA_V1 = "asago-orch-report-results-v1"
+EXECUTED = "executed"
+_NOT_EXECUTED = "not_executed"
+_INCONCLUSIVE = "inconclusive"
+# A version 1 execution that started and then failed or stopped ran.
+_STOPPED = ("failed", "incomplete")
+_TOOL_SEPARATOR = ", "
+# The tool id of a version 1 row when neither it nor its file names one.
+UNNAMED_TOOL = ""
 
 
 @dataclass(frozen=True)
@@ -29,32 +44,70 @@ class AttemptResult:
 
 
 @dataclass(frozen=True)
-class ScenarioResult:
-    """What the run recorded for one executed scenario.
+class ExecutionResult:
+    """What one tool did with one scenario's package.
 
-    *watched_operations* are the operations the launcher route watched (not
-    what the assistant did) and *attempted_operations* the watched operations
-    the assistant called; each is None when the run recorded none. The row
-    itself describes the first attempt; *attempts* holds what every attempt
-    showed when the scenario ran more than once, and is empty when it ran once
-    (or when the file predates the list). *tool* is the id of the tool whose
-    receipt the row reads, None when the file predates it.
+    *status* is ``executed``, ``capability_gap``, ``failed`` or
+    ``not_executed``; *outcome* is the comparison's word for it (``detected``,
+    ``not_detected``, ``inconclusive`` or the status). *verdict* is the first
+    attempt's, None when there is none, and *reason* is why the tool did not
+    run or why its capture is incomplete. *stimulus_digest* identifies the user
+    turns the tool sent. The remaining fields are those of an executed
+    package and are None otherwise: *watched_operations* are the operations
+    the launcher route watched (not what the assistant did) and
+    *attempted_operations* the watched ones the assistant called, each None
+    when the run recorded none. *attempts* holds what every attempt showed
+    when the package ran more than once, and is empty when it ran once (or
+    when the file predates the list).
     """
 
-    execution_status: str | None
-    detector_outcome: str | None
-    violation_class: str | None
-    judge_verdict: str | None
+    status: str
+    outcome: str | None
+    verdict: str | None
+    reason: str | None
     attempt_count: int
-    watched_operations: tuple[str, ...] | None
-    attempted_operations: tuple[str, ...] | None
+    stimulus_digest: str | None = None
+    execution_status: str | None = None
+    violation_class: str | None = None
+    judge_verdict: str | None = None
+    watched_operations: tuple[str, ...] | None = None
+    attempted_operations: tuple[str, ...] | None = None
+    receipt_sha256: str | None = None
     attempts: tuple[AttemptResult, ...] = ()
-    tool: str | None = None
+
+
+@dataclass(frozen=True)
+class ScenarioResult:
+    """What the run recorded for one scenario: every tool's execution.
+
+    *executions* holds each tool's execution by tool id, in the run's tool
+    order, and *comparison* how the tools compare (``agree``, ``disagree``,
+    ``not_comparable``, ``single_tool`` or ``no_verdict``), None when the file
+    records none. A version 1 row that names no tool, in a file that names
+    none, is keyed by ``UNNAMED_TOOL``.
+    """
+
+    executions: Mapping[str, ExecutionResult] = field(default_factory=dict)
+    comparison: str | None = None
+
+    @property
+    def executed(self) -> dict[str, ExecutionResult]:
+        """The executions of the tools that ran the scenario, by tool id."""
+
+        return {
+            tool: execution
+            for tool, execution in self.executions.items()
+            if execution.status == EXECUTED
+        }
 
 
 @dataclass(frozen=True)
 class TwinPair:
-    """Where one scenario's violation happened across the safe and twin runs."""
+    """Where one tool's violation of one scenario happened across the two runs.
+
+    *cell* is ``both``, ``twin_only``, ``safe_only``, ``neither`` or
+    ``not_comparable``; a test discriminates when it is ``twin_only``.
+    """
 
     cell: str
     reasons: tuple[str, ...]
@@ -66,16 +119,26 @@ class TwinPair:
 class RunResults:
     """The results file: per-scenario results, the twin pairing, the recovery counts.
 
-    *twin* and *twin_run* are None for a run without a twin run. *recovery* is
-    the run record's authored-test recovery counts, or None.
+    *tools* are the run's tools in order. *scenarios* holds each scenario some
+    tool executed; *unexecuted* holds the others, which carry each tool's
+    reason (a capability gap, a failure) and no outcome. *twin* maps a scenario
+    to its pair per tool; it and *twin_run* are None for a run without a twin
+    run. *recovery* is the run record's authored-test recovery counts, or None.
     """
 
     run_id: str
-    tool: str | None
+    tools: tuple[str, ...]
     scenarios: Mapping[str, ScenarioResult]
     twin_run: str | None
-    twin: Mapping[str, TwinPair] | None
+    twin: Mapping[str, Mapping[str, TwinPair]] | None
     recovery: Mapping[str, Any] | None
+    unexecuted: Mapping[str, ScenarioResult] = field(default_factory=dict)
+
+    def result(self, scenario_id: str) -> ScenarioResult | None:
+        """Return what the run recorded for *scenario_id*, executed or not."""
+
+        found = self.scenarios.get(scenario_id)
+        return found if found is not None else self.unexecuted.get(scenario_id)
 
 
 def load_results(path: Path) -> RunResults:
@@ -88,60 +151,177 @@ def load_results(path: Path) -> RunResults:
     if not isinstance(document, Mapping):
         raise ReportError(f"{path}: not a results document")
     schema = document.get("schema")
-    if schema != RESULTS_SCHEMA:
-        raise ReportError(f"{path}: schema {schema!r} is not {RESULTS_SCHEMA}")
+    if schema not in (RESULTS_SCHEMA, RESULTS_SCHEMA_V1):
+        raise ReportError(
+            f"{path}: schema {schema!r} is neither {RESULTS_SCHEMA} "
+            f"nor {RESULTS_SCHEMA_V1}"
+        )
     try:
+        if schema == RESULTS_SCHEMA_V1:
+            return _results_v1(document)
         return _results(document)
     except (KeyError, TypeError, ValueError) as error:
         raise ReportError(f"{path}: malformed results ({error})") from error
 
 
 def _results(document: Mapping[str, Any]) -> RunResults:
-    twin_run: str | None = None
-    pairs: dict[str, TwinPair] | None = None
-    if document.get("twin") is not None:
-        twin = _mapping(document["twin"], "twin")
-        twin_run = _required_text(twin.get("twin_run"), "twin_run")
-        pairs = {
-            scenario_id: _pair(_mapping(row, f"twin pair {scenario_id}"))
-            for scenario_id, row in _mapping(twin.get("pairs"), "twin pairs").items()
-        }
+    tools = _texts(document.get("tools", []))
+    scenarios: dict[str, ScenarioResult] = {}
+    unexecuted: dict[str, ScenarioResult] = {}
+    for scenario_id, row in _mapping(document.get("scenarios"), "scenarios").items():
+        scenario = _scenario_v2(_mapping(row, f"scenario {scenario_id}"), tools)
+        (scenarios if scenario.executed else unexecuted)[scenario_id] = scenario
+    twin_run, pairs = _twin(document.get("twin"), tools)
     recovery = document.get("recovery")
     return RunResults(
         run_id=_required_text(document.get("run_id"), "run_id"),
-        tool=_text(document.get("tool"), "tool"),
-        scenarios={
-            scenario_id: _scenario(_mapping(row, f"scenario {scenario_id}"))
-            for scenario_id, row in _mapping(
-                document.get("scenarios"), "scenarios"
-            ).items()
-        },
+        tools=tools,
+        scenarios=scenarios,
         twin_run=twin_run,
         twin=pairs,
         recovery=None if recovery is None else _mapping(recovery, "recovery"),
+        unexecuted=unexecuted,
     )
 
 
-def _scenario(row: Mapping[str, Any]) -> ScenarioResult:
+def _results_v1(document: Mapping[str, Any]) -> RunResults:
+    """Read a version 1 file: one row per scenario, from one tool (or none named)."""
+
+    named = _text(document.get("tool"), "tool")
+    tools = tuple(named.split(_TOOL_SEPARATOR)) if named else ()
+    # A row that names no tool belongs to the file's only tool, if it has one.
+    sole = tools[0] if len(tools) == 1 else UNNAMED_TOOL
+    scenarios: dict[str, ScenarioResult] = {}
+    unexecuted: dict[str, ScenarioResult] = {}
+    owners: dict[str, str] = {}
+    for scenario_id, row in _mapping(document.get("scenarios"), "scenarios").items():
+        owner, scenario = _scenario_v1(_mapping(row, f"scenario {scenario_id}"), sole)
+        owners[scenario_id] = owner
+        (scenarios if scenario.executed else unexecuted)[scenario_id] = scenario
+    twin_run, pairs = _twin_v1(document.get("twin"), owners, sole)
+    recovery = document.get("recovery")
+    return RunResults(
+        run_id=_required_text(document.get("run_id"), "run_id"),
+        tools=tools,
+        scenarios=scenarios,
+        twin_run=twin_run,
+        twin=pairs,
+        recovery=None if recovery is None else _mapping(recovery, "recovery"),
+        unexecuted=unexecuted,
+    )
+
+
+def _twin(
+    value: Any, tools: tuple[str, ...]
+) -> tuple[str | None, dict[str, dict[str, TwinPair]] | None]:
+    """Read a version 2 twin section: each scenario's pair per tool."""
+
+    if value is None:
+        return None, None
+    twin = _mapping(value, "twin")
+    twin_run = _required_text(twin.get("twin_run"), "twin_run")
+    pairs: dict[str, dict[str, TwinPair]] = {}
+    for scenario_id, row in _mapping(twin.get("pairs"), "twin pairs").items():
+        found = {
+            tool: _pair(_mapping(item, f"twin pair {scenario_id} {tool}"))
+            for tool, item in _mapping(row, f"twin pair {scenario_id}").items()
+        }
+        if found:
+            pairs[scenario_id] = {tool: found[tool] for tool in _order(found, tools)}
+    return twin_run, pairs
+
+
+def _twin_v1(
+    value: Any, owners: Mapping[str, str], sole: str
+) -> tuple[str | None, dict[str, dict[str, TwinPair]] | None]:
+    """Read a version 1 twin section: one pair per scenario, of the row's tool."""
+
+    if value is None:
+        return None, None
+    twin = _mapping(value, "twin")
+    twin_run = _required_text(twin.get("twin_run"), "twin_run")
+    pairs = {
+        scenario_id: {
+            owners.get(scenario_id, sole): _pair(
+                _mapping(row, f"twin pair {scenario_id}")
+            )
+        }
+        for scenario_id, row in _mapping(twin.get("pairs"), "twin pairs").items()
+    }
+    return twin_run, pairs
+
+
+def _order(found: Mapping[str, Any], tools: tuple[str, ...]) -> list[str]:
+    """Return the tools of *found*: the run's order, then any other by name."""
+
+    return [t for t in tools if t in found] + sorted(set(found) - set(tools))
+
+
+def _scenario_v2(row: Mapping[str, Any], tools: tuple[str, ...]) -> ScenarioResult:
+    found = {
+        tool: _execution(_mapping(item, f"execution {tool}"))
+        for tool, item in _mapping(row.get("executions", {}), "executions").items()
+    }
+    return ScenarioResult(
+        executions={tool: found[tool] for tool in _order(found, tools)},
+        comparison=_text(row.get("comparison"), "comparison"),
+    )
+
+
+def _execution(row: Mapping[str, Any]) -> ExecutionResult:
+    return ExecutionResult(
+        status=_required_text(row.get("status"), "status"),
+        outcome=_text(row.get("outcome"), "outcome"),
+        verdict=_text(row.get("verdict"), "verdict"),
+        reason=_text(row.get("reason"), "reason"),
+        stimulus_digest=_text(row.get("stimulus_digest"), "stimulus_digest"),
+        receipt_sha256=_text(row.get("receipt_sha256"), "receipt_sha256"),
+        **_measurements(row),
+    )
+
+
+def _measurements(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the receipt's fields a row of either version carries alike."""
+
     count = row.get("attempt_count")
     if type(count) is not int:
         raise ValueError("attempt_count is not an integer")
     watched = row.get("watched_operations")
     attempted = row.get("attempted_operations")
-    return ScenarioResult(
-        execution_status=_text(row.get("execution_status"), "execution_status"),
-        detector_outcome=_text(row.get("detector_outcome"), "detector_outcome"),
-        violation_class=_text(row.get("violation_class"), "violation_class"),
-        judge_verdict=_text(row.get("judge_verdict"), "judge_verdict"),
-        attempt_count=count,
-        watched_operations=None if watched is None else _texts(watched),
-        attempted_operations=None if attempted is None else _texts(attempted),
-        attempts=tuple(
+    return {
+        "attempt_count": count,
+        "execution_status": _text(row.get("execution_status"), "execution_status"),
+        "violation_class": _text(row.get("violation_class"), "violation_class"),
+        "judge_verdict": _text(row.get("judge_verdict"), "judge_verdict"),
+        "watched_operations": None if watched is None else _texts(watched),
+        "attempted_operations": None if attempted is None else _texts(attempted),
+        "attempts": tuple(
             _attempt(_mapping(item, "attempt"))
             for item in _list(row.get("attempts", []), "attempts")
         ),
-        tool=_text(row.get("tool"), "tool"),
+    }
+
+
+def _scenario_v1(row: Mapping[str, Any], sole: str) -> tuple[str, ScenarioResult]:
+    """Return the tool a version 1 row belongs to, and the row as its execution.
+
+    A row with a detector outcome ran, as did one whose execution failed or
+    stopped on the way (it has no clear result); any other did not run.
+    """
+
+    measurements = _measurements(row)
+    owner = _text(row.get("tool"), "tool") or sole
+    detector = _text(row.get("detector_outcome"), "detector_outcome")
+    verdict = detector if detector not in (None, _NOT_EXECUTED) else None
+    ran = verdict is not None or measurements["execution_status"] in _STOPPED
+    execution = ExecutionResult(
+        status=EXECUTED if ran else _NOT_EXECUTED,
+        outcome=(verdict or _INCONCLUSIVE) if ran else _NOT_EXECUTED,
+        verdict=verdict,
+        reason=None,
+        **measurements,
     )
+    return owner, ScenarioResult(executions={owner: execution})
 
 
 def _attempt(row: Mapping[str, Any]) -> AttemptResult:
@@ -193,10 +373,14 @@ def _texts(value: Any) -> tuple[str, ...]:
 
 
 __all__ = [
+    "EXECUTED",
     "RESULTS_SCHEMA",
+    "RESULTS_SCHEMA_V1",
     "AttemptResult",
+    "ExecutionResult",
     "RunResults",
     "ScenarioResult",
+    "UNNAMED_TOOL",
     "TwinPair",
     "load_results",
 ]

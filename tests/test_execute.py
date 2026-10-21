@@ -209,7 +209,7 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
     target = config.repository("target")
     garak = config.tools["garak"]
     package = (ledger.stage_output_dir("author") / "SCN-011").resolve()
-    run_dir = (ledger.stage_output_dir("execute") / "SCN-011").resolve()
+    run_dir = (ledger.stage_output_dir("execute") / "garak" / "SCN-011").resolve()
     assert calls == [
         (
             str(orch.interpreter),
@@ -263,7 +263,9 @@ def test_execute_runs_sorted_packages_and_ignores_other_entries(
 
     packages = [Path(argv[argv.index("--package") + 1]).name for argv in calls]
     assert packages == ["SCN-003", "SCN-011", "SCN-020"]
-    assert [item["id"] for item in ledger.stage("execute").items] == packages
+    assert [item["id"] for item in ledger.stage("execute").items] == [
+        f"garak/{package}" for package in packages
+    ]
 
 
 def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
@@ -306,15 +308,24 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
         )
     )
     assert summary["target"] == "klarna"
+    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    assert summary["tools"] == ["garak"]
     assert summary["counts"] == {
         "packages": 2,
+        "items": 2,
         "executed": 2,
         "failed": 0,
         "execution_status": {"completed": 1, "incomplete": 1},
         "detector_outcome": {"detected": 1, "inconclusive": 1},
     }
+    assert summary["counts_by_tool"] == {
+        "garak": {k: v for k, v in summary["counts"].items() if k != "packages"}
+    }
     assert summary["failed_ids"] == []
-    assert [item["id"] for item in summary["items"]] == ["SCN-001", "SCN-002"]
+    assert [item["id"] for item in summary["items"]] == [
+        "garak/SCN-001",
+        "garak/SCN-002",
+    ]
 
 
 def test_execute_writes_a_valid_execution_receipt_beside_each_receipt(
@@ -339,7 +350,7 @@ def test_execute_writes_a_valid_execution_receipt_beside_each_receipt(
         config, ledger, ("SCN-001", "SCN-002", "SCN-003"), calls, behaviors
     ).execute()
 
-    output = ledger.stage_output_dir("execute")
+    output = ledger.stage_output_dir("execute") / "garak"
     written = json.loads(
         (output / "SCN-001" / EXECUTION_RECEIPT_FILENAME).read_text(encoding="utf-8")
     )
@@ -400,7 +411,7 @@ def test_execute_continues_after_preflight_rejection_and_crash(
     assert result.partial == ("execute",)
     assert len(calls) == 4
     record = ledger.stage("execute")
-    items = {item["id"]: item for item in record.items}
+    items = {item["id"].removeprefix("garak/"): item for item in record.items}
     assert items["SCN-001"]["executed"] is False
     assert items["SCN-001"]["preflight_reason"] == "capability_gap"
     assert items["SCN-001"]["failure_reason"] == "preflight rejected: capability_gap"
@@ -411,13 +422,14 @@ def test_execute_continues_after_preflight_rejection_and_crash(
     assert items["SCN-004"]["receipt_sha256"] is not None
 
     assert record.failure["kind"] == "item_failures"
-    assert record.failure["failed_ids"] == ["SCN-001", "SCN-002", "SCN-004"]
+    failed_ids = ["garak/SCN-001", "garak/SCN-002", "garak/SCN-004"]
+    assert record.failure["failed_ids"] == failed_ids
     assert record.failure_signature == {
         "kind": "item_failures",
         "failed_items": [
-            {"id": "SCN-001", "exit_code": 1},
-            {"id": "SCN-002", "exit_code": 2},
-            {"id": "SCN-004", "exit_code": 1},
+            {"id": "garak/SCN-001", "exit_code": 1},
+            {"id": "garak/SCN-002", "exit_code": 2},
+            {"id": "garak/SCN-004", "exit_code": 1},
         ],
     }
     summary = json.loads(
@@ -428,7 +440,7 @@ def test_execute_continues_after_preflight_rejection_and_crash(
     assert summary["counts"]["packages"] == 4
     assert summary["counts"]["executed"] == 1
     assert summary["counts"]["failed"] == 3
-    assert summary["failed_ids"] == ["SCN-001", "SCN-002", "SCN-004"]
+    assert summary["failed_ids"] == failed_ids
 
 
 def test_execute_treats_busy_port_receipt_as_preflight_failure(
@@ -647,7 +659,10 @@ def test_execute_with_every_package_failing_stays_failed(tmp_path: Path) -> None
     assert result.failed == ("execute",)
     assert result.partial == ()
     assert ledger.stage("execute").status == "failed"
-    assert ledger.stage("execute").failure["failed_ids"] == ["SCN-001", "SCN-002"]
+    assert ledger.stage("execute").failure["failed_ids"] == [
+        "garak/SCN-001",
+        "garak/SCN-002",
+    ]
     assert ledger.outcome == "failed"
 
 
@@ -720,7 +735,7 @@ def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> 
     ("garak", "message"),
     [
         (None, "unknown tool 'garak'"),
-        ("no-checkout", "tools.garak.checkout and tools.garak.interpreter"),
+        ("no-checkout", "execute requires tools.garak.checkout$"),
         ("no-revision", "execute requires tools.garak.revision"),
     ],
 )
@@ -769,7 +784,9 @@ def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) ->
         checkout=tmp_path / "midojo" / "checkout",
         revision="1" * 40,
     )
-    settings = dataclasses.replace(settings, tool_settings=midojo)
+    settings = dataclasses.replace(
+        settings, tools=("midojo",), tool_settings={"midojo": midojo}
+    )
 
     argv = runner.item_argv(settings, "pkg", "out", "tpl")
 
@@ -791,7 +808,9 @@ def test_a_midojo_item_judges_the_final_turn_by_default(tmp_path: Path) -> None:
         checkout=tmp_path / "midojo" / "checkout",
         revision="1" * 40,
     )
-    settings = dataclasses.replace(settings, tool_settings=midojo)
+    settings = dataclasses.replace(
+        settings, tools=("midojo",), tool_settings={"midojo": midojo}
+    )
 
     argv = runner.item_argv(settings, "pkg", "out", "tpl")
 
@@ -847,7 +866,9 @@ def test_execute_is_a_stage_runner(tmp_path: Path) -> None:
 
     assert isinstance(runner, StageRunner)
     assert runner.fingerprint_repositories == ("target",)
-    assert runner.plan_note == "runs once per author package directory (<SCN-ID>)"
+    assert runner.plan_note == (
+        "runs once per selected tool and author package (<tool>/<SCN-ID>)"
+    )
 
 
 def test_execute_returns_its_items_without_writing_the_record(tmp_path: Path) -> None:
@@ -860,7 +881,7 @@ def test_execute_returns_its_items_without_writing_the_record(tmp_path: Path) ->
 
     assert isinstance(result, StageResult)
     assert result.failure is None
-    assert [item["id"] for item in result.items] == ["SCN-001", "SCN-002"]
+    assert [item["id"] for item in result.items] == ["garak/SCN-001", "garak/SCN-002"]
     assert ledger.stage("execute").items == []
 
 
@@ -878,14 +899,16 @@ def test_execute_fails_with_every_item_and_the_failed_ones_named(
     result = caught.value.result
     failure = result.failure
     assert caught.value.interrupted is None
-    assert [item["id"] for item in result.items] == ["SCN-001", "SCN-002"]
+    assert [item["id"] for item in result.items] == ["garak/SCN-001", "garak/SCN-002"]
     assert failure.kind == "item_failures"
-    assert failure.detail == "stage 'execute' failed for items: SCN-002 (exit_code=2)"
-    assert failure.fields["failed_ids"] == ["SCN-002"]
+    assert failure.detail == (
+        "stage 'execute' failed for items: garak/SCN-002 (exit_code=2)"
+    )
+    assert failure.fields["failed_ids"] == ["garak/SCN-002"]
     assert failure.fields["failed_items"][0]["exit_code"] == 2
     assert failure.signature == {
         "kind": "item_failures",
-        "failed_items": [{"id": "SCN-002", "exit_code": 2}],
+        "failed_items": [{"id": "garak/SCN-002", "exit_code": 2}],
     }
     assert (ledger.stage_output_dir("execute") / SUMMARY_FILENAME).is_file()
 
@@ -911,7 +934,7 @@ def test_execute_keeps_the_finished_items_when_a_signal_interrupts_it(
 
     assert caught.value.interrupted is not None
     assert caught.value.result.failure is None
-    assert [item["id"] for item in caught.value.result.items] == ["SCN-001"]
+    assert [item["id"] for item in caught.value.result.items] == ["garak/SCN-001"]
 
 
 def test_execute_lets_an_unexpected_exception_propagate(tmp_path: Path) -> None:

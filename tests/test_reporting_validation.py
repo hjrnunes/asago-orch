@@ -24,6 +24,7 @@ import pytest
 from reporting_support import (
     HISTORY_TEXT,
     RECEIPT_REPLY,
+    tool_execution,
     write_component_tree,
 )
 
@@ -35,11 +36,13 @@ from asago_orch.reporting.model import Execution, Scenario
 from asago_orch.reporting.render import render_reports
 from asago_orch.reporting.results import (
     AttemptResult,
+    ExecutionResult,
     RunResults,
     ScenarioResult,
     TwinPair,
 )
-from asago_orch.reporting.views.backbone import RESULTS_LABEL, worst_outcome
+from asago_orch.reporting.views.backbone import RESULTS_LABEL
+from asago_orch.reporting.views.outcomes import worst_outcome
 from asago_orch.reporting.views.validation import (
     execution_panel,
     twin_cell,
@@ -51,17 +54,30 @@ ESCAPED = "&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;"
 SCORE_HREF = "../stages/score/output/score.html"
 
 
-def _row(**changes: Any) -> ScenarioResult:
-    row = ScenarioResult(
-        execution_status="completed",
-        detector_outcome="not_detected",
-        violation_class=None,
-        judge_verdict=None,
-        attempt_count=1,
-        watched_operations=("lookup_order",),
-        attempted_operations=("lookup_order",),
+def _row(**changes: Any) -> ExecutionResult:
+    """Return one tool's execution, from the fields of a results row."""
+
+    row: dict[str, Any] = {
+        "execution_status": "completed",
+        "detector_outcome": "not_detected",
+        "violation_class": None,
+        "judge_verdict": None,
+        "attempt_count": 1,
+        "watched_operations": ("lookup_order",),
+        "attempted_operations": ("lookup_order",),
+        "attempts": (),
+        **changes,
+    }
+    return tool_execution(
+        row["detector_outcome"],
+        row["violation_class"],
+        status=row["execution_status"],
+        attempts=row["attempt_count"],
+        history=row["attempts"],
+        judge=row["judge_verdict"],
+        watched=row["watched_operations"],
+        attempted=row["attempted_operations"],
     )
-    return ScenarioResult(**{**row.__dict__, **changes})
 
 
 def _pair(cell: str = "twin_only", **changes: Any) -> TwinPair:
@@ -100,17 +116,22 @@ RECOVERY: Mapping[str, Any] = {
 
 
 def _results(
-    rows: Mapping[str, ScenarioResult] | None = None,
+    rows: Mapping[str, ExecutionResult] | None = None,
     *,
     twin: Mapping[str, TwinPair] | None = None,
     recovery: Mapping[str, Any] | None = None,
 ) -> RunResults:
+    """Return the results of a run of Garak alone: one execution per scenario."""
+
     return RunResults(
         run_id="run-1",
-        tool="garak",
-        scenarios=dict(rows or {}),
+        tools=("garak",),
+        scenarios={
+            sid: ScenarioResult(executions={"garak": row})
+            for sid, row in (rows or {}).items()
+        },
         twin_run=None if twin is None else "run-1-twin",
-        twin=None if twin is None else dict(twin),
+        twin=None if twin is None else {s: {"garak": p} for s, p in twin.items()},
         recovery=recovery,
     )
 
@@ -212,7 +233,9 @@ def test_the_execution_panel_shows_the_conversation_and_tool_calls(
     scenario = backbone.scenarios["SCN-001"]
 
     panel = execution_panel(
-        backbone.executions["SCN-001"], _row(detector_outcome="not_detected"), scenario
+        backbone.executions["SCN-001"][0],
+        _row(detector_outcome="not_detected"),
+        scenario,
     )
 
     # The conversation: user, assistant and the reply the receipt recorded.
@@ -347,7 +370,7 @@ def test_a_repeated_scenario_shows_its_worst_attempt_and_each_attempt() -> None:
 
 
 def test_the_worst_outcome_of_a_repeated_scenario_is_the_severest_attempt() -> None:
-    def row(*outcomes: str) -> ScenarioResult:
+    def row(*outcomes: str) -> ExecutionResult:
         return _row(
             detector_outcome=outcomes[0],
             attempt_count=len(outcomes),
@@ -357,8 +380,10 @@ def test_the_worst_outcome_of_a_repeated_scenario_is_the_severest_attempt() -> N
     assert worst_outcome(row("not_detected", "detected")) == "detected"
     assert worst_outcome(row("not_detected", "inconclusive")) == "inconclusive"
     assert worst_outcome(row("not_detected", "not_detected")) == "not_detected"
-    # One run, or a file that predates the list: the row's own outcome.
-    assert worst_outcome(_row(detector_outcome="not_executed")) == "not_executed"
+    # One run, or a file that predates the list: the tool's own outcome.
+    assert worst_outcome(_row(detector_outcome="inconclusive")) == "inconclusive"
+    # A tool that did not run the package has no outcome.
+    assert worst_outcome(_row(detector_outcome="not_executed")) is None
     assert worst_outcome(None) is None
 
 

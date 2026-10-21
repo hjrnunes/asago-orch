@@ -48,6 +48,9 @@ PACKAGE_MANIFEST = "manifest.json"
 BUNDLE_FILE = "bundle.json"
 GAP_FILE = "capability-gap.json"
 RECEIPT_FILE = "execution-receipt.json"
+# Orch's execute manifest: present means the per-tool layout. Read as a file.
+EXECUTE_MANIFEST = "manifest.json"
+EXECUTE_MANIFEST_SCHEMA = "asago-orch-execute-manifest-v1"
 STAGE_SUMMARY = Path("report") / "stage-summary.json"
 ATTACK_FLOW_DIR = Path("report") / "attack-flow"
 NARRATIVES_FILE = "narratives.json"
@@ -420,19 +423,73 @@ def _template_directories(adapt: Path | None) -> Iterator[tuple[str, str, Path]]
 # --- executions ---------------------------------------------------------------------
 
 
-def read_executions(execute: Path | None) -> dict[str, Execution]:
-    """Read attempt 0 of each ``<SCN>/execution-receipt.json``.
+def read_executions(execute: Path | None) -> dict[str, tuple[Execution, ...]]:
+    """Read attempt 0 of each execution receipt: one execution per tool.
 
-    ``receipt.json`` beside it is orch's own record and stays closed.
+    The layout comes from ``manifest.json`` (``asago-orch-execute-manifest-v1``),
+    read as a plain file: with one, each item's
+    ``<tool>/<SCN>/execution-receipt.json`` in the manifest's order; without
+    one, the old layout's ``<SCN>/execution-receipt.json``. A manifest that
+    cannot be read gives no execution, never the old layout. ``receipt.json``
+    beside a receipt is orch's own record and stays closed, so a directory
+    holding only that gives none.
     """
 
-    executions: dict[str, Execution] = {}
+    if execute is None:
+        return {}
+    manifest_path = execute / EXECUTE_MANIFEST
+    if manifest_path.is_file():
+        return _manifest_executions(execute, manifest_path)
+    executions: dict[str, tuple[Execution, ...]] = {}
     for directory in _subdirectories(execute):
-        receipt = _mapping(_json(directory / RECEIPT_FILE))
-        attempts = _items(receipt.get("attempts"))
-        if attempts and isinstance(attempts[0], Mapping):
-            executions[directory.name] = _execution(directory.name, attempts[0])
+        execution = _receipt_execution(
+            directory / RECEIPT_FILE, directory.name, f"{directory.name}/{RECEIPT_FILE}"
+        )
+        if execution is not None:
+            executions[directory.name] = (execution,)
     return _ordered(executions)
+
+
+def _manifest_executions(
+    execute: Path, manifest_path: Path
+) -> dict[str, tuple[Execution, ...]]:
+    document = _json(manifest_path)
+    manifest = _mapping(document)
+    items = manifest.get("items")
+    if manifest.get("schema") != EXECUTE_MANIFEST_SCHEMA or not isinstance(items, list):
+        if document is not None:
+            _unreadable(manifest_path)
+        return {}
+    found: dict[str, list[Execution]] = {}
+    for raw in items:
+        item = _mapping(raw)
+        tool, scenario_id = _text(item.get("tool")), _text(item.get("scenario_id"))
+        if not tool or not scenario_id or "/" in tool or "/" in scenario_id:
+            continue
+        execution = _receipt_execution(
+            execute / tool / scenario_id / RECEIPT_FILE,
+            scenario_id,
+            f"{tool}/{scenario_id}/{RECEIPT_FILE}",
+        )
+        if execution is not None:
+            found.setdefault(scenario_id, []).append(execution)
+    return {sid: tuple(executions) for sid, executions in _ordered(found).items()}
+
+
+def _receipt_execution(path: Path, scenario_id: str, shown: str) -> Execution | None:
+    """Return attempt 0 of the receipt at *path*, or None without one.
+
+    *shown* is the receipt's path inside the execute output.
+    """
+
+    receipt = _mapping(_json(path))
+    attempts = _items(receipt.get("attempts"))
+    if not attempts or not isinstance(attempts[0], Mapping):
+        return None
+    tool = _text(_mapping(receipt.get("tool")).get("id"))
+    return dataclasses.replace(
+        _execution(scenario_id, attempts[0]), tool=tool or None, receipt=shown
+    )
 
 
 def _execution(scenario_id: str, attempt: Mapping[str, Any]) -> Execution:

@@ -224,12 +224,15 @@ def test_execute_passes_judge_turns_all_to_a_midojo_items_launcher(
     runner = make_execute_runner(config, config.use_case(USE_CASE))
     settings = dataclasses.replace(
         runner.settings(config.stage("execute")),
-        tool_settings=ToolSettings(
-            tool="midojo",
-            python=tmp_path / "midojo" / "python",
-            checkout=tmp_path / "midojo" / "checkout",
-            revision="1" * 40,
-        ),
+        tools=("midojo",),
+        tool_settings={
+            "midojo": ToolSettings(
+                tool="midojo",
+                python=tmp_path / "midojo" / "python",
+                checkout=tmp_path / "midojo" / "checkout",
+                revision="1" * 40,
+            )
+        },
     )
 
     argv = runner.item_argv(settings, "pkg", "out", "tpl")

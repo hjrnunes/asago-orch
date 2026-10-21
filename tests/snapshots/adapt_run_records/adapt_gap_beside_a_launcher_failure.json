@@ -253,7 +253,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
-          "execute": "96d714e366f0b9b6cfbfc4a05b824f939a2ec1d081be0c3c86633a0a7441f9bc",
+          "execute": "9a4fb4f337a288a6238efde7758c848eddfc0795d6217a1f5c2b105a1cf30108",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
@@ -299,11 +299,13 @@
         "stages/discover/output/execution-target-profile.json",
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
-        "stages/execute/items/A.log",
-        "stages/execute/items/C.log",
+        "stages/execute/items/garak-A.log",
+        "stages/execute/items/garak-C.log",
         "stages/execute/log.txt",
-        "stages/execute/output/A/execution-receipt.json",
-        "stages/execute/output/A/receipt.json",
+        "stages/execute/output/comparison.json",
+        "stages/execute/output/garak/A/execution-receipt.json",
+        "stages/execute/output/garak/A/receipt.json",
+        "stages/execute/output/manifest.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
@@ -416,37 +418,39 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "failure": {
-              "detail": "stage 'execute' failed for items: C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/C (exit_code=2)",
               "failed_ids": [
-                "C"
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=0 execution_status=completed detector_outcome=detected",
-                "B: capability_gap: a sequential history holds a non-user message",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: C (exit_code=2)"
+                "garak/A: exit_code=0 execution_status=completed detector_outcome=detected",
+                "garak/B: capability_gap: a sequential history holds a non-user message",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/C (exit_code=2)"
               ]
             },
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
-                "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "summary.json": "42327f543b13ca883994ba8ee38bca00daf79b06e09809ef0fadbaaa4a77f009"
+                "comparison.json": "9e894381c1cd5b7e89137b91ee29848f91269947ecca57ffed36285d7fda04a9",
+                "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "manifest.json": "75c9b1f7725aad54bed4b918fde9fc91eec142b8a652de939918d5e0d2fcdb0f",
+                "summary.json": "91d56c3ab1bfeeb82384ca21cb74ee66cf632cb439253ee7c5cafbaf88fd2b03"
               },
-              "tree_sha256": "96d714e366f0b9b6cfbfc4a05b824f939a2ec1d081be0c3c86633a0a7441f9bc"
+              "tree_sha256": "9a4fb4f337a288a6238efde7758c848eddfc0795d6217a1f5c2b105a1cf30108"
             },
             "stage_id": "execute",
             "status": "partial"
@@ -1091,13 +1095,13 @@
         },
         "execute": {
           "logs": {
-            "items/A.log": "fake launcher ok\n",
-            "items/C.log": "fake launcher crash\n",
-            "log.txt": "execute: 3 package(s) for target demo\nA: exit_code=0 execution_status=completed detector_outcome=detected\nB: capability_gap: a sequential history holds a non-user message\nC: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: C (exit_code=2)\n"
+            "items/garak-A.log": "fake launcher ok\n",
+            "items/garak-C.log": "fake launcher crash\n",
+            "log.txt": "execute: 3 package(s) for target demo\ngarak/A: exit_code=0 execution_status=completed detector_outcome=detected\ngarak/B: capability_gap: a sequential history holds a non-user message\ngarak/C: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: garak/C (exit_code=2)\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "counts": {
               "capability_gap": 1,
@@ -1109,31 +1113,31 @@
             "ended_at": "<time>",
             "exit_code": null,
             "failure": {
-              "detail": "stage 'execute' failed for items: C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/C (exit_code=2)",
               "failed_ids": [
-                "C"
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=0 execution_status=completed detector_outcome=detected",
-                "B: capability_gap: a sequential history holds a non-user message",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: C (exit_code=2)"
+                "garak/A: exit_code=0 execution_status=completed detector_outcome=detected",
+                "garak/B: capability_gap: a sequential history holds a non-user message",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/C (exit_code=2)"
               ]
             },
             "failure_signature": {
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "C"
+                  "id": "garak/C"
                 }
               ],
               "kind": "item_failures"
@@ -1200,7 +1204,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-1/stages/execute/output/A",
+                  "<ROOT>/runs/run-1/stages/execute/output/garak/A",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -1234,15 +1238,15 @@
                 "execution_status": "completed",
                 "exit_code": 0,
                 "failure_reason": null,
-                "id": "A",
+                "id": "garak/A",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-1/stages/execute/items/A.log",
+                "log_path": "<ROOT>/runs/run-1/stages/execute/items/garak-A.log",
                 "package_digest": "pkg-A",
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/A",
                 "preflight_reason": null,
                 "receipt_sha256": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/A",
+                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/garak/A",
                 "template_dir": "<ROOT>/runs/run-1/stages/adapt/output/garak/A",
                 "tool": "garak"
               },
@@ -1258,7 +1262,7 @@
                   "scenario_id": "B",
                   "tool": "garak"
                 },
-                "id": "B",
+                "id": "garak/B",
                 "kind": "capability_gap",
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/B",
                 "template_dir": "<ROOT>/runs/run-1/stages/adapt/output/garak/B",
@@ -1274,7 +1278,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-1/stages/execute/output/C",
+                  "<ROOT>/runs/run-1/stages/execute/output/garak/C",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -1306,15 +1310,15 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "C",
+                "id": "garak/C",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-1/stages/execute/items/C.log",
+                "log_path": "<ROOT>/runs/run-1/stages/execute/items/garak-C.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/C",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/C",
+                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/garak/C",
                 "template_dir": "<ROOT>/runs/run-1/stages/adapt/output/garak/C",
                 "tool": "garak"
               }
@@ -1324,11 +1328,13 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
-                "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "summary.json": "42327f543b13ca883994ba8ee38bca00daf79b06e09809ef0fadbaaa4a77f009"
+                "comparison.json": "9e894381c1cd5b7e89137b91ee29848f91269947ecca57ffed36285d7fda04a9",
+                "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "manifest.json": "75c9b1f7725aad54bed4b918fde9fc91eec142b8a652de939918d5e0d2fcdb0f",
+                "summary.json": "91d56c3ab1bfeeb82384ca21cb74ee66cf632cb439253ee7c5cafbaf88fd2b03"
               },
-              "tree_sha256": "96d714e366f0b9b6cfbfc4a05b824f939a2ec1d081be0c3c86633a0a7441f9bc"
+              "tree_sha256": "9a4fb4f337a288a6238efde7758c848eddfc0795d6217a1f5c2b105a1cf30108"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1477,11 +1483,13 @@
               {
                 "output_digest": {
                   "files": {
-                    "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
-                    "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                    "summary.json": "42327f543b13ca883994ba8ee38bca00daf79b06e09809ef0fadbaaa4a77f009"
+                    "comparison.json": "9e894381c1cd5b7e89137b91ee29848f91269947ecca57ffed36285d7fda04a9",
+                    "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                    "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                    "manifest.json": "75c9b1f7725aad54bed4b918fde9fc91eec142b8a652de939918d5e0d2fcdb0f",
+                    "summary.json": "91d56c3ab1bfeeb82384ca21cb74ee66cf632cb439253ee7c5cafbaf88fd2b03"
                   },
-                  "tree_sha256": "96d714e366f0b9b6cfbfc4a05b824f939a2ec1d081be0c3c86633a0a7441f9bc"
+                  "tree_sha256": "9a4fb4f337a288a6238efde7758c848eddfc0795d6217a1f5c2b105a1cf30108"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",

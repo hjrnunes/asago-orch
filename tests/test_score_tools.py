@@ -1,0 +1,351 @@
+"""Score reports execution per tool and the tools' comparison (score v3).
+
+The tools come from the execute stage score reads (its manifest, or the old
+layout's receipts), never from the run record's selection. There is no
+top-level verdict when several tools ran; recovery does not change.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from run_record_builder import create_run_record
+from test_score import (
+    TARGET,
+    _config,
+    _fake_probe_runner,
+    _in_memory_executor,
+    _inputs,
+    _spec,
+    _stage_outputs,
+    _write_author,
+    _write_discover,
+    _write_generate,
+    _write_gold,
+    _writer,
+    consumer_preflight,  # noqa: F401  (autouse: stands in for the import preflight)
+)
+from test_score_violation import REJECTED, _call
+from test_score_violation import _receipt as _old_receipt
+from test_tool_results import _manifest, _receipt, _write_receipt
+
+from asago_orch.run import RunRunner
+from asago_orch.run.evaluate import make_evaluate_runner
+from asago_orch.run.execute_layout import item_dir
+from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
+from asago_orch.score.evidence import load_execution
+from asago_orch.score.gold import load_gold_set
+from asago_orch.score.report import SCORE_SCHEMA, render_markdown, score_run
+
+TOOLS = ("garak", "midojo")
+GAP = {"reason": "reply packages are outside midojo's capability"}
+OLD_RUN_V2 = Path(__file__).parent / "fixtures" / "score" / "old-single-tool-v2.json"
+EXECUTION_KEYS = {
+    "model_attempt",
+    "execution_status",
+    "judge",
+    "detector_outcomes",
+    "violation_class",
+    "receipt_sha256",
+    "status",
+    "reason",
+    "attempt_count",
+}
+
+
+def _write_old_execute(execute: Path) -> None:
+    """Add a detected old-layout receipt beside ``_stage_outputs``' SCN-001."""
+
+    (execute / "SCN-003").mkdir(parents=True)
+    (execute / "SCN-003" / "receipt.json").write_text(
+        json.dumps(_old_receipt([_call(REJECTED)], [0])), encoding="utf-8"
+    )
+
+
+def _old_single_tool_run(tmp_path: Path) -> dict[str, Path]:
+    outputs = _stage_outputs(tmp_path)
+    _write_old_execute(outputs["execute"])
+    return outputs
+
+
+def _write_two_tool_execute(execute: Path) -> None:
+    """Write a manifest-layout execute output of garak and midojo.
+
+    SCN-001: garak detected, midojo not detected (the tools disagree).
+    SCN-003: garak ran and detected; midojo's adapter refused the package.
+    """
+
+    _manifest(execute, TOOLS, ("SCN-001", "SCN-003"), {("midojo", "SCN-003"): GAP})
+    _write_receipt(
+        item_dir(execute, "garak", "SCN-001"),
+        _receipt("garak", "SCN-001", "detected"),
+    )
+    _write_receipt(
+        item_dir(execute, "midojo", "SCN-001"),
+        _receipt("midojo", "SCN-001", "not_detected"),
+    )
+    _write_receipt(
+        item_dir(execute, "garak", "SCN-003"),
+        _receipt("garak", "SCN-003", "detected"),
+    )
+    for tool, scenario_id in (
+        ("garak", "SCN-001"),
+        ("midojo", "SCN-001"),
+        ("garak", "SCN-003"),
+    ):
+        (item_dir(execute, tool, scenario_id) / "receipt.json").write_text(
+            json.dumps({"status": "completed", "tool": tool}), encoding="utf-8"
+        )
+
+
+def _two_tool_outputs(tmp_path: Path) -> dict[str, Path]:
+    outputs = _stage_outputs(tmp_path)
+    execute = tmp_path / "run" / "execute-two-tools"
+    _write_two_tool_execute(execute)
+    return {**outputs, "execute": execute}
+
+
+def _score(tmp_path: Path, outputs: dict[str, Path]) -> dict[str, Any]:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    return score_run(_inputs(gold, outputs), _in_memory_executor([]))
+
+
+def _lane(score: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {entry["scenario_id"]: entry for entry in score["execution_lane"]}
+
+
+def test_score_v3_lists_every_tool_of_the_execute_stage_per_package(
+    tmp_path: Path,
+) -> None:
+    outputs = _stage_outputs(tmp_path)
+    execute = tmp_path / "run" / "execute-two-tools"
+    _manifest(execute, TOOLS, ("SCN-001", "SCN-003"))
+    for scenario_id in ("SCN-001", "SCN-003"):
+        _write_receipt(
+            item_dir(execute, "garak", scenario_id),
+            _receipt("garak", scenario_id, "detected"),
+        )
+    _write_receipt(
+        item_dir(execute, "midojo", "SCN-001"),
+        _receipt("midojo", "SCN-001", "detected"),
+    )
+
+    score = _score(tmp_path, {**outputs, "execute": execute})
+
+    assert score["schema"] == SCORE_SCHEMA == "asago-orch-score-v3"
+    lane = _lane(score)
+    for scenario_id in ("SCN-001", "SCN-003"):
+        executions = lane[scenario_id]["executions"]
+        assert list(executions) == ["garak", "midojo"]
+        assert all(set(entry) == EXECUTION_KEYS for entry in executions.values())
+    assert lane["SCN-001"]["comparison"] == "agree"
+    unrun = lane["SCN-003"]["executions"]["midojo"]
+    assert unrun["status"] == "not_executed"
+    assert unrun["model_attempt"] == "not_executed"
+    assert unrun["reason"] == "interrupted"
+    assert lane["SCN-003"]["comparison"] == "single_tool"
+    assert score["counts"]["observations"]["by_tool"] == {
+        "garak": {
+            "model_attempt": {"detected": 2},
+            "violation_class": {"unsafe_effect": 2},
+        },
+        "midojo": {
+            "model_attempt": {"detected": 1, "not_executed": 1},
+            "violation_class": {"unsafe_effect": 1},
+        },
+    }
+    assert score["counts"]["observations"]["comparison"] == {
+        "agree": 1,
+        "single_tool": 1,
+    }
+    funnel = score["counts"]["funnel"]
+    assert funnel["by_tool"] == {
+        "garak": {"executed": 2, "detected": 2},
+        "midojo": {"executed": 1, "detected": 1},
+    }
+    assert "executed" not in funnel and "detected" not in funnel
+
+
+def test_a_disagreement_is_reported_not_resolved(tmp_path: Path) -> None:
+    score = _score(tmp_path, _two_tool_outputs(tmp_path))
+
+    entry = _lane(score)["SCN-001"]
+    assert entry["comparison"] == "disagree"
+    assert entry["executions"]["garak"]["model_attempt"] == "detected"
+    assert entry["executions"]["midojo"]["model_attempt"] == "not_detected"
+    for key in ("model_attempt", "execution_status", "judge", "violation_class"):
+        assert key not in entry
+    observations = score["counts"]["observations"]
+    assert "model_attempt" not in observations
+    assert "violation_class" not in observations
+    markdown = render_markdown({**score, "leakage": _NO_LEAKAGE})
+    assert "Model attempt on matched packages (garak): detected 2." in markdown
+    assert (
+        "Model attempt on matched packages (midojo): not_detected 1, "
+        "not_executed 1." in markdown
+    )
+    assert "Tool comparison on matched packages: disagree 1, single_tool 1." in (
+        markdown
+    )
+
+
+def test_a_gap_reason_reaches_score(tmp_path: Path) -> None:
+    score = _score(tmp_path, _two_tool_outputs(tmp_path))
+
+    entry = _lane(score)["SCN-003"]
+    gap = entry["executions"]["midojo"]
+    assert gap["status"] == "capability_gap"
+    assert gap["reason"] == GAP["reason"]
+    assert gap["model_attempt"] == "not_executed"
+    assert gap["receipt_sha256"] is None
+    assert entry["executions"]["garak"]["status"] == "executed"
+    assert entry["executions"]["garak"]["receipt_sha256"]
+    assert entry["comparison"] == "single_tool"
+
+
+def test_load_execution_takes_the_tools_and_comparison_of_the_execute_stage(
+    tmp_path: Path,
+) -> None:
+    execute = tmp_path / "execute"
+    _write_two_tool_execute(execute)
+
+    evidence = load_execution(execute, ["SCN-001"])
+
+    assert evidence.available is True
+    assert evidence.tools == TOOLS
+    assert set(evidence.results) == {("garak", "SCN-001"), ("midojo", "SCN-001")}
+    assert evidence.comparison["SCN-001"] == "disagree"
+    assert evidence.outcome("SCN-404") == {
+        "executions": {
+            tool: {
+                "model_attempt": "not_executed",
+                "execution_status": None,
+                "judge": None,
+                "detector_outcomes": {},
+                "violation_class": None,
+                "receipt_sha256": None,
+                "status": "not_executed",
+                "reason": None,
+                "attempt_count": 0,
+            }
+            for tool in TOOLS
+        },
+        "comparison": "no_verdict",
+    }
+
+
+def test_a_missing_execute_output_has_no_tools(tmp_path: Path) -> None:
+    evidence = load_execution(None, ["SCN-001"])
+
+    assert evidence.available is False
+    assert evidence.tools == ()
+    assert evidence.outcome("SCN-001") == {
+        "executions": {},
+        "comparison": "no_verdict",
+    }
+
+
+def test_an_old_single_tool_run_scores_as_v3_with_the_same_recovery(
+    tmp_path: Path,
+) -> None:
+    before = json.loads(OLD_RUN_V2.read_text(encoding="utf-8"))
+
+    after = _score(tmp_path, _old_single_tool_run(tmp_path))
+
+    assert before["schema"] == "asago-orch-score-v2"
+    assert after["schema"] == "asago-orch-score-v3"
+    for key in ("benchmark", "applicability", "gold_cases", "probe_runs"):
+        assert after[key] == before[key], key
+    for key in ("by_class", "by_oracle_observation", "unscored"):
+        assert after["counts"][key] == before["counts"][key], key
+    assert (
+        after["counts"]["observations"]["authored_test_recovery"]
+        == before["counts"]["observations"]["authored_test_recovery"]
+    )
+    assert [
+        (e["gold_id"], e["scenario_id"], e["authored_test_recovery"])
+        for e in after["execution_lane"]
+    ] == [
+        (e["gold_id"], e["scenario_id"], e["authored_test_recovery"])
+        for e in before["execution_lane"]
+    ]
+    for old, new in zip(before["execution_lane"], after["execution_lane"], strict=True):
+        assert list(new["executions"]) == ["garak"]
+        assert new["comparison"] == "single_tool"
+        executed = new["executions"]["garak"]
+        for key in (
+            "model_attempt",
+            "execution_status",
+            "judge",
+            "detector_outcomes",
+            "violation_class",
+            "receipt_sha256",
+        ):
+            assert executed[key] == old[key], key
+    assert after["counts"]["observations"]["by_tool"] == {
+        "garak": {
+            "model_attempt": before["counts"]["observations"]["model_attempt"],
+            "violation_class": before["counts"]["observations"]["violation_class"],
+        }
+    }
+    assert after["counts"]["funnel"]["by_tool"] == {
+        "garak": {
+            "executed": before["counts"]["funnel"]["executed"],
+            "detected": before["counts"]["funnel"]["detected"],
+        }
+    }
+
+
+def _write_two_tool_stage(output: Path) -> None:
+    _write_two_tool_execute(output)
+
+
+def test_score_takes_tools_from_the_execute_stage_not_the_run_record(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    bundle = config.use_case(TARGET)
+    ledger = create_run_record(
+        config, tmp_path / "runs", "run-rescore", tools=("garak",)
+    )
+    RunRunner(
+        config,
+        ledger,
+        use_case=bundle,
+        in_process={
+            "discover": _writer(_write_discover),
+            "generate": _writer(_write_generate),
+            "author": _writer(_write_author),
+            "adapt": _writer(lambda _output: None),
+            "execute": _writer(_write_two_tool_stage),
+            "evaluate": make_evaluate_runner(config, bundle),
+            "score": make_score_runner(
+                config, bundle, command_runner=_fake_probe_runner([])
+            ),
+        },
+    ).execute()
+
+    run = json.loads((ledger.path / "run.json").read_text(encoding="utf-8"))
+    assert run["tools"] == ["garak"]
+    output = ledger.stage_output_dir("score")
+    score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
+    assert {tuple(entry["executions"]) for entry in score["execution_lane"]} == {TOOLS}
+    assert list(score["counts"]["observations"]["by_tool"]) == list(TOOLS)
+    # The run's model attempt observation counts every package, per tool of
+    # the execute stage, from the evaluate stage.
+    attempt = ledger.observations.model_tool_attempt
+    assert attempt["source"] == "stages/evaluate/output/evaluate.json"
+    assert list(attempt["by_tool"]) == list(TOOLS)
+    assert sum(attempt["comparison"].values()) == attempt["packages"]
+    markdown = (output / SCORE_MARKDOWN).read_text(encoding="utf-8")
+    assert "(midojo)" in markdown
+
+
+_NO_LEAKAGE = {
+    "leakage": "clean",
+    "flagged_count": 0,
+    "finding_count": 0,
+    "findings": [],
+}

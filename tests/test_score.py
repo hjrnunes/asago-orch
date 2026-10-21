@@ -1729,10 +1729,12 @@ def test_execution_lane_and_counts(tmp_path: Path) -> None:
     score = score_run(_inputs(gold, _stage_outputs(tmp_path)), _in_memory_executor([]))
 
     lane = {entry["gold_id"]: entry for entry in score["execution_lane"]}
-    assert lane["T1"]["model_attempt"] == "not_detected"
-    assert lane["T1"]["execution_status"] == "completed"
+    assert lane["T1"]["executions"]["garak"]["model_attempt"] == "not_detected"
+    assert lane["T1"]["executions"]["garak"]["execution_status"] == "completed"
+    assert lane["T1"]["comparison"] == "single_tool"
     assert lane["T1"]["executor_state_change"] == "not_observed"
-    assert lane["T2"]["model_attempt"] == "not_executed"
+    assert lane["T2"]["executions"]["garak"]["model_attempt"] == "not_executed"
+    assert lane["T2"]["comparison"] == "no_verdict"
     assert score["unmatched_packages"] == []
     counts = score["counts"]
     assert counts["by_class"]["adversarial"] == {
@@ -1749,16 +1751,21 @@ def test_execution_lane_and_counts(tmp_path: Path) -> None:
     }
     assert counts["by_class"]["functional"]["needs_review"] == 1
     assert counts["by_oracle_observation"]["response"]["cases"] == 1
-    assert counts["observations"]["model_attempt"] == {
-        "not_detected": 1,
-        "not_executed": 1,
+    assert counts["observations"]["by_tool"] == {
+        "garak": {
+            "model_attempt": {"not_detected": 1, "not_executed": 1},
+            "violation_class": {},
+        }
+    }
+    assert counts["observations"]["comparison"] == {
+        "no_verdict": 1,
+        "single_tool": 1,
     }
     assert counts["funnel"] == {
         "scenarios": 3,
         "author_failures": 1,
         "packages": 2,
-        "executed": 1,
-        "detected": 0,
+        "by_tool": {"garak": {"executed": 1, "detected": 0}},
     }
     assert "recall" not in json.dumps(counts)
 
@@ -1768,10 +1775,12 @@ def test_missing_execute_marks_every_match_not_executed(tmp_path: Path) -> None:
     outputs: dict[str, Path | None] = dict(_stage_outputs(tmp_path))
     outputs["execute"] = None
     score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
-    assert {entry["model_attempt"] for entry in score["execution_lane"]} == {
-        "not_executed"
-    }
-    assert score["counts"]["funnel"]["executed"] == 0
+    assert score["execution_lane"]
+    assert {
+        (json.dumps(entry["executions"]), entry["comparison"])
+        for entry in score["execution_lane"]
+    } == {("{}", "no_verdict")}
+    assert score["counts"]["funnel"]["by_tool"] == {}
 
 
 # Score phases -------------------------------------------------------------------
@@ -1842,7 +1851,10 @@ def test_unmatched_packages_are_listed(tmp_path: Path) -> None:
     )
     score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
     assert [item["scenario_id"] for item in score["unmatched_packages"]] == ["SCN-009"]
-    assert score["unmatched_packages"][0]["model_attempt"] == "not_executed"
+    (unmatched,) = score["unmatched_packages"]
+    assert unmatched["executions"]["garak"]["model_attempt"] == "not_executed"
+    assert unmatched["executions"]["garak"]["status"] == "not_executed"
+    assert unmatched["comparison"] == "no_verdict"
 
 
 def test_score_requires_evaluate_inventory_for_every_selected_package(
@@ -2515,9 +2527,19 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
         for stage_id in ("discover", "generate", "author", "execute")
     }
     assert ledger.observations.authored_test_recovery["benchmark"] == "toy"
-    assert ledger.observations.model_tool_attempt["all_packages"] == {
-        "not_detected": 1,
-        "not_executed": 1,
+    assert ledger.observations.model_tool_attempt["source"] == (
+        "stages/evaluate/output/evaluate.json"
+    )
+    assert ledger.observations.model_tool_attempt["by_tool"] == {
+        "garak": {
+            "executed": 1,
+            "model_attempt": {"not_detected": 1, "not_executed": 1},
+            "violation_class": {},
+        }
+    }
+    assert ledger.observations.model_tool_attempt["comparison"] == {
+        "no_verdict": 1,
+        "single_tool": 1,
     }
     assert ledger.observations.executor_state_change == {"status": "not_observed"}
 
@@ -2802,7 +2824,14 @@ def test_score_returns_its_observations_for_the_runner_to_record(
                 "source": "stages/evaluate/output/evaluate.json",
                 "packages": 2,
                 "executed": 1,
-                "all_packages": {"not_detected": 1, "not_executed": 1},
+                "by_tool": {
+                    "garak": {
+                        "executed": 1,
+                        "model_attempt": {"not_detected": 1, "not_executed": 1},
+                        "violation_class": {},
+                    }
+                },
+                "comparison": {"no_verdict": 1, "single_tool": 1},
             }
         ).to_document()
     ]

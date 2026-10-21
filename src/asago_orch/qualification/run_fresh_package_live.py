@@ -178,7 +178,8 @@ class PreServiceRequest:
     target_python: Path
     tool: str
     tool_checkout: Path
-    tool_python: Path
+    # None for a tool that names no interpreter: its command is not Python.
+    tool_python: Path | None
     tool_revision: str
     gateway_port: int
     target_port: int
@@ -402,7 +403,12 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         "gateway_config": gateway_config,
         "target_python": request.target_python,
         "profiles_file": request.profiles_file,
-        f"{request.tool}_python": request.tool_python,
+        # A tool that names no interpreter has none to check.
+        **(
+            {f"{request.tool}_python": request.tool_python}
+            if request.tool_python is not None
+            else {}
+        ),
         f"{request.tool}_checkout": request.tool_checkout,
     }
     availability = {
@@ -446,6 +452,8 @@ def _require_runtime_paths(
     if missing:
         raise FileNotFoundError(f"required local runtime paths are missing: {missing}")
     for name in ("target_python", f"{tool}_python"):
+        if name not in paths:
+            continue
         if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
             raise FileNotFoundError(f"{name} is not an executable file path")
 
@@ -818,7 +826,9 @@ class _LiveRunCapture:
             EntryContext(
                 adapter=Path(args.adapter),
                 adapter_revision=getattr(args, "adapter_revision", None),
-                tool_python=Path(args.tool_python),
+                tool_python=(
+                    Path(args.tool_python) if args.tool_python is not None else None
+                ),
                 tool_checkout=Path(args.tool_checkout),
                 tool_revision=validation.request.tool_revision,
                 work=self.capture_dir,
@@ -958,9 +968,12 @@ class _LiveRunCapture:
                     request.stimulus,
                     transport=transport,
                     planned=self.route.max_generations,
-                    # Only MiDojo names a failed turn in a receipt without an
-                    # attempt; every other tool keeps its own failure.
-                    recover_failed_turn=(self.entry.identity.tool_id == MIDOJO_TOOL_ID),
+                    # Only an entry that opts in (MiDojo's) reads a failed turn
+                    # from a receipt without an attempt; every other tool keeps
+                    # its own failure.
+                    recover_failed_turn=getattr(
+                        self.entry, "recovers_failed_turn", False
+                    ),
                 )
                 if self.route.stimulus_mode == SEQUENTIAL_MODE
                 else generation_evidence(
@@ -1415,7 +1428,15 @@ def _arguments() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--tool-checkout", type=Path, required=True)
-    parser.add_argument("--tool-python", type=Path, required=True)
+    parser.add_argument(
+        "--tool-python",
+        type=Path,
+        default=None,
+        help=(
+            "The tool's interpreter, which fills {tool_python} in its bundle's "
+            "command; omit it for a tool whose command is not a Python program."
+        ),
+    )
     parser.add_argument(
         "--tool-revision",
         default=None,

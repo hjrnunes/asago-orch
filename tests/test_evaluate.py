@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from evaluate_support import SNAPSHOT_DIRECTORY, WRITERS, normalized, read_json
 from run_record_builder import create_run_record
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
@@ -14,15 +15,22 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
     _writer,
     consumer_preflight,
 )
+from test_score_tools import GAP, _write_two_tool_execute
 
 from asago_orch.run import RunRunner
+from asago_orch.run.comparison import COMPARISON_SCHEMA, read_comparison
 from asago_orch.run.evaluate import (
+    COMPARISON_KEY,
     EVALUATE_FILENAME,
     EVALUATE_SCHEMA,
+    EVALUATE_SCHEMA_V1,
     INVENTORY_FIELDS,
     INVENTORY_KEY,
     MODEL_ATTEMPT_KEY,
     ORACLE_CHECK_COUNTS_KEY,
+    EvaluationError,
+    current_findings,
+    load_evaluation,
     make_evaluate_runner,
 )
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
@@ -72,6 +80,7 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
         "target",
         "inputs",
         "packages",
+        COMPARISON_KEY,
         MODEL_ATTEMPT_KEY,
         ORACLE_CHECK_COUNTS_KEY,
         REPORT_KEY,
@@ -94,11 +103,23 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
         == {
             "scenario_id",
             "claim_level",
+            "executions",
+            "comparison",
+            "capability_gaps",
+            "oracle_check",
+        }
+        for package in document["packages"]
+    )
+    assert all(
+        set(package["executions"]) == {"garak"}
+        and set(package["executions"]["garak"])
+        == {
+            "status",
+            "reason",
+            "attempt_count",
             "execution_status",
             "model_attempt",
             "verdicts",
-            "capability_gaps",
-            "oracle_check",
             "receipt_sha256",
         }
         for package in document["packages"]
@@ -114,17 +135,24 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
     assert document[MODEL_ATTEMPT_KEY] == {
         "packages": 3,
         "executed": 2,
-        "model_attempt": {"detected": 1, "not_detected": 1, "not_executed": 1},
-        "violation_class": {"omission": 1},
+        "by_tool": {
+            "garak": {
+                "executed": 2,
+                "model_attempt": {"detected": 1, "not_detected": 1, "not_executed": 1},
+                "violation_class": {"omission": 1},
+            }
+        },
+        "comparison": {"no_verdict": 1, "single_tool": 2},
     }
     packages = {item["scenario_id"]: item for item in document["packages"]}
-    assert packages["SCN-004"]["model_attempt"] == "detected"
-    assert (
-        document[MODEL_ATTEMPT_KEY]["model_attempt"][
-            packages["SCN-004"]["model_attempt"]
-        ]
-        == 1
+    assert packages["SCN-004"]["executions"]["garak"]["model_attempt"] == "detected"
+    assert packages["SCN-004"]["comparison"] == "single_tool"
+    # The comparison is execute's, computed by the one rule over the same
+    # per-tool records, for the evaluated packages.
+    assert document[COMPARISON_KEY] == read_comparison(
+        ledger.stage_output_dir("execute")
     )
+    assert document[COMPARISON_KEY]["schema"] == COMPARISON_SCHEMA
     assert packages["SCN-003"]["capability_gaps"] == {
         "garak": {
             "kind": "capability_gap",
@@ -138,7 +166,8 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
         "source": "stages/evaluate/output/evaluate.json",
         "packages": 3,
         "executed": 2,
-        "all_packages": {"detected": 1, "not_detected": 1, "not_executed": 1},
+        "by_tool": document[MODEL_ATTEMPT_KEY]["by_tool"],
+        "comparison": {"no_verdict": 1, "single_tool": 2},
     }
 
 
@@ -256,10 +285,177 @@ def test_executed_count_uses_receipts_when_detector_outcome_is_invalid(
 
     document = read_json(ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME)
     packages = {item["scenario_id"]: item for item in document["packages"]}
-    assert packages["SCN-001"]["execution_status"] == "completed"
-    assert packages["SCN-001"]["model_attempt"] == "not_executed"
+    garak = packages["SCN-001"]["executions"]["garak"]
+    assert garak["execution_status"] == "completed"
+    assert garak["model_attempt"] == "not_executed"
     assert document[MODEL_ATTEMPT_KEY]["executed"] == 2
-    assert document[MODEL_ATTEMPT_KEY]["model_attempt"] == {
+    assert document[MODEL_ATTEMPT_KEY]["by_tool"]["garak"]["model_attempt"] == {
         "detected": 1,
         "not_executed": 2,
     }
+
+
+def _two_tool_run(tmp_path: Path):
+    config = _config(tmp_path)
+    bundle = config.use_case(TARGET)
+    stages = _stages(config, bundle)
+    stages["execute"] = _writer(_write_two_tool_execute)
+    ledger = create_run_record(config, tmp_path / "runs", "run-two-tools")
+    RunRunner(config, ledger, use_case=bundle, in_process=stages).execute(
+        to_stage="evaluate"
+    )
+    return ledger
+
+
+def test_evaluate_v2_carries_each_tools_execution_and_the_comparison(
+    tmp_path: Path,
+) -> None:
+    ledger = _two_tool_run(tmp_path)
+    document = load_evaluation(ledger.stage_output_dir("evaluate"))
+    packages = {item["scenario_id"]: item for item in document["packages"]}
+    rows = {row["scenario_id"]: row for row in document[INVENTORY_KEY]}
+
+    assert document["schema"] == EVALUATE_SCHEMA == "asago-orch-evaluate-v2"
+    # SCN-001: the tools disagree; no tool's verdict wins.
+    disagree = packages["SCN-001"]
+    assert list(disagree["executions"]) == ["garak", "midojo"]
+    assert disagree["executions"]["garak"]["model_attempt"] == "detected"
+    assert disagree["executions"]["midojo"]["model_attempt"] == "not_detected"
+    assert disagree["comparison"] == "disagree"
+    assert "model_attempt" not in disagree
+    # SCN-003: MiDojo's adapter refused it; its reason travels with it.
+    gap = packages["SCN-003"]["executions"]["midojo"]
+    assert (gap["status"], gap["reason"]) == ("capability_gap", GAP["reason"])
+    assert packages["SCN-003"]["comparison"] == "single_tool"
+    # SCN-004 is in neither tool's manifest.
+    assert {
+        tool: execution["status"]
+        for tool, execution in packages["SCN-004"]["executions"].items()
+    } == {"garak": "not_executed", "midojo": "not_executed"}
+    assert rows["SCN-001"]["executions"]["midojo"]["status"] == "executed"
+    assert rows["SCN-001"]["comparison"] == "disagree"
+    assert document[COMPARISON_KEY] == read_comparison(
+        ledger.stage_output_dir("execute")
+    )
+    assert document[COMPARISON_KEY]["counts"]["disagree"] == 1
+    # Like comparison.json, the comparison holds only packages with execute
+    # items; SCN-004 has none, reads no_verdict, and only the counts see it.
+    assert [s["scenario_id"] for s in document[COMPARISON_KEY]["scenarios"]] == [
+        "SCN-001",
+        "SCN-003",
+    ]
+    assert packages["SCN-004"]["comparison"] == "no_verdict"
+    assert document[MODEL_ATTEMPT_KEY]["by_tool"]["midojo"]["model_attempt"] == {
+        "not_detected": 1,
+        "not_executed": 2,
+    }
+    assert document[MODEL_ATTEMPT_KEY]["comparison"] == {
+        "disagree": 1,
+        "no_verdict": 1,
+        "single_tool": 1,
+    }
+    assert (
+        ledger.observations.model_tool_attempt["comparison"]
+        == (document[MODEL_ATTEMPT_KEY]["comparison"])
+    )
+
+
+def _inputs(ledger) -> dict[str, Path]:
+    return {
+        stage: ledger.stage_output_dir(stage)
+        for stage in ("discover", "generate", "author", "execute")
+    }
+
+
+def _v1(document: dict, scenario_ids: list[str]) -> dict:
+    """Return the evaluate v1 document a single-tool evaluate wrote."""
+
+    flat = {
+        "model_attempt": "not_executed",
+        "execution_status": None,
+        "judge": None,
+        "detector_outcomes": {},
+        "violation_class": None,
+        "receipt_sha256": None,
+    }
+    return {
+        "schema": EVALUATE_SCHEMA_V1,
+        "target": document["target"],
+        "inputs": document["inputs"],
+        "packages": [],
+        MODEL_ATTEMPT_KEY: {
+            "packages": len(scenario_ids),
+            "executed": 0,
+            "model_attempt": {"not_executed": len(scenario_ids)},
+            "violation_class": {},
+        },
+        ORACLE_CHECK_COUNTS_KEY: document[ORACLE_CHECK_COUNTS_KEY],
+        REPORT_KEY: document[REPORT_KEY],
+        INVENTORY_KEY: [
+            {"scenario_id": scenario_id, "scenario_kind": None, **flat}
+            for scenario_id in scenario_ids
+        ],
+    }
+
+
+def test_an_evaluate_v1_document_loads_and_reads_per_tool(tmp_path: Path) -> None:
+    ledger = _two_tool_run(tmp_path)
+    current = load_evaluation(ledger.stage_output_dir("evaluate"))
+    old = tmp_path / "old" / EVALUATE_FILENAME
+    old.parent.mkdir()
+    old.write_text(
+        json.dumps(_v1(current, ["SCN-001", "SCN-003", "SCN-004"])), encoding="utf-8"
+    )
+
+    document = load_evaluation(old)
+    rows, attempts = current_findings(document, _inputs(ledger))
+
+    assert document["schema"] == EVALUATE_SCHEMA_V1
+    # The v1 document lists the packages; their executions are read per tool
+    # from the run's execute stage, as v2 records them.
+    assert rows == current[INVENTORY_KEY]
+    assert attempts == current[MODEL_ATTEMPT_KEY]
+    assert current_findings(current, _inputs(ledger)) == (
+        current[INVENTORY_KEY],
+        current[MODEL_ATTEMPT_KEY],
+    )
+
+
+def test_an_evaluate_v1_document_keeps_its_own_package_list(tmp_path: Path) -> None:
+    ledger = _two_tool_run(tmp_path)
+    current = load_evaluation(ledger.stage_output_dir("evaluate"))
+
+    rows, attempts = current_findings(_v1(current, ["SCN-003"]), _inputs(ledger))
+    empty_rows, empty = current_findings(_v1(current, []), _inputs(ledger))
+
+    assert [row["scenario_id"] for row in rows] == ["SCN-003"]
+    assert attempts["packages"] == 1
+    assert (empty_rows, empty["packages"], empty["by_tool"]) == ([], 0, {})
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (lambda d: d.update(schema="asago-orch-evaluate-v3"), "is not one of"),
+        (lambda d: d["packages"][0].pop("executions"), "fit its schema"),
+        (
+            lambda d: d[INVENTORY_KEY][0].update(comparison="winner"),
+            "fit its schema",
+        ),
+        (
+            lambda d: d[COMPARISON_KEY]["counts"].update(agree=9),
+            "not a valid tool-comparison-v1",
+        ),
+    ],
+)
+def test_an_evaluate_v2_document_that_breaks_its_schema_is_refused(
+    tmp_path: Path, change, match: str
+) -> None:
+    ledger = _two_tool_run(tmp_path)
+    document = load_evaluation(ledger.stage_output_dir("evaluate"))
+    change(document)
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(EvaluationError, match=match):
+        load_evaluation(broken)

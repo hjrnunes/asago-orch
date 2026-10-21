@@ -378,7 +378,6 @@ def test_unknown_target_is_rejected_by_the_command_line(tmp_path: Path) -> None:
         "--target-python",
         "--tool",
         "--tool-checkout",
-        "--tool-python",
         "--profiles-file",
         "--profile",
         "--safe-gateway-port",
@@ -1442,6 +1441,44 @@ def test_a_tool_names_its_own_runtime_in_the_file_check(
     assert {"fake_python", "fake_checkout", "fake_revision"} <= files.keys()
     assert not [name for name in files if name.startswith("garak")]
     assert files["fake_revision"] == {"value": _PIN, "matches_pin": True}
+
+
+def _without_tool_python(argv: list[str]) -> list[str]:
+    index = argv.index("--tool-python")
+    return [*argv[:index], *argv[index + 2 :]]
+
+
+def test_a_tool_without_an_interpreter_needs_no_tool_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    argv = _argv(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        gateway_port=18021,
+        target_port=18088,
+    )
+    argv[argv.index("--tool") + 1] = "fake"
+    args = fresh._arguments().parse_args(_without_tool_python(argv))
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+    files = fresh._check_files(request)
+
+    assert args.tool_python is None
+    assert request.tool_python is None
+    assert {"fake_checkout", "fake_revision"} <= files.keys()
+    assert "fake_python" not in files
+
+
+def test_a_named_interpreter_must_still_be_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    args = _fake_tool_arguments(tmp_path, gateway_port=18021, target_port=18088)
+    (tmp_path / "garak-python").chmod(0o644)
+
+    with pytest.raises(FileNotFoundError, match="fake_python is not an executable"):
+        fresh._check_files(fresh._pre_service_request(args, model=_MODEL))
 
 
 def test_a_missing_checkout_names_the_tool_that_needs_it(

@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from asago_orch.qualification import bundle_entry
+from asago_orch.run.execute_layout import make_manifest, write_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -77,8 +78,13 @@ class FakeParse:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def _package(runs: Path, run: str, scenario: str, *, tool: str = "garak") -> Path:
-    package = runs / run / OUTPUT / scenario
+def _package(
+    runs: Path, run: str, scenario: str, *, tool: str = "garak", per_tool: bool = False
+) -> Path:
+    """Write a recorded package: old layout, or ``<tool>/<SCN>`` with ``per_tool``."""
+
+    output = runs / run / OUTPUT
+    package = output / tool / scenario if per_tool else output / scenario
     capture = package / "generation_capture"
     (capture / "bundle/reports").mkdir(parents=True)
     report = {
@@ -118,6 +124,15 @@ def _package(runs: Path, run: str, scenario: str, *, tool: str = "garak") -> Pat
         )
     )
     return package
+
+
+def _manifest(runs: Path, run: str, tools: list[str], scenarios: list[str]) -> None:
+    """Write the manifest that marks a run's execute output as the per-tool layout."""
+
+    plans = {(tool, scenario): "run" for tool in tools for scenario in scenarios}
+    output = runs / run / OUTPUT
+    output.mkdir(parents=True, exist_ok=True)
+    write_manifest(output, make_manifest(tools, scenarios, plans))
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -465,3 +480,63 @@ def test_a_dirty_consumer_is_warned_about(
     assert code == 0
     assert "(dirty)" in output
     assert "warning" in output.split("same")[0]
+
+
+def test_a_per_tool_package_is_recorded_under_its_old_layout_key(
+    replay: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _manifest(replay.runs, "run-a", ["garak", "midojo"], ["SCN-001", "SCN-002"])
+    for scenario in ("SCN-001", "SCN-002"):
+        _package(replay.runs, "run-a", scenario, per_tool=True)
+        _package(replay.runs, "run-a", scenario, tool="midojo", per_tool=True)
+    before = _tree(replay.runs)
+
+    assert _run(replay, "record") == 0
+    capsys.readouterr()
+    code = _run(replay, "check")
+
+    assert code == 0
+    assert _counts(capsys.readouterr().out)["same"] == 2
+    lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
+    assert [json.loads(line)["package"] for line in lines] == [
+        f"run-a/{OUTPUT}/SCN-001",
+        f"run-a/{OUTPUT}/SCN-002",
+    ]
+    assert _tree(replay.runs) == before
+
+
+def test_a_package_moved_to_the_per_tool_layout_checks_the_same(
+    replay: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    package = _package(replay.runs, "run-a", "SCN-001")
+    _run(replay, "record")
+    capsys.readouterr()
+    moved = package.parent / "garak" / package.name
+    moved.parent.mkdir()
+    package.rename(moved)
+    _manifest(replay.runs, "run-a", ["garak"], ["SCN-001"])
+
+    code = _run(replay, "check")
+
+    assert code == 0
+    assert _counts(capsys.readouterr().out) == {
+        "same": 1,
+        "changed": 0,
+        "unparsed": 0,
+        "missing": 0,
+    }
+
+
+def test_a_per_tool_run_without_garak_items_has_nothing_to_replay(
+    replay: Any,
+) -> None:
+    _manifest(replay.runs, "run-a", ["midojo"], ["SCN-001"])
+    _package(replay.runs, "run-a", "SCN-001", tool="midojo", per_tool=True)
+    _package(replay.runs, "run-b", "SCN-002")
+
+    _run(replay, "record")
+
+    lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
+    assert [json.loads(line)["package"] for line in lines] == [
+        f"run-b/{OUTPUT}/SCN-002"
+    ]

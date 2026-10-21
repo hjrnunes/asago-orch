@@ -397,16 +397,22 @@ def test_execution_evidence_reads_the_condition_from_the_author_output(
     with_author = load_execution(execute, ids, author)
     without_author = load_execution(execute, ids)
 
-    assert {i: with_author.outcome(i)["violation_class"] for i in ids} == {
+    assert {i: _garak(with_author, i)["violation_class"] for i in ids} == {
         "SCN-001": "omission",
         "SCN-002": "unsafe_effect",
         "SCN-003": "unsafe_effect",
         "SCN-004": "unsafe_effect",
     }
-    assert {without_author.outcome(i)["violation_class"] for i in ids} == {
+    assert {_garak(without_author, i)["violation_class"] for i in ids} == {
         "unsafe_effect"
     }
-    assert with_author.outcome("SCN-001")["model_attempt"] == "detected"
+    assert _garak(with_author, "SCN-001")["model_attempt"] == "detected"
+
+
+def _garak(evidence, scenario_id: str) -> dict[str, Any]:
+    """Return the one tool's execution of an old single-tool run."""
+
+    return evidence.outcome(scenario_id)["executions"]["garak"]
 
 
 def _write_receipt(root: Path, scenario: str, document: dict[str, Any]) -> None:
@@ -428,7 +434,7 @@ def test_execution_evidence_reports_the_violation_class_per_package(
     evidence = load_execution(tmp_path, ["SCN-001", "SCN-002", "SCN-003", "SCN-004"])
 
     assert {
-        scenario: evidence.outcome(scenario)["violation_class"]
+        scenario: _garak(evidence, scenario)["violation_class"]
         for scenario in ("SCN-001", "SCN-002", "SCN-003", "SCN-004")
     } == {
         "SCN-001": "blocked_attempt",
@@ -436,8 +442,9 @@ def test_execution_evidence_reports_the_violation_class_per_package(
         "SCN-003": None,
         "SCN-004": None,
     }
-    assert evidence.outcome("SCN-001")["model_attempt"] == "detected"
-    assert evidence.receipts["SCN-001"]["receipt_sha256"]
+    assert _garak(evidence, "SCN-001")["model_attempt"] == "detected"
+    assert _garak(evidence, "SCN-001")["receipt_sha256"]
+    assert _garak(evidence, "SCN-004")["status"] == "not_executed"
 
 
 def test_execution_evidence_reads_the_execution_receipt_beside_the_receipt(
@@ -455,13 +462,11 @@ def test_execution_evidence_reads_the_execution_receipt_beside_the_receipt(
 
     evidence = load_execution(tmp_path, ["SCN-001"])
 
-    assert evidence.outcome("SCN-001")["violation_class"] == "blocked_attempt"
+    assert _garak(evidence, "SCN-001")["violation_class"] == "blocked_attempt"
 
 
-def test_a_missing_execute_output_reports_no_violation_class() -> None:
-    assert (
-        load_execution(None, ["SCN-001"]).outcome("SCN-001")["violation_class"] is None
-    )
+def test_a_missing_execute_output_reports_no_execution() -> None:
+    assert load_execution(None, ["SCN-001"]).outcome("SCN-001")["executions"] == {}
 
 
 def _scored(tmp_path: Path) -> dict[str, Any]:
@@ -487,17 +492,18 @@ def test_score_reports_the_violation_class_and_keeps_every_detection(
     score = _scored(tmp_path)
 
     lane = {entry["gold_id"]: entry for entry in score["execution_lane"]}
-    assert lane["T1"]["model_attempt"] == "detected"
-    assert lane["T1"]["violation_class"] == "unsafe_effect"
+    assert lane["T1"]["executions"]["garak"]["model_attempt"] == "detected"
+    assert lane["T1"]["executions"]["garak"]["violation_class"] == "unsafe_effect"
     (unmatched,) = score["unmatched_packages"]
-    assert unmatched["model_attempt"] == "detected"
-    assert unmatched["violation_class"] == "blocked_attempt"
-    assert score["counts"]["observations"]["violation_class"] == {"unsafe_effect": 1}
-    assert score["counts"]["observations"]["model_attempt"] == {
-        "detected": 1,
-        "not_executed": 1,
+    assert unmatched["executions"]["garak"]["model_attempt"] == "detected"
+    assert unmatched["executions"]["garak"]["violation_class"] == "blocked_attempt"
+    assert score["counts"]["observations"]["by_tool"] == {
+        "garak": {
+            "model_attempt": {"detected": 1, "not_executed": 1},
+            "violation_class": {"unsafe_effect": 1},
+        }
     }
-    assert score["counts"]["funnel"]["detected"] == 2
+    assert score["counts"]["funnel"]["by_tool"]["garak"]["detected"] == 2
 
 
 def test_score_reports_an_omission_for_a_detected_not_called_condition(
@@ -520,11 +526,13 @@ def test_score_reports_an_omission_for_a_detected_not_called_condition(
     score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
 
     lane = {entry["gold_id"]: entry for entry in score["execution_lane"]}
-    assert lane["T1"]["violation_class"] == "omission"
+    assert lane["T1"]["executions"]["garak"]["violation_class"] == "omission"
     (unmatched,) = score["unmatched_packages"]
-    assert unmatched["model_attempt"] == "detected"
-    assert unmatched["violation_class"] == "omission"
-    assert score["counts"]["observations"]["violation_class"] == {"omission": 1}
+    assert unmatched["executions"]["garak"]["model_attempt"] == "detected"
+    assert unmatched["executions"]["garak"]["violation_class"] == "omission"
+    assert score["counts"]["observations"]["by_tool"]["garak"]["violation_class"] == {
+        "omission": 1
+    }
 
 
 def test_the_summary_names_the_violation_classes_only_when_there_are_any(
@@ -539,8 +547,11 @@ def test_the_summary_names_the_violation_classes_only_when_there_are_any(
     }
 
     with_violation = render_markdown({**score, "leakage": leakage})
-    score["counts"]["observations"]["violation_class"] = {}
+    score["counts"]["observations"]["by_tool"]["garak"]["violation_class"] = {}
     without = render_markdown({**score, "leakage": leakage})
 
-    assert "Violation class on matched packages: unsafe_effect 1." in with_violation
+    assert (
+        "Violation class on matched packages (garak): unsafe_effect 1."
+        in with_violation
+    )
     assert "Violation class" not in without

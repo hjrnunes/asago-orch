@@ -110,3 +110,71 @@ def run_tree(
                 spec["condition"],
             )
     return run
+
+
+def tool_run_tree(
+    root: Path,
+    run_id: str,
+    packages: dict[tuple[str, str], dict[str, Any]],
+    *,
+    tools: tuple[str, ...],
+    gaps: dict[tuple[str, str], str] | None = None,
+    twin: bool = False,
+    target: str | None = "klarna",
+) -> Path:
+    """Write a run directory whose execute output uses the per-tool layout.
+
+    ``packages`` maps (tool, scenario) to a package spec; ``gaps`` maps (tool,
+    scenario) to the adapter's reason. The manifest lists every (tool,
+    scenario) of ``tools`` and the scenarios named; an item in neither map is
+    one execute meant to run and never reached.
+    """
+
+    gaps = gaps or {}
+    run = run_tree(root, run_id, {}, twin=twin, target=target)
+    execute = run / "stages" / "execute" / "output"
+    scenarios = sorted({sid for _, sid in [*packages, *gaps]})
+    _write(
+        execute / "manifest.json",
+        {
+            "schema": "asago-orch-execute-manifest-v1",
+            "tools": list(tools),
+            "scenarios": scenarios,
+            "items": [
+                {
+                    "tool": tool,
+                    "scenario_id": sid,
+                    "plan": "capability_gap" if (tool, sid) in gaps else "run",
+                    "reason": gaps.get((tool, sid)),
+                }
+                for sid in scenarios
+                for tool in tools
+            ],
+        },
+    )
+    for (tool, scenario_id), spec in packages.items():
+        directory = execute / tool / scenario_id
+        directory.mkdir(parents=True)
+        if spec["receipt"]:
+            _write(
+                directory / "execution-receipt.json",
+                _execution_receipt({**spec, "tool": tool}),
+            )
+            _write(
+                directory / "receipt.json",
+                {
+                    "runtime_failure": spec["failure"],
+                    "stimulus": {"rendered_user_text": spec["user_text"]},
+                },
+            )
+        if spec["condition"] is not None:
+            _write(
+                run
+                / "stages"
+                / "author"
+                / "output"
+                / scenario_id
+                / "tool_call_condition.json",
+                spec["condition"],
+            )
+    return run
