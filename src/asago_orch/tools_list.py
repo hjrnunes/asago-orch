@@ -25,6 +25,10 @@ named by its place in the producer (``target_discovery``):
   types and JSON Schemas ``McpToolObservation`` validates;
 - the inventory: unique tool names after NFC normalization.
 
+The scanner names each operation by its NFC-normalized tool name, so the rows
+returned here carry that name, and the runtime contract orch builds names the
+same operations as discover's profile.
+
 An empty ``{"tools": []}`` is a valid result: the scanner builds an empty
 profile from it, and an agent may be planned with no tools. Orch adds one
 check of its own: an annotation hint is true, false or null, because orch
@@ -50,7 +54,10 @@ class ToolsListError(ValueError):
 
 
 def read_tools_list(path: Path) -> list[dict[str, Any]]:
-    """Return every tool row of a ``tools/list`` file, in page order."""
+    """Return every tool row of a ``tools/list`` file, in page order.
+
+    Each row's ``name`` is NFC-normalized, as the scanner normalizes it.
+    """
 
     pages = _read_pages(path)
     read = [_page(path, index, page) for index, page in enumerate(pages)]
@@ -62,11 +69,17 @@ def read_tools_list(path: Path) -> list[dict[str, Any]]:
     ]
     seen: set[str] = set()
     for tool in tools:
-        name = unicodedata.normalize("NFC", tool["name"])
-        if name in seen:
+        tool["name"] = tool_identity(tool["name"])
+        if tool["name"] in seen:
             raise ToolsListError(f"{path}: tool name {tool['name']!r} appears twice")
-        seen.add(name)
+        seen.add(tool["name"])
     return tools
+
+
+def tool_identity(name: str) -> str:
+    """Return the name the scanner gives a tool: its NFC normal form."""
+
+    return unicodedata.normalize("NFC", name)
 
 
 def _read_pages(path: Path) -> list[Any]:
@@ -268,4 +281,4 @@ def _nfc_collision(value: Any) -> str | None:
     return None
 
 
-__all__ = ["HINTS", "ToolsListError", "read_tools_list"]
+__all__ = ["HINTS", "ToolsListError", "read_tools_list", "tool_identity"]
