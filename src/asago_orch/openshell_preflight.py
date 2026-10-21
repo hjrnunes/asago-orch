@@ -24,7 +24,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from asago_orch.config import Tool
+from asago_orch.config import OPENSHELL_VERSION_PATTERN, Tool
 from asago_orch.sandbox_image import check_image_record
 
 GATEWAY_UNREACHABLE = "openshell_gateway_unreachable"
@@ -42,7 +42,7 @@ COMMAND_TIMEOUT_SECONDS = 15
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _CONNECTED = re.compile(r"^\s*Status:\s*Connected\s*$", re.MULTILINE)
-_VERSION = re.compile(r"\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b")
+_VERSION = re.compile(rf"\b({OPENSHELL_VERSION_PATTERN})\b")
 _TELEMETRY_ENTRY = re.compile(rf"(?:^|\s){TELEMETRY_VARIABLE}=(\S*)")
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -71,6 +71,8 @@ def run_command(argv: Sequence[str]) -> CommandResult:
             list(argv),
             capture_output=True,
             text=True,
+            # Undecodable output must not raise: run_command never does.
+            errors="replace",
             timeout=COMMAND_TIMEOUT_SECONDS,
             check=False,
         )

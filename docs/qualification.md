@@ -381,7 +381,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
     reads the running gateway, not `~/.config/openshell/gateway.env`. Any
     other value is `openshell_telemetry_on`; no gateway process, a failed
     `ps`, or no variable (ps shows no environment for another user's process)
-    is `openshell_telemetry_unknown`, never off.
+    is `openshell_telemetry_unknown`, never off. The pattern assumes the
+    homebrew-service launch, which execs the gateway with no arguments; a
+    gateway started with arguments matches no process and so reports
+    `openshell_telemetry_unknown`.
     `check_container_env` applies the same rule, with the same three
     outcomes, to a container's `Config.Env` from `docker inspect`, for the
     per-sandbox check after each create.
