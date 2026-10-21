@@ -154,6 +154,19 @@ def test_check_tool_accepts_a_tool_that_names_no_interpreter(tmp_path: Path) -> 
     assert doctor.check_tool(tool) == (f"ok  {checkout}", None, None)
 
 
+def test_check_tool_reports_a_tool_with_neither_interpreter_nor_checkout(
+    tmp_path: Path,
+) -> None:
+    tool = _tool(tmp_path, interpreter=None, checkout=None)
+
+    state, problem, warning = doctor.check_tool(tool)
+
+    assert state == "MISSING checkout (not configured)"
+    assert problem is None
+    assert warning is not None
+    assert "setup-garak.sh" in warning
+
+
 def test_check_tool_still_reports_a_named_interpreter_that_is_missing(
     tmp_path: Path,
 ) -> None:
