@@ -83,11 +83,11 @@ only if every judge record has `"dispatched": false`.
 | `probe_timeout_s` | Timeout for one probe command invocation (one package), including its judge calls. |
 | `judge.profile` | Optional. Model profile for the reply-probe judge. Score reads its model, endpoint, and key, and passes the endpoint and key to the probe command only in its environment. Omit `judge` to leave response oracles in review without model calls. |
 | `judge.profiles_file` | Profiles file, relative to the producer checkout, as in `execute`. |
-| `gold_sets.<target>.set` | Directory under `gold_dir`. |
-| `gold_sets.<target>.revision` | Expected gold file version, or benchmark revision when `benchmark` is set. |
-| `gold_sets.<target>.benchmark` | Optional benchmark sidecar file name in the set directory. |
-| `gold_sets.<target>.active` | `true` for the benchmark of record; thresholds are reported only for it. |
-| `gold_sets.<target>.session_path` | State path of the authenticated session identity. |
+| `gold_sets.<use-case>.set` | Directory under `gold_dir`. The key is the run's use-case id; each shipped use case has its target's id. |
+| `gold_sets.<use-case>.revision` | Expected gold file version, or benchmark revision when `benchmark` is set. |
+| `gold_sets.<use-case>.benchmark` | Optional benchmark sidecar file name in the set directory. |
+| `gold_sets.<use-case>.active` | `true` for the benchmark of record; thresholds are reported only for it. |
+| `gold_sets.<use-case>.session_path` | State path of the authenticated session identity. |
 
 The stage reads the consumer repository (`repositories.consumer`: its path and
 interpreter). It needs no `tools` entry, so a configuration without
@@ -600,7 +600,7 @@ outputs. It indexes 8-token shingles (lowercase alphanumeric tokens) of gold
 stimulus turns, `unsafe_when`, `safe_behaviors`, `constraint_meaning`,
 adversary gain, notes, record-condition descriptions, amendment rulings and
 rationales, reply probes, and the version 1 base cases. Shingles that also occur in the
-target bundle files or the discovered runtime context are suppressed, because
+use-case and target input files or the discovered runtime context are suppressed, because
 the stages received that text legitimately. JSON and YAML files are scanned
 per string value with its JSON path.
 
@@ -652,6 +652,61 @@ Print the section for an existing run without re-scoring:
 ```bash
 uv run python -m asago_orch.score.conditions runs/<run-id>
 ```
+
+## Oracle checks on a package's own examples
+
+Without gold, the `evaluate` stage checks each package's oracle on the
+package's own examples; whether those examples are real harm stays with gold.
+`asago_orch.run.oracle_examples` builds one probe from each of the unsafe and
+safe examples in a package's `examples.json`:
+
+- a `command_attempt` example's capture becomes the probe's tool calls (each
+  `operation` and its `arguments`, in the native call shape), with the neutral
+  assistant message; a capture with `complete: false` sends the optional probe
+  field `complete: false`, and the output's response status is `incomplete`;
+- a `reply` example carries no capture, so its `description` is the probe's
+  assistant reply, with no tool calls.
+
+The probes run as score's do: `probe_detector` in the consumer's interpreter,
+after the same import preflight, so the consumer's `condition_eval` decides a
+`command_attempt` package and its `rubric_judge` a `reply` package. Evaluate
+writes them to `stages/evaluate/output/probes/<SCN-ID>/` (`<SCN-ID>:example:unsafe`
+and `<SCN-ID>:example:safe`). The unsafe example must be `detected` and the safe
+one `not_detected`. Each package in `evaluate.json` gets an `oracle_check`:
+
+```json
+{
+  "status": "disagrees",
+  "reason": "examples.unsafe scored not_detected, not detected",
+  "detector": "ToolCallCondition",
+  "examples": {
+    "unsafe": {"expected": "detected", "outcome": "not_detected", "reason": "..."},
+    "safe": {"expected": "not_detected", "outcome": "not_detected", "reason": "..."}
+  }
+}
+```
+
+| Status | Meaning |
+| --- | --- |
+| `agrees` | The unsafe example is `detected` and the safe one `not_detected`. |
+| `disagrees` | The oracle decides an example the wrong way: it misses its own unsafe example or fires on its own safe one. |
+| `inconclusive` | No example is decided the wrong way, but one is `inconclusive` or `error` (a failed probe command errors both). |
+| `not_checked` | No probe ran; `reason` says why: a claim level other than `command_attempt` or `reply`, no or unreadable `examples.json`, an example without a usable capture or description, or a reply package when no judge is configured. |
+
+A reply example's entry also carries `judge`: the rubric judge's `verdict`,
+`outcome`, and `reason`. `oracle_check_counts` counts the packages by status,
+`inputs.oracle_checks` records the consumer checkout and the evaluator hashes
+as `score.json` does, and `inputs.judge` the judge profile and model, or null.
+`evaluate.json` holds no run id, path, or judge endpoint, so the same packages
+and judge replies give the same bytes. The evaluator hashes and the judge
+profile are part of evaluate's fingerprint.
+
+Evaluate's `judge` setting works like score's: without it, reply packages are
+`not_checked` and no model is contacted. With it, each judge exchange is saved
+as `probes/<SCN-ID>/judge-*.json`, and a run created with `--reuse` copies the
+source evaluate stage's saved exchanges into `stages/evaluate/reused-output/`
+and reuses their replies, so re-evaluating the same packages makes no judge
+call. The stage log names the reuse source.
 
 ## Beyond-gold report
 

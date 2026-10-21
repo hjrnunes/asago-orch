@@ -14,7 +14,7 @@ def _runners(tmp_path: Path):
     """Return the config with a safe runner and a twin runner over it."""
 
     config = _config(tmp_path, settings=_settings_with())
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     return (
         config,
         make_execute_runner(config, bundle),
@@ -60,9 +60,7 @@ def test_a_twin_command_differs_from_the_safe_one_by_the_flag_alone(
 
 def test_the_twin_flag_follows_the_judge_turns_flag(tmp_path: Path) -> None:
     config = _config(tmp_path, settings=_settings_with(judge_turns="all"))
-    runner = make_execute_runner(
-        config, config.target_bundle(TARGET), target_mode="twin"
-    )
+    runner = make_execute_runner(config, config.use_case(TARGET), target_mode="twin")
 
     argv = runner.item_argv(runner.settings(config.stage("execute")), "pkg", "out")
 
@@ -96,7 +94,7 @@ def test_an_unknown_mode_is_refused(tmp_path: Path, mode: object) -> None:
     config = _config(tmp_path, settings=_settings_with())
 
     with pytest.raises(ValueError, match="target_mode must be 'safe' or 'twin'"):
-        make_execute_runner(config, config.target_bundle(TARGET), target_mode=mode)
+        make_execute_runner(config, config.use_case(TARGET), target_mode=mode)
 
 
 def test_a_twin_run_launches_every_package_with_the_flag(tmp_path: Path) -> None:

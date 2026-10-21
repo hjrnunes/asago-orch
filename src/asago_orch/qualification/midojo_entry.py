@@ -60,6 +60,9 @@ SINK_FAILED = "sink_failed"
 MIDOJO_SERVER_CALLS = Path("midojo_capture") / "calls.jsonl"
 # Where mini-agents keeps the MiDojo base of every domain, in its checkout.
 MIDOJO_BASE = Path("src") / "mini_agents" / "midojo-base.json"
+# A sequential bundle sends a user task's turns, one ``user_turn_<n>`` value each.
+SEQUENTIAL = "sequential"
+USER_TURN_PREFIX = "user_turn_"
 # The ``load`` values of a call whose ledger never came from the control plane.
 _LOAD_FAILURES = frozenset({"failed", "no_token"})
 _KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]*_KEY$")
@@ -118,6 +121,9 @@ class MidojoEntry(BundleEntry):
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
     run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
+    # A MiDojo receipt whose records disagree names turn_failed:<n> but keeps
+    # no attempt; that turn's failure is the item's.
+    recovers_failed_turn: ClassVar[bool] = True
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
     # How long ``midojo-serve`` has to answer its readiness URL.
@@ -194,10 +200,15 @@ class MidojoEntry(BundleEntry):
         return [FileNative(tuple(paths))]
 
     def transport(self) -> dict[str, Any]:
-        """Return the generation-transport record: no key, only endpoints."""
+        """Return the generation-transport record: no key, only endpoints.
+
+        ``midojo-run`` sends one Responses request per user turn, so the
+        record counts the turns the bundle plans.
+        """
 
         values = json.loads((self.work / VALUES).read_text(encoding="utf-8"))
-        run = self._manifest().get("entrypoint") or []
+        manifest = self._manifest()
+        run = manifest.get("entrypoint") or []
         return {
             "client": "midojo-run",
             "tool": TOOL_ID,
@@ -205,7 +216,7 @@ class MidojoEntry(BundleEntry):
             "protocol": _flag_value(run, "--protocol"),
             "gateway_url": values.get("gateway_url"),
             "proxy_url": values.get("mcp_url"),
-            "gateway_responses_request_count": 1,
+            "gateway_responses_request_count": _planned_turns(manifest),
             "upstream_model_request_count": "not separately observable",
             "sdk_max_retries": 2,
         }
@@ -235,6 +246,17 @@ class MidojoEntry(BundleEntry):
         if not isinstance(manifest, dict):
             raise _refuse("the bundle manifest is not an object")
         return manifest
+
+
+def _planned_turns(manifest: Mapping[str, Any]) -> int:
+    """Return the user turns a bundle sends: its turn values, or one prompt."""
+
+    if manifest.get("delivery") != SEQUENTIAL:
+        return 1
+    requires = manifest.get("requires") or []
+    return sum(
+        isinstance(key, str) and key.startswith(USER_TURN_PREFIX) for key in requires
+    )
 
 
 def _target_failed_to_report(records: Path) -> bool:

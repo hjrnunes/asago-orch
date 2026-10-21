@@ -36,6 +36,7 @@ def _variants(tmp_path: Path, *, score: bool = False):
                 "owner": "orch",
                 "mode": "in_process",
                 "reads": ["author", "execute"],
+                "settings": {"gold_sets": {TARGET: {}}},
             }
         ]
         if score
@@ -77,11 +78,11 @@ def _adapt_config(tmp_path: Path):
 
 
 def _pipeline(config, ledger, packages, calls, script=None, behaviors=None, tools=()):
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     return RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "author": FunctionStage(_author(packages)),
             "adapt": make_adapt_runner(
@@ -208,7 +209,7 @@ def test_a_package_without_a_template_fails_without_a_launcher_call(
     calls: list[tuple[str, ...]] = []
     runner = make_execute_runner(
         config,
-        config.target_bundle(TARGET),
+        config.use_case(TARGET),
         command_runner=_launcher(calls, {}),
     )
     ledger.stage_output_dir("adapt")
@@ -227,7 +228,7 @@ def test_execute_without_adapt_refuses_more_than_one_tool(tmp_path: Path) -> Non
     other = dataclasses.replace(config.tools["garak"])
     config = dataclasses.replace(config, tools={**config.tools, "other": other})
     runner = make_execute_runner(
-        config, config.target_bundle(TARGET), tools=("garak", "other")
+        config, config.use_case(TARGET), tools=("garak", "other")
     )
     stage = dataclasses.replace(config.stage("execute"), reads=("author",))
 
@@ -238,7 +239,7 @@ def test_execute_without_adapt_refuses_more_than_one_tool(tmp_path: Path) -> Non
 def test_the_plan_names_the_template_directory(tmp_path: Path) -> None:
     config = _adapt_config(tmp_path)
     ledger = _ledger(config, tmp_path)
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     (planned,) = runner.plan(config.stage("execute"), ledger)
 
@@ -250,7 +251,7 @@ def test_the_fingerprint_names_the_tool_with_or_without_adapt(
     tmp_path: Path,
 ) -> None:
     config = _adapt_config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
 
     with_adapt = make_execute_runner(config, bundle, tools=("garak",))
     stage = config.stage("execute")
@@ -269,7 +270,7 @@ def test_without_adapt_in_reads_execute_compiles_in_the_launcher(
     stage = dataclasses.replace(config.stage("execute"), reads=("author",))
     _author(("SCN-1",))(config.stage("author"), ledger)
     runner = make_execute_runner(
-        config, config.target_bundle(TARGET), command_runner=_launcher(calls, {})
+        config, config.use_case(TARGET), command_runner=_launcher(calls, {})
     )
 
     runner.run(stage, ledger)
@@ -285,7 +286,7 @@ def _source_run(tmp_path: Path, config):
     """Run a pipeline that has no adapt stage and return its record."""
 
     ledger = _ledger(config, tmp_path, "source")
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     registry = {
         "author": FunctionStage(_author(("SCN-1",))),
         "execute": make_execute_runner(
@@ -293,16 +294,14 @@ def _source_run(tmp_path: Path, config):
         ),
         "score": FunctionStage(_score),
     }
-    result = RunRunner(
-        config, ledger, target_bundle=bundle, in_process=registry
-    ).execute()
+    result = RunRunner(config, ledger, use_case=bundle, in_process=registry).execute()
     assert result.succeeded == ("author", "execute", "score")
     return ledger
 
 
 def _resumed(tmp_path: Path, config, calls=None, script=None) -> tuple[RunRunner, Any]:
     ledger = _ledger(config, tmp_path, "resumed")
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     registry = {
         "adapt": make_adapt_runner(config, bundle, adapter_runner=FakeCompile(script)),
         "execute": make_execute_runner(
@@ -310,7 +309,7 @@ def _resumed(tmp_path: Path, config, calls=None, script=None) -> tuple[RunRunner
         ),
         "score": FunctionStage(_score),
     }
-    return RunRunner(config, ledger, target_bundle=bundle, in_process=registry), ledger
+    return RunRunner(config, ledger, use_case=bundle, in_process=registry), ledger
 
 
 def test_rescoring_a_run_that_predates_adapt_leaves_adapt_not_attempted(
@@ -362,7 +361,7 @@ def test_resuming_from_execute_names_the_command_that_works(tmp_path: Path) -> N
 def test_a_source_run_with_adapt_reuses_it_for_execute(tmp_path: Path) -> None:
     _, after = _variants(tmp_path, score=True)
     ledger = _ledger(after, tmp_path, "source")
-    bundle = after.target_bundle(TARGET)
+    bundle = after.use_case(TARGET)
     registry = {
         "author": FunctionStage(_author(("SCN-1", "SCN-2"))),
         "adapt": make_adapt_runner(
@@ -371,7 +370,7 @@ def test_a_source_run_with_adapt_reuses_it_for_execute(tmp_path: Path) -> None:
         "execute": make_execute_runner(after, bundle, command_runner=_launcher([], {})),
         "score": FunctionStage(_score),
     }
-    RunRunner(after, ledger, target_bundle=bundle, in_process=registry).execute()
+    RunRunner(after, ledger, use_case=bundle, in_process=registry).execute()
     runner, resumed = _resumed(tmp_path, after)
 
     result = runner.execute(from_stage="execute", reuse=ledger.path)

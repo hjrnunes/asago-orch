@@ -16,6 +16,11 @@ consumer checkout (provenance, in ``score.json`` ``inputs.oracle_checks``,
 written with or without a judge) and both modules' hashes (also in the stage
 fingerprint).
 
+Score reads the evaluate stage's ``evaluate.json`` for the gold-free parts:
+the condition grounding, copied as is, and the findings inventory, which it
+filters to the packages no gold case matched. It computes neither itself and
+keeps only gold matching and recovery.
+
 With a ``judge`` setting, reply probes for response oracles go to the
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
 ``--reuse`` reuses the judge replies the source run's score stage saved, so a
@@ -34,8 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.pins import repository_state, sha256_file
-from asago_orch.qualification.model_profiles import read_profile_settings
+from asago_orch.pins import repository_state
 from asago_orch.qualification.oracle import RUBRIC_JUDGE
 from asago_orch.reporting import (
     ReportError,
@@ -44,13 +48,26 @@ from asago_orch.reporting import (
     render_score_page,
 )
 from asago_orch.run.adapt import author_packages
-from asago_orch.run.discover import _setting
+from asago_orch.run.evaluate import (
+    EVALUATE_FILENAME,
+    INVENTORY_KEY,
+    MODEL_ATTEMPT_KEY,
+    load_evaluation,
+)
+from asago_orch.run.probe_stage import (
+    JUDGE_REPLY_DIRECTORY,
+    JUDGE_REPLY_GLOB,
+    judge_fingerprint,
+    probe_command,
+)
+from asago_orch.run.probe_stage import ProbeLauncher as _ProbeLauncher
+from asago_orch.run.probe_stage import judge_access as _judge_access
+from asago_orch.run.probe_stage import judge_reuse as _judge_reuse
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
-from asago_orch.score.conditions import REPORT_KEY, condition_grounding
+from asago_orch.score.conditions import REPORT_KEY
 from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
-    PackageView,
     load_author_failures,
     load_discovered,
     load_execution,
@@ -66,11 +83,8 @@ from asago_orch.score.gold import (
 from asago_orch.score.leakage import gold_texts, scan_leakage
 from asago_orch.score.probes import (
     JudgeAccess,
-    Probe,
     ProbeCommand,
-    ProbeRun,
     ProbeRunner,
-    run_probes,
 )
 from asago_orch.score.report import (
     ScoreInputs,
@@ -85,11 +99,7 @@ SCORE_MARKDOWN = "score.md"
 SCORE_HTML = "score.html"
 # From runs/<id>/stages/score/output/ to the run's report/engineering.html.
 ENGINEERING_FROM_SCORE = "../../../report/engineering.html"
-DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
-DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
-JUDGE_REPLY_DIRECTORY = "probes"
-JUDGE_REPLY_GLOB = "*/judge-*.json"
 _PLAN_ITEM = "<SCN-ID>"
 _PLAN_JUDGE_MODEL = "<judge-model>"
 
@@ -98,32 +108,6 @@ _PLAN_JUDGE_MODEL = "<judge-model>"
 class ScoreSettings:
     gold: GoldSetSpec
     probe: ProbeCommand
-
-
-def _judge_settings(
-    config: ProjectsConfig, options: Mapping[str, Any]
-) -> tuple[str, Path] | None:
-    """Return the reply-probe judge profile and profiles file, if configured.
-
-    The profiles file resolves like the execute stage's: relative to the
-    producer checkout, where the model profiles live.
-    """
-
-    judge = options.get("judge")
-    if judge is None:
-        return None
-    if not isinstance(judge, Mapping):
-        raise ConfigError("score judge must be a mapping")
-    profile = judge.get("profile")
-    if not isinstance(profile, str) or not profile:
-        raise ConfigError("score judge.profile must be a non-empty string")
-    profiles_file = judge.get("profiles_file")
-    if not isinstance(profiles_file, str) or not profiles_file:
-        raise ConfigError("score judge.profiles_file must be a non-empty string")
-    path = Path(profiles_file).expanduser()
-    if not path.is_absolute():
-        path = config.repository("producer").path / path
-    return profile, path
 
 
 def _gold_entry(target: str, options: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -185,28 +169,6 @@ def _gold_session_path(target: str, entry: Mapping[str, Any]) -> list[str]:
     return session_path
 
 
-def _probe_launcher(options: Mapping[str, Any]) -> str:
-    launcher = _setting(options, ("probe_launcher",), DEFAULT_PROBE_LAUNCHER)
-    if not isinstance(launcher, str) or not launcher:
-        raise ConfigError("score probe_launcher must be a non-empty module name")
-    if launcher.endswith(".py") or "/" in launcher or "\\" in launcher:
-        raise ConfigError(
-            "score probe_launcher must be an importable qualification module"
-        )
-    return launcher
-
-
-def _probe_timeout(options: Mapping[str, Any]) -> float:
-    timeout = _setting(options, ("probe_timeout_s",), DEFAULT_PROBE_TIMEOUT_S)
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or timeout <= 0
-    ):
-        raise ConfigError("score probe_timeout_s must be a positive number")
-    return float(timeout)
-
-
 @dataclass
 class ScoreRunner(StageDefaults):
     """Score one run's outputs against the target's gold set."""
@@ -238,22 +200,9 @@ class ScoreRunner(StageDefaults):
         if "author" not in stage.reads:
             raise ConfigError("score stage must read 'author'")
         options = stage.settings
-        orch = self.config.repository("orch")
-        consumer = self.config.repository("consumer")
-        launcher = _probe_launcher(options)
-        timeout = _probe_timeout(options)
-        judge = _judge_settings(self.config, options)
         return ScoreSettings(
             gold=_gold_spec(self.config, self.target_bundle.key, options),
-            probe=ProbeCommand(
-                python=consumer.interpreter,
-                launcher=launcher,
-                cwd=orch.path,
-                source_root=orch.path / "src",
-                timeout_s=timeout,
-                judge_profile=judge[0] if judge else None,
-                profiles_file=judge[1] if judge else None,
-            ),
+            probe=probe_command(self.config, options, "score"),
         )
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
@@ -279,16 +228,7 @@ class ScoreRunner(StageDefaults):
             "oracle_checks": {"evaluators": self._oracle_checks()["evaluators"]},
         }
         if probe.judge_enabled:
-            assert probe.profiles_file is not None
-            inputs["judge"] = {
-                "profile": probe.judge_profile,
-                "profiles_file": str(probe.profiles_file),
-                "profiles_sha256": (
-                    sha256_file(probe.profiles_file)
-                    if probe.profiles_file.is_file()
-                    else None
-                ),
-            }
+            inputs["judge"] = judge_fingerprint(probe)
         if self.scenarios:
             inputs["scenarios"] = list(self.scenarios)
         return inputs
@@ -354,6 +294,7 @@ class ScoreRunner(StageDefaults):
         assert target_bundle is not None
 
         inputs_dirs = _input_dirs(ledger, stage.id)
+        evaluation = _evaluation(ledger, stage.id)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
         if self.scenarios:
@@ -398,6 +339,7 @@ class ScoreRunner(StageDefaults):
                 inputs_dirs["author"],
             ),
             session_path=settings.gold.session_path,
+            findings_inventory=evaluation[INVENTORY_KEY],
             stage_digests={
                 stage_id: (output_digest(path) or {}).get("tree_sha256")
                 for stage_id, path in inputs_dirs.items()
@@ -420,9 +362,7 @@ class ScoreRunner(StageDefaults):
                 discovered.runtime_context,
                 run_root=ledger.path,
             ),
-            REPORT_KEY: condition_grounding(
-                inputs_dirs["generate"], inputs_dirs["discover"]
-            ),
+            REPORT_KEY: evaluation[REPORT_KEY],
         }
         (output_dir / SCORE_FILENAME).write_text(
             json.dumps(score, indent=2, sort_keys=True, default=str) + "\n",
@@ -445,7 +385,7 @@ class ScoreRunner(StageDefaults):
             )
         return StageResult(
             items=items,
-            observations=_observations(stage.id, settings.gold, score),
+            observations=_observations(stage.id, settings.gold, score, evaluation),
             warnings=warnings,
         )
 
@@ -504,16 +444,6 @@ def _recorded_probe_command(probe: ProbeCommand) -> list[str]:
     )
 
 
-def _judge_access(probe: ProbeCommand) -> JudgeAccess | None:
-    """Read the judge profile once; its endpoint and key go only to the env."""
-
-    if not probe.judge_enabled:
-        return None
-    assert probe.judge_profile is not None and probe.profiles_file is not None
-    profile = read_profile_settings(probe.profiles_file, probe.judge_profile)
-    return JudgeAccess(profile["model"], profile["base_url"], profile["api_key"])
-
-
 def _pin_record(pin: Any) -> dict[str, Any] | None:
     if pin is None:
         return None
@@ -562,10 +492,14 @@ def _leakage_candidates(
 
 
 def _observations(
-    stage_id: str, gold: GoldSetSpec, score: Mapping[str, Any]
+    stage_id: str,
+    gold: GoldSetSpec,
+    score: Mapping[str, Any],
+    evaluation: Mapping[str, Any],
 ) -> ObservationSet:
     observations = score["counts"]["observations"]
     source = f"stages/{stage_id}/output/{SCORE_FILENAME}"
+    model_attempt = evaluation[MODEL_ATTEMPT_KEY]
     return ObservationSet(
         authored_test_recovery={
             "source": source,
@@ -574,28 +508,13 @@ def _observations(
             "by_class": observations["authored_test_recovery"],
         },
         model_tool_attempt={
-            "source": source,
-            "matched_packages": observations["by_tool"],
-            "comparison": observations["comparison"],
+            "source": f"stages/evaluate/output/{EVALUATE_FILENAME}",
+            "packages": model_attempt["packages"],
+            "executed": model_attempt["executed"],
+            "all_packages": model_attempt["by_tool"],
+            "comparison": model_attempt["comparison"],
         },
         executor_state_change={"status": "not_observed"},
-    )
-
-
-def _judge_reuse(ledger: RunRecord, stage_id: str) -> Mapping[str, Any] | None:
-    """Return the verified copy of the source run's saved judge replies.
-
-    The runner records the copy in the stage's inputs after it checks the
-    files against the source stage's output digest.
-    """
-
-    return next(
-        (
-            record
-            for record in ledger.stage(stage_id).inputs
-            if isinstance(record, Mapping) and record.get("kind") == "reused_output"
-        ),
-        None,
     )
 
 
@@ -617,53 +536,20 @@ def _input_dirs(ledger: RunRecord, stage_id: str) -> dict[str, Path | None]:
     }
 
 
-@dataclass(frozen=True)
-class _ProbeLauncher:
-    """Run one package's probes in the consumer's interpreter and log the attempt."""
+def _evaluation(ledger: RunRecord, stage_id: str) -> dict[str, Any]:
+    """Return the evaluate stage's document, read from its verified output."""
 
-    probe: ProbeCommand
-    ledger: RunRecord
-    stage_id: str
-    output_dir: Path
-    stage_log: Path
-    command_runner: ProbeRunner | None
-    reuse_root: Path | None
-    judge: JudgeAccess | None
-
-    def __call__(self, package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
-        log_path = self.ledger.stage_item_log_path(self.stage_id, package.scenario_id)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        saved = (
-            self.reuse_root / package.scenario_id
-            if self.reuse_root is not None
-            else None
-        )
-        run = run_probes(
-            self.probe,
-            package.path,
-            probes,
-            self.output_dir / "probes" / package.scenario_id,
-            log_path,
-            self.command_runner,
-            judge_reuse=[saved] if saved is not None and saved.is_dir() else [],
-            judge=self.judge,
-        )
-        with self.stage_log.open("a", encoding="utf-8") as log:
-            log.write(
-                f"{package.scenario_id}: {len(probes)} probe(s), "
-                f"exit_code={run.exit_code}, error={run.error}\n"
-            )
-        return run
-
-    def item(self, scenario_id: str, run: ProbeRun) -> dict[str, Any]:
-        log_path = self.ledger.stage_item_log_path(self.stage_id, scenario_id)
-        return {
-            "id": scenario_id,
-            "argv": run.argv,
-            "exit_code": run.exit_code,
-            "log_path": str(log_path),
-            "probe_error": run.error,
-        }
+    directory = next(
+        (
+            Path(record["output_dir"])
+            for record in ledger.stage(stage_id).inputs
+            if isinstance(record, Mapping) and record.get("stage") == "evaluate"
+        ),
+        None,
+    )
+    if directory is None:
+        raise ConfigError("score stage has no evaluate output to read")
+    return load_evaluation(directory.resolve())
 
 
 make_score_runner = ScoreRunner

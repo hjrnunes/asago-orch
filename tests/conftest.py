@@ -71,3 +71,7 @@ def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     from asago_orch.qualification import judge_transport
 
     monkeypatch.setattr(judge_transport, "RETRY_DELAY_SECONDS", 0.0)
+
+
+# Shared fixtures that a test module requests by name.
+from use_case_fixtures import allowlist_demo_target  # noqa: E402, F401

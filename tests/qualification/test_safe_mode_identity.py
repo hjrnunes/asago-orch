@@ -126,7 +126,7 @@ def test_the_execute_fingerprint_inputs_of_a_safe_run_are_unchanged(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    runner = make_execute_runner(config, config.target_bundle("klarna"))
+    runner = make_execute_runner(config, config.use_case("klarna"))
 
     inputs = runner.fingerprint_inputs(config.stage("execute"))
 

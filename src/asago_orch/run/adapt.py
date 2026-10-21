@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.config import ConfigError, ProjectsConfig, Stage, UseCase
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _setting
 from asago_orch.run.interrupt import StageInterrupted
@@ -95,7 +95,7 @@ class AdaptRunner(StageDefaults):
     """Run each selected tool's adapter once per authored package."""
 
     config: ProjectsConfig
-    target_bundle: TargetBundle | None
+    use_case: UseCase | None
     tools: Sequence[str] = ()
     extra_argv: Sequence[str] = ()
     adapter_runner: AdapterRunner | None = None
@@ -191,7 +191,7 @@ class AdaptRunner(StageDefaults):
             raise ConfigError("adapt requires a tool: name one with --tool")
         for key in tools:
             self.config.adapter_tool(key)
-            if self._hooks(key).needs_target and self.target_bundle is None:
+            if self._hooks(key).needs_target and self.use_case is None:
                 raise ConfigError(f"{key} adapt needs a target")
         return tools
 
@@ -204,9 +204,9 @@ class AdaptRunner(StageDefaults):
         options = self._hooks(tool).compile_options
         if options is None:
             return argv
-        if self.target_bundle is None:
+        if self.use_case is None:
             raise ConfigError(f"{tool} adapt needs a target")
-        return (*argv, *options(self._target_root(), self.target_bundle.key))
+        return (*argv, *options(self._target_root(), self.use_case.target.key))
 
     def _target_root(self) -> Path:
         return self.config.repository("target").path

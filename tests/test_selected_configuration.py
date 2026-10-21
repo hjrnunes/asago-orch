@@ -55,12 +55,12 @@ def _run_pipeline(config: ProjectsConfig, tmp_path: Path):
     """Run author, adapt, and execute over fakes; return the ledger and calls."""
 
     ledger = _ledger(config, tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     calls: list[tuple[str, ...]] = []
     result = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "author": FunctionStage(_author(("SCN-1",))),
             "adapt": make_adapt_runner(config, bundle, adapter_runner=FakeCompile()),

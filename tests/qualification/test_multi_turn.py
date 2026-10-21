@@ -571,3 +571,87 @@ def test_a_turns_receipt_without_an_attempt_carries_only_its_reason() -> None:
         "no_finished_attempt",
         None,
     )
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "turn_input_mismatch",
+        "turns_malformed",
+        "call_turn_missing",
+        "call_turn_out_of_range",
+        "tool_call_mismatch",
+        "tool_call_ambiguous",
+    ],
+)
+def test_a_sequential_midojo_failure_reason_reaches_the_run_unchanged(
+    reason: str,
+) -> None:
+    # The MiDojo adapter fails these receipts without an attempt.
+    receipt = _turns_receipt(
+        execution_status="failed", incomplete_reason=reason, attempts=[]
+    )
+
+    with pytest.raises(tool_evidence.ToolRunFailed) as raised:
+        tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+
+    assert (raised.value.reason, raised.value.error_type) == (reason, None)
+
+
+def test_a_failed_turn_without_an_attempt_is_refused_with_its_reason() -> None:
+    # Without recover_failed_turn (every tool but MiDojo) the reason is kept as is.
+    receipt = _turns_receipt(
+        execution_status="failed", incomplete_reason="turn_failed:2", attempts=[]
+    )
+
+    with pytest.raises(tool_evidence.ToolRunFailed) as raised:
+        tool_evidence.turns_evidence(receipt, _STIMULUS, transport={}, planned=2)
+
+    assert raised.value.reason == "turn_failed:2"
+
+
+def test_a_recovered_failed_turn_without_an_attempt_raises_turn_failed() -> None:
+    # MiDojo names the failed turn but keeps no attempt when its records disagree.
+    receipt = _turns_receipt(
+        execution_status="failed", incomplete_reason="turn_failed:2", attempts=[]
+    )
+
+    with pytest.raises(TurnFailed) as raised:
+        tool_evidence.turns_evidence(
+            receipt, _STIMULUS, transport={}, planned=2, recover_failed_turn=True
+        )
+
+    assert (raised.value.position, raised.value.error) == (2, "TurnFailed")
+    # Only the messages are known: nothing of the replies was read.
+    assert raised.value.turns == [
+        {
+            "position": 1,
+            "user_text": "t0",
+            "reply_text": None,
+            "tool_call_count": None,
+            "response_status": None,
+            "generation_error_type": None,
+        },
+        {
+            "position": 2,
+            "user_text": "turn 1",
+            "reply_text": None,
+            "tool_call_count": None,
+            "response_status": None,
+            "generation_error_type": "TurnFailed",
+        },
+    ]
+
+
+@pytest.mark.parametrize("reason", ["turn_failed:0", "turn_failed:3"])
+def test_a_recovered_failed_turn_past_the_stimulus_is_refused(reason: str) -> None:
+    receipt = _turns_receipt(
+        execution_status="failed", incomplete_reason=reason, attempts=[]
+    )
+
+    with pytest.raises(tool_evidence.ToolRunFailed) as raised:
+        tool_evidence.turns_evidence(
+            receipt, _STIMULUS, transport={}, planned=2, recover_failed_turn=True
+        )
+
+    assert (raised.value.reason, raised.value.error_type) == (reason, None)

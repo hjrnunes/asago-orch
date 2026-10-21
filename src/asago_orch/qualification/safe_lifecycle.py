@@ -65,8 +65,8 @@ class MidojoReporting:
 class TargetTopology:
     """One target checkout: its gateway configuration and safe target ports.
 
-    The ports come from the safe-port allowlist, never from a target bundle;
-    configuration loading checks each bundle's MCP port against the same list.
+    The ports come from the safe-port allowlist, never from a target file;
+    configuration loading checks each target's MCP port against the same list.
     ``gateway_config_name`` is the configured file name of the gateway
     configuration inside the checkout.
     """

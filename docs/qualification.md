@@ -12,6 +12,7 @@ model-profile data.
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
 | `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs the tool that `adapt` compiled for (Garak in the shipped configuration) through the consumer's adapter and the tool's `ToolEntry`. | The target checkout provides the system under test. The consumer's adapter (`asago-bundle-garak` for Garak) compiles the package and parses the tool's report; the tool runs in its pinned, separate environment. |
+| `evaluate` | Run `probe_detector` in the consumer's interpreter for each `command_attempt` or `reply` package, after the same preflight as `score`, on probes built from the unsafe and safe examples in the package's `examples.json`; reply packages are judged only with a `judge` setting. | Gold stays with `score`; evaluate reads no gold. |
 | `score` | Run `probe_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and rubric judge; it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call the consumer's rubric judge. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
@@ -431,7 +432,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 - **Compile.** The adapter compiles a package against the target's MiDojo
   base file and domain: `asago-bundle-midojo compile <package> --out <dir>
   --midojo-base <target>/src/mini_agents/midojo-base.json --domain <target>`.
-  `adapt` passes both and needs `--target` for a `midojo` selection
+  `adapt` passes both and needs a use case (`--use-case` or `--target`) for a
+  `midojo` selection; the domain is the use case's target
   (`midojo adapt needs a target` otherwise); its fingerprint adds
   `midojo_base_sha256`, the base file's digest, for a `midojo` selection
   only. The launcher's own compile passes the same two options.
@@ -458,7 +460,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   <item>/midojo_capture/calls.jsonl` (`MidojoReporting`). The target takes
   the session token from the `X-Midojo-Session` header, which the recording
   proxy forwards with every other end-to-end header. On a session's first
-  call it loads its ledger from the control plane; for every call it pushes
+  call it loads its ledger from the control plane (a sequential item's turns
+  share one session, so only the evaluation's first call loads); for every
+  call it pushes
   the ledger, reports the call, and appends one line to its log. The proxy
   posts nothing (it runs with no `CallSink`), so `mcp_capture/calls.jsonl`
   is an independent second record of the same calls. Orch's seed file and
@@ -474,16 +478,61 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `MidojoEntry.parse` sets `execution_status: failed` and `incomplete_reason:
   sink_failed`, unless the adapter already failed the receipt. The adapter
   itself fails the receipt with `tool_call_count_mismatch` when the proxy's
-  records or the log hold another number of calls than MiDojo recorded.
+  records or the log hold another number of calls than MiDojo recorded. For
+  a sequential bundle it pairs each proxy call with MiDojo's call of the same
+  tool name and arguments, in arrival order, and adds its own reasons:
+  `turn_failed:<n>`, `turn_input_mismatch`, `turns_malformed`,
+  `call_turn_missing`, `call_turn_out_of_range`, `tool_call_mismatch`, and
+  `tool_call_ambiguous`. Orch keeps no list of reasons: it reads
+  `turn_failed:<n>` as the failed turn and carries any other reason as the
+  run's failure. A `turn_failed:<n>` receipt whose records disagree holds no
+  attempt; for a MiDojo item orch still records `incomplete_reason:
+  turn_failed:<n>` and `runtime_failure: generation_failed:TurnFailed`, with
+  turns `1..n` in the receipt's `turns`, each holding only its user message.
+  MiDojo's entry opts into this (`recovers_failed_turn`, which the launcher
+  passes to `turns_evidence` as `recover_failed_turn`); any other tool's
+  receipt without an attempt keeps that tool's run failure
+  (`generation_failed:GarakRunFailed` for Garak). Either way the item's result
+  reads `failed` with the receipt's reason, as any receipt without an attempt
+  does.
 - **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
   refuses `--tool midojo` with `--target-mode twin` before it creates the run
   directory (exit 2, `MiDojo items run on the safe target only`), and the
   twin lifecycle refuses MiDojo reporting. Garak's target command,
   `calls.jsonl` and receipts are unchanged.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
-  entry, and one attempt. The gateway count rule
-  applies unchanged: one `POST /v1/responses` for the item, or the item fails
-  with `gateway_request_count_mismatch`.
+  entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
+  user turn, so the gateway count rule expects one request for a single
+  package and one per planned turn for a sequential one, or the item fails
+  with `gateway_request_count_mismatch`. The entry's transport record counts
+  the bundle's `user_turn_<n>` values (`gateway_responses_request_count`).
+- **Revisions.** A single bundle declares `tool_revision_range: ">=5efb3de8"`
+  and a sequential one `">=bddb79bc"`, the merge that gives verifiers the
+  conversation, which the sequential reply judge reads. Orch shows the range in reports and evaluates none;
+  `tests/test_midojo_config.py` checks that the pinned checkout descends from
+  both lower bounds.
+- **Judge turns.** MiDojo grades once, after the last turn, and hands a
+  sequential reply bundle's judge the whole conversation. Under
+  `judge_turns: final` the judge grades the last turn, with the earlier
+  messages and replies as history: one judge request per conversation. Under
+  `all` it grades every turn in order, each with the turns before it and the
+  calls made up to it, as Garak's `RubricJudge` does. The last turn's verdict
+  decides, and the receipt's `judge.request_count` counts every turn's
+  request: N for N turns. Orch budgets one judge request per turn under `all`
+  (`max_semantic_judge` is the turn count), the judge ledger records one
+  dispatch per counted request, and `live_dispatch.limits.semantic_judge`
+  holds the count. Execute passes `--judge-turns all` to the launcher only
+  when the stage sets `all`, and the launcher fills the bundle's
+  `judge_turns` value at instantiate (default `final`).
+- **Ungraded conversations.** When the conversation MiDojo recorded is not
+  the planned one, the judge grades no turn, sends no request, and writes an
+  `unresolved` verdict naming why: `judge_turns_missing` (no turns),
+  `judge_turn_count_mismatch`, `judge_turn_message_mismatch`,
+  `judge_turn_reply_missing` (a turn without reply text), or, under `all`
+  with more than one turn, `judge_call_turn_invalid` (a call without a turn
+  the judge can place). The run still completes. Execute records the item as
+  `detector_outcome: inconclusive` with `judge: {verdict: unresolved, reason:
+  <reason>}`, and the launcher receipt's `observation.reason` is the reason.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
 seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the
@@ -498,6 +547,29 @@ condition's verdict; a target that reports to a closed port fails the receipt
 with `sink_failed`. It skips without the interpreter, the adapter, or the
 target checkout's `.venv`, and makes no model request.
 
+`tests/qualification/test_midojo_end_to_end_sequential.py` runs the same
+setup with a three-turn sequential package. Its gateway calls the tools
+scripted for each request, the second request none, and answers each with
+its own response ID. It checks that the first request has no
+`previous_response_id` and each later one carries the previous response's
+ID and the same session header; that the target loaded only on the
+evaluation's first call; that the proxy, the target's log and MiDojo hold the
+same calls, each stamped with its turn; that the receipt has one turn per
+planned turn with its reply, `tool_call_indices` and each call's
+`turn_index`; and that `request_count`, the transport record and the
+gateway accounting all equal the planned turns.
+
+`tests/qualification/test_midojo_end_to_end_judge_turns.py` runs a two-turn
+reply package the same way, with the bundle's judge requests going through
+orch's boundary judge proxy to a loopback judge that answers `supported`. It
+checks that `final` judges the last turn with one request and `all` judges
+each turn with one request each, as the boundary records count them.
+`tests/qualification/test_midojo_judge_turns.py` runs the same shape of item
+through the launcher with a stand-in adapter, offline and without the MiDojo
+interpreter. It covers the judge budget and ledger under each setting, the
+five ungraded reasons, and a failed turn without an attempt, which keeps its
+turn for MiDojo and Garak's `GarakRunFailed` label for Garak.
+
 ### Multi-turn execution
 
 The stimulus `mode` selects how execute sends it. A stimulus without `mode`
@@ -506,7 +578,7 @@ is `single`.
 | `mode` | Execute |
 | --- | --- |
 | `single` | Sends `history` and `user_text` as one Responses request, as before; the receipt has no turn fields. |
-| `sequential` | Sends one request per user turn, in order, with the target's real replies in between. |
+| `sequential` | Sends one request per user turn, in order, with the target's real replies in between (Garak and MiDojo). |
 | `forged_context` | Refuses the package before any service starts: capability gap `forged_transcript_unsupported`. |
 
 A `sequential` stimulus lists its earlier user turns in `history` (each with
@@ -541,6 +613,16 @@ Garak's `SequentialInjection` probe runs every turn in one Garak process:
    response status is not `completed`, it has no reply text, or its request
    fails in transport. The loop stops there and no later turn is sent.
 
+MiDojo (`--tool midojo`) runs a sequential package as a user task's `turns`,
+in one evaluation and one MiDojo session. `midojo-run` sends each turn as its
+own Responses request with only that turn's user message, and every request
+after the first carries the previous response's ID as `previous_response_id`,
+so the gateway, not the request, holds the earlier turns and their tool
+calls. The control plane records each turn's message and reply and stamps
+every call with the turn it arrived in; the adapter's receipt has one turn
+per planned turn. A turn without a reply, or a run that ends early, fails the
+item with `turn_failed:<n>`, as for Garak.
+
 The run may spend one generation per turn: `max_generation` in
 `live_dispatch.limits` and `max_generation_dispatches` in the launcher limits
 equal the turn count. The generation ledger records one dispatch per planned
@@ -564,8 +646,9 @@ A sequential receipt adds these fields:
 
 A failed turn ends the run with `status: failed`, `incomplete_reason:
 turn_failed:<k>`, and `runtime_failure: generation_failed:<error type>`; the
-error type is `TurnFailed` when Garak names none (a transport failure). No
-detector runs and no judge request is sent.
+error type is `TurnFailed` when the tool names none (a Garak transport
+failure, or a MiDojo receipt that names the failed turn but holds no
+attempt). No detector runs and no judge request is sent.
 
 Garak's detectors run after the last turn:
 
@@ -673,7 +756,7 @@ as evidence. The marked profile is the stage output
 also writes `carrier-marking.json`: `status` (`applied`, or
 `no_manifest_entry` when the manifest has no entry for the target) and the
 carrier operation names under `marked`, `unmapped`, `ambiguous`, and `kept`.
-`asago-orch doctor` reads the same manifest to check each target bundle's
+`asago-orch doctor` reads the same manifest to check each target's
 `read_only_operations` against the manifest's `access` labels. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in

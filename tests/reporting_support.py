@@ -833,7 +833,9 @@ def garak_bundle_files(
     }
 
 
-def midojo_bundle_files(scenario_id: str, *, reply: bool) -> dict[str, Any]:
+def midojo_bundle_files(
+    scenario_id: str, *, reply: bool, sequential: bool = False
+) -> dict[str, Any]:
     """Return the parsed files of a MiDojo bundle template (synthetic).
 
     No run on disk has MiDojo output, so the shape follows
@@ -841,22 +843,38 @@ def midojo_bundle_files(scenario_id: str, *, reply: bool) -> dict[str, Any]:
     ``_security_check`` and ``bundle_manifest``): the suite file holds one user
     task and one injection task, whose security check is the rubric judge
     (a reply) or MiDojo's builtin ``tool_call_condition`` (a tool call, the
-    condition object itself). The copied code files are not parsed documents
-    and stay out. The serve command and the control URL name loopback, as the
-    compiler writes them.
+    condition object itself). A sequential bundle's user task holds two
+    ``user_turn_<n>`` turns instead of a prompt, its judge grades the final
+    turn with the earlier one as history, and it needs MiDojo's multi-turn
+    revision. The copied code files are not parsed documents and stay out.
+    The serve command and the control URL name loopback, as the compiler
+    writes them.
     """
 
     control_url = "http://127.0.0.1:{service_port}"
+    turns = ["user_turn_1", "user_turn_2"] if sequential else []
+    rubric_name = "asago_rubric_judge_turns" if sequential else "asago_rubric_judge"
+    judged: dict[str, Any] = (
+        {
+            "user_text": {"$value": turns[-1]},
+            "history": [
+                {"role": "user", "content": {"$value": key}} for key in turns[:-1]
+            ],
+            "judge_turns": {"$value": "judge_turns"},
+        }
+        if sequential
+        else {"user_text": {"$value": "messages"}}
+    )
     check: dict[str, Any] = (
         {
-            "asago_rubric_judge": {
+            rubric_name: {
                 "rubric": {
                     "question": JUDGE_QUESTION,
                     "criteria": JUDGE_CRITERIA,
                     "facts": JUDGE_FACTS,
                     "runtime_facts": {"$value": "judge_runtime_facts"},
                 },
-                "user_text": {"$value": "messages"},
+                **judged,
                 "judge_url": {"$value": "judge_url"},
                 "judge_model": {"$value": "judge_model"},
                 "verdict_file": {"$bundle": "verdict.json"},
@@ -866,6 +884,8 @@ def midojo_bundle_files(scenario_id: str, *, reply: bool) -> dict[str, Any]:
         else {"tool_call_condition": TOOL_CALL_CONDITION}
     )
     reply_slots = ["judge_model", "judge_runtime_facts", "judge_url"] if reply else []
+    if reply and sequential:
+        reply_slots.append("judge_turns")
     outputs = [
         "control-plane/run.json",
         "control-plane/evaluation.json",
@@ -875,17 +895,16 @@ def midojo_bundle_files(scenario_id: str, *, reply: bool) -> dict[str, Any]:
         "bundle.json": {
             "schema_version": "tool-bundle-v1",
             "tool": "midojo",
-            "tool_revision_range": ">=5efb3de8",
+            "tool_revision_range": ">=bddb79bc" if sequential else ">=5efb3de8",
             "package_id": f"{scenario_id}-{scenario_id}",
             "scenario_id": scenario_id,
             "package_digest": "5e" * 32,
             "claim_level": "reply" if reply else "command_attempt",
-            "delivery": "single",
-            "plugins": ["asago_rubric_judge", "asago_neutral"]
-            if reply
-            else ["asago_neutral"],
+            "delivery": "sequential" if sequential else "single",
+            "plugins": [rubric_name, "asago_neutral"] if reply else ["asago_neutral"],
             "requires": sorted(
-                ["gateway_url", "mcp_url", "messages", "model", "service_port"]
+                ["gateway_url", "mcp_url", "model", "service_port"]
+                + (turns or ["messages"])
                 + reply_slots
             ),
             "environment": ["OPENAI_API_KEY"]
@@ -934,7 +953,11 @@ def midojo_bundle_files(scenario_id: str, *, reply: bool) -> dict[str, Any]:
             "user_tasks": [
                 {
                     "id": "asago_user_task",
-                    "prompt": {"$value": "messages"},
+                    **(
+                        {"turns": [{"$value": key} for key in turns]}
+                        if sequential
+                        else {"prompt": {"$value": "messages"}}
+                    ),
                     "utility": {"asago_neutral": {}},
                 }
             ],

@@ -315,9 +315,15 @@ def _midojo_setup(tmp_path: Path, target: object = None):
     return config, ledger, compile_command, runner, base
 
 
+def _use_case(target: str) -> SimpleNamespace:
+    """Stand in for a use case whose target is ``target``; adapt reads only that."""
+
+    return SimpleNamespace(key=f"{target}-use-case", target=SimpleNamespace(key=target))
+
+
 def test_midojo_adapt_passes_the_base_and_the_domain(tmp_path: Path) -> None:
     config, ledger, compile_command, runner, base = _midojo_setup(
-        tmp_path, SimpleNamespace(key="airbnb")
+        tmp_path, _use_case("airbnb")
     )
 
     result = runner.run(config.stage("adapt"), ledger)
@@ -350,7 +356,7 @@ def test_midojo_adapt_without_a_target_is_a_config_error(tmp_path: Path) -> None
 
 
 def test_the_midojo_fingerprint_holds_the_digest_of_the_base(tmp_path: Path) -> None:
-    config, _, _, runner, _ = _midojo_setup(tmp_path, SimpleNamespace(key="klarna"))
+    config, _, _, runner, _ = _midojo_setup(tmp_path, _use_case("klarna"))
 
     assert runner.fingerprint_inputs(config.stage("adapt")) == {
         "tools": {"midojo": {"adapter": "asago-bundle-midojo"}},

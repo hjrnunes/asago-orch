@@ -71,7 +71,7 @@ def test_every_shipped_target_extends_the_shared_contract(target: str) -> None:
         (_DATA / target / "runtime-contract.json").read_text(encoding="utf-8")
     )
 
-    assert spec["inputs"]["runtime_contract"] == f"{target}/runtime-contract.json"
+    assert spec["runtime_contract"] == "runtime-contract.json"
     assert {k: v for k, v in own.items() if k not in {"delivery", "seed_slots"}} == {
         k: v for k, v in _contract().items() if k != "delivery"
     }

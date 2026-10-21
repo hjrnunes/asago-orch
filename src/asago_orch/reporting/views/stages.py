@@ -16,7 +16,15 @@ from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
 
 # The order a run takes its stages in; a stage it does not name follows by name.
-STAGE_ORDER = ("discover", "generate", "author", "adapt", "execute", "score")
+STAGE_ORDER = (
+    "discover",
+    "generate",
+    "author",
+    "adapt",
+    "execute",
+    "evaluate",
+    "score",
+)
 # Run-record stage status -> kit badge status.
 STAGE_STATUS = {
     "succeeded": "pass",
@@ -27,6 +35,7 @@ STAGE_STATUS = {
     "interrupted": "warn",
     "failed": "fail",
     "not_attempted": "skip",
+    "not_planned": "skip",
 }
 # Where a stage's report sits from the page, which lives in ``runs/<id>/report/``.
 REPORT_HREF = "../stages/{stage}/output/report/{report}"

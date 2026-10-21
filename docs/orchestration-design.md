@@ -5,11 +5,22 @@ pipeline boundary without taking ownership of component semantics.
 
 ## Pipeline and ownership
 
-The configured pipeline is:
+The full pipeline is every stage the use case's inputs support:
 
 ```text
-discover → generate → author → adapt → execute → score
+discover → generate → author → adapt → execute → evaluate [→ score]
 ```
+
+`score` is development support: the plan includes it only when the use case
+has a gold set, a mapping entry for its id in the `score` stage's
+`settings.gold_sets`. A missing `gold_sets`, an absent id, or a `null` entry
+means no gold set. A mapping entry with `active: false` still counts: `score`
+runs and reports the set as supplemental, without thresholds. Without a gold
+set, the plan ends at `evaluate`. In `run.json`, `stages.score` is
+`not_planned` and `not_planned.score` is `no_gold_set`, even when `--to` ends
+the range earlier; other stages left out by range selection or an earlier
+failure stay `not_attempted`. `--to score` or
+`--from score` fails before any stage runs, naming the use case.
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.
@@ -30,7 +41,7 @@ top-level keys; the version lives in the schema file name and the lock.
 `generate` invokes the producer, which publishes `scenario-handoff-v5`
 handoffs and a report with a hazard view. `author` invokes the consumer once
 per sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
-file. `adapt`, `execute`, and `score` belong to the hub.
+file. `adapt`, `execute`, `evaluate`, and `score` belong to the hub.
 
 `adapt` is an in-process runner that compiles each author package into the
 selected tool's template. For each package and selected tool it runs the
@@ -120,6 +131,16 @@ the item records, and the beyond-gold inventory read execution evidence from
 the same projection of `receipt.json`. The receipt SHA-256 in every record
 stays the digest of `receipt.json`.
 
+`evaluate` reads the run through `execute`, makes no target call, and writes
+gold-free package, model-attempt, and condition-grounding summaries. It also
+runs each `command_attempt` and `reply` package's own oracle on the unsafe and
+safe examples in its `examples.json`, through `probe_detector` in the
+consumer's interpreter as score does, and records an `oracle_check` per
+package (`docs/scoring.md`, "Oracle checks on a package's own examples").
+Reply packages need its `judge` setting; without it they are not checked and
+no model is contacted. `--from evaluate --reuse <run>` re-evaluates a saved
+execution without target calls, reusing the source run's saved judge replies.
+
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned revision of the
 `hjrnunes/garak` fork (branch `w3/garak-fork`) and a Python 3.12 environment
@@ -171,12 +192,26 @@ SHA-256 digest of `git diff HEAD` to each owned stage's attempt fingerprint.
 Discover and execute also fingerprint the producer-owned model-profile file
 that their qualification subprocesses read.
 
-`data/targets/` contains gold-free, pinned input bundles for `klarna`, `airbnb`,
-and `occiai`. Each manifest maps the producer's use case, risk extraction,
-shared SSSOM, qualification facts, and consumer runtime contract. The producer
-continues to derive loss analysis and capability profiles. A manifest accepts
-only the keys `schema_version`, `target`, `inputs`, and `discovery`;
-`discovery` requires `target_id`, `authorization_scope_id`,
+A run takes one use case, and the use case names one target. Both are
+gold-free, pinned inputs. `data/use-cases/<id>/use-case.yaml` (`use-case-v1`)
+accepts only the keys `schema_version`, `use_case` (its own id), `target` (a
+target id), and `inputs`, which maps `use_case`, `risk_extraction`, `sssom`,
+and `qualification_facts` (decision D405: the qualification facts belong to the
+use case) to files. An input path is relative to the use-case directory and
+must stay under the use-case root or the target root, so a use case can read
+the shared files in `data/targets/shared/`. A use case names no port and
+repeats nothing of its target. `klarna`, `airbnb`, and `occiai` are use cases
+named after their targets. The producer continues to derive loss analysis and
+capability profiles.
+
+`data/targets/<id>/target.yaml` (`target-v2`) accepts only the keys
+`schema_version`, `target` (its own id: the mini-agents domain), `kind`,
+`runtime_contract` (a file in the target directory), and `discovery`. Only
+`kind: live` loads; `kind: declared` is reserved and fails at load, naming the
+work package `asago-uc-spec-only` that implements it. The target id keys the
+operator's safe-port allowlist (`src/asago_orch/safe_ports.py`); a target the
+allowlist does not list fails to load, and `discovery.mcp.port`, when given,
+must equal the listed port. `discovery` requires `target_id`, `authorization_scope_id`,
 `read_only_operations`, and `mutating_operations` and accepts `mcp` (`port`,
 `path`) and `capture` (`query_source`). Each operation list holds unique,
 non-empty operation names, sorted; the two lists share no name.
@@ -191,9 +226,19 @@ parses the target checkout's MCP server (`build_<target>_mcp` in
 operation, when an exposed operation is in neither list or a listed operation
 is not exposed. The loader rejects a missing required key or an unknown key and
 names the manifest file and the key.
-`--target <id>`
-resolves `{target:<key>}` placeholders to absolute bundle paths, and `run.json`
-records the selected target and every bundle-file digest.
+`--use-case <id>`, or `--target <id>` for the use case of that id, resolves
+`{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
+target, every other key from the use case. The stages read whichever they
+need. Discover takes the mini-agents `--domain`, the safe port, the discovery
+identity and the target-manifest entry from the target, and the capture query
+from the use case. Execute passes the target id as the launcher's `--target`,
+and adapt passes it as MiDojo's `--domain`. Score selects the gold set by the
+use-case id. `run.json` records `use_case` and `target`: each names its id, its
+root, and the digest of every input file under that root, so a shared file
+under `data/targets/shared/` appears under `target`. A record written before
+use cases has no `use_case` key, and readers take its `target.id`, the key of
+a bundle that was both, as the use case and the target. Old records are never
+rewritten.
 
 ## Run records and immutability
 
@@ -220,7 +265,9 @@ record adds `counts: {executed, capability_gap, failed}`, and `run` prints them
 beside the status (`succeeded    execute (1 executed, 2 capability gaps)`).
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
-`partial`, `failed`, `blocked`, `reused`, or `interrupted`. An item-based stage (a foreach
+`partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds
+`not_planned` for `score` when the use case has no gold set; that stage has no
+`stage.json`. An item-based stage (a foreach
 stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
 least one item succeeds and at least one fails, and `failed` when every item
 fails; capability-gap items count toward neither side, so a stage of gaps
@@ -285,11 +332,13 @@ failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
 selected range does not start at `generate`. Before it creates the run or copies
-a stage, `run` compares the requested `--target` with the target the source
-record names, and it refuses a different target or a source that records none
-(`cannot reuse run '<id>': its target is '<a>' and this run's is '<b>'`); the
-check applies from every boundary, so a digest-intact `author` output of one
-target never enters a run labelled with another. Resume copies every predecessor
+a stage, `run` compares the requested use case with the use case the source
+record names (decision D405), and it refuses a different use case or a source
+that records none (`cannot reuse run '<id>': its use case is '<a>' and this
+run's is '<b>'`); the check applies from every boundary, so a digest-intact
+`author` output of one use case never enters a run labelled with another. When
+a copied stage read the target (`discover` or `execute`), `run` also requires
+the same target, because a use case's file may since name another one. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind
@@ -314,14 +363,16 @@ A handoff that names no `schema_version` is left to the author stage.
 A source run saved before the `adapt` stage has no `adapt` record. Resume
 treats the missing stage by what the new run does with it:
 
-- `--from adapt` copies the stages before it and runs `adapt`, `execute`, and
-  `score`.
-- `--from score` copies the stages before it, leaves `adapt` `not_attempted`
-  with the run note `stage 'adapt' not attempted: source run predates adapt`,
-  and omits `adapt` from the reused `execute` record's inputs.
+- `--from adapt` copies the stages before it and runs `adapt`, then re-runs
+  `execute` against the target before `evaluate` and, when the use case has a
+  gold set, `score`.
 - `--from execute` fails because `execute` reads `adapt`: `cannot reuse stage
   'adapt': the source run predates it and 'execute' reads it; use --from adapt
   --reuse <run>`.
+
+A source run with `adapt` output but saved before `evaluate` cannot resume with
+`--from score`; use `--from evaluate --reuse <run>`. Older runs need `--from
+adapt`, while reports still render from their existing `score.json`.
 
 ## Stage coverage
 
@@ -483,8 +534,9 @@ are the trusted root and get no allowance, and whole-file matches always count.
 ## Score
 
 `score` is an in-process runner and the only stage that loads `data/gold/`.
-It reads the discover, generate, author, and execute outputs of the run, loads
-the gold set that `settings.gold_sets.<target>` names, and writes
+It still reads discover, generate, author, and execute, and consumes evaluate's
+inventory and condition grounding before it loads
+the gold set that `settings.gold_sets.<use-case>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
@@ -493,8 +545,11 @@ interpreter once for that package, after a preflight that imports the
 consumer's condition evaluator and rubric judge; the probes meet those
 evaluators, and no Garak runtime is needed. The stage returns the three observations in
 its `StageResult`, and the run loop records them separately in `run.json`:
-`authored_test_recovery` comes from the score, `model_tool_attempt` from the
-execution receipts of matched packages, and `executor_state_change` stays
+`authored_test_recovery` comes from the score. When the use case has no gold
+set, `score` is not planned and the run loop records `authored_test_recovery`
+as `{"status": "no_gold_set"}` instead. `model_tool_attempt` comes from
+evaluate's count of every package (including unmatched packages), and
+`executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
 failures. The stage fingerprint includes every gold file digest, the sha256 of
 the consumer's condition evaluator and rubric judge modules, the judge profile

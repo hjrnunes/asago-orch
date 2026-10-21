@@ -64,14 +64,14 @@ def test_target_topology_names_the_gateway_config_and_moves_one_port() -> None:
     assert moved == {**SAFE_TARGET_PORTS, "airbnb": 18101}
 
 
-def test_every_target_bundle_listens_on_its_topology_port() -> None:
+def test_every_target_listens_on_its_topology_port() -> None:
     from asago_orch.config import load_config
 
     config = load_config()
     topology = TargetTopology(Path("."), GATEWAY_CONFIG_NAME)
 
     for key, port in topology.target_ports.items():
-        assert config.target_bundle(key).discovery.mcp_port == port
+        assert config.target(key).discovery.mcp_port == port
 
 
 def test_cleanup_signals_only_current_matching_identities() -> None:

@@ -73,6 +73,10 @@ class BundleEntry:
 
     # The adapter's name in the errors that blame it; each entry names its own.
     adapter_name: ClassVar[str]
+    # Whether the tool's receipt can name a failed turn while it holds no
+    # attempt; the launcher then records that turn's failure (TurnFailed)
+    # instead of the tool's own run failure. A tool opts in in its entry.
+    recovers_failed_turn: ClassVar[bool] = False
 
     @property
     def bundle_dir(self) -> Path:
