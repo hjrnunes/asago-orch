@@ -275,7 +275,7 @@ def test_the_bundle_is_sequential_and_plans_one_request_per_turn(
     manifest = sequential.manifest
 
     assert manifest["delivery"] == "sequential"
-    assert manifest["tool_revision_range"] == ">=29d2b6e9"
+    assert manifest["tool_revision_range"] == ">=bddb79bc"
     assert sequential.planned == len(TURNS)
 
 

@@ -889,7 +889,7 @@ def midojo_bundle_files(
         "bundle.json": {
             "schema_version": "tool-bundle-v1",
             "tool": "midojo",
-            "tool_revision_range": ">=29d2b6e9" if sequential else ">=5efb3de8",
+            "tool_revision_range": ">=bddb79bc" if sequential else ">=5efb3de8",
             "package_id": f"{scenario_id}-{scenario_id}",
             "scenario_id": scenario_id,
             "package_digest": "5e" * 32,
