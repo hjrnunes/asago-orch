@@ -34,7 +34,12 @@ from asago_orch.config import (
 )
 from asago_orch.qualification import orch_root
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
-from asago_orch.qualification.bundle_entry import TOOL_PYTHON_SLOT
+from asago_orch.qualification.bundle_entry import (
+    TOOL_PYTHON_SLOT,
+    bundle_commands,
+    read_manifest,
+    runs_tool_python,
+)
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
@@ -851,10 +856,11 @@ def _require_interpreter_for_slot(
 ) -> None:
     """Raise when a tool names no interpreter but a template it runs needs one.
 
-    A template's commands are the lists of strings in its manifest; one that
-    holds the ``{tool_python}`` slot cannot run without the interpreter that
-    fills it, so every item would fail at instantiate. Without adapt the
-    launcher compiles each template, and the item reports it instead.
+    A template's commands are those its ``tool-bundle-v1`` manifest names; one
+    that runs the ``{tool_python}`` slot, by the rule ``fill_tool_python``
+    applies, cannot run without the interpreter that fills it, so every item
+    would fail at instantiate. Without adapt the launcher compiles each
+    template, and the item reports it instead.
     """
 
     if tool.interpreter is not None:
@@ -868,12 +874,10 @@ def _require_interpreter_for_slot(
         ):
             continue
         try:
-            manifest = json.loads(
-                (plan.template / BUNDLE_MANIFEST).read_text(encoding="utf-8")
-            )
+            manifest = read_manifest(plan.template)
         except (OSError, ValueError):
             continue
-        if _holds_slot(manifest):
+        if any(runs_tool_python(command) for command in bundle_commands(manifest)):
             setting = f"tools.{tool.key}.interpreter"
             if tool.interpreter_env:
                 setting += f" (or {tool.interpreter_env})"
@@ -881,16 +885,6 @@ def _require_interpreter_for_slot(
                 f"tool '{tool.key}' names no interpreter, but its template "
                 f"{plan.template} runs {TOOL_PYTHON_SLOT}: set {setting}"
             )
-
-
-def _holds_slot(value: Any) -> bool:
-    """Return whether a command (a list) in ``value`` holds ``{tool_python}``."""
-
-    if isinstance(value, list):
-        return TOOL_PYTHON_SLOT in value or any(_holds_slot(part) for part in value)
-    if isinstance(value, dict):
-        return any(_holds_slot(part) for part in value.values())
-    return False
 
 
 def _failed(item: Mapping[str, Any]) -> bool:
