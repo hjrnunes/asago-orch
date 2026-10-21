@@ -155,6 +155,14 @@ def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
     assert row["reasons"] == ["twin_seed_failed:unknown_record"]
 
 
+def test_an_incomplete_receipt_is_inconclusive_in_the_pair_record(
+    tmp_path: Path,
+) -> None:
+    row = _pair(tmp_path, package(status="incomplete"), RESISTED)
+
+    assert row["safe"]["model_attempt"] == "inconclusive"
+
+
 # --- per tool -------------------------------------------------------------------
 
 GAP_REASON = "midojo cannot plant a file carrier"
