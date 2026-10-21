@@ -102,6 +102,7 @@ from .midojo_openshell import (
     midojo_run_id,
     new_control_token,
     redact_token,
+    run_timeout,
     sandbox_failure,
     sandbox_values,
 )
@@ -200,6 +201,18 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
     return OpenshellItem(gateway, timeout, image_id, new_control_token())
 
 
+def _run_timeout(openshell: OpenshellItem | None, route: Any) -> float:
+    """Return the tool's run-phase timeout: the fixed one, or an openshell item's.
+
+    An openshell item's agent runs once per planned turn in its sandbox, each
+    run bounded by the agent timeout (``midojo_openshell.run_timeout``).
+    """
+
+    if openshell is None:
+        return GENERATION_PROCESS_TIMEOUT_SECONDS
+    return run_timeout(openshell.agent_timeout_s, route.max_generations)
+
+
 def _midojo_reporting(
     control: ControlPlane | None, run_dir: Path
 ) -> MidojoReporting | None:
@@ -271,6 +284,9 @@ class PreServiceRequest:
     target_mode: str = SAFE
     # ``tools.<tool>.entry`` from the configuration; None for the built-in one.
     entry_module: str | None = None
+    # Where the tool runs the target: an ``openshell`` item starts neither the
+    # gateway nor the target, so validation probes neither port.
+    tool_runtime: str = RUNTIME_UNMANAGED
 
 
 def _mode_marker(request: PreServiceRequest) -> dict[str, str]:
@@ -573,6 +589,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         judge_turns=args.judge_turns,
         target_mode=args.target_mode,
         entry_module=configured_entry_module(args.tool, args.config),
+        tool_runtime=getattr(args, "tool_runtime", RUNTIME_UNMANAGED),
     )
 
 
@@ -623,7 +640,12 @@ def _validate_loaded_package(
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
     # A busy port outranks a setup rejection, as in execute_frozen_live_package.
-    port_probes = _probe_route_ports(admission.route)
+    # An openshell item binds neither port, so it probes neither.
+    port_probes = (
+        _probe_route_ports(admission.route)
+        if request.tool_runtime == RUNTIME_UNMANAGED
+        else {}
+    )
     if isinstance(admission, Rejection):
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
@@ -928,7 +950,7 @@ class _LiveRunCapture:
                 tool_checkout=Path(args.tool_checkout),
                 tool_revision=validation.request.tool_revision,
                 work=self.capture_dir,
-                run_timeout_s=GENERATION_PROCESS_TIMEOUT_SECONDS,
+                run_timeout_s=_run_timeout(openshell, self.route),
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
@@ -1261,7 +1283,7 @@ def _launcher_controls(
     }
 
 
-def _runtime_record(openshell: OpenshellItem) -> dict[str, Any]:
+def _runtime_record(openshell: OpenshellItem, route: Any) -> dict[str, Any]:
     """Return what the launcher's controls record of an openshell item.
 
     The control token is never recorded.
@@ -1273,6 +1295,7 @@ def _runtime_record(openshell: OpenshellItem) -> dict[str, Any]:
             "gateway": openshell.gateway,
             "agent_timeout_s": openshell.agent_timeout_s,
             "image_id": openshell.image_id,
+            "run_timeout_s": _run_timeout(openshell, route),
         },
     }
 
@@ -1380,6 +1403,8 @@ def _record_moved_ports(
 
 def _run(args: argparse.Namespace) -> int:
     request = _pre_service_request(args, model=args.generation_model)
+    # The runtime decides what validation probes, so it is resolved first.
+    openshell = _openshell_item(args, request)
     try:
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
@@ -1395,7 +1420,6 @@ def _run(args: argparse.Namespace) -> int:
 
     if request.run_dir is None:
         raise ValueError("--run-dir is required for execution")
-    openshell = _openshell_item(args, request)
     run_dir = request.run_dir.expanduser().resolve()
 
     timestamp = datetime.now(UTC).isoformat()
@@ -1406,7 +1430,7 @@ def _run(args: argparse.Namespace) -> int:
 
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     if openshell is not None:
-        launcher_controls.update(_runtime_record(openshell))
+        launcher_controls.update(_runtime_record(openshell, route))
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 

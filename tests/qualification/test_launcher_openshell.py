@@ -31,7 +31,11 @@ from asago_orch.qualification.boundary.gateway_accounting import (
 )
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.midojo_entry import CONTROL_TOKEN_ENV, MidojoEntry
-from asago_orch.qualification.midojo_openshell import SANDBOX_CHECK, SANDBOX_LEFT
+from asago_orch.qualification.midojo_openshell import (
+    RUN_HEADROOM_SECONDS,
+    SANDBOX_CHECK,
+    SANDBOX_LEFT,
+)
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.qualification.tool_runner import ToolRun
 
@@ -197,6 +201,8 @@ def test_an_openshell_item_starts_the_relay_and_judge_but_no_target_gateway_or_p
         "gateway": "lab",
         "agent_timeout_s": 90.0,
         "image_id": IMAGE_ID,
+        # The agent timeout per planned turn plus the run's headroom.
+        "run_timeout_s": 90.0 + RUN_HEADROOM_SECONDS,
     }
     token = capture["openshell"].control_token
     for path in run_dir.rglob("*"):

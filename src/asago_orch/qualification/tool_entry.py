@@ -50,6 +50,9 @@ class Phase:
     ``capture`` is the stem of the files the runner writes beside the bundle:
     ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and ``<stem>-status.json``
     (``{argv, returncode, timeout_seconds}``). It defaults to the phase name.
+    ``process_group`` runs a ``run`` phase in a session of its own and, when
+    it ends or times out, stops every process of that group before the
+    runner returns: none of its children outlive it.
     """
 
     name: str
@@ -58,6 +61,7 @@ class Phase:
     ready: HttpReady | None
     timeout_s: float
     capture: str | None = None
+    process_group: bool = False
 
     def __post_init__(self) -> None:
         if self.name not in PHASE_NAMES:
@@ -66,6 +70,8 @@ class Phase:
             raise ValueError(f"phase {self.name} needs an argv")
         if self.ready is not None and self.name != PHASE_SERVE:
             raise ValueError("only a serve phase has a ready check")
+        if self.process_group and self.name != PHASE_RUN:
+            raise ValueError("only a run phase runs in a process group of its own")
 
     @property
     def capture_stem(self) -> str:
