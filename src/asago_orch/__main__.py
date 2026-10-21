@@ -17,6 +17,7 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.qualification.tool_entry import UnknownTool, safe_target_only
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
@@ -42,6 +43,8 @@ from asago_orch.run.target_mode_policy import (
     check_reuse_source,
     check_reuse_use_case,
     check_twin_range,
+    check_twin_tools,
+    recorded_adapt_tools,
     recorded_target_readers,
     target_readers,
 )
@@ -747,11 +750,16 @@ def _resolve_reuse_for_mode(
 
     stage_ids = [stage.id for stage in config.stages]
     try:
+        reuses_adapt = "adapt" in _reused_stage_ids(stage_ids, args.from_stage)
         if mode == TWIN:
             args.to_stage = check_twin_range(
                 stage_ids, args.from_stage, args.to_stage, args.reuse
             )
+            if not reuses_adapt:
+                _check_twin_tools(config, tools)
         reuse_path, reused_from = _resolve_reuse(args)
+        if mode == TWIN and reuses_adapt:
+            _check_twin_tools(config, tools, reuse_path, reused_from)
         if reuse_path is not None:
             source = read_run(reuse_path)
             reused = _reused_stage_ids(stage_ids, args.from_stage)
@@ -778,6 +786,43 @@ def _resolve_reuse_for_mode(
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
     return reuse_path, reused_from
+
+
+def _check_twin_tools(
+    config,
+    tools: Sequence[str],
+    reuse_path: Path | None = None,
+    reused_from: str | None = None,
+) -> None:
+    """Refuse a twin run that would execute a tool that runs on the safe target only.
+
+    ``reuse_path`` is the saved run whose adapt output the twin run reuses;
+    without it only the selection is checked.
+    """
+
+    def safe_only(tool: str) -> bool:
+        entry = config.tools.get(tool)
+        try:
+            return safe_target_only(tool, (entry.entry or None) if entry else None)
+        except UnknownTool:
+            # Execute refuses a tool without an entry with its own error.
+            return False
+
+    reused_adapt = None
+    if reuse_path is not None:
+        source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+        reused_adapt = recorded_adapt_tools(source_root)
+    check_twin_tools(
+        tools,
+        safe_target_only=safe_only,
+        twin_tools=[
+            key
+            for key, tool in config.tools.items()
+            if tool.adapter and not safe_only(key)
+        ],
+        reused_adapt_tools=reused_adapt,
+        source_id=reused_from,
+    )
 
 
 def _reused_stage_ids(stage_ids: Sequence[str], from_stage: str | None) -> list[str]:

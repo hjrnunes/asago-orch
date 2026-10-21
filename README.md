@@ -291,9 +291,11 @@ uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-
 ```
 
 A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
-`execute`; `--to score` is refused. Pass `--tool garak`: MiDojo items run on
-the safe target only, and without the flag the default selection includes
-MiDojo, whose items each fail at launch. The pairing report reads no gold and no
+`execute`; `--to score` is refused. Pass `--tool garak`: MiDojo runs on the
+safe target only, so `run` refuses a twin run whose selection includes it,
+which the default `[garak, midojo]` does. After a safe run of both tools, start
+the twin run at `adapt` with `--tool garak`: `--from execute` would reuse an
+adapt output that holds MiDojo, and `run` refuses that too. The pairing report reads no gold and no
 score output and never writes under `runs/`. See [Twin
 mode](docs/qualification.md#twin-mode).
 
