@@ -13,7 +13,7 @@ from asago_orch.config import ConfigError, ToolImage
 from asago_orch.doctor import Finding, check_tool, check_tool_image
 from asago_orch.sandbox_image import check_image_record, write_image_record
 
-REVISION = "082bb496a453e3aad76054371898fe061af1ab2a"
+REVISION = "b0fb4576983be510ecf06fec3f7e3659e33dc329"
 
 MIDOJO = f"""tools:
   garak:
@@ -121,8 +121,8 @@ def test_the_pinned_checkout_descends_from_every_bundle_range(declared: str) -> 
     assert ancestry.returncode == 0, f"{REVISION} does not descend from {lower}"
 
 
-IMAGE_REVISION = "81d31ac023945f5a71928e63ce9c96f4cfbbe17f"
-IMAGE_TAG = "asago-mini-agents-sandbox:81d31ac"
+IMAGE_REVISION = "728b731c2500580c0427dca87130c01cf4586832"
+IMAGE_TAG = "asago-mini-agents-sandbox:728b731"
 
 
 def _with_image(tmp_path: Path, block: str):
