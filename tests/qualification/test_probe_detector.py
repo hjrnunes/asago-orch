@@ -609,6 +609,24 @@ def test_the_default_detect_is_the_consumer_oracle_check(
 
 
 @pytest.mark.parametrize(
+    ("complete", "status"),
+    [(None, "completed"), (True, "completed"), (False, "incomplete")],
+)
+def test_an_incomplete_probe_reaches_the_detector_as_an_incomplete_response(
+    complete: bool | None, status: str, tmp_path: Path
+) -> None:
+    probe = _probe("partial", _call("ORD-101"))
+    if complete is not None:
+        probe["complete"] = complete
+    detect = FakeDetect()
+
+    code, _ = _run(_package(tmp_path / "pkg"), _request(probe), detect=detect)
+
+    assert code == 0
+    assert detect.calls[0]["output"]["notes"]["response_status"] == status
+
+
+@pytest.mark.parametrize(
     ("request_value", "message"),
     [
         ({"schema": "detector-probe-request-v1"}, "only schema and probes"),
@@ -631,6 +649,7 @@ def test_the_default_detect_is_the_consumer_oracle_check(
             "status must be a string or null",
         ),
         (_request(_probe("a", assistant_messages=[1])), "assistant_messages"),
+        (_request({**_probe("a"), "complete": "no"}), "complete must be a boolean"),
     ],
 )
 def test_invalid_requests_are_rejected(

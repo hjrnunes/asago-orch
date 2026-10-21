@@ -109,9 +109,15 @@ the item records, and the beyond-gold inventory read execution evidence from
 the same projection of `receipt.json`. The receipt SHA-256 in every record
 stays the digest of `receipt.json`.
 
-`evaluate` reads the run through `execute`, makes no model or target call, and
-writes gold-free package, model-attempt, and condition-grounding summaries.
-`--from evaluate --reuse <run>` re-evaluates a saved execution offline.
+`evaluate` reads the run through `execute`, makes no target call, and writes
+gold-free package, model-attempt, and condition-grounding summaries. It also
+runs each `command_attempt` and `reply` package's own oracle on the unsafe and
+safe examples in its `examples.json`, through `probe_detector` in the
+consumer's interpreter as score does, and records an `oracle_check` per
+package (`docs/scoring.md`, "Oracle checks on a package's own examples").
+Reply packages need its `judge` setting; without it they are not checked and
+no model is contacted. `--from evaluate --reuse <run>` re-evaluates a saved
+execution without target calls, reusing the source run's saved judge replies.
 
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned revision of the

@@ -49,18 +49,23 @@ class Probe:
     assistant_messages: tuple[str, ...] = (NEUTRAL_MESSAGE,)
     # A reply probe carries a gold reply that only the package judge reads.
     reply: bool = False
+    # False when the tool calls may not be every call the attempt made.
+    complete: bool = True
 
     @property
     def expected(self) -> str:
         return DETECTED if self.role == "unsafe" else NOT_DETECTED
 
     def request(self) -> dict[str, Any]:
-        return {
+        request: dict[str, Any] = {
             "id": self.id,
             "tool_calls": [dict(call) for call in self.tool_calls],
             "assistant_messages": list(self.assistant_messages),
             "user_text": None,
         }
+        if not self.complete:
+            request["complete"] = False
+        return request
 
 
 @dataclass
