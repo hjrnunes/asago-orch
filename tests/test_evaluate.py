@@ -22,6 +22,7 @@ from asago_orch.run.evaluate import (
     INVENTORY_FIELDS,
     INVENTORY_KEY,
     MODEL_ATTEMPT_KEY,
+    ORACLE_CHECK_COUNTS_KEY,
     make_evaluate_runner,
 )
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
@@ -72,10 +73,16 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
         "inputs",
         "packages",
         MODEL_ATTEMPT_KEY,
+        ORACLE_CHECK_COUNTS_KEY,
         REPORT_KEY,
         INVENTORY_KEY,
     }
-    assert set(document["inputs"]) == {"stage_outputs", "scenarios"}
+    assert set(document["inputs"]) == {
+        "stage_outputs",
+        "scenarios",
+        "oracle_checks",
+        "judge",
+    }
     assert set(document["inputs"]["stage_outputs"]) == set(WRITERS)
     assert [package["scenario_id"] for package in document["packages"]] == [
         "SCN-001",
@@ -91,10 +98,18 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
             "model_attempt",
             "verdicts",
             "capability_gaps",
+            "oracle_check",
             "receipt_sha256",
         }
         for package in document["packages"]
     )
+    # The fixture's packages carry no examples, so no oracle check runs.
+    assert document[ORACLE_CHECK_COUNTS_KEY] == {
+        "agrees": 0,
+        "disagrees": 0,
+        "inconclusive": 0,
+        "not_checked": 3,
+    }
     assert all(set(row) == set(INVENTORY_FIELDS) for row in document[INVENTORY_KEY])
     assert document[MODEL_ATTEMPT_KEY] == {
         "packages": 3,

@@ -12,27 +12,43 @@ writes ``evaluate.json``:
 - ``condition_grounding``: the report ``asago_orch.score.conditions`` builds
   from the generate and discover outputs;
 - ``findings_inventory``: one row per package with the fields the
-  beyond-gold report and score's unmatched packages carry.
+  beyond-gold report and score's unmatched packages carry;
+- per package, an ``oracle_check``: the package's own oracle run on the
+  unsafe and the safe example in its ``examples.json``
+  (``asago_orch.run.oracle_examples``), and per run, ``oracle_check_counts``.
 
 Score reads the condition grounding and the findings inventory from here and
-keeps only gold matching and recovery. Evaluate makes no model call and no
-target call.
+keeps only gold matching and recovery.
+
+The oracle checks run as score's probes do: the orch ``probe_detector`` module
+in the consumer's interpreter, after the same import preflight of the
+consumer's condition evaluator and rubric judge. ``inputs.oracle_checks``
+records the consumer checkout (provenance) and both modules' hashes (also in
+the stage fingerprint). Evaluate makes no target call. It contacts a model
+only with a ``judge`` setting, to judge reply packages' examples; without one,
+those are ``not_checked``. A run created with ``--reuse`` reuses the judge
+replies the source run's evaluate stage saved, so re-evaluating the same
+packages makes no new judge call.
 """
 
 from __future__ import annotations
 
 import json
+import shlex
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.pins import repository_state
+from asago_orch.qualification.oracle import RUBRIC_JUDGE
 from asago_orch.run.adapt import GAP_FILENAME, author_packages
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
+from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
     PackageView,
     ScenarioView,
@@ -42,11 +58,25 @@ from asago_orch.score.evidence import (
     load_scenarios,
 )
 
+# The beyond-gold report imports this module's constants and must load no gold
+# or score probe reader, so the probe machinery loads only when the stage runs.
+if TYPE_CHECKING:
+    from asago_orch.score.probes import (
+        JudgeAccess,
+        ProbeCommand,
+        ProbeRun,
+        ProbeRunner,
+    )
+
 EVALUATE_FILENAME = "evaluate.json"
 EVALUATE_SCHEMA = "asago-orch-evaluate-v1"
 EVALUATE_READS = ("discover", "generate", "author", "adapt", "execute")
 INVENTORY_KEY = "findings_inventory"
 MODEL_ATTEMPT_KEY = "model_tool_attempt"
+ORACLE_CHECK_COUNTS_KEY = "oracle_check_counts"
+# The statuses of a package's ``oracle_check`` (``asago_orch.run.oracle_examples``).
+ORACLE_CHECK_STATUSES = ("agrees", "disagrees", "inconclusive", "not_checked")
+_PLAN_ITEM = "<SCN-ID>"
 # The keys of one findings inventory row, as score's unmatched packages
 # carry them.
 INVENTORY_FIELDS = (
@@ -116,7 +146,10 @@ def inventory_row(
 
 
 def _package_entry(
-    package: PackageView, outcome: Mapping[str, Any], gaps: Mapping[str, Any]
+    package: PackageView,
+    outcome: Mapping[str, Any],
+    gaps: Mapping[str, Any],
+    oracle_check: Mapping[str, Any],
 ) -> dict[str, Any]:
     return {
         "scenario_id": package.scenario_id,
@@ -129,6 +162,7 @@ def _package_entry(
             "violation_class": outcome["violation_class"],
         },
         "capability_gaps": dict(gaps),
+        "oracle_check": dict(oracle_check),
         "receipt_sha256": outcome["receipt_sha256"],
     }
 
@@ -150,17 +184,33 @@ def _model_tool_attempt(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class OracleChecks:
+    """How evaluate checks each package's oracle, and what it records of it.
+
+    ``check`` returns a package's ``oracle_check`` and its probe run, if one
+    ran. ``provenance`` is the consumer checkout and evaluator hashes, and
+    ``judge`` the judge profile and model, or ``None`` without a judge.
+    """
+
+    check: Callable[[PackageView], tuple[dict[str, Any], ProbeRun | None]]
+    provenance: Mapping[str, Any]
+    judge: Mapping[str, Any] | None = None
+
+
 def evaluate_run(
     *,
     target: str | None,
     inputs: Mapping[str, Path | None],
+    oracle: OracleChecks,
     scenarios: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Return the ``asago-orch-evaluate-v1`` document for one run.
+) -> tuple[dict[str, Any], dict[str, ProbeRun]]:
+    """Return the ``asago-orch-evaluate-v1`` document for one run, and its probe runs.
 
     ``inputs`` maps each stage in ``EVALUATE_READS`` to its output directory,
     or ``None`` when the run has none; ``scenarios`` keeps only those
-    packages.
+    packages. The probe runs are keyed by package, for the packages whose
+    examples were probed.
     """
 
     discovered = load_discovered(inputs.get("discover"))
@@ -174,7 +224,13 @@ def evaluate_run(
         inventory_row(package, views, outcomes[package.scenario_id])
         for package in packages
     ]
-    return {
+    checks: dict[str, dict[str, Any]] = {}
+    runs: dict[str, ProbeRun] = {}
+    for package in packages:
+        checks[package.scenario_id], run = oracle.check(package)
+        if run is not None:
+            runs[package.scenario_id] = run
+    document = {
         "schema": EVALUATE_SCHEMA,
         "target": target,
         "inputs": {
@@ -187,17 +243,27 @@ def evaluate_run(
                 for stage_id, path in sorted(inputs.items())
             },
             "scenarios": list(scenarios),
+            "oracle_checks": dict(oracle.provenance),
+            "judge": dict(oracle.judge) if oracle.judge is not None else None,
         },
         "packages": [
             _package_entry(
-                package, outcomes[package.scenario_id], gaps[package.scenario_id]
+                package,
+                outcomes[package.scenario_id],
+                gaps[package.scenario_id],
+                checks[package.scenario_id],
             )
             for package in packages
         ],
         MODEL_ATTEMPT_KEY: _model_tool_attempt(rows),
+        ORACLE_CHECK_COUNTS_KEY: {
+            status: sum(1 for check in checks.values() if check["status"] == status)
+            for status in ORACLE_CHECK_STATUSES
+        },
         REPORT_KEY: condition_grounding(inputs.get("generate"), inputs.get("discover")),
         INVENTORY_KEY: rows,
     }
+    return document, runs
 
 
 def load_evaluation(path: Path) -> dict[str, Any]:
@@ -223,10 +289,22 @@ class EvaluateRunner(StageDefaults):
     config: ProjectsConfig
     target_bundle: TargetBundle | None
     extra_argv: Sequence[str] = ()
+    command_runner: ProbeRunner | None = None
     # Evaluate only these packages; empty evaluates every package.
     scenarios: tuple[str, ...] = ()
 
-    plan_note: str = "evaluates every authored package's execution, without gold"
+    # The probe runs orch qualification code. The owner repository (orch) is
+    # already part of this in-process stage fingerprint; the consumer's
+    # evaluators are in ``fingerprint_inputs``.
+    fingerprint_repositories: tuple[str, ...] = ()
+    plan_note: str = (
+        "evaluates every authored package's execution, and checks its oracle "
+        "on its own examples (<SCN-ID>), without gold"
+    )
+    # The evaluator hashes the preflight returned, by consumer interpreter.
+    _preflighted: dict[Path, dict[str, str]] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def check(self, stage: Stage) -> None:
         if stage.reads_gold:
@@ -237,23 +315,131 @@ class EvaluateRunner(StageDefaults):
             if read not in stage.reads:
                 raise ConfigError(f"evaluate stage must read '{read}'")
 
-    def fingerprint_inputs(self, stage: Stage) -> dict[str, Any] | None:
+    def probe(self, stage: Stage) -> ProbeCommand:
+        """Return the command that probes one package's examples."""
+
+        from asago_orch.run.probe_stage import probe_command
+
         self.check(stage)
-        return {"scenarios": list(self.scenarios)} if self.scenarios else None
+        return probe_command(self.config, stage.settings, stage.id)
+
+    def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
+        """Return what the evaluation depends on beyond orch's own code.
+
+        That is the hashes of the consumer's evaluator modules and the judge
+        profile; the consumer's commit is provenance in ``evaluate.json``.
+        """
+
+        probe = self.probe(stage)
+        inputs: dict[str, Any] = {
+            "oracle_checks": {"evaluators": self._oracle_checks()["evaluators"]}
+        }
+        if probe.judge_enabled:
+            from asago_orch.run.probe_stage import judge_fingerprint
+
+            inputs["judge"] = judge_fingerprint(probe)
+        if self.scenarios:
+            inputs["scenarios"] = list(self.scenarios)
+        return inputs
+
+    def _oracle_checks(self) -> dict[str, Any]:
+        """Return the consumer checkout's state and its evaluators' hashes.
+
+        The preflight runs once per interpreter and raises ``ConfigError`` when
+        the consumer's interpreter cannot import both evaluators.
+        """
+
+        consumer = self.config.repository("consumer")
+        evaluators = self._preflighted.get(consumer.interpreter)
+        if evaluators is None:
+            consumer.require()
+            evaluators = preflight(
+                consumer.interpreter, self.config.repository("orch").path
+            )
+            self._preflighted[consumer.interpreter] = evaluators
+        return {
+            "consumer": repository_state(consumer.path),
+            "evaluators": dict(evaluators),
+        }
+
+    def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
+        """Return the judge profile, when reply packages are judged."""
+
+        probe = self.probe(stage)
+        if not probe.judge_enabled:
+            return {}
+        assert probe.judge_profile is not None and probe.profiles_file is not None
+        return {"judge": (probe.judge_profile, probe.profiles_file)}
+
+    def reuse_output(self, stage: Stage) -> tuple[str, str] | None:
+        """Return the saved judge replies this stage reuses from a source run."""
+
+        from asago_orch.run.probe_stage import JUDGE_REPLY_DIRECTORY, JUDGE_REPLY_GLOB
+
+        if not self.probe(stage).judge_enabled:
+            return None
+        return JUDGE_REPLY_DIRECTORY, JUDGE_REPLY_GLOB
+
+    def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
+        from asago_orch.run.probe_stage import JUDGE_REPLY_DIRECTORY
+
+        probe = self.probe(stage)
+        work = (
+            (ledger.stage_dir(stage.id) / "output").absolute()
+            / JUDGE_REPLY_DIRECTORY
+            / _PLAN_ITEM
+        )
+        template = probe.argv(
+            (ledger.stage_dir("author") / "output").absolute() / _PLAN_ITEM,
+            work / "probes.json",
+            work / "results.json",
+        )
+        return (shlex.join(template),)
 
     def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
-        self.check(stage)
+        from asago_orch.run.oracle_examples import ExampleChecker
+        from asago_orch.run.probe_stage import (
+            ProbeLauncher,
+            judge_access,
+            judge_reuse,
+        )
+
+        probe = self.probe(stage)
+        provenance = self._oracle_checks()
+        access = judge_access(probe)
         inputs = _input_dirs(ledger, stage)
         author = inputs.get("author")
         if self.scenarios and author is not None:
             # Raises ConfigError for a name the author output lacks.
             author_packages(author, self.scenarios)
-        document = evaluate_run(
+        output_dir = ledger.stage_output_dir(stage.id)
+        stage_log = ledger.stage_log_path(stage.id)
+        stage_log.write_text("", encoding="utf-8")
+        reuse = judge_reuse(ledger, stage.id) if probe.judge_enabled else None
+        launcher = ProbeLauncher(
+            probe,
+            ledger,
+            stage.id,
+            output_dir,
+            stage_log,
+            self.command_runner,
+            (
+                Path(reuse["output_dir"]) / reuse["directory"]
+                if reuse is not None
+                else None
+            ),
+            access,
+        )
+        document, runs = evaluate_run(
             target=self.target_bundle.key if self.target_bundle is not None else None,
             inputs=inputs,
+            oracle=OracleChecks(
+                check=ExampleChecker(launcher, judged=access is not None),
+                provenance=provenance,
+                judge=_judge_record(probe, access),
+            ),
             scenarios=self.scenarios,
         )
-        output_dir = ledger.stage_output_dir(stage.id)
         (output_dir / EVALUATE_FILENAME).write_text(
             json.dumps(document, indent=2, sort_keys=True, default=str) + "\n",
             encoding="utf-8",
@@ -262,12 +448,40 @@ class EvaluateRunner(StageDefaults):
         tally = ", ".join(
             f"{key} {value}" for key, value in attempts["model_attempt"].items()
         )
-        ledger.stage_log_path(stage.id).write_text(
-            f"evaluate: {attempts['packages']} package(s), "
-            f"{attempts['executed']} executed, model attempts {tally or 'none'}\n",
-            encoding="utf-8",
+        checks = ", ".join(
+            f"{key} {value}" for key, value in document[ORACLE_CHECK_COUNTS_KEY].items()
         )
-        return StageResult(observations=_observations(stage.id, document))
+        with stage_log.open("a", encoding="utf-8") as log:
+            if reuse is not None:
+                log.write(
+                    f"judge replies reused from {reuse['source_run']}"
+                    f"/stages/{reuse['source_stage']}/output/{reuse['directory']}\n"
+                )
+            log.write(
+                f"evaluate: {attempts['packages']} package(s), "
+                f"{attempts['executed']} executed, model attempts {tally or 'none'}, "
+                f"oracle checks {checks}\n"
+            )
+        return StageResult(
+            items=tuple(
+                launcher.item(scenario_id, run) for scenario_id, run in runs.items()
+            ),
+            observations=_observations(stage.id, document),
+        )
+
+
+def _judge_record(
+    probe: ProbeCommand, access: JudgeAccess | None
+) -> dict[str, Any] | None:
+    """Return the judge evaluate.json records: no path, no endpoint, no key."""
+
+    if not probe.judge_enabled or access is None:
+        return None
+    return {
+        "profile": probe.judge_profile,
+        "model": access.model,
+        "detector": RUBRIC_JUDGE,
+    }
 
 
 def _input_dirs(ledger: RunRecord, stage: Stage) -> dict[str, Path | None]:
@@ -309,6 +523,8 @@ __all__ = [
     "INVENTORY_FIELDS",
     "INVENTORY_KEY",
     "MODEL_ATTEMPT_KEY",
+    "ORACLE_CHECK_COUNTS_KEY",
+    "ORACLE_CHECK_STATUSES",
     "EvaluateRunner",
     "EvaluationError",
     "capability_gaps",
@@ -316,4 +532,5 @@ __all__ = [
     "inventory_row",
     "load_evaluation",
     "make_evaluate_runner",
+    "OracleChecks",
 ]
