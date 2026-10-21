@@ -353,10 +353,11 @@ def _dispatch_generation(
         receipt["incomplete_reason"] = f"turn_failed:{exc.position}"
         receipt["runtime_failure"] = f"generation_failed:{exc.error}"
         return run.failed()
-    except Exception as exc:  # pragma: no cover - injected transport boundary
+    except Exception as exc:
         for record in generation_records:
             generation_ledger.complete(record, status="failed", error=str(exc))
         receipt["runtime_failure"] = f"generation_failed:{type(exc).__name__}"
+        receipt["runtime_failure_reason"] = _failure_reason(exc)
         return run.failed()
     raw = raw_generation if isinstance(raw_generation, dict) else {}
     turns = raw.pop("turns", None)
@@ -378,6 +379,23 @@ def _dispatch_generation(
     )
     _record_commands(run, packet)
     return packet, detections
+
+
+def _failure_reason(exc: Exception) -> str | None:
+    """Return why a generation failed: the exception's reason, else its message.
+
+    A tool run that did not complete carries the reason the adapter read, or
+    ``<tool>_exit:<code>`` for a tool that exited non-zero, as ``reason``.
+    A non-zero exit fails the run even when the adapter read a completed run:
+    it is ``failed``, not ``incomplete``, because the tool itself broke,
+    whatever its output read; ``incomplete`` stays the run that stopped short
+    before the generation.
+    """
+
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, str) and reason:
+        return reason
+    return str(exc) or None
 
 
 class TurnFailed(RuntimeError):
