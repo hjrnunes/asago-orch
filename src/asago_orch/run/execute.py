@@ -90,10 +90,14 @@ _PLAN_REMAINING = "<REMAINING>"
 
 @dataclass(frozen=True)
 class ToolSettings:
-    """A selected tool's runtime: interpreter, source checkout, pinned revision."""
+    """A selected tool's runtime: interpreter, source checkout, pinned revision.
+
+    ``python`` is None for a tool that names no interpreter (its command is not
+    a Python program); the launcher is then given no ``--tool-python``.
+    """
 
     tool: str
-    python: Path
+    python: Path | None
     checkout: Path
     revision: str
 
@@ -337,8 +341,11 @@ class ExecuteRunner(StageDefaults):
             tool_settings.tool,
             "--tool-checkout",
             str(tool_settings.checkout),
-            "--tool-python",
-            str(tool_settings.python),
+            *(
+                ("--tool-python", str(tool_settings.python))
+                if tool_settings.python is not None
+                else ()
+            ),
             "--tool-revision",
             tool_settings.revision,
             "--safe-gateway-port",
@@ -404,7 +411,9 @@ class ExecuteRunner(StageDefaults):
         settings = self.settings(stage, ledger)
         for tool in settings.tools:
             chosen = self.config.tools[tool]
-            chosen.require()
+            # A tool that names no interpreter runs a command that needs none.
+            if chosen.interpreter is not None:
+                chosen.require()
             chosen.require_checkout()
 
         output_dir = ledger.stage_output_dir(stage.id)

@@ -146,6 +146,26 @@ def test_check_tool_accepts_an_interpreter_without_a_checkout(tmp_path: Path) ->
     assert doctor.check_tool(tool) == (f"ok  {tool.interpreter}", None, None)
 
 
+def test_check_tool_accepts_a_tool_that_names_no_interpreter(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    tool = _tool(tmp_path, interpreter=None, checkout=checkout, revision="")
+
+    assert doctor.check_tool(tool) == (f"ok  {checkout}", None, None)
+
+
+def test_check_tool_still_reports_a_named_interpreter_that_is_missing(
+    tmp_path: Path,
+) -> None:
+    tool = _tool(tmp_path, interpreter=tmp_path / "absent" / "python")
+
+    state, problem, warning = doctor.check_tool(tool)
+
+    assert state == f"MISSING interpreter {tmp_path / 'absent' / 'python'}"
+    assert problem is None
+    assert warning is not None
+
+
 def test_check_tool_accepts_a_checkout_at_the_expected_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

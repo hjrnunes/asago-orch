@@ -164,6 +164,32 @@ def test_run_requires_the_chosen_tool_not_garak(tmp_path: Path) -> None:
         runner.run(config.stage("execute"), ledger)
 
 
+def test_a_tool_without_an_interpreter_runs_without_a_tool_python_flag(
+    tmp_path: Path,
+) -> None:
+    config = _two_tools(tmp_path)
+    bare = dataclasses.replace(config.tools["other"], interpreter=None)
+    config = dataclasses.replace(config, tools={**config.tools, "other": bare})
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-1",))(config.stage("author"), ledger)
+    _record(ledger, ["other"])
+    template = ledger.stage_output_dir("adapt") / "other" / "SCN-1"
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text("{}")
+    calls: list[tuple[str, ...]] = []
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), command_runner=_launcher(calls, {})
+    )
+
+    settings = runner.settings(config.stage("execute"), ledger)
+    result = runner.run(config.stage("execute"), ledger)
+
+    assert settings.tool_settings["other"].python is None
+    assert "--tool-python" not in calls[0]
+    assert calls[0][calls[0].index("--tool") + 1] == "other"
+    assert result.items[0]["executed"] is True
+
+
 def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(
     tmp_path: Path,
 ) -> None:
