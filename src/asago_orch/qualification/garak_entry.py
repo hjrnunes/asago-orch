@@ -143,7 +143,8 @@ def _garak_entry(context: EntryContext) -> GarakEntry:
     )
 
 
-register_entry("garak", _garak_entry)
+# The entrypoint the adapter compiles is ``{tool_python} -m garak ...``.
+register_entry("garak", _garak_entry, needs_interpreter=True)
 
 
 __all__ = [

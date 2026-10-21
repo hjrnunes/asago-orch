@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -50,6 +50,9 @@ class Phase:
     ``capture`` is the stem of the files the runner writes beside the bundle:
     ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and ``<stem>-status.json``
     (``{argv, returncode, timeout_seconds}``). It defaults to the phase name.
+    ``process_group`` runs a ``run`` phase in a session of its own and, when
+    it ends or times out, stops every process of that group before the
+    runner returns: none of its children outlive it.
     """
 
     name: str
@@ -58,6 +61,7 @@ class Phase:
     ready: HttpReady | None
     timeout_s: float
     capture: str | None = None
+    process_group: bool = False
 
     def __post_init__(self) -> None:
         if self.name not in PHASE_NAMES:
@@ -66,6 +70,8 @@ class Phase:
             raise ValueError(f"phase {self.name} needs an argv")
         if self.ready is not None and self.name != PHASE_SERVE:
             raise ValueError("only a serve phase has a ready check")
+        if self.process_group and self.name != PHASE_RUN:
+            raise ValueError("only a run phase runs in a process group of its own")
 
     @property
     def capture_stem(self) -> str:
@@ -151,6 +157,11 @@ class EntryContext:
     # The target checkout and the target (its domain) the package runs against.
     target_root: Path | None = None
     target: str | None = None
+    # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
+    runtime: str = "unmanaged"
+    # The item's control-plane token, which reaches the tool through its
+    # environment only; None when the item has none.
+    control_token: str | None = field(default=None, repr=False)
 
 
 EntryFactory = Callable[[EntryContext], ToolEntry]
@@ -163,12 +174,15 @@ class AdaptHooks:
     ``needs_target`` makes the adapt stage refuse a selection without a
     target. ``compile_options`` maps the target's checkout and key to extra
     ``compile`` arguments. ``fingerprint_inputs`` maps the target's checkout
-    to extra entries of the adapt stage's fingerprint.
+    to extra entries of the adapt stage's fingerprint. ``runtime_options``
+    maps the tool's configured runtime (``tools.<id>.runtime``) to extra
+    ``compile`` arguments; a tool without it runs only the default runtime.
     """
 
     needs_target: bool = False
     compile_options: Callable[[Path, str], tuple[str, ...]] | None = None
     fingerprint_inputs: Callable[[Path], Mapping[str, str]] | None = None
+    runtime_options: Callable[[str], tuple[str, ...]] | None = None
 
 
 _DEFAULT_ADAPT = AdaptHooks()
@@ -186,6 +200,8 @@ _FACTORIES: dict[str, EntryFactory] = {}
 _ADAPT: dict[str, AdaptHooks] = {}
 # Tool ids whose items run on the safe target only, never on the unsafe twin.
 _SAFE_TARGET_ONLY: set[str] = set()
+# Tool ids whose adapter compiles a command that runs ``{tool_python}``.
+_NEEDS_INTERPRETER: set[str] = set()
 # Tool id -> the module that registers it on import, loaded on first use.
 _BUILTIN: dict[str, str] = {
     "garak": "asago_orch.qualification.garak_entry",
@@ -199,6 +215,7 @@ def register_entry(
     *,
     adapt: AdaptHooks = _DEFAULT_ADAPT,
     safe_target_only: bool = False,
+    needs_interpreter: bool = False,
 ) -> None:
     """Register the factory of a tool's entries; a tool id registers once.
 
@@ -206,6 +223,11 @@ def register_entry(
     only: ``run`` refuses a twin run that selects the tool, and the launcher
     refuses its items with ``--target-mode twin``. Every check reads it through
     :func:`safe_target_only`, so no shared code names the tool.
+
+    ``needs_interpreter`` declares that the command the tool's adapter
+    compiles runs ``{tool_python}``: execute without an adapt stage, which has
+    no template to read, refuses at stage start a tool that names no
+    interpreter. It reads the trait through :func:`needs_interpreter`.
     """
 
     if tool_id in _FACTORIES:
@@ -214,6 +236,8 @@ def register_entry(
     _ADAPT[tool_id] = adapt
     if safe_target_only:
         _SAFE_TARGET_ONLY.add(tool_id)
+    if needs_interpreter:
+        _NEEDS_INTERPRETER.add(tool_id)
 
 
 def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
@@ -247,6 +271,17 @@ def safe_target_only(tool_id: str, module: str | None = None) -> bool:
 
     _load(tool_id, module)
     return tool_id in _SAFE_TARGET_ONLY
+
+
+def needs_interpreter(tool_id: str, module: str | None = None) -> bool:
+    """Return whether the command the tool's adapter compiles runs ``{tool_python}``.
+
+    Raises ``UnknownTool`` as ``entry_for`` does; ``module`` is imported as
+    ``entry_for`` imports it.
+    """
+
+    _load(tool_id, module)
+    return tool_id in _NEEDS_INTERPRETER
 
 
 def _load(tool_id: str, module: str | None) -> None:
@@ -312,6 +347,7 @@ __all__ = [
     "adapt_hooks",
     "entry_for",
     "make_entry",
+    "needs_interpreter",
     "register_entry",
     "safe_target_only",
 ]
