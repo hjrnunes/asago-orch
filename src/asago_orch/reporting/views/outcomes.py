@@ -5,7 +5,9 @@ orchestration computed them (``results.json``). A view that has room for one
 word per scenario (a table cell, a mark on an attack tree, a count on the map)
 takes it from ``scenario_outcome``: the outcome every tool that ran it found,
 "tools disagree" when the comparison says so, and otherwise a word that says
-the tools differ. No view picks one tool's verdict as the scenario's.
+the tools differ. No view picks one tool's verdict as the scenario's. In a
+run of several tools, a scenario only one tool ran takes that tool's word, and
+``sole_tool`` names the tool so the view can say where the word came from.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from collections.abc import Mapping
 from asago_orch.reporting.results import (
     EXECUTED,
     ExecutionResult,
+    RunResults,
     ScenarioResult,
     TwinPair,
 )
@@ -115,6 +118,19 @@ def scenario_outcome(row: ScenarioResult | None) -> str | None:
     return DIFFER
 
 
+def sole_tool(results: RunResults, row: ScenarioResult | None) -> str | None:
+    """Return the one tool that ran a scenario, in a run of several tools.
+
+    None in a run of one tool (its word needs no source), and for a scenario
+    no tool or several tools ran.
+    """
+
+    if len(results.tools) < 2 or row is None:
+        return None
+    executed = list(row.executed)
+    return executed[0] if len(executed) == 1 else None
+
+
 def outcome_words(outcome: str | None) -> tuple[str, str]:
     """Return the badge status and text of a scenario's (or a tool's) outcome."""
 
@@ -149,5 +165,6 @@ __all__ = [
     "outcome_words",
     "reached_outcome",
     "scenario_outcome",
+    "sole_tool",
     "worst_outcome",
 ]
