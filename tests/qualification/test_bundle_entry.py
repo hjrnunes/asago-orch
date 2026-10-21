@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from asago_orch.qualification import midojo_entry
-from asago_orch.qualification.bundle_entry import AdapterFailed
+from asago_orch.qualification.bundle_entry import (
+    TOOL_PYTHON_SLOT,
+    AdapterFailed,
+    fill_tool_python,
+)
 
 IMPORT_PREFIX = "garak_"
 
@@ -36,3 +40,29 @@ def test_adapter_failed_requires_the_adapter_name() -> None:
 
     failure = AdapterFailed("compile", 1, "no", adapter="asago-bundle-x")
     assert str(failure) == "asago-bundle-x compile exited 1: no"
+
+
+def test_a_tool_python_slot_is_filled_with_the_interpreter() -> None:
+    command = [TOOL_PYTHON_SLOT, "-m", "tool", "--out", "x"]
+
+    assert fill_tool_python(command, Path("/venv/bin/python"), adapter="a") == [
+        "/venv/bin/python",
+        "-m",
+        "tool",
+        "--out",
+        "x",
+    ]
+
+
+def test_a_command_without_the_slot_runs_as_written_without_an_interpreter() -> None:
+    command = ["/opt/tool/run.sh", "--bundle", "b"]
+
+    assert fill_tool_python(command, None, adapter="a") == command
+
+
+def test_a_slot_with_no_interpreter_is_the_adapters_failure() -> None:
+    with pytest.raises(AdapterFailed, match=r"runs \{tool_python\}") as raised:
+        fill_tool_python([TOOL_PYTHON_SLOT, "-m", "tool"], None, adapter="a")
+
+    assert raised.value.step == "instantiate"
+    assert str(raised.value).startswith("a instantiate exited 0:")

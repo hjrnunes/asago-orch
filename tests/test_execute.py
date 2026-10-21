@@ -759,7 +759,7 @@ def test_execute_settings_accept_an_absolute_launcher_script(tmp_path: Path) -> 
     ("garak", "message"),
     [
         (None, "unknown tool 'garak'"),
-        ("no-checkout", "tools.garak.checkout and tools.garak.interpreter"),
+        ("no-checkout", "execute requires tools.garak.checkout$"),
         ("no-revision", "execute requires tools.garak.revision"),
     ],
 )

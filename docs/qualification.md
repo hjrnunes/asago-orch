@@ -78,7 +78,7 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
   --target-python <target-python> \
   --tool <tool> \
   --tool-checkout <tool-checkout> \
-  --tool-python <tool-python> \
+  [--tool-python <tool-python>] \
   --tool-revision <tools.<tool>.revision> \
   --safe-gateway-port <safe_gateway_port> \
   --gateway-config-name <gateway_config_name> \
@@ -95,11 +95,14 @@ without a record, the selection or `default_tools` decides. A run that does not
 read `adapt` runs exactly one selected tool (`--tool`, else `default_tools`) and
 fails when the selection is not exactly one tool; it never falls back to Garak.
 
-Each `tools.<id>` entry in `config/projects.yaml` also carries two fields that
+Each `tools.<id>` entry in `config/projects.yaml` also carries fields that
 tie it to orch. `entry` is the module that registers orch's entry for the tool
 when imported; the launcher and `adapt` import it by name, so a third tool needs
 no change to orch's shared code. Without it, `garak` and `midojo` fall back to
-their built-in modules. `condition_vectors` is the tool's copy of the
+their built-in modules. `interpreter` is optional: a tool whose command is not
+a Python program names none, execute then passes no `--tool-python`, and a
+bundle command that still holds `{tool_python}` fails at instantiate.
+`condition_vectors` is the tool's copy of the
 tool-call-condition vector files, relative to its checkout; `doctor` compares
 it with the producer's lock (see Dependencies and contracts).
 
