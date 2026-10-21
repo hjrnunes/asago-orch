@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 from run_record_builder import create_run_record
+from test_execute import _ledger
+from test_execute_adapt import _adapt_config, _pipeline
 
 from asago_orch.__main__ import _print_run_result
 from asago_orch.config import load_config
@@ -145,3 +147,38 @@ def test_the_run_result_stays_as_it_was_without_a_gap(
     _print_run_result(SimpleNamespace(ledger=run))
 
     assert "  succeeded    execute\n" in capsys.readouterr().out
+
+
+def test_an_invalid_gap_record_fails_the_item(tmp_path: Path) -> None:
+    config = _adapt_config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    result = _pipeline(
+        config, ledger, ("SCN-1", "SCN-2"), calls, {"SCN-2": "gap-invalid"}
+    ).execute()
+
+    assert result.partial == ("execute",)
+    assert [Path(argv[argv.index("--package") + 1]).name for argv in calls] == ["SCN-1"]
+    executed, refused = ledger.stage("execute").items
+    assert executed["executed"] is True
+    assert refused["id"] == "SCN-2"
+    assert refused["tool"] == "garak"
+    assert refused["executed"] is False
+    assert "kind" not in refused
+    assert refused["failure_reason"] == (
+        "capability gap record is invalid: / fails required: "
+        "'delivery' is a required property"
+    )
+    assert ledger.stage("execute").failure["failed_ids"] == ["SCN-2"]
+
+
+def test_a_gap_record_that_passes_the_contract_is_still_a_gap(tmp_path: Path) -> None:
+    config = _adapt_config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+
+    result = _pipeline(config, ledger, ("SCN-2",), [], {"SCN-2": "gap"}).execute()
+
+    assert result.succeeded == ("author", "adapt", "execute")
+    (gap,) = ledger.stage("execute").items
+    assert gap["kind"] == "capability_gap"

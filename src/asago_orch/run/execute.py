@@ -9,6 +9,7 @@ beside it, records each attempt, and summarizes the receipts.
 
 from __future__ import annotations
 
+import functools
 import json
 import shlex
 from collections import Counter
@@ -17,12 +18,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
 from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
     TargetBundle,
 )
+from asago_orch.qualification import orch_root
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.adapt import (
@@ -53,6 +58,8 @@ from asago_orch.run.stage_runner import (
 from asago_orch.run.status import CAPABILITY_GAP
 from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
+_GAP_CONTRACT_VERSION = "capability-gap-v1"
+_VIOLATION_LIMIT = 200
 SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
@@ -431,7 +438,18 @@ class ExecuteRunner(StageDefaults):
         template = template_dir(
             _adapt_output(ledger).resolve(), settings.tool, package.name
         )
-        gap = _read_gap(template)
+        try:
+            gap = _read_gap(template)
+        except InvalidGapRecord as invalid:
+            return {
+                "id": package.name,
+                "tool": settings.tool,
+                "exit_code": None,
+                "executed": False,
+                "failure_reason": f"capability gap record is invalid: {invalid}",
+                "package_dir": str(package),
+                "template_dir": str(template),
+            }
         if gap is not None:
             return {
                 "id": package.name,
@@ -619,14 +637,49 @@ def _recorded_tools(ledger: RunRecord | None) -> tuple[str, ...] | None:
     return tuple(tools)
 
 
+class InvalidGapRecord(Exception):
+    """Adapt's capability-gap record fails ``capability-gap-v1``."""
+
+
+@functools.cache
+def _gap_validator() -> Draft202012Validator:
+    """Load orch's capability-gap schema once, on first use."""
+
+    path = (
+        orch_root()
+        / "contracts"
+        / "capability-gap"
+        / f"{_GAP_CONTRACT_VERSION}.schema.json"
+    )
+    return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _gap_violation(gap: Any) -> str | None:
+    """Return the first ``capability-gap-v1`` violation of a record, or None."""
+
+    error = best_match(_gap_validator().iter_errors(gap))
+    if error is None:
+        return None
+    pointer = "/" + "/".join(str(part) for part in error.absolute_path)
+    return f"{pointer} fails {error.validator}: {error.message[:_VIOLATION_LIMIT]}"
+
+
 def _read_gap(template: Path) -> dict[str, Any] | None:
-    """Return adapt's capability-gap record for a package, or None."""
+    """Return adapt's capability-gap record for a package, or None.
+
+    Raises ``InvalidGapRecord`` when a record is there and fails the contract.
+    """
 
     try:
         gap = json.loads((template / GAP_FILENAME).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    return gap if isinstance(gap, dict) else None
+    if not isinstance(gap, dict):
+        return None
+    violation = _gap_violation(gap)
+    if violation is not None:
+        raise InvalidGapRecord(violation)
+    return gap
 
 
 def _failed(item: Mapping[str, Any]) -> bool:
