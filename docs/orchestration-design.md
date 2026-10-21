@@ -12,12 +12,14 @@ discover → generate → author → adapt → execute → evaluate [→ score]
 ```
 
 `score` is development support: the plan includes it only when the use case
-has a gold set, an entry for its id in the `score` stage's
-`settings.gold_sets`. An entry with `active: false` still counts: `score` runs
-and reports the set as supplemental, without thresholds. Without a gold set,
-the plan ends at `evaluate`. In `run.json`, `stages.score` is `not_planned` and
-`not_planned.score` is `no_gold_set`, distinct from the `not_attempted` status
-of a stage left out by range selection or an earlier failure. `--to score` or
+has a gold set, a mapping entry for its id in the `score` stage's
+`settings.gold_sets`. A missing `gold_sets`, an absent id, or a `null` entry
+means no gold set. A mapping entry with `active: false` still counts: `score`
+runs and reports the set as supplemental, without thresholds. Without a gold
+set, the plan ends at `evaluate`. In `run.json`, `stages.score` is
+`not_planned` and `not_planned.score` is `no_gold_set`, even when `--to` ends
+the range earlier; other stages left out by range selection or an earlier
+failure stay `not_attempted`. `--to score` or
 `--from score` fails before any stage runs, naming the use case.
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
