@@ -620,6 +620,44 @@ def test_a_live_target_manifest_that_is_not_utf8_names_the_file(
     )
 
 
+# Each YAML loader names its file and reports the parser's problem and its
+# 1-based position on one line (test_yaml_errors.py covers the description).
+_NOT_YAML = "schema_version: x\nkind: live: x\n"
+_NOT_YAML_DETAIL = "line 2, column 11: mapping values are not allowed here"
+
+
+def test_a_target_manifest_that_is_not_yaml_names_the_file_and_problem(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "demo"
+    target.mkdir()
+    (target / "target.yaml").write_text(_NOT_YAML, encoding="utf-8")
+
+    with pytest.raises(ConfigError) as error:
+        Target.load(tmp_path, "demo")
+
+    assert str(error.value) == (
+        f"target 'demo' ({(target / 'target.yaml').resolve()}) is not valid YAML: "
+        f"{_NOT_YAML_DETAIL}"
+    )
+
+
+def test_a_use_case_manifest_that_is_not_yaml_names_the_file_and_problem(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "use-cases" / "demo-disputes"
+    directory.mkdir(parents=True)
+    (directory / "use-case.yaml").write_text(_NOT_YAML, encoding="utf-8")
+
+    with pytest.raises(ConfigError) as error:
+        UseCase.load(tmp_path / "use-cases", tmp_path / "targets", "demo-disputes")
+
+    assert str(error.value) == (
+        f"use case 'demo-disputes' ({(directory / 'use-case.yaml').resolve()}) "
+        f"is not valid YAML: {_NOT_YAML_DETAIL}"
+    )
+
+
 def test_a_use_case_manifest_must_name_its_own_id(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="manifest use_case does not match its id"):
         _load_use_case(tmp_path, _use_case_document(use_case="other"))
@@ -1364,6 +1402,37 @@ def test_a_local_overlay_cannot_add_a_gold_setting(
 
     with pytest.raises(ConfigError, match=r"stages\[0\]\.settings may reference gold"):
         load_config()
+
+
+def test_a_configuration_that_is_not_yaml_names_the_file_and_problem(
+    tmp_path: Path,
+) -> None:
+    config_path = _write(tmp_path, "version: 1\nrepositories: x: y\n")
+
+    with pytest.raises(ConfigError) as error:
+        load_config(config_path)
+
+    assert str(error.value) == (
+        f"{config_path} is not valid YAML: "
+        "line 2, column 16: mapping values are not allowed here"
+    )
+
+
+def test_a_local_overlay_that_is_not_yaml_names_the_file_and_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write(tmp_path, MINIMAL)
+    overlay = config_path.parent / "projects.local.yaml"
+    overlay.write_text("repositories:\n  producer: [overlaid\n", encoding="utf-8")
+    monkeypatch.setattr("asago_orch.config.default_config_path", lambda: config_path)
+
+    with pytest.raises(ConfigError) as error:
+        load_config()
+
+    assert str(error.value) == (
+        f"{overlay} is not valid YAML: line 3, column 1: expected ',' or ']', "
+        "but got '<stream end>' (while parsing a flow sequence)"
+    )
 
 
 def test_local_overlay_merges_into_the_default_configuration(

@@ -17,6 +17,8 @@ from typing import Any, NoReturn
 
 import yaml
 
+from asago_orch.yaml_errors import yaml_error_detail
+
 
 class ProfileFieldError(ValueError):
     """A profile field is unknown, missing or invalid; ``field`` names it."""
@@ -33,7 +35,14 @@ class ProfileNotFoundError(ValueError):
 def profile_lookup(profiles_file: Path) -> dict[str, Any]:
     """Return the mapping of profile names, flat or nested under ``profiles``."""
 
-    document = yaml.safe_load(profiles_file.read_text(encoding="utf-8"))
+    try:
+        document = yaml.safe_load(profiles_file.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        # The parser's problem names at most a character, tag, or anchor,
+        # never a profile value.
+        raise ValueError(
+            f"{profiles_file} is not valid YAML: {yaml_error_detail(exc)}"
+        ) from None
     if not isinstance(document, dict):
         raise ValueError(f"{profiles_file} is not a profile mapping")
     nested = document.get("profiles")

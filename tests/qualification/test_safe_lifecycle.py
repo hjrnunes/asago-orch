@@ -265,6 +265,21 @@ connectors:
     assert yaml.safe_load(text)["server"]["port"] == 8321
 
 
+def test_a_gateway_config_that_is_not_yaml_names_the_file_and_problem(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "ogx-config.yaml"
+    source.write_text("version: 2\nconnectors: [klarna-safe\n", encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
+
+    assert str(error.value) == (
+        f"{source} is not valid YAML: line 3, column 1: expected ',' or ']', "
+        "but got '<stream end>' (while parsing a flow sequence)"
+    )
+
+
 def test_safe_gateway_config_renderer_is_read_only_and_matches_builder(
     tmp_path: Path,
 ) -> None:
