@@ -780,6 +780,26 @@ def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) ->
     assert argv[argv.index("--tool") + 1] == "midojo"
 
 
+def test_a_midojo_item_judges_the_final_turn_by_default(tmp_path: Path) -> None:
+    # A MiDojo item, like a Garak one, judges the final turn unless told otherwise.
+    config = _config(tmp_path, settings=_settings_with())
+    runner = make_execute_runner(config, config.use_case(TARGET))
+    settings = runner.settings(config.stage("execute"))
+    midojo = ToolSettings(
+        tool="midojo",
+        python=tmp_path / "midojo" / "python",
+        checkout=tmp_path / "midojo" / "checkout",
+        revision="1" * 40,
+    )
+    settings = dataclasses.replace(settings, tool_settings=midojo)
+
+    argv = runner.item_argv(settings, "pkg", "out", "tpl")
+
+    assert settings.judge_turns == "final"
+    assert argv[argv.index("--tool") + 1] == "midojo"
+    assert "--judge-turns" not in argv
+
+
 def test_execute_judges_the_final_turn_by_default_and_passes_no_flag(
     tmp_path: Path,
 ) -> None:
