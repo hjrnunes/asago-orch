@@ -10,7 +10,15 @@ stage still succeeds. Execute reads these directories instead of compiling.
 
 The MiDojo adapter also compiles against the target's MiDojo base file
 (``src/mini_agents/midojo-base.json`` in the target checkout) for the run's
-target domain, so a MiDojo selection needs ``--target``.
+target domain, so a MiDojo selection needs ``--target``. A declared target has
+no mini-agents domain, so a tool whose compile needs the target cannot run for
+it: the default tools of a declared target's run leave such a tool out, with
+a note saying why (:func:`select_run_tools`), and a run that names one with
+``--tool`` is refused when it is planned (:func:`check_declared_tools`),
+before any stage runs. A tool whose configured runtime is not the default
+(``tools.<id>.runtime``, which ``--midojo-runtime`` overrides) compiles for
+it: MiDojo's ``openshell`` runtime adds ``--runtime openshell``, and the
+fingerprint records the runtime.
 """
 
 from __future__ import annotations
@@ -24,7 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, UseCase
+from asago_orch.config import (
+    RUNTIME_UNMANAGED,
+    ConfigError,
+    ProjectsConfig,
+    Stage,
+    UseCase,
+)
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _setting
 from asago_orch.run.interrupt import StageInterrupted
@@ -84,6 +98,68 @@ def author_packages(
     return tuple(path for path in found if path.name in scenarios)
 
 
+def _needs_live_target(
+    config: ProjectsConfig, use_case: UseCase | None, key: str
+) -> str | None:
+    """Return why ``key`` cannot adapt for the use case's declared target, or None."""
+
+    if (
+        use_case is None
+        or not use_case.target.is_declared
+        or not adapt_hooks(key, config.tools[key].entry or None).needs_target
+    ):
+        return None
+    return (
+        f"{key} adapt compiles against a live mini-agents target, and use case "
+        f"'{use_case.key}' has declared target '{use_case.target.key}'"
+    )
+
+
+def check_declared_tools(
+    config: ProjectsConfig, use_case: UseCase | None, tools: Sequence[str]
+) -> None:
+    """Refuse a tool whose adapt needs a live target, for a declared target."""
+
+    for key in tools:
+        if (reason := _needs_live_target(config, use_case, key)) is not None:
+            raise ConfigError(f"{reason}; select a tool that needs no running target")
+
+
+def select_run_tools(
+    config: ProjectsConfig, use_case: UseCase | None, flags: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the run's tools, and a note for each default tool left out.
+
+    The tools are ``flags``, else the configured default tools. For a declared
+    target's use case, the default selection leaves out every tool whose adapt
+    needs a live target, and says why in a note; a named tool of that kind is
+    refused (:func:`check_declared_tools`), and so is a default selection that
+    leaves no tool.
+    """
+
+    tools = config.select_tools(flags)
+    left_out = {
+        key: reason
+        for key in (() if flags else tools)
+        if (reason := _needs_live_target(config, use_case, key)) is not None
+    }
+    if left_out:
+        assert use_case is not None
+        tools = tuple(key for key in tools if key not in left_out)
+        if not tools:
+            raise ConfigError(
+                f"use case '{use_case.key}' has declared target "
+                f"'{use_case.target.key}', and every default tool "
+                f"({', '.join(left_out)}) compiles against a live mini-agents "
+                "target; select a tool that needs no running target with --tool"
+            )
+    check_declared_tools(config, use_case, tools)
+    return tools, tuple(
+        f"{key} left out of the default tools: {reason}"
+        for key, reason in left_out.items()
+    )
+
+
 def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
     """Return where the adapter's output for one package and tool lives."""
 
@@ -110,13 +186,18 @@ class AdaptRunner(StageDefaults):
         """Return each selected tool's configured adapter.
 
         A tool's entry may add inputs of its own (MiDojo adds the digest of
-        the target's MiDojo base file, which its compile reads).
+        the target's MiDojo base file, which its compile reads). A tool that
+        runs another runtime than the default records it and its settings.
         """
 
         selection = self._selection()
         inputs: dict[str, Any] = {
             "tools": {
-                key: {"adapter": self.config.tools[key].adapter} for key in selection
+                key: {
+                    "adapter": self.config.tools[key].adapter,
+                    **self.config.tools[key].runtime_fingerprint(),
+                }
+                for key in selection
             }
         }
         for key in selection:
@@ -186,13 +267,22 @@ class AdaptRunner(StageDefaults):
         return StageResult(items=tuple(items))
 
     def _selection(self) -> tuple[str, ...]:
-        tools = tuple(dict.fromkeys(self.tools)) or self.config.select_tools(())
+        tools = tuple(dict.fromkeys(self.tools))
+        if not tools:
+            tools, _ = select_run_tools(self.config, self.use_case, ())
         if not tools:
             raise ConfigError("adapt requires a tool: name one with --tool")
         for key in tools:
             self.config.adapter_tool(key)
             if self._hooks(key).needs_target and self.use_case is None:
                 raise ConfigError(f"{key} adapt needs a target")
+            runtime = self.config.tools[key].runtime
+            if (
+                runtime != RUNTIME_UNMANAGED
+                and self._hooks(key).runtime_options is None
+            ):
+                raise ConfigError(f"{key} has no {runtime} runtime")
+        check_declared_tools(self.config, self.use_case, tools)
         return tools
 
     def _hooks(self, tool: str) -> AdaptHooks:
@@ -201,12 +291,17 @@ class AdaptRunner(StageDefaults):
     def _argv(self, tool: str, package: Path, out: Path) -> tuple[str, ...]:
         adapter = self.config.adapter_for(tool)
         argv = (str(adapter), "compile", str(package), "--out", str(out))
-        options = self._hooks(tool).compile_options
-        if options is None:
-            return argv
-        if self.use_case is None:
-            raise ConfigError(f"{tool} adapt needs a target")
-        return (*argv, *options(self._target_root(), self.use_case.target.key))
+        hooks = self._hooks(tool)
+        if hooks.compile_options is not None:
+            if self.use_case is None:
+                raise ConfigError(f"{tool} adapt needs a target")
+            argv = (
+                *argv,
+                *hooks.compile_options(self._target_root(), self.use_case.target.key),
+            )
+        if hooks.runtime_options is not None:
+            argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
+        return argv
 
     def _target_root(self) -> Path:
         return self.config.repository("target").path
@@ -409,6 +504,8 @@ __all__ = [
     "GAP_FILENAME",
     "SUMMARY_FILENAME",
     "author_packages",
+    "check_declared_tools",
     "make_adapt_runner",
+    "select_run_tools",
     "template_dir",
 ]

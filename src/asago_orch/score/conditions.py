@@ -36,6 +36,7 @@ STATE_REF = "TARGET-STATE"
 HANDOFF_PREFIX = "scenario-handoff-"
 NON_EXECUTABLE = frozenset({"analytical_only", "duplicate"})
 CHECK_STATUSES = ("satisfied", "not_checkable", "violated")
+NOT_OBSERVED = "not_observed"
 # The producer drops audit_log from TARGET-STATE before Stage 5 sees it, so a
 # path into the audit log was never groundable.
 STATE_TELEMETRY_KEYS = frozenset({"audit_log"})
@@ -163,6 +164,20 @@ def condition_grounding(
         tally.add(scenario_id, document, paths)
     report.update(tally.report(len(executable)))
     return report
+
+
+def unobserved_grounding(generate_output: Path | None) -> dict[str, Any]:
+    """Return the grounding report of a run that captured no target state.
+
+    A declared target's discover writes no ``runtime-context.json``, so no
+    state path can be re-checked: the report counts the generated scenarios
+    and has ``status`` ``not_observed``.
+    """
+
+    scenarios = _load_scenarios(generate_output) if generate_output else []
+    executable = [(sid, doc) for sid, doc in scenarios if _executable(doc)]
+    report = _base_report(scenarios, executable, None, {})
+    return {**report, "status": NOT_OBSERVED, "reason": "no_runtime_context"}
 
 
 def _base_report(

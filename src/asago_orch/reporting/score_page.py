@@ -707,6 +707,9 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
             "n/a (no runtime state)" if proxy is None else str(proxy),
         ),
     ]
+    if report.get("status") == "not_observed":
+        # A declared target is never started, so no state was captured.
+        rows.append(("Target state", "not observed (no runtime-context.json)"))
     if "with_condition" in report:
         recheck = report["path_recheck"]
         rows += [
