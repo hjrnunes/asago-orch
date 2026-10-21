@@ -53,8 +53,10 @@ once per author package and writes the tool's template to
 becomes a `capability_gap` item: the stage still succeeds, `execute` runs
 nothing for the package, and `run` prints the executed and gap counts.
 Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
-it, `default_tools` in `config/projects.yaml` applies. A run with neither
-fails with `no tool selected`; orch does not default to Garak. `execute`
+it, `default_tools` in `config/projects.yaml` applies. The shipped default is
+`[garak, midojo]`, so a run without `--tool` adapts and executes every package
+on both tools; `--tool garak` (or `--tool midojo`) runs one tool alone. A run
+with neither a flag nor `default_tools` fails with `no tool selected`. `execute`
 without `adapt` runs exactly one selected tool.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
 once per (tool, author package) item against the selected target: package by
@@ -185,7 +187,8 @@ Responses request each, chained by `previous_response_id`), and call IDs on
 function-call records. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
 paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
-`default_tools` stays `[garak]`. For a `midojo` item the launcher starts the
+MiDojo is a default tool beside Garak (`default_tools: [garak, midojo]`); pass
+`--tool garak` to run without it. For a `midojo` item the launcher starts the
 safe target in MiDojo mode, so the target loads its ledger from MiDojo's control
 plane and reports every call there itself; no other tool changes the target
 command. See `docs/qualification.md`. Tests marked `midojo` skip without this
@@ -283,12 +286,16 @@ Run the packages of a saved run against the unsafe twin target, after a safe
 run, and pair the two outcomes:
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin --from adapt --reuse <safe-run-id>
+uv run asago-orch run --target klarna --target-mode twin --tool garak --from adapt --reuse <safe-run-id>
 uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
 
 A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
-`execute`; `--to score` is refused. The pairing report reads no gold and no
+`execute`; `--to score` is refused. Pass `--tool garak`: MiDojo runs on the
+safe target only, so `run` refuses a twin run whose selection includes it,
+which the default `[garak, midojo]` does. After a safe run of both tools, start
+the twin run at `adapt` with `--tool garak`: `--from execute` would reuse an
+adapt output that holds MiDojo, and `run` refuses that too. The pairing report reads no gold and no
 score output and never writes under `runs/`. See [Twin
 mode](docs/qualification.md#twin-mode).
 

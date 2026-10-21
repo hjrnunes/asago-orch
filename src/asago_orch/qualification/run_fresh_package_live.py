@@ -61,7 +61,6 @@ from .frozen_live_dispatch import (
     LIVE_TARGETS,
     MAX_CREATION_SETUPS,
     MAX_READ_ONLY_PREREQUISITES,
-    MIDOJO_SAFE_ONLY,
     GenerationRequest,
     LiveRoutePolicy,
     Rejection,
@@ -96,7 +95,7 @@ from .safe_lifecycle import (
     validate_port,
 )
 from .stimulus import SEQUENTIAL_MODE
-from .tool_entry import EntryContext, make_entry
+from .tool_entry import EntryContext, UnknownTool, make_entry, safe_target_only
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
 from .tool_runner import run_tool
 from .tool_values import ValuesContext, values_for
@@ -196,6 +195,8 @@ class PreServiceRequest:
     judge_turns: str = JUDGE_TURNS_FINAL
     # ``twin`` runs the package against the unsafe twin target.
     target_mode: str = SAFE
+    # ``tools.<tool>.entry`` from the configuration; None for the built-in one.
+    entry_module: str | None = None
 
 
 def _mode_marker(request: PreServiceRequest) -> dict[str, str]:
@@ -497,14 +498,28 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         read_only_operations=configured_read_only_operations(args.target, args.config),
         judge_turns=args.judge_turns,
         target_mode=args.target_mode,
+        entry_module=configured_entry_module(args.tool, args.config),
     )
+
+
+def _safe_target_only(request: PreServiceRequest) -> bool:
+    """Return whether the tool's entry declares it runs on the safe target only.
+
+    A tool with no registered entry is not refused here; building its entry
+    fails later with the registry's own error.
+    """
+
+    try:
+        return safe_target_only(request.tool, request.entry_module)
+    except UnknownTool:
+        return False
 
 
 def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
     """Validate every package/runtime condition before creating the run dir."""
 
-    if request.tool == MIDOJO_TOOL_ID and request.target_mode == TWIN:
-        raise ValueError(MIDOJO_SAFE_ONLY)
+    if request.target_mode == TWIN and _safe_target_only(request):
+        raise ValueError(f"{request.tool} items run on the safe target only")
     try:
         package = load_artifact_package(request.package)
     except (ArtifactPackageError, OSError, ValueError):

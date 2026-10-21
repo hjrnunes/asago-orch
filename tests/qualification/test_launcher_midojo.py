@@ -18,7 +18,11 @@ from test_run_fresh_package_live import (
 
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.safe_lifecycle import MidojoReporting
-from asago_orch.qualification.tool_entry import ToolIdentity, UnknownTool
+from asago_orch.qualification.tool_entry import (
+    ToolIdentity,
+    UnknownTool,
+    register_entry,
+)
 
 
 class _Spy:
@@ -168,11 +172,26 @@ def test_the_launcher_refuses_midojo_in_twin_mode(
     args.tool = "midojo"
     args.target_mode = "twin"
 
-    with pytest.raises(ValueError, match="MiDojo items run on the safe target only"):
+    with pytest.raises(ValueError, match="midojo items run on the safe target only"):
         fresh._run(args)
 
     assert captured == []
     assert not run_dir.exists()
+
+
+def test_the_launcher_refuses_any_safe_target_only_tool_in_twin_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_registry: None
+) -> None:
+    # The refusal reads the entry's registered trait, not the tool's name.
+    register_entry("safe-fake", lambda context: None, safe_target_only=True)
+    _patch_revision(monkeypatch)
+    args = _arguments(tmp_path, package=_package(tmp_path / "package"))
+    args.tool = "safe-fake"
+    args.target_mode = "twin"
+    request = fresh._pre_service_request(args, model=_MODEL)
+
+    with pytest.raises(ValueError, match="safe-fake items run on the safe target only"):
+        fresh.validate_pre_service(request)
 
 
 def test_the_launchers_midojo_entry_compiles_for_its_target(
