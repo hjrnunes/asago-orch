@@ -398,9 +398,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `tool_call_ambiguous`. Orch keeps no list of reasons: it reads
   `turn_failed:<n>` as the failed turn and carries any other reason as the
   run's failure. A `turn_failed:<n>` receipt whose records disagree holds no
-  attempt; orch still records `incomplete_reason: turn_failed:<n>` and
-  `runtime_failure: generation_failed:TurnFailed`, with turns `1..n` in the
-  receipt's `turns`, each holding only its user message.
+  attempt; for a MiDojo item orch still records `incomplete_reason:
+  turn_failed:<n>` and `runtime_failure: generation_failed:TurnFailed`, with
+  turns `1..n` in the receipt's `turns`, each holding only its user message.
+  The launcher opts into this for MiDojo alone (`recover_failed_turn` of
+  `turns_evidence`); any other tool's receipt without an attempt keeps that
+  tool's run failure (`generation_failed:GarakRunFailed` for Garak).
 - **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
   refuses `--tool midojo` with `--target-mode twin` before it creates the run
   directory (exit 2, `MiDojo items run on the safe target only`), and the
@@ -473,7 +476,8 @@ each turn with one request each, as the boundary records count them.
 `tests/qualification/test_midojo_judge_turns.py` runs the same shape of item
 through the launcher with a stand-in adapter, offline and without the MiDojo
 interpreter. It covers the judge budget and ledger under each setting, the
-five ungraded reasons, and a failed turn without an attempt.
+five ungraded reasons, and a failed turn without an attempt, which keeps its
+turn for MiDojo and Garak's `GarakRunFailed` label for Garak.
 
 ### Multi-turn execution
 

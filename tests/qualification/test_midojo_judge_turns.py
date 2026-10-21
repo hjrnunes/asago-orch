@@ -24,6 +24,7 @@ import types
 from pathlib import Path
 from typing import Any
 
+import fake_adapter
 import fake_garak
 import pytest
 from fake_live_run import (
@@ -336,3 +337,41 @@ def test_a_garak_failed_turn_keeps_its_labels(
     assert receipt["status"] == "failed"
     assert receipt["incomplete_reason"] == "turn_failed:2"
     assert receipt["runtime_failure"] == "generation_failed:TurnFailed"
+
+
+def test_a_garak_failed_turn_without_an_attempt_keeps_its_labels(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Only MiDojo recovers the turn of a receipt without an attempt; a Garak
+    # receipt of that shape keeps the labels it had before MiDojo's recovery.
+    parse = fake_adapter.FakeAdapter._parse
+
+    def parse_without_attempt(self: Any, argv: list[str]) -> Any:
+        completed = parse(self, argv)
+        out = Path(argv[argv.index("--out") + 1])
+        out.write_text(
+            json.dumps(_turn_failed_without_attempt(json.loads(out.read_text())))
+        )
+        return completed
+
+    monkeypatch.setattr(fake_adapter.FakeAdapter, "_parse", parse_without_attempt)
+    script = [fake_garak.response("resp-1", "one", []), ConnectionError("down")]
+
+    receipt = run_package(
+        monkeypatch,
+        tmp_path,
+        v4_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
+        fake_garak.ScriptedTarget(script),
+        fake_garak.FakeJudge(),
+    )
+
+    assert receipt["status"] == "failed"
+    assert receipt.get("incomplete_reason") is None
+    assert receipt["runtime_failure"] == "generation_failed:GarakRunFailed"
+    assert [
+        (record["generation"], record["status"], record["error"])
+        for record in receipt["generation_ledger"]["dispatches"]
+    ] == [
+        (generation, "failed", "Garak run did not complete: turn_failed:2")
+        for generation in (1, 2)
+    ]
