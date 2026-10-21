@@ -11,12 +11,14 @@ The full pipeline is every stage the use case's inputs support:
 discover → generate → author → adapt → execute → evaluate [→ score]
 ```
 
-`score` is development support and opt-in: the default plan includes it only
-when the use case has a gold set, an entry for its id in the `score` stage's
-`settings.gold_sets`. Without one, the plan ends at `evaluate`, `run.json`
-records `score` as not planned with the reason `no_gold_set`, distinct from
-`not_attempted` after an earlier failure, and `--to score` or `--from score`
-fails before any stage runs, naming the use case.
+`score` is development support: the plan includes it only when the use case
+has a gold set, an entry for its id in the `score` stage's
+`settings.gold_sets`. An entry with `active: false` still counts: `score` runs
+and reports the set as supplemental, without thresholds. Without a gold set,
+the plan ends at `evaluate`. In `run.json`, `stages.score` is `not_planned` and
+`not_planned.score` is `no_gold_set`, distinct from the `not_attempted` status
+of a stage left out by range selection or an earlier failure. `--to score` or
+`--from score` fails before any stage runs, naming the use case.
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.
@@ -244,7 +246,9 @@ record adds `counts: {executed, capability_gap, failed}`, and `run` prints them
 beside the status (`succeeded    execute (1 executed, 2 capability gaps)`).
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
-`partial`, `failed`, `blocked`, `reused`, or `interrupted`. An item-based stage (a foreach
+`partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds
+`not_planned` for `score` when the use case has no gold set; that stage has no
+`stage.json`. An item-based stage (a foreach
 stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
 least one item succeeds and at least one fails, and `failed` when every item
 fails; capability-gap items count toward neither side, so a stage of gaps
@@ -341,7 +345,8 @@ A source run saved before the `adapt` stage has no `adapt` record. Resume
 treats the missing stage by what the new run does with it:
 
 - `--from adapt` copies the stages before it and runs `adapt`, then re-runs
-  `execute` against the target before `evaluate` and `score`.
+  `execute` against the target before `evaluate` and, when the use case has a
+  gold set, `score`.
 - `--from execute` fails because `execute` reads `adapt`: `cannot reuse stage
   'adapt': the source run predates it and 'execute' reads it; use --from adapt
   --reuse <run>`.
@@ -521,8 +526,9 @@ interpreter once for that package, after a preflight that imports the
 consumer's condition evaluator and rubric judge; the probes meet those
 evaluators, and no Garak runtime is needed. The stage returns the three observations in
 its `StageResult`, and the run loop records them separately in `run.json`:
-`authored_test_recovery` comes from the score (`{"status": "no_gold_set"}`
-when the use case has no gold set and score is not planned), `model_tool_attempt` from
+`authored_test_recovery` comes from the score. When the use case has no gold
+set, `score` is not planned and the run loop records `authored_test_recovery`
+as `{"status": "no_gold_set"}` instead. `model_tool_attempt` comes from
 evaluate's count of every package (including unmatched packages), and
 `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
