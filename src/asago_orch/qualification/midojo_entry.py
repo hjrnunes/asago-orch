@@ -14,6 +14,13 @@ from the control plane, pushes the ledger after every call, reports the call,
 and writes one line per call to ``midojo_capture/calls.jsonl`` in the
 package's records directory. A receipt whose log holds a call the target
 could not load, push or report is failed here with ``sink_failed``.
+
+An ``openshell`` item (``tools.midojo.runtime``) compiles with ``--runtime
+openshell``: MiDojo runs the target in a sandbox per evaluation, so orch hosts
+neither the target nor its gateway. Its control plane then requires the item's
+control token, which the entry passes to ``serve`` and ``run`` (and through
+``run`` to the bundle's ``run_midojo.py``) as ``MIDOJO_CONTROL_TOKEN`` in their
+environment only, never in the bundle or an argv.
 """
 
 from __future__ import annotations
@@ -21,11 +28,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from asago_orch.config import ConfigError
+from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.pins import sha256_file
 
@@ -66,12 +73,23 @@ USER_TURN_PREFIX = "user_turn_"
 # The ``load`` values of a call whose ledger never came from the control plane.
 _LOAD_FAILURES = frozenset({"failed", "no_token"})
 _KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]*_KEY$")
+# The variable ``midojo-serve``, ``midojo-run`` and ``run_midojo.py`` read the
+# control plane's token from.
+CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
+# A value only an openshell template requires: the sandbox image.
+OPENSHELL_VALUE = "image_id"
 
 
 def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
     """Return the options ``asago-bundle-midojo compile`` takes for one target."""
 
     return ("--midojo-base", str(Path(target_root) / MIDOJO_BASE), "--domain", domain)
+
+
+def midojo_runtime_options(runtime: str) -> tuple[str, ...]:
+    """Return the compile options of a runtime: none for the default, unmanaged."""
+
+    return ("--runtime", runtime) if runtime != RUNTIME_UNMANAGED else ()
 
 
 def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
@@ -131,6 +149,11 @@ class MidojoEntry(BundleEntry):
     # The target checkout whose MiDojo base the compile reads, and its domain.
     target_root: Path | None = None
     target: str | None = None
+    # Where MiDojo's items run the target: ``unmanaged`` or ``openshell``.
+    runtime: str = RUNTIME_UNMANAGED
+    # The control plane's token of an openshell item; passed in the
+    # environment only.
+    control_token: str | None = field(default=None, repr=False)
 
     def capture_names(self) -> tuple[str, ...]:
         """Return the files the ``run`` phase's capture stem leaves."""
@@ -145,7 +168,29 @@ class MidojoEntry(BundleEntry):
             raise self.failure(
                 "compile", 0, "a MiDojo compile needs the target root and domain"
             )
-        return midojo_compile_options(self.target_root, self.target)
+        return (
+            *midojo_compile_options(self.target_root, self.target),
+            *midojo_runtime_options(self.runtime),
+        )
+
+    def requires(self, package: Path) -> list[str]:
+        """Return the template's value names; refuse a template of another runtime.
+
+        Only an openshell template requires the sandbox image, so a reused
+        adapt output compiled for the other runtime fails here, before the
+        tool starts.
+        """
+
+        names = super().requires(package)
+        compiled = RUNTIME_OPENSHELL if OPENSHELL_VALUE in names else RUNTIME_UNMANAGED
+        if compiled != self.runtime:
+            raise self.failure(
+                "compile",
+                0,
+                f"the template was compiled for the {compiled} runtime, but the "
+                f"item runs {self.runtime}: adapt the package again",
+            )
+        return names
 
     def phases(self) -> list[Phase]:
         """Return ``serve`` (when the bundle names one), then ``run``."""
@@ -180,7 +225,12 @@ class MidojoEntry(BundleEntry):
         )
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
-        """Return ``base`` plus the bundle on ``PYTHONPATH`` and placeholder keys."""
+        """Return ``base`` plus the bundle on ``PYTHONPATH`` and placeholder keys.
+
+        An item with a control token adds it as ``MIDOJO_CONTROL_TOKEN``: the
+        one variable besides the placeholder keys the entry sets, and never
+        one a bundle may ask for.
+        """
 
         listed = self._manifest().get("environment") or []
         environment = dict(base)
@@ -191,6 +241,8 @@ class MidojoEntry(BundleEntry):
                     f"the bundle reads {name}; the entry supplies placeholder keys only"
                 )
             environment[name] = KEY_PLACEHOLDER
+        if self.control_token is not None:
+            environment[CONTROL_TOKEN_ENV] = self.control_token
         return environment
 
     def native(self) -> list[FileNative]:
@@ -308,6 +360,8 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         template=context.template,
         target_root=context.target_root,
         target=context.target,
+        runtime=context.runtime,
+        control_token=context.control_token,
     )
 
 
@@ -318,6 +372,7 @@ register_entry(
         needs_target=True,
         compile_options=midojo_compile_options,
         fingerprint_inputs=_midojo_fingerprint_inputs,
+        runtime_options=midojo_runtime_options,
     ),
     # MiDojo reports through a control plane the twin lifecycle does not run.
     safe_target_only=True,
@@ -325,6 +380,7 @@ register_entry(
 
 __all__ = [
     "ADAPTER",
+    "CONTROL_TOKEN_ENV",
     "KEY_PLACEHOLDER",
     "MIDOJO_BASE",
     "MIDOJO_SERVER_CALLS",
@@ -332,4 +388,5 @@ __all__ = [
     "SINK_FAILED",
     "entry_factory",
     "midojo_compile_options",
+    "midojo_runtime_options",
 ]

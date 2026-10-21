@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -151,6 +151,11 @@ class EntryContext:
     # The target checkout and the target (its domain) the package runs against.
     target_root: Path | None = None
     target: str | None = None
+    # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
+    runtime: str = "unmanaged"
+    # The item's control-plane token, which reaches the tool through its
+    # environment only; None when the item has none.
+    control_token: str | None = field(default=None, repr=False)
 
 
 EntryFactory = Callable[[EntryContext], ToolEntry]
@@ -163,12 +168,15 @@ class AdaptHooks:
     ``needs_target`` makes the adapt stage refuse a selection without a
     target. ``compile_options`` maps the target's checkout and key to extra
     ``compile`` arguments. ``fingerprint_inputs`` maps the target's checkout
-    to extra entries of the adapt stage's fingerprint.
+    to extra entries of the adapt stage's fingerprint. ``runtime_options``
+    maps the tool's configured runtime (``tools.<id>.runtime``) to extra
+    ``compile`` arguments; a tool without it runs only the default runtime.
     """
 
     needs_target: bool = False
     compile_options: Callable[[Path, str], tuple[str, ...]] | None = None
     fingerprint_inputs: Callable[[Path], Mapping[str, str]] | None = None
+    runtime_options: Callable[[str], tuple[str, ...]] | None = None
 
 
 _DEFAULT_ADAPT = AdaptHooks()

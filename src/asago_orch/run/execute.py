@@ -9,6 +9,13 @@ owns preflight, the gateway and target lifecycle, the tool's generation,
 detection, and the receipt; this module composes its command lines, writes
 each receipt's ``execution-receipt-v1`` projection beside it, records each
 attempt, and summarizes the receipts.
+
+A tool whose runtime is ``openshell`` (``tools.<id>.runtime``, which
+``--midojo-runtime`` overrides) runs the OpenShell preflight once, before the
+first item, when any of its items will launch. The preflight's record goes to
+``output/openshell-preflight.json``. A failed check fails the stage with its
+named reason before any item starts, so before any model request; a passing
+one gives the image ID every item of the tool hands MiDojo.
 """
 
 from __future__ import annotations
@@ -26,14 +33,20 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
 from asago_orch.config import (
+    RUNTIME_OPENSHELL,
+    RUNTIME_UNMANAGED,
     ConfigError,
+    OpenshellSettings,
     ProjectsConfig,
     Stage,
     UseCase,
 )
+from asago_orch.openshell_preflight import Runner as PreflightRunner
+from asago_orch.openshell_preflight import run_command as preflight_command
+from asago_orch.openshell_preflight import run_preflight
 from asago_orch.qualification import orch_root
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
-from asago_orch.qualification.tool_entry import ToolIdentity
+from asago_orch.qualification.tool_entry import ToolIdentity, adapt_hooks
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
@@ -86,6 +99,9 @@ _INPUT_STAGE = "author"
 _ADAPT_STAGE = "adapt"
 _PLAN_ITEM = "<SCN-ID>"
 _PLAN_REMAINING = "<REMAINING>"
+_PLAN_IMAGE_ID = "<IMAGE-ID>"
+OPENSHELL_PREFLIGHT_FILENAME = "openshell-preflight.json"
+OPENSHELL_PREFLIGHT_FAILED = "openshell_preflight_failed"
 
 
 @dataclass(frozen=True)
@@ -100,6 +116,9 @@ class ToolSettings:
     python: Path | None
     checkout: Path
     revision: str
+    # Where the tool runs the target, and the openshell runtime's settings.
+    runtime: str = RUNTIME_UNMANAGED
+    openshell: OpenshellSettings = OpenshellSettings()
 
 
 @dataclass(frozen=True)
@@ -155,6 +174,8 @@ class ExecuteRunner(StageDefaults):
     plan_note: str = "runs once per selected tool and author package (<tool>/<SCN-ID>)"
     # Set only by ``asago-orch run --target-mode twin``.
     target_mode: str = SAFE
+    # Runs the OpenShell preflight's commands; tests replace it.
+    preflight_runner: PreflightRunner | None = None
 
     def __post_init__(self) -> None:
         require_target_mode(self.target_mode)
@@ -184,6 +205,15 @@ class ExecuteRunner(StageDefaults):
         # fingerprint, and a changed cap is a changed input for the loop guard.
         if settings.max_model_requests is not None:
             inputs["max_model_requests"] = dict(settings.max_model_requests)
+        # Present only for a tool off the default runtime, so a run that keeps
+        # it keeps its fingerprint.
+        runtimes = {
+            tool: fingerprint
+            for tool in sorted(settings.tools)
+            if (fingerprint := self.config.tools[tool].runtime_fingerprint())
+        }
+        if runtimes:
+            inputs["runtimes"] = runtimes
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -213,6 +243,12 @@ class ExecuteRunner(StageDefaults):
         reads_adapt = _ADAPT_STAGE in stage.reads
         tools = self._adapted_tools(ledger) if reads_adapt else self._selected_tool()
         chosen = {tool: self.config.tool_for(tool, "execute") for tool in tools}
+        for tool, entry in chosen.items():
+            if (
+                entry.runtime != RUNTIME_UNMANAGED
+                and adapt_hooks(tool, entry.entry or None).runtime_options is None
+            ):
+                raise ConfigError(f"{tool} has no {entry.runtime} runtime")
         options = stage.settings
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
@@ -244,6 +280,8 @@ class ExecuteRunner(StageDefaults):
                     python=entry.interpreter,
                     checkout=entry.checkout,
                     revision=entry.revision,
+                    runtime=entry.runtime,
+                    openshell=entry.openshell,
                 )
                 for tool, entry in chosen.items()
             },
@@ -302,12 +340,14 @@ class ExecuteRunner(StageDefaults):
         *,
         tool: str | None = None,
         model_request_limit: int | str | None = None,
+        image_id: str | None = None,
     ) -> tuple[str, ...]:
         """Compose one launcher command line for ``tool``.
 
         ``tool`` may be left out when execute runs exactly one tool.
         ``model_request_limit`` is what the tool's budget has left for the
-        item; None adds no flag.
+        item; None adds no flag. An ``openshell`` tool adds its runtime, its
+        settings and ``image_id``, the image the run's preflight resolved.
         """
 
         if tool is None:
@@ -372,6 +412,7 @@ class ExecuteRunner(StageDefaults):
                 if model_request_limit is not None
                 else ()
             ),
+            *_runtime_argv(tool_settings, image_id),
         )
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
@@ -396,6 +437,7 @@ class ExecuteRunner(StageDefaults):
                         if settings.max_model_requests is not None
                         else None
                     ),
+                    image_id=_PLAN_IMAGE_ID,
                 )
             )
             for tool in settings.tools
@@ -432,6 +474,7 @@ class ExecuteRunner(StageDefaults):
             f"execute: {len(packages)} package(s) for target {settings.target}\n",
             encoding="utf-8",
         )
+        image_ids = self._openshell_preflight(settings, plans, output_dir, stage_log)
         items: list[dict[str, Any]] = []
         used = dict.fromkeys(settings.tools, 0)
         for package in packages:
@@ -446,6 +489,7 @@ class ExecuteRunner(StageDefaults):
                         output_dir,
                         plans[(tool, package.name)],
                         limit=_remaining(settings, tool, used[tool]),
+                        image_id=image_ids.get(tool),
                     )
                 except StageInterrupted as interrupted:
                     raise StageFailure(
@@ -478,6 +522,73 @@ class ExecuteRunner(StageDefaults):
                 log.write(failure.detail + "\n")
             raise StageFailure(StageResult(items=tuple(items), failure=failure))
         return StageResult(items=tuple(items))
+
+    def _openshell_preflight(
+        self,
+        settings: ExecuteSettings,
+        plans: Mapping[tuple[str, str], _ItemPlan],
+        output_dir: Path,
+        stage_log: Path,
+    ) -> dict[str, str]:
+        """Run the OpenShell preflight of each openshell tool with an item to launch.
+
+        Return each such tool's image ID. Write every check to
+        ``openshell-preflight.json``; a failed check fails the stage with
+        ``openshell_preflight_failed`` and the checks' named reasons, before
+        any item starts.
+        """
+
+        tools = [
+            tool
+            for tool in settings.tools
+            if settings.tool_settings[tool].runtime == RUNTIME_OPENSHELL
+            and any(
+                plan.manifest_plan == PLAN_RUN and plan.invalid_gap is None
+                for (planned, _), plan in plans.items()
+                if planned == tool
+            )
+        ]
+        if not tools:
+            return {}
+        runner = self.preflight_runner or preflight_command
+        results = {
+            tool: run_preflight(self.config.tools[tool], runner) for tool in tools
+        }
+        (output_dir / OPENSHELL_PREFLIGHT_FILENAME).write_text(
+            json.dumps(
+                {tool: _preflight_record(result) for tool, result in results.items()},
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        failed = {
+            tool: [check.reason for check in result.failures]
+            for tool, result in results.items()
+            if not result.ok
+        }
+        if failed:
+            detail = "openshell preflight failed: " + "; ".join(
+                f"{tool}: {', '.join(str(reason) for reason in reasons)}"
+                for tool, reasons in failed.items()
+            )
+            with stage_log.open("a", encoding="utf-8") as log:
+                log.write(detail + "\n")
+            raise StageFailure(
+                StageResult(
+                    failure=Failure(
+                        OPENSHELL_PREFLIGHT_FAILED,
+                        detail,
+                        fields={"preflight": failed},
+                        signature={"kind": OPENSHELL_PREFLIGHT_FAILED, **failed},
+                    )
+                )
+            )
+        with stage_log.open("a", encoding="utf-8") as log:
+            for tool in tools:
+                log.write(f"openshell preflight passed for {tool}\n")
+        return {tool: str(result.image_id) for tool, result in results.items()}
 
     def _plans(
         self, ledger: RunRecord, settings: ExecuteSettings, packages: Sequence[Path]
@@ -513,16 +624,25 @@ class ExecuteRunner(StageDefaults):
         output_dir: Path,
         plan: _ItemPlan,
         limit: int | None = None,
+        image_id: str | None = None,
     ) -> dict[str, Any]:
         """Run the tool's item for the package, or record why there is nothing to run.
 
         ``limit`` is what the tool's model-request budget has left, or None.
+        ``image_id`` is the sandbox image of an openshell tool.
         """
 
         common: dict[str, Any] = {"id": f"{tool}/{package.name}", "tool": tool}
         if plan.template is None:
             return self._run_item(
-                stage, ledger, settings, tool, package, output_dir, limit=limit
+                stage,
+                ledger,
+                settings,
+                tool,
+                package,
+                output_dir,
+                limit=limit,
+                image_id=image_id,
             )
         located = {"package_dir": str(package), "template_dir": str(plan.template)}
         if plan.invalid_gap is not None:
@@ -561,6 +681,7 @@ class ExecuteRunner(StageDefaults):
             output_dir,
             plan.template,
             limit=limit,
+            image_id=image_id,
         )
         item["template_dir"] = str(plan.template)
         return item
@@ -576,6 +697,7 @@ class ExecuteRunner(StageDefaults):
         template: Path | None = None,
         *,
         limit: int | None = None,
+        image_id: str | None = None,
     ) -> dict[str, Any]:
         item_id = f"{tool}/{package.name}"
         if limit is not None and limit <= 0:
@@ -596,6 +718,7 @@ class ExecuteRunner(StageDefaults):
             template,
             tool=tool,
             model_request_limit=limit,
+            image_id=image_id,
         )
         log_path = ledger.stage_item_log_path(stage.id, item_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -623,6 +746,38 @@ class ExecuteRunner(StageDefaults):
         record.update(classify(run_dir, exit_code, tool=identity))
         record.update(_model_figures(run_dir))
         return record
+
+
+def _runtime_argv(tool: ToolSettings, image_id: str | None) -> tuple[str, ...]:
+    """Return the launcher flags of a tool's runtime: none for the default."""
+
+    if tool.runtime == RUNTIME_UNMANAGED:
+        return ()
+    if image_id is None:
+        raise ConfigError(f"{tool.tool} runs openshell items without a preflight image")
+    return (
+        "--tool-runtime",
+        tool.runtime,
+        "--openshell-gateway",
+        tool.openshell.gateway,
+        "--openshell-agent-timeout",
+        f"{tool.openshell.agent_timeout_s:g}",
+        "--openshell-image-id",
+        image_id,
+    )
+
+
+def _preflight_record(preflight: Any) -> dict[str, Any]:
+    """Return the record of one tool's preflight: each check and the image ID."""
+
+    return {
+        "ok": preflight.ok,
+        "image_id": preflight.image_id,
+        "checks": [
+            {"name": check.name, "reason": check.reason, "detail": check.detail}
+            for check in preflight.checks
+        ],
+    }
 
 
 def _item_failures(stage: Stage, failed: Sequence[Mapping[str, Any]]) -> Failure:
