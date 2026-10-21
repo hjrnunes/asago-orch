@@ -42,7 +42,8 @@ A use case whose target is declared (an agent that is not built yet; see
 Declared targets) runs `discover → generate → author → adapt → evaluate`:
 `execute` and `score` are `not_planned`, `execute` with the reason
 `declared_target`. Selecting `execute` for it fails before any stage runs,
-naming the use case and the reason.
+naming the use case and the reason. Its default tools leave out MiDojo, whose
+compile needs a live target (see Declared targets).
 `discover` starts only the selected safe target through
 `python -m asago_orch.qualification.run_recipe`, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
@@ -625,13 +626,20 @@ For a use case with a declared target:
   `live_target_args`), and author's `--runtime-contract` is discover's
   contract.
 - `adapt` runs for every selected tool that needs no running target. MiDojo's
-  compile needs the live mini-agents domain, so `--tool midojo` is refused
-  when the run is planned, before any stage runs.
+  compile needs the live mini-agents domain, so the default tools
+  (`[garak, midojo]`) leave it out and the run uses Garak alone; `run` and
+  `plan` print `note: midojo left out of the default tools: ...`, and
+  `run.json` keeps the note under `notes`. `--tool midojo` is refused when
+  the run is planned, before any stage runs, naming the use case, the tool
+  and the reason.
 - `execute` and `score` are `not_planned` (see above).
-- `evaluate` writes `execution: {status: not_attempted, reason:
-  declared_target}`; each package's `execution_status` is `not_attempted`, no
-  model attempt is counted, and condition grounding is `not_observed` (there
-  is no `runtime-context.json` to read state paths from). Oracle checks,
+- `evaluate` (`asago-orch-evaluate-v2`) gives each package one execution per
+  tool adapt compiled for, each with `status: not_attempted` and `reason:
+  declared_target`, no attempt, no model attempt and no receipt; every
+  package's `comparison` is `no_verdict`, the document's `comparison` lists
+  the tools and no scenario, `model_tool_attempt` counts 0 executed per tool,
+  and condition grounding is `not_observed` (there is no
+  `runtime-context.json` to read state paths from). Oracle checks,
   scenarios, packages and capability gaps are reported as for a live target.
 
 `run.json` records `target.kind: declared` and `target.profile: declared` (the
