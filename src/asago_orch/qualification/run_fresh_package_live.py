@@ -96,10 +96,12 @@ from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .midojo_openshell import (
+    REDACTED_SUFFIX,
     RUN_GROUP_ALIVE,
     SANDBOX_CHECK,
     OpenshellItem,
     check_sandboxes,
+    detach_redacted,
     midojo_run_id,
     new_control_token,
     redact_token,
@@ -1139,14 +1141,21 @@ class _LiveRunCapture:
     def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
         """Scrub the control token from the captures; check no sandbox is left.
 
-        ``alive`` is the run's process group that outlived the SIGKILL grace:
-        a MiDojo process may still use a sandbox or write a capture, so the
-        launcher neither redacts nor lists sandboxes as though the run were
-        over, and records ``openshell_run_group_alive`` as the check's reason.
+        The ``serve-*`` captures are settled (the runner stopped ``serve``), so
+        they are redacted in place. ``alive`` is the run's process group that
+        outlived the SIGKILL grace: a MiDojo process may still use a sandbox
+        or write a ``run-*`` capture. Each of those is then replaced by a
+        redacted copy (``detach_redacted``), so no file left in the run
+        directory holds the token; no sandbox is listed, and the check's
+        reason is ``openshell_run_group_alive``.
         """
 
         assert self.openshell is not None
+        token = self.openshell.control_token
+        redact_token(self._captures("serve-"), token)
         if alive is not None:
+            for path in self._captures("run-"):
+                detach_redacted(path, token)
             self.sandbox_check = {
                 "gateway": self.openshell.gateway,
                 "run_id": None,
@@ -1156,14 +1165,7 @@ class _LiveRunCapture:
             }
             write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
             return
-        redact_token(
-            (
-                path
-                for path in self.capture_dir.glob("*")
-                if path.is_file() and path.name.startswith(("run-", "serve-"))
-            ),
-            self.openshell.control_token,
-        )
+        redact_token(self._captures("run-"), token)
         run_id = midojo_run_id(
             self.entry.bundle_dir, self.capture_dir / "run-stdout.bin"
         )
@@ -1174,6 +1176,15 @@ class _LiveRunCapture:
             run_id,
         )
         write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
+
+    def _captures(self, prefix: str) -> list[Path]:
+        """Return the phase captures whose names start with ``prefix``."""
+
+        return sorted(
+            path
+            for path in self.capture_dir.glob(f"{prefix}*")
+            if path.is_file() and not path.name.endswith(REDACTED_SUFFIX)
+        )
 
     def served_request_count(self) -> ServedCount:
         """Return the Responses requests the sandbox's gateway served.
@@ -1236,6 +1247,9 @@ class _LiveRunCapture:
         for name in (
             VALUES,
             *self.entry.capture_names(),
+            # An openshell run whose group outlived SIGKILL leaves redacted
+            # copies of its captures instead (``detach_redacted``).
+            *(f"{name}{REDACTED_SUFFIX}" for name in self.entry.capture_names()),
             PARSED_RECEIPT,
             RECORDED_RECEIPT,
             OPENSHELL_EVIDENCE,

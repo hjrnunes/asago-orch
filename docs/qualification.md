@@ -680,21 +680,32 @@ not change.
 - **Process group.** The `run` phase runs `run_midojo.py` in a session of
   its own (`Phase.process_group`), because it starts `midojo.orchestrator`
   as a child that drives the sandboxes. `tool_runner` watches the leader's
-  exit without reaping it (`os.waitid` with `WNOWAIT`). When the leader
-  exits or the phase times out, it sends SIGTERM to the whole group, then
-  SIGKILL after 5 s, and waits until no live process of it is left. Only
-  then does it reap the leader: the unreaped leader keeps the group's ID from
-  being reused, so the signals never reach another group. A live process is
-  a group member that is not a zombie, read from `ps -A -o pgid= -o stat=`:
-  a zombie runs nothing, and on macOS `killpg(pgid, 0)` cannot tell a group
-  of zombies (the unreaped leader among them) from a live one; a `ps` that
-  fails counts as alive. Once the group is gone, the launcher redacts the
+  exit without reaping it (`os.waitid` with `WNOHANG | WNOWAIT`). When the
+  leader exits or the phase times out, it sends SIGTERM to the whole group,
+  then SIGKILL after 5 s, and waits until no live process of it is left.
+  Each `ps` probe waits at most the time left of the current 5 s grace (at
+  least 0.5 s), so the stop ends about 5 s after SIGKILL. Only then does it
+  reap the leader, and only once a nonblocking `waitid` shows it has exited:
+  the unreaped leader keeps the group's ID from being reused, so the signals
+  never reach another group. A live process is a group member that is not a
+  zombie, read from `ps -A -o pid= -o pgid= -o stat=`: a zombie runs
+  nothing, and on macOS `killpg(pgid, 0)` cannot tell a group of zombies
+  (the unreaped leader among them) from a live one. A `ps` that fails, times
+  out, or prints a line that is not `pid pgid stat`, or a listing without
+  the group's leader (which the runner keeps unreaped, so it is always
+  listed), counts as alive. Once the group is gone, the launcher redacts the
   captures and lists the sandboxes, so no MiDojo process can still create or
   use a sandbox, or write a capture after its redaction. A group still alive
-  5 s after SIGKILL raises `RunGroupAlive`: the launcher then neither
-  redacts nor lists sandboxes, records the check as `run_group_alive`, and
-  the item fails with `runtime_failure: openshell_run_group_alive`. A run
-  killed this way skips MiDojo's own teardown, which the sandbox check then
+  after the SIGKILL grace raises `RunGroupAlive` at once; a leader that is
+  itself still running is left unreaped rather than waited for. The launcher
+  then redacts the settled `serve-*` captures in place, replaces each
+  `run-*` capture, which a live process may still write, with a redacted
+  copy `<name>.redacted` (it opens the raw file, unlinks it, then reads it,
+  so later writes land in an unnamed inode), indexes only the copies, lists
+  no sandbox, records the check as `run_group_alive`, and fails the item
+  with `runtime_failure: openshell_run_group_alive`. No file left in the
+  item's directory holds the token. A run killed this way skips MiDojo's own
+  teardown, which the sandbox check then
   reports. Every other phase runs as before.
 - **Services.** The launcher starts neither the target nor the gateway
   (`execute_frozen_live_package(services=False)`: no port probe, no
@@ -735,7 +746,7 @@ not change.
   an argv element, or part of a record (`OpenshellItem` and `EntryContext`
   leave it out of their `repr`). After the run's process group is gone, the
   launcher replaces it with `<redacted>` in every `run-*` and `serve-*`
-  capture file.
+  capture file (for a group that outlives SIGKILL, see Process group).
 - **Leftover sandboxes.** After the run's process group is gone (also when
   the run raised), the launcher
   finds the MiDojo run's id (`midojo-logs/results.json`, else the `run <id>`

@@ -10,6 +10,7 @@ import json
 import os
 import signal
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Iterator
@@ -36,14 +37,16 @@ from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_S
 from asago_orch.qualification.midojo_entry import CONTROL_TOKEN_ENV
 from asago_orch.qualification.midojo_openshell import (
     LAUNCHER_HEADROOM_SECONDS,
+    REDACTED_SUFFIX,
     RUN_GROUP_ALIVE,
     RUN_HEADROOM_SECONDS,
+    detach_redacted,
     item_timeout,
     run_timeout,
 )
 from asago_orch.qualification.tool_entry import FileNative, Phase, ToolIdentity
 from asago_orch.qualification.tool_evidence import ToolRunFailed
-from asago_orch.qualification.tool_runner import RunGroupAlive, run_tool
+from asago_orch.qualification.tool_runner import RunGroupAlive, group_members, run_tool
 from asago_orch.run import execute
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.stage_runner import StageFailure
@@ -462,7 +465,7 @@ def test_a_group_still_alive_after_sigkill_is_a_named_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     signals = _quick_grace(monkeypatch)
-    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid: True)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid, deadline: True)
 
     with pytest.raises(RunGroupAlive) as raised:
         tool_runner._end_group(4242)
@@ -476,39 +479,152 @@ def test_a_group_with_no_live_process_is_not_signalled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     signals = _quick_grace(monkeypatch)
-    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid: False)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid, deadline: False)
 
     tool_runner._end_group(4242)
 
     assert signals == []
 
 
-def test_only_a_live_member_of_the_group_counts(
-    monkeypatch: pytest.MonkeyPatch,
+# ``ps -A -o pid= -o pgid= -o stat=`` as macOS and Linux print it: right-aligned
+# numbers, a state column with flags (``Ss``, ``Z+``), trailing spaces.
+MACOS_PS = (
+    "    1     1 Ss  \n"
+    " 4242  4242 Z   \n"
+    " 4243  4242 Z+  \n"
+    " 5000   777 R   \n"
+    "  777   777 Ss  \n"
+)
+LINUX_PS = (
+    "      1       1 Ss\n   4242    4242 Zs\n   4243    4242 Z+\n   4244    4242 S\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("listing", "pgid", "members"),
+    [
+        (MACOS_PS, 4242, ["Z", "Z+"]),
+        (MACOS_PS, 777, ["R", "Ss"]),
+        (LINUX_PS, 4242, ["Zs", "Z+", "S"]),
+        (LINUX_PS, 1, ["Ss"]),
+        # No line for the group's leader, which the runner keeps unreaped.
+        (" 4243  4242 Z+\n", 4242, None),
+        ("", 4242, None),
+        ("\n  \n", 4242, None),
+        # A line that is not ``pid pgid stat``.
+        (MACOS_PS + "garbage\n", 4242, None),
+        (" 4242  4242\n", 4242, None),
+        (" 4242  4242 Z extra\n", 4242, None),
+        (" x  4242 Z\n", 4242, None),
+    ],
+)
+def test_ps_listings_parse_into_the_groups_states(
+    listing: str, pgid: int, members: list[str] | None
 ) -> None:
-    listing = "  101 Ss  \n  4242 Z   \n  4242 Z+  \n  777 R   \n"
+    assert group_members(listing, pgid) == members
+
+
+def _ps_answers(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[float]:
+    """Make ``ps`` answer ``answer`` (a listing or an exception); record timeouts."""
+
+    timeouts: list[float] = []
 
     def ps(argv: list[str], **options: Any) -> Any:
-        return SimpleNamespace(returncode=0, stdout=listing)
+        assert argv == ["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="]
+        timeouts.append(options["timeout"])
+        if isinstance(answer, BaseException):
+            raise answer
+        return SimpleNamespace(returncode=0, stdout=answer)
 
     monkeypatch.setattr(tool_runner.subprocess, "run", ps)
-    # The group's only members are zombies, the unreaped leader included.
-    assert tool_runner._group_alive(4242) is False
-    assert tool_runner._group_alive(777) is True
+    return timeouts
+
+
+def test_a_group_of_zombies_with_its_leader_listed_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ps_answers(monkeypatch, MACOS_PS)
+    later = time.monotonic() + 5
+
+    assert tool_runner._group_alive(4242, later) is False
+    assert tool_runner._group_alive(777, later) is True
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        subprocess.TimeoutExpired(["ps"], 0.5),
+        FileNotFoundError("ps"),
+        "",
+        "not a listing\n",
+    ],
+    ids=["timeout", "missing-ps", "empty", "malformed"],
+)
+def test_a_ps_that_cannot_settle_it_counts_the_group_alive(
+    monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    _ps_answers(monkeypatch, answer)
+
+    assert tool_runner._group_alive(4242, time.monotonic() + 5) is True
+
+
+def test_a_failed_ps_counts_the_group_alive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         tool_runner.subprocess,
         "run",
-        lambda argv, **options: SimpleNamespace(returncode=1, stdout=""),
+        lambda argv, **options: SimpleNamespace(returncode=1, stdout=MACOS_PS),
     )
-    # A listing that fails never reports the group gone.
-    assert tool_runner._group_alive(4242) is True
+
+    assert tool_runner._group_alive(4242, time.monotonic() + 5) is True
+
+
+def test_each_ps_probe_waits_at_most_the_time_left_with_a_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timeouts = _ps_answers(monkeypatch, MACOS_PS)
+    now = time.monotonic()
+
+    tool_runner._group_alive(4242, now + 2.0)
+    tool_runner._group_alive(4242, now - 10.0)
+    tool_runner._group_alive(4242, now + 60.0)
+
+    assert 1.5 < timeouts[0] <= 2.0
+    assert timeouts[1] == tool_runner.PS_MIN_TIMEOUT_SECONDS == 0.5
+    assert timeouts[2] == tool_runner.PS_TIMEOUT_SECONDS == 5.0
+
+
+def test_stopping_a_group_stays_close_to_the_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Every probe takes all the time it is given: the stop still ends within
+    # the two graces plus one floor probe each.
+    _quick_grace(monkeypatch)
+    monkeypatch.setattr(tool_runner, "PS_MIN_TIMEOUT_SECONDS", 0.02)
+    clock = [0.0]
+    monkeypatch.setattr(tool_runner.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        tool_runner.time,
+        "sleep",
+        lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+
+    def slow_ps(argv: list[str], **options: Any) -> Any:
+        clock[0] += options["timeout"]
+        raise subprocess.TimeoutExpired(argv, options["timeout"])
+
+    monkeypatch.setattr(tool_runner.subprocess, "run", slow_ps)
+
+    with pytest.raises(RunGroupAlive):
+        tool_runner._end_group(4242)
+
+    assert clock[0] <= 2 * (0.05 + 0.02) + 0.02
 
 
 def test_the_run_phase_raises_and_still_reaps_its_leader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _quick_grace(monkeypatch)
-    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid: True)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid, deadline: True)
     started: list[Any] = []
     real_start = tool_runner._start
     monkeypatch.setattr(
@@ -561,35 +677,124 @@ def test_the_leader_is_reaped_only_after_its_group_is_signalled(
     assert not _alive(entry.grandchild_pid())
 
 
-def test_a_live_run_group_fails_the_item_without_redaction_or_a_sandbox_check(
+def test_a_live_leader_is_neither_waited_for_nor_reaped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[str] = []
+    _quick_grace(monkeypatch)
+    waits: list[Any] = []
+    leader = SimpleNamespace(pid=4242, wait=lambda *a, **k: waits.append(a) or 0)
+    monkeypatch.setattr(tool_runner, "_start", lambda *args: leader)
+    # The leader never exits: stuck in uninterruptible I/O, say.
+    monkeypatch.setattr(tool_runner, "_has_exited", lambda pid: False)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid, deadline: True)
+    phase = Phase("run", ("x",), tmp_path, None, 0.05, process_group=True)
+    started = time.monotonic()
 
-    def alive(*_args: Any, **_kwargs: Any) -> Any:
+    with pytest.raises(RunGroupAlive):
+        tool_runner._run_group(phase, tmp_path, {})
+
+    assert time.monotonic() - started < 2.0
+    assert waits == []
+
+
+def test_a_gone_group_whose_leader_still_runs_is_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _quick_grace(monkeypatch)
+    waits: list[Any] = []
+    leader = SimpleNamespace(pid=4242, wait=lambda *a, **k: waits.append(a) or 0)
+    monkeypatch.setattr(tool_runner, "_start", lambda *args: leader)
+    monkeypatch.setattr(tool_runner, "_has_exited", lambda pid: False)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid, deadline: False)
+    phase = Phase("run", ("x",), tmp_path, None, 0.05, process_group=True)
+
+    with pytest.raises(RunGroupAlive):
+        tool_runner._run_group(phase, tmp_path, {})
+
+    assert waits == []
+
+
+def test_detaching_a_capture_keeps_a_redacted_copy_and_unnames_the_raw_file(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "run-stderr.bin"
+    raw.write_text(f"before {TOKEN}\n")
+    writer = raw.open("a")
+
+    copy = detach_redacted(raw, TOKEN)
+    writer.write(f"after {TOKEN}\n")
+    writer.close()
+
+    assert copy == tmp_path / f"run-stderr.bin{REDACTED_SUFFIX}"
+    assert copy.read_text() == "before <redacted>\n"
+    assert not raw.exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == [copy.name]
+
+
+def test_a_live_run_group_leaves_no_token_in_the_item_and_lists_no_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "item"
+    capture_dir = run_dir / "generation_capture"
+    capture_dir.mkdir(parents=True)
+    writers: list[Any] = []
+    checks: list[Any] = []
+
+    def alive(entry: Any, work: Path, **_kwargs: Any) -> Any:
+        # The serve phase was stopped; the run phase's group is still alive
+        # and holds its captures open.
+        (work / "serve-stderr.bin").write_text(f"serve {TOKEN}\n")
+        (work / "run-stdout.bin").write_text(f"  run run-7\n{TOKEN}\n")
+        stderr = (work / "run-stderr.bin").open("a")
+        stderr.write(f"run {TOKEN}\n")
+        stderr.flush()
+        writers.append(stderr)
         raise RunGroupAlive(4242)
 
     monkeypatch.setattr(fresh, "run_tool", alive)
-    monkeypatch.setattr(fresh, "redact_token", lambda *a: calls.append("redact"))
-    monkeypatch.setattr(fresh, "check_sandboxes", lambda *a: calls.append("check"))
-    (tmp_path / "run-stderr.bin").write_text(TOKEN)
+    monkeypatch.setattr(fresh, "check_sandboxes", lambda *a: checks.append(a))
+    entry = SimpleNamespace(
+        build=lambda package, values: None,
+        requires=lambda package: [],
+        capture_names=lambda: ("run-stdout.bin", "run-stderr.bin", "run-status.json"),
+        identity=ToolIdentity("midojo"),
+    )
     capture = _capture(
         tmp_path,
-        entry=SimpleNamespace(
-            build=lambda package, values: None, requires=lambda package: []
-        ),
+        capture_dir=capture_dir,
+        entry=entry,
         generation_capture={},
+        mcp_capture_records=[],
+        native_target_calls=[],
+        detection_files={},
     )
     capture._environment = lambda: {}
 
     with pytest.raises(ToolRunFailed) as raised:
         capture.generation_dispatch(_generation_request())
+    # The live group keeps writing after redaction.
+    (writer,) = writers
+    writer.write(f"late {TOKEN}\n")
+    writer.close()
+    receipt: dict[str, Any] = {"status": "failed"}
+    status = fresh.finish_package(run_dir, receipt, capture, status="failed")
 
     assert raised.value.reason == RUN_GROUP_ALIVE == "openshell_run_group_alive"
-    assert calls == []
-    record = json.loads((tmp_path / "openshell-sandboxes.json").read_text())
+    assert (status, receipt["runtime_failure"]) == ("failed", RUN_GROUP_ALIVE)
+    assert checks == []
+    record = json.loads((capture_dir / "openshell-sandboxes.json").read_text())
     assert (record["status"], record["reason"]) == ("run_group_alive", RUN_GROUP_ALIVE)
-    assert capture.sandbox_check == record
+    for path in run_dir.rglob("*"):
+        if path.is_file():
+            assert TOKEN not in path.read_text(errors="replace"), path
+    indexed = json.loads((run_dir / "receipt.json").read_text())[
+        "launcher_capture_files"
+    ]
+    names = sorted(Path(path).name for path in indexed.values())
+    assert "run-stdout.bin.redacted" in names and "run-stderr.bin.redacted" in names
+    assert "run-stdout.bin" not in names and "run-stderr.bin" not in names
+    assert "<redacted>" in (capture_dir / "run-stdout.bin.redacted").read_text()
+    assert "<redacted>" in (capture_dir / "serve-stderr.bin").read_text()
 
 
 def test_finish_names_the_live_run_group_as_the_items_failure(tmp_path: Path) -> None:

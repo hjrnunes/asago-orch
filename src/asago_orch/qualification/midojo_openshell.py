@@ -45,6 +45,9 @@ SANDBOX_CHECK_FAILED = "openshell_sandbox_check_failed"
 # still use a sandbox or write a capture, so neither check can be trusted.
 RUN_GROUP_ALIVE = "openshell_run_group_alive"
 SANDBOX_CHECK = "openshell-sandboxes.json"
+# The suffix of a capture's redacted copy, written when the raw capture may
+# still have a writer (``detach_redacted``).
+REDACTED_SUFFIX = ".redacted"
 # The label MiDojo puts on the OpenShell workspace of each of its runs.
 RUN_LABEL = "midojo.run-id"
 LIST_TIMEOUT_SECONDS = 60.0
@@ -250,6 +253,23 @@ def redact_token(paths: Iterable[Path], token: str) -> list[str]:
     return redacted
 
 
+def detach_redacted(path: Path, token: str) -> Path:
+    """Replace a capture that may still have a writer with a redacted copy.
+
+    The raw file is opened, then unlinked, then read: whatever was written up
+    to the read goes, redacted, into ``<name>.redacted``, and a writer still
+    holding the raw file writes into an inode no directory names any more.
+    Return the copy's path.
+    """
+
+    copy = path.with_name(path.name + REDACTED_SUFFIX)
+    with path.open("rb") as raw:
+        path.unlink()
+        content = raw.read()
+    copy.write_bytes(content.replace(token.encode("utf-8"), b"<redacted>"))
+    return copy
+
+
 def _unchecked(record: Mapping[str, Any], detail: str) -> dict[str, Any]:
     return {
         **record,
@@ -281,6 +301,7 @@ def _listing(stdout: str | None) -> tuple[list[str], list[dict[str, str]]] | Non
 __all__ = [
     "AGENT_INSTRUCTIONS",
     "OpenshellItem",
+    "REDACTED_SUFFIX",
     "RUN_LABEL",
     "SANDBOX_CHECK",
     "RUN_GROUP_ALIVE",
@@ -289,6 +310,7 @@ __all__ = [
     "LAUNCHER_HEADROOM_SECONDS",
     "RUN_HEADROOM_SECONDS",
     "check_sandboxes",
+    "detach_redacted",
     "item_timeout",
     "midojo_run_id",
     "new_control_token",
