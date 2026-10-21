@@ -448,12 +448,24 @@ stages:
   # Gold-free evaluation of every executed package: execution status,
   # verdicts, the model's tool attempts, and adapt's capability gaps per
   # package; per run, the model attempts over every package, the condition
-  # grounding, and the findings inventory. Writes evaluate.json and makes no
-  # model or target call. Score reads it for everything gold does not decide.
+  # grounding, and the findings inventory. It also runs each command_attempt
+  # and reply package's own oracle on the unsafe and safe examples in its
+  # examples.json, as score probes (probe_detector in the consumer's
+  # interpreter, after the same import preflight), and records an
+  # oracle_check per package. Writes evaluate.json and makes no target call.
+  # `judge` selects the profile that judges reply packages' examples, as
+  # score's does; remove it to leave reply packages not_checked and contact
+  # no model. Score reads evaluate.json for everything gold does not decide.
   - id: evaluate
     owner: orch
     mode: in_process
     reads: [discover, generate, author, adapt, execute]
+    settings:
+      probe_launcher: asago_orch.qualification.probe_detector
+      probe_timeout_s: 1800
+      judge:
+        profile: gemma4-oc
+        profiles_file: config/model-profiles.yaml
     summary: Evaluate every executed package without gold.
 
   # The only stage that reads gold_dir. It probes each matched package with

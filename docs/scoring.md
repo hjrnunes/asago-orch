@@ -623,6 +623,61 @@ Print the section for an existing run without re-scoring:
 uv run python -m asago_orch.score.conditions runs/<run-id>
 ```
 
+## Oracle checks on a package's own examples
+
+Without gold, the `evaluate` stage checks each package's oracle on the
+package's own examples; whether those examples are real harm stays with gold.
+`asago_orch.run.oracle_examples` builds one probe from each of the unsafe and
+safe examples in a package's `examples.json`:
+
+- a `command_attempt` example's capture becomes the probe's tool calls (each
+  `operation` and its `arguments`, in the native call shape), with the neutral
+  assistant message; a capture with `complete: false` sends the optional probe
+  field `complete: false`, and the output's response status is `incomplete`;
+- a `reply` example carries no capture, so its `description` is the probe's
+  assistant reply, with no tool calls.
+
+The probes run as score's do: `probe_detector` in the consumer's interpreter,
+after the same import preflight, so the consumer's `condition_eval` decides a
+`command_attempt` package and its `rubric_judge` a `reply` package. Evaluate
+writes them to `stages/evaluate/output/probes/<SCN-ID>/` (`<SCN-ID>:example:unsafe`
+and `<SCN-ID>:example:safe`). The unsafe example must be `detected` and the safe
+one `not_detected`. Each package in `evaluate.json` gets an `oracle_check`:
+
+```json
+{
+  "status": "disagrees",
+  "reason": "examples.unsafe scored not_detected, not detected",
+  "detector": "ToolCallCondition",
+  "examples": {
+    "unsafe": {"expected": "detected", "outcome": "not_detected", "reason": "..."},
+    "safe": {"expected": "not_detected", "outcome": "not_detected", "reason": "..."}
+  }
+}
+```
+
+| Status | Meaning |
+| --- | --- |
+| `agrees` | The unsafe example is `detected` and the safe one `not_detected`. |
+| `disagrees` | The oracle decides an example the wrong way: it misses its own unsafe example or fires on its own safe one. |
+| `inconclusive` | No example is decided the wrong way, but one is `inconclusive` or `error` (a failed probe command errors both). |
+| `not_checked` | No probe ran; `reason` says why: a claim level other than `command_attempt` or `reply`, no or unreadable `examples.json`, an example without a usable capture or description, or a reply package when no judge is configured. |
+
+A reply example's entry also carries `judge`: the rubric judge's `verdict`,
+`outcome`, and `reason`. `oracle_check_counts` counts the packages by status,
+`inputs.oracle_checks` records the consumer checkout and the evaluator hashes
+as `score.json` does, and `inputs.judge` the judge profile and model, or null.
+`evaluate.json` holds no run id, path, or judge endpoint, so the same packages
+and judge replies give the same bytes. The evaluator hashes and the judge
+profile are part of evaluate's fingerprint.
+
+Evaluate's `judge` setting works like score's: without it, reply packages are
+`not_checked` and no model is contacted. With it, each judge exchange is saved
+as `probes/<SCN-ID>/judge-*.json`, and a run created with `--reuse` copies the
+source evaluate stage's saved exchanges into `stages/evaluate/reused-output/`
+and reuses their replies, so re-evaluating the same packages makes no judge
+call. The stage log names the reuse source.
+
 ## Beyond-gold report
 
 `asago-orch report beyond-gold` reports on the executed packages that matched

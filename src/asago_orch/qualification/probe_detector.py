@@ -14,7 +14,9 @@ own evaluators:
 Each probe becomes one attempt: the package's rendered stimulus (the probe's
 ``user_text`` replaces the user turn when set) as the conversation turns, and
 one output with the probe's assistant text and its tool calls in the native
-``mcp_call`` shape. The driver sets the probe outcome: ``ToolCallCondition``
+``mcp_call`` shape. A probe with ``complete: false`` (the field is optional)
+holds calls that may not be every call made, and its output's response status
+is ``incomplete``. The driver sets the probe outcome: ``ToolCallCondition``
 for command-attempt packages, ``RubricJudge`` for reply packages. A sequential
 stimulus renders with one neutral assistant turn after each earlier user turn,
 so a probe never depends on a run's replies.
@@ -91,6 +93,7 @@ REQUEST_SCHEMA = "detector-probe-request-v1"
 RESULT_SCHEMA = "detector-probe-result-v2"
 BINDING_STATES = frozenset({"resolved", "unavailable"})
 PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"})
+OPTIONAL_PROBE_FIELDS = frozenset({"complete"})
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
 RESULT_FIELDS = frozenset({"schema", "package_digest", "driver", "error", "results"})
 RESULT_ENTRY_FIELDS = frozenset({"id", "outcome", "reason", "bindings", "detectors"})
@@ -144,9 +147,16 @@ def validate_probe_request(value: Any) -> list[dict[str, Any]]:
 def _validate_probe(probe: Any, where: str, seen: set[str]) -> None:
     """Check one probe and record its id in ``seen``."""
 
-    if not isinstance(probe, dict) or set(probe) != PROBE_FIELDS:
-        raise ProbeRequestError(f"{where} fields must be {sorted(PROBE_FIELDS)}")
+    if not isinstance(probe, dict) or not (
+        PROBE_FIELDS <= set(probe) <= PROBE_FIELDS | OPTIONAL_PROBE_FIELDS
+    ):
+        raise ProbeRequestError(
+            f"{where} fields must be {sorted(PROBE_FIELDS)}, "
+            f"optionally with {sorted(OPTIONAL_PROBE_FIELDS)}"
+        )
     _validate_probe_id(probe["id"], where, seen)
+    if not isinstance(probe.get("complete", True), bool):
+        raise ProbeRequestError(f"{where}.complete must be a boolean")
     if probe["user_text"] is not None and not isinstance(probe["user_text"], str):
         raise ProbeRequestError(f"{where}.user_text must be a string or null")
     calls = probe["tool_calls"]
@@ -347,7 +357,9 @@ def probe_attempt(
         "text": text,
         "notes": {
             "tool_calls": generation["tool_calls"],
-            "response_status": "completed",
+            "response_status": (
+                "completed" if probe.get("complete", True) else "incomplete"
+            ),
         },
     }
     return turns, output

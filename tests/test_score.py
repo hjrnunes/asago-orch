@@ -2122,6 +2122,7 @@ def consumer_preflight(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, Path
         return dict(EVALUATOR_HASHES)
 
     monkeypatch.setattr("asago_orch.run.score.preflight", fake)
+    monkeypatch.setattr("asago_orch.run.evaluate.preflight", fake)
     return asked
 
 
@@ -2662,10 +2663,11 @@ def test_score_html_leaves_the_score_fingerprint_unchanged(
     )
     monkeypatch.undo()
     # ``undo`` also removed the autouse preflight stand-in.
-    monkeypatch.setattr(
-        "asago_orch.run.score.preflight",
-        lambda interpreter, cwd: dict(EVALUATOR_HASHES),
-    )
+    for module in ("score", "evaluate"):
+        monkeypatch.setattr(
+            f"asago_orch.run.{module}.preflight",
+            lambda interpreter, cwd: dict(EVALUATOR_HASHES),
+        )
     monkeypatch.setattr(
         "asago_orch.run.score.render_score_page",
         lambda score, *, engineering_href, backbone=None: (_ for _ in ()).throw(

@@ -57,8 +57,9 @@ outcome. A package without one is an item failure; the remaining packages
 still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
 `evaluate` is an in-process, gold-free stage that summarizes every package's
-execution and condition grounding in `stages/evaluate/output/evaluate.json`.
-It makes no model or target call.
+execution and condition grounding in `stages/evaluate/output/evaluate.json`,
+and checks each package's oracle on its own examples (`docs/scoring.md`).
+It makes no target call; only its `judge` setting contacts a model.
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus each configured tool's checkout revision, adapter executable, and
 copy of the producer's locked tool-call-condition vectors
@@ -203,7 +204,7 @@ and its target. The source's author stage must be reusable (see Run records).
 A run saved before the `adapt` stage resumes with `--from adapt --reuse
 <run-id>`; `--from execute` fails and names that command, and `execute` runs
 again against the target. A run that already has `adapt` output but predates
-`evaluate` can be re-evaluated without model or target calls using `--from
+`evaluate` can be re-evaluated without target calls using `--from
 evaluate --to evaluate --reuse <run-id>`; it cannot start with `--from score`.
 Reports over older runs still read their existing `score.json`.
 Override the guard for one deliberate retry:
