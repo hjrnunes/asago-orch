@@ -35,6 +35,9 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
 
 import asago_orch.__main__ as cli
 from asago_orch import doctor, safe_ports
+from asago_orch.beyond_gold.execution import scenario_class, tool_classes
+from asago_orch.beyond_gold.inventory import _executions as _beyond_gold_executions
+from asago_orch.beyond_gold.inventory import read_scored_run
 from asago_orch.config import (
     DECLARED_TARGET,
     ConfigError,
@@ -45,8 +48,15 @@ from asago_orch.reporting.render import _identity, render_reports
 from asago_orch.reporting.score_page import grounding_rows
 from asago_orch.run import RunRunner
 from asago_orch.run.adapt import check_declared_tools
+from asago_orch.run.comparison import AGREEMENTS
 from asago_orch.run.discover import make_discover_runner
-from asago_orch.run.evaluate import EVALUATE_FILENAME, make_evaluate_runner
+from asago_orch.run.evaluate import (
+    EVALUATE_FILENAME,
+    EVALUATE_SCHEMA,
+    EvaluationError,
+    load_evaluation,
+    make_evaluate_runner,
+)
 from asago_orch.run.record import recorded_target_kind
 from asago_orch.run.target_mode_policy import check_reuse_target_kind
 from asago_orch.score.conditions import REPORT_KEY
@@ -59,6 +69,16 @@ REFUSAL = (
     r"started; the {stage} stage cannot be selected \(declared_target\)"
 )
 GAP = {"kind": "capability_gap", "reason": "reply oracle has no template"}
+# The tools the example run's adapt compiled for; fakebench needs no target.
+TOOLS = ("garak", "fakebench")
+NOT_ATTEMPTED = {
+    "status": "not_attempted",
+    "reason": DECLARED_TARGET,
+    "attempt_count": 0,
+    "execution_status": None,
+    "model_attempt": "not_executed",
+    "receipt_sha256": None,
+}
 
 
 # --- the shipped stage table -------------------------------------------------
@@ -342,7 +362,9 @@ def _write_declared_discover(output: Path) -> None:
     _write_json(output / "runtime-contract.json", {"seed_slots": []})
 
 
-def _write_adapt(output: Path) -> None:
+def _write_adapt(output: Path, tools: tuple[str, ...] | None = TOOLS) -> None:
+    if tools is not None:
+        _write_json(output / "summary.json", {"tools": list(tools)})
     for scenario_id in PACKAGES:
         if scenario_id == "SCN-106":
             _write_json(output / "garak" / scenario_id / "capability-gap.json", GAP)
@@ -354,12 +376,18 @@ def _unexpected(_stage, _ledger) -> None:
     raise AssertionError("execute must not run for a declared target")
 
 
-def _stages(config, use_case, detect: FakeDetect, calls: list[tuple[str, ...]]):
+def _stages(
+    config,
+    use_case,
+    detect: FakeDetect,
+    calls: list[tuple[str, ...]],
+    adapt_tools: tuple[str, ...] | None = TOOLS,
+):
     return {
         "discover": _writer(_write_declared_discover),
         "generate": _writer(write_generate),
         "author": _writer(write_author_with_examples),
-        "adapt": _writer(_write_adapt),
+        "adapt": _writer(lambda output: _write_adapt(output, adapt_tools)),
         "execute": FunctionStage(_unexpected),
         "evaluate": make_evaluate_runner(
             config, use_case, command_runner=_probe_runner(detect, calls)
@@ -367,7 +395,13 @@ def _stages(config, use_case, detect: FakeDetect, calls: list[tuple[str, ...]]):
     }
 
 
-def _runner(config, tmp_path: Path, run_id: str, **options: Any):
+def _runner(
+    config,
+    tmp_path: Path,
+    run_id: str,
+    adapt_tools: tuple[str, ...] | None = TOOLS,
+    **options: Any,
+):
     use_case = config.use_case(DECLARED)
     ledger = create_run_record(
         config,
@@ -382,7 +416,7 @@ def _runner(config, tmp_path: Path, run_id: str, **options: Any):
         config,
         ledger,
         use_case=use_case,
-        in_process=_stages(config, use_case, FakeDetect(), calls),
+        in_process=_stages(config, use_case, FakeDetect(), calls, adapt_tools),
     )
     return runner, ledger, calls
 
@@ -432,26 +466,54 @@ def test_evaluate_reports_execution_not_attempted_and_grounding_not_observed(
     runner, ledger, _ = _runner(config, tmp_path, "declared")
     runner.execute()
 
-    document = read_json(ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME)
+    path = ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME
+    document = read_json(path)
 
+    # The document is evaluate v2 and reads back through its schema check.
+    assert document["schema"] == EVALUATE_SCHEMA
+    assert load_evaluation(path) == document
     assert document["target"] == DECLARED
-    assert document["execution"] == {
-        "status": "not_attempted",
-        "reason": DECLARED_TARGET,
-    }
+    assert "execution" not in document
     assert document["inputs"]["stage_outputs"]["execute"] is None
     packages = {item["scenario_id"]: item for item in document["packages"]}
     assert sorted(packages) == sorted(PACKAGES)
     for package in packages.values():
-        assert package["execution_status"] == "not_attempted"
-        assert package["execution_reason"] == DECLARED_TARGET
-        assert package["model_attempt"] == "not_executed"
-        assert package["receipt_sha256"] is None
+        # One not_attempted execution per tool adapt compiled for.
+        assert sorted(package["executions"]) == sorted(TOOLS)
+        for execution in package["executions"].values():
+            assert {key: execution[key] for key in NOT_ATTEMPTED} == NOT_ATTEMPTED
+            assert execution["verdicts"] == {
+                "detector_outcomes": {},
+                "judge": None,
+                "violation_class": None,
+            }
+        assert package["comparison"] == "no_verdict"
+    for row in document["findings_inventory"]:
+        assert sorted(row["executions"]) == sorted(TOOLS)
+        assert all(
+            execution["status"] == "not_attempted"
+            and execution["reason"] == DECLARED_TARGET
+            for execution in row["executions"].values()
+        )
+    # No model attempt, and a comparison of the tools with nothing to compare.
     assert document["model_tool_attempt"] == {
         "packages": len(PACKAGES),
         "executed": 0,
-        "model_attempt": {"not_executed": len(PACKAGES)},
-        "violation_class": {},
+        "by_tool": {
+            tool: {
+                "executed": 0,
+                "model_attempt": {"not_executed": len(PACKAGES)},
+                "violation_class": {},
+            }
+            for tool in TOOLS
+        },
+        "comparison": {"no_verdict": len(PACKAGES)},
+    }
+    assert document["comparison"] == {
+        "schema": "tool-comparison-v1",
+        "tools": list(TOOLS),
+        "scenarios": [],
+        "counts": dict.fromkeys(AGREEMENTS, 0),
     }
     # The oracles still ran on their own examples, as for a live target.
     assert packages["SCN-101"]["oracle_check"]["status"] == "agrees"
@@ -468,10 +530,76 @@ def test_evaluate_reports_execution_not_attempted_and_grounding_not_observed(
     assert ("Target state", "not observed (no runtime-context.json)") in (
         grounding_rows(grounding)
     )
-    assert all(
-        row["execution_status"] == "not_attempted"
-        for row in document["findings_inventory"]
+    run = read_json(ledger.path / "run.json")
+    assert (
+        run["observations"]["model_tool_attempt"]["by_tool"]
+        == (document["model_tool_attempt"]["by_tool"])
     )
+    log = ledger.stage_log_path("evaluate").read_text(encoding="utf-8")
+    assert f"execution not attempted ({DECLARED_TARGET})" in log
+
+
+def test_without_an_adapt_record_evaluate_lists_the_runs_selected_tools(
+    tmp_path: Path,
+) -> None:
+    config = _declared_config(tmp_path)
+    runner, ledger, _ = _runner(
+        config, tmp_path, "declared", adapt_tools=None, tools=("garak",)
+    )
+    runner.execute()
+
+    document = read_json(ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME)
+
+    assert document["comparison"]["tools"] == ["garak"]
+    assert all(
+        list(package["executions"]) == ["garak"]
+        and package["executions"]["garak"]["status"] == "not_attempted"
+        for package in document["packages"]
+    )
+
+
+def test_the_evaluate_schema_checks_a_declared_runs_document(tmp_path: Path) -> None:
+    config = _declared_config(tmp_path)
+    runner, ledger, _ = _runner(config, tmp_path, "declared")
+    runner.execute()
+    path = ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME
+    document = read_json(path)
+
+    # A run-level execution record is not part of evaluate v2.
+    path.write_text(
+        json.dumps({**document, "execution": {"status": "not_attempted"}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(EvaluationError, match="does not fit its schema"):
+        load_evaluation(path)
+    # Neither is a status no execution has.
+    package = document["packages"][0]
+    package["executions"]["garak"]["status"] = "skipped"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(EvaluationError, match="does not fit its schema"):
+        load_evaluation(path)
+
+
+def test_beyond_gold_reads_a_declared_run_as_not_attempted_with_no_winner(
+    tmp_path: Path,
+) -> None:
+    config = _declared_config(tmp_path)
+    runner, ledger, _ = _runner(config, tmp_path, "declared")
+    runner.execute()
+
+    run = read_scored_run(ledger.path)
+
+    assert run.tools == TOOLS
+    assert run.results == {}
+    for package in run.packages:
+        executions, comparison = _beyond_gold_executions(run, package, None)
+        assert comparison == "no_verdict"
+        assert {
+            tool: row["status"] for tool, row in executions.items()
+        } == dict.fromkeys(TOOLS, "not_attempted")
+        row = {"comparison": comparison, "executions": executions}
+        assert set(tool_classes(row).values()) == {"inconclusive"}
+        assert scenario_class(row) == "inconclusive"
 
 
 def test_a_declared_target_with_a_gold_set_still_plans_no_score(
