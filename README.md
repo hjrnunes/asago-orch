@@ -26,13 +26,15 @@ target scanning and the model-profile file.
 The full pipeline is every stage the use case's inputs support:
 `discover → generate → author → adapt → execute → evaluate`, then `score`
 when the use case has a gold set. Gold scoring is development support, so
-the plan includes `score` only when the use case has a gold set: an entry for
-its id in the `score` stage's `settings.gold_sets` in `config/projects.yaml`.
-An entry with `active: false` still counts: `score` runs and reports the set
-as supplemental, without thresholds. Without a gold set, the default run ends at
-`evaluate`. In `run.json`, `stages.score` is `not_planned` and
-`not_planned.score` is `no_gold_set`; `not_attempted` stays the status of a
-stage left out by range selection or an earlier failure. The run-level
+the plan includes `score` only when the use case has a gold set: a mapping
+entry for its id in the `score` stage's `settings.gold_sets` in
+`config/projects.yaml`. A missing `gold_sets`, an absent id, or a `null` entry
+means no gold set. A mapping entry with `active: false` still counts: `score`
+runs and reports the set as supplemental, without thresholds. Without a gold
+set, the default run ends at `evaluate`. In `run.json`, `stages.score` is
+`not_planned` and `not_planned.score` is `no_gold_set`, even when `--to` ends
+the range earlier; other stages left out by range selection or an earlier
+failure stay `not_attempted`. The run-level
 observation `authored_test_recovery` reads `{"status": "no_gold_set"}`.
 `--to score` or `--from score` for such a use case fails before any stage runs,
 and the error names the use case.
@@ -446,8 +448,8 @@ analysis and capability profiles remain producer-derived.
 Select a use case with `--use-case ID`. `--target ID` selects the use case of
 that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
 The safe port, the mini-agents domain, the target-manifest entry and the
-launcher's `--target` come from the target; the gold set is the `score`
-stage's `settings.gold_sets` entry for the use case id. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
+launcher's `--target` come from the target; the gold set is the mapping entry
+for the use case id in the `score` stage's `settings.gold_sets`. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
 operator-owned and keyed by target: a target it does not list fails to load,
 and a use case cannot name a port. Adding a mini-agents domain is one
 allowlist entry plus a target directory. `run.json` records `use_case` and
