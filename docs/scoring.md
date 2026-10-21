@@ -727,6 +727,13 @@ against it before writing, and `load_evaluation` checks it again on reading.
 | `condition_grounding` | The condition grounding report (above). |
 | `findings_inventory` | One row per package: `scenario_id`, `scenario_kind`, `claim_level`, `checked_tools`, `checked_records`, `executions` (each tool's entry as in score's execution lane) and `comparison`. |
 
+A run that planned no execute (a declared target, which is never started)
+has no execute stage to read: each package's `executions` holds one entry per
+tool adapt compiled for, with `status` `not_attempted` (a status only evaluate
+writes) and `reason` `declared_target`, every `comparison` is `no_verdict`,
+the document's `comparison` lists those tools and no scenario, and
+`condition_grounding` is `not_observed`.
+
 The executions and the comparison follow the rules of
 [Execution lane](#execution-lane): every tool of the execute stage appears for
 every package, the verdict is the first attempt's, an incomplete receipt never

@@ -4,6 +4,12 @@ The hub owns the boundary around target discovery. Qualification code in
 ``asago_orch.qualification`` owns lifecycle and runtime-context capture; this
 module starts one safe target, invokes the scanner, and publishes paired
 outputs.
+
+A declared target is never started. Its discover runs the scanner on the
+target's ``tools-list.json`` (``asago-target-scan file``) with the options a
+live scan gets, publishes the profile the same way, and writes the runtime
+contract orch built from the target's runtime spec; it captures no
+``runtime-context.json``.
 """
 
 from __future__ import annotations
@@ -20,7 +26,14 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, Target, UseCase
+from asago_orch.config import (
+    DECLARED_RUNTIME_CONTRACT,
+    ConfigError,
+    ProjectsConfig,
+    Stage,
+    Target,
+    UseCase,
+)
 from asago_orch.qualification import orch_root
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.interrupt import StageInterrupted
@@ -162,10 +175,18 @@ class DiscoverRunner(StageDefaults):
         options = self._options(stage)
         producer = self.config.repository("producer")
         path = self._profiles_path(producer.path, options["profiles_file"])
-        return {
+        inputs: dict[str, Any] = {
             "profiles_file": str(path),
             "profiles_sha256": sha256_file(path) if path.is_file() else None,
         }
+        declared = self._declared()
+        if declared is not None:
+            # Only a declared target's discover reads these; a live
+            # fingerprint keeps its earlier form.
+            inputs["declared_files"] = {
+                str(file): sha256_file(file) for file in declared.files
+            }
+        return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
         """Return the model profiles discovery and capture resolve."""
@@ -173,14 +194,20 @@ class DiscoverRunner(StageDefaults):
         options = self._options(stage)
         producer = self.config.repository("producer")
         path = self._profiles_path(producer.path, options["profiles_file"])
-        return {
-            role: (str(options[role]), path)
-            for role in (
-                "discovery_profile",
-                "capture_query_profile",
-                "gateway_profile",
-            )
-        }
+        # A declared target has no capture and no gateway.
+        roles = (
+            ("discovery_profile",)
+            if self._declared() is not None
+            else ("discovery_profile", "capture_query_profile", "gateway_profile")
+        )
+        return {role: (str(options[role]), path) for role in roles}
+
+    def _declared(self) -> Any:
+        """Return the use case's declared target, or None for a live one."""
+
+        if self.use_case is None:
+            return None
+        return self.use_case.target.declared
 
     def _commands(
         self,
@@ -197,6 +224,26 @@ class DiscoverRunner(StageDefaults):
         discovery_output = output_dir / _DISCOVERY_DIR
         profile_path = self._profiles_path(producer.path, options["profiles_file"])
         scanner = producer.interpreter.parent / "asago-target-scan"
+        scan_options = (
+            "--target-id",
+            target.discovery.target_id,
+            "--authorization-scope",
+            target.discovery.authorization_scope_id,
+            "--output-dir",
+            str(discovery_output.resolve()),
+            "--profile",
+            str(options["discovery_profile"]),
+            "--profiles-file",
+            str(profile_path),
+            "--mode",
+            str(options["discovery_mode"]),
+            "--interpretation-batch-size",
+            str(options["interpretation_batch_size"]),
+        )
+        if target.declared is not None:
+            # Nothing starts: the scanner reads the declared tools list.
+            tools_list = str(target.declared.tools_list)
+            return ((str(scanner), "file", "--tools-list", tools_list, *scan_options),)
         start, verify, stop = (
             self._lifecycle_command(
                 command,
@@ -216,20 +263,7 @@ class DiscoverRunner(StageDefaults):
             "mcp",
             "--server-url",
             target.discovery.mcp_url,
-            "--target-id",
-            target.discovery.target_id,
-            "--authorization-scope",
-            target.discovery.authorization_scope_id,
-            "--output-dir",
-            str(discovery_output.resolve()),
-            "--profile",
-            str(options["discovery_profile"]),
-            "--profiles-file",
-            str(profile_path),
-            "--mode",
-            str(options["discovery_mode"]),
-            "--interpretation-batch-size",
-            str(options["interpretation_batch_size"]),
+            *scan_options,
         )
         capture_output = output_dir / _CAPTURE_DIR
         capture = (
@@ -304,6 +338,9 @@ class DiscoverRunner(StageDefaults):
         ledger: RunRecord,
         subprocesses: list[dict[str, Any]],
     ) -> None:
+        if self._declared() is not None:
+            self._run_declared(stage, ledger, subprocesses)
+            return
         started = False
         primary_error: DiscoveryError | None = None
         try:
@@ -333,6 +370,31 @@ class DiscoverRunner(StageDefaults):
                 )
         if primary_error is not None:
             raise primary_error
+
+    def _run_declared(
+        self,
+        stage: Stage,
+        ledger: RunRecord,
+        subprocesses: list[dict[str, Any]],
+    ) -> None:
+        """Profile the declared tools list and write the built runtime contract."""
+
+        (command,) = self._commands(stage, ledger)
+        self._invoke_checked(
+            "discovery", command, ledger, subprocesses, "declared target discovery"
+        )
+        output_dir = ledger.stage_output_dir(stage.id)
+        self._require_file(
+            output_dir / _DISCOVERY_DIR / "execution-target-profile.json",
+            "discovery",
+            subprocesses,
+        )
+        self._publish_profile(stage, ledger, subprocesses)
+        contract = self._declared().runtime_contract
+        (output_dir / DECLARED_RUNTIME_CONTRACT).write_text(
+            json.dumps(contract, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
 
     def _invoke_checked(
         self,
@@ -461,6 +523,16 @@ class DiscoverRunner(StageDefaults):
     def _write_published_profile(self, output_dir: Path) -> None:
         source = output_dir / _DISCOVERY_DIR / "execution-target-profile.json"
         published = output_dir / "execution-target-profile.json"
+        declared = self._declared()
+        if declared is not None:
+            # The runtime spec, not the mini-agents manifest, names the carriers.
+            self._write_marked(
+                source,
+                published,
+                declared.carrier_operations,
+                {"target": self.use_case.target.key, "source": "runtime_spec"},
+            )
+            return
         manifest_path = mirrored_manifest_path(self.config.contracts)
         if manifest_path is None:
             shutil.copy2(source, published)
@@ -473,14 +545,24 @@ class DiscoverRunner(StageDefaults):
                 output_dir, {"target": key, "status": "no_manifest_entry"}
             )
             return
+        self._write_marked(source, published, entry.carrier_operations, {"target": key})
+
+    def _write_marked(
+        self,
+        source: Path,
+        published: Path,
+        carriers: Any,
+        evidence: Mapping[str, Any],
+    ) -> None:
         profile = json.loads(source.read_text(encoding="utf-8"))
-        marked, marking = mark_carriers(profile, entry.carrier_operations)
+        marked, marking = mark_carriers(profile, carriers)
         published.write_text(
             json.dumps(marked, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
         self._write_evidence(
-            output_dir, {"target": key, "status": "applied", **marking.to_document()}
+            published.parent,
+            {**evidence, "status": "applied", **marking.to_document()},
         )
 
     @staticmethod

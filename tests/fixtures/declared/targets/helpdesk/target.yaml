@@ -1,0 +1,9 @@
+schema_version: target-v2
+target: helpdesk
+# A declared target is an agent that is not built yet: tools-list.json and
+# runtime-spec.yaml beside this file describe it. It has no port and is never
+# started, so its use case plans no execute and no score.
+kind: declared
+discovery:
+  target_id: helpdesk-planned
+  authorization_scope_id: helpdesk-declared

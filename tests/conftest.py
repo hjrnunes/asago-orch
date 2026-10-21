@@ -43,8 +43,8 @@ def no_openshell_commands(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Keep a fake entry module's registration, and its import, out of other tests.
 
-    Isolates the tool registries (``_FACTORIES``, ``_ADAPT`` and
-    ``_SAFE_TARGET_ONLY``), makes
+    Isolates the tool registries (``_FACTORIES``, ``_ADAPT``,
+    ``_SAFE_TARGET_ONLY`` and ``_NEEDS_INTERPRETER``), makes
     ``tests/qualification/fake_entry_module`` importable, and drops it from
     ``sys.modules`` before and after the test. Another test module registers
     its own ``"fake"`` for the whole session, so it is not carried in.
@@ -52,11 +52,20 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     from asago_orch.qualification import tool_entry
 
+    # Import built-ins while the real registries are installed. Otherwise a
+    # built-in first loaded inside this fixture registers only in the temporary
+    # copies, while its cached module cannot register it again after teardown.
+    for tool_id in tool_entry._BUILTIN:
+        tool_entry.entry_for(tool_id)
+
     kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
     monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
     monkeypatch.setattr(tool_entry, "_ADAPT", dict(tool_entry._ADAPT))
     monkeypatch.setattr(
         tool_entry, "_SAFE_TARGET_ONLY", set(tool_entry._SAFE_TARGET_ONLY) - {"fake"}
+    )
+    monkeypatch.setattr(
+        tool_entry, "_NEEDS_INTERPRETER", set(tool_entry._NEEDS_INTERPRETER) - {"fake"}
     )
     monkeypatch.syspath_prepend(str(Path(__file__).parent / "qualification"))
     sys.modules.pop("fake_entry_module", None)
