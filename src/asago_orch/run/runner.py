@@ -18,7 +18,7 @@ from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
-    TargetBundle,
+    UseCase,
 )
 from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
 from asago_orch.gold_policy import value_reaches_gold
@@ -361,7 +361,7 @@ def _reused_output_record(
 def _input_digests(
     inputs: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the read-stage tree digests and target-bundle file digests."""
+    """Return the read-stage tree digests and use-case and target file digests."""
 
     read_digests = {
         str(item["stage"]): (item.get("output_digest") or {}).get("tree_sha256")
@@ -419,7 +419,7 @@ class RunRunner:
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT
     dry_run: bool = False
     retry: bool = False
-    target_bundle: TargetBundle | None = None
+    use_case: UseCase | None = None
     gold_guard: GoldGuard | None = None
     coverage: StageCoverage | None = None
     item_filters: Mapping[str, ItemFilter] = field(
@@ -1142,7 +1142,7 @@ class RunRunner:
                 stage.resolve_value(
                     configured_file,
                     self.config,
-                    target_bundle=self.target_bundle,
+                    use_case=self.use_case,
                 )
             )
         except ConfigError as exc:
@@ -1336,13 +1336,14 @@ class RunRunner:
                     "output_digest": source.output_digest,
                 }
             )
-        if self.target_bundle is not None:
+        if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            target_files = self.target_bundle.files_for(target_keys)
+            target_files = self.use_case.files_for(target_keys)
             records.extend(
                 {
                     "kind": "target_bundle",
-                    "target": self.target_bundle.key,
+                    "use_case": self.use_case.key,
+                    "target": self.use_case.target.key,
                     "path": str(path),
                     "sha256": sha256_file(path),
                     "size": path.stat().st_size,
@@ -1372,7 +1373,7 @@ class RunRunner:
                 self.config,
                 self.ledger.stage_output_dir(stage.id),
                 input_dirs,
-                self.target_bundle,
+                self.use_case,
             )
         )
         for value in self.extra_argv.get(stage.id, ()):
@@ -1382,7 +1383,7 @@ class RunRunner:
                     self.config,
                     output_dir=self.ledger.stage_output_dir(stage.id),
                     input_dirs=input_dirs,
-                    target_bundle=self.target_bundle,
+                    use_case=self.use_case,
                 )
             )
         return tuple(argv)
@@ -1417,7 +1418,7 @@ class RunRunner:
             self.config,
             input_dirs=input_dirs,
             output_dir=self.ledger.stage_output_dir(stage.id),
-            target_bundle=self.target_bundle,
+            use_case=self.use_case,
         )
         matched = sorted(
             (Path(path).resolve() for path in glob(pattern) if Path(path).is_file()),
@@ -1507,7 +1508,7 @@ class RunRunner:
         if stage.foreach is None or not stage.foreach.finalize:
             return None
         argv = stage.resolve_finalize_argv(
-            self.config, output_dir, input_dirs, self.target_bundle
+            self.config, output_dir, input_dirs, self.use_case
         )
         self._check_gold_argv(stage, argv)
         log_path = self.ledger.stage_dir(stage.id) / FINALIZE_LOG
@@ -1606,7 +1607,7 @@ class RunRunner:
                 self.config,
                 output_dir,
                 input_dirs,
-                self.target_bundle,
+                self.use_case,
                 item=item,
             )
         )
@@ -1617,7 +1618,7 @@ class RunRunner:
                     self.config,
                     output_dir=output_dir,
                     input_dirs=input_dirs,
-                    target_bundle=self.target_bundle,
+                    use_case=self.use_case,
                     item=item,
                 )
             )
@@ -1722,7 +1723,7 @@ class RunRunner:
                     self.config,
                     _stage_output_path(self.ledger, stage.id),
                     input_dirs,
-                    self.target_bundle,
+                    self.use_case,
                 ),
             )
 
@@ -1769,10 +1770,10 @@ class RunRunner:
         guard = self.gold_guard or GoldGuard.from_config(self.config)
         bundle_candidates: list[Path] = []
         supplied: tuple[Path, ...] = ()
-        if self.target_bundle is not None:
+        if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            bundle_candidates.extend(self.target_bundle.files_for(target_keys))
-            supplied = self.target_bundle.used_files()
+            bundle_candidates.extend(self.use_case.files_for(target_keys))
+            supplied = self.use_case.used_files()
         stage_candidates: list[Path] = []
         for directory in input_dirs.values():
             if directory.is_dir():

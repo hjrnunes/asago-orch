@@ -164,12 +164,26 @@ SHA-256 digest of `git diff HEAD` to each owned stage's attempt fingerprint.
 Discover and execute also fingerprint the producer-owned model-profile file
 that their qualification subprocesses read.
 
-`data/targets/` contains gold-free, pinned input bundles for `klarna`, `airbnb`,
-and `occiai`. Each manifest maps the producer's use case, risk extraction,
-shared SSSOM, qualification facts, and consumer runtime contract. The producer
-continues to derive loss analysis and capability profiles. A manifest accepts
-only the keys `schema_version`, `target`, `inputs`, and `discovery`;
-`discovery` requires `target_id`, `authorization_scope_id`,
+A run takes one use case, and the use case names one target. Both are
+gold-free, pinned inputs. `data/use-cases/<id>/use-case.yaml` (`use-case-v1`)
+accepts only the keys `schema_version`, `use_case` (its own id), `target` (a
+target id), and `inputs`, which maps `use_case`, `risk_extraction`, `sssom`,
+and `qualification_facts` (decision D405: the qualification facts belong to the
+use case) to files. An input path is relative to the use-case directory and
+must stay under the use-case root or the target root, so a use case can read
+the shared files in `data/targets/shared/`. A use case names no port and
+repeats nothing of its target. `klarna`, `airbnb`, and `occiai` are use cases
+named after their targets. The producer continues to derive loss analysis and
+capability profiles.
+
+`data/targets/<id>/target.yaml` (`target-v2`) accepts only the keys
+`schema_version`, `target` (its own id: the mini-agents domain), `kind`,
+`runtime_contract` (a file in the target directory), and `discovery`. Only
+`kind: live` loads; `kind: declared` is reserved and fails at load, naming the
+work package `asago-uc-spec-only` that implements it. The target id keys the
+operator's safe-port allowlist (`src/asago_orch/safe_ports.py`); a target the
+allowlist does not list fails to load, and `discovery.mcp.port`, when given,
+must equal the listed port. `discovery` requires `target_id`, `authorization_scope_id`,
 `read_only_operations`, and `mutating_operations` and accepts `mcp` (`port`,
 `path`) and `capture` (`query_source`). Each operation list holds unique,
 non-empty operation names, sorted; the two lists share no name.
@@ -184,9 +198,19 @@ parses the target checkout's MCP server (`build_<target>_mcp` in
 operation, when an exposed operation is in neither list or a listed operation
 is not exposed. The loader rejects a missing required key or an unknown key and
 names the manifest file and the key.
-`--target <id>`
-resolves `{target:<key>}` placeholders to absolute bundle paths, and `run.json`
-records the selected target and every bundle-file digest.
+`--use-case <id>`, or `--target <id>` for the use case of that id, resolves
+`{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
+target, every other key from the use case. The stages read whichever they
+need. Discover takes the mini-agents `--domain`, the safe port, the discovery
+identity and the target-manifest entry from the target, and the capture query
+from the use case. Execute passes the target id as the launcher's `--target`,
+and adapt passes it as MiDojo's `--domain`. Score selects the gold set by the
+use-case id. `run.json` records `use_case` and `target`: each names its id, its
+root, and the digest of every input file under that root, so a shared file
+under `data/targets/shared/` appears under `target`. A record written before
+use cases has no `use_case` key, and readers take its `target.id`, the key of
+a bundle that was both, as the use case and the target. Old records are never
+rewritten.
 
 ## Run records and immutability
 
@@ -278,11 +302,13 @@ failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
 selected range does not start at `generate`. Before it creates the run or copies
-a stage, `run` compares the requested `--target` with the target the source
-record names, and it refuses a different target or a source that records none
-(`cannot reuse run '<id>': its target is '<a>' and this run's is '<b>'`); the
-check applies from every boundary, so a digest-intact `author` output of one
-target never enters a run labelled with another. Resume copies every predecessor
+a stage, `run` compares the requested use case with the use case the source
+record names (decision D405), and it refuses a different use case or a source
+that records none (`cannot reuse run '<id>': its use case is '<a>' and this
+run's is '<b>'`); the check applies from every boundary, so a digest-intact
+`author` output of one use case never enters a run labelled with another. When
+a copied stage read the target (`discover` or `execute`), `run` also requires
+the same target, because a use case's file may since name another one. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind

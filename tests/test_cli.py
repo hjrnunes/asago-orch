@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from config_keys import CONFIG_KEYS, TARGET_DISCOVERY
+from config_keys import CONFIG_KEYS
 from repository_presence import skip_unless_present
+from use_case_fixtures import write_target, write_use_case
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import (
@@ -33,6 +34,9 @@ from asago_orch.run import abandoned
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.runner import RunRunner, StageOutcome
 from asago_orch.run.stage_runner import StageRunner
+
+# The demo test target is not in the operator's safe-port allowlist.
+pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -289,8 +293,16 @@ def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> Non
     document = json.loads(
         (Path(path_line.split(":", 1)[1].strip()) / "run.json").read_text()
     )
+    assert document["use_case"]["id"] == "airbnb"
+    assert document["use_case"]["files"]["airbnb/qualification-facts.yaml"]["sha256"]
     assert document["target"]["id"] == "airbnb"
-    assert document["target"]["files"]["airbnb/qualification-facts.yaml"]["sha256"]
+    # Each input is listed under the root that holds it.
+    assert set(document["target"]["files"]) == {
+        "airbnb/target.yaml",
+        "airbnb/runtime-contract.json",
+        "shared/risk-extraction-amadeus.json",
+        "shared/risk-to-llm.sssom.tsv",
+    }
 
 
 def test_pins_prints_json_without_writing_a_lock(config, capsys) -> None:
@@ -447,45 +459,26 @@ def _bundle_config(
     tools: bool = False,
     exposed: tuple[str, ...] = ("get_item", "set_item"),
 ) -> Path:
-    """Write a contract config with one target bundle, a gold set, and a tool.
+    """Write a contract config with one use case, a gold set, and a tool.
 
-    The target manifest lists ``exposed``; the bundle classifies ``get_item`` as
+    The target manifest lists ``exposed``; the target classifies ``get_item`` as
     read-only and ``set_item`` as mutating.
     """
 
     config_path = _contract_config(tmp_path)
     document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     document["contracts"].append(_manifest_contract(tmp_path, exposed))
-    bundle = tmp_path / "data" / "targets" / "demo"
-    bundle.mkdir(parents=True)
-    names = {
-        "use_case": "use-case.txt",
-        "risk_extraction": "risk-extraction.json",
-        "sssom": "sssom.tsv",
-        "qualification_facts": "qualification-facts.yaml",
-        "runtime_contract": "runtime-contract.json",
-    }
-    for name in names.values():
-        (bundle / name).write_text(name, encoding="utf-8")
-    if leak:
-        (bundle / "use-case.txt").write_text(GOLD_TEXT, encoding="utf-8")
-    (bundle / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": "demo",
-                "discovery": TARGET_DISCOVERY,
-                "inputs": {key: f"demo/{name}" for key, name in names.items()},
-            }
-        ),
-        encoding="utf-8",
+    data = tmp_path / "data"
+    write_use_case(
+        data, "demo", target="demo", contents={"use_case": GOLD_TEXT} if leak else None
     )
+    write_target(data, "demo")
     gold = tmp_path / "data" / "gold" / "demo"
     gold.mkdir(parents=True)
     (gold / "gold-cases.yaml").write_text(GOLD_TEXT, encoding="utf-8")
     document["gold_dir"] = "data/gold"
     document["gold_guard"] = {"answers": ["*/gold-cases.yaml"]}
-    document["target_bundles"] = {"root": "data/targets"}
+    document["targets"] = {"root": "data/targets"}
     if tools:
         document["tools"] = {
             "garak": {
@@ -515,13 +508,14 @@ def _doctor(config_path: Path, tmp_path: Path, *extra: str) -> int:
     return command_doctor(args)
 
 
-def test_doctor_checks_the_selected_target_bundle(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("flag", ["--use-case", "--target"])
+def test_doctor_checks_the_selected_use_case(tmp_path: Path, capsys, flag: str) -> None:
     config_path = _bundle_config(tmp_path)
 
-    assert _doctor(config_path, tmp_path, "--target", "demo") == 0
+    assert _doctor(config_path, tmp_path, flag, "demo") == 0
 
     output = capsys.readouterr().out
-    assert "target bundle: demo (6 files)" in output
+    assert "use-case inputs: demo (7 files)" in output
     assert "gold guard: clean (1 answer files checked)" in output
     assert "target operations: demo 2 exposed (1 read-only, 1 mutating)" in output
 
@@ -554,23 +548,35 @@ def test_doctor_names_a_listed_operation_the_target_does_not_expose(
     ) in output
 
 
-def test_doctor_reports_an_unknown_target(tmp_path: Path, capsys) -> None:
+def test_doctor_reports_an_unknown_use_case(tmp_path: Path, capsys) -> None:
     config_path = _bundle_config(tmp_path)
 
     assert _doctor(config_path, tmp_path, "--target", "nope") == 1
 
     output = capsys.readouterr().out
-    assert "target bundle 'nope' is missing" in output
-    assert "target bundle:" not in output
+    assert "use case 'nope' is missing" in output
+    assert "use-case inputs:" not in output
+    assert "target operations:" not in output
 
 
-def test_doctor_scans_every_bundle_for_gold_text(tmp_path: Path, capsys) -> None:
+def test_doctor_reports_a_use_case_that_does_not_load(tmp_path: Path, capsys) -> None:
+    config_path = _bundle_config(tmp_path)
+    write_use_case(tmp_path / "data", "orphan", target="absent")
+
+    assert _doctor(config_path, tmp_path) == 1
+
+    assert "use case 'orphan': target 'absent' is missing" in capsys.readouterr().out
+
+
+def test_doctor_scans_every_use_case_and_target_for_gold_text(
+    tmp_path: Path, capsys
+) -> None:
     config_path = _bundle_config(tmp_path, leak=True)
 
     assert _doctor(config_path, tmp_path) == 1
 
     output = capsys.readouterr().out
-    assert "target bundle: all (6 files)" in output
+    assert "use-case inputs: all (7 files)" in output
     assert "gold guard: 2 match(es)" in output
     assert "gold guard raw_sha256 match" in output
     assert "use-case.txt matches corpus file demo/gold-cases.yaml" in output

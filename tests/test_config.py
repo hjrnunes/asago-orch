@@ -10,16 +10,23 @@ import yaml
 from config_keys import CONFIG_KEYS, CONFIG_KEYS_YAML
 from repository_presence import skip_unless_present
 
+from asago_orch import safe_ports
 from asago_orch.config import (
     STAGE_MODES,
+    TARGET_FILE_KEYS,
     TARGET_INPUT_KEYS,
+    USE_CASE_INPUT_KEYS,
     ConfigError,
     ProjectsConfig,
     Stage,
-    TargetBundle,
+    Target,
+    UseCase,
     default_config_path,
     load_config,
 )
+
+# The demo test target is not in the operator's safe-port allowlist.
+pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -139,7 +146,7 @@ def test_shipped_targets_use_their_safe_discovery_settings(
     port: int,
     scope: str,
 ) -> None:
-    discovery = config.target_bundle(target_id).discovery
+    discovery = config.target(target_id).discovery
 
     assert discovery.mcp_port == port
     assert discovery.authorization_scope_id == scope
@@ -156,12 +163,12 @@ def test_shipped_config_has_no_human_review_stage(config: ProjectsConfig) -> Non
 
 def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> None:
     skip_unless_present(config, ("producer", "consumer"))
-    target = config.target_bundle("airbnb")
+    target = config.use_case("airbnb")
     generation = config.stage("generate").resolve_argv(
         config,
         output_dir=REPO_ROOT / "runs",
         input_dirs={"discover": REPO_ROOT / "runs" / "discover"},
-        target_bundle=target,
+        use_case=target,
     )
     producer_bin = config.repository("producer").interpreter.parent.resolve()
     assert generation[0] == str(producer_bin / "asago-scenario-generator")
@@ -187,7 +194,7 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
             "discover": REPO_ROOT / "runs" / "discover",
             "generate": REPO_ROOT / "runs" / "generate",
         },
-        target_bundle=target,
+        use_case=target,
     )
     consumer_bin = config.repository("consumer").interpreter.parent.resolve()
     assert author[0] == str(consumer_bin / "asago-artifact-generator")
@@ -198,7 +205,7 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     ("argument", "message"),
     [
         ("{bin:missing}/tool", "unknown repository"),
-        ("{target:use_case}", "requires --target"),
+        ("{target:use_case}", "requires a use case"),
     ],
 )
 def test_placeholder_rejects_an_unknown_repository_or_a_missing_bundle(
@@ -225,7 +232,7 @@ def test_output_dir_placeholder_renders_an_absolute_path(
 
 
 def test_target_placeholder_resolves_to_a_bundle_file(config: ProjectsConfig) -> None:
-    target = config.target_bundle("airbnb")
+    target = config.use_case("airbnb")
     stage = Stage(
         id="probe",
         owner="producer",
@@ -233,29 +240,31 @@ def test_target_placeholder_resolves_to_a_bundle_file(config: ProjectsConfig) ->
         argv=("{target:use_case}",),
     )
 
-    assert stage.resolve_argv(config, target_bundle=target) == (
+    assert stage.resolve_argv(config, use_case=target) == (
         str(target.file("use_case")),
     )
 
 
-def test_target_bundle_manifest_has_all_input_paths(config: ProjectsConfig) -> None:
-    bundle = config.target_bundle("occiai")
+def test_a_use_case_resolves_its_inputs_and_its_targets_file(
+    config: ProjectsConfig,
+) -> None:
+    use_case = config.use_case("occiai")
 
-    assert bundle.file("risk_extraction").name == "risk-extraction-rdash-nhs.json"
-    assert set(bundle.inputs) == {
-        "use_case",
-        "risk_extraction",
-        "sssom",
-        "qualification_facts",
-        "runtime_contract",
-    }
+    assert use_case.file("risk_extraction").name == "risk-extraction-rdash-nhs.json"
+    assert set(use_case.inputs) == set(USE_CASE_INPUT_KEYS)
+    assert set(use_case.target.inputs) == {"runtime_contract"}
+    assert use_case.file("runtime_contract") == (
+        config.target_root / "occiai" / "runtime-contract.json"
+    )
+    assert {*USE_CASE_INPUT_KEYS, *TARGET_FILE_KEYS} == set(TARGET_INPUT_KEYS)
 
 
 def _bundle_document(**changes: Any) -> dict[str, Any]:
     document: dict[str, Any] = {
-        "schema_version": "target-bundle-v1",
+        "schema_version": "target-v2",
         "target": "demo",
-        "inputs": {name: f"demo/{name}.txt" for name in TARGET_INPUT_KEYS},
+        "kind": "live",
+        "runtime_contract": "runtime-contract.json",
         "discovery": {
             "target_id": "mini-demo",
             "authorization_scope_id": "demo-safe-local",
@@ -269,13 +278,12 @@ def _bundle_document(**changes: Any) -> dict[str, Any]:
     return document
 
 
-def _load_bundle(tmp_path: Path, document: dict[str, Any]) -> TargetBundle:
-    bundle = tmp_path / "demo"
-    bundle.mkdir(exist_ok=True)
-    for name in TARGET_INPUT_KEYS:
-        (bundle / f"{name}.txt").write_text(name, encoding="utf-8")
-    (bundle / "target.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
-    return TargetBundle.load(tmp_path, "demo")
+def _load_bundle(tmp_path: Path, document: dict[str, Any]) -> Target:
+    target = tmp_path / "demo"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "runtime-contract.json").write_text("{}", encoding="utf-8")
+    (target / "target.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    return Target.load(tmp_path, "demo")
 
 
 def test_a_complete_target_manifest_loads(tmp_path: Path) -> None:
@@ -358,7 +366,7 @@ def test_an_operation_list_must_hold_non_empty_strings(
         _load_bundle(tmp_path, _bundle_document(discovery=discovery))
 
     assert (
-        f"target bundle 'demo'.discovery.{field} must be a list of non-empty strings"
+        f"target 'demo'.discovery.{field} must be a list of non-empty strings"
     ) in str(error.value)
 
 
@@ -370,9 +378,7 @@ def test_an_operation_list_rejects_a_duplicate_name(tmp_path: Path, field: str) 
     with pytest.raises(ConfigError) as error:
         _load_bundle(tmp_path, _bundle_document(discovery=discovery))
 
-    assert f"target bundle 'demo'.discovery.{field} lists 'get_item' twice" in str(
-        error.value
-    )
+    assert f"target 'demo'.discovery.{field} lists 'get_item' twice" in str(error.value)
 
 
 def test_an_operation_cannot_be_both_read_only_and_mutating(tmp_path: Path) -> None:
@@ -386,7 +392,7 @@ def test_an_operation_cannot_be_both_read_only_and_mutating(tmp_path: Path) -> N
         _load_bundle(tmp_path, _bundle_document(discovery=discovery))
 
     assert (
-        "target bundle 'demo'.discovery lists 'swap_item' in both "
+        "target 'demo'.discovery lists 'swap_item' in both "
         "read_only_operations and mutating_operations"
     ) in str(error.value)
 
@@ -445,7 +451,7 @@ def test_shipped_targets_list_their_operations_sorted(
     read_only: tuple[str, ...],
     mutating: tuple[str, ...],
 ) -> None:
-    discovery = config.target_bundle(target_id).discovery
+    discovery = config.target(target_id).discovery
 
     assert discovery.read_only_operations == read_only
     assert discovery.mutating_operations == mutating
@@ -457,7 +463,6 @@ def test_shipped_targets_list_their_operations_sorted(
     ("section", "path"),
     [
         (None, "top level"),
-        ("inputs", "inputs"),
         ("discovery", "discovery"),
         ("mcp", "discovery.mcp"),
         ("capture", "discovery.capture"),
@@ -469,12 +474,11 @@ def test_a_manifest_with_an_unknown_key_is_rejected(
     document = _bundle_document()
     target = {
         None: document,
-        "inputs": document["inputs"],
         "discovery": document["discovery"],
         "mcp": document["discovery"]["mcp"],
         "capture": document["discovery"]["capture"],
     }[section]
-    target["surprise"] = "x" if section != "inputs" else "demo/use_case.txt"
+    target["surprise"] = "x"
 
     with pytest.raises(ConfigError) as error:
         _load_bundle(tmp_path, document)
@@ -486,9 +490,20 @@ def test_a_manifest_with_an_unknown_key_is_rejected(
 
 def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -> None:
     for key in ("klarna", "airbnb", "occiai"):
-        manifest = yaml.safe_load(config.target_bundle(key).manifest.read_text())
+        use_case = config.use_case(key)
+        manifest = yaml.safe_load(use_case.target.manifest.read_text())
+        own = yaml.safe_load(use_case.manifest.read_text())
 
-        assert set(manifest) == {"schema_version", "target", "inputs", "discovery"}
+        # A use case repeats nothing of its target: no discovery, no contract.
+        assert set(own) == {"schema_version", "use_case", "target", "inputs"}
+        assert set(own["inputs"]) == set(USE_CASE_INPUT_KEYS)
+        assert set(manifest) == {
+            "schema_version",
+            "target",
+            "kind",
+            "runtime_contract",
+            "discovery",
+        }
         assert set(manifest["discovery"]) == {
             "target_id",
             "authorization_scope_id",
@@ -499,6 +514,158 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
         }
         assert set(manifest["discovery"]["mcp"]) == {"port", "path"}
         assert set(manifest["discovery"]["capture"]) == {"query_source"}
+
+
+def test_the_shipped_use_cases_are_named_after_their_targets(
+    config: ProjectsConfig,
+) -> None:
+    for key in ("klarna", "airbnb", "occiai"):
+        use_case = config.use_case(key)
+
+        assert use_case.key == key
+        assert use_case.target.key == key
+        assert use_case.target.kind == "live"
+
+
+def _use_case_document(**changes: Any) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "schema_version": "use-case-v1",
+        "use_case": "demo-disputes",
+        "target": "demo",
+        "inputs": {key: f"{key}.txt" for key in USE_CASE_INPUT_KEYS},
+    }
+    document.update(changes)
+    return document
+
+
+def _load_use_case(tmp_path: Path, document: dict[str, Any]) -> UseCase:
+    _load_bundle(tmp_path / "targets", _bundle_document())
+    directory = tmp_path / "use-cases" / "demo-disputes"
+    directory.mkdir(parents=True, exist_ok=True)
+    for key in USE_CASE_INPUT_KEYS:
+        (directory / f"{key}.txt").write_text(key, encoding="utf-8")
+    (directory / "use-case.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    return UseCase.load(tmp_path / "use-cases", tmp_path / "targets", "demo-disputes")
+
+
+def test_a_use_case_loads_with_the_target_it_names(tmp_path: Path) -> None:
+    use_case = _load_use_case(tmp_path, _use_case_document())
+
+    assert use_case.key == "demo-disputes"
+    assert use_case.target.key == "demo"
+    assert use_case.target.discovery.mcp_port == 8888
+    assert use_case.file("use_case").name == "use_case.txt"
+    assert use_case.file("runtime_contract") == (
+        tmp_path / "targets" / "demo" / "runtime-contract.json"
+    )
+    assert use_case.used_files() == (
+        use_case.manifest,
+        *use_case.inputs.values(),
+        use_case.target.manifest,
+        use_case.target.inputs["runtime_contract"],
+    )
+
+
+def test_a_use_case_may_read_a_shared_file_under_the_target_root(
+    tmp_path: Path,
+) -> None:
+    shared = tmp_path / "targets" / "shared" / "risk.json"
+    shared.parent.mkdir(parents=True)
+    shared.write_text("{}", encoding="utf-8")
+    inputs = {
+        **_use_case_document()["inputs"],
+        "risk_extraction": "../../targets/shared/risk.json",
+    }
+
+    use_case = _load_use_case(tmp_path, _use_case_document(inputs=inputs))
+
+    assert use_case.file("risk_extraction") == shared.resolve()
+
+
+def test_a_use_case_input_outside_both_roots_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "gold.yaml").write_text("answers", encoding="utf-8")
+    inputs = {**_use_case_document()["inputs"], "sssom": "../../gold.yaml"}
+
+    with pytest.raises(ConfigError, match=r"use case 'demo-disputes'.inputs.sssom"):
+        _load_use_case(tmp_path, _use_case_document(inputs=inputs))
+
+
+@pytest.mark.parametrize("section", ["discovery", "runtime_contract", "port"])
+def test_a_use_case_cannot_carry_target_facts(tmp_path: Path, section: str) -> None:
+    document = _use_case_document(**{section: "x"})
+
+    with pytest.raises(ConfigError, match=f"unknown key '{section}' in top level"):
+        _load_use_case(tmp_path, document)
+
+
+def test_a_use_case_must_name_a_target_that_loads(tmp_path: Path) -> None:
+    with pytest.raises(
+        ConfigError, match="use case 'demo-disputes': target 'absent' is missing"
+    ):
+        _load_use_case(tmp_path, _use_case_document(target="absent"))
+
+
+def test_a_use_case_manifest_must_name_its_own_id(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="manifest use_case does not match its id"):
+        _load_use_case(tmp_path, _use_case_document(use_case="other"))
+
+
+def test_a_declared_target_is_reserved_for_a_later_package(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, _bundle_document(kind="declared"))
+
+    assert "kind 'declared'" in str(error.value)
+    assert "asago-uc-spec-only" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [(None, "missing required key 'kind'"), ("remote", "unsupported kind 'remote'")],
+)
+def test_a_target_must_be_live(tmp_path: Path, kind: Any, message: str) -> None:
+    document = _bundle_document()
+    if kind is None:
+        del document["kind"]
+    else:
+        document["kind"] = kind
+
+    with pytest.raises(ConfigError, match=message):
+        _load_bundle(tmp_path, document)
+
+
+def test_a_target_missing_from_the_allowlist_does_not_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(safe_ports.SAFE_TARGET_PORTS, "demo")
+
+    # Before use cases, an unlisted target fell back to klarna's port 8888.
+    with pytest.raises(
+        ConfigError, match="target 'demo' has no safe MCP port in the operator"
+    ):
+        _load_bundle(tmp_path, _bundle_document())
+
+
+def test_a_target_cannot_approve_another_targets_port(tmp_path: Path) -> None:
+    discovery = {**_bundle_document()["discovery"], "mcp": {"port": 8890}}
+
+    with pytest.raises(ConfigError, match="must use safe MCP port 8888, not 8890"):
+        _load_bundle(tmp_path, _bundle_document(discovery=discovery))
+
+
+def test_the_old_section_name_still_sets_the_target_root(tmp_path: Path) -> None:
+    document = yaml.safe_load(
+        (REPO_ROOT / "config" / "projects.yaml").read_text(encoding="utf-8")
+    )
+    del document["targets"]
+    document["target_bundles"] = {"root": "elsewhere"}
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    config = load_config(path, overrides={})
+
+    assert config.target_root == (tmp_path / "elsewhere").resolve()
+    assert config.use_case_root == (tmp_path / "data" / "use-cases").resolve()
 
 
 def test_repo_placeholder_renders_an_absolute_path(config: ProjectsConfig) -> None:

@@ -40,13 +40,13 @@ def _stages(config, bundle, *, score_calls=None):
 
 def _run_fixture(tmp_path: Path):
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(config, tmp_path / "runs", "run-golden")
     calls: list[tuple[str, ...]] = []
     result = RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process=_stages(config, bundle, score_calls=calls),
     ).execute()
     assert result.succeeded == (
@@ -145,7 +145,7 @@ def _execution_run(tmp_path: Path, config, bundle):
     RunRunner(
         config,
         source,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process=_stages(config, bundle),
     ).execute(to_stage="execute")
     return source
@@ -153,14 +153,14 @@ def _execution_run(tmp_path: Path, config, bundle):
 
 def test_evaluate_is_blocked_from_the_gold_directory(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     source = _execution_run(tmp_path, config, bundle)
     resumed = create_run_record(config, tmp_path / "runs", "resumed")
 
     result = RunRunner(
         config,
         resumed,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={"evaluate": make_evaluate_runner(config, bundle)},
         env={"EVALUATE_GOLD": str(config.gold_dir)},
     ).execute(from_stage="evaluate", to_stage="evaluate", reuse=source.path)
@@ -172,14 +172,14 @@ def test_evaluate_is_blocked_from_the_gold_directory(tmp_path: Path) -> None:
 
 def test_evaluate_can_run_alone_from_a_saved_execution(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     source = _execution_run(tmp_path, config, bundle)
     resumed = create_run_record(config, tmp_path / "runs", "resumed")
 
     result = RunRunner(
         config,
         resumed,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={"evaluate": make_evaluate_runner(config, bundle)},
     ).execute(from_stage="evaluate", to_stage="evaluate", reuse=source.path)
 
@@ -194,14 +194,14 @@ def test_run_id_does_not_change_evaluate_bytes_or_score_fingerprint(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
 
     def run(run_id: str):
         ledger = create_run_record(config, tmp_path / "runs", run_id)
         RunRunner(
             config,
             ledger,
-            target_bundle=bundle,
+            use_case=bundle,
             in_process=_stages(config, bundle, score_calls=[]),
         ).execute()
         return ledger
@@ -219,7 +219,7 @@ def test_executed_count_uses_receipts_when_detector_outcome_is_invalid(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
 
     def write_invalid_detector(output: Path) -> None:
         WRITERS["execute"](output)
@@ -235,7 +235,7 @@ def test_executed_count_uses_receipts_when_detector_outcome_is_invalid(
     RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process=stages,
     ).execute(to_stage="evaluate")
 

@@ -21,7 +21,7 @@ from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
-    TargetBundle,
+    UseCase,
 )
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
 from asago_orch.qualification.tool_entry import ToolIdentity
@@ -116,7 +116,7 @@ class ExecuteRunner(StageDefaults):
     """Run the orch qualification launcher once per authored package."""
 
     config: ProjectsConfig
-    target_bundle: TargetBundle | None
+    use_case: UseCase | None
     extra_argv: Sequence[str] = ()
     command_runner: CommandRunner | None = None
     tools: Sequence[str] = ()
@@ -180,8 +180,8 @@ class ExecuteRunner(StageDefaults):
 
         if self.extra_argv:
             raise ConfigError("execute stage accepts no --stage-arg values")
-        if self.target_bundle is None:
-            raise ConfigError("execute requires --target and a target bundle")
+        if self.use_case is None:
+            raise ConfigError("execute requires a use case (--use-case or --target)")
         if _INPUT_STAGE not in stage.reads:
             raise ConfigError(f"execute stage must read '{_INPUT_STAGE}'")
         orch = self.config.repository("orch")
@@ -200,7 +200,7 @@ class ExecuteRunner(StageDefaults):
             orch_python=orch.interpreter,
             orch_root=orch.path,
             launcher=launcher,
-            target=self.target_bundle.key,
+            target=self.use_case.target.key,
             profile=profile,
             profiles_file=_producer_path(
                 producer.path,

@@ -42,7 +42,7 @@ def _record(ledger, tools: list[str] | None) -> None:
 
 
 def _settings(config, ledger, *, tools=()):
-    runner = make_execute_runner(config, config.target_bundle(TARGET), tools=tools)
+    runner = make_execute_runner(config, config.use_case(TARGET), tools=tools)
     return runner.settings(config.stage("execute"), ledger)
 
 
@@ -75,7 +75,7 @@ def test_the_cli_selection_is_the_fallback_without_an_adapt_record(
 
 def test_the_cli_selection_is_the_fallback_without_a_ledger(tmp_path: Path) -> None:
     config = _two_tools(tmp_path)
-    runner = make_execute_runner(config, config.target_bundle(TARGET), tools=("other",))
+    runner = make_execute_runner(config, config.use_case(TARGET), tools=("other",))
 
     assert runner.settings(config.stage("execute")).tool == "other"
 
@@ -125,7 +125,7 @@ def test_run_requires_the_chosen_tool_not_garak(tmp_path: Path) -> None:
     config = dataclasses.replace(config, tools={**config.tools, "other": missing})
     ledger = _ledger(config, tmp_path)
     _record(ledger, ["other"])
-    runner = make_execute_runner(config, config.target_bundle(TARGET))
+    runner = make_execute_runner(config, config.use_case(TARGET))
 
     with pytest.raises(ConfigError, match="tool 'other': interpreter not found"):
         runner.run(config.stage("execute"), ledger)
@@ -157,7 +157,7 @@ def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(
         return 1
 
     runner = make_execute_runner(
-        config, config.target_bundle(TARGET), command_runner=crash_with_receipt
+        config, config.use_case(TARGET), command_runner=crash_with_receipt
     )
     result = runner.run(config.stage("execute"), ledger)
 

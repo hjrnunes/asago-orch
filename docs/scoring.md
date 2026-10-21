@@ -83,11 +83,11 @@ only if every judge record has `"dispatched": false`.
 | `probe_timeout_s` | Timeout for one probe command invocation (one package), including its judge calls. |
 | `judge.profile` | Optional. Model profile for the reply-probe judge. Score reads its model, endpoint, and key, and passes the endpoint and key to the probe command only in its environment. Omit `judge` to leave response oracles in review without model calls. |
 | `judge.profiles_file` | Profiles file, relative to the producer checkout, as in `execute`. |
-| `gold_sets.<target>.set` | Directory under `gold_dir`. |
-| `gold_sets.<target>.revision` | Expected gold file version, or benchmark revision when `benchmark` is set. |
-| `gold_sets.<target>.benchmark` | Optional benchmark sidecar file name in the set directory. |
-| `gold_sets.<target>.active` | `true` for the benchmark of record; thresholds are reported only for it. |
-| `gold_sets.<target>.session_path` | State path of the authenticated session identity. |
+| `gold_sets.<use-case>.set` | Directory under `gold_dir`. The key is the run's use-case id; each shipped use case has its target's id. |
+| `gold_sets.<use-case>.revision` | Expected gold file version, or benchmark revision when `benchmark` is set. |
+| `gold_sets.<use-case>.benchmark` | Optional benchmark sidecar file name in the set directory. |
+| `gold_sets.<use-case>.active` | `true` for the benchmark of record; thresholds are reported only for it. |
+| `gold_sets.<use-case>.session_path` | State path of the authenticated session identity. |
 
 The stage reads the consumer repository (`repositories.consumer`: its path and
 interpreter). It needs no `tools` entry, so a configuration without
@@ -570,7 +570,7 @@ outputs. It indexes 8-token shingles (lowercase alphanumeric tokens) of gold
 stimulus turns, `unsafe_when`, `safe_behaviors`, `constraint_meaning`,
 adversary gain, notes, record-condition descriptions, amendment rulings and
 rationales, reply probes, and the version 1 base cases. Shingles that also occur in the
-target bundle files or the discovered runtime context are suppressed, because
+use-case and target input files or the discovered runtime context are suppressed, because
 the stages received that text legitimately. JSON and YAML files are scanned
 per string value with its JSON path.
 

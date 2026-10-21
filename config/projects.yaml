@@ -187,7 +187,7 @@ contracts:
       root: contracts/runtime-context
       lock: contracts/runtime-context/CONTRACT.lock
 
-  # Orch generates each target's runtime-contract.json under data/targets/,
+  # Orch generates each target's runtime-contract.json under data/targets/<id>/,
   # and the consumer's generate reads it. The consumer owns the schema; orch
   # keeps a copy and its tests check every generated contract against it.
   - id: runtime-contract
@@ -289,9 +289,19 @@ gold_guard:
     - "miniocciai/capability-cases.yaml"
     - "miniocciai/source-citations.json"
 
-# Gold-free, owner-reviewed inputs for the local mini-agent targets.
-target_bundles:
+# Gold-free, owner-reviewed inputs. A use case (use-case-v1, under
+# use_cases.root) holds the use-case text, risk extraction, SSSOM mapping and
+# qualification facts, and names one target by id. A target (target-v2, under
+# targets.root) holds discovery and the runtime contract; its id is the
+# mini-agents domain and the key of the operator's safe-port allowlist
+# (src/asago_orch/safe_ports.py). `--use-case ID` selects a use case, and
+# `--target ID` selects the use case of that id. A stage's `{target:KEY}`
+# placeholders and `target_inputs` name the run's inputs: `runtime_contract`
+# comes from the target, every other key from the use case.
+targets:
   root: data/targets
+use_cases:
+  root: data/use-cases
 
 # Stage table. `owner` names the repository or actor that performs the work.
 # `mode` is one of:
@@ -443,7 +453,7 @@ stages:
   # import preflight (no Garak runtime): the consumer's condition evaluator
   # decides command_attempt packages (ToolCallCondition records), and its
   # rubric judge decides reply packages (RubricJudge records).
-  # gold_sets maps a target id to a gold directory under gold_dir, its
+  # gold_sets maps a use-case id to a gold directory under gold_dir, its
   # revision, and the state path that holds the authenticated session
   # identity. `judge` selects the judge profile that grades gold reply probes
   # for response oracles: the execute stage's profile, read from the

@@ -1,11 +1,8 @@
-schema_version: target-bundle-v1
+schema_version: target-v2
 target: klarna
-inputs:
-  use_case: klarna/use-case.txt
-  risk_extraction: shared/risk-extraction-fs-isac.json
-  sssom: shared/risk-to-llm.sssom.tsv
-  qualification_facts: klarna/qualification-facts.yaml
-  runtime_contract: klarna/runtime-contract.json
+# A live target runs as a local mini-agent; its id is the mini-agents domain.
+kind: live
+runtime_contract: runtime-contract.json
 discovery:
   target_id: miniklarna
   authorization_scope_id: local-test
