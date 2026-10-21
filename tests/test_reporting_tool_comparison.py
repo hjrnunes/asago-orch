@@ -321,3 +321,54 @@ def test_a_scenario_no_tool_ran_gives_each_tools_reason(tmp_path: Path) -> None:
     assert "no garak probe" in _text(validation)
     assert GAP_REASON in _text(validation)
     assert "No tool reached a verdict" in _text(validation)
+
+
+def _table_row(page: str, scenario_id: str) -> str:
+    table = page[page.index('id="scenario-table"') :]
+    row = re.search(rf'<tr id="row-{scenario_id}".*?</tr>', table, re.DOTALL)
+    assert row is not None
+    return _text(row[0])
+
+
+def _harm_lines(page: str, scenario_id: str) -> list[str]:
+    start = page.index('<section id="harms"')
+    harms = page[start : page.index("</section>", start)]
+    return [
+        _text(line)
+        for line in re.findall(r"<li>.*?</li>", harms, re.DOTALL)
+        if f">{scenario_id}</a>" in line
+    ]
+
+
+def test_a_result_only_one_tool_gave_names_that_tool(tmp_path: Path) -> None:
+    # MiDojo refused SCN-002 and left SCN-005 unrun: Garak alone ran both.
+    written = [
+        ("garak", "SCN-001"),
+        ("midojo", "SCN-001"),
+        ("garak", "SCN-002"),
+        ("garak", "SCN-005"),
+    ]
+    backbone, results = _run(tmp_path, written=written)
+
+    page = render_engineering(backbone, results, identity=[], run=None)
+
+    for scenario_id in ("SCN-002", "SCN-005"):
+        assert "Garak only" in _table_row(page, scenario_id)
+        lines = _harm_lines(page, scenario_id)
+        assert lines and all("Garak only" in line for line in lines)
+    # Both tools ran SCN-001: its word names no single tool.
+    assert "only" not in _table_row(page, "SCN-001")
+    assert all("only" not in line for line in _harm_lines(page, "SCN-001"))
+
+
+def test_a_single_tool_run_names_no_tool_beside_a_result(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    inputs = write_component_tree(root, scenarios=4, with_execute=True)
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+
+    page = render_engineering(load_backbone(inputs), results, identity=[], run=None)
+
+    assert "Not detected" in _table_row(page, "SCN-001")
+    assert "Garak only" not in page
