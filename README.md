@@ -187,8 +187,10 @@ default, and the tag). Build it with:
 The script builds from `git archive` of the revision in the target checkout
 (`ASAGO_ORCH_TARGET`; set `MIDOJO_IMAGE_SOURCE` to build from another clone),
 so local changes there do not reach the image. It refuses a revision the
-checkout lacks or a Dockerfile missing at that revision, smoke-checks the image
-offline (a non-root user and `import mini_agents`), and records the build in
+checkout lacks or a Dockerfile missing at that revision, builds under a
+candidate tag, smoke-checks it offline (a non-root user and `import
+mini_agents`), gives it the pinned tag only when that passes, and records the
+build in
 `.runtime/midojo/image.json` and `.runtime/midojo/versions.txt`. Doctor warns
 while that record does not match the pin, and never runs docker.
 

@@ -9,6 +9,8 @@ preflight checks the recorded image ID against docker itself.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,13 +48,22 @@ def check_image_record(pin: ToolImage, record_path: Path) -> ImageCheck:
         return ImageCheck(None, f"no record at {record_path}")
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    # ValueError covers a malformed document and an integer past Python's
+    # digit limit; RecursionError a document nested too deep.
+    except (OSError, ValueError, RecursionError) as error:
         return ImageCheck(None, f"unreadable record {record_path}: {error}")
     if not isinstance(record, dict):
         return ImageCheck(None, f"record {record_path} is not a JSON object")
-    absent = [key for key in RECORD_KEYS if not record.get(key)]
+    absent = [
+        key
+        for key in RECORD_KEYS
+        if not isinstance(record.get(key), str) or not record[key].strip()
+    ]
     if absent:
-        return ImageCheck(None, f"record {record_path} lacks {', '.join(absent)}")
+        return ImageCheck(
+            None,
+            f"record {record_path} lacks a non-empty string {', '.join(absent)}",
+        )
     pinned_values = (
         ("tag", pin.tag),
         ("revision", pin.revision),
@@ -66,4 +77,30 @@ def check_image_record(pin: ToolImage, record_path: Path) -> ImageCheck:
     return ImageCheck(record, None)
 
 
-__all__ = ["ImageCheck", "RECORD_KEYS", "check_image_record"]
+def write_image_record(record_path: Path, record: Mapping[str, str]) -> None:
+    """Write ``record`` to ``record_path`` atomically.
+
+    A temporary file in the same directory is replaced into place, so a reader
+    sees the old record or the new one, never part of one; it is removed when
+    the write fails.
+    """
+
+    handle = tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        dir=record_path.parent,
+        prefix=f".{record_path.name}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    try:
+        with handle:
+            json.dump(dict(record), handle, indent=2)
+            handle.write("\n")
+        os.replace(handle.name, record_path)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+
+
+__all__ = ["ImageCheck", "RECORD_KEYS", "check_image_record", "write_image_record"]
