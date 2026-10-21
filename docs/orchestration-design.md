@@ -59,7 +59,13 @@ executed, `capability_gap`, and failed items. Tools come only from `--tool`
 (repeatable, `run` and `plan`), else `default_tools` in the configuration; no
 tool is chosen on the run's behalf, and a configuration with an `adapt` stage
 and neither is a configuration error (`no tool selected: pass --tool or set
-default_tools`). The selection lands in `run.json` `tools`. Each tool's
+default_tools`). The shipped `default_tools` is `[garak, midojo]`, so a run
+without `--tool` adapts and executes every package on both tools; `--tool
+garak` runs Garak alone. A twin run (`--target-mode twin`) refuses a tool whose
+entry registers `safe_target_only` (MiDojo), so it passes `--tool garak` and,
+after a safe run of both tools, starts at `adapt` (see
+[Qualification](qualification.md#twin-mode)). The selection lands in
+`run.json` `tools`. Each tool's
 `tools.<id>.entry` names the module that registers orch's entry for it, and
 `tools.<id>.condition_vectors` names its copy of the tool-call-condition
 vectors (see [Qualification](qualification.md)).

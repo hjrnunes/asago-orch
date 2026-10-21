@@ -91,8 +91,12 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
 `adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
-in that order. A `--tool` selection on the run must agree with that record;
-without a record, the selection or `default_tools` decides. A run that does not
+in that order. The run's selection (`--tool`, else `default_tools`) must agree
+with that record; without a record, the selection decides. The shipped
+`default_tools` is `[garak, midojo]`, so reusing a saved run whose adapt
+compiled for Garak alone at `--from execute` needs `--tool garak`; without it
+execute refuses with `the adapt record names 'garak' but the run selects
+'garak, midojo'`. A run that does not
 read `adapt` runs exactly one selected tool (`--tool`, else `default_tools`) and
 fails when the selection is not exactly one tool; it never falls back to Garak.
 
@@ -129,8 +133,12 @@ settings:
 
 A tool spends only its own budget, so one tool running out never starves
 another. A scalar is valid only when exactly one tool is selected; with several
-tools it is a configuration error, as is a mapping that misses a selected tool
-or names an unselected one (the message names the tool). A live run's approval
+tools it is a configuration error (`execute max_model_requests must name a
+budget for each tool: garak, midojo`), as is a mapping that misses a selected
+tool or names an unselected one (the message names the tool). The shipped
+configuration sets no cap and selects both tools by default, so a capped run
+without `--tool` needs the mapping; a scalar fits only a one-tool run such as
+`--tool garak`. A live run's approval
 note states each tool's budget against the package count.
 
 Execute runs each tool's packages in order and gives each item what the tool's
@@ -420,8 +428,10 @@ show, and the relay's rows are the separate count.
 ### The MiDojo tool and the reporting target
 
 `midojo` is the second registered tool (`tools.midojo` in
-`config/projects.yaml`; `default_tools` stays `[garak]`). Select it with
-`--tool midojo` on the launcher or in an execute or adapt selection. Its
+`config/projects.yaml`) and a default tool beside Garak (`default_tools:
+[garak, midojo]`): a run without `--tool` runs every package on both, and
+`--tool midojo` (or `--tool garak`) on the run, or `--tool midojo` on the
+launcher, runs one alone. Its
 consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 
 - **Interpreter.** `scripts/setup-midojo.sh` builds it. The script reads the
@@ -560,10 +570,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`generation_failed:GarakRunFailed` for Garak). Either way the item's result
   reads `failed` with the receipt's reason, as any receipt without an attempt
   does.
-- **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
-  refuses `--tool midojo` with `--target-mode twin` before it creates the run
-  directory (exit 2, `MiDojo items run on the safe target only`), and the
-  twin lifecycle refuses MiDojo reporting. Garak's target command,
+- **Safe target only.** A `midojo` item never gets `--unsafe`. MiDojo's entry
+  registers `safe_target_only=True` (`register_entry` in
+  `qualification/midojo_entry.py`), and every twin check reads that trait
+  through `tool_entry.safe_target_only`, so no shared code names the tool.
+  `run` refuses a twin run that selects or reuses such a tool before it creates
+  a run record (see Twin mode). The launcher refuses `--tool midojo` with
+  `--target-mode twin` before it creates the run directory (exit 2, `midojo
+  items run on the safe target only`), and the twin lifecycle refuses MiDojo
+  reporting. Garak's target command,
   `calls.jsonl` and receipts are unchanged.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
   entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
@@ -909,12 +924,27 @@ Only the `--target-mode` flag of `asago-orch run` turns the mode on. No
 configuration key, package field, or environment variable does.
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin \
+uv run asago-orch run --target klarna --target-mode twin --tool garak \
   --from adapt --reuse <safe-run-id>
 ```
 
+Pass `--tool garak`: the default selection (`[garak, midojo]`) includes
+MiDojo, which runs on the safe target only.
+
 A twin run follows these rules, and `run` refuses a command that breaks one
 before it creates a run record:
+
+- Select only tools that run on the twin target. A tool whose entry registers
+  `safe_target_only` (MiDojo) is refused: `--target-mode twin cannot run
+  midojo: it runs on the safe target only; pass --tool garak`. A run without
+  `--tool` selects the default `[garak, midojo]`, so it needs `--tool garak`.
+- After a safe run of both tools, start at `adapt` with `--tool garak`. A twin
+  run at `--from execute` reuses the saved adapt output, and execute runs
+  every tool that output names, so one that holds MiDojo is refused whatever
+  the selection: `--target-mode twin cannot reuse the adapt output of run
+  '<id>': it compiled for midojo, which runs on the safe target only; start at
+  adapt with --tool garak`. `--from execute` still works after a Garak-only
+  safe run.
 
 - Start at `adapt` (or `execute` when the configuration has no `adapt` stage)
   and pass `--reuse`: the twin pass runs the packages of a saved run. A

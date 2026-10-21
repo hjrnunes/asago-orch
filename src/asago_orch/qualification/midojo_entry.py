@@ -319,6 +319,8 @@ register_entry(
         compile_options=midojo_compile_options,
         fingerprint_inputs=_midojo_fingerprint_inputs,
     ),
+    # MiDojo reports through a control plane the twin lifecycle does not run.
+    safe_target_only=True,
 )
 
 __all__ = [
