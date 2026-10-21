@@ -26,13 +26,16 @@ target scanning and the model-profile file.
 The full pipeline is every stage the use case's inputs support:
 `discover → generate → author → adapt → execute → evaluate`, then `score`
 when the use case has a gold set. Gold scoring is development support, so
-`score` is opt-in: a use case has a gold set when the `score` stage's
-`settings.gold_sets` in `config/projects.yaml` has an entry for its id. Without
-one, the default run ends at `evaluate`, `run.json` records `score` as not
-planned with the reason `no_gold_set` (unlike `not_attempted`, which means an
-earlier failure stopped it), and the run-level observation
-`authored_test_recovery` reads `{"status": "no_gold_set"}`. `--to score` or
-`--from score` for such a use case fails before any stage runs.
+the plan includes `score` only when the use case has a gold set: an entry for
+its id in the `score` stage's `settings.gold_sets` in `config/projects.yaml`.
+An entry with `active: false` still counts: `score` runs and reports the set
+as supplemental, without thresholds. Without a gold set, the default run ends at
+`evaluate`. In `run.json`, `stages.score` is `not_planned` and
+`not_planned.score` is `no_gold_set`; `not_attempted` stays the status of a
+stage left out by range selection or an earlier failure. The run-level
+observation `authored_test_recovery` reads `{"status": "no_gold_set"}`.
+`--to score` or `--from score` for such a use case fails before any stage runs,
+and the error names the use case.
 `discover` starts only the selected safe target through
 `python -m asago_orch.qualification.run_recipe`, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
@@ -76,7 +79,8 @@ interpreter lacks an optional extra declared under `extras` in
 repository to fix it.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
 It runs only for a use case with a gold set.
-It compares the run's author packages with the use case's configured gold set,
+It compares the run's author packages with the gold set that the `score`
+stage's `settings.gold_sets` names for the use case,
 probes each matched author package's oracle checks through
 `python -m asago_orch.qualification.probe_detector` in the consumer's
 interpreter (after a preflight that imports the consumer's condition evaluator
@@ -365,8 +369,10 @@ not be written). `report/` holds the run reports (see Run reports). Each
 `stage.json` records the command, inputs, output digest, timing, failure, and
 attempt fingerprint.
 
-A stage status is `not_attempted`, `running`, `succeeded`, `partial`,
-`failed`, `blocked`, `reused`, or `interrupted`. Item-based stages (foreach stages and
+A stage status is `not_attempted`, `not_planned`, `running`, `succeeded`,
+`partial`, `failed`, `blocked`, `reused`, or `interrupted`. Only `run.json`
+uses `not_planned`, for `score` when the use case has no gold set; that stage
+has no `stage.json`. Item-based stages (foreach stages and
 `execute`) are `succeeded` when every item succeeds, `partial` when at least
 one item succeeds and at least one fails, and `failed` when every item fails.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
@@ -440,8 +446,8 @@ analysis and capability profiles remain producer-derived.
 Select a use case with `--use-case ID`. `--target ID` selects the use case of
 that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
 The safe port, the mini-agents domain, the target-manifest entry and the
-launcher's `--target` come from the target; the gold set comes from the use
-case. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
+launcher's `--target` come from the target; the gold set is the `score`
+stage's `settings.gold_sets` entry for the use case id. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
 operator-owned and keyed by target: a target it does not list fails to load,
 and a use case cannot name a port. Adding a mini-agents domain is one
 allowlist entry plus a target directory. `run.json` records `use_case` and
