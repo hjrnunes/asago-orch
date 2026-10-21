@@ -176,6 +176,24 @@ plane and reports every call there itself; no other tool changes the target
 command. See `docs/qualification.md`. Tests marked `midojo` skip without this
 interpreter, the consumer's adapter, or the target checkout's `.venv`.
 
+The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full
+mini-agents revision, the Dockerfile at that revision, `Dockerfile.sandbox` by
+default, and the tag). Build it with:
+
+```bash
+./scripts/setup-midojo-image.sh      # add --dry-run to print the commands only
+```
+
+The script builds from `git archive` of the revision in the target checkout
+(`ASAGO_ORCH_TARGET`; set `MIDOJO_IMAGE_SOURCE` to build from another clone),
+so local changes there do not reach the image. It refuses a revision the
+checkout lacks or a Dockerfile missing at that revision, builds under a
+candidate tag, smoke-checks it offline (a non-root user and `import
+mini_agents`), gives it the pinned tag only when that passes, and records the
+build in
+`.runtime/midojo/image.json` and `.runtime/midojo/versions.txt`. Doctor warns
+while that record does not match the pin, and never runs docker.
+
 ## Commands
 
 Use `asago-orch <command> --help` for complete flags. Check the environment:
