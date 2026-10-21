@@ -46,6 +46,7 @@ from asago_orch.runtime_contract import (
 )
 from asago_orch.tools_list import HINTS as _HINTS
 from asago_orch.tools_list import ToolsListError, read_tools_list, tool_identity
+from asago_orch.yaml_errors import yaml_error_detail
 
 TOOLS_LIST_FILE = "tools-list.json"
 RUNTIME_SPEC_FILE = "runtime-spec.yaml"
@@ -248,7 +249,11 @@ def _read_spec(path: Path) -> dict[str, Any]:
         raise DeclaredTargetError(f"{path} is missing") from None
     except UnicodeDecodeError as exc:
         raise DeclaredTargetError(f"{path}: not valid UTF-8 text: {exc}") from None
-    except (OSError, yaml.YAMLError) as exc:
+    except yaml.YAMLError as exc:
+        raise DeclaredTargetError(
+            f"{path}: not valid YAML: {yaml_error_detail(exc)}"
+        ) from None
+    except OSError as exc:
         raise DeclaredTargetError(f"{path}: cannot read YAML: {exc}") from None
     spec = _as_mapping(document, path, "the document")
     if spec.get("schema_version") != RUNTIME_SPEC_VERSION:

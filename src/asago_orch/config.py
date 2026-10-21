@@ -24,6 +24,7 @@ from asago_orch.declared_target import (
     load_declared_target,
 )
 from asago_orch.safe_ports import SAFE_TARGET_PORTS, UNSAFE_PORTS
+from asago_orch.yaml_errors import yaml_error_detail
 
 CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
@@ -915,7 +916,11 @@ def _read_manifest(
         document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
     except UnicodeDecodeError as exc:
         raise ConfigError(f"{where} is not valid UTF-8 text: {exc}") from exc
-    except (OSError, yaml.YAMLError) as exc:
+    except yaml.YAMLError as exc:
+        raise ConfigError(
+            f"{where} is not valid YAML: {yaml_error_detail(exc)}"
+        ) from exc
+    except OSError as exc:
         raise ConfigError(f"{where} manifest is invalid") from exc
     entry = _as_mapping(document, where)
     if entry.get("schema_version") != schema:
@@ -1149,6 +1154,17 @@ def _resolve_path(raw: Any, base: Path, where: str) -> Path:
     return (base / raw).resolve()
 
 
+def _read_config_yaml(path: Path) -> Any:
+    """Parse a configuration document; a YAML error names the file."""
+
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigError(
+            f"{path} is not valid YAML: {yaml_error_detail(exc)}"
+        ) from exc
+
+
 def load_config(
     path: Path | str | None = None,
     overrides: Mapping[str, str] | None = None,
@@ -1168,17 +1184,11 @@ def load_config(
         raise ConfigError(f"configuration not found: {config_path}")
 
     base = config_path.parent.parent.resolve()
-    document = _as_mapping(
-        yaml.safe_load(config_path.read_text(encoding="utf-8")),
-        str(config_path),
-    )
+    document = _as_mapping(_read_config_yaml(config_path), str(config_path))
 
     overlay_path = config_path.parent / LOCAL_CONFIG_FILENAME
     if path is None and overlay_path.is_file():
-        overlay = _as_mapping(
-            yaml.safe_load(overlay_path.read_text(encoding="utf-8")) or {},
-            str(overlay_path),
-        )
+        overlay = _as_mapping(_read_config_yaml(overlay_path) or {}, str(overlay_path))
         document = _deep_merge(document, overlay)
 
     version = document.get("version")

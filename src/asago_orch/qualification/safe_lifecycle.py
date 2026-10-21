@@ -35,6 +35,7 @@ from asago_orch.safe_ports import (
     UNSAFE_TARGET_PORTS,
     boundary_ports,
 )
+from asago_orch.yaml_errors import yaml_error_detail
 
 # These values describe the complete boundary checked by this module.  No safe
 # service may invoke the mini-agents stack wrapper.
@@ -392,7 +393,12 @@ def render_safe_gateway_config(
 ) -> str:
     """Render a validated safe-only OGX config without writing a file."""
 
-    loaded = yaml.safe_load(source.read_text(encoding="utf-8"))
+    try:
+        loaded = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"{source} is not valid YAML: {yaml_error_detail(exc)}"
+        ) from None
     if not isinstance(loaded, dict):
         raise ValueError(f"{source} is not a gateway configuration mapping")
     config = _sanitize_config(copy.deepcopy(loaded))
