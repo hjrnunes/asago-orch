@@ -62,6 +62,8 @@ DEFAULT_SANDBOX_DOCKERFILE = "Dockerfile.sandbox"
 IMAGE_RECORD_NAME = "image.json"
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _IMAGE_KEYS = ("revision", "dockerfile", "tag")
+# An exact OpenShell release, as ``openshell --version`` prints it.
+_OPENSHELL_VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -140,6 +142,8 @@ class Tool:
     condition_vectors: str = ""
     # The sandbox image this tool runs the target in; None for a tool with none.
     image: ToolImage | None = None
+    # The OpenShell release that runs the image; empty for a tool with none.
+    openshell_version: str = ""
 
     @property
     def image_record(self) -> Path | None:
@@ -1353,8 +1357,25 @@ def _load_tools(
             entry=_tool_entry(entry, where),
             condition_vectors=_tool_condition_vectors(entry, where),
             image=_tool_image(entry, where, checkout),
+            openshell_version=_tool_openshell_version(entry, where),
         )
     return tools
+
+
+def _tool_openshell_version(entry: Mapping[str, Any], where: str) -> str:
+    if "openshell_version" not in entry:
+        return ""
+    version = entry["openshell_version"]
+    if not isinstance(version, str) or not _OPENSHELL_VERSION.fullmatch(version):
+        raise ConfigError(
+            f"{where}.openshell_version must be an exact release string such as '0.1.2'"
+        )
+    if "image" not in entry:
+        raise ConfigError(
+            f"{where}.openshell_version needs {where}.image: OpenShell runs the "
+            "target in that image"
+        )
+    return version
 
 
 def _tool_image(

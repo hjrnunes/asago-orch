@@ -20,6 +20,25 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     network_guard.install(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def no_openshell_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep doctor's openshell preflight from running openshell, ps, or docker.
+
+    Every command fails as a missing binary would, so doctor reports the
+    preflight as warnings. A test that imports ``run_command`` by name at
+    module level keeps the real function.
+    """
+
+    from asago_orch import openshell_preflight
+
+    def offline(argv):
+        return openshell_preflight.CommandResult(
+            127, "", f"{argv[0]}: not run in tests"
+        )
+
+    monkeypatch.setattr(openshell_preflight, "run_command", offline)
+
+
 @pytest.fixture
 def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Keep a fake entry module's registration, and its import, out of other tests.

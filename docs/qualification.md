@@ -362,8 +362,44 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   command. Doctor compares `image.json` with the pin (tag, revision,
   Dockerfile) through `sandbox_image.check_image_record`, which also requires
   every recorded value to be a non-empty string, and reports the image as
-  built or missing; a missing, stale, or unreadable record is a warning, and
-  doctor never runs docker.
+  built or missing; a missing, stale, or unreadable record is a warning. This
+  record check runs no docker; the OpenShell preflight below does.
+- **OpenShell preflight.** `tools.midojo.openshell_version` pins the
+  OpenShell release (`"0.1.2"`, quoted; an exact `X.Y.Z` with an optional
+  `-`/`+` suffix, and it needs `tools.midojo.image`). The loader refuses any
+  other value. `asago_orch.openshell_preflight.run_preflight` runs four checks
+  before an openshell MiDojo run, every command through an injected runner
+  (`run_command` by default: a missing binary exits 127, a timeout 124). Each
+  check is ok or fails with a named reason, and one failure does not stop the
+  others:
+  - **gateway**: `openshell status` exits 0 and prints `Status: Connected`;
+    else `openshell_gateway_unreachable`.
+  - **version**: `openshell --version` prints exactly the pin; else
+    `openshell_version_mismatch` (a failed command too).
+  - **telemetry**: every process `pgrep -f 'bin/openshell-gateway$'` finds
+    has `OPENSHELL_TELEMETRY_ENABLED=false` in `ps eww -p <pid>`. The check
+    reads the running gateway, not `~/.config/openshell/gateway.env`. Any
+    other value is `openshell_telemetry_on`; no gateway process, a failed
+    `ps`, or no variable (ps shows no environment for another user's process)
+    is `openshell_telemetry_unknown`, never off.
+    `check_container_env` applies the same rule, with the same three
+    outcomes, to a container's `Config.Env` from `docker inspect`, for the
+    per-sandbox check after each create.
+  - **image**: `image.json` matches the pin (`check_image_record`) and
+    records a bare `sha256:<64 hex>` ID, and `docker image inspect --format
+    '{{.Id}}' <tag>` prints that ID. A missing or stale record, a malformed
+    ID, or a tag docker lacks is `sandbox_image_missing`; another ID is
+    `sandbox_image_mismatch`. On success the check's value, and
+    `Preflight.image_id` once every check passes, is the bare `sha256:<id>`
+    to pass MiDojo as the image. Never pass `<name>@sha256:<id>`: OpenShell's
+    docker driver then tries a pull and the sandbox fails.
+
+  Doctor runs the preflight for each tool that pins an OpenShell release and
+  prints one line per check. No run selects the openshell runtime yet, so a
+  failed check is a warning, never a problem: an absent gateway, openshell,
+  or docker leaves doctor passing. The test suite replaces `run_command`
+  with a runner whose every command is missing, so no test runs openshell,
+  pgrep, ps, or docker.
 - **Compile.** The adapter compiles a package against the target's MiDojo
   base file and domain: `asago-bundle-midojo compile <package> --out <dir>
   --midojo-base <target>/src/mini_agents/midojo-base.json --domain <target>`.
