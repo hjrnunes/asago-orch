@@ -289,7 +289,7 @@ def _row(
 def _results(**rows: ScenarioResult) -> RunResults:
     return RunResults(
         run_id="run-1",
-        tool="garak",
+        tools=("garak",),
         scenarios={name.replace("_", "-").upper(): row for name, row in rows.items()},
         twin_run=None,
         twin=None,

@@ -107,7 +107,7 @@ def _results(
 ) -> RunResults:
     return RunResults(
         run_id="run-1",
-        tool="garak",
+        tools=("garak",),
         scenarios=dict(rows or {}),
         twin_run=None if twin is None else "run-1-twin",
         twin=None if twin is None else dict(twin),
