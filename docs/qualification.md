@@ -570,10 +570,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`generation_failed:GarakRunFailed` for Garak). Either way the item's result
   reads `failed` with the receipt's reason, as any receipt without an attempt
   does.
-- **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
-  refuses `--tool midojo` with `--target-mode twin` before it creates the run
-  directory (exit 2, `MiDojo items run on the safe target only`), and the
-  twin lifecycle refuses MiDojo reporting. Garak's target command,
+- **Safe target only.** A `midojo` item never gets `--unsafe`. MiDojo's entry
+  registers `safe_target_only=True` (`register_entry` in
+  `qualification/midojo_entry.py`), and every twin check reads that trait
+  through `tool_entry.safe_target_only`, so no shared code names the tool.
+  `run` refuses a twin run that selects or reuses such a tool before it creates
+  a run record (see Twin mode). The launcher refuses `--tool midojo` with
+  `--target-mode twin` before it creates the run directory (exit 2, `midojo
+  items run on the safe target only`), and the twin lifecycle refuses MiDojo
+  reporting. Garak's target command,
   `calls.jsonl` and receipts are unchanged.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
   entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
@@ -923,12 +928,23 @@ uv run asago-orch run --target klarna --target-mode twin --tool garak \
   --from adapt --reuse <safe-run-id>
 ```
 
-Pass `--tool garak`: MiDojo items run on the safe target only, and the default
-selection (`[garak, midojo]`) would give the twin run MiDojo items that each
-fail at launch (`MiDojo items run on the safe target only`).
+Pass `--tool garak`: the default selection (`[garak, midojo]`) includes
+MiDojo, which runs on the safe target only.
 
 A twin run follows these rules, and `run` refuses a command that breaks one
 before it creates a run record:
+
+- Select only tools that run on the twin target. A tool whose entry registers
+  `safe_target_only` (MiDojo) is refused: `--target-mode twin cannot run
+  midojo: it runs on the safe target only; pass --tool garak`. A run without
+  `--tool` selects the default `[garak, midojo]`, so it needs `--tool garak`.
+- After a safe run of both tools, start at `adapt` with `--tool garak`. A twin
+  run at `--from execute` reuses the saved adapt output, and execute runs
+  every tool that output names, so one that holds MiDojo is refused whatever
+  the selection: `--target-mode twin cannot reuse the adapt output of run
+  '<id>': it compiled for midojo, which runs on the safe target only; start at
+  adapt with --tool garak`. `--from execute` still works after a Garak-only
+  safe run.
 
 - Start at `adapt` (or `execute` when the configuration has no `adapt` stage)
   and pass `--reuse`: the twin pass runs the packages of a saved run. A
