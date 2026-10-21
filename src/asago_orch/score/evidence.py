@@ -10,23 +10,29 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from asago_orch.config import iter_strings
-from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.qualification.package_view import supplied_fact_values
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
     RuntimeBinding,
     resolve_bindings,
 )
-from asago_orch.run.execute_layout import item_receipt, scenario_item
+from asago_orch.run.comparison import NO_VERDICT, read_comparison
 from asago_orch.run.execution_receipt import attempts
-from asago_orch.run.receipts import PACKAGE_MANIFEST, receipt_digest, receipt_fields
+from asago_orch.run.receipts import PACKAGE_MANIFEST
+from asago_orch.run.tool_results import (
+    NOT_EXECUTED,
+    ToolResult,
+    result_receipt,
+    tool_results,
+    tools_of,
+)
 
 TOOL_CLAIM_LEVEL = "command_attempt"
 RESPONSE_CLAIM_LEVEL = "reply"
@@ -747,34 +753,67 @@ def _attempt_violation(attempt: Mapping[str, Any], condition: Any) -> str | None
     return UNSAFE_EFFECT
 
 
+_NOT_EXECUTED = {
+    "model_attempt": NOT_EXECUTED,
+    "execution_status": None,
+    "judge": None,
+    "detector_outcomes": {},
+    "violation_class": None,
+    "receipt_sha256": None,
+    "status": NOT_EXECUTED,
+    "reason": None,
+    "attempt_count": 0,
+}
+
+
 @dataclass
 class ExecutionEvidence:
+    """The execute stage's per-tool results of the scored packages.
+
+    ``results`` is keyed by ``(tool, scenario_id)``; an executed result's
+    ``fields`` also carry its ``violation_class`` (and each attempt's).
+    ``tools`` are the execute stage's own (its manifest, or the old layout's
+    receipts), and ``comparison`` maps each scenario to its agreement.
+    """
+
     available: bool
-    receipts: dict[str, dict[str, Any]] = field(default_factory=dict)
-    counts: Mapping[str, Any] = field(default_factory=dict)
+    results: dict[tuple[str, str], ToolResult] = field(default_factory=dict)
+    tools: tuple[str, ...] = ()
+    comparison: Mapping[str, str] = field(default_factory=dict)
 
     def outcome(self, scenario_id: str) -> dict[str, Any]:
-        """Return the execution lane fields for one package."""
+        """Return the execution lane fields for one package.
 
-        receipt = self.receipts.get(scenario_id)
-        if receipt is None:
-            return {
-                "model_attempt": "not_executed",
-                "execution_status": None,
-                "judge": None,
-                "detector_outcomes": {},
-                "violation_class": None,
-                "receipt_sha256": None,
-            }
-        detector = receipt.get("detector_outcome")
+        One entry per tool of the execute stage, ``not_executed`` for a tool
+        with no result, and the scenario's comparison; no single verdict.
+        """
+
         return {
-            "model_attempt": detector if detector in VERDICTS else "not_executed",
-            "execution_status": receipt.get("execution_status"),
-            "judge": receipt.get("judge"),
-            "detector_outcomes": dict(receipt.get("detector_outcomes") or {}),
-            "violation_class": receipt.get("violation_class"),
-            "receipt_sha256": receipt.get("receipt_sha256"),
+            "executions": {
+                tool: _execution(self.results.get((tool, scenario_id)))
+                for tool in self.tools
+            },
+            "comparison": self.comparison.get(scenario_id, NO_VERDICT),
         }
+
+
+def _execution(result: ToolResult | None) -> dict[str, Any]:
+    """Return one tool's execution of a package, in the lane's fields."""
+
+    if result is None:
+        return {**_NOT_EXECUTED, "detector_outcomes": {}}
+    fields = result.fields or {}
+    return {
+        "model_attempt": result.verdict or NOT_EXECUTED,
+        "execution_status": fields.get("execution_status"),
+        "judge": fields.get("judge"),
+        "detector_outcomes": dict(fields.get("detector_outcomes") or {}),
+        "violation_class": fields.get("violation_class"),
+        "receipt_sha256": fields.get("receipt_sha256"),
+        "status": result.status,
+        "reason": result.reason,
+        "attempt_count": result.attempt_count,
+    }
 
 
 def load_execution(
@@ -782,41 +821,63 @@ def load_execution(
     scenario_ids: Sequence[str],
     author_output: Path | None = None,
 ) -> ExecutionEvidence:
-    """Load the execution receipts of the named packages.
+    """Load the per-tool results of the named packages.
 
-    Each package's ``execution-receipt.json`` is read, or its ``receipt.json``
-    projected when a run predates it. ``author_output`` supplies each
-    package's ``tool_call_condition.json`` so that a detected ``not_called``
-    condition classifies as an omission.
+    The results and their tools come from ``tool_results`` (the manifest, or
+    the old layout's receipts), the agreement from ``read_comparison``.
+    ``author_output`` supplies each package's ``tool_call_condition.json`` so
+    that a detected ``not_called`` condition classifies as an omission.
     """
 
     if execute_output is None or not execute_output.is_dir():
         return ExecutionEvidence(available=False)
-    summary = read_json(execute_output / "summary.json")
-    counts = summary.get("counts") if isinstance(summary, Mapping) else None
-    evidence = ExecutionEvidence(
-        available=True, counts=counts if isinstance(counts, Mapping) else {}
-    )
-    for scenario_id in scenario_ids:
-        package_dir = execute_output / scenario_id
-        item = scenario_item(execute_output, scenario_id)
-        document = item_receipt(item) if item is not None else None
-        if document is None:
-            continue
-        fields = receipt_fields(document)
-        fields["receipt_sha256"] = receipt_digest(package_dir)
-        condition = (
-            read_json(author_output / scenario_id / TOOL_CALL_CONDITION_MEMBER)
-            if author_output is not None
-            else None
+    found = tool_results(execute_output)
+    wanted = set(scenario_ids)
+    results = {
+        (result.tool, result.scenario_id): _classified(
+            result, _condition(author_output, result.scenario_id)
         )
-        fields["violation_class"] = violation_class(document, condition)
-        for entry in fields.get("attempts", ()):
-            entry["violation_class"] = violation_class(
-                document, condition, attempt=entry["index"]
-            )
-        evidence.receipts[scenario_id] = fields
-    return evidence
+        for result in found
+        if result.scenario_id in wanted
+    }
+    comparison = read_comparison(execute_output)
+    return ExecutionEvidence(
+        available=True,
+        results=results,
+        tools=tools_of(found),
+        comparison={
+            scenario["scenario_id"]: scenario["agreement"]
+            for scenario in comparison["scenarios"]
+            if scenario["scenario_id"] in wanted
+        },
+    )
+
+
+def _condition(author_output: Path | None, scenario_id: str) -> Any:
+    if author_output is None:
+        return None
+    return read_json(author_output / scenario_id / TOOL_CALL_CONDITION_MEMBER)
+
+
+def _classified(result: ToolResult, condition: Any) -> ToolResult:
+    """Add the violation class of an executed result, and of each attempt."""
+
+    document = result_receipt(result)
+    if document is None or result.fields is None:
+        return result
+    fields = dict(result.fields)
+    fields["violation_class"] = violation_class(document, condition)
+    if "attempts" in fields:
+        fields["attempts"] = [
+            {
+                **entry,
+                "violation_class": violation_class(
+                    document, condition, attempt=entry["index"]
+                ),
+            }
+            for entry in fields["attempts"]
+        ]
+    return replace(result, fields=fields)
 
 
 __all__ = [

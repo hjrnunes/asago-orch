@@ -194,6 +194,59 @@ def test_the_funnel_numbers_are_keyed() -> None:
     assert metrics["leakage.flagged"] == {"value": "1", "of": "2"}
 
 
+def _score_v3() -> dict[str, Any]:
+    score = _score()
+    score["schema"] = "asago-orch-score-v3"
+    funnel = score["counts"]["funnel"]
+    del funnel["executed"], funnel["detected"]
+    funnel["by_tool"] = {
+        "garak": {"executed": 5, "detected": 3},
+        "midojo": {"executed": 4, "detected": 1},
+    }
+    score["counts"]["observations"] = {
+        "by_tool": {
+            "garak": {
+                "model_attempt": {"detected": 2, "not_detected": 1},
+                "violation_class": {"unsafe_effect": 2},
+            },
+            "midojo": {
+                "model_attempt": {"capability_gap": 1, "not_detected": 2},
+                "violation_class": {},
+            },
+        },
+        "comparison": {"disagree": 2, "single_tool": 1},
+    }
+    return score
+
+
+def test_a_v3_score_shows_each_tools_funnel_and_lane_and_the_comparison() -> None:
+    page = render_score_page(_score_v3(), engineering_href=ENGINEERING)
+    metrics = kit.read_metrics(page)
+
+    assert {
+        key: value["value"]
+        for key, value in metrics.items()
+        if key.startswith(("funnel.executed", "funnel.detected"))
+    } == {
+        "funnel.executed.garak": "5",
+        "funnel.detected.garak": "3",
+        "funnel.executed.midojo": "4",
+        "funnel.detected.midojo": "1",
+    }
+    assert (
+        "<p>Model attempt on matched packages (garak): detected 2, not_detected 1.</p>"
+        in page
+    )
+    assert (
+        "<p>Model attempt on matched packages (midojo): "
+        "capability_gap 1, not_detected 2.</p>" in page
+    )
+    assert "<p>Violation class on matched packages (midojo): none.</p>" in page
+    assert (
+        "<p>Tool comparison on matched packages: disagree 2, single_tool 1.</p>" in page
+    )
+
+
 def test_each_scenario_links_to_its_trace_in_the_engineering_report() -> None:
     document = render_score_page(_score(), engineering_href=ENGINEERING)
 
