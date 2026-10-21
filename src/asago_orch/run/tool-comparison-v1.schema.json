@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tool-comparison-v1.schema.json",
+  "title": "Asago orch tool comparison v1",
+  "description": "What execute writes to execute/output/comparison.json: per scenario, each tool's outcome and whether the tools that reached a verdict agree. Derived only from the per-tool result records, so any reader can recompute it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "tools", "scenarios", "counts"],
+  "properties": {
+    "schema": {"const": "tool-comparison-v1"},
+    "tools": {
+      "description": "The tools of the execute stage, in the manifest's order.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/name"}
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/scenario"}
+    },
+    "counts": {
+      "description": "How many scenarios have each agreement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agree", "disagree", "not_comparable", "single_tool", "no_verdict"],
+      "properties": {
+        "agree": {"type": "integer", "minimum": 0},
+        "disagree": {"type": "integer", "minimum": 0},
+        "not_comparable": {"type": "integer", "minimum": 0},
+        "single_tool": {"type": "integer", "minimum": 0},
+        "no_verdict": {"type": "integer", "minimum": 0}
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1, "pattern": "^[^/]+$"},
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenario_id", "agreement", "results"],
+      "properties": {
+        "scenario_id": {"$ref": "#/$defs/name"},
+        "agreement": {
+          "enum": ["agree", "disagree", "not_comparable", "single_tool", "no_verdict"]
+        },
+        "results": {
+          "description": "One entry per tool that has a result for the scenario, keyed by tool id.",
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {"$ref": "#/$defs/result"}
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "reason", "attempt_count", "stimulus_digest"],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "detected",
+            "not_detected",
+            "inconclusive",
+            "capability_gap",
+            "failed",
+            "not_executed"
+          ]
+        },
+        "reason": {"type": ["string", "null"]},
+        "attempt_count": {"type": "integer", "minimum": 0},
+        "stimulus_digest": {"type": ["string", "null"]}
+      }
+    }
+  }
+}
