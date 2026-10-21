@@ -134,10 +134,15 @@ tools:
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a
       sequential one as a user task's turns, one gateway request per turn.
-      Select it with --tool midojo; Garak stays the default.
+      It is a default tool beside Garak; --tool garak or --tool midojo runs
+      one tool alone.
 
-# The tools a run uses when `--tool` names none; each needs an adapter.
-default_tools: [garak]
+# The tools a run uses when `--tool` names none; each needs an adapter. A run
+# without `--tool` executes every accepted package on each of them, in this
+# order; `--tool garak` (or `--tool midojo`) runs one tool alone. With two
+# tools, execute's max_model_requests must be a per-tool mapping
+# ({garak: N, midojo: M}); a scalar is refused.
+default_tools: [garak, midojo]
 
 # Shared contracts. Each endpoint names the contract's root directory in its
 # repository and the lock inside it. Doctor compares every file that either
