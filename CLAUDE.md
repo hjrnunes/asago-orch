@@ -1,11 +1,11 @@
 # Asago orchestration guide
 
-`asago-orch` runs the full pipeline (`discover → generate → author → execute → score`) and owns order, run records, qualification tooling (`src/asago_orch/qualification/`), execution, and scoring; components own semantics in the repositories named by `config/projects.yaml`.
+`asago-orch` runs the full pipeline (`discover → generate → author → adapt → execute → evaluate`, then `score` when the use case has a gold set) and owns order, run records, qualification tooling (`src/asago_orch/qualification/`), execution, and scoring; components own semantics in the repositories named by `config/projects.yaml`.
 
 - Change producer, consumer, and target behavior in the owning repository. Before editing a sibling checkout, read its `CLAUDE.md` and run its own gates there.
 - Keep `data/gold/` reachable only by `score`; generation and authoring receive use-case information because gold input contaminates recovery scores.
 - Treat every executed scenario as producer output in the scenario-generator format; keep hand-written and reference-task inputs outside end-to-end runs.
-- Run the full pipeline by default; isolate a stage only by reusing a saved run with `--from` and `--reuse`.
+- Run the full pipeline by default: every stage the use case's inputs support. Gold scoring is development support, so a use case without a gold set ends at `evaluate`. Isolate a stage only by reusing a saved run with `--from` and `--reuse`.
 - Treat runs as immutable records; start a new run instead of editing one, and keep `runs/legacy/` read-only. `runs/` is gitignored, so run evidence exists only on this machine.
 - When the loop guard blocks a stage, change the failing input or code; use `--retry` only with a stated reason.
 - Mirror contract changes from their authority: the producer owns `scenario-handoff`, `target-profile`, `policy-coverage`, `attack-flow`, and `report-kit`, the consumer owns `artifact-package`, `execution-receipt`, `runtime-context`, and `runtime-contract`. Copy byte-identically, then pass `uv run asago-orch doctor`.
