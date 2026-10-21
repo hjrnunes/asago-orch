@@ -200,6 +200,8 @@ _FACTORIES: dict[str, EntryFactory] = {}
 _ADAPT: dict[str, AdaptHooks] = {}
 # Tool ids whose items run on the safe target only, never on the unsafe twin.
 _SAFE_TARGET_ONLY: set[str] = set()
+# Tool ids whose adapter compiles a command that runs ``{tool_python}``.
+_NEEDS_INTERPRETER: set[str] = set()
 # Tool id -> the module that registers it on import, loaded on first use.
 _BUILTIN: dict[str, str] = {
     "garak": "asago_orch.qualification.garak_entry",
@@ -213,6 +215,7 @@ def register_entry(
     *,
     adapt: AdaptHooks = _DEFAULT_ADAPT,
     safe_target_only: bool = False,
+    needs_interpreter: bool = False,
 ) -> None:
     """Register the factory of a tool's entries; a tool id registers once.
 
@@ -220,6 +223,11 @@ def register_entry(
     only: ``run`` refuses a twin run that selects the tool, and the launcher
     refuses its items with ``--target-mode twin``. Every check reads it through
     :func:`safe_target_only`, so no shared code names the tool.
+
+    ``needs_interpreter`` declares that the command the tool's adapter
+    compiles runs ``{tool_python}``: execute without an adapt stage, which has
+    no template to read, refuses at stage start a tool that names no
+    interpreter. It reads the trait through :func:`needs_interpreter`.
     """
 
     if tool_id in _FACTORIES:
@@ -228,6 +236,8 @@ def register_entry(
     _ADAPT[tool_id] = adapt
     if safe_target_only:
         _SAFE_TARGET_ONLY.add(tool_id)
+    if needs_interpreter:
+        _NEEDS_INTERPRETER.add(tool_id)
 
 
 def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
@@ -261,6 +271,17 @@ def safe_target_only(tool_id: str, module: str | None = None) -> bool:
 
     _load(tool_id, module)
     return tool_id in _SAFE_TARGET_ONLY
+
+
+def needs_interpreter(tool_id: str, module: str | None = None) -> bool:
+    """Return whether the command the tool's adapter compiles runs ``{tool_python}``.
+
+    Raises ``UnknownTool`` as ``entry_for`` does; ``module`` is imported as
+    ``entry_for`` imports it.
+    """
+
+    _load(tool_id, module)
+    return tool_id in _NEEDS_INTERPRETER
 
 
 def _load(tool_id: str, module: str | None) -> None:
@@ -326,6 +347,7 @@ __all__ = [
     "adapt_hooks",
     "entry_for",
     "make_entry",
+    "needs_interpreter",
     "register_entry",
     "safe_target_only",
 ]

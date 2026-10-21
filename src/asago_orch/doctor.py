@@ -520,7 +520,9 @@ def check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
                 f"{head or 'an unknown revision'}, expected {tool.revision}",
                 None,
             )
-    return f"ok  {tool.interpreter or tool.checkout}", None, None
+    if tool.interpreter is not None:
+        return f"ok  interpreter {tool.interpreter}", None, None
+    return f"ok  checkout {tool.checkout}", None, None
 
 
 def _missing_tool_parts(tool: Tool) -> list[str]:
