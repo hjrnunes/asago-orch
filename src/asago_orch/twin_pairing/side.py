@@ -18,6 +18,7 @@ from asago_orch.beyond_gold.execution import classify, rendered_user_text
 from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.tool_results import (
+    FAILED,
     ToolResult,
     ToolResults,
     result_receipt,
@@ -179,6 +180,8 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
         failure = (
             _runtime_failure(package_dir) if package_dir is not None else result.reason
         )
+        if failure is None and result.status == FAILED:
+            failure = result.reason
         return Side(present=True, failure=failure)
     fields = result.fields or {}
     attempt = first_attempt(document)

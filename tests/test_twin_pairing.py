@@ -163,6 +163,35 @@ def test_an_incomplete_receipt_is_inconclusive_in_the_pair_record(
     assert row["safe"]["model_attempt"] == "inconclusive"
 
 
+def test_a_failed_item_that_left_a_directory_keeps_its_summary_reason(
+    tmp_path: Path,
+) -> None:
+    run = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): package(receipt=False)},
+        tools=("garak",),
+    )
+    execute = run / "stages/execute/output"
+    (execute / "summary.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "id": "garak/SCN-1",
+                        "tool": "garak",
+                        "executed": False,
+                        "failure_reason": "model_request_cap",
+                    }
+                ]
+            }
+        )
+    )
+    tree = RunTree(run, "safe", "safe", None)
+
+    assert read_side(tree, "SCN-1", "garak").failure == "model_request_cap"
+
+
 # --- per tool -------------------------------------------------------------------
 
 GAP_REASON = "midojo cannot plant a file carrier"
