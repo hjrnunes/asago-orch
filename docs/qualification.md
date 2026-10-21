@@ -207,7 +207,8 @@ that holds no attempt (the tool stopped before it wrote a result) reads as
 `failed` with the receipt's reason. `counts` tallies
 the scenarios per agreement. No reader picks a winner when tools disagree.
 The `evaluate` stage carries the same comparison, computed by the same code
-over the evaluated packages, in `evaluate.json` (`docs/scoring.md`, "The
+over the evaluated packages that have execute items (the packages
+`comparison.json` covers), in `evaluate.json` (`docs/scoring.md`, "The
 evaluate document"), and score and the beyond-gold report read it from there.
 
 The CLI prints the execute line's totals as before and, when the stage's items

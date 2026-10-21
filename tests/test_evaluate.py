@@ -338,6 +338,13 @@ def test_evaluate_v2_carries_each_tools_execution_and_the_comparison(
         ledger.stage_output_dir("execute")
     )
     assert document[COMPARISON_KEY]["counts"]["disagree"] == 1
+    # Like comparison.json, the comparison holds only packages with execute
+    # items; SCN-004 has none, reads no_verdict, and only the counts see it.
+    assert [s["scenario_id"] for s in document[COMPARISON_KEY]["scenarios"]] == [
+        "SCN-001",
+        "SCN-003",
+    ]
+    assert packages["SCN-004"]["comparison"] == "no_verdict"
     assert document[MODEL_ATTEMPT_KEY]["by_tool"]["midojo"]["model_attempt"] == {
         "not_detected": 1,
         "not_executed": 2,
