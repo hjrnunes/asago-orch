@@ -162,7 +162,7 @@ def test_an_invalid_gap_record_fails_the_item(tmp_path: Path) -> None:
     assert [Path(argv[argv.index("--package") + 1]).name for argv in calls] == ["SCN-1"]
     executed, refused = ledger.stage("execute").items
     assert executed["executed"] is True
-    assert refused["id"] == "SCN-2"
+    assert refused["id"] == "garak/SCN-2"
     assert refused["tool"] == "garak"
     assert refused["executed"] is False
     assert "kind" not in refused
@@ -170,7 +170,7 @@ def test_an_invalid_gap_record_fails_the_item(tmp_path: Path) -> None:
         "capability gap record is invalid: / fails required: "
         "'delivery' is a required property"
     )
-    assert ledger.stage("execute").failure["failed_ids"] == ["SCN-2"]
+    assert ledger.stage("execute").failure["failed_ids"] == ["garak/SCN-2"]
 
 
 def test_a_gap_record_that_passes_the_contract_is_still_a_gap(tmp_path: Path) -> None:

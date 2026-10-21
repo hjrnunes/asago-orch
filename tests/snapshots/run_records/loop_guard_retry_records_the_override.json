@@ -136,7 +136,10 @@
         },
         "extra_inputs": {
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
-          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
+          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711",
+          "tools": [
+            "garak"
+          ]
         },
         "foreach": null,
         "owner_repository": {
@@ -309,7 +312,10 @@
         },
         "extra_inputs": {
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
-          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
+          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711",
+          "tools": [
+            "garak"
+          ]
         },
         "foreach": null,
         "owner_repository": {
@@ -482,7 +488,10 @@
         },
         "extra_inputs": {
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
-          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
+          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711",
+          "tools": [
+            "garak"
+          ]
         },
         "foreach": null,
         "owner_repository": {
@@ -538,11 +547,12 @@
         "stages/discover/output/execution-target-profile.json",
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
-        "stages/execute/items/A.log",
-        "stages/execute/items/B.log",
-        "stages/execute/items/C.log",
+        "stages/execute/items/garak-A.log",
+        "stages/execute/items/garak-B.log",
+        "stages/execute/items/garak-C.log",
         "stages/execute/log.txt",
-        "stages/execute/output/B/preflight.json",
+        "stages/execute/output/garak/B/preflight.json",
+        "stages/execute/output/manifest.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
@@ -631,48 +641,49 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "failure": {
-              "detail": "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)",
               "failed_ids": [
-                "A",
-                "B",
-                "C"
+                "garak/A",
+                "garak/B",
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A",
+                  "id": "garak/A",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B",
+                  "id": "garak/B",
                   "reason": "preflight rejected: fake rejection"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=2 execution_status=None detector_outcome=None",
-                "B: exit_code=1 execution_status=None detector_outcome=None",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)"
+                "garak/A: exit_code=2 execution_status=None detector_outcome=None",
+                "garak/B: exit_code=1 execution_status=None detector_outcome=None",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)"
               ]
             },
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
-                "summary.json": "37d6919ffeb9b416cd42195a1e6b6c69dab2ef247ab6aeedf032277c0953cff5"
+                "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
+                "summary.json": "c1ecf7b72732f2e9487344111ee1d9b17505608e9caf3729d47e73579155ab59"
               },
-              "tree_sha256": "826894f2b9e1ba501e946abf27d2d5dbc0cc95e8aa7f49f967fee26155e1149a"
+              "tree_sha256": "4150d83114c92c2558261c3c315708816a8abb20bac87ccf740266538d6e5660"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -1104,65 +1115,65 @@
         },
         "execute": {
           "logs": {
-            "items/A.log": "fake launcher crash\n",
-            "items/B.log": "fake launcher preflight\n",
-            "items/C.log": "fake launcher crash\n",
-            "log.txt": "execute: 3 package(s) for target demo\nA: exit_code=2 execution_status=None detector_outcome=None\nB: exit_code=1 execution_status=None detector_outcome=None\nC: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)\n"
+            "items/garak-A.log": "fake launcher crash\n",
+            "items/garak-B.log": "fake launcher preflight\n",
+            "items/garak-C.log": "fake launcher crash\n",
+            "log.txt": "execute: 3 package(s) for target demo\ngarak/A: exit_code=2 execution_status=None detector_outcome=None\ngarak/B: exit_code=1 execution_status=None detector_outcome=None\ngarak/C: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": "<duration>",
             "ended_at": "<time>",
             "exit_code": null,
             "failure": {
-              "detail": "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)",
               "failed_ids": [
-                "A",
-                "B",
-                "C"
+                "garak/A",
+                "garak/B",
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A",
+                  "id": "garak/A",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B",
+                  "id": "garak/B",
                   "reason": "preflight rejected: fake rejection"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=2 execution_status=None detector_outcome=None",
-                "B: exit_code=1 execution_status=None detector_outcome=None",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)"
+                "garak/A: exit_code=2 execution_status=None detector_outcome=None",
+                "garak/B: exit_code=1 execution_status=None detector_outcome=None",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)"
               ]
             },
             "failure_signature": {
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A"
+                  "id": "garak/A"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B"
+                  "id": "garak/B"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C"
+                  "id": "garak/C"
                 }
               ],
               "kind": "item_failures"
@@ -1202,7 +1213,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-1/stages/execute/output/A",
+                  "<ROOT>/runs/run-1/stages/execute/output/garak/A",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -1232,15 +1243,16 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "A",
+                "id": "garak/A",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-1/stages/execute/items/A.log",
+                "log_path": "<ROOT>/runs/run-1/stages/execute/items/garak-A.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/A",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/A"
+                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/garak/A",
+                "tool": "garak"
               },
               {
                 "argv": [
@@ -1252,7 +1264,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-1/stages/execute/output/B",
+                  "<ROOT>/runs/run-1/stages/execute/output/garak/B",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -1282,15 +1294,16 @@
                 "execution_status": null,
                 "exit_code": 1,
                 "failure_reason": "preflight rejected: fake rejection",
-                "id": "B",
+                "id": "garak/B",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-1/stages/execute/items/B.log",
+                "log_path": "<ROOT>/runs/run-1/stages/execute/items/garak-B.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/B",
                 "preflight_reason": "fake rejection",
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/B"
+                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/garak/B",
+                "tool": "garak"
               },
               {
                 "argv": [
@@ -1302,7 +1315,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-1/stages/execute/output/C",
+                  "<ROOT>/runs/run-1/stages/execute/output/garak/C",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -1332,15 +1345,16 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "C",
+                "id": "garak/C",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-1/stages/execute/items/C.log",
+                "log_path": "<ROOT>/runs/run-1/stages/execute/items/garak-C.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/C",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/C"
+                "run_dir": "<ROOT>/runs/run-1/stages/execute/output/garak/C",
+                "tool": "garak"
               }
             ],
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
@@ -1348,10 +1362,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
-                "summary.json": "37d6919ffeb9b416cd42195a1e6b6c69dab2ef247ab6aeedf032277c0953cff5"
+                "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
+                "summary.json": "c1ecf7b72732f2e9487344111ee1d9b17505608e9caf3729d47e73579155ab59"
               },
-              "tree_sha256": "826894f2b9e1ba501e946abf27d2d5dbc0cc95e8aa7f49f967fee26155e1149a"
+              "tree_sha256": "4150d83114c92c2558261c3c315708816a8abb20bac87ccf740266538d6e5660"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1444,11 +1459,12 @@
         "stages/discover/output/execution-target-profile.json",
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
-        "stages/execute/items/A.log",
-        "stages/execute/items/B.log",
-        "stages/execute/items/C.log",
+        "stages/execute/items/garak-A.log",
+        "stages/execute/items/garak-B.log",
+        "stages/execute/items/garak-C.log",
         "stages/execute/log.txt",
-        "stages/execute/output/B/preflight.json",
+        "stages/execute/output/garak/B/preflight.json",
+        "stages/execute/output/manifest.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
@@ -1537,48 +1553,49 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "failure": {
-              "detail": "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)",
               "failed_ids": [
-                "A",
-                "B",
-                "C"
+                "garak/A",
+                "garak/B",
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A",
+                  "id": "garak/A",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B",
+                  "id": "garak/B",
                   "reason": "preflight rejected: fake rejection"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=2 execution_status=None detector_outcome=None",
-                "B: exit_code=1 execution_status=None detector_outcome=None",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)"
+                "garak/A: exit_code=2 execution_status=None detector_outcome=None",
+                "garak/B: exit_code=1 execution_status=None detector_outcome=None",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)"
               ]
             },
             "log_path": "<ROOT>/runs/run-2/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
-                "summary.json": "553b74bd6be786d8c1e2730ee3d12573d6cb7681480a9962be8af8a0112f540b"
+                "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
+                "summary.json": "5c0f155a6a446a1408ecd1f33cc1425a06396bdf5157b664e4cff86b34edb623"
               },
-              "tree_sha256": "082cdbfb98f1bfcb32089402984a2fb64e85caa14ef03b922e46ec2f598c21f0"
+              "tree_sha256": "8ecfa75a591c429be4e92370cfcb9358ebfdfd4d158f741ee8cf94033e1ec2bf"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -2010,65 +2027,65 @@
         },
         "execute": {
           "logs": {
-            "items/A.log": "fake launcher crash\n",
-            "items/B.log": "fake launcher preflight\n",
-            "items/C.log": "fake launcher crash\n",
-            "log.txt": "execute: 3 package(s) for target demo\nA: exit_code=2 execution_status=None detector_outcome=None\nB: exit_code=1 execution_status=None detector_outcome=None\nC: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)\n"
+            "items/garak-A.log": "fake launcher crash\n",
+            "items/garak-B.log": "fake launcher preflight\n",
+            "items/garak-C.log": "fake launcher crash\n",
+            "log.txt": "execute: 3 package(s) for target demo\ngarak/A: exit_code=2 execution_status=None detector_outcome=None\ngarak/B: exit_code=1 execution_status=None detector_outcome=None\ngarak/C: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-2/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-2/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": "<duration>",
             "ended_at": "<time>",
             "exit_code": null,
             "failure": {
-              "detail": "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)",
               "failed_ids": [
-                "A",
-                "B",
-                "C"
+                "garak/A",
+                "garak/B",
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A",
+                  "id": "garak/A",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B",
+                  "id": "garak/B",
                   "reason": "preflight rejected: fake rejection"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=2 execution_status=None detector_outcome=None",
-                "B: exit_code=1 execution_status=None detector_outcome=None",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)"
+                "garak/A: exit_code=2 execution_status=None detector_outcome=None",
+                "garak/B: exit_code=1 execution_status=None detector_outcome=None",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)"
               ]
             },
             "failure_signature": {
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A"
+                  "id": "garak/A"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B"
+                  "id": "garak/B"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C"
+                  "id": "garak/C"
                 }
               ],
               "kind": "item_failures"
@@ -2108,7 +2125,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-2/stages/execute/output/A",
+                  "<ROOT>/runs/run-2/stages/execute/output/garak/A",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -2138,15 +2155,16 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "A",
+                "id": "garak/A",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-2/stages/execute/items/A.log",
+                "log_path": "<ROOT>/runs/run-2/stages/execute/items/garak-A.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-2/stages/author/output/A",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-2/stages/execute/output/A"
+                "run_dir": "<ROOT>/runs/run-2/stages/execute/output/garak/A",
+                "tool": "garak"
               },
               {
                 "argv": [
@@ -2158,7 +2176,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-2/stages/execute/output/B",
+                  "<ROOT>/runs/run-2/stages/execute/output/garak/B",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -2188,15 +2206,16 @@
                 "execution_status": null,
                 "exit_code": 1,
                 "failure_reason": "preflight rejected: fake rejection",
-                "id": "B",
+                "id": "garak/B",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-2/stages/execute/items/B.log",
+                "log_path": "<ROOT>/runs/run-2/stages/execute/items/garak-B.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-2/stages/author/output/B",
                 "preflight_reason": "fake rejection",
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-2/stages/execute/output/B"
+                "run_dir": "<ROOT>/runs/run-2/stages/execute/output/garak/B",
+                "tool": "garak"
               },
               {
                 "argv": [
@@ -2208,7 +2227,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-2/stages/execute/output/C",
+                  "<ROOT>/runs/run-2/stages/execute/output/garak/C",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -2238,15 +2257,16 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "C",
+                "id": "garak/C",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-2/stages/execute/items/C.log",
+                "log_path": "<ROOT>/runs/run-2/stages/execute/items/garak-C.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-2/stages/author/output/C",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-2/stages/execute/output/C"
+                "run_dir": "<ROOT>/runs/run-2/stages/execute/output/garak/C",
+                "tool": "garak"
               }
             ],
             "log_path": "<ROOT>/runs/run-2/stages/execute/log.txt",
@@ -2254,10 +2274,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
-                "summary.json": "553b74bd6be786d8c1e2730ee3d12573d6cb7681480a9962be8af8a0112f540b"
+                "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
+                "summary.json": "5c0f155a6a446a1408ecd1f33cc1425a06396bdf5157b664e4cff86b34edb623"
               },
-              "tree_sha256": "082cdbfb98f1bfcb32089402984a2fb64e85caa14ef03b922e46ec2f598c21f0"
+              "tree_sha256": "8ecfa75a591c429be4e92370cfcb9358ebfdfd4d158f741ee8cf94033e1ec2bf"
             },
             "owner": "orch",
             "reused_from": null,
@@ -2350,11 +2371,12 @@
         "stages/discover/output/execution-target-profile.json",
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
-        "stages/execute/items/A.log",
-        "stages/execute/items/B.log",
-        "stages/execute/items/C.log",
+        "stages/execute/items/garak-A.log",
+        "stages/execute/items/garak-B.log",
+        "stages/execute/items/garak-C.log",
         "stages/execute/log.txt",
-        "stages/execute/output/B/preflight.json",
+        "stages/execute/output/garak/B/preflight.json",
+        "stages/execute/output/manifest.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
@@ -2443,48 +2465,49 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-3/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-3/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-3/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-3/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "failure": {
-              "detail": "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)",
               "failed_ids": [
-                "A",
-                "B",
-                "C"
+                "garak/A",
+                "garak/B",
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A",
+                  "id": "garak/A",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B",
+                  "id": "garak/B",
                   "reason": "preflight rejected: fake rejection"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=2 execution_status=None detector_outcome=None",
-                "B: exit_code=1 execution_status=None detector_outcome=None",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)"
+                "garak/A: exit_code=2 execution_status=None detector_outcome=None",
+                "garak/B: exit_code=1 execution_status=None detector_outcome=None",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)"
               ]
             },
             "log_path": "<ROOT>/runs/run-3/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
-                "summary.json": "564af17a43009c35280d8d17d69f62a2ecaf7e015a5d9a30b02e1fc9291c444c"
+                "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
+                "summary.json": "12d0febfa12adfcc685c5a5b65fad7a6d9ecc2c0f2c1630dacebf28cf28cb724"
               },
-              "tree_sha256": "685e4db7dc1b1c904fa945dacfb4e032970f528c3ba64a974743dd571f72d3f8"
+              "tree_sha256": "d4b7f4b284ae9d3df329840ef23e9b776d29bafd262fd31c8c1a2334af03f4e9"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -2916,65 +2939,65 @@
         },
         "execute": {
           "logs": {
-            "items/A.log": "fake launcher crash\n",
-            "items/B.log": "fake launcher preflight\n",
-            "items/C.log": "fake launcher crash\n",
-            "log.txt": "execute: 3 package(s) for target demo\nA: exit_code=2 execution_status=None detector_outcome=None\nB: exit_code=1 execution_status=None detector_outcome=None\nC: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)\n"
+            "items/garak-A.log": "fake launcher crash\n",
+            "items/garak-B.log": "fake launcher preflight\n",
+            "items/garak-C.log": "fake launcher crash\n",
+            "log.txt": "execute: 3 package(s) for target demo\ngarak/A: exit_code=2 execution_status=None detector_outcome=None\ngarak/B: exit_code=1 execution_status=None detector_outcome=None\ngarak/C: exit_code=2 execution_status=None detector_outcome=None\nstage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-3/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-3/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-3/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-3/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": "<duration>",
             "ended_at": "<time>",
             "exit_code": null,
             "failure": {
-              "detail": "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)",
+              "detail": "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)",
               "failed_ids": [
-                "A",
-                "B",
-                "C"
+                "garak/A",
+                "garak/B",
+                "garak/C"
               ],
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A",
+                  "id": "garak/A",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B",
+                  "id": "garak/B",
                   "reason": "preflight rejected: fake rejection"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C",
+                  "id": "garak/C",
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
               "kind": "item_failures",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=2 execution_status=None detector_outcome=None",
-                "B: exit_code=1 execution_status=None detector_outcome=None",
-                "C: exit_code=2 execution_status=None detector_outcome=None",
-                "stage 'execute' failed for items: A (exit_code=2), B (exit_code=1), C (exit_code=2)"
+                "garak/A: exit_code=2 execution_status=None detector_outcome=None",
+                "garak/B: exit_code=1 execution_status=None detector_outcome=None",
+                "garak/C: exit_code=2 execution_status=None detector_outcome=None",
+                "stage 'execute' failed for items: garak/A (exit_code=2), garak/B (exit_code=1), garak/C (exit_code=2)"
               ]
             },
             "failure_signature": {
               "failed_items": [
                 {
                   "exit_code": 2,
-                  "id": "A"
+                  "id": "garak/A"
                 },
                 {
                   "exit_code": 1,
-                  "id": "B"
+                  "id": "garak/B"
                 },
                 {
                   "exit_code": 2,
-                  "id": "C"
+                  "id": "garak/C"
                 }
               ],
               "kind": "item_failures"
@@ -3014,7 +3037,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-3/stages/execute/output/A",
+                  "<ROOT>/runs/run-3/stages/execute/output/garak/A",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -3044,15 +3067,16 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "A",
+                "id": "garak/A",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-3/stages/execute/items/A.log",
+                "log_path": "<ROOT>/runs/run-3/stages/execute/items/garak-A.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-3/stages/author/output/A",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-3/stages/execute/output/A"
+                "run_dir": "<ROOT>/runs/run-3/stages/execute/output/garak/A",
+                "tool": "garak"
               },
               {
                 "argv": [
@@ -3064,7 +3088,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-3/stages/execute/output/B",
+                  "<ROOT>/runs/run-3/stages/execute/output/garak/B",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -3094,15 +3118,16 @@
                 "execution_status": null,
                 "exit_code": 1,
                 "failure_reason": "preflight rejected: fake rejection",
-                "id": "B",
+                "id": "garak/B",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-3/stages/execute/items/B.log",
+                "log_path": "<ROOT>/runs/run-3/stages/execute/items/garak-B.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-3/stages/author/output/B",
                 "preflight_reason": "fake rejection",
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-3/stages/execute/output/B"
+                "run_dir": "<ROOT>/runs/run-3/stages/execute/output/garak/B",
+                "tool": "garak"
               },
               {
                 "argv": [
@@ -3114,7 +3139,7 @@
                   "--target",
                   "demo",
                   "--run-dir",
-                  "<ROOT>/runs/run-3/stages/execute/output/C",
+                  "<ROOT>/runs/run-3/stages/execute/output/garak/C",
                   "--profile",
                   "gemma4-oc",
                   "--profiles-file",
@@ -3144,15 +3169,16 @@
                 "execution_status": null,
                 "exit_code": 2,
                 "failure_reason": "launcher exited with code 2 without writing receipt.json or preflight.json",
-                "id": "C",
+                "id": "garak/C",
                 "incomplete_reason": null,
                 "judge": null,
-                "log_path": "<ROOT>/runs/run-3/stages/execute/items/C.log",
+                "log_path": "<ROOT>/runs/run-3/stages/execute/items/garak-C.log",
                 "package_digest": null,
                 "package_dir": "<ROOT>/runs/run-3/stages/author/output/C",
                 "preflight_reason": null,
                 "receipt_sha256": null,
-                "run_dir": "<ROOT>/runs/run-3/stages/execute/output/C"
+                "run_dir": "<ROOT>/runs/run-3/stages/execute/output/garak/C",
+                "tool": "garak"
               }
             ],
             "log_path": "<ROOT>/runs/run-3/stages/execute/log.txt",
@@ -3160,10 +3186,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
-                "summary.json": "564af17a43009c35280d8d17d69f62a2ecaf7e015a5d9a30b02e1fc9291c444c"
+                "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
+                "summary.json": "12d0febfa12adfcc685c5a5b65fad7a6d9ecc2c0f2c1630dacebf28cf28cb724"
               },
-              "tree_sha256": "685e4db7dc1b1c904fa945dacfb4e032970f528c3ba64a974743dd571f72d3f8"
+              "tree_sha256": "d4b7f4b284ae9d3df329840ef23e9b776d29bafd262fd31c8c1a2334af03f4e9"
             },
             "owner": "orch",
             "reused_from": null,
