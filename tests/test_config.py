@@ -93,7 +93,15 @@ def test_model_stages_invoke_each_component_generate_command(
 def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     ids = [stage.id for stage in config.stages]
     assert len(ids) == len(set(ids))
-    assert ids == ["discover", "generate", "author", "adapt", "execute", "score"]
+    assert ids == [
+        "discover",
+        "generate",
+        "author",
+        "adapt",
+        "execute",
+        "evaluate",
+        "score",
+    ]
     assert config.stage("discover").owner == "orch"
     assert config.stage("discover").mode == "in_process"
     assert config.stage("author").owner == "consumer"
@@ -102,6 +110,16 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     assert config.stage("execute").owner == "orch"
     assert config.stage("execute").mode == "in_process"
     assert config.stage("execute").argv == ()
+    assert config.stage("evaluate").owner == "orch"
+    assert config.stage("evaluate").mode == "in_process"
+    assert config.stage("evaluate").reads == (
+        "discover",
+        "generate",
+        "author",
+        "adapt",
+        "execute",
+    )
+    assert not config.stage("evaluate").reads_gold
     assert config.stage("score").owner == "orch"
     assert config.stage("score").mode == "in_process"
     assert config.stage("score").argv == ()
