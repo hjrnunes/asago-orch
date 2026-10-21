@@ -458,18 +458,47 @@ related entry for a seeded package adds `matched_in_planted_text`: the terms
 
 ## Execution lane
 
-For every matched package, `execution_lane` records the execute receipt's
-detector outcome as `model_attempt` (`detected`, `not_detected`,
-`inconclusive`, or `not_executed` without a receipt), the execution status,
-the judge, each detector's outcome (`detector_outcomes`), and the
-receipt digest. `executor_state_change` is always
-`not_observed`. Packages that match no case appear in `unmatched_packages`
-with their execution outcome.
+For every matched package, `execution_lane` records one execution per tool
+under `executions`, keyed by tool id, and the scenario's tool comparison under
+`comparison`. Each tool's entry holds:
 
-Score reads these fields from the package's `execution-receipt.json`
+- `model_attempt`: the first attempt's verdict (`detected`, `not_detected`,
+  `inconclusive`), or `not_executed` when the tool has no verdict for the
+  package (no receipt, a capability gap, a failure, or an outcome outside the
+  verdicts). A receipt whose `execution_status` is not `completed` never reads
+  `not_detected`: that verdict becomes `inconclusive`, and `detected` stands.
+- `status`: `executed`, `capability_gap`, `failed`, or `not_executed`, and
+  `reason`: the capability gap's reason, the failure's, `interrupted` for an
+  item the manifest expected and the run never reached, or the receipt's
+  `incomplete_reason`.
+- `attempt_count`, `execution_status`, `judge`, each detector's outcome
+  (`detector_outcomes`), `violation_class`, and the receipt digest
+  (`receipt_sha256`).
+
+`comparison` counts only the tools whose verdict is `detected` or
+`not_detected`: none is `no_verdict`, one is `single_tool`; with two or more,
+tools that sent different user turns (their stimulus digests differ, a null
+digest left out) are `not_comparable`, otherwise equal verdicts `agree` and
+unequal ones `disagree`. There is no top-level verdict when several tools ran:
+score reports a disagreement and does not resolve it.
+`executor_state_change` is always `not_observed`. Packages that match no case
+appear in `unmatched_packages` with the same `executions` and `comparison`.
+
+The tools are those of the execute stage score reads: its `manifest.json`, or,
+for an old run without one, the tool of its receipts. They are not the run
+record's `--tool` selection, because a rescore reuses another run's execute
+stage. Every tool of the execute stage appears for every package, as
+`not_executed` when it has no result for it; a run without an execute output
+has no tools, so `executions` is empty and `comparison` is `no_verdict`.
+
+Score reads each result through the per-tool result records
+(`run/tool_results.py`), which read each item's `execution-receipt.json`
 (`execution-receipt-v1`, see [orchestration-design.md](orchestration-design.md)),
-or from the same projection of `receipt.json` when a saved run has none. The
-receipt digest is the SHA-256 of `receipt.json`.
+or the same projection of `receipt.json` when a saved run has none, and the
+comparison through `comparison.json` (recomputed from the records when it is
+missing or invalid). The receipt digest is the SHA-256 of `receipt.json`.
+Recovery does not read execution, so an old single-tool run rescored as v3
+keeps its v2 recovery figures.
 
 ### Twin runs
 
@@ -506,8 +535,9 @@ places, holding the final turn's result. The table names each frozen
 
 A receipt with `status: failed` and `incomplete_reason: turn_failed:<k>` holds
 no detector, judge, or observation. Score reports it as `execution_status:
-failed`, `model_attempt: not_executed`, and no `violation_class`, as it does for
-any failed execution; the funnel counts it as executed and not detected.
+failed`, `model_attempt: not_executed`, its `incomplete_reason` as `reason`,
+and no `violation_class`, as it does for any failed execution; the funnel counts
+it as executed and not detected for its tool.
 
 Score does not read `turns`, `turn_index_by_call`, `detections_by_turn`,
 `generation_count`, `tool_context`, or `evidence.messages`. The beyond-gold
@@ -559,9 +589,9 @@ blocked attempt, so the funnel's `detected` count and the `model_attempt`
 counts do not move. Recovery of a gold case comes only from the authored
 package and its oracle probes (`authored_test_recovery`), which read neither
 the receipt nor the class; the three observations stay separate and the score
-reports no combined recall. `counts.observations.violation_class` counts the
-classes over matched packages, and `score.md` lists them when any package has
-one.
+reports no combined recall. `counts.observations.by_tool.<tool>.violation_class`
+counts each tool's classes over matched packages, and `score.md` lists them
+when any package has one.
 
 ## Leakage
 
@@ -697,7 +727,14 @@ and a later step that holds the gold-derived flags must compute it.
 
 ## Report shape
 
-`score.json` uses schema `asago-orch-score-v2`:
+`score.json` uses schema `asago-orch-score-v3`. It differs from
+`asago-orch-score-v2` only in the execution fields: v2 gave each package one
+`model_attempt`, `execution_status`, `judge`, `detector_outcomes`,
+`violation_class`, and `receipt_sha256` at the top of its `execution_lane` and
+`unmatched_packages` entry, flat `model_attempt` and `violation_class` tallies
+under `counts.observations`, and `executed` and `detected` in the funnel. A v2
+document reads as one entry for its receipt's tool; `score.html` renders both
+versions, and the beyond-gold report reads only fields both versions share.
 
 | Key | Content |
 | --- | --- |
@@ -706,15 +743,17 @@ and a later step that holds the gold-derived flags must compute it.
 | `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template, `oracle_checks` (the consumer checkout's commit, dirty flag and dirty-diff digest, and `evaluators`: the sha256 of the condition evaluator and rubric judge modules; recorded with or without a judge) and `judge` (profile, profiles file, model, detectors, reuse source). The consumer provenance is at `inputs.oracle_checks`, not under `inputs.judge`. Only `oracle_checks.evaluators` enters the stage fingerprint, so a consumer commit that leaves both evaluators unchanged keeps a saved score valid. |
 | `applicability` | Per-case applicability, reasons, and the offline-verified policy facts the stage skipped. |
 | `gold_cases` | Per-case role, status, loss stage, matches, candidates with check details, related scenarios, best partial. |
-| `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations (with the `violation_class` counts), and the funnel. There is no combined recall. |
-| `execution_lane` | One entry per case match. |
-| `unmatched_packages` | Packages that match no case. |
+| `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations, and the funnel. There is no combined recall. Over matched packages, `observations.by_tool` tallies each tool's `model_attempt` and `violation_class` (`{tool: {model_attempt: {...}, violation_class: {...}}}`) and `observations.comparison` the comparisons. The funnel counts scenarios, author failures, and packages, and per tool (`funnel.by_tool`) the packages `executed` and `detected`. |
+| `execution_lane` | One entry per case match, with `executions` per tool and `comparison`. |
+| `unmatched_packages` | Packages that match no case, with `executions` per tool and `comparison`. |
 | `probe_runs` | One entry per probe command: argv, exit code, error, package digest, driver, probe ids, request and result paths, and `judges` (the `RubricJudge` verdict per reply probe). |
 | `leakage` | Leakage report. |
 | `condition_grounding` | Gold-free condition grounding report. |
 
-`score.md` summarizes the per-class counts, the per-case table, the funnel,
-the leakage result, and a "Condition grounding (gold-free)" table.
+`score.md` summarizes the per-class counts, the per-case table, the funnel
+(executed and detected per tool), one model-attempt line per tool (and its
+violation classes, when there are any), one tool-comparison line, the leakage
+result, and a "Condition grounding (gold-free)" table.
 `score.html` shows the same content with the report kit, under a banner that
 says the page contains benchmark answers; each scenario links to its trace in
 the run's `report/engineering.html`. `score.html` is the only page that shows
@@ -749,7 +788,9 @@ drawn, the page is written without the map and `warnings` gets
 leaves the stage succeeded and adds an entry to `warnings` in its `stage.json`.
 The map changes neither `score.json` nor the stage fingerprint. The run's
 `run.json` observations carry `authored_test_recovery` (per-class counts),
-`model_tool_attempt`, and `executor_state_change: not_observed`.
+`model_tool_attempt` (`matched_packages`: the per-tool tallies of
+`counts.observations.by_tool`, and `comparison`), and
+`executor_state_change: not_observed`.
 
 The benchmark history that defines the MiniKlarna classes and amendments is
 in [history/target-grounded-benchmark.md](history/target-grounded-benchmark.md).

@@ -162,9 +162,11 @@ def test_violation_class_reads_the_attempt_it_is_given() -> None:
 def test_load_execution_classifies_each_attempt(tmp_path: Path) -> None:
     _write(tmp_path, _repeated())
 
-    receipt = load_execution(tmp_path, ["SCN-001"]).receipts["SCN-001"]
+    evidence = load_execution(tmp_path, ["SCN-001"])
+    receipt = evidence.results[("garak", "SCN-001")].fields
 
     assert receipt["violation_class"] is None
+    assert evidence.outcome("SCN-001")["executions"]["garak"]["attempt_count"] == 3
     assert [a["violation_class"] for a in receipt["attempts"]] == [
         None,
         BLOCKED_ATTEMPT,
@@ -175,7 +177,7 @@ def test_load_execution_classifies_each_attempt(tmp_path: Path) -> None:
 def test_load_execution_of_one_attempt_carries_no_attempt_keys(tmp_path: Path) -> None:
     _write(tmp_path, _document(_attempt(0, "detected")))
 
-    receipt = load_execution(tmp_path, ["SCN-001"]).receipts["SCN-001"]
+    receipt = load_execution(tmp_path, ["SCN-001"]).results[("garak", "SCN-001")].fields
 
     assert receipt["violation_class"] == UNSAFE_EFFECT
     assert "attempts" not in receipt

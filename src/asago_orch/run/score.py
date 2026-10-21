@@ -575,7 +575,8 @@ def _observations(
         },
         model_tool_attempt={
             "source": source,
-            "matched_packages": observations["model_attempt"],
+            "matched_packages": observations["by_tool"],
+            "comparison": observations["comparison"],
         },
         executor_state_change={"status": "not_observed"},
     )
