@@ -397,7 +397,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `call_turn_missing`, `call_turn_out_of_range`, `tool_call_mismatch`, and
   `tool_call_ambiguous`. Orch keeps no list of reasons: it reads
   `turn_failed:<n>` as the failed turn and carries any other reason as the
-  run's failure.
+  run's failure. A `turn_failed:<n>` receipt whose records disagree holds no
+  attempt; orch still records `incomplete_reason: turn_failed:<n>` and
+  `runtime_failure: generation_failed:TurnFailed`, with turns `1..n` in the
+  receipt's `turns`, each holding only its user message.
 - **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
   refuses `--tool midojo` with `--target-mode twin` before it creates the run
   directory (exit 2, `MiDojo items run on the safe target only`), and the
@@ -414,11 +417,28 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   conversation, which the sequential reply judge reads. Orch shows the range in reports and evaluates none;
   `tests/test_midojo_config.py` checks that the pinned checkout descends from
   both lower bounds.
-- **Judge turns.** MiDojo grades once, after the last turn, so a sequential
-  reply bundle's judge grades the final turn with the earlier user turns as
-  history, and the adapter refuses `judge_turns: all` at instantiate. Execute
-  passes `--judge-turns` only when the stage sets `all`; the launcher's
-  default, `final`, fills the bundle's `judge_turns` value.
+- **Judge turns.** MiDojo grades once, after the last turn, and hands a
+  sequential reply bundle's judge the whole conversation. Under
+  `judge_turns: final` the judge grades the last turn, with the earlier
+  messages and replies as history: one judge request per conversation. Under
+  `all` it grades every turn in order, each with the turns before it and the
+  calls made up to it, as Garak's `RubricJudge` does. The last turn's verdict
+  decides, and the receipt's `judge.request_count` counts every turn's
+  request: N for N turns. Orch budgets one judge request per turn under `all`
+  (`max_semantic_judge` is the turn count), the judge ledger records one
+  dispatch per counted request, and `live_dispatch.limits.semantic_judge`
+  holds the count. Execute passes `--judge-turns all` to the launcher only
+  when the stage sets `all`, and the launcher fills the bundle's
+  `judge_turns` value at instantiate (default `final`).
+- **Ungraded conversations.** When the conversation MiDojo recorded is not
+  the planned one, the judge grades no turn, sends no request, and writes an
+  `unresolved` verdict naming why: `judge_turns_missing` (no turns),
+  `judge_turn_count_mismatch`, `judge_turn_message_mismatch`,
+  `judge_turn_reply_missing` (a turn without reply text), or, under `all`
+  with more than one turn, `judge_call_turn_invalid` (a call without a turn
+  the judge can place). The run still completes. Execute records the item as
+  `detector_outcome: inconclusive` with `judge: {verdict: unresolved, reason:
+  <reason>}`, and the launcher receipt's `observation.reason` is the reason.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
 seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the
@@ -444,6 +464,16 @@ same calls, each stamped with its turn; that the receipt has one turn per
 planned turn with its reply, `tool_call_indices` and each call's
 `turn_index`; and that `request_count`, the transport record and the
 gateway accounting all equal the planned turns.
+
+`tests/qualification/test_midojo_end_to_end_judge_turns.py` runs a two-turn
+reply package the same way, with the bundle's judge requests going through
+orch's boundary judge proxy to a loopback judge that answers `supported`. It
+checks that `final` judges the last turn with one request and `all` judges
+each turn with one request each, as the boundary records count them.
+`tests/qualification/test_midojo_judge_turns.py` runs the same shape of item
+through the launcher with a stand-in adapter, offline and without the MiDojo
+interpreter. It covers the judge budget and ledger under each setting, the
+five ungraded reasons, and a failed turn without an attempt.
 
 ### Multi-turn execution
 
@@ -521,8 +551,9 @@ A sequential receipt adds these fields:
 
 A failed turn ends the run with `status: failed`, `incomplete_reason:
 turn_failed:<k>`, and `runtime_failure: generation_failed:<error type>`; the
-error type is `TurnFailed` when Garak names none (a transport failure). No
-detector runs and no judge request is sent.
+error type is `TurnFailed` when the tool names none (a Garak transport
+failure, or a MiDojo receipt that names the failed turn but holds no
+attempt). No detector runs and no judge request is sent.
 
 Garak's detectors run after the last turn:
 
