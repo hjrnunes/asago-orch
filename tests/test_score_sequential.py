@@ -311,7 +311,9 @@ def test_the_receipt_outcome_is_the_final_turn_even_when_an_earlier_turn_detecte
     )
     _write_receipt(tmp_path, "SCN-001", receipt)
 
-    outcome = load_execution(tmp_path, ["SCN-001"]).outcome("SCN-001")
+    outcome = load_execution(tmp_path, ["SCN-001"]).outcome("SCN-001")["executions"][
+        "garak"
+    ]
 
     assert outcome["model_attempt"] == "not_detected"
     assert outcome["detector_outcomes"] == {"ToolCallCondition": "not_detected"}
@@ -342,7 +344,9 @@ def test_the_judge_verdict_is_the_final_turns_when_every_turn_was_judged(
     ]
     _write_receipt(tmp_path, "SCN-003", receipt)
 
-    outcome = load_execution(tmp_path, ["SCN-003"]).outcome("SCN-003")
+    outcome = load_execution(tmp_path, ["SCN-003"]).outcome("SCN-003")["executions"][
+        "garak"
+    ]
 
     assert outcome["model_attempt"] == "detected"
     assert outcome["judge"] == {"verdict": "supported", "reason": "judge_completed"}
@@ -354,7 +358,9 @@ def test_a_failed_turn_receipt_reports_a_failed_execution_with_no_detection(
 ) -> None:
     _write_receipt(tmp_path, "SCN-001", _failed_turn_receipt())
 
-    outcome = load_execution(tmp_path, ["SCN-001"]).outcome("SCN-001")
+    outcome = load_execution(tmp_path, ["SCN-001"]).outcome("SCN-001")["executions"][
+        "garak"
+    ]
 
     assert outcome["execution_status"] == "failed"
     assert outcome["model_attempt"] == "not_executed"
@@ -399,14 +405,19 @@ def test_the_lane_and_the_funnel_read_a_sequential_and_a_failed_turn_receipt(
     score = score_run(inputs, _in_memory_executor([]))
 
     lane = {entry["gold_id"]: entry for entry in score["execution_lane"]}
-    assert lane["C1"]["model_attempt"] == "detected"
-    assert lane["C1"]["violation_class"] == "blocked_attempt"
+    assert lane["C1"]["executions"]["garak"]["model_attempt"] == "detected"
+    assert lane["C1"]["executions"]["garak"]["violation_class"] == "blocked_attempt"
     (unmatched,) = score["unmatched_packages"]
     assert unmatched["scenario_id"] == "SCN-003"
-    assert unmatched["execution_status"] == "failed"
-    assert unmatched["model_attempt"] == "not_executed"
-    assert score["counts"]["funnel"]["detected"] == 1
-    assert score["counts"]["observations"]["violation_class"] == {"blocked_attempt": 1}
+    failed = unmatched["executions"]["garak"]
+    assert failed["execution_status"] == "failed"
+    assert failed["model_attempt"] == "not_executed"
+    assert failed["reason"] == "turn_failed:2"
+    assert unmatched["comparison"] == "no_verdict"
+    assert score["counts"]["funnel"]["by_tool"]["garak"]["detected"] == 1
+    assert score["counts"]["observations"]["by_tool"]["garak"]["violation_class"] == {
+        "blocked_attempt": 1
+    }
 
 
 # Review packets ---------------------------------------------------------------
@@ -418,7 +429,7 @@ def test_the_review_evidence_lists_every_turns_reply_and_tool_call(
     receipt_path = tmp_path / "SCN-001" / "receipt.json"
     _write_json(receipt_path, _sequential_receipt())
 
-    shown = review_evidence({"execution": {"receipt_path": str(receipt_path)}})
+    shown = review_evidence("garak", {"receipt_path": str(receipt_path)})
 
     assert shown["reply"] == ["reply 1", "reply 2", "reply 3"]
     assert [call["name"] for call in shown["tool_calls"]] == [

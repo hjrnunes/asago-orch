@@ -66,7 +66,7 @@ def test_shipped_config_declares_the_garak_adapter() -> None:
 
     garak = shipped.tools["garak"]
     assert garak.adapter == "asago-bundle-garak"
-    assert shipped.default_tools == ("garak",)
+    assert shipped.default_tools == ("garak", "midojo")
 
 
 def test_shipped_config_names_each_tools_entry_module() -> None:

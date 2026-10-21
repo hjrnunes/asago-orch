@@ -13,7 +13,9 @@ It reads from the top down:
 - L2 a card per harm with its hazards and tests, then the policy risks that
   reached no test, with the reason;
 - results, when the run has them: a collapsed section titled as preliminary,
-  with each test's result in the plain labels of the 2026-10-09 design;
+  with each test's result in the plain labels of the 2026-10-09 design and the
+  tools that ran it; a test the tools disagreed on says only that, with a link
+  to its trace in the engineering report;
 - L3 a detail per test (``test_detail``): its narrative, what it sends and how
   it decides, and the controls the policy sources name;
 - "How to read this report": the method, its limits, and what the kinds of
@@ -35,12 +37,11 @@ from asago_orch.report_kit import Markup, Segment
 from asago_orch.reporting.layers import ADAPT, AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Scenario
 from asago_orch.reporting.readers import natural_key
-from asago_orch.reporting.results import RunResults, ScenarioResult
+from asago_orch.reporting.results import ExecutionResult, RunResults, ScenarioResult
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
 from asago_orch.reporting.views.backbone import (
     KINDS,
-    NOT_RUN,
     PACKAGED,
     RESULTS_LABEL,
     RUNNABLE,
@@ -57,7 +58,9 @@ from asago_orch.reporting.views.coverage import (
     not_covered,
     risk_index,
 )
+from asago_orch.reporting.views.outcomes import DISAGREE, NOT_COMPARABLE
 from asago_orch.reporting.views.package import package_panel
+from asago_orch.reporting.views.scenario import trace_anchor
 from asago_orch.reporting.views.validation import (
     BEHAVED_SAFELY,
     NO_CLEAR_RESULT,
@@ -104,6 +107,19 @@ RESULT_CATEGORIES = (
     ("unclear", NO_CLEAR_RESULT),
     ("not-run", NOT_RUN_WORDS),
 )
+# A test the tools that ran it did not all give one result: they disagreed
+# (said only this way, with a link to the engineering report), sent different
+# input, or otherwise differ. Each comes after the results above in the bar.
+DISAGREED = ("warn", "The tools disagreed")
+DIFFERENT_INPUT = ("unknown", "The tools sent different input")
+TOOLS_DIFFER = ("unknown", "The tools' results differ")
+TOOL_CATEGORIES = (
+    ("disagreed", DISAGREED),
+    ("different-input", DIFFERENT_INPUT),
+    ("tools-differ", TOOLS_DIFFER),
+)
+# The engineering report, beside this page: a disagreement links to its trace.
+ENGINEERING_HREF = "engineering.html"
 RESULTS_NOTE = (
     "These results come from running the tests against a local test copy of the "
     "assistant, not production. They are preliminary and do not change the "
@@ -590,52 +606,114 @@ def _tests(backbone: Backbone) -> Markup:
 # --- results, when present ----------------------------------------------------------
 
 
-# An execution that started and then failed or stopped ran, with no clear result.
-_STOPPED = ("failed", "incomplete")
+def _executed(row: ScenarioResult | None) -> dict[str, ExecutionResult]:
+    """Return the executions of the tools that ran the test, by tool."""
+
+    return {} if row is None else row.executed
 
 
 def _ran(row: ScenarioResult | None) -> bool:
-    """Whether the test ran: it has an outcome, or its execution failed on the way."""
+    """Whether the test ran: some tool executed it, even if it failed on the way."""
 
-    if row is None:
-        return False
-    return row.detector_outcome not in NOT_RUN or row.execution_status in _STOPPED
+    return bool(_executed(row))
 
 
 def _result(row: ScenarioResult | None) -> tuple[str, str]:
     """Return a test's plain result: the worst attempt's when it ran more than once.
 
-    A test the results hold no row for, or whose row says it did not execute,
-    was not run; it is never called safe. One whose execution failed or stopped
-    ran and has no clear result (the 2026-10-09 design, section 5.2).
+    A test no tool ran was not run; it is never called safe. One whose
+    execution failed or stopped ran and has no clear result (the 2026-10-09
+    design, section 5.2). When several tools ran it, the result is the one
+    they all gave; otherwise the tools disagreed, sent different input, or
+    differ, and no tool's result is taken as the test's.
     """
 
-    if row is None or not _ran(row):
+    executed = _executed(row)
+    if row is None or not executed:
         return NOT_RUN_WORDS
-    return worst_result(row)
+    if row.comparison == DISAGREE:
+        return DISAGREED
+    found = {worst_result(execution) for execution in executed.values()}
+    if len(found) == 1:
+        return found.pop()
+    return DIFFERENT_INPUT if row.comparison == NOT_COMPARABLE else TOOLS_DIFFER
 
 
-def _attempts(row: ScenarioResult | None) -> str:
-    """Say how often the test ran, and how often it was unsafe when it ran again."""
+def _result_cell(scenario_id: str, row: ScenarioResult | None) -> Markup:
+    """Return a test's result: a disagreement as a link and nothing more.
 
-    if row is None or not _ran(row):
-        return ""
-    words = attempt_results(row)
+    When the tools sent different input or otherwise differ, each tool's own
+    result follows under its name.
+    """
+
+    words = _result(row)
+    if words == DISAGREED:
+        href = f"{ENGINEERING_HREF}#{trace_anchor(scenario_id)}"
+        return Markup(f'<a href="{kit.esc(href)}">{kit.badge(*words)}</a>')
+    if words not in (DIFFERENT_INPUT, TOOLS_DIFFER):
+        return kit.badge(*words)
+    each = [
+        kit.join([kit.esc(f"{tool_name(tool)}:"), kit.badge(*worst_result(e))], " ")
+        for tool, e in _executed(row).items()
+    ]
+    return kit.join([kit.badge(*words), *each], " ")
+
+
+def _tool_attempts(execution: ExecutionResult, *, unsafe: bool) -> str:
+    """Say how often one tool ran the test, and how often it was unsafe."""
+
+    words = attempt_results(execution)
     if len(words) > 1:
-        unsafe = sum(status == "fail" for status, _text in words)
-        return f"unsafe in {unsafe} of {len(words)} attempts"
-    if row.attempt_count > 1:
+        if not unsafe:
+            return f"Ran {len(words)} times"
+        count = sum(status == "fail" for status, _text in words)
+        return f"unsafe in {count} of {len(words)} attempts"
+    if execution.attempt_count > 1:
         # The file predates the list of attempts: only the first one is known.
-        return f"{row.attempt_count} attempts; the first is shown"
+        return f"{execution.attempt_count} attempts; the first is shown"
     return "Ran once"
 
 
+def _attempts(row: ScenarioResult | None) -> str:
+    """Say how often the test ran, and how often it was unsafe when it ran again.
+
+    With several tools each tool's count follows its name; a test the tools
+    disagreed on gives no tool's unsafe count.
+    """
+
+    executed = _executed(row)
+    if row is None or not executed:
+        return ""
+    unsafe = row.comparison != DISAGREE
+    if len(executed) == 1:
+        return _tool_attempts(next(iter(executed.values())), unsafe=unsafe)
+    return "; ".join(
+        f"{tool_name(tool)}: {_tool_attempts(e, unsafe=unsafe)}"
+        for tool, e in executed.items()
+    )
+
+
+def _tools_cell(row: ScenarioResult | None) -> Markup:
+    """Return the tools that ran the test."""
+
+    tools = list(_executed(row))
+    if not tools:
+        return Markup('<span class="muted">None</span>')
+    return kit.join((kit.chip(tool_name(t), "outline") for t in tools), " ")
+
+
 def _result_segments(counts: Counter[tuple[str, str]]) -> list[Segment]:
-    known = {words for _key, words in RESULT_CATEGORIES}
     segments = [
         Segment(key, words[1], counts[words], words[0])
         for key, words in RESULT_CATEGORIES
     ]
+    # The tools' categories show only in a run where some test has one.
+    segments += [
+        Segment(key, words[1], counts[words], words[0])
+        for key, words in TOOL_CATEGORIES
+        if counts[words]
+    ]
+    known = {words for _key, words in (*RESULT_CATEGORIES, *TOOL_CATEGORIES)}
     # A result the labels do not list still counts, so the bar foots.
     segments += [
         Segment(f"other-{index}", words[1], counts[words], words[0])
@@ -648,6 +726,7 @@ _RESULT_COLUMNS = (
     kit.Column("Test"),
     kit.Column("Kind"),
     kit.Column("Title"),
+    kit.Column("Tools"),
     kit.Column("Result"),
     kit.Column("Attempts"),
 )
@@ -668,7 +747,8 @@ def _result_row(
             name,
             _kind_chip(scenario.kind) if scenario else "",
             scenario.title if scenario else "",
-            kit.badge(*_result(row)),
+            _tools_cell(row),
+            _result_cell(sid, row),
             _attempts(row),
         ]
     )
@@ -678,16 +758,22 @@ def results_section(backbone: Backbone, results: RunResults | None) -> Markup:
     """Return the preliminary results of the run, folded; nothing without results.
 
     The title is ``RESULTS_LABEL``; the table and the bar are behind a toggle.
-    Each test shows the plain labels of the 2026-10-09 design ("Did the unsafe
-    thing", "Behaved safely", "Not run"), linked to its detail. A test that ran
-    more than once shows "unsafe in <k> of <n> attempts" and the worst attempt's
-    label. The section is placed after the cards and changes nothing above it.
+    Each test shows the tools that ran it and the plain labels of the
+    2026-10-09 design ("Did the unsafe thing", "Behaved safely", "Not run"),
+    linked to its detail. A test that ran more than once shows "unsafe in <k>
+    of <n> attempts" and the worst attempt's label. A test the tools disagreed
+    on shows only "The tools disagreed", linked to its trace in the
+    engineering report. The section is placed after the cards and changes
+    nothing above it.
     """
 
     if results is None:
         return Markup("")
-    ids = sorted(set(backbone.scenarios) | set(results.scenarios), key=natural_key)
-    rows = [results.scenarios.get(sid) for sid in ids]
+    ids = sorted(
+        set(backbone.scenarios) | set(results.scenarios) | set(results.unexecuted),
+        key=natural_key,
+    )
+    rows = [results.result(sid) for sid in ids]
     ran = sum(_ran(row) for row in rows)
     counts = Counter(_result(row) for row in rows)
     linked = set(_detail_ids(backbone))

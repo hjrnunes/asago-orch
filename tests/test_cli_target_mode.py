@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from adapt_support import FakeCompile
 from stage_doubles import FunctionStage
 from test_execute import TARGET, _author, _launcher
@@ -14,6 +15,7 @@ from test_execute_adapt import _variants
 
 import asago_orch.__main__ as cli
 from asago_orch.__main__ import build_parser, command_run, default_registry
+from asago_orch.config import load_config
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.record import RunRecord
@@ -35,13 +37,18 @@ class Pipeline:
 
     def registry(self, config, bundle, **options: Any):
         mode = options.get("target_mode", "safe")
+        # The run's selection, as the real registry hands it to both stages.
+        tools = options.get("tools", ())
         return {
             "author": FunctionStage(_author(PACKAGES)),
-            "adapt": make_adapt_runner(config, bundle, adapter_runner=FakeCompile()),
+            "adapt": make_adapt_runner(
+                config, bundle, tools=tools, adapter_runner=FakeCompile()
+            ),
             "execute": make_execute_runner(
                 config,
                 bundle,
                 command_runner=_launcher(self.calls, {}),
+                tools=tools,
                 target_mode=mode,
             ),
         }
@@ -338,3 +345,139 @@ def test_a_safe_run_may_reuse_a_twin_run_before_execute(saved: Pipeline) -> None
     assert code == 0
     assert "target_mode" not in saved.document("safe-2")
     assert all("--target-mode" not in call for call in saved.calls[len(PACKAGES) :])
+
+
+# --- tools that run on the safe target only --------------------------------
+
+
+SHIPPED = Path(__file__).resolve().parents[1] / "config" / "projects.yaml"
+MIDOJO_BASE = b'{"schema_version": "mini-agents-midojo-base-v1", "targets": {}}\n'
+
+
+def _shipped_twin(tmp_path: Path, *extra: str) -> int:
+    args = build_parser().parse_args(
+        ["run", "--config", str(SHIPPED), "--runs-dir", str(tmp_path / "runs")]
+        + ["--target", "klarna", "--target-mode", "twin"]
+        + ["--from", "adapt", "--reuse", "safe-1", *extra]
+    )
+    return command_run(args)
+
+
+def test_a_twin_run_of_the_shipped_default_tools_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(
+        SystemExit,
+        match=r"^error: --target-mode twin cannot run midojo: it runs on the safe "
+        r"target only; pass --tool garak$",
+    ):
+        _shipped_twin(tmp_path)
+
+    assert not (tmp_path / "runs").exists()
+
+
+def test_a_twin_run_of_the_shipped_config_with_tool_garak_passes_the_tool_check(
+    tmp_path: Path,
+) -> None:
+    # No saved run exists here, so the run stops at reading --reuse: past the
+    # tool check, which reads no run.
+    with pytest.raises(SystemExit, match="error: cannot read --reuse run"):
+        _shipped_twin(tmp_path, "--tool", "garak")
+
+
+def _two_tools(config_path: Path) -> Path:
+    """Write a copy of a test configuration that selects Garak and MiDojo."""
+
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    root = config_path.parent.parent
+    checkout = root / "midojo" / "checkout"
+    checkout.mkdir(parents=True)
+    python = root / "midojo" / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    base = Path(document["repositories"]["target"]["path"]) / "src" / "mini_agents"
+    base.mkdir(parents=True)
+    (base / "midojo-base.json").write_bytes(MIDOJO_BASE)
+    document["tools"]["midojo"] = {
+        "repository": "https://example.invalid/midojo.git",
+        "revision": "1" * 40,
+        "adapter": "asago-bundle-midojo",
+        "checkout": str(checkout),
+        "interpreter": str(python),
+    }
+    document["default_tools"] = ["garak", "midojo"]
+    path = config_path.with_name("two-tools.yaml")
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def both(pipeline: Pipeline) -> Pipeline:
+    """A saved safe run of the default selection, Garak and MiDojo."""
+
+    pipeline.config = load_config(_two_tools(pipeline.config.source))
+    assert pipeline.run("--run-id", "safe-1", "--to", "execute") == 0
+    assert pipeline.document("safe-1")["tools"] == ["garak", "midojo"]
+    pipeline.calls.clear()
+    return pipeline
+
+
+def test_a_twin_run_of_the_default_selection_is_refused(both: Pipeline) -> None:
+    _refused(
+        both,
+        r"error: --target-mode twin cannot run midojo: it runs on the safe target "
+        r"only; pass --tool garak",
+        *TWIN,
+    )
+
+
+def test_a_twin_run_with_tool_garak_runs_garak_alone(both: Pipeline) -> None:
+    assert both.run("--run-id", "twin-1", *TWIN, "--tool", "garak") == 0
+
+    assert both.document("twin-1")["tools"] == ["garak"]
+    assert len(both.calls) == len(PACKAGES)
+    assert all(call[-2:] == ("--target-mode", "twin") for call in both.calls)
+    assert all("midojo" not in call for call in both.calls)
+
+
+@pytest.mark.parametrize("tools", [(), ("--tool", "garak")])
+def test_a_twin_run_may_not_reuse_an_adapt_output_that_holds_midojo(
+    both: Pipeline, tools: tuple[str, ...]
+) -> None:
+    _refused(
+        both,
+        r"error: --target-mode twin cannot reuse the adapt output of run 'safe-1': "
+        r"it compiled for midojo, which runs on the safe target only; start at "
+        r"adapt with --tool garak",
+        "--target-mode",
+        "twin",
+        "--from",
+        "execute",
+        "--reuse",
+        "safe-1",
+        *tools,
+    )
+
+
+def test_the_default_selection_disagrees_with_a_garak_only_adapt_record(
+    saved: Pipeline,
+) -> None:
+    # safe-1 adapted for Garak alone; the default selection now names both.
+    saved.config = load_config(_two_tools(saved.config.source))
+
+    code = saved.run(
+        "--run-id",
+        "safe-2",
+        "--from",
+        "execute",
+        "--to",
+        "execute",
+        "--reuse",
+        "safe-1",
+    )
+
+    assert code != 0
+    assert saved.document("safe-2")["tools"] == ["garak", "midojo"]
+    record = json.dumps(saved.stage_record("safe-2", "execute"))
+    assert "the adapt record names 'garak' but the run selects 'garak, midojo'" in (
+        record
+    )
+    assert saved.calls == []

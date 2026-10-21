@@ -49,6 +49,29 @@ def item_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, int] | None:
 
     if not any(is_capability_gap(item) for item in items):
         return None
+    return _split(items)
+
+
+def item_counts_by_tool(
+    items: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, int]]:
+    """Return the executed, gap, and failed counts per tool, in first-seen order.
+
+    Empty unless the items name more than one tool: a single-tool stage has
+    nothing to split. Items without a tool are left out.
+    """
+
+    by_tool: dict[str, list[Mapping[str, Any]]] = {}
+    for item in items:
+        tool = item.get("tool")
+        if isinstance(tool, str):
+            by_tool.setdefault(tool, []).append(item)
+    if len(by_tool) < 2:
+        return {}
+    return {tool: _split(group) for tool, group in by_tool.items()}
+
+
+def _split(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     gaps = sum(is_capability_gap(item) for item in items)
     executed = sum(item_succeeded(item) for item in items)
     skipped = sum(item.get("status") == "skipped" for item in items)

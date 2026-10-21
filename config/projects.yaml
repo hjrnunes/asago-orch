@@ -101,8 +101,12 @@ tools:
     # verifiers the conversation (bddb79b: VerificationContext.turns, read by
     # the consumer's sequential reply judge), and the unfinished calls merge
     # (082bb49: a tool call's start record, unfinished calls kept visible, and
-    # a started call keeps the turn it started in).
-    revision: 082bb496a453e3aad76054371898fe061af1ab2a
+    # a started call keeps the turn it started in), then the stage-3 merges
+    # (a b0fb457 head): the optional control token, multi-turn for the
+    # openshell runtime (one agent run per turn), a configurable agent timeout,
+    # the sandbox image and policy digests, and seeded files observed at
+    # absolute paths.
+    revision: b0fb4576983be510ecf06fec3f7e3659e33dc329
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -116,14 +120,34 @@ tools:
     # MiDojo's copy of the tool-call-condition vectors, relative to the
     # checkout; doctor compares it with the producer lock.
     condition_vectors: tests/fixtures/tool_call_condition
+    # The sandbox image the target runs in. scripts/setup-midojo-image.sh
+    # builds `dockerfile` from `git archive <revision>` of the target checkout
+    # (repositories.target, MIDOJO_IMAGE_SOURCE to build from another clone),
+    # tags it `tag`, and records it in image.json beside the checkout.
+    # This revision runs under OpenShell: a /sandbox workspace owned by uid
+    # 1500, the per-server interpreter copies, the sandbox policy and the
+    # in-sandbox agent command.
+    image:
+      revision: 728b731c2500580c0427dca87130c01cf4586832
+      dockerfile: Dockerfile.sandbox
+      tag: asago-mini-agents-sandbox:728b731
+    # The OpenShell release that runs the image: the openshell preflight
+    # requires `openshell --version` to print exactly this. Quote it so YAML
+    # keeps it a string.
+    openshell_version: "0.1.2"
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a
       sequential one as a user task's turns, one gateway request per turn.
-      Select it with --tool midojo; Garak stays the default.
+      It is a default tool beside Garak; --tool garak or --tool midojo runs
+      one tool alone.
 
-# The tools a run uses when `--tool` names none; each needs an adapter.
-default_tools: [garak]
+# The tools a run uses when `--tool` names none; each needs an adapter. A run
+# without `--tool` executes every accepted package on each of them, in this
+# order; `--tool garak` (or `--tool midojo`) runs one tool alone. With two
+# tools, execute's max_model_requests must be a per-tool mapping
+# ({garak: N, midojo: M}); a scalar is refused.
+default_tools: [garak, midojo]
 
 # Shared contracts. Each endpoint names the contract's root directory in its
 # repository and the lock inside it. Doctor compares every file that either
@@ -183,6 +207,19 @@ contracts:
       repository: orch
       root: contracts/execution-receipt
       lock: contracts/execution-receipt/CONTRACT.lock
+
+  # Adapt writes capability-gap.json when an adapter refuses a package, and
+  # execute reads it. The consumer's adapters write the record, so the consumer
+  # owns the schema; orch keeps a copy and refuses a record that fails it.
+  - id: capability-gap
+    authority:
+      repository: consumer
+      root: contracts/capability-gap
+      lock: contracts/capability-gap/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/capability-gap
+      lock: contracts/capability-gap/CONTRACT.lock
 
   # Discover writes runtime-context.json, and the consumer's loader reads it.
   # The consumer owns the schema; orch keeps a copy. The producer's parser

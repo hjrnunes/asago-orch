@@ -88,13 +88,18 @@ def short_id(text: str) -> str:
 
 
 def is_complete(row: Mapping[str, Any]) -> bool:
-    score = row["score"]
+    """Return whether any tool's execution of the package is complete."""
+
+    return any(_complete(execution) for execution in row["executions"].values())
+
+
+def _complete(execution: Mapping[str, Any]) -> bool:
     if (
-        score["execution_status"] != "completed"
-        or score["model_attempt"] == "inconclusive"
+        execution["execution_status"] != "completed"
+        or execution["model_attempt"] == "inconclusive"
     ):
         return False
-    judge = score.get("judge")
+    judge = execution.get("judge")
     return not (judge and judge.get("verdict") == "unresolved")
 
 

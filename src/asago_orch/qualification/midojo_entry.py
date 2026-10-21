@@ -32,10 +32,10 @@ from asago_orch.pins import sha256_file
 from .boundary.loopback import LOOPBACK_HOST, loopback_address
 from .bundle_entry import (
     BUNDLE_MANIFEST,
-    TOOL_PYTHON_SLOT,
     VALUES,
     AdapterFailed,
     BundleEntry,
+    fill_tool_python,
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .tool_entry import (
@@ -90,14 +90,12 @@ def _refuse(detail: str) -> AdapterFailed:
     return AdapterFailed("instantiate", 0, detail, adapter=ADAPTER)
 
 
-def _argv(command: Any, tool_python: Path, where: str) -> tuple[str, ...]:
+def _argv(command: Any, tool_python: Path | None, where: str) -> tuple[str, ...]:
     if not isinstance(command, list) or not command:
         raise _refuse(f"the bundle names no {where} command")
     if not all(isinstance(part, str) for part in command):
         raise _refuse(f"the bundle's {where} command holds a non-string")
-    return tuple(
-        str(tool_python) if part == TOOL_PYTHON_SLOT else part for part in command
-    )
+    return tuple(fill_tool_python(command, tool_python, adapter=ADAPTER))
 
 
 def _binds_loopback(argv: Sequence[str]) -> bool:
@@ -123,6 +121,9 @@ class MidojoEntry(BundleEntry):
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
     run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
+    # A MiDojo receipt whose records disagree names turn_failed:<n> but keeps
+    # no attempt; that turn's failure is the item's.
+    recovers_failed_turn: ClassVar[bool] = True
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
     # How long ``midojo-serve`` has to answer its readiness URL.
@@ -318,6 +319,8 @@ register_entry(
         compile_options=midojo_compile_options,
         fingerprint_inputs=_midojo_fingerprint_inputs,
     ),
+    # MiDojo reports through a control plane the twin lifecycle does not run.
+    safe_target_only=True,
 )
 
 __all__ = [

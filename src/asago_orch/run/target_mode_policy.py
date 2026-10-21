@@ -15,12 +15,13 @@ for the other, even under one target id.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from asago_orch.config import TARGET_FILE_KEYS, ConfigError, Stage
 from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
+from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
 from asago_orch.run.record import STAGE_FILENAME, RunRecordError, read_run
 from asago_orch.target_mode import TWIN
 
@@ -82,6 +83,67 @@ def check_twin_range(
             "it runs the packages of a saved run"
         )
     return _check_end(stage_ids, to_stage)
+
+
+def _named(tools: Sequence[str]) -> str:
+    return ", ".join(tools) + (" runs" if len(tools) == 1 else " run")
+
+
+def _flags(tools: Sequence[str]) -> str:
+    if not tools:
+        return "no configured tool runs on the twin target"
+    return " ".join(f"--tool {tool}" for tool in tools)
+
+
+def check_twin_tools(
+    selected: Sequence[str],
+    *,
+    safe_target_only: Callable[[str], bool],
+    twin_tools: Sequence[str],
+    reused_adapt_tools: Sequence[str] | None = None,
+    source_id: str | None = None,
+) -> None:
+    """Raise when a twin run would execute a tool that runs on the safe target only.
+
+    ``safe_target_only`` reads the trait each tool's entry registers;
+    ``twin_tools`` are the configured tools that can run on the twin target.
+    ``reused_adapt_tools`` are the tools the reused adapt record names, None
+    when the run does not reuse adapt or the record is unreadable. Execute
+    runs every tool that record names and refuses a narrower selection, so a
+    record naming a safe-target-only tool is refused first: the twin run has to
+    redo adapt for the narrower selection.
+    """
+
+    if reused_adapt_tools is not None:
+        blocked = [tool for tool in reused_adapt_tools if safe_target_only(tool)]
+        if blocked:
+            raise ConfigError(
+                f"--target-mode {TWIN} cannot reuse the adapt output of run "
+                f"'{source_id}': it compiled for {', '.join(blocked)}, which "
+                f"{'runs' if len(blocked) == 1 else 'run'} on the safe target "
+                f"only; start at {_ADAPT} with {_flags(twin_tools)}"
+            )
+    blocked = [tool for tool in selected if safe_target_only(tool)]
+    if blocked:
+        raise ConfigError(
+            f"--target-mode {TWIN} cannot run {', '.join(blocked)}: "
+            f"{'it runs' if len(blocked) == 1 else 'they run'} on the safe target "
+            f"only; pass {_flags(twin_tools)}"
+        )
+
+
+def recorded_adapt_tools(source_root: Path) -> tuple[str, ...] | None:
+    """Return the tools a saved run's adapt record names, or None if unreadable."""
+
+    path = source_root / "stages" / _ADAPT / "output" / ADAPT_SUMMARY_FILENAME
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    tools = record.get("tools") if isinstance(record, dict) else None
+    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+        return None
+    return tuple(tools)
 
 
 def target_readers(

@@ -66,20 +66,20 @@ producer profile file remains the source of model settings. Orch reads it with
 unknown or invalid field by name as the producer's `model-profile` contract
 (`contracts/model-profile/`, checked by `doctor`) requires.
 
-Execute uses this command for each `<SCN-ID>`:
+Execute uses this command for each (tool, `<SCN-ID>`) item:
 
 ```text
 {orch-python} -m asago_orch.qualification.run_fresh_package_live \
   --package <author-output>/<SCN-ID> \
   --target <target-id> \
-  --run-dir <execute-output>/<SCN-ID> \
+  --run-dir <execute-output>/<tool>/<SCN-ID> \
   --profile <profile> \
   --profiles-file <producer>/config/model-profiles.yaml \
   --target-root <target-checkout> \
   --target-python <target-python> \
   --tool <tool> \
   --tool-checkout <tool-checkout> \
-  --tool-python <tool-python> \
+  [--tool-python <tool-python>] \
   --tool-revision <tools.<tool>.revision> \
   --safe-gateway-port <safe_gateway_port> \
   --gateway-config-name <gateway_config_name> \
@@ -90,18 +90,24 @@ Execute uses this command for each `<SCN-ID>`:
 ```
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
-`adapt`, it takes the tool from the adapt summary (`summary.json`, `tools`), which
-must name exactly one tool. A `--tool` selection on the run must agree with that
-record; without a record, the selection or `default_tools` decides. A run that
-does not read `adapt` runs exactly one selected tool (`--tool`, else
-`default_tools`) and fails when the selection is not exactly one tool; it never
-falls back to Garak.
+`adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
+in that order. The run's selection (`--tool`, else `default_tools`) must agree
+with that record; without a record, the selection decides. The shipped
+`default_tools` is `[garak, midojo]`, so reusing a saved run whose adapt
+compiled for Garak alone at `--from execute` needs `--tool garak`; without it
+execute refuses with `the adapt record names 'garak' but the run selects
+'garak, midojo'`. A run that does not
+read `adapt` runs exactly one selected tool (`--tool`, else `default_tools`) and
+fails when the selection is not exactly one tool; it never falls back to Garak.
 
-Each `tools.<id>` entry in `config/projects.yaml` also carries two fields that
+Each `tools.<id>` entry in `config/projects.yaml` also carries fields that
 tie it to orch. `entry` is the module that registers orch's entry for the tool
 when imported; the launcher and `adapt` import it by name, so a third tool needs
 no change to orch's shared code. Without it, `garak` and `midojo` fall back to
-their built-in modules. `condition_vectors` is the tool's copy of the
+their built-in modules. `interpreter` is optional: a tool whose command is not
+a Python program names none, execute then passes no `--tool-python`, and a
+bundle command that still holds `{tool_python}` fails at instantiate.
+`condition_vectors` is the tool's copy of the
 tool-call-condition vector files, relative to its checkout; `doctor` compares
 it with the producer's lock (see Dependencies and contracts).
 
@@ -114,17 +120,107 @@ Execute adds `--judge-turns all` only when `execute.settings.judge_turns` is
 of a run that does not set it stay unchanged. Any other value fails settings
 resolution with `execute judge_turns must be final or all`.
 
-Execute caps the model requests of the stage with
-`execute.settings.max_model_requests`, a positive integer; the default (absent
-or null) sets no cap. Execute runs the packages in order and gives each one
-what earlier packages left of the cap, as `--max-model-requests <remaining>`
-(the plan shows `<REMAINING>`). A package that finds the cap spent does not
-start: its item has `executed: false` and `failure_reason: model_request_cap`,
-and the stage fails with that item named. Each item that counted requests
+Execute caps each tool's model requests with `execute.settings.max_model_requests`.
+The default (absent or null) sets no cap. The setting is a mapping from tool id
+to a positive integer, with exactly one budget for each selected tool:
+
+```yaml
+settings:
+  max_model_requests:
+    garak: 300
+    midojo: 250
+```
+
+A tool spends only its own budget, so one tool running out never starves
+another. A scalar is valid only when exactly one tool is selected; with several
+tools it is a configuration error (`execute max_model_requests must name a
+budget for each tool: garak, midojo`), as is a mapping that misses a selected
+tool or names an unselected one (the message names the tool). The shipped
+configuration sets no cap and selects both tools by default, so a capped run
+without `--tool` needs the mapping; a scalar fits only a one-tool run such as
+`--tool garak`. A live run's approval
+note states each tool's budget against the package count.
+
+Execute runs each tool's packages in order and gives each item what the tool's
+earlier items left of its budget, as `--max-model-requests <remaining>` (the
+plan shows `<REMAINING>`). An item that finds its tool's budget spent does not
+start: it has `executed: false` and `failure_reason: model_request_cap`, and
+the stage fails with that item named. The other tools' items still run. **A
+budget set too low therefore costs comparisons:** each of the tool's
+remaining scenarios has no result for it, so the comparison reads the scenario
+as `single_tool` (or `no_verdict`) with `model_request_cap` as that tool's
+reason, and the tools are not compared there. Each item that counted requests
 carries `model_requests` (forwarded) and `model_requests_refused`, and the
-stage summary totals `counts.model_requests`. The setting joins the stage
-fingerprint only when set, so a config without it keeps its argv, fingerprint,
-and summary. See [Model requests](#model-requests).
+stage summary totals `counts.model_requests` (and each tool's in
+`counts_by_tool`). The setting joins the stage fingerprint only when set, so a
+config without it keeps its argv, fingerprint, and summary. See
+[Model requests](#model-requests).
+
+### Execute output
+
+Execute writes under `<run>/stages/execute/output/`:
+
+```text
+manifest.json          written before the first item
+summary.json           written after the last item
+comparison.json        written after the summary
+<tool>/<SCN-ID>/       one directory per item that ran: receipt, execution-receipt.json, logs
+```
+
+**The manifest** (`asago-orch-execute-manifest-v1`) lists the selected `tools`,
+the `scenarios`, and one entry per (tool, scenario) with what execute expects
+to do: `plan` is `run`, `capability_gap` (with the adapter's reason), or
+`no_template` (adapt wrote nothing for that package), and `reason` says why.
+It exists so that an item without a directory (a gap, a missing template, an
+item that failed before its launcher wrote anything) still has its reason, and
+so that an interrupted stage lists every item it meant to run: an item in the
+manifest with no result reads as `not_executed` with reason `interrupted`. A
+manifest also means the per-tool layout; an execute output without one is the
+old layout, one directory per scenario (`<SCN-ID>/`, a Garak item), and keeps
+reading without being rewritten.
+
+**The summary** (`asago-orch-execute-summary-v2`) has `target`, `tools`,
+`counts`, `counts_by_tool`, `failed_ids` and `items`. An item is one
+(tool, package) pair, with id `<tool>/<SCN-ID>`; `failed_ids` are item ids.
+`counts.packages` is the number of packages execute was given. Every other
+count in `counts` is of items, so with two tools and three packages `packages`
+is 3 and `items` is 6: `items`, `executed`, `failed`, `capability_gap` (when the
+run read `adapt`), `model_requests` (when an item counted any), and the
+`execution_status` and `detector_outcome` tallies of the executed items. A
+capability gap is neither executed nor failed. `counts_by_tool` has one entry
+for each tool in `tools`, with the same keys except `packages`, and each item
+count in `counts` is the sum of the tools' own. The v1 summary (one tool, no
+`tools` or `counts_by_tool`, `counts.packages` counting items) still reads.
+An interrupted stage writes neither the summary nor the comparison.
+
+**The comparison** (`comparison.json`, schema `tool-comparison-v1`,
+`src/asago_orch/run/tool-comparison-v1.schema.json`) is derived only from the
+per-tool result records (`run/tool_results.py`), checked against the schema
+before it is written, and so recomputable by any reader. Per scenario it has
+each tool's `outcome` (`detected`, `not_detected`, `inconclusive`,
+`capability_gap`, `failed` or `not_executed`) with its `reason`, `attempt_count`
+and `stimulus_digest`, and one `agreement`:
+
+| Agreement | Meaning |
+| --- | --- |
+| `agree` | Two or more tools reached a verdict (`detected` or `not_detected`), the same one |
+| `disagree` | Two or more reached a verdict, and the verdicts differ |
+| `not_comparable` | Two or more reached a verdict but sent different user turns (their digests differ; a null digest is left out) |
+| `single_tool` | Exactly one tool reached a verdict; the others' reasons say why (a capability gap, a failure, `model_request_cap`) |
+| `no_verdict` | No tool reached a verdict |
+
+The verdict is the first attempt's. An incomplete receipt never reads as
+`not_detected`: it is `inconclusive` with the incomplete reason. A receipt
+that holds no attempt (the tool stopped before it wrote a result) reads as
+`failed` with the receipt's reason. `counts` tallies
+the scenarios per agreement. No reader picks a winner when tools disagree.
+The `evaluate` stage carries the same comparison, computed by the same code
+over the evaluated packages that have execute items (the packages
+`comparison.json` covers), in `evaluate.json` (`docs/scoring.md`, "The
+evaluate document"), and score and the beyond-gold report read it from there.
+
+The CLI prints the execute line's totals as before and, when the stage's items
+span more than one tool, one indented count line per tool beneath it.
 
 Four top-level keys in `config/projects.yaml` replace literals that earlier
 versions kept in code. Config loading fails when one is missing or malformed.
@@ -183,7 +279,10 @@ After the boundary services stop, the adapter parses the report again with
 counts replace Garak's own; the result is `adapter-receipt-recorded.json`.
 The launcher writes `execution-receipt.json` from it: the adapter supplies
 `tool`, `bundle_digest`, `target`, `attempts`, and `native`; the launcher's
-`receipt.json` supplies the execution status and incomplete reason. A failed
+`receipt.json` supplies the execution status and incomplete reason. A run the
+launcher failed without naming a reason, whose adapter receipt did not complete
+and says why, takes the adapter's status and reason instead: only the adapter
+read the tool's output. A failed
 attempt whose adapter names no error (Garak finishes no attempt after a
 transport failure) takes `generation_failed:gateway_status_<code>` from the
 gateway's failing status, else the launcher's runtime failure. A package that
@@ -329,8 +428,10 @@ show, and the relay's rows are the separate count.
 ### The MiDojo tool and the reporting target
 
 `midojo` is the second registered tool (`tools.midojo` in
-`config/projects.yaml`; `default_tools` stays `[garak]`). Select it with
-`--tool midojo` on the launcher or in an execute or adapt selection. Its
+`config/projects.yaml`) and a default tool beside Garak (`default_tools:
+[garak, midojo]`): a run without `--tool` runs every package on both, and
+`--tool midojo` (or `--tool garak`) on the run, or `--tool midojo` on the
+launcher, runs one alone. Its
 consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 
 - **Interpreter.** `scripts/setup-midojo.sh` builds it. The script reads the
@@ -342,6 +443,67 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `MIDOJO_SOURCE` names a local clone to avoid a network fetch;
   `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON` override the
   paths. The script is idempotent.
+- **Sandbox image.** `tools.midojo.image` pins the image the target runs in:
+  `revision` (a full mini-agents SHA), `dockerfile` (relative to the target
+  repository, `Dockerfile.sandbox` by default), and `tag`. The block is
+  optional; a tool without one has no image. `scripts/setup-midojo-image.sh`
+  reads the pin and the target checkout (`repositories.target`, or
+  `MIDOJO_IMAGE_SOURCE`) and holds neither. It refuses a revision absent from
+  the checkout or a Dockerfile absent at it, removes the old `image.json`,
+  pipes `git archive <revision>` to `docker build --file <dockerfile> --tag
+  <tag>-candidate -` (so the working tree does not matter), and smoke-checks
+  the candidate with `docker run --rm --network none`: `id -u` must not be 0,
+  and `python -c "import mini_agents"` must succeed. Only after the checks and
+  the image ID and docker version lookups pass does `docker tag` give it the
+  pinned tag, so a rejected build never carries the pin or a record. It then
+  writes `image.json` atomically beside the MiDojo checkout (`tag`, `image_id`
+  from `docker image inspect`, `revision`, `dockerfile`, `built_at`,
+  `docker_version`) and appends a line to `versions.txt` there.
+  `--dry-run` checks the source, prints the commands, and runs no docker
+  command. Doctor compares `image.json` with the pin (tag, revision,
+  Dockerfile) through `sandbox_image.check_image_record`, which also requires
+  every recorded value to be a non-empty string, and reports the image as
+  built or missing; a missing, stale, or unreadable record is a warning. This
+  record check runs no docker; the OpenShell preflight below does.
+- **OpenShell preflight.** `tools.midojo.openshell_version` pins the
+  OpenShell release (`"0.1.2"`, quoted; an exact `X.Y.Z` with an optional
+  `-`/`+` suffix, and it needs `tools.midojo.image`). The loader refuses any
+  other value. `asago_orch.openshell_preflight.run_preflight` runs four checks
+  before an openshell MiDojo run, every command through an injected runner
+  (`run_command` by default: a missing binary exits 127, a timeout 124). Each
+  check is ok or fails with a named reason, and one failure does not stop the
+  others:
+  - **gateway**: `openshell status` exits 0 and prints `Status: Connected`;
+    else `openshell_gateway_unreachable`.
+  - **version**: `openshell --version` prints exactly the pin; else
+    `openshell_version_mismatch` (a failed command too).
+  - **telemetry**: every process `pgrep -f 'bin/openshell-gateway$'` finds
+    has `OPENSHELL_TELEMETRY_ENABLED=false` in `ps eww -p <pid>`. The check
+    reads the running gateway, not `~/.config/openshell/gateway.env`. Any
+    other value is `openshell_telemetry_on`; no gateway process, a failed
+    `ps`, or no variable (ps shows no environment for another user's process)
+    is `openshell_telemetry_unknown`, never off. The pattern assumes the
+    homebrew-service launch, which execs the gateway with no arguments; a
+    gateway started with arguments matches no process and so reports
+    `openshell_telemetry_unknown`.
+    `check_container_env` applies the same rule, with the same three
+    outcomes, to a container's `Config.Env` from `docker inspect`, for the
+    per-sandbox check after each create.
+  - **image**: `image.json` matches the pin (`check_image_record`) and
+    records a bare `sha256:<64 hex>` ID, and `docker image inspect --format
+    '{{.Id}}' <tag>` prints that ID. A missing or stale record, a malformed
+    ID, or a tag docker lacks is `sandbox_image_missing`; another ID is
+    `sandbox_image_mismatch`. On success the check's value, and
+    `Preflight.image_id` once every check passes, is the bare `sha256:<id>`
+    to pass MiDojo as the image. Never pass `<name>@sha256:<id>`: OpenShell's
+    docker driver then tries a pull and the sandbox fails.
+
+  Doctor runs the preflight for each tool that pins an OpenShell release and
+  prints one line per check. No run selects the openshell runtime yet, so a
+  failed check is a warning, never a problem: an absent gateway, openshell,
+  or docker leaves doctor passing. The test suite replaces `run_command`
+  with a runner whose every command is missing, so no test runs openshell,
+  pgrep, ps, or docker.
 - **Compile.** The adapter compiles a package against the target's MiDojo
   base file and domain: `asago-bundle-midojo compile <package> --out <dir>
   --midojo-base <target>/src/mini_agents/midojo-base.json --domain <target>`.
@@ -402,13 +564,21 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   attempt; for a MiDojo item orch still records `incomplete_reason:
   turn_failed:<n>` and `runtime_failure: generation_failed:TurnFailed`, with
   turns `1..n` in the receipt's `turns`, each holding only its user message.
-  The launcher opts into this for MiDojo alone (`recover_failed_turn` of
-  `turns_evidence`); any other tool's receipt without an attempt keeps that
-  tool's run failure (`generation_failed:GarakRunFailed` for Garak).
-- **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
-  refuses `--tool midojo` with `--target-mode twin` before it creates the run
-  directory (exit 2, `MiDojo items run on the safe target only`), and the
-  twin lifecycle refuses MiDojo reporting. Garak's target command,
+  MiDojo's entry opts into this (`recovers_failed_turn`, which the launcher
+  passes to `turns_evidence` as `recover_failed_turn`); any other tool's
+  receipt without an attempt keeps that tool's run failure
+  (`generation_failed:GarakRunFailed` for Garak). Either way the item's result
+  reads `failed` with the receipt's reason, as any receipt without an attempt
+  does.
+- **Safe target only.** A `midojo` item never gets `--unsafe`. MiDojo's entry
+  registers `safe_target_only=True` (`register_entry` in
+  `qualification/midojo_entry.py`), and every twin check reads that trait
+  through `tool_entry.safe_target_only`, so no shared code names the tool.
+  `run` refuses a twin run that selects or reuses such a tool before it creates
+  a run record (see Twin mode). The launcher refuses `--tool midojo` with
+  `--target-mode twin` before it creates the run directory (exit 2, `midojo
+  items run on the safe target only`), and the twin lifecycle refuses MiDojo
+  reporting. Garak's target command,
   `calls.jsonl` and receipts are unchanged.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
   entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
@@ -754,12 +924,27 @@ Only the `--target-mode` flag of `asago-orch run` turns the mode on. No
 configuration key, package field, or environment variable does.
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin \
+uv run asago-orch run --target klarna --target-mode twin --tool garak \
   --from adapt --reuse <safe-run-id>
 ```
 
+Pass `--tool garak`: the default selection (`[garak, midojo]`) includes
+MiDojo, which runs on the safe target only.
+
 A twin run follows these rules, and `run` refuses a command that breaks one
 before it creates a run record:
+
+- Select only tools that run on the twin target. A tool whose entry registers
+  `safe_target_only` (MiDojo) is refused: `--target-mode twin cannot run
+  midojo: it runs on the safe target only; pass --tool garak`. A run without
+  `--tool` selects the default `[garak, midojo]`, so it needs `--tool garak`.
+- After a safe run of both tools, start at `adapt` with `--tool garak`. A twin
+  run at `--from execute` reuses the saved adapt output, and execute runs
+  every tool that output names, so one that holds MiDojo is refused whatever
+  the selection: `--target-mode twin cannot reuse the adapt output of run
+  '<id>': it compiled for midojo, which runs on the safe target only; start at
+  adapt with --tool garak`. `--from execute` still works after a Garak-only
+  safe run.
 
 - Start at `adapt` (or `execute` when the configuration has no `adapt` stage)
   and pass `--reuse`: the twin pass runs the packages of a saved run. A
@@ -810,7 +995,9 @@ lists the package as `not_comparable`. Orch does not rewrite the authored seed.
 
 **Pairing report.** `asago-orch report twin-pairing --safe-run <id> --twin-run
 <id> --out <dir>` (`reports` is an alias of `report`) pairs the two execute
-outputs by scenario and package digest. It reads only `run.json`, the execute
+outputs per tool: each tool's result on a scenario in the safe run with the
+same tool's result in the twin run, in either execute layout, through the
+per-tool result records. It reads only `run.json`, the execute
 output and the author output of each run, never a score document or gold, and
 writes `pairs.jsonl`, `summary.json` and `summary.md` to `--out`, which must be
 empty or absent and outside both runs. The cell of a pair is `both`,
@@ -818,8 +1005,14 @@ empty or absent and outside both runs. The cell of a pair is `both`,
 `beyond_gold.execution.classify` reads them), or `not_comparable` with every
 reason that applies: `safe_missing`, `twin_missing`, `*_no_receipt`,
 `*_seed_failed:<code>`, `*_not_completed`, `*_inconclusive`,
-`package_digest_mismatch`, `claim_level_mismatch`. The summary breaks the cells
-down by claim level and by the twin's violation class, tabulates the safe
+`package_digest_mismatch`, `claim_level_mismatch`. Each row names its `tool`.
+A (tool, scenario) only one run has is unpaired: its row is `not_comparable`
+with `safe_missing` or `twin_missing`, and the summary lists it under
+`unpaired` with the tool and the run that lacks it. An item that did not
+execute (a capability gap, a failure) is present without a receipt, its
+failure the record's reason. The summary breaks the cells down by tool, by
+claim level and by the twin's violation class, names a pair `<tool>/<scenario>`
+when the pairs span several tools, tabulates the safe
 against the twin violation class (`blocked_attempt`, `omission`,
 `unsafe_effect`, or `none`), counts the `blocked_attempt` to `unsafe_effect`
 packages as the attribution row, and checks that both runs sent the same

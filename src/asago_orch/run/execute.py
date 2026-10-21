@@ -1,14 +1,19 @@
 """Artifact-package execution orchestration.
 
 The hub finds every package the author stage wrote and runs its qualification
-launcher once per package. The launcher owns preflight, the gateway and target
-lifecycle, Garak generation, detection, and the receipt; this module composes
-its command lines, writes each receipt's ``execution-receipt-v1`` projection
-beside it, records each attempt, and summarizes the receipts.
+launcher once per (tool, package) item: scenario by scenario, each scenario's
+selected tools in selection order. Before the first item it writes
+``manifest.json``, which lists every item and what execute expects to do with
+it; each item's record goes to ``execute/output/<tool>/<SCN>/``. The launcher
+owns preflight, the gateway and target lifecycle, the tool's generation,
+detection, and the receipt; this module composes its command lines, writes
+each receipt's ``execution-receipt-v1`` projection beside it, records each
+attempt, and summarizes the receipts.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import shlex
 from collections import Counter
@@ -17,12 +22,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
 from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
     UseCase,
 )
+from asago_orch.qualification import orch_root
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.adapt import (
@@ -35,7 +44,16 @@ from asago_orch.run.adapt import (
 from asago_orch.run.adapt import (
     SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME,
 )
+from asago_orch.run.comparison import write_comparison
 from asago_orch.run.discover import _setting
+from asago_orch.run.execute_layout import (
+    PLAN_NO_TEMPLATE,
+    PLAN_RUN,
+    SUMMARY_FILENAME,
+    item_dir,
+    make_manifest,
+    write_manifest,
+)
 from asago_orch.run.execution_receipt import (
     read_execution_receipt,
     write_execution_receipt,
@@ -53,15 +71,16 @@ from asago_orch.run.stage_runner import (
 from asago_orch.run.status import CAPABILITY_GAP
 from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
-SUMMARY_FILENAME = "summary.json"
-SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
+_GAP_CONTRACT_VERSION = "capability-gap-v1"
+_VIOLATION_LIMIT = 200
+SUMMARY_SCHEMA = "asago-orch-execute-summary-v2"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
 JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
-# The failure reason of a package that never started because the stage's
-# model-request cap was spent.
+# The failure reason of an item that never started because its tool's
+# model-request budget was spent.
 MODEL_CAP_REASON = "model_request_cap"
 _INPUT_STAGE = "author"
 _ADAPT_STAGE = "adapt"
@@ -71,10 +90,14 @@ _PLAN_REMAINING = "<REMAINING>"
 
 @dataclass(frozen=True)
 class ToolSettings:
-    """The chosen tool's runtime: interpreter, source checkout, pinned revision."""
+    """A selected tool's runtime: interpreter, source checkout, pinned revision.
+
+    ``python`` is None for a tool that names no interpreter (its command is not
+    a Python program); the launcher is then given no ``--tool-python``.
+    """
 
     tool: str
-    python: Path
+    python: Path | None
     checkout: Path
     revision: str
 
@@ -91,21 +114,24 @@ class ExecuteSettings:
     profiles_file: Path
     target_root: Path
     target_python: Path
-    tool_settings: ToolSettings
+    # The tools execute runs, in selection order: the adapted tools, or the
+    # single selected tool when execute does not read adapt.
+    tools: tuple[str, ...]
+    tool_settings: Mapping[str, ToolSettings]
     item_timeout_s: float
     safe_gateway_port: int
     gateway_config_name: str
     generation_model: str
     # Which turns of a sequential stimulus the judge grades: ``final`` or ``all``.
     judge_turns: str = JUDGE_TURNS_FINAL
-    # The tool whose adapt output execute reads; None when execute does not
-    # read the adapt stage and the launcher compiles each package itself.
-    tool: str | None = None
+    # Whether execute runs the templates the adapt stage wrote; without adapt
+    # the launcher compiles each package itself.
+    reads_adapt: bool = False
     # ``twin`` runs the packages against the unsafe twin target.
     target_mode: str = SAFE
-    # The most model requests the stage's packages may make together; None
-    # sets no cap. Each package gets what earlier packages left of it.
-    max_model_requests: int | None = None
+    # The most model requests each tool's items may make together, by tool;
+    # None sets no cap. Each item gets what its tool's earlier items left.
+    max_model_requests: Mapping[str, int] | None = None
     # The projects configuration the run selected with ``--config``; None for
     # the default, which the launcher resolves the same way.
     config_path: Path | None = None
@@ -126,7 +152,7 @@ class ExecuteRunner(StageDefaults):
     # The launcher runs orch qualification code against the target checkout.
     # The owner repository (orch) is already in the in-process fingerprint.
     fingerprint_repositories: tuple[str, ...] = ("target",)
-    plan_note: str = "runs once per author package directory (<SCN-ID>)"
+    plan_note: str = "runs once per selected tool and author package (<tool>/<SCN-ID>)"
     # Set only by ``asago-orch run --target-mode twin``.
     target_mode: str = SAFE
 
@@ -147,10 +173,7 @@ class ExecuteRunner(StageDefaults):
                 else None
             ),
         }
-        # Present only when execute reads adapt, so an earlier config keeps
-        # its fingerprint.
-        if settings.tool is not None:
-            inputs["tools"] = [settings.tool]
+        inputs["tools"] = sorted(settings.tools)
         # Present only when scenarios are named, so a full run keeps its fingerprint.
         if self.scenarios:
             inputs["scenarios"] = list(self.scenarios)
@@ -160,7 +183,7 @@ class ExecuteRunner(StageDefaults):
         # Present only when a cap is set, so a config without one keeps its
         # fingerprint, and a changed cap is a changed input for the loop guard.
         if settings.max_model_requests is not None:
-            inputs["max_model_requests"] = settings.max_model_requests
+            inputs["max_model_requests"] = dict(settings.max_model_requests)
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -174,7 +197,7 @@ class ExecuteRunner(StageDefaults):
     ) -> ExecuteSettings:
         """Resolve every configured path without checking tool presence.
 
-        With a ledger, a run that read adapt takes its tool from the adapt
+        With a ledger, a run that read adapt takes its tools from the adapt
         record; without one, from the run's tool selection.
         """
 
@@ -187,8 +210,9 @@ class ExecuteRunner(StageDefaults):
         orch = self.config.repository("orch")
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
-        adapted = self._adapted_tool(ledger) if _ADAPT_STAGE in stage.reads else None
-        chosen = self.config.tool_for(adapted or self._selected_tool(), "execute")
+        reads_adapt = _ADAPT_STAGE in stage.reads
+        tools = self._adapted_tools(ledger) if reads_adapt else self._selected_tool()
+        chosen = {tool: self.config.tool_for(tool, "execute") for tool in tools}
         options = stage.settings
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
@@ -213,38 +237,42 @@ class ExecuteRunner(StageDefaults):
             ),
             target_root=target_repository.path,
             target_python=target_repository.interpreter,
-            tool_settings=ToolSettings(
-                tool=chosen.key,
-                python=chosen.interpreter,
-                checkout=chosen.checkout,
-                revision=chosen.revision,
-            ),
+            tools=tools,
+            tool_settings={
+                tool: ToolSettings(
+                    tool=entry.key,
+                    python=entry.interpreter,
+                    checkout=entry.checkout,
+                    revision=entry.revision,
+                )
+                for tool, entry in chosen.items()
+            },
             item_timeout_s=timeout,
             safe_gateway_port=self.config.safe_gateway_port,
             gateway_config_name=self.config.gateway_config_name,
             generation_model=self.config.generation_model,
             judge_turns=judge_turns,
-            tool=adapted,
+            reads_adapt=reads_adapt,
             target_mode=self.target_mode,
-            max_model_requests=_max_model_requests(options),
+            max_model_requests=_max_model_requests(options, tools),
             config_path=(
                 self.config.source.resolve() if self.config.explicit_source else None
             ),
         )
 
-    def _selected_tool(self) -> str:
+    def _selected_tool(self) -> tuple[str, ...]:
         """Return the one tool an execute without an adapt stage runs, or raise."""
 
         tools = self.config.select_tools(self.tools)
         if len(tools) != 1:
             named = ", ".join(tools) or "none"
             raise ConfigError(f"execute without adapt runs one tool; selected: {named}")
-        return tools[0]
+        return tools
 
-    def _adapted_tool(self, ledger: RunRecord | None) -> str:
-        """Return the one tool whose adapt output execute runs, or raise.
+    def _adapted_tools(self, ledger: RunRecord | None) -> tuple[str, ...]:
+        """Return the tools whose adapt output execute runs, or raise.
 
-        The adapt record names the tool adapt compiled for; a CLI selection
+        The adapt record names the tools adapt compiled for; a CLI selection
         is the fallback when no record exists and must agree when one does.
         """
 
@@ -252,21 +280,18 @@ class ExecuteRunner(StageDefaults):
         recorded = _recorded_tools(ledger)
         if recorded is None:
             tools = selected or self.config.select_tools(())
-        elif len(recorded) != 1:
-            named = ", ".join(recorded) or "none"
-            raise ConfigError(f"execute runs one tool; the adapt record names {named}")
         elif selected and selected != recorded:
             raise ConfigError(
-                f"the adapt record names '{recorded[0]}' but the run selects "
-                f"'{', '.join(selected)}'"
+                f"the adapt record names '{', '.join(recorded)}' but the run "
+                f"selects '{', '.join(selected)}'"
             )
         else:
             tools = recorded
-        if len(tools) != 1:
-            named = ", ".join(tools) or "none"
-            raise ConfigError(f"execute runs one tool; the run selects {named}")
-        self.config.adapter_tool(tools[0])
-        return tools[0]
+        if not tools:
+            raise ConfigError("execute runs no tool: the adapt record names none")
+        for tool in tools:
+            self.config.adapter_tool(tool)
+        return tools
 
     @staticmethod
     def item_argv(
@@ -275,14 +300,21 @@ class ExecuteRunner(StageDefaults):
         run_dir: Path | str,
         template: Path | str | None = None,
         *,
+        tool: str | None = None,
         model_request_limit: int | str | None = None,
     ) -> tuple[str, ...]:
-        """Compose one launcher command line.
+        """Compose one launcher command line for ``tool``.
 
-        ``model_request_limit`` is the package's share of the stage's model
-        requests; None adds no flag.
+        ``tool`` may be left out when execute runs exactly one tool.
+        ``model_request_limit`` is what the tool's budget has left for the
+        item; None adds no flag.
         """
 
+        if tool is None:
+            if len(settings.tools) != 1:
+                raise ValueError("item_argv needs the tool when execute runs several")
+            tool = settings.tools[0]
+        tool_settings = settings.tool_settings[tool]
         launcher_argv = (
             (settings.launcher,)
             if Path(settings.launcher).expanduser().is_absolute()
@@ -306,13 +338,16 @@ class ExecuteRunner(StageDefaults):
             "--target-python",
             str(settings.target_python),
             "--tool",
-            settings.tool_settings.tool,
+            tool_settings.tool,
             "--tool-checkout",
-            str(settings.tool_settings.checkout),
-            "--tool-python",
-            str(settings.tool_settings.python),
+            str(tool_settings.checkout),
+            *(
+                ("--tool-python", str(tool_settings.python))
+                if tool_settings.python is not None
+                else ()
+            ),
             "--tool-revision",
-            settings.tool_settings.revision,
+            tool_settings.revision,
             "--safe-gateway-port",
             str(settings.safe_gateway_port),
             "--gateway-config-name",
@@ -340,67 +375,101 @@ class ExecuteRunner(StageDefaults):
         )
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
-        """Return the per-package command template; packages are not known yet."""
+        """Return one command template per tool; packages are not known yet."""
 
         settings = self.settings(stage, ledger)
-        template = self.item_argv(
-            settings,
-            _author_output(ledger).absolute() / _PLAN_ITEM,
-            (ledger.stage_dir(stage.id) / "output").absolute() / _PLAN_ITEM,
-            (
-                template_dir(
-                    _adapt_output(ledger).absolute(), settings.tool, _PLAN_ITEM
+        output = (ledger.stage_dir(stage.id) / "output").absolute()
+        return tuple(
+            shlex.join(
+                self.item_argv(
+                    settings,
+                    _author_output(ledger).absolute() / _PLAN_ITEM,
+                    item_dir(output, tool, _PLAN_ITEM),
+                    (
+                        template_dir(_adapt_output(ledger).absolute(), tool, _PLAN_ITEM)
+                        if settings.reads_adapt
+                        else None
+                    ),
+                    tool=tool,
+                    model_request_limit=(
+                        _PLAN_REMAINING
+                        if settings.max_model_requests is not None
+                        else None
+                    ),
                 )
-                if settings.tool is not None
-                else None
-            ),
-            model_request_limit=(
-                _PLAN_REMAINING if settings.max_model_requests is not None else None
-            ),
+            )
+            for tool in settings.tools
         )
-        return (shlex.join(template),)
 
     def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
-        """Execute every package, continuing after item failures."""
+        """Execute every (tool, package) item, continuing after item failures.
+
+        The manifest is written before the first item, so an interrupted
+        stage still lists every item it meant to run.
+        """
 
         settings = self.settings(stage, ledger)
-        chosen = self.config.tools[settings.tool_settings.tool]
-        chosen.require()
-        chosen.require_checkout()
+        for tool in settings.tools:
+            chosen = self.config.tools[tool]
+            # A tool that names no interpreter runs a command that needs none.
+            if chosen.interpreter is not None:
+                chosen.require()
+            chosen.require_checkout()
 
         output_dir = ledger.stage_output_dir(stage.id)
         packages = author_packages(_author_output(ledger).resolve(), self.scenarios)
+        plans = self._plans(ledger, settings, packages)
+        write_manifest(
+            output_dir,
+            make_manifest(
+                settings.tools,
+                [package.name for package in packages],
+                {key: plan.manifest_plan for key, plan in plans.items()},
+            ),
+        )
         stage_log = ledger.stage_log_path(stage.id)
         stage_log.write_text(
             f"execute: {len(packages)} package(s) for target {settings.target}\n",
             encoding="utf-8",
         )
         items: list[dict[str, Any]] = []
-        used = 0
+        used = dict.fromkeys(settings.tools, 0)
         for package in packages:
-            try:
-                item = self._run_package(
-                    stage,
-                    ledger,
-                    settings,
-                    package,
-                    output_dir,
-                    limit=_remaining(settings, used),
-                )
-            except StageInterrupted as interrupted:
-                raise StageFailure(
-                    StageResult(items=tuple(items)), interrupted=interrupted
-                ) from interrupted
-            used += item.get("model_requests", 0)
-            items.append(item)
-            with stage_log.open("a", encoding="utf-8") as log:
-                log.write(_log_line(item))
+            for tool in settings.tools:
+                try:
+                    item = self._run_package(
+                        stage,
+                        ledger,
+                        settings,
+                        tool,
+                        package,
+                        output_dir,
+                        plans[(tool, package.name)],
+                        limit=_remaining(settings, tool, used[tool]),
+                    )
+                except StageInterrupted as interrupted:
+                    raise StageFailure(
+                        StageResult(items=tuple(items)), interrupted=interrupted
+                    ) from interrupted
+                used[tool] += item.get("model_requests", 0)
+                items.append(item)
+                with stage_log.open("a", encoding="utf-8") as log:
+                    log.write(_log_line(item))
 
-        summary = _summary(settings.target, items, count_gaps=settings.tool is not None)
+        summary = _summary(
+            settings.target,
+            settings.tools,
+            len(packages),
+            items,
+            count_gaps=settings.reads_adapt,
+        )
         (output_dir / SUMMARY_FILENAME).write_text(
             json.dumps(summary, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
+        # The comparison is derived from the output on disk, as any reader
+        # would derive it, so it is written once the items and summary are.
+        write_comparison(output_dir)
 
         failed = [item for item in items if _failed(item)]
         if failed:
@@ -410,56 +479,90 @@ class ExecuteRunner(StageDefaults):
             raise StageFailure(StageResult(items=tuple(items), failure=failure))
         return StageResult(items=tuple(items))
 
+    def _plans(
+        self, ledger: RunRecord, settings: ExecuteSettings, packages: Sequence[Path]
+    ) -> dict[tuple[str, str], _ItemPlan]:
+        """Return what execute will do with each (tool, scenario), before any runs.
+
+        Without adapt every item runs and the launcher compiles the package.
+        With adapt, each tool's template directory decides: a capability-gap
+        record, an invalid one, no template, or a template to run.
+        """
+
+        plans: dict[tuple[str, str], _ItemPlan] = {}
+        for package in packages:
+            for tool in settings.tools:
+                plans[(tool, package.name)] = (
+                    _template_plan(
+                        template_dir(
+                            _adapt_output(ledger).resolve(), tool, package.name
+                        )
+                    )
+                    if settings.reads_adapt
+                    else _ItemPlan(PLAN_RUN)
+                )
+        return plans
+
     def _run_package(
         self,
         stage: Stage,
         ledger: RunRecord,
         settings: ExecuteSettings,
+        tool: str,
         package: Path,
         output_dir: Path,
+        plan: _ItemPlan,
         limit: int | None = None,
     ) -> dict[str, Any]:
-        """Run the package, or record why adapt left nothing to run.
+        """Run the tool's item for the package, or record why there is nothing to run.
 
-        ``limit`` is what the stage's model-request cap has left, or None.
+        ``limit`` is what the tool's model-request budget has left, or None.
         """
 
-        if settings.tool is None:
+        common: dict[str, Any] = {"id": f"{tool}/{package.name}", "tool": tool}
+        if plan.template is None:
             return self._run_item(
-                stage, ledger, settings, package, output_dir, limit=limit
+                stage, ledger, settings, tool, package, output_dir, limit=limit
             )
-        template = template_dir(
-            _adapt_output(ledger).resolve(), settings.tool, package.name
-        )
-        gap = _read_gap(template)
-        if gap is not None:
+        located = {"package_dir": str(package), "template_dir": str(plan.template)}
+        if plan.invalid_gap is not None:
             return {
-                "id": package.name,
-                "tool": settings.tool,
-                "kind": CAPABILITY_GAP,
-                "exit_code": EXIT_CAPABILITY_GAP,
-                "executed": False,
-                "gap": gap,
-                "package_dir": str(package),
-                "template_dir": str(template),
-            }
-        if not (template / BUNDLE_MANIFEST).is_file():
-            return {
-                "id": package.name,
-                "tool": settings.tool,
+                **common,
                 "exit_code": None,
                 "executed": False,
                 "failure_reason": (
-                    f"adapt wrote no template for {settings.tool}/{package.name}"
+                    f"capability gap record is invalid: {plan.invalid_gap}"
                 ),
-                "package_dir": str(package),
-                "template_dir": str(template),
+                **located,
+            }
+        if plan.gap is not None:
+            return {
+                **common,
+                "kind": CAPABILITY_GAP,
+                "exit_code": EXIT_CAPABILITY_GAP,
+                "executed": False,
+                "gap": plan.gap,
+                **located,
+            }
+        if plan.manifest_plan == PLAN_NO_TEMPLATE:
+            return {
+                **common,
+                "exit_code": None,
+                "executed": False,
+                "failure_reason": f"adapt wrote no template for {tool}/{package.name}",
+                **located,
             }
         item = self._run_item(
-            stage, ledger, settings, package, output_dir, template, limit=limit
+            stage,
+            ledger,
+            settings,
+            tool,
+            package,
+            output_dir,
+            plan.template,
+            limit=limit,
         )
-        item["tool"] = settings.tool
-        item["template_dir"] = str(template)
+        item["template_dir"] = str(plan.template)
         return item
 
     def _run_item(
@@ -467,24 +570,32 @@ class ExecuteRunner(StageDefaults):
         stage: Stage,
         ledger: RunRecord,
         settings: ExecuteSettings,
+        tool: str,
         package: Path,
         output_dir: Path,
         template: Path | None = None,
         *,
         limit: int | None = None,
     ) -> dict[str, Any]:
-        item_id = package.name
+        item_id = f"{tool}/{package.name}"
         if limit is not None and limit <= 0:
             return {
                 "id": item_id,
+                "tool": tool,
                 "exit_code": None,
                 "executed": False,
                 "failure_reason": MODEL_CAP_REASON,
                 "package_dir": str(package),
             }
-        run_dir = output_dir.resolve() / item_id
+        run_dir = item_dir(output_dir.resolve(), tool, package.name)
+        run_dir.parent.mkdir(parents=True, exist_ok=True)
         argv = self.item_argv(
-            settings, package, run_dir, template, model_request_limit=limit
+            settings,
+            package,
+            run_dir,
+            template,
+            tool=tool,
+            model_request_limit=limit,
         )
         log_path = ledger.stage_item_log_path(stage.id, item_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -497,6 +608,7 @@ class ExecuteRunner(StageDefaults):
         )
         record: dict[str, Any] = {
             "id": item_id,
+            "tool": tool,
             "argv": list(argv),
             "exit_code": exit_code,
             "log_path": str(log_path),
@@ -505,13 +617,10 @@ class ExecuteRunner(StageDefaults):
         }
         # The launcher writes the execution receipt; a launcher that stopped
         # before writing one leaves its receipt.json to project.
+        identity = ToolIdentity(settings.tool_settings[tool].tool)
         if read_execution_receipt(run_dir) is None:
-            write_execution_receipt(
-                run_dir, tool=ToolIdentity(settings.tool_settings.tool)
-            )
-        record.update(
-            classify(run_dir, exit_code, tool=ToolIdentity(settings.tool_settings.tool))
-        )
+            write_execution_receipt(run_dir, tool=identity)
+        record.update(classify(run_dir, exit_code, tool=identity))
         record.update(_model_figures(run_dir))
         return record
 
@@ -565,21 +674,60 @@ def _judge_turns(options: Mapping[str, Any]) -> str:
     return judge_turns
 
 
-def _max_model_requests(options: Mapping[str, Any]) -> int | None:
+def _max_model_requests(
+    options: Mapping[str, Any], tools: Sequence[str]
+) -> Mapping[str, int] | None:
+    """Return each tool's model-request budget, or None without a cap.
+
+    A mapping names exactly the selected tools. A single integer is the
+    budget of the one selected tool; with several tools it is an error, so
+    every live run states each tool's spend.
+    """
+
     value = _setting(options, ("max_model_requests",), None)
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if isinstance(value, Mapping):
+        missing = [tool for tool in tools if tool not in value]
+        if missing:
+            raise ConfigError(
+                "execute max_model_requests has no budget for "
+                + ", ".join(f"'{tool}'" for tool in missing)
+            )
+        unselected = [str(key) for key in value if key not in tools]
+        if unselected:
+            raise ConfigError(
+                "execute max_model_requests names "
+                + ", ".join(f"'{key}'" for key in unselected)
+                + ", which the run does not select"
+            )
+        for tool in tools:
+            if not _positive_int(value[tool]):
+                raise ConfigError(
+                    f"execute max_model_requests for '{tool}' must be a "
+                    "positive integer"
+                )
+        return {tool: value[tool] for tool in tools}
+    if not _positive_int(value):
         raise ConfigError("execute max_model_requests must be a positive integer")
-    return value
+    if len(tools) != 1:
+        raise ConfigError(
+            "execute max_model_requests must name a budget for each tool: "
+            + ", ".join(tools)
+        )
+    return {tools[0]: value}
 
 
-def _remaining(settings: ExecuteSettings, used: int) -> int | None:
-    """Return what the stage's model-request cap has left, or None without one."""
+def _positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _remaining(settings: ExecuteSettings, tool: str, used: int) -> int | None:
+    """Return what ``tool``'s model-request budget has left, or None without one."""
 
     if settings.max_model_requests is None:
         return None
-    return settings.max_model_requests - used
+    return settings.max_model_requests[tool] - used
 
 
 def _model_figures(run_dir: Path) -> dict[str, int]:
@@ -619,14 +767,78 @@ def _recorded_tools(ledger: RunRecord | None) -> tuple[str, ...] | None:
     return tuple(tools)
 
 
+class InvalidGapRecord(Exception):
+    """Adapt's capability-gap record fails ``capability-gap-v1``."""
+
+
+@dataclass(frozen=True)
+class _ItemPlan:
+    """What execute will do with one (tool, scenario) item.
+
+    ``manifest_plan`` is what the manifest records: ``run``, ``no_template``,
+    or the gap record. An invalid gap record is planned as ``run``: execute
+    fails the item before any launcher starts, and the summary says why.
+    """
+
+    manifest_plan: str | Mapping[str, Any]
+    template: Path | None = None
+    gap: Mapping[str, Any] | None = None
+    invalid_gap: str | None = None
+
+
+def _template_plan(template: Path) -> _ItemPlan:
+    """Return the plan the adapt stage's template directory sets for an item."""
+
+    try:
+        gap = _read_gap(template)
+    except InvalidGapRecord as invalid:
+        return _ItemPlan(PLAN_RUN, template, invalid_gap=str(invalid))
+    if gap is not None:
+        return _ItemPlan(gap, template, gap=gap)
+    if not (template / BUNDLE_MANIFEST).is_file():
+        return _ItemPlan(PLAN_NO_TEMPLATE, template)
+    return _ItemPlan(PLAN_RUN, template)
+
+
+@functools.cache
+def _gap_validator() -> Draft202012Validator:
+    """Load orch's capability-gap schema once, on first use."""
+
+    path = (
+        orch_root()
+        / "contracts"
+        / "capability-gap"
+        / f"{_GAP_CONTRACT_VERSION}.schema.json"
+    )
+    return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _gap_violation(gap: Any) -> str | None:
+    """Return the first ``capability-gap-v1`` violation of a record, or None."""
+
+    error = best_match(_gap_validator().iter_errors(gap))
+    if error is None:
+        return None
+    pointer = "/" + "/".join(str(part) for part in error.absolute_path)
+    return f"{pointer} fails {error.validator}: {error.message[:_VIOLATION_LIMIT]}"
+
+
 def _read_gap(template: Path) -> dict[str, Any] | None:
-    """Return adapt's capability-gap record for a package, or None."""
+    """Return adapt's capability-gap record for a package, or None.
+
+    Raises ``InvalidGapRecord`` when a record is there and fails the contract.
+    """
 
     try:
         gap = json.loads((template / GAP_FILENAME).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    return gap if isinstance(gap, dict) else None
+    if not isinstance(gap, dict):
+        return None
+    violation = _gap_violation(gap)
+    if violation is not None:
+        raise InvalidGapRecord(violation)
+    return gap
 
 
 def _failed(item: Mapping[str, Any]) -> bool:
@@ -674,25 +886,55 @@ def _model_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     return {"model_requests": sum(metered)} if metered else {}
 
 
-def _summary(
-    target: str, items: Sequence[Mapping[str, Any]], *, count_gaps: bool = False
-) -> dict[str, Any]:
+def _counts(items: Sequence[Mapping[str, Any]], *, count_gaps: bool) -> dict[str, Any]:
+    """Return the counts of ``items``, each item one (tool, package) pair."""
+
     executed = [item for item in items if item["executed"]]
     gaps = [item for item in items if item.get("kind") == CAPABILITY_GAP]
-    # The gap count appears only for a run that read adapt; the other counts
-    # keep their meaning, with a gap neither executed nor failed.
+    # The gap count appears only for a run that read adapt; a gap is neither
+    # executed nor failed.
     gap_counts = {CAPABILITY_GAP: len(gaps)} if count_gaps else {}
+    return {
+        "items": len(items),
+        "executed": len(executed),
+        "failed": len(items) - len(executed) - len(gaps),
+        **gap_counts,
+        **_model_counts(items),
+        "execution_status": _tally(executed, "execution_status"),
+        "detector_outcome": _tally(executed, "detector_outcome"),
+    }
+
+
+def _summary(
+    target: str,
+    tools: Sequence[str],
+    packages: int,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    count_gaps: bool = False,
+) -> dict[str, Any]:
+    """Return the ``asago-orch-execute-summary-v2`` document.
+
+    ``counts.packages`` is the number of packages execute was given; every
+    other count in ``counts`` is of items, one per (tool, package) pair that
+    ran, was refused or failed, and is the sum of the tool's own counts in
+    ``counts_by_tool``.
+    """
+
     return {
         "schema": SUMMARY_SCHEMA,
         "target": target,
+        "tools": list(tools),
         "counts": {
-            "packages": len(items),
-            "executed": len(executed),
-            "failed": len(items) - len(executed) - len(gaps),
-            **gap_counts,
-            **_model_counts(items),
-            "execution_status": _tally(executed, "execution_status"),
-            "detector_outcome": _tally(executed, "detector_outcome"),
+            "packages": packages,
+            **_counts(items, count_gaps=count_gaps),
+        },
+        "counts_by_tool": {
+            tool: _counts(
+                [item for item in items if item["tool"] == tool],
+                count_gaps=count_gaps,
+            )
+            for tool in tools
         },
         "failed_ids": [str(item["id"]) for item in items if _failed(item)],
         "items": [dict(item) for item in items],

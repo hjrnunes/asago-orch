@@ -755,6 +755,44 @@ def test_a_failed_attempt_without_an_error_takes_the_gateway_status(
     assert document["attempts"][0]["generation"]["error_type"] == error_type
 
 
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [("incomplete", "the tool lost the last reply"), ("failed", "the tool stopped")],
+)
+def test_a_run_the_launcher_failed_without_a_reason_takes_the_adapters(
+    tmp_path: Path, status: str, reason: str
+) -> None:
+    # The launcher fails a run whose parsed receipt did not complete, and
+    # records only the exception's type; the adapter alone read why.
+    frozen = _frozen(status="failed", runtime_failure="generation_failed:RunFailed")
+    parsed = {**_parsed(), "execution_status": status, "incomplete_reason": reason}
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        status,
+        reason,
+    )
+
+
+def test_a_reason_the_launcher_named_is_kept_over_the_adapters(
+    tmp_path: Path,
+) -> None:
+    frozen = _frozen(status="failed", incomplete_reason="lifecycle_failed")
+    parsed = {
+        **_parsed(),
+        "execution_status": "incomplete",
+        "incomplete_reason": "the tool lost the last reply",
+    }
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        "lifecycle_failed",
+    )
+
+
 def test_an_error_the_adapter_named_is_kept(tmp_path: Path) -> None:
     frozen = _frozen(status="failed", runtime_failure="generation_failed:Other")
 

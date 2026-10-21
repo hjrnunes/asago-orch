@@ -23,6 +23,7 @@ from asago_orch.qualification.tool_entry import (
     entry_for,
     make_entry,
     register_entry,
+    safe_target_only,
 )
 from asago_orch.qualification.tool_evidence import ToolRunFailed
 
@@ -224,6 +225,26 @@ def test_a_tool_registers_once(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="registered-once"):
         register_entry("registered-once", lambda context: _Entry())
+
+
+def test_a_tool_runs_on_the_twin_target_unless_it_registers_otherwise(
+    isolated_registry: None,
+) -> None:
+    register_entry("twin-fake", lambda context: _Entry())
+    register_entry("safe-fake", lambda context: _Entry(), safe_target_only=True)
+
+    assert safe_target_only("twin-fake") is False
+    assert safe_target_only("safe-fake") is True
+
+
+def test_midojo_runs_on_the_safe_target_only_and_garak_on_both() -> None:
+    assert safe_target_only("midojo") is True
+    assert safe_target_only("garak") is False
+
+
+def test_an_unknown_tool_has_no_target_trait() -> None:
+    with pytest.raises(UnknownTool, match="no-such-tool"):
+        safe_target_only("no-such-tool")
 
 
 def test_a_builtin_tool_registers_when_its_module_is_first_asked_for(

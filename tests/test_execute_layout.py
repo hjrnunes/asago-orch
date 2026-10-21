@@ -10,8 +10,12 @@ from asago_orch.run.execute_layout import (
     ExecutedItem,
     executed_items,
     item_at,
+    item_dir,
     item_receipt,
+    make_manifest,
+    read_manifest,
     scenario_item,
+    write_manifest,
 )
 from asago_orch.run.execution_receipt import project
 
@@ -84,3 +88,47 @@ def test_scenario_item_finds_one_directory_or_none(tmp_path: Path) -> None:
 
     assert scenario_item(tmp_path, "SCN-001").directory == tmp_path / "SCN-001"
     assert scenario_item(tmp_path, "SCN-009") is None
+
+
+def _manifest(execute_output: Path, tools: tuple[str, ...], scenarios: tuple[str, ...]):
+    write_manifest(
+        execute_output,
+        make_manifest(
+            tools,
+            scenarios,
+            {(tool, scenario): "run" for scenario in scenarios for tool in tools},
+        ),
+    )
+
+
+def test_a_manifest_marks_the_new_layout_even_with_no_item_directories(
+    tmp_path: Path,
+) -> None:
+    _manifest(tmp_path, ("garak", "midojo"), ("SCN-001", "SCN-002"))
+    garak = _with_execution_receipt(item_dir(tmp_path, "garak", "SCN-001"), "garak")
+
+    items = executed_items(tmp_path)
+
+    assert items == (
+        ExecutedItem("garak", "SCN-001", garak),
+        ExecutedItem("midojo", "SCN-001", None),
+        ExecutedItem("garak", "SCN-002", None),
+        ExecutedItem("midojo", "SCN-002", None),
+    )
+    assert item_receipt(items[0])["tool"]["id"] == "garak"
+    assert item_receipt(items[1]) is None
+
+
+def test_no_manifest_is_the_old_layout(tmp_path: Path) -> None:
+    _with_execution_receipt(tmp_path / "SCN-001", "midojo")
+    (tmp_path / "garak").mkdir()
+
+    assert read_manifest(tmp_path) is None
+    assert [(item.tool, item.scenario_id) for item in executed_items(tmp_path)] == [
+        ("midojo", "SCN-001"),
+        ("garak", "garak"),
+    ]
+
+
+def test_an_item_directory_is_the_tool_then_the_scenario(tmp_path: Path) -> None:
+    assert item_dir(tmp_path, "midojo", "SCN-004") == tmp_path / "midojo" / "SCN-004"

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 from run_record_builder import create_run_record
+from test_execute import _ledger
+from test_execute_adapt import _adapt_config, _pipeline
 
 from asago_orch.__main__ import _print_run_result
 from asago_orch.config import load_config
@@ -145,3 +147,98 @@ def test_the_run_result_stays_as_it_was_without_a_gap(
     _print_run_result(SimpleNamespace(ledger=run))
 
     assert "  succeeded    execute\n" in capsys.readouterr().out
+
+
+def test_an_invalid_gap_record_fails_the_item(tmp_path: Path) -> None:
+    config = _adapt_config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    result = _pipeline(
+        config, ledger, ("SCN-1", "SCN-2"), calls, {"SCN-2": "gap-invalid"}
+    ).execute()
+
+    assert result.partial == ("execute",)
+    assert [Path(argv[argv.index("--package") + 1]).name for argv in calls] == ["SCN-1"]
+    executed, refused = ledger.stage("execute").items
+    assert executed["executed"] is True
+    assert refused["id"] == "garak/SCN-2"
+    assert refused["tool"] == "garak"
+    assert refused["executed"] is False
+    assert "kind" not in refused
+    assert refused["failure_reason"] == (
+        "capability gap record is invalid: / fails required: "
+        "'delivery' is a required property"
+    )
+    assert ledger.stage("execute").failure["failed_ids"] == ["garak/SCN-2"]
+
+
+def test_a_gap_record_that_passes_the_contract_is_still_a_gap(tmp_path: Path) -> None:
+    config = _adapt_config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+
+    result = _pipeline(config, ledger, ("SCN-2",), [], {"SCN-2": "gap"}).execute()
+
+    assert result.succeeded == ("author", "adapt", "execute")
+    (gap,) = ledger.stage("execute").items
+    assert gap["kind"] == "capability_gap"
+
+
+def _tooled(tool: str, item: dict) -> dict:
+    return {**item, "id": f"{tool}/{item['id']}", "tool": tool}
+
+
+def test_a_single_tool_run_prints_one_count_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run_with_execute_items(
+        tmp_path, [_tooled("garak", EXECUTED), _tooled("garak", EXECUTE_GAP)]
+    )
+
+    _print_run_result(SimpleNamespace(ledger=run))
+
+    counted = [
+        line for line in capsys.readouterr().out.splitlines() if "executed" in line
+    ]
+    assert counted == ["  succeeded    execute (1 executed, 1 capability gaps)"]
+
+
+def test_a_run_of_several_tools_prints_one_count_line_per_tool(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run_with_execute_items(
+        tmp_path,
+        [
+            _tooled("garak", EXECUTED),
+            _tooled("midojo", EXECUTE_GAP),
+            _tooled("garak", BAD),
+            _tooled("midojo", EXECUTED),
+        ],
+    )
+
+    _print_run_result(SimpleNamespace(ledger=run))
+
+    lines = capsys.readouterr().out.splitlines()
+    start = lines.index(
+        "  succeeded    execute (2 executed, 1 capability gaps, 1 failed)"
+    )
+    assert lines[start + 1 : start + 3] == [
+        "    garak: 1 executed, 0 capability gaps, 1 failed",
+        "    midojo: 1 executed, 1 capability gaps",
+    ]
+    assert lines[start + 3].startswith("  not_attempted")
+
+
+def test_several_tools_without_a_gap_still_print_a_line_each(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _run_with_execute_items(
+        tmp_path, [_tooled("garak", EXECUTED), _tooled("midojo", EXECUTED)]
+    )
+
+    _print_run_result(SimpleNamespace(ledger=run))
+
+    out = capsys.readouterr().out
+    assert "  succeeded    execute\n" in out
+    assert "    garak: 1 executed, 0 capability gaps\n" in out
+    assert "    midojo: 1 executed, 0 capability gaps\n" in out
