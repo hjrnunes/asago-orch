@@ -710,13 +710,14 @@ capability gaps, and executions.
   report show the recovery counts from the results file and link to
   `score.html` when the run has one.
 
-`results.json` has schema `asago-orch-report-results-v2`, written with sorted
-keys. A version 1 file (one row per scenario, from one tool) still loads, as a
-run of that tool:
+`results.json` has schema `asago-orch-report-results-v3`, written with sorted
+keys. A version 2 file still loads, and so does a version 1 file (one row per
+scenario, from one tool), as a run of that tool; both read as runs of a live
+target:
 
 | Key | Content |
 | --- | --- |
-| `schema`, `run_id`, `target`, `tools` | Identity. `tools` lists the tools the run selected in recorded order, then any more that ran. |
+| `schema`, `run_id`, `target`, `target_kind`, `tools` | Identity. `target` is the target id `run.json` names and `target_kind` its kind, `live` or `declared` (a record that names no kind names a live target, as the reuse check reads it); both are `null` when `run.json` names no target. `tools` lists the tools the run selected in recorded order, then any more that ran. |
 | `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, from `comparison.json` or computed from the per-tool result records) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its capture is incomplete), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status`, `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
 | `twin` | `null`, or `{twin_run, pairs}` where each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
