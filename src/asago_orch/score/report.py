@@ -9,6 +9,10 @@ probed with gold replies only when a judge is configured; otherwise they
 need review, and ``RubricJudge`` decides reply probes. The three observations stay
 separate: authored-test recovery comes from these checks, the model attempt
 comes from the execute receipt, and executor state change is not observed.
+
+The unmatched packages come from the evaluate stage's findings inventory,
+which carries every package's execution fields; score only filters it to the
+packages no gold case matched.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from asago_orch.config import ConfigError
 from asago_orch.score import conditions
 from asago_orch.score.evidence import (
     RESPONSE_CLAIM_LEVEL,
@@ -64,6 +69,8 @@ class ScoreInputs:
     packages: Sequence[PackageView]
     execution: ExecutionEvidence
     session_path: tuple[str, ...]
+    # The evaluate stage's findings inventory: one row per package.
+    findings_inventory: Sequence[Mapping[str, Any]]
     stage_digests: Mapping[str, Any] = field(default_factory=dict)
     probe_command: Sequence[str] = ()
     producer_pin: Mapping[str, Any] | None = None
@@ -501,19 +508,22 @@ def _execution_lane(
 def _unmatched_packages(
     inputs: ScoreInputs, matched_ids: set[str]
 ) -> list[dict[str, Any]]:
+    """Return the findings inventory rows of the packages no gold case matched."""
+
+    rows = {str(row["scenario_id"]): row for row in inputs.findings_inventory}
+    missing = [
+        package.scenario_id
+        for package in inputs.packages
+        if package.scenario_id not in rows
+    ]
+    if missing:
+        raise ConfigError(
+            "the findings inventory has no row for package(s) "
+            + ", ".join(missing)
+            + "; re-run evaluate for the same scenario selection before score"
+        )
     return [
-        {
-            "scenario_id": package.scenario_id,
-            "scenario_kind": (
-                inputs.scenarios[package.scenario_id].kind
-                if package.scenario_id in inputs.scenarios
-                else None
-            ),
-            "claim_level": package.claim_level,
-            "checked_tools": package.checked_tools,
-            "checked_records": package.checked_records,
-            **inputs.execution.outcome(package.scenario_id),
-        }
+        dict(rows[package.scenario_id])
         for package in inputs.packages
         if package.scenario_id not in matched_ids
     ]

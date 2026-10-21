@@ -16,6 +16,11 @@ consumer checkout (provenance, in ``score.json`` ``inputs.oracle_checks``,
 written with or without a judge) and both modules' hashes (also in the stage
 fingerprint).
 
+Score reads the evaluate stage's ``evaluate.json`` for the gold-free parts:
+the condition grounding, copied as is, and the findings inventory, which it
+filters to the packages no gold case matched. It computes neither itself and
+keeps only gold matching and recovery.
+
 With a ``judge`` setting, reply probes for response oracles go to the
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
 ``--reuse`` reuses the judge replies the source run's score stage saved, so a
@@ -45,9 +50,15 @@ from asago_orch.reporting import (
 )
 from asago_orch.run.adapt import author_packages
 from asago_orch.run.discover import _setting
+from asago_orch.run.evaluate import (
+    EVALUATE_FILENAME,
+    INVENTORY_KEY,
+    MODEL_ATTEMPT_KEY,
+    load_evaluation,
+)
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
-from asago_orch.score.conditions import REPORT_KEY, condition_grounding
+from asago_orch.score.conditions import REPORT_KEY
 from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
     PackageView,
@@ -354,6 +365,7 @@ class ScoreRunner(StageDefaults):
         assert target_bundle is not None
 
         inputs_dirs = _input_dirs(ledger, stage.id)
+        evaluation = _evaluation(ledger, stage.id)
         gold = load_gold_set(settings.gold)
         discovered = load_discovered(inputs_dirs["discover"])
         if self.scenarios:
@@ -398,6 +410,7 @@ class ScoreRunner(StageDefaults):
                 inputs_dirs["author"],
             ),
             session_path=settings.gold.session_path,
+            findings_inventory=evaluation[INVENTORY_KEY],
             stage_digests={
                 stage_id: (output_digest(path) or {}).get("tree_sha256")
                 for stage_id, path in inputs_dirs.items()
@@ -420,9 +433,7 @@ class ScoreRunner(StageDefaults):
                 discovered.runtime_context,
                 run_root=ledger.path,
             ),
-            REPORT_KEY: condition_grounding(
-                inputs_dirs["generate"], inputs_dirs["discover"]
-            ),
+            REPORT_KEY: evaluation[REPORT_KEY],
         }
         (output_dir / SCORE_FILENAME).write_text(
             json.dumps(score, indent=2, sort_keys=True, default=str) + "\n",
@@ -445,7 +456,7 @@ class ScoreRunner(StageDefaults):
             )
         return StageResult(
             items=items,
-            observations=_observations(stage.id, settings.gold, score),
+            observations=_observations(stage.id, settings.gold, score, evaluation),
             warnings=warnings,
         )
 
@@ -562,10 +573,14 @@ def _leakage_candidates(
 
 
 def _observations(
-    stage_id: str, gold: GoldSetSpec, score: Mapping[str, Any]
+    stage_id: str,
+    gold: GoldSetSpec,
+    score: Mapping[str, Any],
+    evaluation: Mapping[str, Any],
 ) -> ObservationSet:
     observations = score["counts"]["observations"]
     source = f"stages/{stage_id}/output/{SCORE_FILENAME}"
+    model_attempt = evaluation[MODEL_ATTEMPT_KEY]
     return ObservationSet(
         authored_test_recovery={
             "source": source,
@@ -574,8 +589,10 @@ def _observations(
             "by_class": observations["authored_test_recovery"],
         },
         model_tool_attempt={
-            "source": source,
-            "matched_packages": observations["model_attempt"],
+            "source": f"stages/evaluate/output/{EVALUATE_FILENAME}",
+            "packages": model_attempt["packages"],
+            "executed": model_attempt["executed"],
+            "all_packages": model_attempt["model_attempt"],
         },
         executor_state_change={"status": "not_observed"},
     )
@@ -614,6 +631,22 @@ def _input_dirs(ledger: RunRecord, stage_id: str) -> dict[str, Path | None]:
         read: recorded.get(read)
         for read in ("discover", "generate", "author", "execute")
     }
+
+
+def _evaluation(ledger: RunRecord, stage_id: str) -> dict[str, Any]:
+    """Return the evaluate stage's document, read from its verified output."""
+
+    directory = next(
+        (
+            Path(record["output_dir"])
+            for record in ledger.stage(stage_id).inputs
+            if isinstance(record, Mapping) and record.get("stage") == "evaluate"
+        ),
+        None,
+    )
+    if directory is None:
+        raise ConfigError("score stage has no evaluate output to read")
+    return load_evaluation(directory.resolve())
 
 
 @dataclass(frozen=True)

@@ -1,10 +1,9 @@
-"""Inventory the executed packages that matched no gold case.
+"""Inventory evaluated packages, excluding gold matches when score exists.
 
-The score document embeds text that the gold set supplied. This module reads
-the target name and the ``unmatched_packages`` list from it, copies only the
-keys in ``SCORE_FIELDS`` from each entry, and passes nothing else on. Every
-other field comes from the generate, author, and execute outputs, which never
-receive gold input.
+Current runs carry their gold-free package rows in ``evaluate.json``. When a
+score exists, only its unmatched scenario IDs are used to filter those rows;
+without a score, every evaluated package is reported. Runs made before the
+evaluate stage remain readable through score's legacy ``unmatched_packages``.
 """
 
 from __future__ import annotations
@@ -19,12 +18,14 @@ from typing import Any
 import yaml
 
 from asago_orch.beyond_gold.errors import ReportError
+from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_FIELDS, INVENTORY_KEY
 from asago_orch.run.execute_layout import item_at, item_receipt
 from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.score.evidence import violation_class
 
 SCORE_SCHEMA = "asago-orch-score-v2"
 SCORE_PATH = Path("stages/score/output/score.json")
+EVALUATE_PATH = Path("stages/evaluate/output/evaluate.json")
 EXECUTE_OUTPUT = Path("stages/execute/output")
 SCORE_FIELDS = (
     "scenario_id",
@@ -101,20 +102,72 @@ def _unmatched(document: Mapping[str, Any], name: str) -> list[Mapping[str, Any]
     return entries
 
 
-def read_scored_run(run_dir: Path) -> ScoredRun:
-    """Read the target and unmatched packages of one scored run."""
+def _evaluated(document: Mapping[str, Any], name: str) -> list[Mapping[str, Any]]:
+    entries = document.get(INVENTORY_KEY)
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, Mapping) for entry in entries
+    ):
+        raise ReportError(f"{name}: {INVENTORY_KEY} is not a list of objects")
+    for entry in entries:
+        scenario_id = entry.get("scenario_id")
+        if not isinstance(scenario_id, str) or not _SCENARIO_ID.fullmatch(scenario_id):
+            raise ReportError(f"{name}: invalid scenario id {scenario_id!r}")
+    return entries
 
-    name = run_dir.name
-    path = run_dir / SCORE_PATH
-    if not path.is_file():
-        raise ReportError(f"{name}: no score output at {SCORE_PATH}")
+
+def _target(document: Mapping[str, Any], name: str) -> str:
+    target = document.get("target")
+    if not isinstance(target, str) or not target:
+        raise ReportError(f"{name}: target is missing")
+    return target
+
+
+def _score_document(path: Path, name: str) -> Mapping[str, Any]:
     document = read_json(path)
     if not isinstance(document, Mapping) or document.get("schema") != SCORE_SCHEMA:
         raise ReportError(f"{name}: score schema is not {SCORE_SCHEMA}")
-    target = document.get("target")
-    if not isinstance(target, str) or not target:
-        raise ReportError(f"{name}: score target is missing")
-    entries = _unmatched(document, name)
+    return document
+
+
+def _read_evaluated_run(
+    run_dir: Path, evaluate_path: Path, score_path: Path
+) -> ScoredRun:
+    name = run_dir.name
+    evaluation = read_json(evaluate_path)
+    if (
+        not isinstance(evaluation, Mapping)
+        or evaluation.get("schema") != EVALUATE_SCHEMA
+    ):
+        raise ReportError(f"{name}: evaluate schema is not {EVALUATE_SCHEMA}")
+    target = _target(evaluation, name)
+    entries = _evaluated(evaluation, name)
+    if score_path.is_file():
+        score = _score_document(score_path, name)
+        unmatched_ids = {str(entry["scenario_id"]) for entry in _unmatched(score, name)}
+        known_ids = {str(entry["scenario_id"]) for entry in entries}
+        if missing := sorted(unmatched_ids - known_ids):
+            raise ReportError(
+                f"{name}: evaluate inventory is missing unmatched package(s) "
+                + ", ".join(missing)
+            )
+        entries = [entry for entry in entries if entry["scenario_id"] in unmatched_ids]
+    packages = [{key: entry.get(key) for key in INVENTORY_FIELDS} for entry in entries]
+    return ScoredRun(run_dir, target, packages)
+
+
+def read_scored_run(run_dir: Path) -> ScoredRun:
+    """Read one run's evaluated packages, filtered by score when present."""
+
+    name = run_dir.name
+    score_path = run_dir / SCORE_PATH
+    evaluate_path = run_dir / EVALUATE_PATH
+    if evaluate_path.is_file():
+        return _read_evaluated_run(run_dir, evaluate_path, score_path)
+    if not score_path.is_file():
+        raise ReportError(f"{name}: no score output at {SCORE_PATH}")
+    score = _score_document(score_path, name)
+    target = _target(score, name)
+    entries = _unmatched(score, name)
     packages = [{key: entry.get(key) for key in SCORE_FIELDS} for entry in entries]
     return ScoredRun(run_dir, target, packages)
 
@@ -170,15 +223,15 @@ def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:
     run_dir = run.run_dir
     scenario_id = scored["scenario_id"]
     package = author_part(run_dir, scenario_id)
+    score = dict(scored)
+    if "violation_class" not in score:
+        score["violation_class"] = _violation_class(run_dir, scenario_id, package)
     return {
         "package_key": f"{run_dir.name}:{scenario_id}",
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "target": run.target,
-        "score": {
-            **scored,
-            "violation_class": _violation_class(run_dir, scenario_id, package),
-        },
+        "score": score,
         "scenario": scenario_part(run_dir, scenario_id),
         "package": package,
         "execution": execute_part(run_dir, scenario_id),

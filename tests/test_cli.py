@@ -196,7 +196,7 @@ def test_shipped_plan_resolves_every_stage_command(
 def test_the_default_registry_holds_the_hub_owned_in_process_stages(config) -> None:
     registry = default_registry(config, None, extra_argv={})
 
-    assert sorted(registry) == ["adapt", "discover", "execute", "score"]
+    assert sorted(registry) == ["adapt", "discover", "evaluate", "execute", "score"]
     assert all(isinstance(runner, StageRunner) for runner in registry.values())
 
 

@@ -23,7 +23,8 @@ provides the local evaluation targets. The orch-owned
 live package execution, and offline Garak detector probing. The producer retains
 target scanning and the model-profile file.
 
-The current pipeline is `discover → generate → author → adapt → execute → score`.
+The current pipeline is
+`discover → generate → author → adapt → execute → evaluate → score`.
 `discover` starts only the selected safe target through
 `python -m asago_orch.qualification.run_recipe`, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
@@ -55,6 +56,9 @@ executed when it produced a readable `receipt.json`, whatever the detector
 outcome. A package without one is an item failure; the remaining packages
 still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
+`evaluate` is an in-process, gold-free stage that summarizes every package's
+execution and condition grounding in `stages/evaluate/output/evaluate.json`.
+It makes no model or target call.
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus each configured tool's checkout revision, adapter executable, and
 copy of the producer's locked tool-call-condition vectors
@@ -189,9 +193,13 @@ Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
 Pass the same `--target` as the reused run; `run` refuses a source that
 records another target, or none, and names both targets. The source's author
-stage must be reusable (see Run records). A run saved before the `adapt` stage resumes with
-`--from adapt --reuse <run-id>` or `--from score --reuse <run-id>`; `--from
-execute` fails and names the first command.
+stage must be reusable (see Run records). A run saved before the `adapt` stage
+resumes with `--from adapt --reuse <run-id>`; `--from execute` fails and names
+that command, and `execute` runs again against the target. A run that already
+has `adapt` output but predates `evaluate` can be re-evaluated without model or
+target calls using `--from evaluate --to evaluate --reuse <run-id>`; it cannot
+start with `--from score`. Reports over older runs still read their existing
+`score.json`.
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
