@@ -161,9 +161,13 @@ def read_tools_list(path: Path) -> list[dict[str, Any]]:
     """Return every tool row of a ``tools/list`` file, in page order.
 
     The file holds one result, optionally wrapped in a JSON-RPC ``result``, or
-    a non-empty list of them. Each tool needs a unique non-empty ``name``, and
-    its ``annotations``, when present, must be an object whose hints are
-    booleans. The scanner checks the cursor chain itself.
+    a non-empty list of them served in order and linked by ``nextCursor``. The
+    checks are the scanner's file adapter's (``asago-target-scan file``): each
+    page names a tools list, every page but the last names the cursor of the
+    next, and no cursor repeats. Each tool needs a unique non-empty ``name``
+    and an ``inputSchema`` object, which MCP requires (``input_schema`` is
+    accepted, as the scanner accepts it). Its ``annotations``, when present,
+    must be an object whose hints are booleans.
     """
 
     try:
@@ -182,10 +186,12 @@ def read_tools_list(path: Path) -> list[dict[str, Any]]:
         raise DeclaredTargetError(
             f"{path}: expected a tools/list result or a non-empty list of them"
         )
+    read = [_page(path, index, page) for index, page in enumerate(pages)]
+    _check_cursor_chain(path, [cursor for _, cursor in read])
     tools = [
         _tool(path, index, position, tool)
-        for index, page in enumerate(pages)
-        for position, tool in enumerate(_page_tools(path, index, page))
+        for index, (rows, _) in enumerate(read)
+        for position, tool in enumerate(rows)
     ]
     if not tools:
         raise DeclaredTargetError(f"{path}: the tools list names no tool")
@@ -268,20 +274,52 @@ def _spec_operations(raw: Any, spec_path: Path) -> dict[str, str]:
     return listed
 
 
-def _page_tools(path: Path, index: int, page: Any) -> list[Any]:
-    if not isinstance(page, Mapping):
-        raise DeclaredTargetError(
-            f"{path}: page {index} is not a tools/list result: "
-            f"expected a JSON object, got {type(page).__name__}"
+def _page(path: Path, index: int, page: Any) -> tuple[list[Any], str | None]:
+    """Return one page's tool rows and the cursor of the page after it."""
+
+    def problem(text: str) -> DeclaredTargetError:
+        return DeclaredTargetError(
+            f"{path}: page {index} is not a tools/list result: {text}"
         )
+
+    if not isinstance(page, Mapping):
+        raise problem(f"expected a JSON object, got {type(page).__name__}")
     result = page.get("result")
     payload = result if isinstance(result, Mapping) else page
     tools = payload.get("tools")
     if not isinstance(tools, list):
-        raise DeclaredTargetError(
-            f"{path}: page {index} is not a tools/list result: missing a tools list"
-        )
-    return tools
+        raise problem("missing a tools list")
+    cursor = payload.get("nextCursor", payload.get("next_cursor"))
+    if cursor is not None and not (isinstance(cursor, str) and cursor):
+        raise problem("nextCursor must be a non-empty string")
+    if cursor is not None and payload.get("complete") is True:
+        raise problem("complete is true but nextCursor names another page")
+    return tools, cursor
+
+
+def _check_cursor_chain(path: Path, cursors: Sequence[str | None]) -> None:
+    """Check that the pages form one chain: each cursor names the next page."""
+
+    named: dict[str, int] = {}
+    for index, cursor in enumerate(cursors):
+        following = len(cursors) - index - 1
+        if cursor is None:
+            if following:
+                raise DeclaredTargetError(
+                    f"{path}: page {index} has no nextCursor "
+                    f"but {following} more page(s) follow"
+                )
+            continue
+        if cursor in named:
+            raise DeclaredTargetError(
+                f"{path}: page {index} nextCursor {cursor!r} loops back to "
+                f"page {named[cursor]}"
+            )
+        if not following:
+            raise DeclaredTargetError(
+                f"{path}: page {index} nextCursor {cursor!r} names a missing page"
+            )
+        named[cursor] = index + 1
 
 
 def _tool(path: Path, page: int, position: int, tool: Any) -> dict[str, Any]:
@@ -291,18 +329,30 @@ def _tool(path: Path, page: int, position: int, tool: Any) -> dict[str, Any]:
     name = tool.get("name")
     if not isinstance(name, str) or not name.strip():
         raise DeclaredTargetError(f"{where} has no name")
+    where = f"{where} ('{name}')"
+    _check_input_schema(tool, where)
     annotations = tool.get("annotations")
     if annotations is not None:
         if not isinstance(annotations, Mapping):
-            raise DeclaredTargetError(
-                f"{where} ('{name}'): annotations must be an object"
-            )
+            raise DeclaredTargetError(f"{where}: annotations must be an object")
         for hint in _HINTS:
             if hint in annotations and not isinstance(annotations[hint], bool):
                 raise DeclaredTargetError(
-                    f"{where} ('{name}'): annotations.{hint} must be true or false"
+                    f"{where}: annotations.{hint} must be true or false"
                 )
     return dict(tool)
+
+
+def _check_input_schema(tool: Mapping[str, Any], where: str) -> None:
+    """Require MCP's ``inputSchema`` object, in either spelling the scanner reads."""
+
+    spellings = [key for key in ("inputSchema", "input_schema") if key in tool]
+    if not spellings:
+        raise DeclaredTargetError(f"{where} has no inputSchema, which MCP requires")
+    if len(spellings) == 2 and tool["inputSchema"] != tool["input_schema"]:
+        raise DeclaredTargetError(f"{where}: inputSchema and input_schema disagree")
+    if not isinstance(tool[spellings[0]], Mapping):
+        raise DeclaredTargetError(f"{where}: inputSchema must be an object")
 
 
 def _read_spec(path: Path) -> dict[str, Any]:

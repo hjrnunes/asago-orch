@@ -157,6 +157,18 @@ def test_a_tools_list_of_pages_loads(tmp_path: Path) -> None:
     )
 
 
+def test_a_tool_may_spell_its_input_schema_as_the_scanner_does(
+    tmp_path: Path,
+) -> None:
+    data = _data(tmp_path)
+    _edit_tools(
+        data,
+        lambda tools: tools[0].update(input_schema=tools[0].pop("inputSchema")),
+    )
+
+    assert _load(data).target.declared.tools[0] == "search_tickets"
+
+
 def _edit_spec(data: Path, change: Callable[[dict[str, Any]], object]) -> None:
     path = data / "targets" / DECLARED / "runtime-spec.yaml"
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -169,6 +181,25 @@ def _edit_tools(data: Path, change: Callable[[list[dict[str, Any]]], object]) ->
     document = json.loads(path.read_text(encoding="utf-8"))
     change(document["tools"])
     path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _write_pages(
+    data: Path, cursors: list[str | None], *, complete: bool | None = None
+) -> None:
+    """Split the example's tools over one page per cursor, in order."""
+
+    path = data / "targets" / DECLARED / "tools-list.json"
+    tools = json.loads(path.read_text(encoding="utf-8"))["tools"]
+    size = -(-len(tools) // len(cursors))
+    pages: list[dict[str, Any]] = []
+    for index, cursor in enumerate(cursors):
+        page: dict[str, Any] = {"tools": tools[index * size : (index + 1) * size]}
+        if cursor is not None:
+            page["nextCursor"] = cursor
+        if complete is not None and index == 0:
+            page["complete"] = complete
+        pages.append(page)
+    path.write_text(json.dumps(pages), encoding="utf-8")
 
 
 def _edit_target(data: Path, change: Callable[[dict[str, Any]], object]) -> None:
@@ -217,6 +248,51 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
             data, lambda tools: tools[0]["annotations"].update(readOnlyHint="yes")
         ),
         "annotations.readOnlyHint must be true or false",
+    ),
+    "page without a cursor before another page": (
+        "tools-list.json",
+        lambda data: _write_pages(data, [None, None]),
+        "page 0 has no nextCursor but 1 more page(s) follow",
+    ),
+    "last page names a cursor": (
+        "tools-list.json",
+        lambda data: _write_pages(data, ["page-2", "page-3"]),
+        "page 1 nextCursor 'page-3' names a missing page",
+    ),
+    "cursor that loops back": (
+        "tools-list.json",
+        lambda data: _write_pages(data, ["page-2", "page-2", None]),
+        "page 1 nextCursor 'page-2' loops back to page 1",
+    ),
+    "empty cursor": (
+        "tools-list.json",
+        lambda data: _write_pages(data, ["", None]),
+        "page 0 is not a tools/list result: nextCursor must be a non-empty string",
+    ),
+    "complete page with a cursor": (
+        "tools-list.json",
+        lambda data: _write_pages(data, ["page-2", None], complete=True),
+        "page 0 is not a tools/list result: complete is true but nextCursor "
+        "names another page",
+    ),
+    "tool without an inputSchema": (
+        "tools-list.json",
+        lambda data: _edit_tools(data, lambda tools: tools[0].pop("inputSchema")),
+        "page 0 tool 0 ('search_tickets') has no inputSchema, which MCP requires",
+    ),
+    "inputSchema that is not an object": (
+        "tools-list.json",
+        lambda data: _edit_tools(
+            data, lambda tools: tools[0].update(inputSchema="object")
+        ),
+        "('search_tickets'): inputSchema must be an object",
+    ),
+    "inputSchema spellings that disagree": (
+        "tools-list.json",
+        lambda data: _edit_tools(
+            data, lambda tools: tools[0].update(input_schema={"type": "object"})
+        ),
+        "('search_tickets'): inputSchema and input_schema disagree",
     ),
     "read-only tool marked destructive": (
         "tools-list.json",
