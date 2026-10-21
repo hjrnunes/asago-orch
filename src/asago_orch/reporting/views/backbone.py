@@ -48,6 +48,7 @@ from asago_orch.reporting.views.outcomes import (
     common_cell,
     outcome_words,
     scenario_outcome,
+    sole_tool,
 )
 
 DEVELOPER = "developer"
@@ -136,6 +137,22 @@ def tool_name(tool: str) -> str:
     """
 
     return TOOL_NAMES.get(tool, tool) or UNNAMED_TOOL_NAME
+
+
+def sole_tool_hint(results: RunResults, scenario_id: str) -> Markup | None:
+    """Return the note that one tool alone gave a scenario's result.
+
+    None in a run of one tool, and for a scenario no tool or several tools ran.
+    """
+
+    tool = sole_tool(results, results.scenarios.get(scenario_id))
+    if tool is None:
+        return None
+    name = kit.esc(tool_name(tool))
+    return Markup(
+        f'<span class="muted small" title="Only {name} ran this test">'
+        f"{name} only</span>"
+    )
 
 
 def twin_cell_of(results: RunResults, scenario_id: str) -> str | None:
@@ -501,7 +518,8 @@ def harm_cards(
     Each card holds the harm, its policy risks with their tags, how it can
     happen (each hazard in words) and the tests under each hazard. Tests link
     to ``test_href(scenario_id)``; a test it gives None for is not linked. A
-    developer with *results* sees a result badge on each test, and every
+    developer with *results* sees a result badge on each test (in a run of
+    several tools, with the tool's name when only one tool ran it), and every
     developer sees each hazard's attack tree; no reader sees results change the
     order.
     """
@@ -815,6 +833,8 @@ class _TestLines:
             return []
         outcome = scenario_outcome(self._results.scenarios.get(scenario_id))
         badges = [kit.badge(*outcome_words(outcome))]
+        if (hint := sole_tool_hint(self._results, scenario_id)) is not None:
+            badges.append(hint)
         if twin_cell_of(self._results, scenario_id) == "twin_only":
             badges.append(kit.badge("warn", "Twin only"))
         return badges
