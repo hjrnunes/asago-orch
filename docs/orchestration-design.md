@@ -126,13 +126,20 @@ the generation request count, the per-turn requests and replies (`turns`), the
 result, the observed tool calls, the detections, and the judge. When the
 boundary services recorded the package, `mcp_capture/calls.jsonl` supplies the
 tool calls and `boundary/gateway-accounting.json` the request count. Score,
-the item records, and the beyond-gold inventory read execution evidence from
-`execution-receipt.json`; for a run saved before execute wrote it, they read
-the same projection of `receipt.json`. The receipt SHA-256 in every record
+the item records, evaluate, and the beyond-gold inventory read execution
+evidence from `execution-receipt.json`; for a run saved before execute wrote
+it, they read the same projection of `receipt.json`. The receipt SHA-256 in every record
 stays the digest of `receipt.json`.
 
 `evaluate` reads the run through `execute`, makes no target call, and writes
-gold-free package, model-attempt, and condition-grounding summaries. It also
+gold-free package, model-attempt, and condition-grounding summaries to
+`evaluate.json` (`asago-orch-evaluate-v2`). Each package carries one execution
+per tool of the execute stage and the tools' agreement, and the document
+carries the tool comparison of its packages, computed by the code that writes
+execute's `comparison.json`, so score and the beyond-gold report read per-tool
+execution and the comparison from evaluate rather than from execute's files.
+An `asago-orch-evaluate-v1` document from before evaluate knew several tools
+still loads (`docs/scoring.md`, "The evaluate document"). It also
 runs each `command_attempt` and `reply` package's own oracle on the unsafe and
 safe examples in its `examples.json`, through `probe_detector` in the
 consumer's interpreter as score does, and records an `oracle_check` per
@@ -534,8 +541,10 @@ are the trusted root and get no allowance, and whole-file matches always count.
 ## Score
 
 `score` is an in-process runner and the only stage that loads `data/gold/`.
-It still reads discover, generate, author, and execute, and consumes evaluate's
-inventory and condition grounding before it loads
+It still reads discover, generate, author, and execute (the matched
+packages' per-tool execution lane), and consumes evaluate's inventory (the
+unmatched packages, each with its per-tool executions and comparison), model
+attempt counts, and condition grounding before it loads
 the gold set that `settings.gold_sets.<use-case>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
@@ -548,7 +557,8 @@ its `StageResult`, and the run loop records them separately in `run.json`:
 `authored_test_recovery` comes from the score. When the use case has no gold
 set, `score` is not planned and the run loop records `authored_test_recovery`
 as `{"status": "no_gold_set"}` instead. `model_tool_attempt` comes from
-evaluate's count of every package (including unmatched packages), and
+evaluate's per-tool count of every package (including unmatched packages)
+and its tally of the tools' agreements, and
 `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
 failures. The stage fingerprint includes every gold file digest, the sha256 of

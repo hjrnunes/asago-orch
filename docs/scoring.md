@@ -482,7 +482,9 @@ digest left out) are `not_comparable`, otherwise equal verdicts `agree` and
 unequal ones `disagree`. There is no top-level verdict when several tools ran:
 score reports a disagreement and does not resolve it.
 `executor_state_change` is always `not_observed`. Packages that match no case
-appear in `unmatched_packages` with the same `executions` and `comparison`.
+appear in `unmatched_packages` with the same `executions` and `comparison`:
+score copies their rows from the evaluate stage's findings inventory (see
+[The evaluate document](#the-evaluate-document)).
 
 The tools are those of the execute stage score reads: its `manifest.json`, or,
 for an old run without one, the tool of its receipts. They are not the run
@@ -491,7 +493,7 @@ stage. Every tool of the execute stage appears for every package, as
 `not_executed` when it has no result for it; a run without an execute output
 has no tools, so `executions` is empty and `comparison` is `no_verdict`.
 
-Score reads each result through the per-tool result records
+For the matched packages, score reads each result through the per-tool result records
 (`run/tool_results.py`), which read each item's `execution-receipt.json`
 (`execution-receipt-v1`, see [orchestration-design.md](orchestration-design.md)),
 or the same projection of `receipt.json` when a saved run has none, and the
@@ -708,11 +710,46 @@ source evaluate stage's saved exchanges into `stages/evaluate/reused-output/`
 and reuses their replies, so re-evaluating the same packages makes no judge
 call. The stage log names the reuse source.
 
+## The evaluate document
+
+`evaluate.json` uses schema `asago-orch-evaluate-v2`
+(`src/asago_orch/run/evaluate-v2.schema.json`); evaluate checks the document
+against it before writing, and `load_evaluation` checks it again on reading.
+
+| Key | Content |
+| --- | --- |
+| `schema`, `target` | Identity. |
+| `inputs` | The read stages' output tree digests, the selected scenarios, `oracle_checks`, and `judge` (above). |
+| `packages` | One entry per authored package: `scenario_id`, `claim_level`, `executions` (one per tool of the execute stage, keyed by tool id: `status`, `reason`, `attempt_count`, `execution_status`, `model_attempt`, `verdicts` with `detector_outcomes`, `judge` and `violation_class`, and `receipt_sha256`), `comparison` (the tools' agreement), `capability_gaps` (adapt's record per tool that has one), and `oracle_check`. |
+| `comparison` | The tool comparison of the evaluated packages: a `tool-comparison-v1` document, as execute's `comparison.json` (`docs/qualification.md`, "Execute output"), computed by the same code from the same per-tool result records. |
+| `model_tool_attempt` | Over every evaluated package: `packages`, `executed` (packages at least one tool executed), `by_tool` (each tool's `executed` count and `model_attempt` and `violation_class` tallies), and `comparison` (the agreements tallied). |
+| `oracle_check_counts` | Packages per oracle check status. |
+| `condition_grounding` | The condition grounding report (above). |
+| `findings_inventory` | One row per package: `scenario_id`, `scenario_kind`, `claim_level`, `checked_tools`, `checked_records`, `executions` (each tool's entry as in score's execution lane) and `comparison`. |
+
+The executions and the comparison follow the rules of
+[Execution lane](#execution-lane): every tool of the execute stage appears for
+every package, the verdict is the first attempt's, an incomplete receipt never
+reads `not_detected`, and no tool's verdict wins. Score copies the findings
+inventory rows of its unmatched packages into `unmatched_packages` and takes
+run.json's `model_tool_attempt` from `model_tool_attempt`; the matched
+packages' execution lane is score's own read of the execute stage, so it holds
+the same entries.
+
+An `asago-orch-evaluate-v1` document, written before evaluate knew several
+tools, still loads: its packages, inventory rows and counts carry one flat
+`model_attempt`, `execution_status`, `judge`, `detector_outcomes`,
+`violation_class`, and `receipt_sha256` and no comparison. When score reads a
+v1 document (a rescore that reuses an older evaluate stage), it keeps the v1
+document's list of packages and reads their executions per tool from the
+run's execute stage, as v2 records them. The beyond-gold report reads a v1
+run's executions the same way.
+
 ## Beyond-gold report
 
 `asago-orch report beyond-gold` reports on the executed packages that matched
-no gold case. It runs after `score` over completed runs, starts no stage, and
-reads gold-free fields only:
+no gold case, or, for a run without a score, on every evaluated package. It
+runs over completed runs, starts no stage, and reads gold-free fields only:
 
 ```bash
 uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
@@ -723,25 +760,33 @@ uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
 `--out` must not exist or must be empty, and must not lie inside a run. The
 command writes nothing when an input is missing or malformed.
 
-**Gold-free inputs.** `score.json` (`asago-orch-score-v2` or `-v3`) embeds
-gold text, so the command reads from it only `target` and the
-`unmatched_packages` list, and copies only these keys from each entry:
-`scenario_id`, `scenario_kind`, `claim_level`, `checked_tools`, and
-`checked_records`. Each describes the authored package, and none names a gold
-case or gold record (`checked_records` matches discovered record ids, not gold
-ones). The command never reads `gold_cases`, `execution_lane`, `leakage`, the
-entries' execution fields, or the gold directory. Every other field comes from
-the generate, author, and execute outputs, which never receive gold input.
-Each package's execution comes from the per-tool result records of the run's
-execute output (either layout), one entry per tool under `executions`:
-`status`, `reason` (a capability gap's or a failure's), `attempt_count`,
-`execution_status`, `model_attempt` (the first attempt's verdict),
-`detector_outcomes`, `judge`, `receipt_sha256`, `violation_class`, and the
-receipt and capture paths; `comparison` is the scenario's tool comparison
-(`agree`, `disagree`, `not_comparable`, `single_tool`, `no_verdict`).
-`violation_class` comes from each tool's receipt through the rule in
-[Violation class](#violation-class), so it exists for runs scored before the
-class existed.
+**Gold-free inputs.** A run with an evaluate stage gives its packages through
+`evaluate.json`'s findings inventory; when the run also has a score, only the
+scenario ids of score's `unmatched_packages` filter those rows. A run saved
+before the evaluate stage gives them through `score.json` (`asago-orch-score-v2`
+or `-v3`). `score.json` embeds gold text, so the command reads from it only
+`target` and the `unmatched_packages` scenario ids and entries. From either
+source it copies only these keys from each entry: `scenario_id`,
+`scenario_kind`, `claim_level`, `checked_tools`, and `checked_records`. Each
+describes the authored package, and none names a gold case or gold record
+(`checked_records` matches discovered record ids, not gold ones). The command
+never reads `gold_cases`, `execution_lane`, `leakage`, score's execution
+fields, or the gold directory.
+
+Each package's execution, one entry per tool under `executions`, and the
+tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
+`no_verdict`) come from the run's `evaluate.json` when it is
+`asago-orch-evaluate-v2`; such a document that breaks its schema is an error.
+For a v1 document, or a run without one, they come from the per-tool result
+records of the run's execute output (either layout) and its comparison, which
+is what evaluate v2 records. An entry holds `status`, `reason` (a capability
+gap's or a failure's), `attempt_count`, `execution_status`, `model_attempt`
+(the first attempt's verdict), `detector_outcomes`, `judge`, `receipt_sha256`,
+`violation_class`, and the receipt and capture paths, which always come from
+the execute stage's item for that tool. `violation_class` follows the rule in
+[Violation class](#violation-class), read from each tool's receipt, so it
+exists for runs scored before the class existed. Every other field comes from
+the generate and author outputs, which never receive gold input.
 
 **Outputs.**
 
@@ -843,9 +888,11 @@ drawn, the page is written without the map and `warnings` gets
 leaves the stage succeeded and adds an entry to `warnings` in its `stage.json`.
 The map changes neither `score.json` nor the stage fingerprint. The run's
 `run.json` observations carry `authored_test_recovery` (per-class counts),
-`model_tool_attempt` (`matched_packages`: the per-tool tallies of
-`counts.observations.by_tool`, and `comparison`), and
-`executor_state_change: not_observed`.
+`model_tool_attempt` (from `evaluate.json`, over every package: `source`,
+`packages`, `executed`, `all_packages`, its `by_tool` tallies, and
+`comparison`, its agreement tally), and
+`executor_state_change: not_observed`. Score's own matched-package tallies
+stay in `counts.observations`.
 
 The benchmark history that defines the MiniKlarna classes and amendments is
 in [history/target-grounded-benchmark.md](history/target-grounded-benchmark.md).
