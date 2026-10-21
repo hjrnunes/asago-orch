@@ -38,7 +38,8 @@ from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.evaluate import EVALUATE_SCHEMA_V1, INVENTORY_KEY
+from asago_orch.run.comparison import AGREEMENTS
+from asago_orch.run.evaluate import EVALUATE_SCHEMA, EVALUATE_SCHEMA_V1, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 
 POISON = "POISON-GOLD-TEXT"
@@ -571,6 +572,140 @@ def test_evaluate_inventory_keeps_every_package_without_score(runs: Path) -> Non
         "run-1:SCN-001",
         "run-1:SCN-002",
     ]
+
+
+def _evaluated_execution(package: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    execution = {
+        "status": "executed",
+        "reason": None,
+        "attempt_count": 1,
+        "execution_status": package["execution_status"],
+        "model_attempt": package["model_attempt"],
+        "detector_outcomes": package["detector_outcomes"],
+        "judge": package["judge"],
+        "violation_class": "from_evaluate",
+        "receipt_sha256": package["receipt_sha256"],
+    }
+    return {**execution, **changes}
+
+
+def _write_evaluate_v2(
+    run: RunFixture, executions: dict[str, dict[str, Any]], comparison: str
+) -> None:
+    """Write an evaluate v2 document whose rows give ``run``'s packages the
+    per-tool ``executions`` (tool -> changes to the receipt's fields) and
+    ``comparison``."""
+
+    tools = list(executions)
+    rows = [
+        {
+            **{key: package[key] for key in SCORE_FIELDS},
+            "executions": {
+                tool: _evaluated_execution(package, **changes)
+                for tool, changes in executions.items()
+            },
+            "comparison": comparison,
+        }
+        for package in run.unmatched
+    ]
+    _write_json(
+        run.dir / "stages/evaluate/output/evaluate.json",
+        {
+            "schema": EVALUATE_SCHEMA,
+            "target": run.target,
+            "inputs": {
+                "stage_outputs": {},
+                "scenarios": [],
+                "oracle_checks": {},
+                "judge": None,
+            },
+            "packages": [],
+            "comparison": {
+                "schema": "tool-comparison-v1",
+                "tools": tools,
+                "scenarios": [],
+                "counts": dict.fromkeys(AGREEMENTS, 0),
+            },
+            "model_tool_attempt": {
+                "packages": len(rows),
+                "executed": len(rows),
+                "by_tool": {},
+                "comparison": {comparison: len(rows)},
+            },
+            "oracle_check_counts": dict.fromkeys(
+                ("agrees", "disagrees", "inconclusive", "not_checked"), 0
+            ),
+            "condition_grounding": {},
+            INVENTORY_KEY: rows,
+        },
+    )
+
+
+def test_an_evaluate_v2_run_takes_executions_and_comparison_from_evaluate(
+    runs: Path,
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", outcome="detected")
+    run.finish()
+    _write_evaluate_v2(
+        run,
+        {
+            "midojo": {"model_attempt": "not_detected"},
+            "garak": {},
+        },
+        "disagree",
+    )
+
+    (row,) = _rows(run.dir)
+
+    assert row["comparison"] == "disagree"
+    # The tools follow the evaluate comparison's order, not the JSON's.
+    assert list(row["executions"]) == ["midojo", "garak"]
+    garak, midojo = row["executions"]["garak"], row["executions"]["midojo"]
+    assert garak["violation_class"] == midojo["violation_class"] == "from_evaluate"
+    assert (garak["model_attempt"], midojo["model_attempt"]) == (
+        "detected",
+        "not_detected",
+    )
+    assert set(row["score"]) == set(SCORE_FIELDS)
+    # Where the receipt is still comes from the execute stage; a tool with no
+    # item there has none.
+    assert garak["receipt_path"] == str(
+        run.dir / "stages/execute/output/SCN-001/receipt.json"
+    )
+    assert midojo["receipt_path"] is None
+    assert classify(midojo) == "resisted"
+
+
+def test_an_evaluate_v2_inventory_is_filtered_to_score_unmatched_packages(
+    runs: Path,
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    run.package("SCN-002")
+    run.finish()
+    _write_evaluate_v2(run, {"garak": {}}, "single_tool")
+    score_path = run.dir / "stages/score/output/score.json"
+    score = json.loads(score_path.read_text(encoding="utf-8"))
+    score["unmatched_packages"] = score["unmatched_packages"][1:]
+    _write_json(score_path, score)
+
+    rows = _rows(run.dir)
+
+    assert [row["package_key"] for row in rows] == ["run-1:SCN-002"]
+    assert rows[0]["executions"]["garak"]["violation_class"] == "from_evaluate"
+
+
+def test_an_evaluate_v2_document_that_breaks_its_schema_is_an_error(
+    runs: Path,
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    run.finish()
+    _write_evaluate_v2(run, {"garak": {}}, "winner")
+
+    with pytest.raises(ReportError, match="fit its schema"):
+        _rows(run.dir)
 
 
 def test_the_violation_class_comes_from_the_receipt_not_the_score_document(
