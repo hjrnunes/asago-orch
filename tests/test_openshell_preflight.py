@@ -149,6 +149,12 @@ def test_a_version_pin_with_a_prerelease_suffix_loads(tmp_path: Path) -> None:
     assert loaded.tools["midojo"].openshell_version == "0.2.0-rc.1"
 
 
+def test_a_version_pin_with_a_prerelease_and_build_loads(tmp_path: Path) -> None:
+    loaded = _config(tmp_path, extra="    openshell_version: '0.2.0-rc.1+build.2'\n")
+
+    assert loaded.tools["midojo"].openshell_version == "0.2.0-rc.1+build.2"
+
+
 def test_a_version_pin_needs_the_image_pin(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="openshell_version needs tools.midojo.image"):
         _config(tmp_path, image=False)
@@ -198,6 +204,14 @@ def test_the_pinned_version_passes() -> None:
     check = check_version("0.1.2", _healthy())
 
     assert check.ok and check.value == "0.1.2"
+
+
+def test_a_prerelease_and_build_version_passes_its_pin() -> None:
+    pinned = "0.2.0-rc.1+build.2"
+
+    check = check_version(pinned, _healthy(version=_ok(f"openshell {pinned}\n")))
+
+    assert check.ok and check.value == pinned
 
 
 @pytest.mark.parametrize(
@@ -463,6 +477,14 @@ def test_run_command_captures_output_and_exit_status() -> None:
     result = run_command([sys.executable, "-c", script])
 
     assert result == CommandResult(3, "out\n", "err\n")
+
+
+def test_run_command_replaces_output_that_is_not_utf8() -> None:
+    script = "import sys; sys.stdout.buffer.write(b'ok \\xff\\xfe\\n')"
+
+    result = run_command([sys.executable, "-c", script])
+
+    assert result == CommandResult(0, "ok \ufffd\ufffd\n", "")
 
 
 def test_run_command_reports_a_missing_binary_as_exit_127() -> None:

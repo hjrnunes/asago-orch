@@ -62,8 +62,10 @@ DEFAULT_SANDBOX_DOCKERFILE = "Dockerfile.sandbox"
 IMAGE_RECORD_NAME = "image.json"
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _IMAGE_KEYS = ("revision", "dockerfile", "tag")
-# An exact OpenShell release, as ``openshell --version`` prints it.
-_OPENSHELL_VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
+# An exact OpenShell release, as ``openshell --version`` prints it: X.Y.Z with
+# an optional -prerelease and +build. The preflight searches with the same one.
+OPENSHELL_VERSION_PATTERN = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+_OPENSHELL_VERSION = re.compile(OPENSHELL_VERSION_PATTERN)
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
