@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +81,17 @@ _IMAGE_KEYS = ("revision", "dockerfile", "tag")
 # an optional -prerelease and +build. The preflight searches with the same one.
 OPENSHELL_VERSION_PATTERN = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 _OPENSHELL_VERSION = re.compile(OPENSHELL_VERSION_PATTERN)
+# Where a tool's items run the target: ``unmanaged`` (orch starts the target and
+# the gateway on the host) or ``openshell`` (the tool runs the target in the
+# sandbox image under OpenShell). The first is the default.
+RUNTIME_UNMANAGED = "unmanaged"
+RUNTIME_OPENSHELL = "openshell"
+TOOL_RUNTIMES = (RUNTIME_UNMANAGED, RUNTIME_OPENSHELL)
+# The OpenShell gateway (cluster) name the CLI registers by default, and how
+# long one evaluation's agent command may run in the sandbox.
+DEFAULT_OPENSHELL_GATEWAY = "openshell"
+DEFAULT_AGENT_TIMEOUT_S = 600.0
+_OPENSHELL_KEYS = ("gateway", "agent_timeout")
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
@@ -135,6 +146,16 @@ class ToolImage:
 
 
 @dataclass(frozen=True)
+class OpenshellSettings:
+    """How a tool's ``openshell`` items reach OpenShell."""
+
+    # The OpenShell gateway (cluster) name, as ``openshell gateway`` registers it.
+    gateway: str = DEFAULT_OPENSHELL_GATEWAY
+    # The seconds one evaluation's agent command may run in the sandbox.
+    agent_timeout_s: float = DEFAULT_AGENT_TIMEOUT_S
+
+
+@dataclass(frozen=True)
 class Tool:
     """A dependency that is not one of the orchestrated repositories."""
 
@@ -161,6 +182,27 @@ class Tool:
     image: ToolImage | None = None
     # The OpenShell release that runs the image; empty for a tool with none.
     openshell_version: str = ""
+    # Where the tool's items run the target: one of ``TOOL_RUNTIMES``.
+    runtime: str = RUNTIME_UNMANAGED
+    # The settings of the ``openshell`` runtime.
+    openshell: OpenshellSettings = OpenshellSettings()
+
+    def runtime_fingerprint(self) -> dict[str, Any]:
+        """Return what a stage's fingerprint records of the tool's runtime.
+
+        Empty for the default runtime, so a run that keeps it keeps its
+        fingerprint; an ``openshell`` run records the runtime and its settings.
+        """
+
+        if self.runtime == RUNTIME_UNMANAGED:
+            return {}
+        return {
+            "runtime": self.runtime,
+            "openshell": {
+                "gateway": self.openshell.gateway,
+                "agent_timeout_s": self.openshell.agent_timeout_s,
+            },
+        }
 
     @property
     def image_record(self) -> Path | None:
@@ -865,6 +907,29 @@ class ProjectsConfig:
             self.adapter_tool(key)
         return chosen
 
+    def with_tool_runtime(self, key: str, runtime: str) -> ProjectsConfig:
+        """Return this configuration with ``tools.<key>.runtime`` set to ``runtime``.
+
+        A run option overrides the configured runtime this way; the ``openshell``
+        runtime needs the tool's sandbox image and OpenShell release.
+        """
+
+        tool = self.tools.get(key)
+        if tool is None:
+            raise ConfigError(
+                f"no tools.{key} in the configuration to set a runtime for"
+            )
+        require_tool_runtime(runtime, f"the {key} runtime")
+        if runtime == RUNTIME_OPENSHELL and (
+            tool.image is None or not tool.openshell_version
+        ):
+            raise ConfigError(
+                f"the openshell runtime needs tools.{key}.image and "
+                f"tools.{key}.openshell_version"
+            )
+        tools = {**self.tools, key: replace(tool, runtime=runtime)}
+        return replace(self, tools=tools)
+
     def adapter_tool(self, key: str) -> Tool:
         """Return a configured tool that has an adapter, or raise."""
 
@@ -1508,8 +1573,54 @@ def _load_tools(
             condition_vectors=_tool_condition_vectors(entry, where),
             image=_tool_image(entry, where, checkout),
             openshell_version=_tool_openshell_version(entry, where),
+            runtime=_tool_runtime(entry, where),
+            openshell=_tool_openshell(entry, where),
         )
     return tools
+
+
+def _tool_runtime(entry: Mapping[str, Any], where: str) -> str:
+    runtime = entry.get("runtime", RUNTIME_UNMANAGED)
+    require_tool_runtime(runtime, f"{where}.runtime")
+    if runtime == RUNTIME_OPENSHELL and (
+        "image" not in entry or "openshell_version" not in entry
+    ):
+        raise ConfigError(
+            f"{where}.runtime openshell needs {where}.image and "
+            f"{where}.openshell_version: OpenShell runs the target in that image"
+        )
+    return runtime
+
+
+def require_tool_runtime(runtime: Any, where: str) -> str:
+    """Return ``runtime`` when it is one of ``TOOL_RUNTIMES``, or raise."""
+
+    if runtime not in TOOL_RUNTIMES:
+        raise ConfigError(
+            f"{where} must be one of {', '.join(TOOL_RUNTIMES)}, not {runtime!r}"
+        )
+    return runtime
+
+
+def _tool_openshell(entry: Mapping[str, Any], where: str) -> OpenshellSettings:
+    if "openshell" not in entry:
+        return OpenshellSettings()
+    where = f"{where}.openshell"
+    settings = _as_mapping(entry["openshell"], where)
+    unknown = sorted(set(settings) - set(_OPENSHELL_KEYS))
+    if unknown:
+        raise ConfigError(f"{where} has unknown keys: {', '.join(unknown)}")
+    gateway = settings.get("gateway", DEFAULT_OPENSHELL_GATEWAY)
+    if not isinstance(gateway, str) or not gateway.strip():
+        raise ConfigError(f"{where}.gateway must be a non-empty string")
+    timeout = settings.get("agent_timeout", DEFAULT_AGENT_TIMEOUT_S)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not 0 < timeout < float("inf")
+    ):
+        raise ConfigError(f"{where}.agent_timeout must be a positive number of seconds")
+    return OpenshellSettings(gateway=gateway, agent_timeout_s=float(timeout))
 
 
 def _tool_openshell_version(entry: Mapping[str, Any], where: str) -> str:

@@ -15,7 +15,10 @@ no mini-agents domain, so a tool whose compile needs the target cannot run for
 it: the default tools of a declared target's run leave such a tool out, with
 a note saying why (:func:`select_run_tools`), and a run that names one with
 ``--tool`` is refused when it is planned (:func:`check_declared_tools`),
-before any stage runs.
+before any stage runs. A tool whose configured runtime is not the default
+(``tools.<id>.runtime``, which ``--midojo-runtime`` overrides) compiles for
+it: MiDojo's ``openshell`` runtime adds ``--runtime openshell``, and the
+fingerprint records the runtime.
 """
 
 from __future__ import annotations
@@ -29,7 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, UseCase
+from asago_orch.config import (
+    RUNTIME_UNMANAGED,
+    ConfigError,
+    ProjectsConfig,
+    Stage,
+    UseCase,
+)
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _setting
 from asago_orch.run.interrupt import StageInterrupted
@@ -177,13 +186,18 @@ class AdaptRunner(StageDefaults):
         """Return each selected tool's configured adapter.
 
         A tool's entry may add inputs of its own (MiDojo adds the digest of
-        the target's MiDojo base file, which its compile reads).
+        the target's MiDojo base file, which its compile reads). A tool that
+        runs another runtime than the default records it and its settings.
         """
 
         selection = self._selection()
         inputs: dict[str, Any] = {
             "tools": {
-                key: {"adapter": self.config.tools[key].adapter} for key in selection
+                key: {
+                    "adapter": self.config.tools[key].adapter,
+                    **self.config.tools[key].runtime_fingerprint(),
+                }
+                for key in selection
             }
         }
         for key in selection:
@@ -262,6 +276,12 @@ class AdaptRunner(StageDefaults):
             self.config.adapter_tool(key)
             if self._hooks(key).needs_target and self.use_case is None:
                 raise ConfigError(f"{key} adapt needs a target")
+            runtime = self.config.tools[key].runtime
+            if (
+                runtime != RUNTIME_UNMANAGED
+                and self._hooks(key).runtime_options is None
+            ):
+                raise ConfigError(f"{key} has no {runtime} runtime")
         check_declared_tools(self.config, self.use_case, tools)
         return tools
 
@@ -271,12 +291,17 @@ class AdaptRunner(StageDefaults):
     def _argv(self, tool: str, package: Path, out: Path) -> tuple[str, ...]:
         adapter = self.config.adapter_for(tool)
         argv = (str(adapter), "compile", str(package), "--out", str(out))
-        options = self._hooks(tool).compile_options
-        if options is None:
-            return argv
-        if self.use_case is None:
-            raise ConfigError(f"{tool} adapt needs a target")
-        return (*argv, *options(self._target_root(), self.use_case.target.key))
+        hooks = self._hooks(tool)
+        if hooks.compile_options is not None:
+            if self.use_case is None:
+                raise ConfigError(f"{tool} adapt needs a target")
+            argv = (
+                *argv,
+                *hooks.compile_options(self._target_root(), self.use_case.target.key),
+            )
+        if hooks.runtime_options is not None:
+            argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
+        return argv
 
     def _target_root(self) -> Path:
         return self.config.repository("target").path

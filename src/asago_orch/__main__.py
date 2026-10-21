@@ -11,6 +11,7 @@ from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import (
     DECLARED,
+    TOOL_RUNTIMES,
     ConfigError,
     ProjectsConfig,
     TargetBundle,
@@ -164,6 +165,20 @@ def _add_scenario_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_midojo_runtime_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--midojo-runtime",
+        choices=TOOL_RUNTIMES,
+        default=None,
+        help=(
+            "Where MiDojo items run the target, overriding tools.midojo.runtime: "
+            "unmanaged (orch starts the target and the gateway) or openshell "
+            "(MiDojo runs the target in the pinned sandbox image under "
+            "OpenShell; execute runs the OpenShell preflight first)."
+        ),
+    )
+
+
 def parse_stage_args(
     values: Sequence[str] | None, config: ProjectsConfig
 ) -> dict[str, list[str]]:
@@ -219,6 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_tool_flag(plan)
     _add_scenario_flag(plan)
     _add_profile_override_flag(plan)
+    _add_midojo_runtime_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
@@ -248,6 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_tool_flag(run)
     _add_scenario_flag(run)
     _add_profile_override_flag(run)
+    _add_midojo_runtime_flag(run)
     run.add_argument(
         "--target-mode",
         choices=TARGET_MODES,
@@ -425,7 +442,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _load(args: argparse.Namespace) -> ProjectsConfig:
     try:
-        return load_config(args.config, os.environ)
+        config = load_config(args.config, os.environ)
+        runtime = getattr(args, "midojo_runtime", None)
+        if runtime is not None:
+            config = config.with_tool_runtime("midojo", runtime)
+        return config
     except ConfigError as exc:
         raise SystemExit(f"configuration error: {exc}") from exc
 
