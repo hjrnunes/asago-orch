@@ -327,6 +327,13 @@ def test_each_tool_spends_only_its_own_budget(tmp_path: Path) -> None:
     }
     assert results[("garak", "SCN-003")].status == "failed"
     assert results[("garak", "SCN-003")].reason == "model_request_cap"
+    comparison = json.loads(
+        (ledger.stage_output_dir("execute") / "comparison.json").read_text()
+    )
+    capped_scenario = comparison["scenarios"][-1]
+    assert capped_scenario["scenario_id"] == "SCN-003"
+    assert capped_scenario["agreement"] == "single_tool"
+    assert capped_scenario["results"]["garak"]["reason"] == "model_request_cap"
 
 
 def test_a_scalar_budget_with_two_tools_is_a_config_error(tmp_path: Path) -> None:

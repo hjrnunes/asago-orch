@@ -16,8 +16,10 @@ from test_execute import TARGET, _author, _config, _launcher, _ledger, _settings
 from test_execute_adapt import _adapt_config
 
 from asago_orch.config import ConfigError, Tool, load_config
+from asago_orch.run.comparison import COMPARISON_FILENAME, compare
 from asago_orch.run.execute import ToolSettings, make_execute_runner
 from asago_orch.run.execute_layout import read_manifest
+from asago_orch.run.stage_runner import StageFailure
 from asago_orch.run.tool_results import tool_results
 
 
@@ -387,7 +389,6 @@ def test_an_interrupted_run_leaves_the_unrun_items_in_the_manifest(
     import signal
 
     from asago_orch.run.interrupt import StageInterrupted
-    from asago_orch.run.stage_runner import StageFailure
 
     fake = _launcher([], {})
 
@@ -440,3 +441,174 @@ def test_the_fingerprint_names_every_tool_sorted(tmp_path: Path) -> None:
         "garak",
         "midojo",
     ]
+
+
+def _summary(ledger) -> dict[str, Any]:
+    path = ledger.stage_output_dir("execute") / "summary.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+_FAKE_LAUNCHER = _launcher([], {})
+
+
+def _garak_fails_the_third(argv, cwd, log_path, timeout):
+    if _item(argv) == "garak/SCN-003":
+        return 2
+    return _FAKE_LAUNCHER(argv, cwd, log_path, timeout)
+
+
+def _gap_and_failure_run(tmp_path: Path):
+    runner, stage, ledger = _two_tool_run(
+        tmp_path,
+        ("SCN-001", "SCN-002", "SCN-003"),
+        _garak_fails_the_third,
+        {("midojo", "SCN-002"): MIDOJO_GAP_REASON},
+    )
+    with pytest.raises(StageFailure):
+        runner.run(stage, ledger)
+    return ledger
+
+
+def test_the_summary_counts_each_tool(tmp_path: Path) -> None:
+    ledger = _gap_and_failure_run(tmp_path)
+
+    summary = _summary(ledger)
+
+    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    assert summary["tools"] == ["garak", "midojo"]
+    outcomes = {
+        "execution_status": {"completed": 2},
+        "detector_outcome": {"detected": 2},
+    }
+    assert summary["counts_by_tool"] == {
+        "garak": {
+            "items": 3,
+            "executed": 2,
+            "failed": 1,
+            "capability_gap": 0,
+            **outcomes,
+        },
+        "midojo": {
+            "items": 3,
+            "executed": 2,
+            "failed": 0,
+            "capability_gap": 1,
+            **outcomes,
+        },
+    }
+    assert summary["failed_ids"] == ["garak/SCN-003"]
+    assert [item["id"] for item in summary["items"]] == [
+        "garak/SCN-001",
+        "midojo/SCN-001",
+        "garak/SCN-002",
+        "midojo/SCN-002",
+        "garak/SCN-003",
+        "midojo/SCN-003",
+    ]
+
+
+def test_the_summary_totals_count_packages_once_and_the_rest_as_items(
+    tmp_path: Path,
+) -> None:
+    counts = _summary(_gap_and_failure_run(tmp_path))["counts"]
+
+    # packages: the scenarios execute was given; every other count is of
+    # (tool, package) items, and is the sum of the per-tool counts.
+    assert counts == {
+        "packages": 3,
+        "items": 6,
+        "executed": 4,
+        "failed": 1,
+        "capability_gap": 1,
+        "execution_status": {"completed": 4},
+        "detector_outcome": {"detected": 4},
+    }
+
+
+def test_a_summary_item_count_is_the_sum_of_the_tools(tmp_path: Path) -> None:
+    summary = _summary(_gap_and_failure_run(tmp_path))
+
+    for key in ("items", "executed", "failed", "capability_gap"):
+        assert summary["counts"][key] == sum(
+            tool[key] for tool in summary["counts_by_tool"].values()
+        )
+
+
+def test_comparison_json_is_written_with_the_gaps_reason(tmp_path: Path) -> None:
+    ledger = _gap_and_failure_run(tmp_path)
+    output = ledger.stage_output_dir("execute")
+
+    document = json.loads((output / COMPARISON_FILENAME).read_text(encoding="utf-8"))
+
+    assert document == compare(tool_results(output))
+    assert document["tools"] == ["garak", "midojo"]
+    by_scenario = {s["scenario_id"]: s for s in document["scenarios"]}
+    assert by_scenario["SCN-001"]["agreement"] == "agree"
+    gap = by_scenario["SCN-002"]
+    assert gap["agreement"] == "single_tool"
+    assert gap["results"]["midojo"]["outcome"] == "capability_gap"
+    assert gap["results"]["midojo"]["reason"] == MIDOJO_GAP_REASON
+    failed = by_scenario["SCN-003"]
+    assert failed["agreement"] == "single_tool"
+    assert failed["results"]["garak"]["outcome"] == "failed"
+    assert document["counts"]["agree"] == 1
+    assert document["counts"]["single_tool"] == 2
+
+
+def test_comparison_json_is_validated_before_it_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asago_orch.run.comparison as comparison
+
+    monkeypatch.setattr(
+        comparison, "compare", lambda results: {"schema": "tool-comparison-v1"}
+    )
+    runner, stage, ledger = _two_tool_run(tmp_path, ("SCN-001",), _launcher([], {}))
+
+    with pytest.raises(ValueError, match="comparison"):
+        runner.run(stage, ledger)
+
+    assert not (ledger.stage_output_dir("execute") / COMPARISON_FILENAME).exists()
+
+
+def test_a_single_tool_run_writes_a_single_tool_comparison(tmp_path: Path) -> None:
+    config = _adapt_config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-001",))(config.stage("author"), ledger)
+    _adapted(ledger, ("garak",), ("SCN-001",))
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), command_runner=_launcher([], {})
+    )
+
+    runner.run(config.stage("execute"), ledger)
+
+    output = ledger.stage_output_dir("execute")
+    summary = _summary(ledger)
+    assert summary["tools"] == ["garak"]
+    assert list(summary["counts_by_tool"]) == ["garak"]
+    document = json.loads((output / COMPARISON_FILENAME).read_text(encoding="utf-8"))
+    assert document["scenarios"][0]["agreement"] == "single_tool"
+
+
+def test_an_interrupted_run_writes_neither_summary_nor_comparison(
+    tmp_path: Path,
+) -> None:
+    import signal
+
+    from asago_orch.run.interrupt import StageInterrupted
+
+    fake = _launcher([], {})
+
+    def interrupt(argv, cwd, log_path, timeout):
+        if _item(argv) == "midojo/SCN-001":
+            raise StageInterrupted(signal.SIGTERM)
+        return fake(argv, cwd, log_path, timeout)
+
+    runner, stage, ledger = _two_tool_run(tmp_path, ("SCN-001",), interrupt)
+
+    with pytest.raises(StageFailure):
+        runner.run(stage, ledger)
+
+    output = ledger.stage_output_dir("execute")
+    assert not (output / "summary.json").exists()
+    assert not (output / COMPARISON_FILENAME).exists()

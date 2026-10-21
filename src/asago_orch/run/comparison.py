@@ -107,6 +107,23 @@ def compare(results: Sequence[ToolResult]) -> dict[str, Any]:
     }
 
 
+def write_comparison(execute_output: Path) -> dict[str, Any]:
+    """Write ``comparison.json`` into ``execute_output`` and return it.
+
+    The document is computed from the output's per-tool results and checked
+    against its schema and its own tallies first; one that fails is a bug in
+    ``compare``, so nothing is written and ``ValueError`` is raised.
+    """
+
+    document = compare(tool_results(execute_output))
+    if not _valid(document):
+        raise ValueError(f"the computed {COMPARISON_FILENAME} does not fit its schema")
+    (execute_output / COMPARISON_FILENAME).write_text(
+        json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return document
+
+
 def read_comparison(execute_output: Path) -> dict[str, Any]:
     """Return ``comparison.json`` when present and valid, else compute it."""
 
@@ -154,4 +171,5 @@ __all__ = [
     "compare",
     "outcome",
     "read_comparison",
+    "write_comparison",
 ]

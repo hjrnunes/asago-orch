@@ -84,13 +84,14 @@ Zero packages is a success with an empty summary.
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
 instantiates that template instead of compiling the package itself. Execute
-runs one tool. A package whose adapt item is
+runs every tool the adapt record names, one item per (tool, package) (see
+`docs/qualification.md`, "Execute output"). A package whose adapt item is
 a capability gap becomes an `execute` item `{id, tool, kind: capability_gap,
 executed: false, gap}`: no launcher runs, no service starts, and no run
 directory exists for it. A package with neither a template nor a gap record
 (its adapt item failed) is an item failure that names the missing template.
-`summary.json` adds `counts.capability_gap`; the other counts keep their
-meaning, with a gap neither executed nor failed. A configuration whose
+`summary.json` (v2) adds `counts.capability_gap`, `tools` and
+`counts_by_tool`; a gap is neither executed nor failed. A configuration whose
 `execute` does not read `adapt` keeps the launcher compile and the earlier
 summary.
 

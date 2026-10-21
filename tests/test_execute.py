@@ -332,12 +332,18 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
         )
     )
     assert summary["target"] == "klarna"
+    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    assert summary["tools"] == ["garak"]
     assert summary["counts"] == {
         "packages": 2,
+        "items": 2,
         "executed": 2,
         "failed": 0,
         "execution_status": {"completed": 1, "incomplete": 1},
         "detector_outcome": {"detected": 1, "inconclusive": 1},
+    }
+    assert summary["counts_by_tool"] == {
+        "garak": {k: v for k, v in summary["counts"].items() if k != "packages"}
     }
     assert summary["failed_ids"] == []
     assert [item["id"] for item in summary["items"]] == [
