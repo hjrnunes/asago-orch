@@ -61,6 +61,7 @@ RELAY = "http://127.0.0.1:41234/compatible-mode/v1"
 # ``compile --runtime openshell``): the suite's slots and the entrypoint's.
 OPENSHELL_REQUIRES = [
     "agent_timeout",
+    "allowed_tools",
     "gateway",
     "image_id",
     "instructions",
