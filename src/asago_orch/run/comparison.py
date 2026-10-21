@@ -138,6 +138,15 @@ def read_comparison(execute_output: Path) -> dict[str, Any]:
     return compare(tool_results(execute_output))
 
 
+def valid_comparison(document: Any) -> bool:
+    """Return whether ``document`` is a ``tool-comparison-v1`` document.
+
+    It must fit the schema and its own tallies, with each scenario once.
+    """
+
+    return _valid(document)
+
+
 def _valid(document: Any) -> bool:
     """Return whether ``document`` fits the schema and its own tallies."""
 
@@ -171,5 +180,6 @@ __all__ = [
     "compare",
     "outcome",
     "read_comparison",
+    "valid_comparison",
     "write_comparison",
 ]

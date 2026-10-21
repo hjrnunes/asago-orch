@@ -38,7 +38,7 @@ from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_FIELDS, INVENTORY_KEY
+from asago_orch.run.evaluate import EVALUATE_SCHEMA_V1, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 
 POISON = "POISON-GOLD-TEXT"
@@ -226,17 +226,15 @@ def _rows(*run_dirs: Path):
 
 
 def _write_evaluate(run: RunFixture) -> None:
+    """Write the evaluate v1 document a single-tool evaluate wrote for ``run``."""
+
     rows = [
-        {
-            **{key: package.get(key) for key in INVENTORY_FIELDS},
-            "violation_class": "from_evaluate",
-        }
-        for package in run.unmatched
+        {**package, "violation_class": "from_evaluate"} for package in run.unmatched
     ]
     _write_json(
         run.dir / "stages/evaluate/output/evaluate.json",
         {
-            "schema": EVALUATE_SCHEMA,
+            "schema": EVALUATE_SCHEMA_V1,
             "target": run.target,
             INVENTORY_KEY: rows,
         },

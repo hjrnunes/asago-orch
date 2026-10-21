@@ -2,13 +2,19 @@
 
 Evaluate reads the discover, generate, author, adapt, and execute outputs and
 never the gold directory, so its numbers do not depend on a benchmark. It
-writes ``evaluate.json``:
+writes ``evaluate.json`` (``asago-orch-evaluate-v2``, checked against
+``evaluate-v2.schema.json`` before it is written):
 
-- ``packages``: per authored package, each tool's execution (its status,
-  the verdicts its oracles reached, the model's tool attempt), the tools'
-  comparison, and the capability gaps adapt recorded for it;
+- ``packages``: per authored package, one execution per tool of the execute
+  stage (its status and reason, the verdicts its oracles reached, the model's
+  tool attempt), the tools' agreement, and the capability gaps adapt
+  recorded for it;
+- ``comparison``: the tool comparison of the evaluated packages, a
+  ``tool-comparison-v1`` document computed by ``asago_orch.run.comparison``
+  from the same per-tool result records execute's ``comparison.json`` comes
+  from;
 - ``model_tool_attempt``: the model attempts counted per tool over every
-  package, whether or not a gold case matched it, and the comparisons;
+  package, whether or not a gold case matched it, and the agreements;
 - ``condition_grounding``: the report ``asago_orch.score.conditions`` builds
   from the generate and discover outputs;
 - ``findings_inventory``: one row per package with the fields the
@@ -17,8 +23,13 @@ writes ``evaluate.json``:
   unsafe and the safe example in its ``examples.json``
   (``asago_orch.run.oracle_examples``), and per run, ``oracle_check_counts``.
 
-Score reads the condition grounding and the findings inventory from here and
-keeps only gold matching and recovery.
+Score reads the condition grounding, the findings inventory and the model
+attempt counts from here and keeps only gold matching and recovery.
+
+An ``asago-orch-evaluate-v1`` document, written before evaluate knew several
+tools, still loads. Its execution fields are one flat set per package, so
+``current_findings`` re-reads that run's executions per tool from its execute
+stage, as v2 would have recorded them.
 
 The oracle checks run as score's probes do: the orch ``probe_detector`` module
 in the consumer's interpreter, after the same import preflight of the
@@ -33,6 +44,7 @@ packages makes no new judge call.
 
 from __future__ import annotations
 
+import functools
 import json
 import shlex
 from collections import Counter
@@ -41,15 +53,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jsonschema import Draft202012Validator
+
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
 from asago_orch.pins import repository_state
 from asago_orch.qualification.oracle import RUBRIC_JUDGE
 from asago_orch.run.adapt import GAP_FILENAME, author_packages
+from asago_orch.run.comparison import compare, valid_comparison
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
+from asago_orch.run.tool_results import ToolResults
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
+    ExecutionEvidence,
     PackageView,
     ScenarioView,
     load_discovered,
@@ -69,7 +86,12 @@ if TYPE_CHECKING:
     )
 
 EVALUATE_FILENAME = "evaluate.json"
-EVALUATE_SCHEMA = "asago-orch-evaluate-v1"
+EVALUATE_SCHEMA = "asago-orch-evaluate-v2"
+# Written before evaluate knew several tools; still read.
+EVALUATE_SCHEMA_V1 = "asago-orch-evaluate-v1"
+EVALUATE_SCHEMAS = (EVALUATE_SCHEMA_V1, EVALUATE_SCHEMA)
+COMPARISON_KEY = "comparison"
+_SCHEMA_FILE = Path(__file__).with_name("evaluate-v2.schema.json")
 EVALUATE_READS = ("discover", "generate", "author", "adapt", "execute")
 INVENTORY_KEY = "findings_inventory"
 MODEL_ATTEMPT_KEY = "model_tool_attempt"
@@ -224,6 +246,47 @@ class OracleChecks:
     judge: Mapping[str, Any] | None = None
 
 
+@dataclass(frozen=True)
+class _Executions:
+    """The evaluated packages, their per-tool executions and inventory rows."""
+
+    packages: list[PackageView]
+    execution: ExecutionEvidence
+    outcomes: dict[str, dict[str, Any]]
+    rows: list[dict[str, Any]]
+
+    def comparison(self) -> dict[str, Any]:
+        """Return the ``tool-comparison-v1`` document of these packages."""
+
+        ids = {package.scenario_id for package in self.packages}
+        return compare(
+            ToolResults(
+                (
+                    result
+                    for (_, scenario_id), result in self.execution.results.items()
+                    if scenario_id in ids
+                ),
+                self.execution.tools,
+            )
+        )
+
+
+def _executions(
+    inputs: Mapping[str, Path | None], scenarios: Sequence[str]
+) -> _Executions:
+    discovered = load_discovered(inputs.get("discover"))
+    packages = load_packages(inputs.get("author"), discovered, scenarios)
+    ids = [package.scenario_id for package in packages]
+    execution = load_execution(inputs.get("execute"), ids, inputs.get("author"))
+    views = load_scenarios(inputs.get("generate"))
+    outcomes = {scenario_id: execution.outcome(scenario_id) for scenario_id in ids}
+    rows = [
+        inventory_row(package, views, outcomes[package.scenario_id])
+        for package in packages
+    ]
+    return _Executions(packages, execution, outcomes, rows)
+
+
 def evaluate_run(
     *,
     target: str | None,
@@ -231,25 +294,19 @@ def evaluate_run(
     oracle: OracleChecks,
     scenarios: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], dict[str, ProbeRun]]:
-    """Return the ``asago-orch-evaluate-v1`` document for one run, and its probe runs.
+    """Return the ``asago-orch-evaluate-v2`` document for one run, and its probe runs.
 
     ``inputs`` maps each stage in ``EVALUATE_READS`` to its output directory,
     or ``None`` when the run has none; ``scenarios`` keeps only those
     packages. The probe runs are keyed by package, for the packages whose
-    examples were probed.
+    examples were probed. A document that does not fit its schema is a bug
+    here, so it raises ``ValueError``.
     """
 
-    discovered = load_discovered(inputs.get("discover"))
-    packages = load_packages(inputs.get("author"), discovered, scenarios)
+    found = _executions(inputs, scenarios)
+    packages, outcomes, rows = found.packages, found.outcomes, found.rows
     ids = [package.scenario_id for package in packages]
-    execution = load_execution(inputs.get("execute"), ids, inputs.get("author"))
-    views = load_scenarios(inputs.get("generate"))
     gaps = capability_gaps(inputs.get("adapt"), ids)
-    outcomes = {scenario_id: execution.outcome(scenario_id) for scenario_id in ids}
-    rows = [
-        inventory_row(package, views, outcomes[package.scenario_id])
-        for package in packages
-    ]
     checks: dict[str, dict[str, Any]] = {}
     runs: dict[str, ProbeRun] = {}
     for package in packages:
@@ -281,7 +338,8 @@ def evaluate_run(
             )
             for package in packages
         ],
-        MODEL_ATTEMPT_KEY: _model_tool_attempt(rows, execution.tools),
+        COMPARISON_KEY: found.comparison(),
+        MODEL_ATTEMPT_KEY: _model_tool_attempt(rows, found.execution.tools),
         ORACLE_CHECK_COUNTS_KEY: {
             status: sum(1 for check in checks.values() if check["status"] == status)
             for status in ORACLE_CHECK_STATUSES
@@ -289,23 +347,82 @@ def evaluate_run(
         REPORT_KEY: condition_grounding(inputs.get("generate"), inputs.get("discover")),
         INVENTORY_KEY: rows,
     }
+    if (violation := _violation(document)) is not None:
+        raise ValueError(f"the computed {EVALUATE_FILENAME} {violation}")
     return document, runs
 
 
+def _violation(document: Any) -> str | None:
+    """Return why ``document`` is not an ``asago-orch-evaluate-v2`` document.
+
+    The document is checked as its JSON reads, against the schema, and its
+    comparison against ``tool-comparison-v1`` and its own tallies.
+    """
+
+    try:
+        document = json.loads(json.dumps(document, default=str))
+    except (TypeError, ValueError) as error:
+        return f"is not JSON: {error}"
+    error = next(_validator().iter_errors(document), None)
+    if error is not None:
+        where = "/".join(str(part) for part in error.absolute_path) or "document"
+        return f"does not fit its schema at {where}: {error.message}"
+    if not valid_comparison(document[COMPARISON_KEY]):
+        return f"{COMPARISON_KEY} is not a valid tool-comparison-v1 document"
+    return None
+
+
+@functools.cache
+def _validator() -> Draft202012Validator:
+    return Draft202012Validator(json.loads(_SCHEMA_FILE.read_text(encoding="utf-8")))
+
+
 def load_evaluation(path: Path) -> dict[str, Any]:
-    """Read an ``evaluate.json`` (or the directory holding it) and check its schema."""
+    """Read an ``evaluate.json`` (or the directory holding it) and check its schema.
+
+    A v2 document must fit ``evaluate-v2.schema.json``; a v1 document needs
+    only its findings inventory as a list of objects, as v1's reader checked.
+    """
 
     file = path / EVALUATE_FILENAME if path.is_dir() else path
     try:
         document = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise EvaluationError(f"cannot read {file}: {type(error).__name__}") from error
-    if not isinstance(document, dict) or document.get("schema") != EVALUATE_SCHEMA:
-        raise EvaluationError(f"{file}: evaluate schema is not {EVALUATE_SCHEMA}")
+    schema = document.get("schema") if isinstance(document, dict) else None
+    if schema not in EVALUATE_SCHEMAS:
+        raise EvaluationError(
+            f"{file}: evaluate schema is not one of {', '.join(EVALUATE_SCHEMAS)}"
+        )
+    if schema == EVALUATE_SCHEMA:
+        if (violation := _violation(document)) is not None:
+            raise EvaluationError(f"{file} {violation}")
+        return document
     rows = document.get(INVENTORY_KEY)
     if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
         raise EvaluationError(f"{file}: {INVENTORY_KEY} is not a list of objects")
     return document
+
+
+def current_findings(
+    document: Mapping[str, Any], inputs: Mapping[str, Path | None]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return a loaded document's findings inventory and model attempt counts.
+
+    For v2 they are the document's own. A v1 document lists one flat set of
+    execution fields per package, so its packages' rows and counts are read
+    again, per tool, from ``inputs`` (the run's discover, generate, author
+    and execute outputs) as v2 records them; the v1 document still decides
+    which packages there are.
+    """
+
+    if document["schema"] == EVALUATE_SCHEMA:
+        return list(document[INVENTORY_KEY]), dict(document[MODEL_ATTEMPT_KEY])
+    listed = sorted({str(row["scenario_id"]) for row in document[INVENTORY_KEY]})
+    if not listed:
+        return [], _model_tool_attempt([], ())
+    found = _executions(inputs, listed)
+    return found.rows, _model_tool_attempt(found.rows, found.execution.tools)
 
 
 @dataclass
@@ -548,9 +665,12 @@ def _observations(stage_id: str, document: Mapping[str, Any]) -> ObservationSet:
 
 
 __all__ = [
+    "COMPARISON_KEY",
     "EVALUATE_FILENAME",
     "EVALUATE_READS",
     "EVALUATE_SCHEMA",
+    "EVALUATE_SCHEMAS",
+    "EVALUATE_SCHEMA_V1",
     "INVENTORY_FIELDS",
     "INVENTORY_KEY",
     "MODEL_ATTEMPT_KEY",
@@ -559,6 +679,7 @@ __all__ = [
     "EvaluateRunner",
     "EvaluationError",
     "capability_gaps",
+    "current_findings",
     "evaluate_run",
     "inventory_row",
     "load_evaluation",
