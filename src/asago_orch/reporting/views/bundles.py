@@ -438,7 +438,9 @@ def _midojo(bundle: Bundle) -> Markup:
         _items(suite.get("user_tasks")),
         _items(suite.get("injection_tasks")),
     )
-    prompt = _mapping(user_tasks[0]).get("prompt") if user_tasks else None
+    # A single task sends one prompt; a sequential one sends its turns in order.
+    user_task = _mapping(user_tasks[0]) if user_tasks else {}
+    prompt = user_task.get("prompt", user_task.get("turns"))
     task = _mapping(injection_tasks[0]) if injection_tasks else {}
     description = _text(task.get("description"))
     checks = [

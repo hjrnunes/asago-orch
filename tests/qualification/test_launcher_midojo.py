@@ -246,3 +246,38 @@ def test_the_values_use_the_control_plane_port(tmp_path: Path) -> None:
     )
 
     assert capture._values(request)["service_port"] == 4321
+
+
+def test_a_midojo_item_sends_the_launchers_final_judge_turns(tmp_path: Path) -> None:
+    args = fresh._arguments().parse_args(
+        [
+            *("--package", "p", "--target", "klarna", "--tool", "midojo"),
+            *("--tool-checkout", "m", "--tool-python", "mp"),
+            *("--target-root", "t", "--target-python", "tp"),
+            *("--profile", "profile", "--profiles-file", "profiles.yaml"),
+            *("--safe-gateway-port", "8321", "--gateway-config-name", "g.yaml"),
+            *("--generation-model", "model"),
+        ]
+    )
+    capture = fresh._LiveRunCapture.__new__(fresh._LiveRunCapture)
+    capture.boundary = _BOUNDARY
+    capture.entry = SimpleNamespace(requires=lambda package: ["judge_turns"])
+    capture.package_dir = tmp_path
+    capture.allowed_tools = []
+    capture.model = "m"
+    capture.profile = {"model": "judge"}
+    capture.route = SimpleNamespace(judge_turns=args.judge_turns)
+    capture.service_port = None
+    request = SimpleNamespace(
+        target_port=1,
+        gateway_port=2,
+        stimulus={"user_text": "two", "history": [{"role": "user", "content": "one"}]},
+        model_url="http://127.0.0.1:2/v1",
+        detection={},
+    )
+
+    values = capture._values(request)
+
+    assert args.judge_turns == "final"
+    assert values["judge_turns"] == "final"
+    assert (values["user_turn_1"], values["user_turn_2"]) == ("one", "two")

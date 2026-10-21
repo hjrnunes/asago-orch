@@ -293,6 +293,22 @@ def test_transport_names_the_tool_protocol_and_urls_and_holds_no_key(
     assert "key" not in text.lower()
 
 
+@pytest.mark.parametrize(
+    ("delivery", "requires", "count"),
+    [
+        ("single", ["gateway_url", "messages"], 1),
+        ("sequential", ["gateway_url", "user_turn_1", "user_turn_2"], 2),
+        ("sequential", ["user_turn_1", "user_turn_2", "user_turn_3", "model"], 3),
+    ],
+)
+def test_transport_counts_one_gateway_request_per_planned_turn(
+    tmp_path: Path, delivery: str, requires: list[str], count: int
+) -> None:
+    entry, _ = built(tmp_path, delivery=delivery, requires=requires)
+
+    assert entry.transport()["gateway_responses_request_count"] == count
+
+
 def test_parse_runs_the_adapter_with_revisions_and_records(tmp_path: Path) -> None:
     adapter = FakeMidojoAdapter()
     entry = make_entry(tmp_path, adapter)

@@ -5,11 +5,12 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
 from test_tool_selection import ADAPT_STAGE, BASE, _load
 
 from asago_orch.doctor import check_tool
 
-REVISION = "5efb3de87b824d18c8eff962401333812c487db7"
+REVISION = "bddb79bc5a859aec4a520e8ce3342e39096601d2"
 
 MIDOJO = f"""tools:
   garak:
@@ -18,7 +19,7 @@ MIDOJO = f"""tools:
     adapter: asago-bundle-garak
   midojo:
     repository: https://github.com/hjrnunes/midojo.git
-    ref: refs/heads/asago/stage1
+    ref: refs/heads/asago/main
     revision: {REVISION}
     checkout: .runtime/midojo/checkout
     interpreter: .runtime/midojo/venv/bin/python
@@ -91,3 +92,27 @@ def test_the_committed_config_names_midojo_and_keeps_garak_the_default() -> None
     midojo = loaded.adapter_tool("midojo")
     assert midojo.adapter == "asago-bundle-midojo"
     assert midojo.revision == REVISION
+
+
+# The ranges the consumer's MiDojo bundles declare: a single package, then a
+# sequential one (its reply judge reads the conversation verifiers get from
+# bddb79b). Orch shows a
+# bundle's range and evaluates none; the pin must contain each lower bound.
+BUNDLE_RANGES = (">=5efb3de8", ">=bddb79bc")
+
+
+@pytest.mark.parametrize("declared", BUNDLE_RANGES)
+def test_the_pinned_checkout_descends_from_every_bundle_range(declared: str) -> None:
+    from asago_orch.config import load_config
+
+    checkout = load_config().adapter_tool("midojo").checkout
+    if checkout is None or not (checkout / ".git").exists():
+        pytest.skip("the pinned MiDojo checkout is absent (scripts/setup-midojo.sh)")
+    lower = declared.removeprefix(">=")
+
+    ancestry = subprocess.run(
+        ["git", "-C", str(checkout), "merge-base", "--is-ancestor", lower, REVISION],
+        check=False,
+    )
+
+    assert ancestry.returncode == 0, f"{REVISION} does not descend from {lower}"

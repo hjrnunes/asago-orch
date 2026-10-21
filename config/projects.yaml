@@ -90,10 +90,17 @@ tools:
       openai 3.x.
   midojo:
     repository: https://github.com/hjrnunes/midojo.git
-    ref: refs/heads/asago/stage1
+    ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
-    # builds the checkout and a Python 3.12 interpreter from this entry.
-    revision: 5efb3de87b824d18c8eff962401333812c487db7
+    # builds the checkout and a Python 3.12 interpreter from this entry. It is
+    # upstream 4a4c5a0 plus the fork's stage-1 commits (a0ce6d3, 5efb3de), the
+    # multi-turn user tasks merge (29d2b6e: a user task's `turns`, sent in one
+    # conversation chained by previous_response_id, and each call's `turn`) and
+    # the call IDs on function-call records merge (2032f74: a client that sends
+    # no call_id gets one the server assigns), and the merge that gives
+    # verifiers the conversation (bddb79b: VerificationContext.turns, read by
+    # the consumer's sequential reply judge).
+    revision: bddb79bc5a859aec4a520e8ce3342e39096601d2
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -109,8 +116,9 @@ tools:
     condition_vectors: tests/fixtures/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
-      (asago-bundle-midojo). Select it with --tool midojo; Garak stays the
-      default.
+      (asago-bundle-midojo): a single-turn package as one user prompt, a
+      sequential one as a user task's turns, one gateway request per turn.
+      Select it with --tool midojo; Garak stays the default.
 
 # The tools a run uses when `--tool` names none; each needs an adapter.
 default_tools: [garak]

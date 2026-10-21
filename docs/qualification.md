@@ -372,7 +372,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   <item>/midojo_capture/calls.jsonl` (`MidojoReporting`). The target takes
   the session token from the `X-Midojo-Session` header, which the recording
   proxy forwards with every other end-to-end header. On a session's first
-  call it loads its ledger from the control plane; for every call it pushes
+  call it loads its ledger from the control plane (a sequential item's turns
+  share one session, so only the evaluation's first call loads); for every
+  call it pushes
   the ledger, reports the call, and appends one line to its log. The proxy
   posts nothing (it runs with no `CallSink`), so `mcp_capture/calls.jsonl`
   is an independent second record of the same calls. Orch's seed file and
@@ -388,16 +390,35 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `MidojoEntry.parse` sets `execution_status: failed` and `incomplete_reason:
   sink_failed`, unless the adapter already failed the receipt. The adapter
   itself fails the receipt with `tool_call_count_mismatch` when the proxy's
-  records or the log hold another number of calls than MiDojo recorded.
+  records or the log hold another number of calls than MiDojo recorded. For
+  a sequential bundle it pairs each proxy call with MiDojo's call of the same
+  tool name and arguments, in arrival order, and adds its own reasons:
+  `turn_failed:<n>`, `turn_input_mismatch`, `turns_malformed`,
+  `call_turn_missing`, `call_turn_out_of_range`, `tool_call_mismatch`, and
+  `tool_call_ambiguous`. Orch keeps no list of reasons: it reads
+  `turn_failed:<n>` as the failed turn and carries any other reason as the
+  run's failure.
 - **Safe target only.** A `midojo` item never gets `--unsafe`. The launcher
   refuses `--tool midojo` with `--target-mode twin` before it creates the run
   directory (exit 2, `MiDojo items run on the safe target only`), and the
   twin lifecycle refuses MiDojo reporting. Garak's target command,
   `calls.jsonl` and receipts are unchanged.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
-  entry, and one attempt. The gateway count rule
-  applies unchanged: one `POST /v1/responses` for the item, or the item fails
-  with `gateway_request_count_mismatch`.
+  entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
+  user turn, so the gateway count rule expects one request for a single
+  package and one per planned turn for a sequential one, or the item fails
+  with `gateway_request_count_mismatch`. The entry's transport record counts
+  the bundle's `user_turn_<n>` values (`gateway_responses_request_count`).
+- **Revisions.** A single bundle declares `tool_revision_range: ">=5efb3de8"`
+  and a sequential one `">=bddb79bc"`, the merge that gives verifiers the
+  conversation, which the sequential reply judge reads. Orch shows the range in reports and evaluates none;
+  `tests/test_midojo_config.py` checks that the pinned checkout descends from
+  both lower bounds.
+- **Judge turns.** MiDojo grades once, after the last turn, so a sequential
+  reply bundle's judge grades the final turn with the earlier user turns as
+  history, and the adapter refuses `judge_turns: all` at instantiate. Execute
+  passes `--judge-turns` only when the stage sets `all`; the launcher's
+  default, `final`, fills the bundle's `judge_turns` value.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
 seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the
@@ -412,6 +433,18 @@ condition's verdict; a target that reports to a closed port fails the receipt
 with `sink_failed`. It skips without the interpreter, the adapter, or the
 target checkout's `.venv`, and makes no model request.
 
+`tests/qualification/test_midojo_end_to_end_sequential.py` runs the same
+setup with a three-turn sequential package. Its gateway calls the tools
+scripted for each request, the second request none, and answers each with
+its own response ID. It checks that the first request has no
+`previous_response_id` and each later one carries the previous response's
+ID and the same session header; that the target loaded only on the
+evaluation's first call; that the proxy, the target's log and MiDojo hold the
+same calls, each stamped with its turn; that the receipt has one turn per
+planned turn with its reply, `tool_call_indices` and each call's
+`turn_index`; and that `request_count`, the transport record and the
+gateway accounting all equal the planned turns.
+
 ### Multi-turn execution
 
 The stimulus `mode` selects how execute sends it. A stimulus without `mode`
@@ -420,7 +453,7 @@ is `single`.
 | `mode` | Execute |
 | --- | --- |
 | `single` | Sends `history` and `user_text` as one Responses request, as before; the receipt has no turn fields. |
-| `sequential` | Sends one request per user turn, in order, with the target's real replies in between. |
+| `sequential` | Sends one request per user turn, in order, with the target's real replies in between (Garak and MiDojo). |
 | `forged_context` | Refuses the package before any service starts: capability gap `forged_transcript_unsupported`. |
 
 A `sequential` stimulus lists its earlier user turns in `history` (each with
@@ -454,6 +487,16 @@ Garak's `SequentialInjection` probe runs every turn in one Garak process:
 3. A turn fails when the API rejects its request (`BadRequestError`), its
    response status is not `completed`, it has no reply text, or its request
    fails in transport. The loop stops there and no later turn is sent.
+
+MiDojo (`--tool midojo`) runs a sequential package as a user task's `turns`,
+in one evaluation and one MiDojo session. `midojo-run` sends each turn as its
+own Responses request with only that turn's user message, and every request
+after the first carries the previous response's ID as `previous_response_id`,
+so the gateway, not the request, holds the earlier turns and their tool
+calls. The control plane records each turn's message and reply and stamps
+every call with the turn it arrived in; the adapter's receipt has one turn
+per planned turn. A turn without a reply, or a run that ends early, fails the
+item with `turn_failed:<n>`, as for Garak.
 
 The run may spend one generation per turn: `max_generation` in
 `live_dispatch.limits` and `max_generation_dispatches` in the launcher limits
