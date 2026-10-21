@@ -91,8 +91,9 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
 `adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
-in that order. The run's selection (`--tool`, else `default_tools`) must agree
-with that record; without a record, the selection decides. The shipped
+in that order. The run's selection (`--tool`, else `default_tools`) must name
+the same tools, in any order, as that record; without a record, the selection
+decides. The shipped
 `default_tools` is `[garak, midojo]`, so reusing a saved run whose adapt
 compiled for Garak alone at `--from execute` needs `--tool garak`; without it
 execute refuses with `the adapt record names 'garak' but the run selects
@@ -105,8 +106,13 @@ tie it to orch. `entry` is the module that registers orch's entry for the tool
 when imported; the launcher and `adapt` import it by name, so a third tool needs
 no change to orch's shared code. Without it, `garak` and `midojo` fall back to
 their built-in modules. `interpreter` is optional: a tool whose command is not
-a Python program names none, execute then passes no `--tool-python`, and a
-bundle command that still holds `{tool_python}` fails at instantiate.
+a Python program names none, and execute then passes no `--tool-python`.
+Execute refuses at stage start, before any item runs, a tool that names no
+interpreter while a command it would run holds `{tool_python}` as a whole
+argument. With `adapt`, the commands are the `entrypoint` and `serve.argv` of
+each template it runs (a capability gap or a missing template is not checked);
+without `adapt`, the tool's entry declares it by registering with
+`needs_interpreter=True`, as `garak` and `midojo` do.
 `condition_vectors` is the tool's copy of the
 tool-call-condition vector files, relative to its checkout; `doctor` compares
 it with the producer's lock (see Dependencies and contracts).
