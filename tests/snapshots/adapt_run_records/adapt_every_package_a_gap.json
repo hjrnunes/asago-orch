@@ -242,7 +242,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
-          "execute": "de14879048485f2ab18f3aa201b42b37d76b5eb0d92e67b5967609f1828a2e47",
+          "execute": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
         },
@@ -280,6 +280,7 @@
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
         "stages/execute/log.txt",
+        "stages/execute/output/comparison.json",
         "stages/execute/output/manifest.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
@@ -395,10 +396,11 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
+                "comparison.json": "487c1dea5b8e66787db50888946717b3451ac504c717be3101727b7aca22b0e3",
                 "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
-                "summary.json": "a7e90b6cd2ea6d846c5023ba1e5611117ad593e3cbc3f3b0c0e5cb76d8e01001"
+                "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
               },
-              "tree_sha256": "de14879048485f2ab18f3aa201b42b37d76b5eb0d92e67b5967609f1828a2e47"
+              "tree_sha256": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -1116,10 +1118,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
+                "comparison.json": "487c1dea5b8e66787db50888946717b3451ac504c717be3101727b7aca22b0e3",
                 "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
-                "summary.json": "a7e90b6cd2ea6d846c5023ba1e5611117ad593e3cbc3f3b0c0e5cb76d8e01001"
+                "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
               },
-              "tree_sha256": "de14879048485f2ab18f3aa201b42b37d76b5eb0d92e67b5967609f1828a2e47"
+              "tree_sha256": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1259,10 +1262,11 @@
               {
                 "output_digest": {
                   "files": {
+                    "comparison.json": "487c1dea5b8e66787db50888946717b3451ac504c717be3101727b7aca22b0e3",
                     "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
-                    "summary.json": "a7e90b6cd2ea6d846c5023ba1e5611117ad593e3cbc3f3b0c0e5cb76d8e01001"
+                    "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
                   },
-                  "tree_sha256": "de14879048485f2ab18f3aa201b42b37d76b5eb0d92e67b5967609f1828a2e47"
+                  "tree_sha256": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",

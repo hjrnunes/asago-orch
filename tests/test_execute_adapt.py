@@ -153,6 +153,7 @@ def test_the_summary_counts_gaps_beside_the_unchanged_counts(tmp_path: Path) -> 
     summary = _summary(ledger)
     assert summary["counts"] == {
         "packages": 2,
+        "items": 2,
         "executed": 1,
         "failed": 0,
         "capability_gap": 1,

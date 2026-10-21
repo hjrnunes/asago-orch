@@ -27,6 +27,7 @@ from asago_orch.run.status import (
     EXIT_PARTIAL,
     EXIT_SUCCEEDED,
     item_counts,
+    item_counts_by_tool,
     plan_exit_code,
     run_exit_code,
 )
@@ -771,13 +772,26 @@ def _count_detail(items: Sequence[Mapping[str, object]]) -> str:
     counts = item_counts(items)
     if counts is None:
         return ""
+    return f" ({_count_parts(counts)})"
+
+
+def _count_parts(counts: Mapping[str, int]) -> str:
     parts = [
         f"{counts['executed']} executed",
         f"{counts[CAPABILITY_GAP]} capability gaps",
     ]
     if counts["failed"]:
         parts.append(f"{counts['failed']} failed")
-    return f" ({', '.join(parts)})"
+    return ", ".join(parts)
+
+
+def _tool_count_lines(items: Sequence[Mapping[str, object]]) -> list[str]:
+    """Return one count line per tool for a stage whose items span several tools."""
+
+    return [
+        f"    {tool}: {_count_parts(counts)}"
+        for tool, counts in item_counts_by_tool(items).items()
+    ]
 
 
 def _print_tools(run: RunRecord) -> None:
@@ -794,6 +808,8 @@ def _print_run_result(result) -> None:
         record = result.ledger.stage(stage_id)
         detail = f" ({record.failure['kind']})" if record.failure else ""
         print(f"  {status:12s} {stage_id}{detail}{_count_detail(record.items)}")
+        for line in _tool_count_lines(record.items):
+            print(line)
     print(f"outcome: {result.ledger.outcome}")
 
 

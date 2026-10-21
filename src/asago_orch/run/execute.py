@@ -44,6 +44,7 @@ from asago_orch.run.adapt import (
 from asago_orch.run.adapt import (
     SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME,
 )
+from asago_orch.run.comparison import write_comparison
 from asago_orch.run.discover import _setting
 from asago_orch.run.execute_layout import (
     PLAN_NO_TEMPLATE,
@@ -72,7 +73,7 @@ from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 _GAP_CONTRACT_VERSION = "capability-gap-v1"
 _VIOLATION_LIMIT = 200
-SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
+SUMMARY_SCHEMA = "asago-orch-execute-summary-v2"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
@@ -446,11 +447,20 @@ class ExecuteRunner(StageDefaults):
                 with stage_log.open("a", encoding="utf-8") as log:
                     log.write(_log_line(item))
 
-        summary = _summary(settings.target, items, count_gaps=settings.reads_adapt)
+        summary = _summary(
+            settings.target,
+            settings.tools,
+            len(packages),
+            items,
+            count_gaps=settings.reads_adapt,
+        )
         (output_dir / SUMMARY_FILENAME).write_text(
             json.dumps(summary, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
+        # The comparison is derived from the output on disk, as any reader
+        # would derive it, so it is written once the items and summary are.
+        write_comparison(output_dir)
 
         failed = [item for item in items if _failed(item)]
         if failed:
@@ -867,25 +877,55 @@ def _model_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     return {"model_requests": sum(metered)} if metered else {}
 
 
-def _summary(
-    target: str, items: Sequence[Mapping[str, Any]], *, count_gaps: bool = False
-) -> dict[str, Any]:
+def _counts(items: Sequence[Mapping[str, Any]], *, count_gaps: bool) -> dict[str, Any]:
+    """Return the counts of ``items``, each item one (tool, package) pair."""
+
     executed = [item for item in items if item["executed"]]
     gaps = [item for item in items if item.get("kind") == CAPABILITY_GAP]
-    # The gap count appears only for a run that read adapt; the other counts
-    # keep their meaning, with a gap neither executed nor failed.
+    # The gap count appears only for a run that read adapt; a gap is neither
+    # executed nor failed.
     gap_counts = {CAPABILITY_GAP: len(gaps)} if count_gaps else {}
+    return {
+        "items": len(items),
+        "executed": len(executed),
+        "failed": len(items) - len(executed) - len(gaps),
+        **gap_counts,
+        **_model_counts(items),
+        "execution_status": _tally(executed, "execution_status"),
+        "detector_outcome": _tally(executed, "detector_outcome"),
+    }
+
+
+def _summary(
+    target: str,
+    tools: Sequence[str],
+    packages: int,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    count_gaps: bool = False,
+) -> dict[str, Any]:
+    """Return the ``asago-orch-execute-summary-v2`` document.
+
+    ``counts.packages`` is the number of packages execute was given; every
+    other count in ``counts`` is of items, one per (tool, package) pair that
+    ran, was refused or failed, and is the sum of the tool's own counts in
+    ``counts_by_tool``.
+    """
+
     return {
         "schema": SUMMARY_SCHEMA,
         "target": target,
+        "tools": list(tools),
         "counts": {
-            "packages": len(items),
-            "executed": len(executed),
-            "failed": len(items) - len(executed) - len(gaps),
-            **gap_counts,
-            **_model_counts(items),
-            "execution_status": _tally(executed, "execution_status"),
-            "detector_outcome": _tally(executed, "detector_outcome"),
+            "packages": packages,
+            **_counts(items, count_gaps=count_gaps),
+        },
+        "counts_by_tool": {
+            tool: _counts(
+                [item for item in items if item["tool"] == tool],
+                count_gaps=count_gaps,
+            )
+            for tool in tools
         },
         "failed_ids": [str(item["id"]) for item in items if _failed(item)],
         "items": [dict(item) for item in items],
