@@ -57,7 +57,8 @@ it, `default_tools` in `config/projects.yaml` applies. The shipped default is
 `[garak, midojo]`, so a run without `--tool` adapts and executes every package
 on both tools; `--tool garak` (or `--tool midojo`) runs one tool alone. A run
 that reuses adapt (`--from execute --reuse <run>`) without `--tool` selects the
-tools the reused adapt record names instead. A run
+tools the reused adapt record names instead, even when the configuration sets no
+`default_tools`. Any other run
 with neither a flag nor `default_tools` fails with `no tool selected`. `execute`
 without `adapt` runs exactly one selected tool.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
