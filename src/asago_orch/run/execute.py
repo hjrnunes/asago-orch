@@ -29,10 +29,12 @@ from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
+    Tool,
     UseCase,
 )
 from asago_orch.qualification import orch_root
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
+from asago_orch.qualification.bundle_entry import TOOL_PYTHON_SLOT
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
@@ -420,6 +422,8 @@ class ExecuteRunner(StageDefaults):
         output_dir = ledger.stage_output_dir(stage.id)
         packages = author_packages(_author_output(ledger).resolve(), self.scenarios)
         plans = self._plans(ledger, settings, packages)
+        for tool in settings.tools:
+            _require_interpreter_for_slot(self.config.tools[tool], plans)
         write_manifest(
             output_dir,
             make_manifest(
@@ -840,6 +844,53 @@ def _read_gap(template: Path) -> dict[str, Any] | None:
     if violation is not None:
         raise InvalidGapRecord(violation)
     return gap
+
+
+def _require_interpreter_for_slot(
+    tool: Tool, plans: Mapping[tuple[str, str], _ItemPlan]
+) -> None:
+    """Raise when a tool names no interpreter but a template it runs needs one.
+
+    A template's commands are the lists of strings in its manifest; one that
+    holds the ``{tool_python}`` slot cannot run without the interpreter that
+    fills it, so every item would fail at instantiate. Without adapt the
+    launcher compiles each template, and the item reports it instead.
+    """
+
+    if tool.interpreter is not None:
+        return
+    for (key, _scenario), plan in plans.items():
+        if (
+            key != tool.key
+            or plan.template is None
+            or plan.manifest_plan != PLAN_RUN
+            or plan.invalid_gap is not None
+        ):
+            continue
+        try:
+            manifest = json.loads(
+                (plan.template / BUNDLE_MANIFEST).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            continue
+        if _holds_slot(manifest):
+            setting = f"tools.{tool.key}.interpreter"
+            if tool.interpreter_env:
+                setting += f" (or {tool.interpreter_env})"
+            raise ConfigError(
+                f"tool '{tool.key}' names no interpreter, but its template "
+                f"{plan.template} runs {TOOL_PYTHON_SLOT}: set {setting}"
+            )
+
+
+def _holds_slot(value: Any) -> bool:
+    """Return whether a command (a list) in ``value`` holds ``{tool_python}``."""
+
+    if isinstance(value, list):
+        return TOOL_PYTHON_SLOT in value or any(_holds_slot(part) for part in value)
+    if isinstance(value, dict):
+        return any(_holds_slot(part) for part in value.values())
+    return False
 
 
 def _failed(item: Mapping[str, Any]) -> bool:

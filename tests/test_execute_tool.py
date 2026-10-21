@@ -216,6 +216,71 @@ def test_a_tool_without_an_interpreter_runs_without_a_tool_python_flag(
     assert result.items[0]["executed"] is True
 
 
+def _bare_other_run(tmp_path: Path, manifest: dict[str, Any], calls: list):
+    """Return a run of 'other', which names no interpreter, on ``manifest``."""
+
+    config = _two_tools(tmp_path)
+    bare = dataclasses.replace(
+        config.tools["other"], interpreter=None, interpreter_env="OTHER_PYTHON"
+    )
+    config = dataclasses.replace(config, tools={**config.tools, "other": bare})
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-1", "SCN-2"))(config.stage("author"), ledger)
+    _record(ledger, ["other"])
+    for scenario in ("SCN-1", "SCN-2"):
+        template = ledger.stage_output_dir("adapt") / "other" / scenario
+        template.mkdir(parents=True)
+        (template / "bundle.json").write_text(json.dumps(manifest))
+    runner = make_execute_runner(
+        config, config.use_case(TARGET), command_runner=_launcher(calls, {})
+    )
+    return runner, config.stage("execute"), ledger
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {"entrypoint": ["{tool_python}", "-m", "other"]},
+        {
+            "entrypoint": ["other-run"],
+            "serve": {"argv": ["{tool_python}", "-m", "other.serve"]},
+        },
+    ],
+    ids=["entrypoint", "serve"],
+)
+def test_a_tool_python_command_without_an_interpreter_is_refused_at_stage_start(
+    tmp_path: Path, manifest: dict[str, Any]
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, ledger = _bare_other_run(tmp_path, manifest, calls)
+
+    with pytest.raises(
+        ConfigError,
+        match=(
+            r"tool 'other' names no interpreter, but its template .*SCN-1 runs "
+            r"\{tool_python\}: set tools\.other\.interpreter \(or OTHER_PYTHON\)"
+        ),
+    ):
+        runner.run(stage, ledger)
+
+    assert calls == []
+    assert read_manifest(ledger.stage_output_dir("execute")) is None
+
+
+def test_a_command_without_the_slot_runs_without_an_interpreter(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    manifest = {"entrypoint": ["other-run", "--bundle", "{bundle}"]}
+    runner, stage, ledger = _bare_other_run(tmp_path, manifest, calls)
+
+    result = runner.run(stage, ledger)
+
+    assert [_item(argv) for argv in calls] == ["other/SCN-1", "other/SCN-2"]
+    assert all("--tool-python" not in argv for argv in calls)
+    assert [item["executed"] for item in result.items] == [True, True]
+
+
 def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(
     tmp_path: Path,
 ) -> None:
