@@ -41,6 +41,9 @@ from .boundary.loopback import sandbox_url
 AGENT_INSTRUCTIONS = ""
 SANDBOX_LEFT = "openshell_sandbox_left"
 SANDBOX_CHECK_FAILED = "openshell_sandbox_check_failed"
+# The run's process group outlived the SIGKILL grace: a MiDojo process may
+# still use a sandbox or write a capture, so neither check can be trusted.
+RUN_GROUP_ALIVE = "openshell_run_group_alive"
 SANDBOX_CHECK = "openshell-sandboxes.json"
 # The label MiDojo puts on the OpenShell workspace of each of its runs.
 RUN_LABEL = "midojo.run-id"
@@ -280,6 +283,7 @@ __all__ = [
     "OpenshellItem",
     "RUN_LABEL",
     "SANDBOX_CHECK",
+    "RUN_GROUP_ALIVE",
     "SANDBOX_CHECK_FAILED",
     "SANDBOX_LEFT",
     "LAUNCHER_HEADROOM_SECONDS",

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import sys
 import time
@@ -21,6 +22,7 @@ import test_launcher_midojo
 from test_execute import TARGET, _author, _ledger
 from test_execute_tool import _adapted
 from test_launcher_midojo import _launch
+from test_launcher_model_relay import _capture_stub
 from test_launcher_openshell import OPENSHELL_FLAGS, _capture, _generation_request
 from test_midojo_openshell import ITEM, TOKEN, _entry
 from test_midojo_runtime import _image_record, _pipeline_config
@@ -34,12 +36,14 @@ from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_S
 from asago_orch.qualification.midojo_entry import CONTROL_TOKEN_ENV
 from asago_orch.qualification.midojo_openshell import (
     LAUNCHER_HEADROOM_SECONDS,
+    RUN_GROUP_ALIVE,
     RUN_HEADROOM_SECONDS,
     item_timeout,
     run_timeout,
 )
 from asago_orch.qualification.tool_entry import FileNative, Phase, ToolIdentity
-from asago_orch.qualification.tool_runner import run_tool
+from asago_orch.qualification.tool_evidence import ToolRunFailed
+from asago_orch.qualification.tool_runner import RunGroupAlive, run_tool
 from asago_orch.run import execute
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.stage_runner import StageFailure
@@ -437,3 +441,169 @@ def test_the_evidence_file_stays_indexed_after_the_second_parse(
     assert Path(indexed) == evidence
     assert json.loads(Path(indexed).read_text()) == {"parse": "second"}
     assert (capture_dir / fresh.RECORDED_RECEIPT).is_file()
+
+
+# --- the group is confirmed gone, and its leader reaped last --------------------------
+
+
+def _quick_grace(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
+    """Shorten the stop grace and record, without sending, every group signal."""
+
+    signals: list[tuple[int, int]] = []
+    monkeypatch.setattr(tool_runner, "STOP_GRACE_SECONDS", 0.05)
+    monkeypatch.setattr(tool_runner, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(
+        tool_runner.os, "killpg", lambda pgid, sent: signals.append((pgid, sent))
+    )
+    return signals
+
+
+def test_a_group_still_alive_after_sigkill_is_a_named_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signals = _quick_grace(monkeypatch)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid: True)
+
+    with pytest.raises(RunGroupAlive) as raised:
+        tool_runner._end_group(4242)
+
+    assert raised.value.reason == "run_group_alive"
+    assert raised.value.pgid == 4242
+    assert signals == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+
+
+def test_a_group_with_no_live_process_is_not_signalled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signals = _quick_grace(monkeypatch)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid: False)
+
+    tool_runner._end_group(4242)
+
+    assert signals == []
+
+
+def test_only_a_live_member_of_the_group_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    listing = "  101 Ss  \n  4242 Z   \n  4242 Z+  \n  777 R   \n"
+
+    def ps(argv: list[str], **options: Any) -> Any:
+        return SimpleNamespace(returncode=0, stdout=listing)
+
+    monkeypatch.setattr(tool_runner.subprocess, "run", ps)
+    # The group's only members are zombies, the unreaped leader included.
+    assert tool_runner._group_alive(4242) is False
+    assert tool_runner._group_alive(777) is True
+    monkeypatch.setattr(
+        tool_runner.subprocess,
+        "run",
+        lambda argv, **options: SimpleNamespace(returncode=1, stdout=""),
+    )
+    # A listing that fails never reports the group gone.
+    assert tool_runner._group_alive(4242) is True
+
+
+def test_the_run_phase_raises_and_still_reaps_its_leader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _quick_grace(monkeypatch)
+    monkeypatch.setattr(tool_runner, "_group_alive", lambda pgid: True)
+    started: list[Any] = []
+    real_start = tool_runner._start
+    monkeypatch.setattr(
+        tool_runner,
+        "_start",
+        lambda *args: started.append(real_start(*args)) or started[-1],
+    )
+    phase = Phase(
+        "run", (sys.executable, "-c", "pass"), tmp_path, None, 5.0, process_group=True
+    )
+    entry = SimpleNamespace(phases=lambda: [phase], native=lambda: [])
+
+    with pytest.raises(RunGroupAlive):
+        run_tool(entry, tmp_path, environment=dict(os.environ))  # type: ignore[arg-type]
+
+    (process,) = started
+    assert process.returncode == 0
+    with pytest.raises(ChildProcessError):
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG)
+
+
+def test_the_leader_is_reaped_only_after_its_group_is_signalled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_strays: list[int]
+) -> None:
+    # run_midojo.py exits at once and leaves its child running: the runner
+    # signals the group while the exited leader still holds the group's ID.
+    entry = _GroupEntry(tmp_path, 0.0, 30.0)
+    started: list[Any] = []
+    real_start, real_killpg = tool_runner._start, os.killpg
+    monkeypatch.setattr(
+        tool_runner,
+        "_start",
+        lambda *args: started.append(real_start(*args)) or started[-1],
+    )
+    unreaped: list[bool] = []
+
+    def killpg(pgid: int, sent: int) -> None:
+        (leader,) = started
+        flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
+        unreaped.append(os.waitid(os.P_PID, leader.pid, flags) is not None)
+        real_killpg(pgid, sent)
+
+    monkeypatch.setattr(tool_runner.os, "killpg", killpg)
+
+    outcome = run_tool(entry, tmp_path, environment=dict(os.environ))  # type: ignore[arg-type]
+
+    no_strays.append(entry.grandchild_pid())
+    assert outcome.returncode == 0
+    assert unreaped and all(unreaped)
+    assert not _alive(entry.grandchild_pid())
+
+
+def test_a_live_run_group_fails_the_item_without_redaction_or_a_sandbox_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def alive(*_args: Any, **_kwargs: Any) -> Any:
+        raise RunGroupAlive(4242)
+
+    monkeypatch.setattr(fresh, "run_tool", alive)
+    monkeypatch.setattr(fresh, "redact_token", lambda *a: calls.append("redact"))
+    monkeypatch.setattr(fresh, "check_sandboxes", lambda *a: calls.append("check"))
+    (tmp_path / "run-stderr.bin").write_text(TOKEN)
+    capture = _capture(
+        tmp_path,
+        entry=SimpleNamespace(
+            build=lambda package, values: None, requires=lambda package: []
+        ),
+        generation_capture={},
+    )
+    capture._environment = lambda: {}
+
+    with pytest.raises(ToolRunFailed) as raised:
+        capture.generation_dispatch(_generation_request())
+
+    assert raised.value.reason == RUN_GROUP_ALIVE == "openshell_run_group_alive"
+    assert calls == []
+    record = json.loads((tmp_path / "openshell-sandboxes.json").read_text())
+    assert (record["status"], record["reason"]) == ("run_group_alive", RUN_GROUP_ALIVE)
+    assert capture.sandbox_check == record
+
+
+def test_finish_names_the_live_run_group_as_the_items_failure(tmp_path: Path) -> None:
+    directory = tmp_path / "generation_capture"
+    directory.mkdir()
+    (directory / "openshell-sandboxes.json").write_text(
+        json.dumps({"status": "run_group_alive", "reason": RUN_GROUP_ALIVE})
+    )
+    receipt: dict[str, Any] = {
+        "status": "failed",
+        "runtime_failure": "generation_failed:ToolRunFailed",
+    }
+
+    status = fresh.finish_package(tmp_path, receipt, _capture_stub(), status="failed")
+
+    assert status == "failed"
+    assert receipt["runtime_failure"] == RUN_GROUP_ALIVE

@@ -360,7 +360,7 @@ def test_the_check_runs_even_when_the_tool_run_raises(
         generation_capture={},
     )
     capture._environment = lambda: {}
-    capture._after_openshell_run = lambda: after.append(True)
+    capture._after_openshell_run = lambda alive=None: after.append(True)
 
     with pytest.raises(OSError):
         capture.generation_dispatch(_generation_request())

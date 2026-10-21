@@ -96,6 +96,7 @@ from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .midojo_openshell import (
+    RUN_GROUP_ALIVE,
     SANDBOX_CHECK,
     OpenshellItem,
     check_sandboxes,
@@ -134,7 +135,7 @@ from .tool_entry import (
     safe_target_only,
 )
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
-from .tool_runner import run_tool
+from .tool_runner import RunGroupAlive, run_tool
 from .tool_values import ValuesContext, values_for
 
 HERE = Path(__file__).resolve().parent
@@ -1083,13 +1084,17 @@ class _LiveRunCapture:
             raise RuntimeError("fresh generation allowance already consumed")
         self.generation_capture["values"] = str(self.capture_dir / VALUES)
         self.entry.build(self.package_dir, self._values(request))
+        alive: RunGroupAlive | None = None
         try:
             outcome = run_tool(
                 self.entry, self.capture_dir, environment=self._environment()
             )
+        except RunGroupAlive as error:
+            alive = error
+            raise ToolRunFailed(RUN_GROUP_ALIVE, None) from error
         finally:
             if self.openshell is not None:
-                self._after_openshell_run()
+                self._after_openshell_run(alive)
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
@@ -1131,10 +1136,26 @@ class _LiveRunCapture:
         self._write_detections(evidence["detections"])
         return evidence
 
-    def _after_openshell_run(self) -> None:
-        """Scrub the control token from the captures; check no sandbox is left."""
+    def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
+        """Scrub the control token from the captures; check no sandbox is left.
+
+        ``alive`` is the run's process group that outlived the SIGKILL grace:
+        a MiDojo process may still use a sandbox or write a capture, so the
+        launcher neither redacts nor lists sandboxes as though the run were
+        over, and records ``openshell_run_group_alive`` as the check's reason.
+        """
 
         assert self.openshell is not None
+        if alive is not None:
+            self.sandbox_check = {
+                "gateway": self.openshell.gateway,
+                "run_id": None,
+                "status": "run_group_alive",
+                "reason": RUN_GROUP_ALIVE,
+                "detail": str(alive),
+            }
+            write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
+            return
         redact_token(
             (
                 path
@@ -1511,7 +1532,8 @@ def finish_package(
     requests the cap refused fails, and so does a completed run whose gateway
     served other than one Responses request per turn, and a completed
     openshell item that left a sandbox (or whose sandboxes could not be
-    listed). Return the status.
+    listed). An openshell item whose run group outlived SIGKILL fails with
+    ``openshell_run_group_alive``. Return the status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -1535,7 +1557,9 @@ def finish_package(
         receipt["runtime_failure"] = failure
         status = "failed"
     left = sandbox_failure(run_dir / "generation_capture")
-    if left is not None and status == "completed":
+    # A run group that would not die caused the item's generation failure, so
+    # its name replaces that failure; any other check fails a completed item.
+    if left is not None and (status == "completed" or left == RUN_GROUP_ALIVE):
         receipt.update(status="failed", runtime_status="failed")
         receipt["runtime_failure"] = left
         status = "failed"

@@ -679,11 +679,21 @@ not change.
   the run phase's own.
 - **Process group.** The `run` phase runs `run_midojo.py` in a session of
   its own (`Phase.process_group`), because it starts `midojo.orchestrator`
-  as a child that drives the sandboxes. When the phase exits or times out,
-  `tool_runner` sends SIGTERM to the whole group, then SIGKILL after 5 s,
-  and waits until no process of it is left. Only then does the launcher
-  redact the captures and list the sandboxes, so no MiDojo process can still
-  create or use a sandbox, or write a capture after its redaction. A run
+  as a child that drives the sandboxes. `tool_runner` watches the leader's
+  exit without reaping it (`os.waitid` with `WNOWAIT`). When the leader
+  exits or the phase times out, it sends SIGTERM to the whole group, then
+  SIGKILL after 5 s, and waits until no live process of it is left. Only
+  then does it reap the leader: the unreaped leader keeps the group's ID from
+  being reused, so the signals never reach another group. A live process is
+  a group member that is not a zombie, read from `ps -A -o pgid= -o stat=`:
+  a zombie runs nothing, and on macOS `killpg(pgid, 0)` cannot tell a group
+  of zombies (the unreaped leader among them) from a live one; a `ps` that
+  fails counts as alive. Once the group is gone, the launcher redacts the
+  captures and lists the sandboxes, so no MiDojo process can still create or
+  use a sandbox, or write a capture after its redaction. A group still alive
+  5 s after SIGKILL raises `RunGroupAlive`: the launcher then neither
+  redacts nor lists sandboxes, records the check as `run_group_alive`, and
+  the item fails with `runtime_failure: openshell_run_group_alive`. A run
   killed this way skips MiDojo's own teardown, which the sandbox check then
   reports. Every other phase runs as before.
 - **Services.** The launcher starts neither the target nor the gateway
@@ -734,8 +744,9 @@ not change.
   sandboxes in each (`midojo_openshell.check_sandboxes`). The check goes to
   `generation_capture/openshell-sandboxes.json` and the receipt's
   `openshell_sandboxes`: `clean`, `left` (`openshell_sandbox_left`),
-  `unchecked` (the listing failed: `openshell_sandbox_check_failed`), or
-  `no_run` (no MiDojo run, so no sandbox). `finish_package` fails a completed
+  `unchecked` (the listing failed: `openshell_sandbox_check_failed`),
+  `no_run` (no MiDojo run, so no sandbox), or `run_group_alive`
+  (`openshell_run_group_alive`, not listed: see Process group). `finish_package` fails a completed
   item with the check's reason as `runtime_failure`; a failed item keeps its
   own failure.
 - **Accounting.** The gateway runs in the sandbox, so there is no host
