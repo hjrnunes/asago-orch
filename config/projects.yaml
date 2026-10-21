@@ -112,8 +112,10 @@ tools:
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a package into a MiDojo bundle.
-    # Orch starts midojo-serve, the gateway and the target; the target reports
-    # its own tool calls to the control plane.
+    # Orch starts midojo-serve; on the unmanaged runtime it also starts the
+    # gateway and the target, which reports its own tool calls to the control
+    # plane (on the openshell runtime both run in MiDojo's sandbox; see
+    # `runtime` below).
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
