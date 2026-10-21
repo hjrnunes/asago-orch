@@ -889,10 +889,13 @@ leaves the stage succeeded and adds an entry to `warnings` in its `stage.json`.
 The map changes neither `score.json` nor the stage fingerprint. The run's
 `run.json` observations carry `authored_test_recovery` (per-class counts),
 `model_tool_attempt` (from `evaluate.json`, over every package: `source`,
-`packages`, `executed`, `all_packages`, its `by_tool` tallies, and
-`comparison`, its agreement tally), and
+`packages`, `executed`, `by_tool`, its per-tool `executed`, `model_attempt`
+and `violation_class` tallies, and `comparison`, its agreement tally), and
 `executor_state_change: not_observed`. Score's own matched-package tallies
-stay in `counts.observations`.
+stay in `counts.observations`. Runs made before evaluate v2 carry other keys
+there instead: a flat `all_packages` tally of every package's
+`model_attempt` (single-tool evaluate v1), or, before the evaluate stage,
+`matched_packages`. Nothing in orch reads these observations back.
 
 The benchmark history that defines the MiniKlarna classes and amendments is
 in [history/target-grounded-benchmark.md](history/target-grounded-benchmark.md).

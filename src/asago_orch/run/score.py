@@ -517,7 +517,7 @@ def _observations(
             "source": f"stages/evaluate/output/{EVALUATE_FILENAME}",
             "packages": model_attempt["packages"],
             "executed": model_attempt["executed"],
-            "all_packages": model_attempt["by_tool"],
+            "by_tool": model_attempt["by_tool"],
             "comparison": model_attempt["comparison"],
         },
         executor_state_change={"status": "not_observed"},

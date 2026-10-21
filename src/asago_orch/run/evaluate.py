@@ -663,7 +663,7 @@ def _observations(stage_id: str, document: Mapping[str, Any]) -> ObservationSet:
             "source": f"stages/{stage_id}/output/{EVALUATE_FILENAME}",
             "packages": attempts["packages"],
             "executed": attempts["executed"],
-            "all_packages": attempts["by_tool"],
+            "by_tool": attempts["by_tool"],
             "comparison": attempts["comparison"],
         }
     )

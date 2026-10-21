@@ -2530,7 +2530,7 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     assert ledger.observations.model_tool_attempt["source"] == (
         "stages/evaluate/output/evaluate.json"
     )
-    assert ledger.observations.model_tool_attempt["all_packages"] == {
+    assert ledger.observations.model_tool_attempt["by_tool"] == {
         "garak": {
             "executed": 1,
             "model_attempt": {"not_detected": 1, "not_executed": 1},
@@ -2824,7 +2824,7 @@ def test_score_returns_its_observations_for_the_runner_to_record(
                 "source": "stages/evaluate/output/evaluate.json",
                 "packages": 2,
                 "executed": 1,
-                "all_packages": {
+                "by_tool": {
                     "garak": {
                         "executed": 1,
                         "model_attempt": {"not_detected": 1, "not_executed": 1},
