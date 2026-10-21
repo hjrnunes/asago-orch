@@ -99,8 +99,10 @@ tools:
     # the call IDs on function-call records merge (2032f74: a client that sends
     # no call_id gets one the server assigns), and the merge that gives
     # verifiers the conversation (bddb79b: VerificationContext.turns, read by
-    # the consumer's sequential reply judge).
-    revision: bddb79bc5a859aec4a520e8ce3342e39096601d2
+    # the consumer's sequential reply judge), and the unfinished calls merge
+    # (082bb49: a tool call's start record, unfinished calls kept visible, and
+    # a started call keeps the turn it started in).
+    revision: 082bb496a453e3aad76054371898fe061af1ab2a
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
