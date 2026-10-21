@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -62,7 +62,8 @@ class BundleEntry:
     """
 
     adapter: Path
-    tool_python: Path
+    # None for a tool that names no interpreter; see ``fill_tool_python``.
+    tool_python: Path | None
     tool_revision: str
     adapter_revision: str | None
     work: Path
@@ -72,6 +73,10 @@ class BundleEntry:
 
     # The adapter's name in the errors that blame it; each entry names its own.
     adapter_name: ClassVar[str]
+    # Whether the tool's receipt can name a failed turn while it holds no
+    # attempt; the launcher then records that turn's failure (TurnFailed)
+    # instead of the tool's own run failure. A tool opts in in its entry.
+    recovers_failed_turn: ClassVar[bool] = False
 
     @property
     def bundle_dir(self) -> Path:
@@ -165,6 +170,27 @@ class BundleEntry:
             raise self.failure(argv[0], completed.returncode, detail[:500])
 
 
+def fill_tool_python(
+    command: Sequence[str], tool_python: Path | None, *, adapter: str
+) -> list[str]:
+    """Return ``command`` with each ``{tool_python}`` slot filled.
+
+    A tool that names no interpreter runs its command as written. A command
+    that holds the slot then cannot run: the adapter's instantiate wrote a
+    bundle the tool's runtime cannot start, which ``AdapterFailed`` says.
+    """
+
+    if tool_python is None and TOOL_PYTHON_SLOT in command:
+        raise AdapterFailed(
+            "instantiate",
+            0,
+            f"the bundle's command runs {TOOL_PYTHON_SLOT}, but the tool names "
+            "no interpreter",
+            adapter=adapter,
+        )
+    return [str(tool_python) if part == TOOL_PYTHON_SLOT else part for part in command]
+
+
 def read_manifest(bundle: Path) -> dict[str, Any]:
     """Return the bundle's ``bundle.json`` as an object (empty if it is not)."""
 
@@ -182,6 +208,7 @@ __all__ = [
     "TEMPLATE",
     "TOOL_PYTHON_SLOT",
     "VALUES",
+    "fill_tool_python",
     "read_manifest",
     "run_command",
 ]

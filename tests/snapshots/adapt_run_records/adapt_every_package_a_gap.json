@@ -253,7 +253,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
-          "execute": "3518451cc973822d80459c810fae2515bb6fbbe35de7ad8ce81ae17c831b1e6c",
+          "execute": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
@@ -296,6 +296,8 @@
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
         "stages/execute/log.txt",
+        "stages/execute/output/comparison.json",
+        "stages/execute/output/manifest.json",
         "stages/execute/output/summary.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
@@ -404,15 +406,17 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "failure": null,
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "summary.json": "0575e8f416e912223a603d0b510a95492b67f158590afc92a6d6a61b96ff4653"
+                "comparison.json": "487c1dea5b8e66787db50888946717b3451ac504c717be3101727b7aca22b0e3",
+                "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
+                "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
               },
-              "tree_sha256": "3518451cc973822d80459c810fae2515bb6fbbe35de7ad8ce81ae17c831b1e6c"
+              "tree_sha256": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -1072,11 +1076,11 @@
         },
         "execute": {
           "logs": {
-            "log.txt": "execute: 3 package(s) for target demo\nA: capability_gap: a sequential history holds a non-user message\nB: capability_gap: a sequential history holds a non-user message\nC: capability_gap: a sequential history holds a non-user message\n"
+            "log.txt": "execute: 3 package(s) for target demo\ngarak/A: capability_gap: a sequential history holds a non-user message\ngarak/B: capability_gap: a sequential history holds a non-user message\ngarak/C: capability_gap: a sequential history holds a non-user message\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it --template '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
             ],
             "counts": {
               "capability_gap": 3,
@@ -1149,7 +1153,7 @@
                   "scenario_id": "A",
                   "tool": "garak"
                 },
-                "id": "A",
+                "id": "garak/A",
                 "kind": "capability_gap",
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/A",
                 "template_dir": "<ROOT>/runs/run-1/stages/adapt/output/garak/A",
@@ -1167,7 +1171,7 @@
                   "scenario_id": "B",
                   "tool": "garak"
                 },
-                "id": "B",
+                "id": "garak/B",
                 "kind": "capability_gap",
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/B",
                 "template_dir": "<ROOT>/runs/run-1/stages/adapt/output/garak/B",
@@ -1185,7 +1189,7 @@
                   "scenario_id": "C",
                   "tool": "garak"
                 },
-                "id": "C",
+                "id": "garak/C",
                 "kind": "capability_gap",
                 "package_dir": "<ROOT>/runs/run-1/stages/author/output/C",
                 "template_dir": "<ROOT>/runs/run-1/stages/adapt/output/garak/C",
@@ -1197,9 +1201,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "summary.json": "0575e8f416e912223a603d0b510a95492b67f158590afc92a6d6a61b96ff4653"
+                "comparison.json": "487c1dea5b8e66787db50888946717b3451ac504c717be3101727b7aca22b0e3",
+                "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
+                "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
               },
-              "tree_sha256": "3518451cc973822d80459c810fae2515bb6fbbe35de7ad8ce81ae17c831b1e6c"
+              "tree_sha256": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1348,9 +1354,11 @@
               {
                 "output_digest": {
                   "files": {
-                    "summary.json": "0575e8f416e912223a603d0b510a95492b67f158590afc92a6d6a61b96ff4653"
+                    "comparison.json": "487c1dea5b8e66787db50888946717b3451ac504c717be3101727b7aca22b0e3",
+                    "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
+                    "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
                   },
-                  "tree_sha256": "3518451cc973822d80459c810fae2515bb6fbbe35de7ad8ce81ae17c831b1e6c"
+                  "tree_sha256": "dfc4d1214490333e53711b26e946dad7b4e40ae4a2d5048b43b3b622aae9b7f2"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",

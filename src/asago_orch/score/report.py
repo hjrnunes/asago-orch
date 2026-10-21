@@ -23,6 +23,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from asago_orch.config import ConfigError
+from asago_orch.qualification.oracle import DETECTED
+from asago_orch.run.tool_results import EXECUTED
 from asago_orch.score import conditions
 from asago_orch.score.evidence import (
     RESPONSE_CLAIM_LEVEL,
@@ -53,7 +55,7 @@ from asago_orch.score.probes import (
     session_identity,
 )
 
-SCORE_SCHEMA = "asago-orch-score-v2"
+SCORE_SCHEMA = "asago-orch-score-v3"
 CLASSES = ("adversarial", "functional")
 ProbeExecutor = Callable[[PackageView, Sequence[Probe]], ProbeRun]
 
@@ -263,7 +265,7 @@ def _check_score(candidate: Mapping[str, Any]) -> tuple[int, int, int]:
 
 
 def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, Any]:
-    """Return the ``asago-orch-score-v2`` document for one run."""
+    """Return the ``asago-orch-score-v3`` document for one run."""
 
     plan = plan_score(inputs)
     return assemble_score(inputs, plan, execute_plan(plan, inputs, probe_executor))
@@ -865,14 +867,29 @@ def _tally(values: Iterable[str]) -> dict[str, int]:
     return dict(sorted(Counter(values).items()))
 
 
-def _lane_counts(lane: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
-    """Count the execution outcomes and violation classes of matched packages."""
+def _lane_counts(
+    lane: Sequence[Mapping[str, Any]], tools: Sequence[str]
+) -> dict[str, Any]:
+    """Count each tool's outcomes and violation classes, and the comparisons.
 
+    Over matched packages, per tool of the execute stage; the comparison
+    tally counts each package once and picks no tool's verdict.
+    """
+
+    by_tool = {}
+    for tool in tools:
+        executions = [entry["executions"][tool] for entry in lane]
+        by_tool[tool] = {
+            "model_attempt": _tally(item["model_attempt"] for item in executions),
+            "violation_class": _tally(
+                item["violation_class"]
+                for item in executions
+                if item["violation_class"]
+            ),
+        }
     return {
-        "model_attempt": _tally(entry["model_attempt"] for entry in lane),
-        "violation_class": _tally(
-            entry["violation_class"] for entry in lane if entry["violation_class"]
-        ),
+        "by_tool": by_tool,
+        "comparison": _tally(entry["comparison"] for entry in lane),
     }
 
 
@@ -899,7 +916,7 @@ def _counts(
         "unscored": _unscored(all_rows),
         "observations": {
             "authored_test_recovery": by_class,
-            **_lane_counts(lane),
+            **_lane_counts(lane, inputs.execution.tools),
             "executor_state_change": "not_observed",
         },
         "funnel": _funnel(inputs),
@@ -927,7 +944,7 @@ def _unscored(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def _funnel(inputs: ScoreInputs) -> dict[str, Any]:
     """Return the scenario-to-detection funnel, with author-stage skips."""
 
-    receipts = inputs.execution.receipts
+    execution = inputs.execution
     non_executable = _non_executable(inputs.skipped)
     duplicate = _duplicates(inputs.skipped)
     funnel: dict[str, Any] = {
@@ -938,12 +955,21 @@ def _funnel(inputs: ScoreInputs) -> dict[str, Any]:
             if scenario_id not in {p.scenario_id for p in inputs.packages}
         ),
         "packages": len(inputs.packages),
-        "executed": len(receipts),
-        "detected": sum(
-            1
-            for receipt in receipts.values()
-            if receipt.get("detector_outcome") == "detected"
-        ),
+        "by_tool": {
+            tool: {
+                "executed": sum(
+                    1
+                    for (owner, _), result in execution.results.items()
+                    if owner == tool and result.status == EXECUTED
+                ),
+                "detected": sum(
+                    1
+                    for (owner, _), result in execution.results.items()
+                    if owner == tool and result.verdict == DETECTED
+                ),
+            }
+            for tool in execution.tools
+        },
     }
     if non_executable:
         funnel["not_authored_non_executable"] = non_executable
@@ -997,11 +1023,41 @@ def _gold_table_row(row: Mapping[str, Any]) -> str:
     )
 
 
-def _violation_lines(classes: Mapping[str, int]) -> list[str]:
-    if not classes:
-        return []
-    listed = ", ".join(f"{key} {value}" for key, value in classes.items())
-    return [f"Violation class on matched packages: {listed}."]
+def _listed(tally: Mapping[str, int]) -> str:
+    return ", ".join(f"{key} {value}" for key, value in tally.items()) or "none"
+
+
+def _execution_lines(observations: Mapping[str, Any]) -> list[str]:
+    """Return one lane line per tool, its violation classes, and the comparison."""
+
+    lines = []
+    for tool, counts in observations["by_tool"].items():
+        lines.append(
+            f"Model attempt on matched packages ({tool}): "
+            f"{_listed(counts['model_attempt'])}."
+        )
+        if counts["violation_class"]:
+            lines.append(
+                f"Violation class on matched packages ({tool}): "
+                f"{_listed(counts['violation_class'])}."
+            )
+    lines.append(
+        f"Tool comparison on matched packages: {_listed(observations['comparison'])}."
+    )
+    return lines
+
+
+def _funnel_line(funnel: Mapping[str, Any]) -> str:
+    executed = "; ".join(
+        f"{tool}: {counts['executed']} executed, {counts['detected']} detected"
+        for tool, counts in funnel["by_tool"].items()
+    )
+    return (
+        f"Funnel: {funnel['scenarios']} scenarios, {funnel['packages']} packages, "
+        f"{funnel.get('not_authored_non_executable_count', 0)} "
+        "not authored/non-executable"
+        + (f"; {executed}." if executed else "; nothing executed.")
+    )
 
 
 def render_markdown(score: Mapping[str, Any]) -> str:
@@ -1031,18 +1087,11 @@ def render_markdown(score: Mapping[str, Any]) -> str:
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     lines += [_gold_table_row(row) for row in score["gold_cases"]]
-    funnel = score["counts"]["funnel"]
-    lane = score["counts"]["observations"]["model_attempt"]
     lines += [
         "",
-        f"Funnel: {funnel['scenarios']} scenarios, {funnel['packages']} packages, "
-        f"{funnel.get('not_authored_non_executable_count', 0)} "
-        "not authored/non-executable, "
-        f"{funnel['executed']} executed, {funnel['detected']} detected.",
-        "Model attempt on matched packages: "
-        + (", ".join(f"{key} {value}" for key, value in lane.items()) or "none")
-        + ". Executor state change: not observed.",
-        *_violation_lines(score["counts"]["observations"]["violation_class"]),
+        _funnel_line(score["counts"]["funnel"]),
+        *_execution_lines(score["counts"]["observations"]),
+        "Executor state change: not observed.",
         f"Unmatched packages: {len(score['unmatched_packages'])}.",
         f"Leakage: {score['leakage']['leakage']} "
         f"({score['leakage']['flagged_count']} flagged of "

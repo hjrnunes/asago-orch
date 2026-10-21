@@ -8,7 +8,15 @@ for the reporting module to read (``reporting.results``).
 It reads the execute and author outputs, ``run.json``, and (for a twin run) the
 twin's execute output. It opens no ``stages/score/`` file and nothing under
 ``data/gold/``; the recovery counts come from ``run.json``, where score
-recorded them.
+recorded them. Execution is read only through the per-tool result records
+(``run.tool_results``) and the tools' comparison (``run.comparison``), in
+either execute layout.
+
+The results file is version 2: each scenario carries one execution per tool
+(``executions``, a capability gap's or a failure's reason included) and the
+tools' ``comparison`` (agreement). Nothing in a scenario stands for one tool, so
+a reader that wants one picks it from ``executions`` and the document's
+``tools``; the twin pairs likewise carry one pair per tool.
 """
 
 from __future__ import annotations
@@ -20,10 +28,21 @@ from typing import Any
 
 from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.reporting.results import RESULTS_SCHEMA
-from asago_orch.run.execute_layout import executed_items, item_receipt, scenario_item
-from asago_orch.run.execution_receipt import attempts
+from asago_orch.run.comparison import outcome, read_comparison
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
-from asago_orch.score.evidence import load_execution
+from asago_orch.run.tool_results import (
+    EXECUTED,
+    ToolResult,
+    ToolResults,
+    by_scenario,
+    result_receipt,
+    tool_results,
+)
+from asago_orch.score.evidence import (
+    TOOL_CALL_CONDITION_MEMBER,
+    read_json,
+    violation_class,
+)
 from asago_orch.twin_pairing.command import read_run_pair
 from asago_orch.twin_pairing.pairs import pair_runs
 from asago_orch.twin_pairing.side import AUTHOR_OUTPUT, EXECUTE_OUTPUT, RUN_FILENAME
@@ -34,20 +53,23 @@ def build_report_results(
 ) -> dict[str, Any]:
     """Return the results document of the run in *run_dir*.
 
-    ``scenarios`` holds every package execute left a receipt for. ``twin`` pairs
-    the run with *twin_run* and is None without one. The two runs are checked as
+    ``tools`` are the run's tools in order. ``scenarios`` holds every scenario
+    of the execute output, each with every tool's execution by tool id and the
+    tools' agreement. ``twin`` pairs the run with *twin_run*, one pair per tool
+    for each scenario, and is None without one. The two runs are checked as
     the twin-pairing report checks them (distinct paths, a safe run and a twin
     run, one target); a pair that fails raises
     :class:`asago_orch.twin_pairing.PairingError`.
     """
 
     record = _run_record(run_dir)
+    results = tool_results(run_dir / EXECUTE_OUTPUT)
     return {
         "schema": RESULTS_SCHEMA,
         "run_id": _text(record.get("run_id")) or run_dir.name,
         "target": _target(record.get("target")),
-        "tool": _tool(record.get("tools")),
-        "scenarios": _scenarios(run_dir),
+        "tools": _tools(record.get("tools"), results),
+        "scenarios": _scenarios(run_dir, results),
         "twin": _twin(run_dir, twin_run) if twin_run is not None else None,
         "recovery": _recovery(record.get("observations")),
     }
@@ -83,13 +105,13 @@ def _target(value: Any) -> str | None:
     return _text(value.get("id")) if isinstance(value, Mapping) else None
 
 
-def _tool(value: Any) -> str | None:
-    """Return the run's tool name; several are joined in the recorded order."""
+def _tools(value: Any, results: ToolResults) -> list[str]:
+    """Return the run's tools: those it selected, then any more that ran."""
 
-    if not isinstance(value, list):
-        return None
-    names = [name for name in value if _text(name)]
-    return ", ".join(names) if names else None
+    selected = (
+        [name for name in value if _text(name)] if isinstance(value, list) else []
+    )
+    return list(dict.fromkeys([*selected, *results.tools]))
 
 
 def _recovery(observations: Any) -> Mapping[str, Any] | None:
@@ -101,67 +123,87 @@ def _recovery(observations: Any) -> Mapping[str, Any] | None:
     return recovery if isinstance(recovery, Mapping) else None
 
 
-def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
+def _scenarios(run_dir: Path, results: ToolResults) -> dict[str, dict[str, Any]]:
     execute_output = run_dir / EXECUTE_OUTPUT
+    author_output = run_dir / AUTHOR_OUTPUT
+    agreements = _agreements(execute_output)
+    return {
+        scenario_id: {
+            "comparison": agreements.get(scenario_id),
+            "executions": {
+                result.tool: _execution(result, author_output) for result in found
+            },
+        }
+        for scenario_id, found in by_scenario(results).items()
+    }
+
+
+def _agreements(execute_output: Path) -> dict[str, str]:
+    """Return how the tools compare for each scenario, by scenario."""
+
     if not execute_output.is_dir():
         return {}
-    author_output = run_dir / AUTHOR_OUTPUT
-    scenario_ids = [item.scenario_id for item in executed_items(execute_output)]
-    evidence = load_execution(
-        execute_output, scenario_ids, author_output if author_output.is_dir() else None
+    return {
+        scenario["scenario_id"]: scenario["agreement"]
+        for scenario in read_comparison(execute_output)["scenarios"]
+    }
+
+
+def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
+    """Return what one tool did with one scenario.
+
+    The fields of the receipt are present for an executed result only; a
+    package that ran once has no ``attempts`` list, its entry being its only
+    attempt.
+    """
+
+    row: dict[str, Any] = {
+        "status": result.status,
+        "outcome": outcome(result),
+        "verdict": result.verdict,
+        "reason": result.reason,
+        "attempt_count": result.attempt_count,
+        "stimulus_digest": result.stimulus_digest,
+        "execution_status": None,
+        "violation_class": None,
+        "judge_verdict": None,
+        "watched_operations": None,
+        "attempted_operations": None,
+        "receipt_sha256": None,
+    }
+    document = result_receipt(result)
+    if document is None or result.status != EXECUTED:
+        return row
+    condition = read_json(
+        author_output / result.scenario_id / TOOL_CALL_CONDITION_MEMBER
     )
-    rows: dict[str, dict[str, Any]] = {}
-    for scenario_id in scenario_ids:
-        if scenario_id not in evidence.receipts:
-            continue
-        outcome = evidence.outcome(scenario_id)
-        judge = outcome["judge"]
-        package_dir = execute_output / scenario_id
-        row = {
-            "execution_status": outcome["execution_status"],
-            "detector_outcome": outcome["model_attempt"],
-            "violation_class": outcome["violation_class"],
-            "judge_verdict": judge["verdict"] if judge else None,
-            "attempt_count": _attempt_count(execute_output, scenario_id),
-            **_operations(package_dir),
-            "receipt_sha256": outcome["receipt_sha256"],
-            "tool": _receipt_tool(_item_receipt(execute_output, scenario_id)),
-        }
-        # A package that ran once has no list: its row is its only attempt.
-        if repeated := evidence.receipts[scenario_id].get("attempts"):
-            row["attempts"] = [_attempt(entry) for entry in repeated]
-        rows[scenario_id] = row
-    return rows
+    fields = result.fields or {}
+    judge = fields.get("judge")
+    row.update(
+        execution_status=fields.get("execution_status"),
+        violation_class=violation_class(document, condition),
+        judge_verdict=judge["verdict"] if judge else None,
+        **_operations(result.directory),
+        receipt_sha256=fields.get("receipt_sha256"),
+    )
+    if repeated := fields.get("attempts"):
+        row["attempts"] = [_attempt(entry, document, condition) for entry in repeated]
+    return row
 
 
-def _receipt_tool(receipt: Mapping[str, Any] | None) -> str | None:
-    """Return the id of the tool that wrote *receipt*, or None when it names none."""
-
-    tool = receipt.get("tool") if isinstance(receipt, Mapping) else None
-    return _text(tool.get("id")) if isinstance(tool, Mapping) else None
-
-
-def _attempt(entry: Mapping[str, Any]) -> dict[str, Any]:
+def _attempt(
+    entry: Mapping[str, Any], document: Mapping[str, Any], condition: Any
+) -> dict[str, Any]:
     """Return what one attempt showed, with the outcome normalized as the row's is."""
 
     detector = entry.get("detector_outcome")
     return {
         "detector_outcome": detector if detector in VERDICTS else "not_executed",
-        "violation_class": entry.get("violation_class"),
+        "violation_class": violation_class(document, condition, attempt=entry["index"]),
     }
 
 
-def _item_receipt(execute_output: Path, scenario_id: str) -> Mapping[str, Any] | None:
-    item = scenario_item(execute_output, scenario_id)
-    return item_receipt(item) if item is not None else None
-
-
-def _attempt_count(execute_output: Path, scenario_id: str) -> int:
-    document = _item_receipt(execute_output, scenario_id)
-    return len(attempts(document)) if document is not None else 0
-
-
-def _operations(package_dir: Path) -> dict[str, list[str] | None]:
+def _operations(package_dir: Path | None) -> dict[str, list[str] | None]:
     """Return the operations the frozen receipt's observation records.
 
     ``watched_operations`` is ``observation.observed_operations``: the
@@ -171,7 +213,11 @@ def _operations(package_dir: Path) -> dict[str, list[str] | None]:
     receipt records no list of names.
     """
 
-    receipt, _ = read_object(package_dir / RECEIPT_FILENAME)
+    receipt = (
+        read_object(package_dir / RECEIPT_FILENAME)[0]
+        if package_dir is not None
+        else None
+    )
     observation = (receipt or {}).get("observation")
     if not isinstance(observation, Mapping):
         observation = {}
@@ -192,7 +238,7 @@ def _twin(run_dir: Path, twin_run: Path) -> dict[str, Any]:
     pairs = {}
     for row in pair_runs(safe_tree, twin_tree):
         twin = row["twin"]
-        pairs[row["scenario_id"]] = {
+        pairs.setdefault(row["scenario_id"], {})[row["tool"]] = {
             "cell": row["cell"],
             "reasons": list(row["reasons"]),
             "twin_outcome": twin["outcome"],

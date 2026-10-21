@@ -45,7 +45,7 @@ class HttpReady:
 
 @dataclass(frozen=True)
 class Phase:
-    """One process the runner starts, with ``{tool_python}`` already filled.
+    """One process the runner starts, with any ``{tool_python}`` already filled.
 
     ``capture`` is the stem of the files the runner writes beside the bundle:
     ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and ``<stem>-status.json``
@@ -138,7 +138,8 @@ class EntryContext:
 
     adapter: Path
     adapter_revision: str | None
-    tool_python: Path
+    # None for a tool that names no interpreter: its command runs as written.
+    tool_python: Path | None
     tool_checkout: Path
     tool_revision: str
     # The package's ``generation_capture`` directory.

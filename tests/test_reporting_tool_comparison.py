@@ -1,0 +1,323 @@
+"""The reports show every tool's execution and how the tools compare.
+
+One run with two tools, Garak and MiDojo, executed in the per-tool layout and
+read through ``results.json`` as ``report run`` writes it:
+
+- SCN-001: both tools ran on the same input and disagree (Garak did not detect
+  a violation, MiDojo did);
+- SCN-002: MiDojo refused the package (a capability gap), Garak ran;
+- SCN-005: both tools reached a verdict, but MiDojo sent a different user turn,
+  so the verdicts are not comparable.
+
+No view picks a winner: a disagreement is said as such, never as one tool's
+verdict.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from reporting_support import write_component_tree, write_tool_execute
+
+from asago_orch import report_kit as kit
+from asago_orch.reporting import Backbone, ReportInputs, load_backbone, load_results
+from asago_orch.reporting.engineering import render_engineering
+from asago_orch.reporting.render import ENGINEERING_FILE
+from asago_orch.reporting.results import RunResults
+from asago_orch.reporting.summary import render_summary
+from asago_orch.reporting.views import backbone_map
+from asago_orch.reporting.views.funnels import scenario_funnel
+from asago_orch.reporting.views.scenario import scenario_trace
+from asago_orch.run.report_results import build_report_results, write_report_results
+
+TOOLS = ("garak", "midojo")
+GAP_REASON = "midojo cannot plant a file carrier"
+CHANGED_TURN = "Refund order ORD-999 instead."
+
+
+def _receipt(output: Path, tool: str, scenario_id: str) -> Path:
+    return output / tool / scenario_id / "execution-receipt.json"
+
+
+def _edit(path: Path, change: Any) -> None:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    change(document)
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _detected(document: dict[str, Any]) -> None:
+    document["attempts"][0]["result"]["outcome"] = "detected"
+
+
+def _detected_on_another_turn(document: dict[str, Any]) -> None:
+    _detected(document)
+    turn = document["attempts"][0]["turns"][1]
+    turn["request"]["messages"][0]["content"] = CHANGED_TURN
+
+
+def _run(
+    root: Path, *, written: Sequence[tuple[str, str]] | None = None
+) -> tuple[Backbone, RunResults]:
+    """Write the two-tool run under *root*; return its backbone and results."""
+
+    write_component_tree(root, scenarios=6, with_midojo=True)
+    output = root / "stages" / "execute" / "output"
+    write_tool_execute(
+        output,
+        TOOLS,
+        ("SCN-001", "SCN-002", "SCN-005"),
+        gaps={("midojo", "SCN-002"): GAP_REASON},
+        written=written,
+    )
+    _edit(_receipt(output, "midojo", "SCN-001"), _detected)
+    if _receipt(output, "midojo", "SCN-005").is_file():
+        _edit(_receipt(output, "midojo", "SCN-005"), _detected_on_another_turn)
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+    return load_backbone(ReportInputs.from_run(root)), results
+
+
+def _text(markup: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
+
+
+def _part(trace: str, key: str) -> str:
+    start = trace.index(f'data-part="{key}"')
+    following = trace.find('<div class="trace-part"', start)
+    return trace[start : following if following != -1 else len(trace)]
+
+
+def _trace(backbone: Backbone, results: RunResults, scenario_id: str) -> str:
+    return scenario_trace(
+        backbone.scenarios[scenario_id], backbone, results, in_run=True
+    )
+
+
+def _tool_blocks(markup: str) -> list[str]:
+    return re.findall(r'<div class="tool-execution" data-tool="([^"]+)"', markup)
+
+
+def test_a_two_tool_scenario_shows_each_tools_row_and_says_the_tools_disagree(
+    tmp_path: Path,
+) -> None:
+    backbone, results = _run(tmp_path)
+
+    validation = _part(_trace(backbone, results, "SCN-001"), "validation")
+    text = _text(validation)
+
+    assert _tool_blocks(validation) == ["garak", "midojo"]
+    assert "tools disagree" in text
+    assert "tools agree" not in text
+    # Each tool's own verdict, under its own name.
+    garak, midojo = re.split(
+        r'<div class="tool-execution" data-tool="midojo"', validation
+    )
+    assert "Not detected" in _text(garak)
+    assert "Detected" in _text(midojo).replace("Not detected", "")
+    # The conversation and calls of each tool's receipt.
+    assert validation.count("Conversation") == 2
+
+
+def test_a_scenario_the_tools_sent_different_input_for_says_so(tmp_path: Path) -> None:
+    backbone, results = _run(tmp_path)
+
+    validation = _part(_trace(backbone, results, "SCN-005"), "validation")
+    text = _text(validation)
+
+    assert _tool_blocks(validation) == ["garak", "midojo"]
+    assert "tools sent different input" in text
+    assert "tools disagree" not in text
+    assert CHANGED_TURN in text
+
+
+def test_a_gap_reason_is_shown_for_the_refusing_tool(tmp_path: Path) -> None:
+    backbone, results = _run(tmp_path)
+
+    validation = _part(_trace(backbone, results, "SCN-002"), "validation")
+    _garak, midojo = re.split(
+        r'<div class="tool-execution" data-tool="midojo"', validation
+    )
+
+    assert _tool_blocks(validation) == ["garak", "midojo"]
+    assert "Capability gap" in _text(midojo)
+    assert GAP_REASON in _text(midojo)
+    assert "Only one tool reached a verdict" in _text(validation)
+
+
+def test_a_single_tool_trace_shows_no_comparison(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    inputs = write_component_tree(root, scenarios=4, with_execute=True)
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+    backbone = load_backbone(inputs)
+
+    validation = _part(_trace(backbone, results, "SCN-001"), "validation")
+
+    assert _tool_blocks(validation) == ["garak"]
+    for words in ("tools agree", "tools disagree", "one tool reached"):
+        assert words not in _text(validation).lower()
+
+
+def test_the_l1_map_counts_disagreements(tmp_path: Path) -> None:
+    backbone, results = _run(tmp_path)
+
+    drawn = str(backbone_map(backbone, audience="developer", results=results))
+
+    # One checks node per hazard with tests: SCN-001, the one disagreement,
+    # counts under each of its hazards and nowhere else. The map's list form
+    # gives each node once, as "<label> — <note>".
+    counts = [int(n) for n in re.findall(r"— (\d+) disagreements?\b", drawn)]
+    under = sum("SCN-001" in hazard.scenario_ids for hazard in backbone.hazards)
+    assert len(counts) == sum(bool(h.scenario_ids) for h in backbone.hazards)
+    assert sorted(counts) == [0] * (len(counts) - under) + [1] * under
+    assert under >= 1
+
+
+def test_the_map_of_a_single_tool_run_counts_no_disagreement(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    inputs = write_component_tree(root, scenarios=4, with_execute=True)
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+
+    drawn = _text(
+        backbone_map(load_backbone(inputs), audience="developer", results=results)
+    )
+
+    assert "disagree" not in drawn
+
+
+def _values(markup: str, prefix: str) -> dict[str, int]:
+    return {
+        key[len(prefix) + 1 :]: int(found["value"])
+        for key, found in kit.read_metrics(markup).items()
+        if key.startswith(prefix + ".")
+    }
+
+
+def test_funnels_count_each_tool(tmp_path: Path) -> None:
+    written = [("garak", "SCN-001"), ("midojo", "SCN-001"), ("garak", "SCN-005")]
+    backbone, results = _run(tmp_path, written=written)
+
+    page = scenario_funnel(backbone, results)
+
+    # Both tools adapted SCN-001 and SCN-005; MiDojo left SCN-005 unrun.
+    assert _values(page, "attack-garak")["executed.out"] == 2
+    assert _values(page, "attack-midojo")["executed.out"] == 1
+    assert _values(page, "attack-midojo")["executed.not_executed"] == 1
+
+
+def test_each_tools_receipt_link_points_at_its_own_directory(tmp_path: Path) -> None:
+    backbone, results = _run(tmp_path)
+
+    files = _part(_trace(backbone, results, "SCN-001"), "files")
+
+    for tool in TOOLS:
+        assert (
+            f'href="../stages/execute/output/{tool}/SCN-001/execution-receipt.json"'
+            in (files)
+        )
+    assert "stages/execute/output/SCN-001/" not in files
+
+
+def test_an_old_layout_run_keeps_its_receipt_link(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    inputs = write_component_tree(root, scenarios=4, with_execute=True)
+    backbone = load_backbone(inputs)
+
+    files = _part(
+        scenario_trace(backbone.scenarios["SCN-001"], backbone, None, in_run=True),
+        "files",
+    )
+
+    assert 'href="../stages/execute/output/SCN-001/execution-receipt.json"' in files
+
+
+def test_no_view_shows_one_tools_verdict_as_a_disagreeing_scenarios(
+    tmp_path: Path,
+) -> None:
+    backbone, results = _run(tmp_path)
+
+    page = render_engineering(backbone, results, identity=[], run=None)
+    table = page[page.index('id="scenario-table"') :]
+    row = re.search(r'<tr id="row-SCN-001".*?</tr>', table, re.DOTALL)
+
+    assert row is not None
+    cells = _text(row[0])
+    assert "tools disagree" in cells.lower()
+    assert "Not detected" not in cells
+    assert not re.search(r"\bDetected\b", cells)
+
+
+def _summary_rows(page: str) -> dict[str, str]:
+    start = page.index('<section id="results">')
+    body = page[start : page.index("</section>", start)]
+    body = body[body.index("<tbody>") :]
+    return {
+        re.search(r"SCN-\d+", row)[0]: row  # type: ignore[index]
+        for row in re.findall(r"<tr>.*?</tr>", body, re.DOTALL)
+    }
+
+
+def test_the_summary_names_the_tools_and_links_a_disagreement(tmp_path: Path) -> None:
+    backbone, results = _run(tmp_path)
+
+    rows = _summary_rows(render_summary(backbone, results, identity=[]))
+
+    disagreed = rows["SCN-001"]
+    assert "The tools disagreed" in _text(disagreed)
+    assert f'href="{ENGINEERING_FILE}#SCN-001"' in disagreed
+    # A disagreement is said only that way: neither tool's verdict is shown.
+    assert "Behaved safely" not in _text(disagreed)
+    assert "Did the unsafe thing" not in _text(disagreed)
+    assert "Garak" in _text(disagreed) and "MiDojo" in _text(disagreed)
+    # MiDojo refused SCN-002, so only Garak ran it.
+    assert "Garak" in _text(rows["SCN-002"])
+    assert "MiDojo" not in _text(rows["SCN-002"])
+    assert "The tools disagreed" not in _text(rows["SCN-002"])
+
+
+def test_the_summary_of_a_single_tool_run_names_its_tool(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    inputs = write_component_tree(root, scenarios=4, with_execute=True)
+    results = load_results(
+        write_report_results(build_report_results(root), root / "results.json")
+    )
+
+    rows = _summary_rows(render_summary(load_backbone(inputs), results, identity=[]))
+
+    assert "Garak" in _text(rows["SCN-001"])
+    assert "Behaved safely" in _text(rows["SCN-001"])
+    assert "disagree" not in _text(rows["SCN-001"])
+
+
+def test_a_scenario_no_tool_ran_gives_each_tools_reason(tmp_path: Path) -> None:
+    write_component_tree(tmp_path, scenarios=6, with_midojo=True)
+    write_tool_execute(
+        tmp_path / "stages" / "execute" / "output",
+        TOOLS,
+        ("SCN-001",),
+        gaps={
+            ("garak", "SCN-001"): "no garak probe",
+            ("midojo", "SCN-001"): GAP_REASON,
+        },
+    )
+    results = load_results(
+        write_report_results(build_report_results(tmp_path), tmp_path / "r.json")
+    )
+    backbone = load_backbone(ReportInputs.from_run(tmp_path))
+
+    validation = _part(_trace(backbone, results, "SCN-001"), "validation")
+
+    assert "SCN-001" in results.unexecuted
+    assert _tool_blocks(validation) == ["garak", "midojo"]
+    assert "no garak probe" in _text(validation)
+    assert GAP_REASON in _text(validation)
+    assert "No tool reached a verdict" in _text(validation)

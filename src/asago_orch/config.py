@@ -715,19 +715,19 @@ class ProjectsConfig:
         return UseCase.load(self.use_case_root, self.target_root, key)
 
     def tool_for(self, tool_id: str, stage: str) -> Tool:
-        """Return a pinned tool with a checkout and interpreter, or raise.
+        """Return a pinned tool with a checkout, or raise.
 
-        The error names ``stage``, the stage that needs the tool.
+        The interpreter is optional: a tool whose command is not a Python
+        program names none, and its bundle's command then has no
+        ``{tool_python}`` slot. The error names ``stage``, the stage that
+        needs the tool.
         """
 
         tool = self.tools.get(tool_id)
         if tool is None:
             raise ConfigError(f"{stage} requires tools.{tool_id} in the configuration")
-        if tool.checkout is None or tool.interpreter is None:
-            raise ConfigError(
-                f"{stage} requires tools.{tool_id}.checkout and "
-                f"tools.{tool_id}.interpreter"
-            )
+        if tool.checkout is None:
+            raise ConfigError(f"{stage} requires tools.{tool_id}.checkout")
         if not tool.revision:
             raise ConfigError(f"{stage} requires tools.{tool_id}.revision")
         return tool

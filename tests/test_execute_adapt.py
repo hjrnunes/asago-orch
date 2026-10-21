@@ -137,12 +137,12 @@ def test_a_capability_gap_is_passed_through_without_a_launcher_call(
     assert [Path(argv[argv.index("--package") + 1]).name for argv in calls] == ["SCN-1"]
     executed, gap = ledger.stage("execute").items
     assert executed["executed"] is True
-    assert gap["id"] == "SCN-2"
+    assert gap["id"] == "garak/SCN-2"
     assert gap["kind"] == "capability_gap"
     assert gap["tool"] == "garak"
     assert gap["executed"] is False
     assert gap["gap"]["reason"] == "a sequential history holds a non-user message"
-    assert not (ledger.stage_output_dir("execute") / "SCN-2").exists()
+    assert not (ledger.stage_output_dir("execute") / "garak" / "SCN-2").exists()
 
 
 def test_the_summary_counts_gaps_beside_the_unchanged_counts(tmp_path: Path) -> None:
@@ -154,6 +154,7 @@ def test_the_summary_counts_gaps_beside_the_unchanged_counts(tmp_path: Path) -> 
     summary = _summary(ledger)
     assert summary["counts"] == {
         "packages": 2,
+        "items": 2,
         "executed": 1,
         "failed": 0,
         "capability_gap": 1,
@@ -161,7 +162,7 @@ def test_the_summary_counts_gaps_beside_the_unchanged_counts(tmp_path: Path) -> 
         "detector_outcome": {"detected": 1},
     }
     assert summary["failed_ids"] == []
-    assert [item["id"] for item in summary["items"]] == ["SCN-1", "SCN-2"]
+    assert [item["id"] for item in summary["items"]] == ["garak/SCN-1", "garak/SCN-2"]
 
 
 def test_a_run_of_gaps_alone_succeeds_and_records_what_ran(tmp_path: Path) -> None:
@@ -194,9 +195,9 @@ def test_a_launcher_failure_still_fails_beside_a_gap(tmp_path: Path) -> None:
     ).execute()
 
     assert result.failed == ("execute",)
-    assert _summary(ledger)["failed_ids"] == ["SCN-1"]
+    assert _summary(ledger)["failed_ids"] == ["garak/SCN-1"]
     assert _summary(ledger)["counts"]["failed"] == 1
-    assert ledger.stage("execute").failure["failed_ids"] == ["SCN-1"]
+    assert ledger.stage("execute").failure["failed_ids"] == ["garak/SCN-1"]
 
 
 def test_a_package_without_a_template_fails_without_a_launcher_call(
@@ -222,16 +223,17 @@ def test_a_package_without_a_template_fails_without_a_launcher_call(
     assert calls == []
 
 
-def test_execute_refuses_more_than_one_tool(tmp_path: Path) -> None:
+def test_execute_without_adapt_refuses_more_than_one_tool(tmp_path: Path) -> None:
     config = _adapt_config(tmp_path)
     other = dataclasses.replace(config.tools["garak"])
     config = dataclasses.replace(config, tools={**config.tools, "other": other})
     runner = make_execute_runner(
         config, config.use_case(TARGET), tools=("garak", "other")
     )
+    stage = dataclasses.replace(config.stage("execute"), reads=("author",))
 
-    with pytest.raises(ConfigError, match="runs one tool"):
-        runner.run(config.stage("execute"), _ledger(config, tmp_path))
+    with pytest.raises(ConfigError, match="execute without adapt runs one tool"):
+        runner.run(stage, _ledger(config, tmp_path))
 
 
 def test_the_plan_names_the_template_directory(tmp_path: Path) -> None:
@@ -245,7 +247,7 @@ def test_the_plan_names_the_template_directory(tmp_path: Path) -> None:
     assert shlex.split(planned)[-2:] == ["--template", str(template)]
 
 
-def test_the_fingerprint_names_the_tool_only_when_execute_reads_adapt(
+def test_the_fingerprint_names_the_tool_with_or_without_adapt(
     tmp_path: Path,
 ) -> None:
     config = _adapt_config(tmp_path)
@@ -256,7 +258,7 @@ def test_the_fingerprint_names_the_tool_only_when_execute_reads_adapt(
     without_stage = dataclasses.replace(stage, reads=("author",))
 
     assert with_adapt.fingerprint_inputs(stage)["tools"] == ["garak"]
-    assert "tools" not in with_adapt.fingerprint_inputs(without_stage)
+    assert with_adapt.fingerprint_inputs(without_stage)["tools"] == ["garak"]
 
 
 def test_without_adapt_in_reads_execute_compiles_in_the_launcher(

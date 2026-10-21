@@ -65,45 +65,56 @@ default_tools`). The selection lands in `run.json` `tools`. Each tool's
 vectors (see [Qualification](qualification.md)).
 
 `execute` is an in-process runner that invokes the orch
-`asago_orch.qualification.run_fresh_package_live` module once per author
-package, in directory-name order. A package is an author output directory that
-contains `manifest.json`; unresolved scenarios leave only failure evidence and
-are not executed. Each invocation receives the package, the selected target
-id, a new run directory `stages/execute/output/<SCN-ID>/`, the model profile
-and producer-owned profiles file, the target checkout and interpreter, the
-pinned Garak checkout and interpreter, and the Garak revision. It runs with the
-orch interpreter and checkout as its working directory, with a per-item
-timeout. A run selected with `--config` passes that file to each invocation, so
+`asago_orch.qualification.run_fresh_package_live` module once per (tool, author
+package) item: package by package in directory-name order, each package's tools
+in selection order. A package is an author output directory that contains
+`manifest.json`; unresolved scenarios leave only failure evidence and are not
+executed. Before the first item it writes `stages/execute/output/manifest.json`
+(`asago-orch-execute-manifest-v1`), which lists every (tool, scenario) item and
+its plan, so an interrupted stage still names the items it did not reach. Each
+invocation receives the package, the selected target id, a new run directory
+`stages/execute/output/<tool>/<SCN-ID>/`, the model profile and producer-owned
+profiles file, the target checkout and interpreter, the tool id, its pinned
+checkout and revision, and its interpreter when the tool names one. It runs
+with the orch interpreter and checkout as its working directory, with a
+per-item timeout. A run selected with `--config` passes that file to each invocation, so
 the launcher resolves the adapter, its revision, the tool pin, and the target's
 read-only operations from the same configuration that `adapt` used; a run on
 the default configuration passes nothing and the launcher loads the default,
 overlay included. The launcher owns preflight, the gateway and target
-lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
-service for this stage.
+lifecycle, the tool's generation, detection, and `receipt.json`; the hub starts
+no service for this stage.
 
-A package counts as executed when it produced a readable `receipt.json`,
-whatever its detector outcome. The item record adds the receipt's execution status,
-detector outcome, judge verdict or reason, each Garak detector's outcome
-(`detector_outcomes`), the package digest, and the receipt SHA-256; missing receipt fields are `null`. A package without a
-receipt is an item failure that records the preflight rejection reason when
-`preflight.json` exists. The stage runs every package, writes `summary.json`
-with per-item records and counts by execution status and detector outcome. If
-any package has no receipt, it records `failure.kind=item_failures`; the stage
-is `partial` when at least one package executed and `failed` when none did.
-Zero packages is a success with an empty summary.
+An item counts as executed when it produced a readable `receipt.json`,
+whatever its detector outcome. The item record (`id` `<tool>/<SCN-ID>`, `tool`)
+adds the receipt's execution status, detector outcome, judge verdict or reason,
+each detector's outcome (`detector_outcomes`), the package digest, and the
+receipt SHA-256; missing receipt fields are `null`. An item without a receipt
+is an item failure that records the preflight rejection reason when
+`preflight.json` exists. The stage runs every item and writes `summary.json`
+(`asago-orch-execute-summary-v2`) with the per-item records, `counts`
+(`packages`, then `items` and the other counts of items) and `counts_by_tool`,
+then `comparison.json`, which compares the tools' verdicts per scenario. If
+any item failed, it records `failure.kind=item_failures`; the stage is
+`partial` when at least one item executed and `failed` when none did. Zero
+packages is a success with an empty summary. An execute output without
+`manifest.json` is the old layout, one tool per run and one directory per
+scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualification.md`,
+"Execute output", describes both layouts, the summary, and the comparison.
 
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
 instantiates that template instead of compiling the package itself. Execute
-runs one tool. A package whose adapt item is
+runs every tool the adapt record names, one item per (tool, package) (see
+`docs/qualification.md`, "Execute output"). A package whose adapt item is
 a capability gap becomes an `execute` item `{id, tool, kind: capability_gap,
 executed: false, gap}`: no launcher runs, no service starts, and no run
 directory exists for it. A package with neither a template nor a gap record
 (its adapt item failed) is an item failure that names the missing template.
-`summary.json` adds `counts.capability_gap`; the other counts keep their
-meaning, with a gap neither executed nor failed. A configuration whose
-`execute` does not read `adapt` keeps the launcher compile and the earlier
-summary.
+`summary.json` counts gaps in `counts.capability_gap` and in each tool's
+`counts_by_tool` entry; a gap is neither executed nor failed. A configuration whose
+`execute` does not read `adapt` keeps the launcher compile and runs its one
+selected tool.
 
 After the launcher returns, execute projects `receipt.json`
 (`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
@@ -115,13 +126,20 @@ the generation request count, the per-turn requests and replies (`turns`), the
 result, the observed tool calls, the detections, and the judge. When the
 boundary services recorded the package, `mcp_capture/calls.jsonl` supplies the
 tool calls and `boundary/gateway-accounting.json` the request count. Score,
-the item records, and the beyond-gold inventory read execution evidence from
-`execution-receipt.json`; for a run saved before execute wrote it, they read
-the same projection of `receipt.json`. The receipt SHA-256 in every record
+the item records, evaluate, and the beyond-gold inventory read execution
+evidence from `execution-receipt.json`; for a run saved before execute wrote
+it, they read the same projection of `receipt.json`. The receipt SHA-256 in every record
 stays the digest of `receipt.json`.
 
 `evaluate` reads the run through `execute`, makes no target call, and writes
-gold-free package, model-attempt, and condition-grounding summaries. It also
+gold-free package, model-attempt, and condition-grounding summaries to
+`evaluate.json` (`asago-orch-evaluate-v2`). Each package carries one execution
+per tool of the execute stage and the tools' agreement, and the document
+carries the tool comparison of its packages that have execute items, computed
+by the code that writes execute's `comparison.json`, so score and the beyond-gold report read per-tool
+execution and the comparison from evaluate rather than from execute's files.
+An `asago-orch-evaluate-v1` document from before evaluate knew several tools
+still loads (`docs/scoring.md`, "The evaluate document"). It also
 runs each `command_attempt` and `reply` package's own oracle on the unsafe and
 safe examples in its `examples.json`, through `probe_detector` in the
 consumer's interpreter as score does, and records an `oracle_check` per
@@ -523,8 +541,10 @@ are the trusted root and get no allowance, and whole-file matches always count.
 ## Score
 
 `score` is an in-process runner and the only stage that loads `data/gold/`.
-It still reads discover, generate, author, and execute, and consumes evaluate's
-inventory and condition grounding before it loads
+It still reads discover, generate, author, and execute (the matched
+packages' per-tool execution lane), and consumes evaluate's inventory (the
+unmatched packages, each with its per-tool executions and comparison), model
+attempt counts, and condition grounding before it loads
 the gold set that `settings.gold_sets.<use-case>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
@@ -537,7 +557,8 @@ its `StageResult`, and the run loop records them separately in `run.json`:
 `authored_test_recovery` comes from the score. When the use case has no gold
 set, `score` is not planned and the run loop records `authored_test_recovery`
 as `{"status": "no_gold_set"}` instead. `model_tool_attempt` comes from
-evaluate's count of every package (including unmatched packages), and
+evaluate's per-tool count of every package (including unmatched packages)
+and its tally of the tools' agreements, and
 `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
 failures. The stage fingerprint includes every gold file digest, the sha256 of
@@ -612,15 +633,46 @@ capability gaps, and executions.
   report show the recovery counts from the results file and link to
   `score.html` when the run has one.
 
-`results.json` has schema `asago-orch-report-results-v1`, written with sorted
-keys:
+`results.json` has schema `asago-orch-report-results-v2`, written with sorted
+keys. A version 1 file (one row per scenario, from one tool) still loads, as a
+run of that tool:
 
 | Key | Content |
 | --- | --- |
-| `schema`, `run_id`, `target`, `tool` | Identity. `tool` joins several tools in recorded order. |
-| `scenarios` | One entry per package `execute` left a receipt for: `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, `tool` (the id of the tool the execution receipt names, `null` when it names none; the engineering funnels count a scenario as executed only under that tool), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
-| `twin` | `null`, or `{twin_run, pairs}` with the pairing cell, reasons, and the twin's outcome, violation class, and execution status per scenario. |
+| `schema`, `run_id`, `target`, `tools` | Identity. `tools` lists the tools the run selected in recorded order, then any more that ran. |
+| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, from `comparison.json` or computed from the per-tool result records) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its capture is incomplete), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status`, `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
+| `twin` | `null`, or `{twin_run, pairs}` where each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
+
+The pages show every tool and how the tools compare, and pick no winner:
+
+- The engineering report's scenario trace gives one row per tool, under its
+  name: its status (executed, or a capability gap, failure or not run, with
+  the reason), the verdict, the detector reason, the conversation and tool
+  calls from that tool's receipt, a link to the receipt in its own directory
+  (`execute/output/<tool>/<SCN>/`, or `execute/output/<SCN>/` in the old
+  layout), and its twin pair. A scenario with several tools leads with the
+  comparison: "The tools agree", "The tools disagree", "The tools sent
+  different input" (`not_comparable`), "Only one tool reached a verdict" or
+  "No tool reached a verdict".
+- Where a view has room for one word per scenario (the scenario table, the
+  harm cards, the marks on an attack tree, the checks column of the map), it
+  shows the outcome every tool that ran the scenario found, else "Tools
+  disagree", "Different input" or "Tools differ". In a run of several tools
+  the checks column counts the disagreements, the validation summary counts
+  each tool's executions and the scenarios by comparison, and the scenario
+  funnels count each tool's executed packages.
+- The summary's results table names the tools that ran each test. A test the
+  tools disagreed on reads only "The tools disagreed", linked to its trace in
+  `engineering.html`; one whose tools sent different input or otherwise
+  differ shows each tool's result under its name.
+
+A single-tool run's pages read per-tool results too, which changes two things
+from earlier reports: the validation summary's "did not run to completion"
+note counts the tool's `failed` and `not_executed` items as well as its
+executed packages with no verdict, and a scenario the tool refused shows
+"Capability gap" with the adapter's reason instead of "This scenario was not
+run".
 
 `asago-orch run` writes `runs/<run-id>/report/` (`summary.html`,
 `engineering.html`, `results.json`) as the last step of creating the run, after

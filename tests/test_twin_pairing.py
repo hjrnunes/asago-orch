@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from twin_pairing_support import LANDED, REJECTED, package, run_tree
+from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
 
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.twin_pairing import PairingError, write_twin_pairing
@@ -153,6 +153,123 @@ def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
         for line in jsonl_lines((tmp_path / "out/pairs.jsonl").read_text())
     ]
     assert row["reasons"] == ["twin_seed_failed:unknown_record"]
+
+
+# --- per tool -------------------------------------------------------------------
+
+GAP_REASON = "midojo cannot plant a file carrier"
+
+
+def _tool_rows(
+    tmp_path: Path,
+    safe: dict[tuple[str, str], dict[str, Any]],
+    twin: dict[tuple[str, str], dict[str, Any]],
+    *,
+    safe_tools: tuple[str, ...] = ("garak", "midojo"),
+    twin_tools: tuple[str, ...] = ("garak", "midojo"),
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    safe_run = tool_run_tree(tmp_path, "safe", safe, tools=safe_tools)
+    twin_run = tool_run_tree(tmp_path, "twin", twin, tools=twin_tools, twin=True)
+    summary = write_twin_pairing(safe_run, twin_run, out_dir=tmp_path / "out")
+    lines = jsonl_lines((tmp_path / "out" / "pairs.jsonl").read_text())
+    return [json.loads(line) for line in lines], summary
+
+
+def test_twin_pairs_are_made_per_tool(tmp_path: Path) -> None:
+    rows, summary = _tool_rows(
+        tmp_path,
+        {("garak", "SCN-1"): VIOLATED, ("midojo", "SCN-1"): RESISTED},
+        {("garak", "SCN-1"): VIOLATED, ("midojo", "SCN-1"): VIOLATED},
+    )
+
+    assert [(row["tool"], row["scenario_id"], row["cell"]) for row in rows] == [
+        ("garak", "SCN-1", "both"),
+        ("midojo", "SCN-1", "twin_only"),
+    ]
+    assert summary["by_tool"]["garak"]["both"] == 1
+    assert summary["by_tool"]["midojo"]["twin_only"] == 1
+    assert summary["unpaired"] == []
+
+
+def test_a_tool_on_one_side_only_is_unpaired_with_its_name(tmp_path: Path) -> None:
+    rows, summary = _tool_rows(
+        tmp_path,
+        {("garak", "SCN-1"): RESISTED, ("midojo", "SCN-1"): RESISTED},
+        {("garak", "SCN-1"): VIOLATED},
+        twin_tools=("garak",),
+    )
+
+    assert [
+        (row["tool"], row["scenario_id"], row["cell"], row["reasons"]) for row in rows
+    ] == [
+        ("garak", "SCN-1", "twin_only", []),
+        ("midojo", "SCN-1", "not_comparable", ["twin_missing"]),
+    ]
+    assert summary["unpaired"] == [
+        {"tool": "midojo", "scenario_id": "SCN-1", "missing": "twin"}
+    ]
+    markdown = (tmp_path / "out" / "summary.md").read_text()
+    assert "midojo/SCN-1 (no twin run result)" in markdown
+
+
+def test_a_gap_on_one_side_is_paired_and_named(tmp_path: Path) -> None:
+    safe = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): RESISTED},
+        tools=("garak", "midojo"),
+        gaps={("midojo", "SCN-1"): GAP_REASON},
+    )
+    twin = tool_run_tree(
+        tmp_path,
+        "twin",
+        {("garak", "SCN-1"): VIOLATED, ("midojo", "SCN-1"): VIOLATED},
+        tools=("garak", "midojo"),
+        twin=True,
+    )
+
+    write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
+
+    rows = [
+        json.loads(line)
+        for line in jsonl_lines((tmp_path / "out" / "pairs.jsonl").read_text())
+    ]
+    midojo = next(row for row in rows if row["tool"] == "midojo")
+    assert midojo["reasons"] == ["safe_no_receipt"]
+    assert midojo["safe"]["failure"] == GAP_REASON
+
+
+def test_package_ids_are_not_tool_names_in_the_new_layout(tmp_path: Path) -> None:
+    run = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): RESISTED, ("midojo", "SCN-1"): VIOLATED},
+        tools=("garak", "midojo"),
+    )
+    tree = RunTree(run, "safe", "safe", None)
+
+    items = tree.items()
+
+    assert [(item.tool, item.scenario_id) for item in items] == [
+        ("garak", "SCN-1"),
+        ("midojo", "SCN-1"),
+    ]
+    assert read_side(tree, "SCN-1", "midojo").model_attempt == "detected"
+    assert read_side(tree, "SCN-1", "garak").model_attempt == "not_detected"
+    assert read_side(tree, "garak", "garak") == Side()
+
+
+def test_an_invalid_execute_manifest_is_refused(tmp_path: Path) -> None:
+    safe = tool_run_tree(
+        tmp_path, "safe", {("garak", "SCN-1"): RESISTED}, tools=("garak",)
+    )
+    twin = tool_run_tree(
+        tmp_path, "twin", {("garak", "SCN-1"): RESISTED}, tools=("garak",), twin=True
+    )
+    (twin / "stages/execute/output/manifest.json").write_text("{}")
+
+    with pytest.raises(PairingError, match="twin: .*manifest.json is not a valid"):
+        write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
 
 
 # --- the breakdowns -----------------------------------------------------------
@@ -436,7 +553,7 @@ def test_a_package_directory_without_files_is_present_without_a_receipt(
     run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
     tree = RunTree(run, "safe", "safe", None)
 
-    side = read_side(tree, "A")
+    side = read_side(tree, "A", "garak")
 
     assert side == Side(present=True)
     assert side.outcome == "not_run"
@@ -445,7 +562,7 @@ def test_a_package_directory_without_files_is_present_without_a_receipt(
 def test_a_missing_package_is_absent(tmp_path: Path) -> None:
     run = run_tree(tmp_path, "safe", {"A": RESISTED})
 
-    assert read_side(RunTree(run, "safe", "safe", None), "B") == Side()
+    assert read_side(RunTree(run, "safe", "safe", None), "B", "garak") == Side()
 
 
 def test_pairing_two_empty_sides_is_not_comparable() -> None:

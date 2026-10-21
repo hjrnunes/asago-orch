@@ -194,6 +194,19 @@ contracts:
       root: contracts/execution-receipt
       lock: contracts/execution-receipt/CONTRACT.lock
 
+  # Adapt writes capability-gap.json when an adapter refuses a package, and
+  # execute reads it. The consumer's adapters write the record, so the consumer
+  # owns the schema; orch keeps a copy and refuses a record that fails it.
+  - id: capability-gap
+    authority:
+      repository: consumer
+      root: contracts/capability-gap
+      lock: contracts/capability-gap/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/capability-gap
+      lock: contracts/capability-gap/CONTRACT.lock
+
   # Discover writes runtime-context.json, and the consumer's loader reads it.
   # The consumer owns the schema; orch keeps a copy. The producer's parser
   # stays hand-written and is not a mirror.

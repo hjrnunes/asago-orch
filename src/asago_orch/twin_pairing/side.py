@@ -1,11 +1,13 @@
-"""Read what one run recorded for one package.
+"""Read what one run recorded for one package on one tool.
 
-Everything comes from the run's execute output, its author output and its
-``run.json``. Nothing here opens a score document or a gold file.
+Everything comes from the run's execute output, read through the per-tool
+result records (``run.tool_results``), its author output and its ``run.json``.
+Nothing here opens a score document or a gold file.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -14,13 +16,13 @@ from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
 from asago_orch.qualification.oracle import VERDICTS
-from asago_orch.run.execute_layout import executed_items, item_receipt, scenario_item
 from asago_orch.run.execution_receipt import first_attempt
-from asago_orch.run.receipts import (
-    RECEIPT_FILENAME,
-    read_object,
-    receipt_digest,
-    receipt_fields,
+from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
+from asago_orch.run.tool_results import (
+    ToolResult,
+    ToolResults,
+    result_receipt,
+    tool_results,
 )
 from asago_orch.score.evidence import TOOL_CALL_CONDITION_MEMBER, violation_class
 from asago_orch.twin_pairing.errors import PairingError
@@ -48,10 +50,43 @@ class RunTree:
     def author_output(self) -> Path:
         return self.path / AUTHOR_OUTPUT
 
-    def package_ids(self) -> list[str]:
-        """Return the names of the packages execute left a directory for."""
+    def items(self) -> tuple[ToolResult, ...]:
+        """Return the run's per-tool results, by scenario then manifest tool order.
 
-        return [item.scenario_id for item in executed_items(self.execute_output)]
+        Read once per tree: every side of the pairing reads the same records.
+        """
+
+        rank = {tool: index for index, tool in enumerate(self.tools())}
+        return tuple(
+            sorted(
+                self._results,
+                key=lambda result: (result.scenario_id, rank[result.tool]),
+            )
+        )
+
+    def tools(self) -> tuple[str, ...]:
+        """Return the run's tools: the manifest's order, else the old layout's tool."""
+
+        return self._results.tools
+
+    @functools.cached_property
+    def _results(self) -> ToolResults:
+        try:
+            return tool_results(self.execute_output)
+        except ValueError as error:  # an execute manifest that is not valid
+            raise PairingError(f"{self.run_id}: {error}") from error
+
+    def result(self, scenario_id: str, tool: str) -> ToolResult | None:
+        """Return the result of ``tool`` on ``scenario_id``, or None."""
+
+        return next(
+            (
+                found
+                for found in self.items()
+                if found.scenario_id == scenario_id and found.tool == tool
+            ),
+            None,
+        )
 
 
 def read_run_tree(path: Path) -> RunTree:
@@ -122,35 +157,49 @@ class Side:
         }
 
 
-def read_side(tree: RunTree, scenario_id: str) -> Side:
-    """Return the side of ``scenario_id`` in ``tree``; absent when it has none."""
+def read_side(tree: RunTree, scenario_id: str, tool: str) -> Side:
+    """Return the side of ``tool`` on ``scenario_id`` in ``tree``.
 
-    item = scenario_item(tree.execute_output, scenario_id)
-    if item is None:
+    Absent when the run has no such item. An item that did not execute (a
+    capability gap, a failure, an item never reached) is present without a
+    receipt; its failure is the launcher's runtime failure when it left a
+    directory, else the record's reason.
+    """
+
+    return side_of(tree, tree.result(scenario_id, tool))
+
+
+def side_of(tree: RunTree, result: ToolResult | None) -> Side:
+    """Return the side one result gives; absent without a result."""
+
+    if result is None:
         return Side()
-    package_dir = item.directory
-    document = item_receipt(item)
-    if document is None:
-        return Side(present=True, failure=_runtime_failure(package_dir))
-    fields = receipt_fields(document)
+    package_dir = result.directory
+    document = result_receipt(result)
+    if document is None or package_dir is None:
+        failure = (
+            _runtime_failure(package_dir) if package_dir is not None else result.reason
+        )
+        return Side(present=True, failure=failure)
+    fields = result.fields or {}
     attempt = first_attempt(document)
-    result = attempt.get("result")
-    claim_level = result.get("claim_level") if isinstance(result, Mapping) else None
-    detector = fields["detector_outcome"]
-    judge = fields["judge"]
+    outcome = attempt.get("result")
+    claim_level = outcome.get("claim_level") if isinstance(outcome, Mapping) else None
+    detector = fields.get("detector_outcome")
+    judge = fields.get("judge")
     return Side(
         present=True,
         has_receipt=True,
-        execution_status=fields["execution_status"],
-        failure=fields["incomplete_reason"] or _runtime_failure(package_dir),
-        package_digest=fields["package_digest"],
+        execution_status=fields.get("execution_status"),
+        failure=fields.get("incomplete_reason") or _runtime_failure(package_dir),
+        package_digest=fields.get("package_digest"),
         claim_level=claim_level if isinstance(claim_level, str) else None,
         model_attempt=detector if detector in VERDICTS else "not_executed",
         judge_verdict=judge["verdict"] if judge else None,
-        violation_class=violation_class(document, _condition(tree, scenario_id)),
-        receipt_sha256=receipt_digest(package_dir),
+        violation_class=violation_class(document, _condition(tree, result.scenario_id)),
+        receipt_sha256=fields.get("receipt_sha256"),
         user_text=rendered_user_text(
-            {"execution": {"receipt_path": str(package_dir / RECEIPT_FILENAME)}}
+            {"receipt_path": str(package_dir / RECEIPT_FILENAME)}
         ),
     )
 
