@@ -1,14 +1,17 @@
-"""A ``tools.midojo`` entry loads with the keys every tool has and doctor checks it."""
+"""A ``tools.midojo`` entry and its image pin load, and doctor checks them."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 from test_tool_selection import ADAPT_STAGE, BASE, _load
 
-from asago_orch.doctor import check_tool
+from asago_orch.config import ConfigError, ToolImage
+from asago_orch.doctor import Finding, check_tool, check_tool_image
+from asago_orch.sandbox_image import check_image_record
 
 REVISION = "082bb496a453e3aad76054371898fe061af1ab2a"
 
@@ -116,3 +119,179 @@ def test_the_pinned_checkout_descends_from_every_bundle_range(declared: str) -> 
     )
 
     assert ancestry.returncode == 0, f"{REVISION} does not descend from {lower}"
+
+
+IMAGE_REVISION = "5f6fe51ed2a9c4f83b77f705b4b92c8af0c1fdec"
+IMAGE_TAG = "asago-mini-agents-sandbox:5f6fe51"
+
+
+def _with_image(tmp_path: Path, block: str):
+    body = MIDOJO.replace(
+        "    adapter: asago-bundle-midojo\n",
+        "    adapter: asago-bundle-midojo\n" + block,
+    )
+    return _load(tmp_path, BASE + ADAPT_STAGE + body)
+
+
+def _image_block(**values: str) -> str:
+    fields = {"revision": IMAGE_REVISION, "tag": IMAGE_TAG, **values}
+    return "    image:\n" + "".join(
+        f"      {key}: {value!r}\n" for key, value in fields.items()
+    )
+
+
+def test_an_image_block_loads_with_the_default_dockerfile(tmp_path: Path) -> None:
+    loaded = _with_image(tmp_path, _image_block())
+
+    midojo = loaded.tools["midojo"]
+    assert midojo.image == ToolImage(
+        revision=IMAGE_REVISION, tag=IMAGE_TAG, dockerfile="Dockerfile.sandbox"
+    )
+    assert midojo.image_record == tmp_path / ".runtime" / "midojo" / "image.json"
+    assert loaded.tools["garak"].image is None
+    assert loaded.tools["garak"].image_record is None
+
+
+def test_an_image_block_keeps_a_named_dockerfile(tmp_path: Path) -> None:
+    loaded = _with_image(tmp_path, _image_block(dockerfile="docker/Sandbox"))
+
+    image = loaded.tools["midojo"].image
+    assert image is not None and image.dockerfile == "docker/Sandbox"
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"revision": "5f6fe51"}, "revision must be a full 40-character SHA"),
+        ({"revision": "Z" * 40}, "revision must be a full 40-character SHA"),
+        ({"revision": IMAGE_REVISION.upper()}, "revision must be a full"),
+        ({"tag": ""}, "tag must be a non-empty string"),
+        ({"tag": "  "}, "tag must be a non-empty string"),
+        ({"dockerfile": ""}, "dockerfile must be a non-empty path relative"),
+        ({"dockerfile": "/abs/Dockerfile"}, "dockerfile must be a non-empty path"),
+        ({"digest": "sha256:x"}, "unknown keys: digest"),
+    ],
+)
+def test_a_malformed_image_block_is_refused(
+    tmp_path: Path, values: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        _with_image(tmp_path, _image_block(**values))
+
+
+def test_an_image_block_without_a_tag_or_revision_is_refused(tmp_path: Path) -> None:
+    block = f"    image:\n      revision: {IMAGE_REVISION}\n"
+
+    with pytest.raises(ConfigError, match="tag must be a non-empty string"):
+        _with_image(tmp_path, block)
+
+
+def test_an_image_block_needs_the_tool_checkout(tmp_path: Path) -> None:
+    body = (
+        BASE
+        + ADAPT_STAGE
+        + MIDOJO.replace("    checkout: .runtime/midojo/checkout\n", "").replace(
+            "    adapter: asago-bundle-midojo\n",
+            "    adapter: asago-bundle-midojo\n" + _image_block(),
+        )
+    )
+
+    with pytest.raises(ConfigError, match="image needs the tool's checkout"):
+        _load(tmp_path, body)
+
+
+def test_the_committed_config_pins_the_sandbox_image() -> None:
+    from asago_orch.config import load_config
+
+    loaded = load_config()
+
+    assert loaded.tools["midojo"].image == ToolImage(
+        revision=IMAGE_REVISION, tag=IMAGE_TAG, dockerfile="Dockerfile.sandbox"
+    )
+    assert loaded.tools["garak"].image is None
+
+
+def _record(tmp_path: Path, **values: str) -> Path:
+    record = {
+        "tag": IMAGE_TAG,
+        "image_id": "sha256:" + "e" * 64,
+        "revision": IMAGE_REVISION,
+        "dockerfile": "Dockerfile.sandbox",
+        "built_at": "2026-10-21T12:00:00Z",
+        "docker_version": "29.4.0",
+        **values,
+    }
+    path = tmp_path / ".runtime" / "midojo" / "image.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return path
+
+
+def _imaged(tmp_path: Path):
+    return _with_image(tmp_path, _image_block()).tools["midojo"]
+
+
+def test_doctor_reports_an_image_whose_record_matches_the_pin_as_built(
+    tmp_path: Path,
+) -> None:
+    _record(tmp_path)
+
+    findings = list(check_tool_image(_imaged(tmp_path)))
+
+    assert findings == [
+        Finding("line", f"tool midojo     image {IMAGE_TAG} built (sha256:{'e' * 64})")
+    ]
+
+
+def test_doctor_only_warns_while_the_image_is_not_built(tmp_path: Path) -> None:
+    findings = list(check_tool_image(_imaged(tmp_path)))
+
+    assert [f.kind for f in findings] == ["line", "warning"]
+    assert findings[0].text == f"tool midojo     image {IMAGE_TAG} MISSING"
+    assert "no record at" in findings[1].text
+    assert "scripts/setup-midojo-image.sh" in findings[1].text
+
+
+@pytest.mark.parametrize(
+    ("values", "detail"),
+    [
+        ({"tag": "asago-mini-agents-sandbox:0000000"}, "has tag"),
+        ({"revision": "0" * 40}, "has revision"),
+        ({"dockerfile": "Dockerfile"}, "has dockerfile"),
+        ({"image_id": ""}, "lacks image_id"),
+    ],
+)
+def test_doctor_warns_when_the_record_does_not_match_the_pin(
+    tmp_path: Path, values: dict[str, str], detail: str
+) -> None:
+    _record(tmp_path, **values)
+
+    findings = list(check_tool_image(_imaged(tmp_path)))
+
+    assert findings[0].text.endswith("MISSING")
+    assert findings[1].kind == "warning" and detail in findings[1].text
+
+
+def test_doctor_warns_on_an_unreadable_record(tmp_path: Path) -> None:
+    path = _record(tmp_path)
+    path.write_text("{not json", encoding="utf-8")
+
+    findings = list(check_tool_image(_imaged(tmp_path)))
+
+    assert findings[1].kind == "warning" and "unreadable record" in findings[1].text
+
+
+def test_check_image_record_returns_the_matching_record(tmp_path: Path) -> None:
+    path = _record(tmp_path)
+    image = _imaged(tmp_path).image
+    assert image is not None
+
+    checked = check_image_record(image, path)
+
+    assert checked.built
+    assert checked.record is not None and checked.record["tag"] == IMAGE_TAG
+
+
+def test_doctor_reports_nothing_for_a_tool_without_an_image(tmp_path: Path) -> None:
+    assert list(check_tool_image(_midojo(tmp_path).tools["garak"])) == []
+    assert list(check_tool_image(_midojo(tmp_path).tools["midojo"])) == []

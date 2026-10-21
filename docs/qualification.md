@@ -342,6 +342,24 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `MIDOJO_SOURCE` names a local clone to avoid a network fetch;
   `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON` override the
   paths. The script is idempotent.
+- **Sandbox image.** `tools.midojo.image` pins the image the target runs in:
+  `revision` (a full mini-agents SHA), `dockerfile` (relative to the target
+  repository, `Dockerfile.sandbox` by default), and `tag`. The block is
+  optional; a tool without one has no image. `scripts/setup-midojo-image.sh`
+  reads the pin and the target checkout (`repositories.target`, or
+  `MIDOJO_IMAGE_SOURCE`) and holds neither. It refuses a revision absent from
+  the checkout or a Dockerfile absent at it, pipes `git archive <revision>` to
+  `docker build --file <dockerfile> --tag <tag> -` (so the working tree does
+  not matter), and smoke-checks the image with `docker run --rm --network
+  none`: `id -u` must not be 0, and `python -c "import mini_agents"` must
+  succeed. It then writes `image.json` beside the MiDojo checkout (`tag`,
+  `image_id` from `docker image inspect`, `revision`, `dockerfile`,
+  `built_at`, `docker_version`) and appends a line to `versions.txt` there.
+  `--dry-run` checks the source, prints the commands, and runs no docker
+  command. Doctor compares `image.json` with the pin (tag, revision,
+  Dockerfile) through `sandbox_image.check_image_record` and reports the image
+  as built or missing; a missing or stale image is a warning, and doctor never
+  runs docker.
 - **Compile.** The adapter compiles a package against the target's MiDojo
   base file and domain: `asago-bundle-midojo compile <package> --out <dir>
   --midojo-base <target>/src/mini_agents/midojo-base.json --domain <target>`.
