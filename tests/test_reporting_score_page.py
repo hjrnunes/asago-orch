@@ -19,6 +19,7 @@ from asago_orch.reporting import (
     render_score_page,
 )
 from asago_orch.reporting.score_page import BANNER, GROUNDING_KEY, gold_map
+from asago_orch.reporting.views.funnels import tool_key
 
 ENGINEERING = "../../../report/engineering.html"
 
@@ -245,6 +246,18 @@ def test_a_v3_score_shows_each_tools_funnel_and_lane_and_the_comparison() -> Non
     assert (
         "<p>Tool comparison on matched packages: disagree 2, single_tool 1.</p>" in page
     )
+
+
+def test_a_v3_score_keys_each_tool_as_the_validation_view_does() -> None:
+    score = _score_v3()
+    funnel = score["counts"]["funnel"]
+    funnel["by_tool"] = {"Tool_A v2": funnel["by_tool"]["garak"]}
+    metrics = kit.read_metrics(render_score_page(score, engineering_href=ENGINEERING))
+
+    assert tool_key("Tool_A v2") == "tool-a-v2"
+    assert metrics["funnel.executed.tool-a-v2"]["value"] == "5"
+    assert metrics["funnel.detected.tool-a-v2"]["value"] == "3"
+    assert not any("Tool_A" in key for key in metrics)
 
 
 def test_each_scenario_links_to_its_trace_in_the_engineering_report() -> None:
