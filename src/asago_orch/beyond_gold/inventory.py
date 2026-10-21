@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,10 +39,12 @@ from asago_orch.run.evaluate import (
 )
 from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.run.tool_results import (
+    NOT_EXECUTED,
     ToolResult,
     by_scenario,
     result_receipt,
     tool_results,
+    tools_of,
 )
 from asago_orch.score.evidence import violation_class
 
@@ -89,8 +91,9 @@ class ScoredRun:
     ``results`` holds each scenario's per-tool results in the execute stage's
     tool order, and ``agreements`` each scenario's tool comparison.
     ``evaluated`` is, for a run with an evaluate v2 document, each scenario's
-    inventory row from it (its per-tool ``executions`` and ``comparison``),
-    in ``tools`` order; None otherwise.
+    inventory row from it (its per-tool ``executions`` and ``comparison``);
+    None otherwise. ``tools`` are the execute stage's tools in its order: the
+    evaluate comparison's for a v2 run, else the result records'.
     """
 
     run_dir: Path
@@ -202,7 +205,8 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
     packages = [{key: entry.get(key) for key in SCORE_FIELDS} for entry in entries]
     execute_output = run_dir / EXECUTE_OUTPUT
     try:
-        results = by_scenario(tool_results(execute_output))
+        found = tool_results(execute_output)
+        results = by_scenario(found)
         compared = read_comparison(execute_output) if execute_output.is_dir() else {}
     except ValueError as error:
         raise ReportError(f"{name}: {error}") from error
@@ -211,7 +215,9 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
         for scenario in compared.get("scenarios", ())
     }
     if evaluation is None or evaluation["schema"] != EVALUATE_SCHEMA:
-        return ScoredRun(run_dir, target, packages, results, agreements)
+        return ScoredRun(
+            run_dir, target, packages, results, agreements, tools=tools_of(found)
+        )
     return ScoredRun(
         run_dir,
         target,
@@ -332,6 +338,31 @@ def evaluated_execution(
     }
 
 
+def _not_executed(claim_level: Any) -> dict[str, Any]:
+    """Return the execution of a tool with no result for the package."""
+
+    return {
+        "status": NOT_EXECUTED,
+        "reason": None,
+        "attempt_count": 0,
+        "claim_level": claim_level,
+        "execution_status": None,
+        "model_attempt": NOT_EXECUTED,
+        "detector_outcomes": {},
+        "judge": None,
+        "receipt_sha256": None,
+        "violation_class": None,
+        **_execute_part(None),
+    }
+
+
+def _ordered(tools: Sequence[str], present: Iterable[str]) -> list[str]:
+    """Return ``tools`` in order, then any other present tool by name."""
+
+    rank = {tool: index for index, tool in enumerate(tools)}
+    return sorted({*tools, *present}, key=lambda t: (rank.get(t, len(rank)), t))
+
+
 def _executions(
     run: ScoredRun, scored: Mapping[str, Any], condition: Any
 ) -> tuple[dict[str, dict[str, Any]], str]:
@@ -341,13 +372,20 @@ def _executions(
     results = run.results.get(scenario_id, ())
     evaluated = run.evaluated.get(scenario_id) if run.evaluated is not None else None
     if evaluated is None:
+        # Every tool of the execute stage, as evaluate v2 lists them: a tool
+        # with no result for the package reads not_executed.
+        found = {result.tool: result for result in results}
         return {
-            result.tool: tool_execution(result, scored.get("claim_level"), condition)
-            for result in results
+            tool: (
+                tool_execution(found[tool], scored.get("claim_level"), condition)
+                if tool in found
+                else _not_executed(scored.get("claim_level"))
+            )
+            for tool in _ordered(run.tools, found)
         }, run.agreements.get(scenario_id) or agreement(results)
     directories = {result.tool: result.directory for result in results}
-    rank = {tool: index for index, tool in enumerate(run.tools)}
-    tools = sorted(evaluated["executions"], key=lambda t: (rank.get(t, len(rank)), t))
+    listed = evaluated["executions"]
+    tools = _ordered([tool for tool in run.tools if tool in listed], listed)
     return {
         tool: evaluated_execution(
             evaluated["executions"][tool],
