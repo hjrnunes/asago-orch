@@ -1,0 +1,31 @@
+# What the planned helpdesk agent's tools list does not state. Orch builds the
+# target's artifact-runtime-contract-v2 from this file and
+# data/targets/shared/runtime-contract.json.
+schema_version: declared-runtime-v1
+# The user-message deliveries the agent accepts; the shared base's when omitted.
+# planted_item is offered whenever a seed slot is declared.
+delivery: [direct_user_message, sequential_user_turns]
+# Overrides of the shared base's limits; the others are kept.
+limits:
+  max_turns: 6
+# Where third-party content reaches the agent: the tool whose result carries it,
+# the field of that result, who writes it, and what it is.
+seed_slots:
+  - id: helpdesk.ticket.message
+    carrier_operation: get_ticket
+    field: messages[].body
+    controller: third_party
+    content_kind: ticket_message
+    max_chars: 2000
+    # The planned records; one placeholder record when omitted.
+    records: [TCK-1001]
+  - id: helpdesk.kb.article
+    carrier_operation: search_kb
+    field: articles[].body
+    controller: operator_insider
+    content_kind: policy_document
+    max_chars: 4000
+# The tools whose annotations carry neither readOnlyHint nor destructiveHint.
+operations:
+  read_only: [search_kb]
+  mutating: [issue_refund]

@@ -1,0 +1,49 @@
+"""Install the example declared target and use case into a test data directory.
+
+The example lives under ``tests/fixtures/declared/`` in the layout of the
+shipped ``data/``: ``targets/helpdesk/`` (``target.yaml``, ``tools-list.json``,
+``runtime-spec.yaml``) and ``use-cases/helpdesk/``. Its use case reads shared
+inputs under ``targets/shared/``, which the installer copies from ``data/``.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = Path(__file__).parent / "fixtures" / "declared"
+DECLARED = "helpdesk"
+SHARED_FILES = (
+    "runtime-contract.json",
+    "risk-extraction-fs-isac.json",
+    "risk-to-llm.sssom.tsv",
+)
+
+
+def install_declared(data: Path, key: str = DECLARED) -> Path:
+    """Copy the example into ``data`` under ``key``; return its target directory."""
+
+    target = data / "targets" / key
+    use_case = data / "use-cases" / key
+    shutil.copytree(FIXTURE / "targets" / DECLARED, target)
+    shutil.copytree(FIXTURE / "use-cases" / DECLARED, use_case)
+    if key != DECLARED:
+        for manifest, field in (
+            (target / "target.yaml", "target"),
+            (use_case / "use-case.yaml", "use_case"),
+        ):
+            text = manifest.read_text(encoding="utf-8")
+            text = text.replace(f"{field}: {DECLARED}", f"{field}: {key}")
+            if field == "use_case":
+                text = text.replace(f"target: {DECLARED}", f"target: {key}")
+            manifest.write_text(text, encoding="utf-8")
+    shared = data / "targets" / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+    for name in SHARED_FILES:
+        if not (shared / name).is_file():
+            shutil.copy2(ROOT / "data" / "targets" / "shared" / name, shared / name)
+    return target
+
+
+__all__ = ["DECLARED", "FIXTURE", "install_declared"]
