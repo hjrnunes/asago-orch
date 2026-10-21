@@ -52,6 +52,12 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     from asago_orch.qualification import tool_entry
 
+    # Import built-ins while the real registries are installed. Otherwise a
+    # built-in first loaded inside this fixture registers only in the temporary
+    # copies, while its cached module cannot register it again after teardown.
+    for tool_id in tool_entry._BUILTIN:
+        tool_entry.entry_for(tool_id)
+
     kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
     monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
     monkeypatch.setattr(tool_entry, "_ADAPT", dict(tool_entry._ADAPT))
