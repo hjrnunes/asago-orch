@@ -12,8 +12,9 @@ scenario table and the harm cards land on it. Its parts run in this order:
    without hazards, of each Attack Flow file that holds the scenario);
 5. the package, or the author stage's outcome when it made none;
 6. the tool bundles, one panel per tool and a note per capability gap;
-7. the validation: execution on the safe target and the twin pairing, shown
-   only when the run has results and marked as preliminary;
+7. the validation: execution on the safe target and the twin pairing, one row
+   per tool with how the tools compare, shown only when the run has results
+   and marked as preliminary;
 8. the raw files in the run directory, which the page reads without.
 
 A part with nothing to show leaves no trace of itself. With results, the
@@ -34,7 +35,7 @@ from asago_orch.reporting.attack_flow import flow_tree, scenario_branch
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import AuthoringItem, Backbone, Harm, Hazard, Scenario
-from asago_orch.reporting.readers import natural_key
+from asago_orch.reporting.readers import RECEIPT_FILE, natural_key
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.views.backbone import (
     DEVELOPER,
@@ -49,9 +50,11 @@ from asago_orch.reporting.views.bundles import NAMES_NOTE, bundle_panel, gap_not
 from asago_orch.reporting.views.funnels import CANONICAL, DEDUPLICATION_DROPS
 from asago_orch.reporting.views.package import package_panel
 from asago_orch.reporting.views.scenario_table import placements
-from asago_orch.reporting.views.validation import execution_panel, twin_cell
+from asago_orch.reporting.views.validation import executions_panel
 
 TRACE_LEVEL = "trace"
+# Where the execute stage's output sits in the run directory.
+EXECUTE_OUTPUT = "stages/execute/output"
 # Where the author stage's own report sits from a page in ``runs/<id>/report/``.
 AUTHOR_REPORT = "../stages/author/output/report/index.html"
 NO_AUTHOR_OUTPUT = "No author output in this run."
@@ -273,23 +276,24 @@ def _validation(
     """Return what running the scenario showed: nothing without results.
 
     The label that marks the results as preliminary leads. The execution panel
-    follows (a scenario the run did not execute says so) and, when the results
-    pair a twin run and this scenario, the twin pair beside the safe result.
+    follows: one row per tool (a capability gap or a failure with its reason)
+    with, when the results pair a twin run and this scenario, each tool's twin
+    pair beside its safe result, and how the tools compare. A scenario the run
+    did not execute says so.
     """
 
     if results is None:
         return Markup("")
     sid = scenario.scenario_id
-    row = results.scenarios.get(sid)
-    pair = None if results.twin is None else results.twin.get(sid)
     return kit.join(
         [
             _note(RESULTS_LABEL),
-            # Until the views show every tool, the first tool's execution.
-            execution_panel(
-                next(iter(backbone.executions.get(sid, ())), None), row, scenario
+            executions_panel(
+                backbone.executions.get(sid, ()),
+                results.result(sid),
+                scenario,
+                None if results.twin is None else results.twin.get(sid),
             ),
-            twin_cell(pair, safe=row),
         ]
     )
 
@@ -482,13 +486,16 @@ def _file_entries(scenario_id: str, backbone: Backbone) -> list[tuple[str, str]]
         )
         for tool in sorted(tools)
     ]
-    if scenario_id in backbone.executions:
-        entries.append(
-            (
-                f"stages/execute/output/{scenario_id}/execution-receipt.json",
-                "Execution receipt",
-            )
+    old_layout = f"{scenario_id}/{RECEIPT_FILE}"
+    for execution in backbone.executions.get(scenario_id, ()):
+        # Each receipt's own path: ``<tool>/<SCN>/`` in the per-tool layout.
+        path = execution.receipt or old_layout
+        label = (
+            "Execution receipt"
+            if path == old_layout
+            else f"{tool_name(execution.tool or '')} execution receipt"
         )
+        entries.append((f"{EXECUTE_OUTPUT}/{path}", label))
     return entries
 
 

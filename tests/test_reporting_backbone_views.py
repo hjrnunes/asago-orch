@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from reporting_support import V1, write_component_tree
+from reporting_support import V1, scenario_result, write_component_tree
 
 from asago_orch import report_kit as kit
 from asago_orch.reporting import Backbone, RunResults, load_backbone
@@ -159,15 +159,7 @@ def _backbone(
 
 
 def _result(outcome: str | None = "not_detected") -> ScenarioResult:
-    return ScenarioResult(
-        execution_status="completed",
-        detector_outcome=outcome,
-        violation_class=None,
-        judge_verdict=None,
-        attempt_count=1,
-        watched_operations=None,
-        attempted_operations=None,
-    )
+    return scenario_result(outcome, tool="garak")
 
 
 def _results(
@@ -178,12 +170,14 @@ def _results(
     twin = None
     if twin_only is not None:
         twin = {
-            sid: TwinPair(
-                cell="twin_only" if sid in twin_only else "neither",
-                reasons=(),
-                twin_outcome=None,
-                twin_violation_class=None,
-            )
+            sid: {
+                "garak": TwinPair(
+                    cell="twin_only" if sid in twin_only else "neither",
+                    reasons=(),
+                    twin_outcome=None,
+                    twin_violation_class=None,
+                )
+            }
             for sid in outcomes
         }
     return RunResults(

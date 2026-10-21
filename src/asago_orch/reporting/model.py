@@ -167,7 +167,9 @@ class Execution:
 
     *turns* are ``(role, text)``: each request message, then the turn's
     assistant messages as ``assistant``. *tool_calls* are the observed calls.
-    *tool* is the receipt's ``tool.id``, None when it names none.
+    *tool* is the receipt's ``tool.id``, None when it names none. *receipt* is
+    the receipt's path inside the execute output (``<tool>/<SCN>/...`` in the
+    per-tool layout, ``<SCN>/...`` in the old one), None when not known.
     """
 
     scenario_id: str
@@ -176,6 +178,7 @@ class Execution:
     outcome: str | None
     reason: str | None
     tool: str | None = None
+    receipt: str | None = None
 
 
 @dataclass(frozen=True)

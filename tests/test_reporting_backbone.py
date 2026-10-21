@@ -624,6 +624,7 @@ def test_an_execution_reads_attempt_zero_of_the_execution_receipt(
                 outcome="not_detected",
                 reason="the captured calls do not satisfy the condition",
                 tool="garak",
+                receipt="SCN-001/execution-receipt.json",
             ),
         )
     }

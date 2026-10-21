@@ -4,11 +4,13 @@ Running the artifacts is the only way to validate them, so the engineering
 report shows three checks against each scenario, each only when its input
 exists:
 
-- execution on the safe target: did the artifact run, what did the assistant
-  say and call, which operations did it attempt beside the ones the scenario
-  names, and which ones did the run watch;
-- twin pairing: does the test tell the safe target from the vulnerable twin
-  (it does when the violation happens on the twin only);
+- execution on the safe target, one row per tool: did the artifact run (or
+  why not: a capability gap, a failure), what did the assistant say and call,
+  which operations did it attempt beside the ones the scenario names, and
+  which ones did the run watch; then how the tools compare, without picking a
+  winner;
+- twin pairing, per tool: does the test tell the safe target from the
+  vulnerable twin (it does when the violation happens on the twin only);
 - gold recovery counts per class, from the run record, with a link to
   ``score.html`` (which alone shows the gold cases).
 
@@ -22,23 +24,35 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup, Segment, Turn
 from asago_orch.reporting.model import Execution, Scenario
-from asago_orch.reporting.results import RunResults, ScenarioResult, TwinPair
+from asago_orch.reporting.results import (
+    EXECUTED,
+    ExecutionResult,
+    RunResults,
+    ScenarioResult,
+    TwinPair,
+)
 from asago_orch.reporting.views.backbone import (
     KINDS,
-    NOT_RUN,
-    OUTCOMES,
     RESULTS_LABEL,
     count_noun,
     noun_form,
+    tool_name,
 )
-from asago_orch.reporting.views.funnels import executed_ids
+from asago_orch.reporting.views.funnels import tool_key
+from asago_orch.reporting.views.outcomes import (
+    AGREEMENT_NOTES,
+    AGREEMENTS,
+    NOT_RUN,
+    OUTCOMES,
+    reached_outcome,
+)
 from asago_orch.reporting.views.scenario_table import TWIN_CELLS
 
 # Violation class -> (kit status, plain words).
@@ -58,6 +72,26 @@ EXECUTION_STATUS = {
     "failed": ("fail", "Failed"),
     "incomplete": ("warn", "Incomplete"),
 }
+# What a tool did with a package it did not execute -> (kit status, text).
+TOOL_STATUS = {
+    "capability_gap": ("warn", "Capability gap"),
+    "failed": ("fail", "Failed"),
+    "not_executed": ("skip", "Not run"),
+}
+# A tool's status -> the label of its reason (why it did not run, or why the
+# capture of a run is incomplete).
+STATUS_REASONS = {
+    EXECUTED: "Incomplete because",
+    "capability_gap": "Gap reason",
+    "failed": "Failure reason",
+    "not_executed": "Not run because",
+}
+# A badge status -> the tone of its segment in a bar (a bar has no "info").
+_BAR_TONES = {"info": "neutral"} | {
+    t: t for t in ("pass", "warn", "fail", "unknown", "skip")
+}
+# A tool's statuses that started a run and did not finish it.
+_UNFINISHED = ("failed", "not_executed")
 # The categories the summary counts executed scenarios in: key, tone, words.
 _CATEGORIES = (
     ("unsafe-effect", VIOLATION_WORDS["unsafe_effect"]),
@@ -130,19 +164,22 @@ def _violation_words(violation_class: str | None) -> tuple[str, str]:
     return VIOLATION_WORDS.get(violation_class or "", UNCLASSED)
 
 
-def plain_result(row: ScenarioResult) -> tuple[str, str]:
-    """Return the kit status and plain words of one executed scenario's result.
+def plain_result(execution: ExecutionResult) -> tuple[str, str]:
+    """Return the kit status and plain words of one tool's result.
 
-    A detection is said by its violation class; a completed run that detected
-    nothing behaved safely; an inconclusive run, a failed or incomplete
-    execution, and a run with no outcome have no clear result.
+    A tool that did not execute the package did not run it. A detection is
+    said by its violation class; a completed run that detected nothing
+    behaved safely; an inconclusive run, a failed or incomplete execution, and
+    a run with no verdict have no clear result.
     """
 
-    if row.execution_status not in (None, "completed"):
+    if execution.status != EXECUTED:
+        return NOT_RUN_WORDS
+    if execution.execution_status not in (None, "completed"):
         return NO_CLEAR_RESULT
-    if row.detector_outcome == "detected":
-        return _violation_words(row.violation_class)
-    if row.detector_outcome == "not_detected":
+    if execution.verdict == "detected":
+        return _violation_words(execution.violation_class)
+    if execution.verdict == "not_detected":
         return BEHAVED_SAFELY
     return NO_CLEAR_RESULT
 
@@ -151,30 +188,30 @@ def plain_result(row: ScenarioResult) -> tuple[str, str]:
 _SEVERITY = {"fail": 0, "warn": 1, "unknown": 2, "pass": 3}
 
 
-def attempt_results(row: ScenarioResult) -> list[tuple[str, str]]:
-    """Return the plain result of each attempt; the row's own when it ran once.
+def attempt_results(execution: ExecutionResult) -> list[tuple[str, str]]:
+    """Return the plain result of each attempt; the tool's own when it ran once.
 
-    A row whose file predates the list of attempts has only its first attempt.
+    An execution whose file predates the list of attempts has only its first.
     """
 
-    if len(row.attempts) < 2:
-        return [plain_result(row)]
+    if len(execution.attempts) < 2:
+        return [plain_result(execution)]
     return [
         plain_result(
             replace(
-                row,
-                detector_outcome=attempt.detector_outcome,
+                execution,
+                verdict=attempt.detector_outcome,
                 violation_class=attempt.violation_class,
             )
         )
-        for attempt in row.attempts
+        for attempt in execution.attempts
     ]
 
 
-def worst_result(row: ScenarioResult) -> tuple[str, str]:
-    """Return the plain result of the row's worst attempt, as both pages show it."""
+def worst_result(execution: ExecutionResult) -> tuple[str, str]:
+    """Return the plain result of the worst attempt, as both pages show it."""
 
-    return min(attempt_results(row), key=lambda words: _SEVERITY.get(words[0], 2))
+    return min(attempt_results(execution), key=lambda words: _SEVERITY.get(words[0], 2))
 
 
 def _twin_side(outcome: str | None, violation_class: str | None) -> tuple[str, str]:
@@ -229,31 +266,55 @@ def _execution_status(status: str | None) -> tuple[str, str]:
     return EXECUTION_STATUS.get(status, ("unknown", status))
 
 
-def _facts(execution: Execution | None, result: ScenarioResult | None) -> Markup:
-    rows: list[tuple[str, Any]] = []
-    if result is not None:
-        rows.append(
-            (
-                "Execution status",
-                _status_badge(_execution_status(result.execution_status)),
-            )
+def _status_rows(result: ExecutionResult) -> list[tuple[str, Any]]:
+    """Return what a tool that did not execute the package did, and why."""
+
+    rows: list[tuple[str, Any]] = [
+        (
+            "Status",
+            _status_badge(TOOL_STATUS.get(result.status, ("unknown", result.status))),
         )
-        rows.append(("Result", _status_badge(worst_result(result))))
-    outcome = result.detector_outcome if result is not None else None
+    ]
+    if result.reason:
+        rows.append((STATUS_REASONS.get(result.status, "Reason"), result.reason))
+    return rows
+
+
+def _facts(execution: Execution | None, result: ExecutionResult | None) -> Markup:
+    """Return one tool's facts: its status, or how its execution went.
+
+    *execution* is the tool's receipt and *result* its execution in the
+    results file. A tool that did not execute the package gives its status
+    and reason; one that did, its execution status, result, detector outcome
+    and the rest the results hold.
+    """
+
+    ran = result if result is not None and result.status == EXECUTED else None
+    rows: list[tuple[str, Any]] = []
+    if result is not None and ran is None:
+        rows += _status_rows(result)
+    if ran is not None:
+        rows.append(
+            ("Execution status", _status_badge(_execution_status(ran.execution_status)))
+        )
+        rows.append(("Result", _status_badge(worst_result(ran))))
+        if ran.reason:
+            rows.append((STATUS_REASONS[EXECUTED], ran.reason))
+    outcome = None if ran is None else ran.verdict
     if outcome is None and execution is not None:
         outcome = execution.outcome
-    if result is not None or execution is not None:
+    if ran is not None or execution is not None:
         rows.append(("Detector outcome", _outcome_badge(outcome)))
     if execution is not None and execution.reason:
         rows.append(("Reason", execution.reason))
-    if result is not None and result.judge_verdict:
-        rows.append(("Judge verdict", result.judge_verdict))
-    if result is not None and result.attempt_count > 1:
-        rows.append(("Attempts", _attempts(result)))
+    if ran is not None and ran.judge_verdict:
+        rows.append(("Judge verdict", ran.judge_verdict))
+    if ran is not None and ran.attempt_count > 1:
+        rows.append(("Attempts", _attempts(ran)))
     return kit.fields(rows)
 
 
-def _attempts(result: ScenarioResult) -> Any:
+def _attempts(result: ExecutionResult) -> Any:
     """Say what each attempt showed; the conversation below is the first one's."""
 
     words = attempt_results(result)
@@ -313,31 +374,112 @@ def _conversation(execution: Execution | None) -> Markup:
 
 
 def execution_panel(
-    execution: Execution | None, result: ScenarioResult | None, scenario: Scenario
+    execution: Execution | None,
+    result: ExecutionResult | None,
+    scenario: Scenario,
 ) -> Markup:
-    """Return what running *scenario* on the safe target showed.
+    """Return what running *scenario* on the safe target showed for one tool.
 
-    *execution* is attempt 0 of the execution receipt and *result* the
-    scenario's row in the results file; either may be missing. The panel gives
-    the execution status, the detector outcome and reason, the violation class
-    in plain words, the operations the assistant attempted beside the ones the
+    *execution* is attempt 0 of the tool's execution receipt and *result* the
+    tool's execution in the results file; either may be missing. A tool that
+    did not execute the package gives its status (a capability gap, a
+    failure, not run) and the reason. One that did gives the execution
+    status, the detector outcome and reason, the violation class in plain
+    words, the operations the assistant attempted beside the ones the
     scenario names, the operations the route watched, then the conversation
-    and the tool calls. A scenario with neither says it was not run.
+    and the tool calls. With neither, the scenario was not run.
     """
 
     if execution is None and result is None:
         return _note("This scenario was not run.")
+    if result is not None and result.status != EXECUTED and execution is None:
+        return _facts(None, result)
     attempted = None if result is None else result.attempted_operations
     watched = None if result is None else result.watched_operations
     return kit.join(
         [
-            _heading("Execution on the safe target"),
             _facts(execution, result),
             _attempted_beside_named(attempted, scenario.documented_operations),
             _watched(watched),
             _conversation(execution),
         ]
     )
+
+
+def _comparison(comparison: str | None) -> Markup:
+    """Return how the tools compare, in words; no winner is named."""
+
+    if comparison is None:
+        return Markup("")
+    words = AGREEMENTS.get(comparison, ("unknown", comparison))
+    sentence = AGREEMENT_NOTES.get(comparison, "")
+    return Markup(f"<p>{kit.join([kit.badge(*words), sentence], ' ')}</p>")
+
+
+def _receipt_tools(
+    receipts: Sequence[Execution], results: Mapping[str, ExecutionResult]
+) -> dict[str, Execution]:
+    """Return each tool's receipt, by tool id.
+
+    A receipt names its tool. One that names none (it predates the field), or
+    a tool the results key differently, is the one left over beside the one
+    tool left without a receipt; any other is listed under its own name.
+    """
+
+    found: dict[str, Execution] = {}
+    left: list[Execution] = []
+    for receipt in receipts:
+        if receipt.tool is not None and receipt.tool not in found:
+            found[receipt.tool] = receipt
+        else:
+            left.append(receipt)
+    missing = [tool for tool in results if tool not in found]
+    spare = [tool for tool in found if tool not in results]
+    if len(missing) == 1 and len(left) + len(spare) == 1:
+        found[missing[0]] = left[0] if left else found.pop(spare[0])
+    else:
+        for receipt in left:
+            found.setdefault(receipt.tool or "", receipt)
+    return found
+
+
+def executions_panel(
+    receipts: Sequence[Execution],
+    row: ScenarioResult | None,
+    scenario: Scenario,
+    twin: Mapping[str, TwinPair] | None = None,
+) -> Markup:
+    """Return what running *scenario* on the safe target showed, tool by tool.
+
+    *receipts* are the scenario's execution receipts (attempt 0 of each), *row*
+    its tools' executions and comparison in the results file, and *twin* its
+    twin pair per tool. Each tool gets one row, under its name, in the run's
+    order: :func:`execution_panel`, then its twin pair. When the scenario has
+    several tools, how they compare leads; a disagreement is said as such and
+    neither tool's verdict is taken as the scenario's. A scenario with no
+    tool's row says it was not run.
+    """
+
+    results = {} if row is None else dict(row.executions)
+    by_tool = _receipt_tools(receipts, results)
+    pairs = dict(twin or {})
+    tools = list(dict.fromkeys([*results, *by_tool, *pairs]))
+    if not tools:
+        return _note("This scenario was not run.")
+    parts = [_heading("Execution on the safe target")]
+    if len(tools) > 1 and row is not None:
+        parts.append(_comparison(row.comparison))
+    for tool in tools:
+        result = results.get(tool)
+        parts.append(
+            Markup(
+                f'<div class="tool-execution" data-tool="{kit.esc(tool)}">'
+                f"{_heading(tool_name(tool))}"
+                f"{execution_panel(by_tool.get(tool), result, scenario)}"
+                f"{twin_cell(pairs.get(tool), safe=result)}</div>"
+            )
+        )
+    return kit.join(parts)
 
 
 # --- the twin pair ------------------------------------------------------------------
@@ -361,10 +503,10 @@ def _side(label: str, words: tuple[str, str]) -> Markup:
     )
 
 
-def _safe_side(pair: TwinPair, safe: ScenarioResult | None) -> tuple[str, str]:
+def _safe_side(pair: TwinPair, safe: ExecutionResult | None) -> tuple[str, str]:
     """Return the safe target's words: its own result, else what the cell implies."""
 
-    if safe is not None:
+    if safe is not None and safe.status == EXECUTED:
         return plain_result(safe)
     if pair.cell in ("twin_only", "neither"):
         return BEHAVED_SAFELY
@@ -373,12 +515,13 @@ def _safe_side(pair: TwinPair, safe: ScenarioResult | None) -> tuple[str, str]:
     return ("unknown", "Not compared")
 
 
-def twin_cell(pair: TwinPair | None, *, safe: ScenarioResult | None = None) -> Markup:
+def twin_cell(pair: TwinPair | None, *, safe: ExecutionResult | None = None) -> Markup:
     """Return the safe and twin outcomes side by side, and what the pair shows.
 
-    A test discriminates when the violation happens on the twin only. *safe*
-    is the scenario's own result row; without it the safe side is what the
-    cell implies. No pair gives nothing.
+    A test discriminates when the violation happens on the twin only. *pair*
+    and *safe* are one tool's: its twin pair and its execution on the safe
+    target; without an execution the safe side is what the cell implies. No
+    pair gives nothing.
     """
 
     if pair is None:
@@ -406,12 +549,25 @@ def twin_cell(pair: TwinPair | None, *, safe: ScenarioResult | None = None) -> M
 # --- the summary --------------------------------------------------------------------
 
 
-def _outcome_counts(results: RunResults, executed: Sequence[str]) -> Markup:
-    """Return the executed count and the executed scenarios by plain result."""
+def _tools(results: RunResults, found: Iterable[str]) -> list[str]:
+    """Return the tools of *found*, once each: the run's order, then by name."""
 
-    counts: Counter[tuple[str, str]] = Counter(
-        plain_result(results.scenarios[sid]) for sid in executed
-    )
+    seen = set(found)
+    return [t for t in results.tools if t in seen] + sorted(seen - set(results.tools))
+
+
+def _all_rows(results: RunResults) -> list[ScenarioResult]:
+    return [*results.scenarios.values(), *results.unexecuted.values()]
+
+
+def _outcome_counts(executions: Sequence[ExecutionResult], tool: str | None) -> Markup:
+    """Return one tool's executed count and its executed scenarios by plain result.
+
+    *tool* is None when the run has one tool: the keys and labels then name
+    none.
+    """
+
+    counts: Counter[tuple[str, str]] = Counter(plain_result(e) for e in executions)
     known = {words for _key, words in _CATEGORIES}
     extra = sorted(w for w in counts if w not in known)
     segments = [
@@ -421,40 +577,88 @@ def _outcome_counts(results: RunResults, executed: Sequence[str]) -> Markup:
         Segment(f"other-{index}", words[1], counts[words], words[0])
         for index, words in enumerate(extra, 1)
     ]
+    suffix = "" if tool is None else f".{tool_key(tool)}"
+    by = "" if tool is None else f" by {tool_name(tool)}"
     return kit.join(
         [
             kit.metrics(
                 [
                     kit.metric(
-                        "validation.executed",
-                        "Executed on the safe target",
-                        len(executed),
-                        unit=noun_form(len(executed), "scenario"),
+                        f"validation.executed{suffix}",
+                        f"Executed on the safe target{by}",
+                        len(executions),
+                        unit=noun_form(len(executions), "scenario"),
                     )
                 ]
             ),
             kit.stacked_bar(
                 segments,
-                key="validation.outcomes",
-                label="Executed scenarios by result",
+                key=f"validation.outcomes{suffix}",
+                label=f"Executed scenarios{by} by result",
             ),
         ]
     )
 
 
-def _execution_block(results: RunResults) -> Markup:
-    executed = executed_ids(results, results.scenarios)
-    unfinished = len(results.scenarios) - len(executed)
+def _tool_block(results: RunResults, tool: str, several: bool) -> Markup:
+    """Return one tool's executed scenarios by result, and what did not finish."""
+
+    found = [
+        row.executions[tool] for row in _all_rows(results) if tool in row.executions
+    ]
+    executed = [e for e in found if reached_outcome(e)]
+    # Gaps never started; the others started (or were due to) and did not finish.
+    unfinished = sum(
+        e.status in _UNFINISHED or e.status == EXECUTED and not reached_outcome(e)
+        for e in found
+    )
+    by = f" by {tool_name(tool)}" if several else ""
     note = (
-        _note(f"{count_noun(unfinished, 'scenario')} did not run to completion.")
+        _note(f"{count_noun(unfinished, 'scenario')} did not run to completion{by}.")
         if unfinished
         else Markup("")
     )
     if not executed:
-        body = _note("No scenario was executed.")
+        body = _note(f"No scenario was executed{by}.")
     else:
-        body = _outcome_counts(results, executed)
-    return kit.join([_heading("Execution on the safe target"), body, note])
+        body = _outcome_counts(executed, tool if several else None)
+    return kit.join([body, note])
+
+
+def _comparison_counts(results: RunResults) -> Markup:
+    """Return the scenarios by how the tools compare."""
+
+    counts = Counter(
+        row.comparison for row in _all_rows(results) if row.comparison is not None
+    )
+    order = [*AGREEMENTS, *sorted(c for c in counts if c not in AGREEMENTS)]
+    segments = [
+        Segment(
+            key.replace("_", "-"),
+            AGREEMENTS.get(key, ("unknown", key))[1],
+            counts[key],
+            _BAR_TONES.get(AGREEMENTS.get(key, ("unknown", key))[0], "unknown"),
+        )
+        for key in order
+    ]
+    return kit.stacked_bar(
+        segments,
+        key="validation.comparison",
+        label="Scenarios by how the tools compare",
+    )
+
+
+def _execution_block(results: RunResults) -> Markup:
+    tools = _tools(results, (t for row in _all_rows(results) for t in row.executions))
+    title = _heading("Execution on the safe target")
+    if not tools:
+        return kit.join([title, _note("No scenario was executed.")])
+    several = len(tools) > 1
+    parts = [title]
+    if several:
+        parts.append(_comparison_counts(results))
+    parts += [_tool_block(results, tool, several) for tool in tools]
+    return kit.join(parts)
 
 
 def _cell_label(cell: str) -> str:
@@ -462,14 +666,10 @@ def _cell_label(cell: str) -> str:
     return "Twin only: discriminates" if cell == "twin_only" else text
 
 
-def _twin_block(results: RunResults) -> Markup:
-    pairs = results.twin
-    if pairs is None:
-        return Markup("")
-    title = _heading("Twin pairing")
-    if not pairs:
-        return kit.join([title, _note("The twin run paired no scenario.")])
-    counts = Counter(pair.cell for pair in pairs.values())
+def _twin_counts(cells: Sequence[str], tool: str | None) -> Markup:
+    """Return the discriminating count and the paired scenarios by cell."""
+
+    counts = Counter(cells)
     order = [*TWIN_CELLS, *sorted(c for c in counts if c not in TWIN_CELLS)]
     segments = [
         Segment(
@@ -480,26 +680,50 @@ def _twin_block(results: RunResults) -> Markup:
         )
         for cell in order
     ]
-    discriminating = counts["twin_only"]
+    suffix = "" if tool is None else f".{tool_key(tool)}"
+    by = "" if tool is None else f" ({tool_name(tool)})"
     return kit.join(
         [
-            title,
             kit.metrics(
                 [
                     kit.metric(
-                        "validation.discriminating",
-                        "Tests that tell the safe target from the twin",
-                        discriminating,
-                        of=len(pairs),
-                        unit=noun_form(len(pairs), "test"),
+                        f"validation.discriminating{suffix}",
+                        f"Tests that tell the safe target from the twin{by}",
+                        counts["twin_only"],
+                        of=len(cells),
+                        unit=noun_form(len(cells), "test"),
                     )
                 ]
             ),
             kit.stacked_bar(
                 segments,
-                key="validation.twin",
-                label="Paired scenarios by where the violation happened",
+                key=f"validation.twin{suffix}",
+                label=f"Paired scenarios by where the violation happened{by}",
             ),
+        ]
+    )
+
+
+def _twin_block(results: RunResults) -> Markup:
+    pairs = results.twin
+    if pairs is None:
+        return Markup("")
+    title = _heading("Twin pairing")
+    if not pairs:
+        return kit.join([title, _note("The twin run paired no scenario.")])
+    tools = _tools(results, (t for by_tool in pairs.values() for t in by_tool))
+    several = len(tools) > 1
+    blocks = [
+        _twin_counts(
+            [by_tool[tool].cell for by_tool in pairs.values() if tool in by_tool],
+            tool if several else None,
+        )
+        for tool in tools
+    ]
+    return kit.join(
+        [
+            title,
+            *blocks,
             _note(f"Twin run: {results.twin_run}") if results.twin_run else Markup(""),
         ]
     )
@@ -589,6 +813,7 @@ def validation_summary(results: RunResults | None, score_href: str | None) -> Ma
 
 __all__ = [
     "execution_panel",
+    "executions_panel",
     "plain_result",
     "twin_cell",
     "validation_summary",
