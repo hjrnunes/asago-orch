@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from repository_presence import skip_unless_present
 
 from asago_orch.config import load_config
 from asago_orch.qualification.target_profile import ExecutionTargetProfile
@@ -85,6 +86,7 @@ def test_every_other_resource_and_field_stays_as_discovered(target: str) -> None
 def test_the_marked_profile_keeps_a_valid_digest_and_the_mirrored_schema(
     target: str,
 ) -> None:
+    skip_unless_present(load_config(REPO_ROOT / "config/projects.yaml"), ("consumer",))
     marked, _ = mark_carriers(_profile(target), CARRIERS[target])
 
     ExecutionTargetProfile.model_validate(marked).assert_integrity()
