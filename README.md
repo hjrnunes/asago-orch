@@ -43,18 +43,30 @@ it, `default_tools` in `config/projects.yaml` applies. A run with neither
 fails with `no tool selected`; orch does not default to Garak. `execute`
 without `adapt` runs exactly one selected tool.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
-once per author package (`<SCN-ID>/manifest.json`, in name order) against the
-selected target, with the pinned Garak runtime. The launcher starts and stops
-the gateway and target itself, and runs Garak through the consumer's
-`asago-bundle-garak` adapter (compile, instantiate, `python -m garak`, parse)
-from the consumer checkout's `.venv`. Next to `receipt.json`, each package
-writes `execution-receipt.json` (`execution-receipt-v1`). Each launcher run directory is
-`stages/execute/output/<SCN-ID>/`, and `stages/execute/output/summary.json`
-counts packages by execution status and detector outcome. A package counts as
-executed when it produced a readable `receipt.json`, whatever the detector
-outcome. A package without one is an item failure; the remaining packages
-still run, and the stage becomes `partial` or `failed` (see Run records).
-Unresolved scenarios have no package directory and are not executed.
+once per (tool, author package) item against the selected target: package by
+package in name order, each package's tools in selection order. It runs every
+tool the adapt record names, each at its pinned revision (`tools.<id>`). The
+launcher starts and stops the gateway and target itself, instantiates the
+tool's adapt template (without `adapt`, compiles the package), runs the tool,
+and parses its output. Before the first item, execute writes
+`stages/execute/output/manifest.json`, which lists every (tool, scenario) item
+with its plan (`run`, `capability_gap` with the adapter's reason, or
+`no_template`). Each item that runs writes
+`stages/execute/output/<tool>/<SCN-ID>/`, with `execution-receipt.json`
+(`execution-receipt-v1`) beside `receipt.json`; a capability gap starts nothing
+and leaves no directory. Each tool's result for a scenario is `executed`,
+`capability_gap`, `failed`, or `not_executed` (an item in the manifest with no
+result, as in an interrupted stage). An item counts as executed when it
+produced a readable `receipt.json`, whatever the detector outcome. An item
+without one is an item failure; the remaining items still run, and the stage
+becomes `partial` or `failed` (see Run records). `summary.json` (v2) counts
+`packages`, `items`, and each tool's own counts in `counts_by_tool`.
+`comparison.json` compares the tools' verdicts per scenario (`agree`,
+`disagree`, `not_comparable`, `single_tool`, `no_verdict`) and never picks a
+winner. Unresolved scenarios have no package directory and are not executed.
+An execute output without `manifest.json` is the old single-tool layout,
+`stages/execute/output/<SCN-ID>/`, and still reads. See
+[Execute output](docs/qualification.md#execute-output).
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus each configured tool's checkout revision, adapter executable, and
 copy of the producer's locked tool-call-condition vectors
