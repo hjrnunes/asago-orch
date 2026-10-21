@@ -169,6 +169,39 @@ def test_a_tool_may_spell_its_input_schema_as_the_scanner_does(
     assert _load(data).target.declared.tools[0] == "search_tickets"
 
 
+def test_a_null_hint_counts_as_absent(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+
+    def null_hints(tools: list[dict[str, Any]]) -> None:
+        # Only null hints: the runtime spec classifies the tool, as before.
+        _tool("search_kb")(tools)["annotations"] = {
+            "readOnlyHint": None,
+            "destructiveHint": None,
+        }
+        _tool("get_ticket")(tools)["annotations"] = {
+            "readOnlyHint": True,
+            "destructiveHint": None,
+        }
+        _tool("close_ticket")(tools)["annotations"] = {
+            "readOnlyHint": None,
+            "destructiveHint": True,
+        }
+
+    _edit_tools(data, null_hints)
+    discovery = _load(data).target.discovery
+
+    assert discovery.read_only_operations == (
+        "search_tickets",
+        "get_ticket",
+        "search_kb",
+    )
+    assert discovery.mutating_operations == (
+        "update_ticket",
+        "close_ticket",
+        "issue_refund",
+    )
+
+
 def _edit_spec(data: Path, change: Callable[[dict[str, Any]], object]) -> None:
     path = data / "targets" / DECLARED / "runtime-spec.yaml"
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -247,7 +280,7 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_tools(
             data, lambda tools: tools[0]["annotations"].update(readOnlyHint="yes")
         ),
-        "annotations.readOnlyHint must be true or false",
+        "annotations.readOnlyHint must be true, false or null",
     ),
     "page without a cursor before another page": (
         "tools-list.json",
@@ -293,6 +326,16 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
             data, lambda tools: tools[0].update(input_schema={"type": "object"})
         ),
         "('search_tickets'): inputSchema and input_schema disagree",
+    ),
+    "tool whose hints are all null and the spec omits": (
+        "runtime-spec.yaml",
+        lambda data: _edit_tools(
+            data,
+            lambda tools: _tool("update_ticket")(tools).update(
+                annotations={"readOnlyHint": None, "destructiveHint": None}
+            ),
+        ),
+        "tool 'update_ticket' has neither readOnlyHint nor destructiveHint",
     ),
     "read-only tool marked destructive": (
         "tools-list.json",

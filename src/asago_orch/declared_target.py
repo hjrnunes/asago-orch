@@ -167,7 +167,8 @@ def read_tools_list(path: Path) -> list[dict[str, Any]]:
     next, and no cursor repeats. Each tool needs a unique non-empty ``name``
     and an ``inputSchema`` object, which MCP requires (``input_schema`` is
     accepted, as the scanner accepts it). Its ``annotations``, when present,
-    must be an object whose hints are booleans.
+    must be an object whose hints are booleans or null; a null hint counts as
+    absent, as the MCP SDK reads it.
     """
 
     try:
@@ -239,7 +240,10 @@ def classify_operations(
 
 def _annotated_class(tool: Mapping[str, Any], spec_path: Path) -> str | None:
     annotations = tool.get("annotations") or {}
-    hints = {hint: annotations[hint] for hint in _HINTS if hint in annotations}
+    # A null hint is an absent one: the MCP SDK reads both as None.
+    hints = {
+        hint: annotations[hint] for hint in _HINTS if annotations.get(hint) is not None
+    }
     if not hints:
         return None
     if hints.get("readOnlyHint") is True:
@@ -336,9 +340,10 @@ def _tool(path: Path, page: int, position: int, tool: Any) -> dict[str, Any]:
         if not isinstance(annotations, Mapping):
             raise DeclaredTargetError(f"{where}: annotations must be an object")
         for hint in _HINTS:
-            if hint in annotations and not isinstance(annotations[hint], bool):
+            value = annotations.get(hint)
+            if value is not None and not isinstance(value, bool):
                 raise DeclaredTargetError(
-                    f"{where}: annotations.{hint} must be true or false"
+                    f"{where}: annotations.{hint} must be true, false or null"
                 )
     return dict(tool)
 
