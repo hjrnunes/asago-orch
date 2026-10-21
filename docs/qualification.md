@@ -660,12 +660,39 @@ not change.
   --openshell-image-id <sha256:id>`; `plan` shows `<IMAGE-ID>`. The launcher
   refuses `--tool-runtime openshell` for a tool whose entry has no such
   runtime, without the three settings, or with an image that is not a bare
-  `sha256:<64 hex>`. `launcher-controls.json` records `tool_runtime` and
-  `openshell: {gateway, agent_timeout_s, image_id}`.
+  `sha256:<64 hex>`. It resolves the runtime before it validates the
+  package. `launcher-controls.json` records `tool_runtime` and `openshell:
+  {gateway, agent_timeout_s, image_id, run_timeout_s}`.
+- **Timeouts.** MiDojo runs the agent command once per planned turn, each
+  run bounded by the agent timeout, so an openshell item's `run` phase gets
+  `agent_timeout x planned turns + 600 s` (`midojo_openshell.run_timeout`)
+  instead of the fixed 210 s child timeout that unmanaged MiDojo and Garak
+  keep. The 600 s cover MiDojo's sandbox readiness wait (up to 120 s), its
+  sandbox deletion (120 s) and workspace drain (120 s), the log sync (15 s),
+  grading, and `run_midojo.py`'s two control-plane reads (30 s each).
+  `serve` gets that plus its 30 s readiness. Execute gives the item's
+  launcher the longer of `item_timeout_s` and `run_timeout + 900 s`
+  (`midojo_openshell.item_timeout`: `midojo-serve`'s readiness, the
+  adapter's compile, instantiate and two parses at up to 120 s each, the
+  sandbox listing, and stopping the run's process group), reading the
+  planned turns from the package, so the outer timeout never fires before
+  the run phase's own.
+- **Process group.** The `run` phase runs `run_midojo.py` in a session of
+  its own (`Phase.process_group`), because it starts `midojo.orchestrator`
+  as a child that drives the sandboxes. When the phase exits or times out,
+  `tool_runner` sends SIGTERM to the whole group, then SIGKILL after 5 s,
+  and waits until no process of it is left. Only then does the launcher
+  redact the captures and list the sandboxes, so no MiDojo process can still
+  create or use a sandbox, or write a capture after its redaction. A run
+  killed this way skips MiDojo's own teardown, which the sandbox check then
+  reports. Every other phase runs as before.
 - **Services.** The launcher starts neither the target nor the gateway
   (`execute_frozen_live_package(services=False)`: no port probe, no
   lifecycle, `live_dispatch.services: not_started`, cleanup
-  `not_requested`) and no MCP recording proxy (`BoundaryServices` with no
+  `not_requested`), and its pre-service validation probes neither host port
+  (`PreServiceRequest.tool_runtime`; `port_probes` is empty), so a busy host
+  port never fails an openshell item with `port_in_use`. It starts no MCP
+  recording proxy (`BoundaryServices` with no
   target URL, so no `mcp_capture/calls.jsonl`). It starts the model relay,
   the judge proxy (the judge runs in `midojo-serve`'s verifier on the host)
   and `midojo-serve` on its loopback service port, as for an unmanaged item.
@@ -691,12 +718,16 @@ not change.
   entry puts it in the environment of `serve` and `run` as
   `MIDOJO_CONTROL_TOKEN`: `midojo-serve` then requires it on every control
   route, `midojo-run` sends it, and `run_midojo.py` sends it on its
-  control-plane reads. It is the one variable besides the placeholder keys
-  the entry sets, a bundle cannot ask for it, and it is never a bundle value,
+  control-plane reads. The entry first drops any `MIDOJO_CONTROL_TOKEN` the
+  launcher inherited, so an unmanaged item passes none and an openshell item
+  only its own. It is the one variable besides the placeholder keys the
+  entry sets, a bundle cannot ask for it, and it is never a bundle value,
   an argv element, or part of a record (`OpenshellItem` and `EntryContext`
-  leave it out of their `repr`). After the run the launcher replaces it with
-  `<redacted>` in every `run-*` and `serve-*` capture file.
-- **Leftover sandboxes.** After the run (also when it raised) the launcher
+  leave it out of their `repr`). After the run's process group is gone, the
+  launcher replaces it with `<redacted>` in every `run-*` and `serve-*`
+  capture file.
+- **Leftover sandboxes.** After the run's process group is gone (also when
+  the run raised), the launcher
   finds the MiDojo run's id (`midojo-logs/results.json`, else the `run <id>`
   line `midojo-run` printed) and, in MiDojo's interpreter, lists through the
   OpenShell SDK the workspaces labelled `midojo.run-id=<id>` and the
@@ -722,14 +753,18 @@ not change.
   agent's run summary from the evaluation's openshell observations and
   writes `openshell-evidence.json` (image, digests, interrupted calls,
   callers) beside each parsed receipt; the launcher lists it among the
-  capture files.
+  capture files, and the second parse rewrites it in place, so the index in
+  `receipt.json` stays valid.
 
-`tests/test_midojo_runtime.py`, `tests/qualification/test_midojo_openshell.py`
-and `tests/qualification/test_launcher_openshell.py` cover the config and the
-run option, the fingerprints, the compile, the preflight wiring and its
-failure, which services start, the eight values, the token and its
-redaction, the leftover-sandbox check, and the gateway count's source, with
-fakes for OpenShell, docker and the consumer's adapter.
+`tests/test_midojo_runtime.py`, `tests/qualification/test_midojo_openshell.py`,
+`tests/qualification/test_launcher_openshell.py` and
+`tests/qualification/test_openshell_item_lifecycle.py` cover the config and
+the run option, the fingerprints, the compile, the preflight wiring and its
+failure, which services start, the eight values, the token, a stale one and
+the redaction, the leftover-sandbox check, the gateway count's source, the
+timeouts, the run's process group (with a real parent and grandchild
+process), an openshell item with both host ports taken, and the evidence
+file's index, with fakes for OpenShell, docker and the consumer's adapter.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
 seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the
