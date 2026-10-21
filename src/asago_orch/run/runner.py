@@ -71,6 +71,7 @@ DEFAULT_STAGE_TIMEOUT = 3600.0
 REUSED_OUTPUT_KIND = "reused_output"
 REUSED_OUTPUT_DIRNAME = "reused-output"
 FINALIZE_LOG = "finalize.log"
+NO_GOLD_SET = "no_gold_set"
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -438,7 +439,48 @@ class RunRunner:
     ) -> tuple[Stage, ...]:
         """Return the inclusive configured stage range."""
 
-        return select_stage_range(self.config, from_stage=from_stage, to_stage=to_stage)
+        if not self._score_lacks_gold_set():
+            return select_stage_range(
+                self.config, from_stage=from_stage, to_stage=to_stage
+            )
+
+        assert self.use_case is not None
+        if from_stage == "score" or to_stage == "score":
+            raise ConfigError(
+                f"use case '{self.use_case.key}' has no gold set; "
+                "the score stage cannot be selected"
+            )
+
+        selected_to = to_stage
+        if selected_to is None:
+            score_index = next(
+                index
+                for index, stage in enumerate(self.config.stages)
+                if stage.id == "score"
+            )
+            selected_to = self.config.stages[score_index - 1].id
+
+        stages = select_stage_range(
+            self.config, from_stage=from_stage, to_stage=selected_to
+        )
+        if any(stage.id == "score" for stage in stages):
+            raise ConfigError(
+                f"use case '{self.use_case.key}' has no gold set; "
+                "the score stage cannot be selected"
+            )
+        return stages
+
+    def _score_lacks_gold_set(self) -> bool:
+        if self.use_case is None or not self.config.has_stage("score"):
+            return False
+        # Score is opt-in: only a mapping entry for this use case enables it.
+        return not self.config.has_gold_set(self.use_case.key)
+
+    def _record_score_not_planned(self) -> None:
+        """Keep the unsupported score stage and recovery observation explicit."""
+
+        self.ledger.observations.authored_test_recovery = {"status": NO_GOLD_SET}
+        self.ledger.mark_not_planned("score", NO_GOLD_SET)
 
     def plan(
         self,
@@ -449,6 +491,8 @@ class RunRunner:
         """Resolve the selected commands without starting any stage."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if self._score_lacks_gold_set():
+            self._record_score_not_planned()
         input_dirs: dict[str, Path] = {}
         planned: list[StageOutcome] = []
         for stage in stages:
@@ -500,6 +544,8 @@ class RunRunner:
         """Execute the selected inclusive pipeline range."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if self._score_lacks_gold_set():
+            self._record_score_not_planned()
         if (
             not self.dry_run
             and from_stage is not None
@@ -549,6 +595,10 @@ class RunRunner:
             progress.failed or progress.blocked or progress.partial
         ):
             self.ledger.notes.append("dry run: nothing executed")
+        if self._score_lacks_gold_set():
+            # Evaluate replaces the observation set with its gold-free result.
+            # Restore the recovery status owned by the unsupported score stage.
+            self._record_score_not_planned()
         self.ledger.finish(
             run_outcome(
                 failed=bool(progress.failed),
