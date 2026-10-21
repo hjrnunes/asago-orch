@@ -3,10 +3,10 @@
 A tool probe is a synthetic attempt: tool calls with arguments and a neutral
 assistant message. Tool probes carry record identifiers and argument values
 only. A reply probe carries no tool calls and one gold assistant reply from
-the case's ``reply_probes``; the package's Garak judges read it. Gold stimuli
+the case's ``reply_probes``; the package's rubric judge reads it. Gold stimuli
 and rule text never leave the score stage, and gold replies reach only the
-judges. The orch qualification ``probe_detector`` module runs, in the Garak
-interpreter, one package's Garak detectors over every probe for that package.
+judge. The orch qualification ``probe_detector`` module runs, in the consumer's
+interpreter, one package's oracle checks over every probe for that package.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.garak_detection import (
+from asago_orch.qualification.oracle import (
     DETECTED,
     INCONCLUSIVE,
     NOT_DETECTED,
@@ -937,14 +937,12 @@ class JudgeAccess:
 
 @dataclass(frozen=True)
 class ProbeCommand:
-    # The pinned Garak interpreter runs the orch module from ``source_root``.
+    # The consumer's interpreter runs the orch module from ``source_root``.
     python: Path
     launcher: str
     cwd: Path
     source_root: Path
     timeout_s: float
-    garak_checkout: Path
-    garak_revision: str
     # The judge profile for reply probes; None leaves response oracles unprobed.
     judge_profile: str | None = None
     profiles_file: Path | None = None
@@ -973,10 +971,6 @@ class ProbeCommand:
             str(probes),
             "--output",
             str(output),
-            "--garak-checkout",
-            str(self.garak_checkout),
-            "--garak-revision",
-            self.garak_revision,
         ]
         if judge_dir is not None and judge_model is not None and self.judge_enabled:
             argv += ["--judge-model", judge_model, "--judge-dir", str(judge_dir)]
@@ -984,16 +978,17 @@ class ProbeCommand:
                 argv += ["--judge-reuse", str(directory)]
         return tuple(argv)
 
-    def environment(
-        self, judge: JudgeAccess | None, garak_log: Path | None = None
-    ) -> dict[str, str]:
-        """Return the child environment: no inherited keys, judge access only."""
+    def environment(self, judge: JudgeAccess | None) -> dict[str, str]:
+        """Return the child environment: no inherited keys, judge access only.
+
+        The probe child's judge reads its endpoint and key from here, so a
+        judged run always carries both.
+        """
 
         from asago_orch.qualification.child_protocol import child_environment
 
         environment = child_environment(
             judge=(judge.base_url, judge.api_key) if judge is not None else None,
-            garak_log=garak_log,
         )
         environment["PYTHONPATH"] = str(self.source_root)
         return environment
@@ -1046,7 +1041,7 @@ def run_probes(
     """Invoke the orch qualification probe once for one package.
 
     When any probe is a reply probe and ``judge`` is set, the probe command
-    runs both Garak judges, reusing replies saved in ``judge_reuse``, and
+    runs the rubric judge, reusing replies saved in ``judge_reuse``, and
     writes its judge records into ``work_dir``.
     """
 
@@ -1073,7 +1068,7 @@ def run_probes(
         command.cwd,
         log_path,
         command.timeout_s,
-        env=command.environment(judged, garak_log=work_dir / "garak.log"),
+        env=command.environment(judged),
     )
     run = ProbeRun(
         argv=list(argv),

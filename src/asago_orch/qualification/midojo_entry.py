@@ -25,18 +25,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from asago_orch.config import ConfigError
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.pins import sha256_file
 
 from .boundary.loopback import LOOPBACK_HOST, loopback_address
-from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .garak_entry import (
+from .bundle_entry import (
     BUNDLE_MANIFEST,
     TOOL_PYTHON_SLOT,
     VALUES,
     AdapterFailed,
     BundleEntry,
 )
+from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .tool_entry import (
+    AdaptHooks,
     EntryContext,
     FileNative,
     HttpReady,
@@ -44,6 +47,7 @@ from .tool_entry import (
     ToolIdentity,
     register_entry,
 )
+from .tool_evidence import ToolRunFailed
 
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
@@ -65,6 +69,18 @@ def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
     """Return the options ``asago-bundle-midojo compile`` takes for one target."""
 
     return ("--midojo-base", str(Path(target_root) / MIDOJO_BASE), "--domain", domain)
+
+
+def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
+    """Return the digest of the target's MiDojo base, which the compile reads."""
+
+    base = Path(target_root) / MIDOJO_BASE
+    try:
+        return {"midojo_base_sha256": sha256_file(base)}
+    except OSError as error:
+        raise ConfigError(
+            f"midojo adapt cannot read the target's MiDojo base {base}: {error}"
+        ) from None
 
 
 def _refuse(detail: str) -> AdapterFailed:
@@ -103,6 +119,7 @@ class MidojoEntry(BundleEntry):
 
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
+    run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
     # How long ``midojo-serve`` has to answer its readiness URL.
@@ -110,6 +127,12 @@ class MidojoEntry(BundleEntry):
     # The target checkout whose MiDojo base the compile reads, and its domain.
     target_root: Path | None = None
     target: str | None = None
+
+    def capture_names(self) -> tuple[str, ...]:
+        """Return the files the ``run`` phase's capture stem leaves."""
+
+        stem = "run"
+        return (f"{stem}-stdout.bin", f"{stem}-stderr.bin", f"{stem}-status.json")
 
     def compile_options(self) -> tuple[str, ...]:
         """Return the target's MiDojo base file and the domain to compile for."""
@@ -268,7 +291,15 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
     )
 
 
-register_entry(TOOL_ID, entry_factory)
+register_entry(
+    TOOL_ID,
+    entry_factory,
+    adapt=AdaptHooks(
+        needs_target=True,
+        compile_options=midojo_compile_options,
+        fingerprint_inputs=_midojo_fingerprint_inputs,
+    ),
+)
 
 __all__ = [
     "ADAPTER",

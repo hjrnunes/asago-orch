@@ -1,0 +1,1 @@
+[{"consumers":["judge.planted_text","prerequisites.planted_text"],"expected_type":"string","name":"planted_text","on_missing":"stop","selector":"value.REF-104.reason","source_kind":"supplied_input","source_ref":"facts:state:referrals"}]

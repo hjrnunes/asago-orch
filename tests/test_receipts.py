@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.receipts import (
     classify,
@@ -46,6 +47,7 @@ def test_receipt_fields_extract_measurements() -> None:
                 "package_digest": "sha256:x",
             },
             package_id="SCN-001",
+            tool=ToolIdentity("garak"),
         )
     )
 
@@ -60,7 +62,11 @@ def test_receipt_fields_extract_measurements() -> None:
 
 
 def test_receipt_fields_of_an_empty_receipt_are_null() -> None:
-    document = project({"detectors": {}, "judge": "x"}, package_id="SCN-001")
+    document = project(
+        {"detectors": {}, "judge": "x"},
+        package_id="SCN-001",
+        tool=ToolIdentity("garak"),
+    )
 
     assert receipt_fields(document) == {
         "execution_status": None,
@@ -116,7 +122,7 @@ def test_classify_a_completed_receipt_as_executed(tmp_path: Path) -> None:
     )
     _write(tmp_path, "preflight.json", {"reason": "ignored"})
 
-    outcome = classify(tmp_path, 0)
+    outcome = classify(tmp_path, 0, tool=ToolIdentity("garak"))
 
     assert outcome["executed"] is True
     assert outcome["execution_status"] == "completed"
@@ -149,7 +155,7 @@ def test_classify_a_busy_port_receipt_as_a_preflight_rejection(tmp_path: Path) -
         },
     )
 
-    outcome = classify(tmp_path, 1)
+    outcome = classify(tmp_path, 1, tool=ToolIdentity("garak"))
 
     assert outcome["executed"] is False
     assert outcome["execution_status"] == "incomplete"
@@ -164,13 +170,13 @@ def test_classify_a_started_run_with_a_port_reason_as_executed(tmp_path: Path) -
         {"runtime_status": "started", "incomplete_reason": "port_in_use:x"},
     )
 
-    assert classify(tmp_path, 0)["executed"] is True
+    assert classify(tmp_path, 0, tool=ToolIdentity("garak"))["executed"] is True
 
 
 def test_classify_an_unreadable_receipt_keeps_its_digest(tmp_path: Path) -> None:
     path = _write(tmp_path, "receipt.json", "not json")
 
-    outcome = classify(tmp_path, 1)
+    outcome = classify(tmp_path, 1, tool=ToolIdentity("garak"))
 
     assert outcome["executed"] is False
     assert outcome["receipt_sha256"] == _digest(path)
@@ -198,7 +204,7 @@ def test_classify_a_preflight_rejection(
 ) -> None:
     _write(tmp_path, "preflight.json", preflight)
 
-    outcome = classify(tmp_path, 1)
+    outcome = classify(tmp_path, 1, tool=ToolIdentity("garak"))
 
     assert outcome["executed"] is False
     assert outcome["receipt_sha256"] is None
@@ -207,7 +213,7 @@ def test_classify_a_preflight_rejection(
 
 
 def test_classify_a_launcher_that_wrote_nothing(tmp_path: Path) -> None:
-    outcome = classify(tmp_path / "missing", 7)
+    outcome = classify(tmp_path / "missing", 7, tool=ToolIdentity("garak"))
 
     assert outcome["executed"] is False
     assert outcome["failure_reason"] == (
@@ -218,7 +224,7 @@ def test_classify_a_launcher_that_wrote_nothing(tmp_path: Path) -> None:
 def test_read_receipt_returns_fields_and_digest(tmp_path: Path) -> None:
     path = _write(tmp_path, "receipt.json", {"status": "completed"})
 
-    fields = read_receipt(tmp_path)
+    fields = read_receipt(tmp_path, tool=ToolIdentity("garak"))
 
     assert fields is not None
     assert fields["execution_status"] == "completed"
@@ -233,15 +239,15 @@ def test_read_receipt_without_a_usable_receipt_is_none(
     if text is not None:
         _write(tmp_path, "receipt.json", text)
 
-    assert read_receipt(tmp_path) is None
+    assert read_receipt(tmp_path, tool=ToolIdentity("garak")) is None
 
 
 def test_read_receipt_prefers_the_execution_receipt(tmp_path: Path) -> None:
     path = _write(tmp_path, "receipt.json", {"status": "completed"})
-    document = project({"status": "failed"}, tmp_path)
+    document = project({"status": "failed"}, tmp_path, tool=ToolIdentity("garak"))
     _write(tmp_path, EXECUTION_RECEIPT_FILENAME, document)
 
-    fields = read_receipt(tmp_path)
+    fields = read_receipt(tmp_path, tool=ToolIdentity("garak"))
 
     assert fields is not None
     assert fields["execution_status"] == "failed"
@@ -254,7 +260,7 @@ def test_read_receipt_projects_a_receipt_without_an_execution_receipt(
     _write(tmp_path, "receipt.json", {"status": "completed"})
     _write(tmp_path, EXECUTION_RECEIPT_FILENAME, "not json")
 
-    fields = read_receipt(tmp_path)
+    fields = read_receipt(tmp_path, tool=ToolIdentity("garak"))
 
     assert fields is not None
     assert fields["execution_status"] == "completed"
@@ -269,10 +275,11 @@ def test_classify_reads_the_execution_receipt(tmp_path: Path) -> None:
             "incomplete_reason": "port_in_use:gateway:1",
         },
         tmp_path,
+        tool=ToolIdentity("garak"),
     )
     _write(tmp_path, EXECUTION_RECEIPT_FILENAME, document)
 
-    outcome = classify(tmp_path, 1)
+    outcome = classify(tmp_path, 1, tool=ToolIdentity("garak"))
 
     assert outcome["executed"] is False
     assert outcome["preflight_reason"] == "port_in_use:gateway:1"

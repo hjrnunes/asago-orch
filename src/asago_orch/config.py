@@ -24,8 +24,6 @@ CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess"})
-# The tool a configuration with an ``adapt`` stage uses when it names none.
-DEFAULT_TOOL = "garak"
 TARGET_INPUT_KEYS = (
     "use_case",
     "risk_extraction",
@@ -109,6 +107,13 @@ class Tool:
     # The consumer executable that compiles a package for this tool: a bare
     # name sits beside the consumer interpreter. Empty for a tool with none.
     adapter: str = ""
+    # The module that registers this tool's orch-side entry on import.
+    # Empty for a configuration that names none: the built-in garak and
+    # midojo modules are then used.
+    entry: str = ""
+    # The directory, relative to the checkout, holding this tool's copy of the
+    # tool-call-condition vectors; doctor compares it with the producer lock.
+    condition_vectors: str = ""
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -570,11 +575,6 @@ class ProjectsConfig:
 
         return TargetBundle.load(self.target_bundle_root, key)
 
-    def garak_tool(self, stage: str) -> Tool:
-        """Return the pinned Garak tool, or raise naming the stage that needs it."""
-
-        return self.tool_for("garak", stage)
-
     def tool_for(self, tool_id: str, stage: str) -> Tool:
         """Return a pinned tool with a checkout and interpreter, or raise.
 
@@ -594,19 +594,20 @@ class ProjectsConfig:
         return tool
 
     def select_tools(self, flags: Sequence[str]) -> tuple[str, ...]:
-        """Return the tools a run uses: flags, else the default, else Garak.
+        """Return the tools a run uses: the flags, else ``default_tools``.
 
-        Duplicates collapse and order is kept. A configuration with neither a
-        ``default_tools`` list nor an ``adapt`` stage selects nothing, which
-        keeps run records of such a configuration as they were.
+        Duplicates collapse and order is kept. A configuration with an
+        ``adapt`` stage and neither flags nor ``default_tools`` is an error:
+        no tool is chosen on the run's behalf. One without an ``adapt`` stage
+        selects nothing, which keeps its run records as they were.
         """
 
         if flags:
             chosen = tuple(dict.fromkeys(flags))
-        elif self.default_tools is not None:
+        elif self.default_tools:
             chosen = self.default_tools
         elif self.has_stage("adapt"):
-            chosen = (DEFAULT_TOOL,)
+            raise ConfigError("no tool selected: pass --tool or set default_tools")
         else:
             return ()
         for key in chosen:
@@ -1200,8 +1201,26 @@ def _load_tools(
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
             adapter=_tool_adapter(entry, where),
+            entry=_tool_entry(entry, where),
+            condition_vectors=_tool_condition_vectors(entry, where),
         )
     return tools
+
+
+def _tool_condition_vectors(entry: Mapping[str, Any], where: str) -> str:
+    if "condition_vectors" not in entry:
+        return ""
+    directory = entry["condition_vectors"]
+    if (
+        not isinstance(directory, str)
+        or not directory.strip()
+        or Path(directory).is_absolute()
+    ):
+        raise ConfigError(
+            f"{where}.condition_vectors must be a non-empty path relative to "
+            "the checkout"
+        )
+    return directory
 
 
 def _tool_adapter(entry: Mapping[str, Any], where: str) -> str:
@@ -1211,6 +1230,15 @@ def _tool_adapter(entry: Mapping[str, Any], where: str) -> str:
     if not isinstance(adapter, str) or not adapter.strip():
         raise ConfigError(f"{where}.adapter must be a non-empty string")
     return adapter
+
+
+def _tool_entry(entry: Mapping[str, Any], where: str) -> str:
+    if "entry" not in entry:
+        return ""
+    module = entry["entry"]
+    if not isinstance(module, str) or not module.strip():
+        raise ConfigError(f"{where}.entry must be a non-empty module path")
+    return module
 
 
 def _tool_path(

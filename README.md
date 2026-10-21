@@ -39,7 +39,9 @@ once per author package and writes the tool's template to
 becomes a `capability_gap` item: the stage still succeeds, `execute` runs
 nothing for the package, and `run` prints the executed and gap counts.
 Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
-it, `default_tools` in `config/projects.yaml` applies.
+it, `default_tools` in `config/projects.yaml` applies. A run with neither
+fails with `no tool selected`; orch does not default to Garak. `execute`
+without `adapt` runs exactly one selected tool.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
 once per author package (`<SCN-ID>/manifest.json`, in name order) against the
 selected target, with the pinned Garak runtime. The launcher starts and stops
@@ -54,17 +56,20 @@ outcome. A package without one is an item failure; the remaining packages
 still run, and the stage becomes `partial` or `failed` (see Run records).
 Unresolved scenarios have no package directory and are not executed.
 `doctor` checks the configured authority and mirror contract files and lock
-digests, plus the Garak checkout revision and that checkout's copy of the
-producer's locked tool-call-condition vectors. It also fails when a repository's
+digests, plus each configured tool's checkout revision, adapter executable, and
+copy of the producer's locked tool-call-condition vectors
+(`tools.<id>.condition_vectors`). It also fails when a repository's
 interpreter lacks an optional extra declared under `extras` in
 `config/projects.yaml`; run `uv sync --locked --extra <extra>` in that
 repository to fix it.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
 It compares the run's author packages with the target's configured gold set,
-probes each matched author package's Garak detectors through
-`python -m asago_orch.qualification.probe_detector` in the pinned Garak
-interpreter, sends gold reply probes for response oracles to the Garak
-`RubricJudge` on the configured Gemma profile, and writes
+probes each matched author package's oracle checks through
+`python -m asago_orch.qualification.probe_detector` in the consumer's
+interpreter (after a preflight that imports the consumer's condition evaluator
+and rubric judge, so score needs no `tools` entry), sends gold reply probes
+for response oracles to the consumer's rubric judge on the configured Gemma
+profile, and writes
 `stages/score/output/score.json`, `score.md`, and `score.html`. It reports recovery per test
 class, the execution lane, the loss stage of each unrecovered case, and a
 leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
@@ -113,7 +118,7 @@ Their default locations, interpreters, and `path_env` overrides are in
 for machine-specific changes. Run `uv sync --locked` in each component checkout.
 Run `asago-orch doctor` before a live run.
 
-Build the pinned Garak runtime that `execute` and `score` use:
+Build the pinned Garak runtime that `execute` uses:
 
 ```bash
 ./scripts/setup-garak.sh
@@ -125,9 +130,7 @@ The script reads `tools.garak` from `config/projects.yaml`. It creates
 branch carries the revision), and `.runtime/garak/venv` (Python
 3.12, `uv`) with Garak installed editable from that checkout under
 `config/garak-constraints.txt`. Execute runs `python -m garak` in that
-interpreter, and score's detector probes import only `garak` and its `openai`
-dependency there; the orch qualification package uses the orch environment's
-locked `openai` dependency for model calls. The script is
+interpreter; score does not use it. The script is
 idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
 avoid a network fetch. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.

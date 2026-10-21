@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 from openai import OpenAI, RateLimitError
 from pydantic import BaseModel
 
-from .garak_child import retryable_failure
+from .judge_transport import retryable_failure
 from .model_profiles import profile_entry
 from .strict_json_schema import nullable_optional_fields, to_openai_strict_schema
 

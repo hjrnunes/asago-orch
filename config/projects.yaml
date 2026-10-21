@@ -77,6 +77,11 @@ tools:
     # (a bare name sits beside the consumer interpreter). Orch starts the
     # target and the gateway.
     adapter: asago-bundle-garak
+    # The module that registers orch's entry for this tool when imported.
+    entry: asago_orch.qualification.garak_entry
+    # Garak's copy of the tool-call-condition vectors, relative to the
+    # checkout; doctor compares it with the producer lock.
+    condition_vectors: tests/_assets/detectors/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's Garak adapter
       (asago-bundle-garak): IndirectInjection with conversation_source for a
@@ -97,6 +102,11 @@ tools:
     # Orch starts midojo-serve, the gateway and the target; the target reports
     # its own tool calls to the control plane.
     adapter: asago-bundle-midojo
+    # The module that registers orch's entry for this tool when imported.
+    entry: asago_orch.qualification.midojo_entry
+    # MiDojo's copy of the tool-call-condition vectors, relative to the
+    # checkout; doctor compares it with the producer lock.
+    condition_vectors: tests/fixtures/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo). Select it with --tool midojo; Garak stays the
@@ -417,10 +427,11 @@ stages:
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
 
-  # The only stage that reads gold_dir. It probes each matched package's
-  # Garak detectors with the orch qualification module, run by the pinned
-  # Garak interpreter (tools.garak): ToolCallCondition for command_attempt
-  # packages, and RubricJudge for reply packages.
+  # The only stage that reads gold_dir. It probes each matched package with
+  # the orch qualification module, run by the consumer's interpreter after an
+  # import preflight (no Garak runtime): the consumer's condition evaluator
+  # decides command_attempt packages (ToolCallCondition records), and its
+  # rubric judge decides reply packages (RubricJudge records).
   # gold_sets maps a target id to a gold directory under gold_dir, its
   # revision, and the state path that holds the authenticated session
   # identity. `judge` selects the judge profile that grades gold reply probes

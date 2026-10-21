@@ -12,7 +12,8 @@ Native output is read from files the ``run`` phase writes under the bundle;
 an entry declares them with ``FileNative``. ``parse`` runs offline.
 
 ``phases()`` reads the concrete bundle's manifest, so call ``build`` first.
-This module imports nothing from orch, so any layer can import it.
+This module imports nothing from orch at run time (``ToolRunFailed`` is a
+type-checking import), so any layer can import it.
 """
 
 from __future__ import annotations
@@ -21,7 +22,10 @@ import importlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from .tool_evidence import ToolRunFailed
 
 PHASE_SERVE = "serve"
 PHASE_RUN = "run"
@@ -85,6 +89,8 @@ class ToolIdentity:
 @runtime_checkable
 class ToolEntry(Protocol):
     identity: ToolIdentity
+    # What the launcher raises when the tool's run or its evidence fails.
+    run_failed: type[ToolRunFailed]
 
     def requires(self, package: Path) -> Sequence[str]:
         """Return the value names the package's template requires.
@@ -99,6 +105,10 @@ class ToolEntry(Protocol):
 
     def phases(self) -> Sequence[Phase]:
         """Return the processes to run, ending in the ``run`` phase."""
+        ...
+
+    def capture_names(self) -> Sequence[str]:
+        """Return the file names the ``run`` phase's capture leaves in ``work``."""
         ...
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
@@ -145,11 +155,34 @@ class EntryContext:
 EntryFactory = Callable[[EntryContext], ToolEntry]
 
 
+@dataclass(frozen=True)
+class AdaptHooks:
+    """What a tool's compile needs from orch, beyond the package.
+
+    ``needs_target`` makes the adapt stage refuse a selection without a
+    target. ``compile_options`` maps the target's checkout and key to extra
+    ``compile`` arguments. ``fingerprint_inputs`` maps the target's checkout
+    to extra entries of the adapt stage's fingerprint.
+    """
+
+    needs_target: bool = False
+    compile_options: Callable[[Path, str], tuple[str, ...]] | None = None
+    fingerprint_inputs: Callable[[Path], Mapping[str, str]] | None = None
+
+
+_DEFAULT_ADAPT = AdaptHooks()
+
+
 class UnknownTool(LookupError):
     """No entry is registered for the tool id."""
 
 
+class AlreadyRegistered(ValueError):
+    """An entry is already registered for the tool id."""
+
+
 _FACTORIES: dict[str, EntryFactory] = {}
+_ADAPT: dict[str, AdaptHooks] = {}
 # Tool id -> the module that registers it on import, loaded on first use.
 _BUILTIN: dict[str, str] = {
     "garak": "asago_orch.qualification.garak_entry",
@@ -157,32 +190,87 @@ _BUILTIN: dict[str, str] = {
 }
 
 
-def register_entry(tool_id: str, factory: EntryFactory) -> None:
+def register_entry(
+    tool_id: str, factory: EntryFactory, *, adapt: AdaptHooks = _DEFAULT_ADAPT
+) -> None:
     """Register the factory of a tool's entries; a tool id registers once."""
 
     if tool_id in _FACTORIES:
-        raise ValueError(f"an entry is already registered for tool '{tool_id}'")
+        raise AlreadyRegistered(f"an entry is already registered for tool '{tool_id}'")
     _FACTORIES[tool_id] = factory
+    _ADAPT[tool_id] = adapt
 
 
-def entry_for(tool_id: str) -> EntryFactory:
-    """Return the factory of a tool's entries, or raise ``UnknownTool``."""
+def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
+    """Return the factory of a tool's entries, or raise ``UnknownTool``.
 
-    if tool_id not in _FACTORIES and tool_id in _BUILTIN:
+    ``module`` is the entry module the configuration names for the tool
+    (``tools.<id>.entry``); importing it registers the tool. Without it, the
+    built-in module of ``garak`` or ``midojo`` is imported.
+    """
+
+    _load(tool_id, module)
+    return _FACTORIES[tool_id]
+
+
+def adapt_hooks(tool_id: str, module: str | None = None) -> AdaptHooks:
+    """Return what the tool's compile needs, or raise ``UnknownTool``.
+
+    ``module`` is imported as ``entry_for`` imports it.
+    """
+
+    _load(tool_id, module)
+    return _ADAPT[tool_id]
+
+
+def _load(tool_id: str, module: str | None) -> None:
+    if module is not None:
+        _import_entry_module(tool_id, module)
+    elif tool_id not in _FACTORIES and tool_id in _BUILTIN:
         importlib.import_module(_BUILTIN[tool_id])
+    if tool_id not in _FACTORIES:
+        named = f" (importing the entry module '{module}' did not register it)"
+        raise UnknownTool(
+            f"no entry is registered for tool '{tool_id}'{named if module else ''}"
+        )
+
+
+def _import_entry_module(tool_id: str, module: str) -> None:
+    """Import the configured module; importing it again does nothing.
+
+    Python runs a module's registration once, so a second ``import_module`` of
+    the same module is a cached lookup. A module that registers an id some
+    other module already holds raises ``UnknownTool`` naming both the module
+    and the tool, not the registry's ``ValueError``.
+    """
+
     try:
-        return _FACTORIES[tool_id]
-    except KeyError:
-        raise UnknownTool(f"no entry is registered for tool '{tool_id}'") from None
+        importlib.import_module(module)
+    except ImportError as error:
+        raise UnknownTool(
+            f"tool '{tool_id}' names the entry module '{module}', "
+            f"which cannot be imported: {error}"
+        ) from error
+    except AlreadyRegistered as error:
+        raise UnknownTool(
+            f"tool '{tool_id}' names the entry module '{module}', "
+            f"which conflicts with an existing registration: {error}"
+        ) from error
 
 
-def make_entry(tool_id: str, context: EntryContext) -> ToolEntry:
-    """Build the entry of ``tool_id`` for one package."""
+def make_entry(
+    tool_id: str, context: EntryContext, *, module: str | None = None
+) -> ToolEntry:
+    """Build the entry of ``tool_id`` for one package.
 
-    return entry_for(tool_id)(context)
+    ``module`` is the entry module the configuration names for the tool.
+    """
+
+    return entry_for(tool_id, module)(context)
 
 
 __all__ = [
+    "AdaptHooks",
     "EntryContext",
     "EntryFactory",
     "FileNative",
@@ -195,6 +283,7 @@ __all__ = [
     "ToolEntry",
     "ToolIdentity",
     "UnknownTool",
+    "adapt_hooks",
     "entry_for",
     "make_entry",
     "register_entry",

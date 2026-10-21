@@ -530,17 +530,8 @@ def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     assert garak.ref == "refs/heads/w3/garak-fork"
 
 
-def test_garak_tool_names_the_stage_that_needs_it(config: ProjectsConfig) -> None:
-    assert config.garak_tool("score") is config.tools["garak"]
-    without = dataclasses.replace(config, tools={})
-    with pytest.raises(ConfigError, match="^score requires tools.garak in the"):
-        without.garak_tool("score")
-    unpinned = dataclasses.replace(
-        config,
-        tools={"garak": dataclasses.replace(config.tools["garak"], revision=None)},
-    )
-    with pytest.raises(ConfigError, match="^score requires tools.garak.revision$"):
-        unpinned.garak_tool("score")
+def test_no_stage_has_a_garak_specific_tool_accessor() -> None:
+    assert not hasattr(ProjectsConfig, "garak_tool")
 
 
 def test_tool_for_names_the_tool_and_the_stage_that_needs_it(

@@ -395,8 +395,4 @@ def install(monkeypatch: Any, target: ScriptedTarget) -> types.SimpleNamespace:
         for attribute, value in members.items():
             setattr(module, attribute, value)
         monkeypatch.setitem(sys.modules, name, module)
-    from asago_orch.qualification import garak_child
-
-    monkeypatch.setattr(garak_child, "git_revision", lambda _path: PIN)
-    monkeypatch.setattr(garak_child.logging, "disable", lambda _level: None)
     return config

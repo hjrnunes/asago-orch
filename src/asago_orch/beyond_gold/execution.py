@@ -16,7 +16,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_orch.run.execution_receipt import attempts, load_execution_receipt
+from asago_orch.run.execute_layout import item_at, item_receipt
+from asago_orch.run.execution_receipt import attempts
 from asago_orch.run.receipts import read_object
 from asago_orch.score.evidence import (
     BLOCKED_ATTEMPT,
@@ -83,7 +84,7 @@ def evidence(row: Mapping[str, Any], attempt: int = 0) -> dict[str, Any]:
     receipt_path = row["execution"].get("receipt_path")
     if not receipt_path:
         return {"available": False}
-    document = load_execution_receipt(Path(receipt_path).parent) or {}
+    document = item_receipt(item_at(Path(receipt_path).parent)) or {}
     items = attempts(document)
     if not items:
         return {"available": False, "receipt_path": receipt_path}

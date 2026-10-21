@@ -132,10 +132,12 @@ def build_config(
             key: {"package": key, "path": str(path), "interpreter": PYTHON}
             for key, path in paths.items()
         },
+        "default_tools": ["garak"],
         "tools": {
             "garak": {
                 "repository": "https://example.invalid/garak.git",
                 "revision": "0" * 40,
+                "adapter": "asago-bundle-garak",
                 "checkout": str(garak_checkout),
                 "interpreter": str(garak_python),
             }

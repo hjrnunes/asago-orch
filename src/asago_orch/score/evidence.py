@@ -17,14 +17,15 @@ from typing import Any
 import yaml
 
 from asago_orch.config import iter_strings
-from asago_orch.qualification.garak_detection import GARAK_VALUES
+from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.qualification.package_view import supplied_fact_values
 from asago_orch.qualification.runtime_bindings import (
     BindingError,
     RuntimeBinding,
     resolve_bindings,
 )
-from asago_orch.run.execution_receipt import attempts, load_execution_receipt
+from asago_orch.run.execute_layout import item_receipt, scenario_item
+from asago_orch.run.execution_receipt import attempts
 from asago_orch.run.receipts import PACKAGE_MANIFEST, receipt_digest, receipt_fields
 
 TOOL_CLAIM_LEVEL = "command_attempt"
@@ -767,7 +768,7 @@ class ExecutionEvidence:
             }
         detector = receipt.get("detector_outcome")
         return {
-            "model_attempt": detector if detector in GARAK_VALUES else "not_executed",
+            "model_attempt": detector if detector in VERDICTS else "not_executed",
             "execution_status": receipt.get("execution_status"),
             "judge": receipt.get("judge"),
             "detector_outcomes": dict(receipt.get("detector_outcomes") or {}),
@@ -798,7 +799,8 @@ def load_execution(
     )
     for scenario_id in scenario_ids:
         package_dir = execute_output / scenario_id
-        document = load_execution_receipt(package_dir)
+        item = scenario_item(execute_output, scenario_id)
+        document = item_receipt(item) if item is not None else None
         if document is None:
             continue
         fields = receipt_fields(document)

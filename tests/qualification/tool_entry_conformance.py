@@ -21,6 +21,7 @@ from asago_orch.qualification.tool_entry import (
     Phase,
     ToolEntry,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "execution-receipt"
 SCHEMA = json.loads(
@@ -92,6 +93,13 @@ def assert_entry_conforms(
     assert environment["PATH"] == "/usr/bin", "environment() must keep the base"
     assert all(isinstance(v, str) for v in environment.values())
     assert isinstance(entry.transport(), dict)
+    assert isinstance(entry.run_failed, type) and issubclass(
+        entry.run_failed, ToolRunFailed
+    ), "run_failed must be a ToolRunFailed class"
+    names = entry.capture_names()
+    assert names and all(isinstance(name, str) for name in names), (
+        "capture_names() lists the capture files the run phase writes"
+    )
     if produce is not None:
         produce(entry, phases)
     document = entry.parse(out)

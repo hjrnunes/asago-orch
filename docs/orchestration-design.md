@@ -44,10 +44,14 @@ gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
 directory and records a `capability_gap` item. Any other exit, a missing
 adapter, a timeout, or an unusable template fails the item and removes its
 partial output. The stage writes `summary.json` with the counts of packages,
-executed, `capability_gap`, and failed items. Selection of the tool comes from
-`--tool` (repeatable, `run` and `plan`), then `default_tools` in the
-configuration, then `garak` when the configuration has an `adapt` stage; the
-selection lands in `run.json` `tools`.
+executed, `capability_gap`, and failed items. Tools come only from `--tool`
+(repeatable, `run` and `plan`), else `default_tools` in the configuration; no
+tool is chosen on the run's behalf, and a configuration with an `adapt` stage
+and neither is a configuration error (`no tool selected: pass --tool or set
+default_tools`). The selection lands in `run.json` `tools`. Each tool's
+`tools.<id>.entry` names the module that registers orch's entry for it, and
+`tools.<id>.condition_vectors` names its copy of the tool-call-condition
+vectors (see [Qualification](qualification.md)).
 
 `execute` is an in-process runner that invokes the orch
 `asago_orch.qualification.run_fresh_package_live` module once per author
@@ -473,16 +477,20 @@ the gold set that `settings.gold_sets.<target>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
-runs `asago_orch.qualification.probe_detector` in the pinned Garak
-interpreter once for that package, so the probes meet the same Garak
-detectors that `execute` runs. The stage returns the three observations in
+runs `asago_orch.qualification.probe_detector` in the consumer's
+interpreter once for that package, after a preflight that imports the
+consumer's condition evaluator and rubric judge; the probes meet those
+evaluators, and no Garak runtime is needed. The stage returns the three observations in
 its `StageResult`, and the run loop records them separately in `run.json`:
 `authored_test_recovery` comes from the score, `model_tool_attempt` from the
 execution receipts of matched packages, and `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
-failures. The stage fingerprint includes the producer pin, every gold file
-digest, the Garak revision, the Garak detector names, the reply driver, and the
-digest of the reused judge replies. [Scoring](scoring.md) describes the checks and the report shape.
+failures. The stage fingerprint includes every gold file digest, the sha256 of
+the consumer's condition evaluator and rubric judge modules, the judge profile
+(its name and its profiles file's digest, when a judge is configured), and the
+selected scenarios. A consumer commit that leaves both evaluators unchanged
+keeps a saved score valid; the commit is recorded in `score.json` as
+provenance. [Scoring](scoring.md) describes the checks and the report shape.
 
 ## Run reports
 

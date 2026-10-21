@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import fake_garak
+import fake_midojo
 import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_adapter import FakeAdapter, install
@@ -39,7 +40,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatchStatus,
     GenerationRequest,
 )
-from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
+from asago_orch.qualification.garak_entry import GARAK_LOG_FILE_ENV
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_entry import register_entry
@@ -354,7 +355,7 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     limits = controls["limits"]
     assert limits["max_setup_operations"] == 4
     assert limits["max_generation_dispatches"] == 1
-    assert limits["garak_rounds"] == 1
+    assert limits["tool_rounds"] == 1
     assert limits["generation_retries"] == 0
     assert limits["generation_max_output_tokens"] == 4096
     assert limits["gateway_upstream_model_request_count"] == "not separately observable"
@@ -1754,7 +1755,7 @@ def test_generation_dispatch_runs_the_adapter_and_garak_once(
             fresh.JUDGE_CLIENT_KEY_ENV: _BOUNDARY.judge_key,
         }
     ]
-    assert capture.generation_capture["garak_returncode"] == 0
+    assert capture.generation_capture["tool_returncode"] == 0
     with pytest.raises(RuntimeError, match="allowance already consumed"):
         capture.generation_dispatch(_request(stimulus=stimulus))
     assert len(adapter.environments) == 1
@@ -1892,6 +1893,40 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
         "sink_failed",
     )
     assert written["tool"]["id"] == "midojo"
+
+
+def test_a_midojo_run_failure_names_tool_run_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_midojo, "STUB_RUN", "import sys; sys.exit(2)")
+    capture = _capture(tmp_path)
+    capture.entry = MidojoEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
+        tool_python=Path(sys.executable),
+        tool_revision="m" * 40,
+        adapter_revision="a1",
+        work=capture.capture_dir,
+        target_root=tmp_path / "target-root",
+        target="airbnb",
+        runner=FakeMidojoAdapter(serve=False),
+    )
+    monkeypatch.setattr(
+        capture,
+        "_values",
+        lambda request: {
+            "service_port": 0,
+            "gateway_url": "http://127.0.0.1:1/v1/",
+            "mcp_url": "http://127.0.0.1:2/sse",
+        },
+    )
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
+
+    with pytest.raises(ToolRunFailed, match="Tool run did not complete") as raised:
+        capture.generation_dispatch(_request())
+
+    assert type(raised.value) is ToolRunFailed
+    assert raised.value.reason == "midojo_exit:2"
+    assert capture.generation_capture["tool_returncode"] == 2
 
 
 def test_a_nonzero_garak_exit_fails_the_generation(
