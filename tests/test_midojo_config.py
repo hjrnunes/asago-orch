@@ -11,7 +11,7 @@ from test_tool_selection import ADAPT_STAGE, BASE, _load
 
 from asago_orch.config import ConfigError, ToolImage
 from asago_orch.doctor import Finding, check_tool, check_tool_image
-from asago_orch.sandbox_image import check_image_record
+from asago_orch.sandbox_image import check_image_record, write_image_record
 
 REVISION = "082bb496a453e3aad76054371898fe061af1ab2a"
 
@@ -179,10 +179,17 @@ def test_a_malformed_image_block_is_refused(
         _with_image(tmp_path, _image_block(**values))
 
 
-def test_an_image_block_without_a_tag_or_revision_is_refused(tmp_path: Path) -> None:
-    block = f"    image:\n      revision: {IMAGE_REVISION}\n"
-
-    with pytest.raises(ConfigError, match="tag must be a non-empty string"):
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        (f"    image:\n      revision: {IMAGE_REVISION}\n", "tag must be a non-empty"),
+        (f"    image:\n      tag: {IMAGE_TAG}\n", "revision must be a full"),
+    ],
+)
+def test_an_image_block_without_a_tag_or_revision_is_refused(
+    tmp_path: Path, block: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
         _with_image(tmp_path, block)
 
 
@@ -211,7 +218,7 @@ def test_the_committed_config_pins_the_sandbox_image() -> None:
     assert loaded.tools["garak"].image is None
 
 
-def _record(tmp_path: Path, **values: str) -> Path:
+def _record(tmp_path: Path, **values: object) -> Path:
     record = {
         "tag": IMAGE_TAG,
         "image_id": "sha256:" + "e" * 64,
@@ -258,11 +265,15 @@ def test_doctor_only_warns_while_the_image_is_not_built(tmp_path: Path) -> None:
         ({"tag": "asago-mini-agents-sandbox:0000000"}, "has tag"),
         ({"revision": "0" * 40}, "has revision"),
         ({"dockerfile": "Dockerfile"}, "has dockerfile"),
-        ({"image_id": ""}, "lacks image_id"),
+        ({"image_id": ""}, "lacks a non-empty string image_id"),
+        ({"image_id": "  "}, "lacks a non-empty string image_id"),
+        ({"image_id": {"id": "sha256:x"}}, "lacks a non-empty string image_id"),
+        ({"built_at": 20261021}, "lacks a non-empty string built_at"),
+        ({"docker_version": None}, "lacks a non-empty string docker_version"),
     ],
 )
 def test_doctor_warns_when_the_record_does_not_match_the_pin(
-    tmp_path: Path, values: dict[str, str], detail: str
+    tmp_path: Path, values: dict[str, object], detail: str
 ) -> None:
     _record(tmp_path, **values)
 
@@ -272,13 +283,61 @@ def test_doctor_warns_when_the_record_does_not_match_the_pin(
     assert findings[1].kind == "warning" and detail in findings[1].text
 
 
-def test_doctor_warns_on_an_unreadable_record(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        # Past Python's integer digit limit: json raises a plain ValueError.
+        '{"image_id": ' + "1" * 5000 + "}",
+        # Nested past the recursion limit: json raises RecursionError.
+        "[" * 100_000 + "]" * 100_000,
+        "\udcff",
+    ],
+    ids=["malformed", "huge-int", "deep", "bad-utf8"],
+)
+def test_doctor_warns_on_an_unreadable_record(tmp_path: Path, text: str) -> None:
     path = _record(tmp_path)
-    path.write_text("{not json", encoding="utf-8")
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
 
     findings = list(check_tool_image(_imaged(tmp_path)))
 
-    assert findings[1].kind == "warning" and "unreadable record" in findings[1].text
+    assert [f.kind for f in findings] == ["line", "warning"]
+    assert "unreadable record" in findings[1].text
+
+
+def test_doctor_warns_on_a_record_that_is_not_an_object(tmp_path: Path) -> None:
+    path = _record(tmp_path)
+    path.write_text("[]", encoding="utf-8")
+
+    findings = list(check_tool_image(_imaged(tmp_path)))
+
+    assert findings[1].kind == "warning" and "not a JSON object" in findings[1].text
+
+
+def test_write_image_record_replaces_the_record_whole(tmp_path: Path) -> None:
+    path = _record(tmp_path, tag="old")
+    image = _imaged(tmp_path).image
+    assert image is not None
+    record = json.loads(path.read_text(encoding="utf-8")) | {"tag": IMAGE_TAG}
+
+    write_image_record(path, record)
+
+    assert json.loads(path.read_text(encoding="utf-8")) == record
+    assert check_image_record(image, path).built
+    assert sorted(p.name for p in path.parent.iterdir()) == ["image.json"]
+
+
+def test_a_failed_write_keeps_the_old_record_and_leaves_no_temporary_file(
+    tmp_path: Path,
+) -> None:
+    path = _record(tmp_path)
+    before = path.read_text(encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        write_image_record(path, {"tag": object()})  # type: ignore[dict-item]
+
+    assert path.read_text(encoding="utf-8") == before
+    assert sorted(p.name for p in path.parent.iterdir()) == ["image.json"]
 
 
 def test_check_image_record_returns_the_matching_record(tmp_path: Path) -> None:

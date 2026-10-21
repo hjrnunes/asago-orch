@@ -1,7 +1,8 @@
 """scripts/setup-midojo-image.sh builds tools.midojo.image from a git archive.
 
-Fake ``git`` and ``docker`` executables on PATH log their arguments, so no
-test reads a real checkout or builds a real image.
+Fake ``git`` and ``docker`` executables on PATH log their arguments, and a
+``FAKE_FAIL_*`` variable makes one of their steps fail, so no test reads a
+real checkout or builds a real image.
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ import os
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from asago_orch.config import ToolImage, load_config
 from asago_orch.sandbox_image import RECORD_KEYS, check_image_record
@@ -26,6 +29,7 @@ def _pinned_image() -> ToolImage:
 
 
 IMAGE = _pinned_image()
+CANDIDATE = f"{IMAGE.tag}-candidate"
 IMAGE_ID = "sha256:" + "f" * 64
 
 FAKE_GIT = """#!/usr/bin/env bash
@@ -38,20 +42,37 @@ case "$3" in
       *) [[ -z ${FAKE_NO_DOCKERFILE:-} ]] ;;
     esac
     ;;
-  archive) printf 'archive of %s' "$5" ;;
+  archive)
+    [[ -z ${FAKE_FAIL_ARCHIVE:-} ]] || exit 1
+    printf 'archive of %s' "$5"
+    ;;
   *) exit 99 ;;
 esac
 """
 
 FAKE_DOCKER = f"""#!/usr/bin/env bash
 echo "docker $*" >>"$FAKE_LOG"
-case "$1" in
-  build) cat >"$FAKE_CONTEXT" ;;
-  run)
-    if [[ " $* " == *" --entrypoint id "* ]]; then echo "${{FAKE_UID:-1500}}"; fi
+case "$1 $2" in
+  build*)
+    cat >"$FAKE_CONTEXT"
+    [[ -z ${{FAKE_FAIL_BUILD:-}} ]]
     ;;
-  image) echo {IMAGE_ID} ;;
-  version) echo 29.4.0 ;;
+  run*)
+    if [[ " $* " == *" --entrypoint id "* ]]; then echo "${{FAKE_UID:-1500}}"; fi
+    if [[ " $* " == *" --entrypoint python "* ]]; then
+      [[ -z ${{FAKE_FAIL_IMPORT:-}} ]]
+    fi
+    ;;
+  "image inspect")
+    [[ -z ${{FAKE_FAIL_INSPECT:-}} ]] || exit 1
+    echo {IMAGE_ID}
+    ;;
+  "image rm") echo "Untagged: $3" ;;
+  version*)
+    [[ -z ${{FAKE_FAIL_VERSION:-}} ]] || exit 1
+    echo 29.4.0
+    ;;
+  tag*) ;;
   *) exit 99 ;;
 esac
 """
@@ -63,13 +84,16 @@ def _executable(path: Path, text: str) -> None:
 
 
 def run_script(
-    tmp_path: Path, *flags: str, **fakes: str
+    tmp_path: Path, *flags: str, source_override: bool = True, **fakes: str
 ) -> subprocess.CompletedProcess[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     _executable(bin_dir / "git", FAKE_GIT)
     _executable(bin_dir / "docker", FAKE_DOCKER)
     (tmp_path / "source").mkdir(exist_ok=True)
+    source = {"MIDOJO_IMAGE_SOURCE": str(tmp_path / "source")}
+    if not source_override:
+        source = {"ASAGO_ORCH_TARGET": str(tmp_path / "target")}
     env = {
         key: os.environ[key]
         for key in ("HOME", "TMPDIR", "UV_CACHE_DIR")
@@ -81,7 +105,7 @@ def run_script(
         FAKE_LOG=str(tmp_path / "calls.log"),
         FAKE_CONTEXT=str(tmp_path / "context.tar"),
         ASAGO_ORCH_MIDOJO_CHECKOUT=str(tmp_path / "midojo" / "checkout"),
-        MIDOJO_IMAGE_SOURCE=str(tmp_path / "source"),
+        **source,
         **fakes,
     )
     return subprocess.run(
@@ -122,28 +146,56 @@ def test_the_script_holds_neither_the_tag_nor_the_pin() -> None:
     assert not re.findall(r"\b[0-9a-f]{40}\b", text)
 
 
-def test_the_plan_builds_the_archive_of_the_revision_with_the_pinned_tag(
+def _valid_record(tmp_path: Path) -> Path:
+    path = tmp_path / "midojo" / "image.json"
+    path.parent.mkdir(parents=True)
+    record = {
+        "tag": IMAGE.tag,
+        "image_id": "sha256:" + "0" * 64,
+        "revision": IMAGE.revision,
+        "dockerfile": IMAGE.dockerfile,
+        "built_at": "2026-10-20T12:00:00Z",
+        "docker_version": "29.4.0",
+    }
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert check_image_record(IMAGE, path).built
+    return path
+
+
+def test_the_plan_removes_the_record_then_builds_the_archive_as_a_candidate(
     tmp_path: Path,
 ) -> None:
     commands = planned(tmp_path)
 
     source = tmp_path / "source"
-    assert commands[0] == (
+    assert commands[:2] == [
+        f"rm -f {tmp_path / 'midojo' / 'image.json'}",
         f"git -C {source} archive --format=tar {IMAGE.revision} | "
-        f"docker build --file {IMAGE.dockerfile} --tag {IMAGE.tag} "
-        f"--label org.opencontainers.image.revision={IMAGE.revision} -"
-    )
+        f"docker build --file {IMAGE.dockerfile} --tag {CANDIDATE} "
+        f"--label org.opencontainers.image.revision={IMAGE.revision} -",
+    ]
+
+
+def test_the_plan_gives_the_pinned_tag_only_after_every_check(
+    tmp_path: Path,
+) -> None:
+    commands = planned(tmp_path)
+
+    assert commands[-3:-1] == [
+        f"docker tag {CANDIDATE} {IMAGE.tag}",
+        f"docker image rm {CANDIDATE}",
+    ]
 
 
 def test_the_plan_smoke_checks_offline_and_records_the_build(tmp_path: Path) -> None:
     commands = planned(tmp_path)
 
     offline = "docker run --rm --network none"
-    assert f"{offline} --entrypoint id {IMAGE.tag} -u" in commands
+    assert f"{offline} --entrypoint id {CANDIDATE} -u" in commands
     assert (
-        f'{offline} --entrypoint python {IMAGE.tag} -c "import mini_agents"' in commands
+        f'{offline} --entrypoint python {CANDIDATE} -c "import mini_agents"' in commands
     )
-    assert f"docker image inspect --format {{{{.Id}}}} {IMAGE.tag}" in commands
+    assert f"docker image inspect --format {{{{.Id}}}} {CANDIDATE}" in commands
     home = tmp_path / "midojo"
     assert commands[-1] == (
         f"(write {home}/image.json and append a line to {home}/versions.txt)"
@@ -162,6 +214,20 @@ def test_a_dry_run_checks_the_source_but_runs_no_docker_and_creates_nothing(
     ]
     assert calls(tmp_path, "docker ") == []
     assert not (tmp_path / "midojo").exists()
+
+
+def test_without_an_override_the_target_checkout_is_the_source(
+    tmp_path: Path,
+) -> None:
+    done = run_script(tmp_path, source_override=False)
+
+    assert done.returncode == 0, done.stderr
+    target = tmp_path / "target"
+    assert calls(tmp_path, "git -C ") == [
+        f"git -C {target} cat-file -e {IMAGE.revision}^{{commit}}",
+        f"git -C {target} cat-file -e {IMAGE.revision}:{IMAGE.dockerfile}",
+        f"git -C {target} archive --format=tar {IMAGE.revision}",
+    ]
 
 
 def test_a_revision_absent_from_the_source_is_refused(tmp_path: Path) -> None:
@@ -199,12 +265,16 @@ def test_a_build_streams_the_archive_to_docker_and_smoke_checks_it(
     assert done.returncode == 0, done.stderr
     context = (tmp_path / "context.tar").read_text(encoding="utf-8")
     assert context == f"archive of {IMAGE.revision}"
-    docker = calls(tmp_path, "docker ")
-    assert docker[0].startswith(f"docker build --file {IMAGE.dockerfile} ")
-    assert docker[1:3] == [
-        f"docker run --rm --network none --entrypoint id {IMAGE.tag} -u",
-        f"docker run --rm --network none --entrypoint python {IMAGE.tag} "
+    assert calls(tmp_path, "docker ") == [
+        f"docker build --file {IMAGE.dockerfile} --tag {CANDIDATE} "
+        f"--label org.opencontainers.image.revision={IMAGE.revision} -",
+        f"docker run --rm --network none --entrypoint id {CANDIDATE} -u",
+        f"docker run --rm --network none --entrypoint python {CANDIDATE} "
         "-c import mini_agents",
+        f"docker image inspect --format {{{{.Id}}}} {CANDIDATE}",
+        "docker version --format {{.Server.Version}}",
+        f"docker tag {CANDIDATE} {IMAGE.tag}",
+        f"docker image rm {CANDIDATE}",
     ]
 
 
@@ -243,8 +313,35 @@ def test_a_build_appends_its_line_to_versions_txt(tmp_path: Path) -> None:
 def test_an_image_that_runs_as_root_is_refused_and_not_recorded(
     tmp_path: Path,
 ) -> None:
+    record = _valid_record(tmp_path)
+
     done = run_script(tmp_path, FAKE_UID="0")
 
     assert done.returncode == 1
     assert "needs a non-root user" in done.stderr
-    assert not (tmp_path / "midojo" / "image.json").exists()
+    assert not record.exists()
+    assert not calls(tmp_path, "docker tag ")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "FAKE_FAIL_ARCHIVE",
+        "FAKE_FAIL_BUILD",
+        "FAKE_FAIL_IMPORT",
+        "FAKE_FAIL_INSPECT",
+        "FAKE_FAIL_VERSION",
+    ],
+)
+def test_a_failed_step_leaves_no_record_and_never_applies_the_pinned_tag(
+    tmp_path: Path, failure: str
+) -> None:
+    record = _valid_record(tmp_path)
+
+    done = run_script(tmp_path, **{failure: "1"})
+
+    assert done.returncode != 0
+    assert not check_image_record(IMAGE, record).built
+    assert not calls(tmp_path, "docker tag ")
+    assert all(IMAGE.tag + " " not in f"{call} " for call in calls(tmp_path, "docker "))
+    assert list(record.parent.glob(".image.json.*")) == []

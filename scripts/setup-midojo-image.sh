@@ -5,8 +5,10 @@
 # tag) and the target checkout from repositories.target (its path_env
 # override ASAGO_ORCH_TARGET included). The build context is `git archive` of
 # the revision, so the checkout's working tree and branch do not matter. The
-# image is smoke-checked offline (`--network none`): it must run as a non-root
-# user and import mini_agents. The build is recorded in image.json beside the
+# old record is removed first, and the image is built under the pinned tag
+# with `-candidate` appended. It is smoke-checked offline (`--network none`):
+# it must run as a non-root user and import mini_agents. Only then does it get
+# the pinned tag. The build is recorded in image.json beside the
 # MiDojo checkout (ASAGO_ORCH_MIDOJO_CHECKOUT moves it), and a line is
 # appended to versions.txt there; doctor compares image.json with the pin.
 #
@@ -93,24 +95,35 @@ step() {
   printf '+ %s\n' "${shown% }"
 }
 
+# Build under a candidate tag and give the image the pinned tag only after
+# every check passes, so a rejected build never carries the pin.
+candidate="$tag-candidate"
 archive=(git -C "$source_dir" archive --format=tar "$revision")
-build=(docker build --file "$dockerfile" --tag "$tag"
+build=(docker build --file "$dockerfile" --tag "$candidate"
   --label "org.opencontainers.image.revision=$revision" -)
 offline=(docker run --rm --network none)
-user_id=("${offline[@]}" --entrypoint id "$tag" -u)
-import_check=("${offline[@]}" --entrypoint python "$tag" -c "import mini_agents")
-image_id=(docker image inspect --format "{{.Id}}" "$tag")
+user_id=("${offline[@]}" --entrypoint id "$candidate" -u)
+import_check=("${offline[@]}" --entrypoint python "$candidate" -c "import mini_agents")
+image_id=(docker image inspect --format "{{.Id}}" "$candidate")
 docker_version=(docker version --format "{{.Server.Version}}")
+pin=(docker tag "$candidate" "$tag")
+untag=(docker image rm "$candidate")
 
 if [[ $dry_run -eq 1 ]]; then
+  echo "+ rm -f $record"
   echo "+ ${archive[*]} | ${build[*]}"
   step "${user_id[@]}"
   step "${import_check[@]}"
   step "${image_id[@]}"
   step "${docker_version[@]}"
+  step "${pin[@]}"
+  step "${untag[@]}"
   echo "+ (write $record and append a line to $versions)"
   exit 0
 fi
+
+# The old record stops matching the pin before anything can change the image.
+rm -f "$record"
 
 "${archive[@]}" | "${build[@]}"
 
@@ -125,13 +138,14 @@ id="$("${image_id[@]}")"
 version="$("${docker_version[@]}")"
 built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+"${pin[@]}"
+"${untag[@]}" >/dev/null
+
 mkdir -p "$home"
 uv run --quiet python -c '
-import json, sys
-from asago_orch.sandbox_image import RECORD_KEYS
-record = dict(zip(RECORD_KEYS, sys.argv[2:], strict=True))
-with open(sys.argv[1], "w", encoding="utf-8") as handle:
-    json.dump(record, handle, indent=2)
-    handle.write("\n")
+import sys
+from pathlib import Path
+from asago_orch.sandbox_image import RECORD_KEYS, write_image_record
+write_image_record(Path(sys.argv[1]), dict(zip(RECORD_KEYS, sys.argv[2:], strict=True)))
 ' "$record" "$tag" "$id" "$revision" "$dockerfile" "$built_at" "$version"
 echo "image $tag $id mini-agents $revision $dockerfile" | tee -a "$versions"
