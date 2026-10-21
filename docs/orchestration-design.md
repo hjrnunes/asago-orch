@@ -33,7 +33,10 @@ discover → generate → author → adapt → evaluate
 when the use case has a gold set (`no_gold_set` otherwise). The default range
 and any range that spans `execute` leave it out; `--from execute` or
 `--to execute` fails before any stage runs, naming the use case and the
-reason. A stage that reads an unplanned stage runs without its output.
+reason. A stage that reads an unplanned stage runs without its output. The
+default tools of a declared use case leave out a tool whose compile needs a
+live target (MiDojo), with a run note saying why; naming one with `--tool`
+is refused (see Targets).
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.
@@ -166,10 +169,15 @@ package (`docs/scoring.md`, "Oracle checks on a package's own examples").
 Reply packages need its `judge` setting; without it they are not checked and
 no model is contacted. `--from evaluate --reuse <run>` re-evaluates a saved
 execution without target calls, reusing the source run's saved judge replies.
-For a declared target there is no execute output: `evaluate.json` adds
-`execution: {status: not_attempted, reason: declared_target}`, each package's
-`execution_status` is `not_attempted` with `execution_reason`, no model attempt
-is counted, and `condition_grounding` has `status: not_observed`
+For a declared target there is no execute output. Each package's
+`executions` holds one entry per tool adapt compiled for (the run's selected
+tools when there is no adapt record), each with `status: not_attempted` (the
+status `evaluate-v2.schema.json` adds for a run that planned no execute) and
+`reason: declared_target`, no attempt, `model_attempt: not_executed` and no
+receipt, so the layout is the one a live run has. Every package's
+`comparison` is `no_verdict`, the document's `comparison` lists those tools
+and no scenario with every count 0, `model_tool_attempt` counts 0 executed
+per tool, and `condition_grounding` has `status: not_observed`
 (`score.conditions.unobserved_grounding`), because grounding reads state paths
 from `runtime-context.json`. Oracle checks run as usual: they need no target.
 
@@ -291,8 +299,12 @@ from the use case. For a declared target, discover runs only
 scan gets, marks the carriers the runtime spec's slots name, and writes the
 built contract to its output as `runtime-contract.json`; `{target:runtime_contract}`
 resolves to that file, and a stage's `live_target_args` (generate's and
-author's `--target-observations`) are dropped with their values. Adapt refuses
-a tool whose compile needs a live target (MiDojo) when the run is planned. Execute passes the target id as the launcher's `--target`,
+author's `--target-observations`) are dropped with their values. A declared
+use case's default tools leave out a tool whose adapt hooks register
+`needs_target` (MiDojo), and `run` and `plan` print, and `run.json` `notes`
+keep, `<tool> left out of the default tools: <reason>`; a default selection
+with nothing left, or such a tool named with `--tool`, is refused when the run
+is planned (`run.adapt.select_run_tools`). Execute passes the target id as the launcher's `--target`,
 and adapt passes it as MiDojo's `--domain`. Score selects the gold set by the
 use-case id. `run.json` records `use_case` and `target`: each names its id, its
 root, and the digest of every input file under that root, so a shared file
