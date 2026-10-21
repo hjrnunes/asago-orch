@@ -45,7 +45,7 @@ from asago_orch.runtime_contract import (
     runtime_contract_violation,
 )
 from asago_orch.tools_list import HINTS as _HINTS
-from asago_orch.tools_list import ToolsListError, read_tools_list
+from asago_orch.tools_list import ToolsListError, read_tools_list, tool_identity
 
 TOOLS_LIST_FILE = "tools-list.json"
 RUNTIME_SPEC_FILE = "runtime-spec.yaml"
@@ -231,6 +231,8 @@ def _spec_operations(raw: Any, spec_path: Path) -> dict[str, str]:
                 raise DeclaredTargetError(
                     f"{spec_path}: operations.{kind} must list tool names"
                 )
+            # Tools are named in NFC form, as the scanner names them.
+            name = tool_identity(name)
             if name in listed:
                 raise DeclaredTargetError(
                     f"{spec_path}: operations lists '{name}' twice"
@@ -270,7 +272,8 @@ def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, A
             raise DeclaredTargetError(
                 f"{path}: {where}.{key} must be a non-empty string"
             )
-    if slot["carrier_operation"] not in tools:
+    carrier = tool_identity(slot["carrier_operation"])
+    if carrier not in tools:
         raise DeclaredTargetError(
             f"{path}: {where}.carrier_operation '{slot['carrier_operation']}' "
             "is not a tool tools-list.json names"
@@ -292,7 +295,7 @@ def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, A
     _check_unique(records, path, f"{where} record")
     return {
         "id": slot["id"],
-        "carrier_operation": slot["carrier_operation"],
+        "carrier_operation": carrier,
         "field": slot["field"],
         "controller": slot["controller"],
         "content_kind": slot["content_kind"],

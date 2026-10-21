@@ -158,6 +158,31 @@ def test_an_agent_planned_with_no_tools_loads_and_builds_its_contract(
     assert runtime_contract_violation(contract) is None
 
 
+def test_tool_names_and_spec_references_are_compared_and_kept_in_nfc(
+    tmp_path: Path,
+) -> None:
+    nfc, nfd = "recherche_\u00e9", "recherche_e\u0301"
+    assert nfc != nfd
+    data = _data(tmp_path)
+    # The tools list spells search_kb in NFD; the spec names it in both forms.
+    _edit_tools(data, lambda tools: _tool("search_kb")(tools).update(name=nfd))
+
+    def spec(document: dict[str, Any]) -> None:
+        document["operations"]["read_only"] = [nfd]
+        document["seed_slots"][1]["carrier_operation"] = nfc
+
+    _edit_spec(data, spec)
+
+    declared = _load(data).target.declared
+    assert declared is not None
+    # The scanner's profile names the tool in NFC, and so does everything here.
+    assert declared.tools[2] == nfc
+    assert nfc in declared.read_only_operations
+    assert nfd not in declared.read_only_operations
+    assert declared.runtime_contract["seed_slots"][1]["carrier_operation"] == nfc
+    assert declared.carrier_operations == {"get_ticket", nfc}
+
+
 def test_a_tools_list_of_pages_loads(tmp_path: Path) -> None:
     data = _data(tmp_path)
     path = data / "targets" / DECLARED / "tools-list.json"
