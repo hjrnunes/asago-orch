@@ -242,6 +242,7 @@ def _stages(
             "owner": "orch",
             "mode": "in_process",
             "reads": ["discover", "generate", "author", "execute"],
+            "settings": {"gold_sets": {TARGET: {}}},
         },
     ]
 
