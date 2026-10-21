@@ -135,19 +135,22 @@ def turns_evidence(
     transport: Mapping[str, Any],
     planned: int,
     attempt: int = 0,
+    recover_failed_turn: bool = False,
 ) -> dict[str, Any]:
     """Return the evidence of a completed sequential run.
 
     The evidence is attempt ``attempt``'s (the first by default); a receipt of
     more than one attempt also reports ``attempt_count`` and every attempt.
     Raise ``TurnFailed`` (from ``frozen_runtime``) with the turns sent when a
-    turn failed, even when the receipt holds no attempt, and ``ToolRunFailed``
-    when it holds none for another reason.
+    turn failed, and ``ToolRunFailed`` when the receipt holds no attempt. With
+    ``recover_failed_turn`` (MiDojo's receipts), a receipt that names a failed
+    turn but holds no attempt raises ``TurnFailed`` too.
     """
 
     record = _attempt(document, attempt)
     if record is None:
-        _raise_unread_turn_failure(document, stimulus)
+        if recover_failed_turn:
+            _raise_unread_turn_failure(document, stimulus)
         raise ToolRunFailed(_text(document.get("incomplete_reason")), None)
     turns = _turn_records(record, document)
     _require_planned_turns(record, document, turns, planned)

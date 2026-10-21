@@ -958,6 +958,9 @@ class _LiveRunCapture:
                     request.stimulus,
                     transport=transport,
                     planned=self.route.max_generations,
+                    # Only MiDojo names a failed turn in a receipt without an
+                    # attempt; every other tool keeps its own failure.
+                    recover_failed_turn=(self.entry.identity.tool_id == MIDOJO_TOOL_ID),
                 )
                 if self.route.stimulus_mode == SEQUENTIAL_MODE
                 else generation_evidence(
