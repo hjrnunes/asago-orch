@@ -605,6 +605,21 @@ def test_a_use_case_must_name_a_target_that_loads(tmp_path: Path) -> None:
         _load_use_case(tmp_path, _use_case_document(target="absent"))
 
 
+def test_a_live_target_manifest_that_is_not_utf8_names_the_file(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "demo"
+    target.mkdir()
+    (target / "target.yaml").write_bytes(b"schema_version: target-v2\nkind: \xff\n")
+
+    with pytest.raises(ConfigError) as error:
+        Target.load(tmp_path, "demo")
+
+    assert str(error.value).startswith(
+        f"target 'demo' ({(target / 'target.yaml').resolve()}) is not valid UTF-8 text"
+    )
+
+
 def test_a_use_case_manifest_must_name_its_own_id(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="manifest use_case does not match its id"):
         _load_use_case(tmp_path, _use_case_document(use_case="other"))

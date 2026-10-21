@@ -244,7 +244,9 @@ def _read_spec(path: Path) -> dict[str, Any]:
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise DeclaredTargetError(f"{path} is missing") from None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except UnicodeDecodeError as exc:
+        raise DeclaredTargetError(f"{path}: not valid UTF-8 text: {exc}") from None
+    except (OSError, yaml.YAMLError) as exc:
         raise DeclaredTargetError(f"{path}: cannot read YAML: {exc}") from None
     spec = _as_mapping(document, path, "the document")
     if spec.get("schema_version") != RUNTIME_SPEC_VERSION:
@@ -329,7 +331,9 @@ def _limits(raw: Any, path: Path) -> dict[str, int] | None:
 def _read_base(path: Path) -> dict[str, Any]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except UnicodeDecodeError as exc:
+        raise DeclaredTargetError(f"{path}: not valid UTF-8 text: {exc}") from None
+    except (OSError, json.JSONDecodeError) as exc:
         raise DeclaredTargetError(
             f"cannot read the shared runtime contract {path}: {exc}"
         ) from None

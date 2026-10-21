@@ -479,6 +479,27 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         ),
         "discovery.authorization_scope_id must be a non-empty string",
     ),
+    "target.yaml that is not UTF-8": (
+        "target.yaml",
+        lambda data: (data / "targets" / DECLARED / "target.yaml").write_bytes(
+            b"schema_version: target-v2\nkind: \xff\n"
+        ),
+        "is not valid UTF-8 text",
+    ),
+    "runtime spec that is not UTF-8": (
+        "runtime-spec.yaml",
+        lambda data: (data / "targets" / DECLARED / "runtime-spec.yaml").write_bytes(
+            b"schema_version: declared-runtime-v1\n# \xff\n"
+        ),
+        "not valid UTF-8 text",
+    ),
+    "tools list that is not UTF-8": (
+        "tools-list.json",
+        lambda data: (data / "targets" / DECLARED / "tools-list.json").write_bytes(
+            b'{"tools": ["\xff"]}'
+        ),
+        "not valid UTF-8 text",
+    ),
     "target.yaml that is not YAML": (
         "target.yaml",
         lambda data: (data / "targets" / DECLARED / "target.yaml").write_text(
@@ -530,6 +551,28 @@ def test_a_malformed_declared_target_fails_at_load_naming_file_and_problem(
     assert message.startswith(f"use case '{DECLARED}': target '{DECLARED}'")
     assert str((data / "targets" / DECLARED).resolve() / name) in message
     assert problem in message
+
+
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [
+        (b'{"limits": "\xff"}', "not valid UTF-8 text"),
+        (b"{", "cannot read the shared runtime contract"),
+    ],
+    ids=["not UTF-8", "not JSON"],
+)
+def test_an_unreadable_shared_base_fails_at_load_naming_it(
+    tmp_path: Path, content: bytes, problem: str
+) -> None:
+    data = _data(tmp_path)
+    base = data / "targets" / "shared" / "runtime-contract.json"
+    base.write_bytes(content)
+
+    with pytest.raises(ConfigError) as error:
+        _load(data)
+
+    assert str(base.resolve()) in str(error.value)
+    assert problem in str(error.value)
 
 
 def test_a_declared_target_never_takes_a_live_targets_allowlisted_id(
