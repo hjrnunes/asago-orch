@@ -430,9 +430,15 @@ def check_tool(tool: Tool) -> tuple[str, str | None, str | None]:
 
 
 def _missing_tool_parts(tool: Tool) -> list[str]:
-    """Return what the tool names and lacks; an interpreter is optional."""
+    """Return what the tool names and lacks; an interpreter is optional.
+
+    A tool that names neither an interpreter nor a checkout has nothing to
+    run with; execute needs the checkout, so that is what it lacks.
+    """
 
     missing = []
+    if tool.interpreter is None and tool.checkout is None:
+        missing.append("checkout (not configured)")
     if tool.interpreter is not None and not tool.interpreter.is_file():
         missing.append(f"interpreter {tool.interpreter}")
     if tool.checkout is not None and not tool.checkout.is_dir():
