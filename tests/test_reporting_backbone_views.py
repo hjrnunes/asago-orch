@@ -188,7 +188,7 @@ def _results(
         }
     return RunResults(
         run_id="run-1",
-        tool="garak",
+        tools=("garak",),
         scenarios={sid: _result(outcome) for sid, outcome in outcomes.items()},
         twin_run=None if twin is None else "run-1-twin",
         twin=twin,

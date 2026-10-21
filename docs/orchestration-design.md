@@ -558,15 +558,15 @@ capability gaps, and executions.
   report show the recovery counts from the results file and link to
   `score.html` when the run has one.
 
-`results.json` has schema `asago-orch-report-results-v1`, written with sorted
-keys:
+`results.json` has schema `asago-orch-report-results-v2`, written with sorted
+keys. A version 1 file (one row per scenario, from one tool) still loads, as a
+run of that tool:
 
 | Key | Content |
 | --- | --- |
-| `schema`, `run_id`, `target`, `tool` | Identity. `tool` joins several tools in recorded order. |
-| `scenarios` | One entry per package `execute` left a receipt for, read from the first tool, in the execute stage's order, that executed it (until results v2 carries every tool): `execution_status`, `detector_outcome`, `violation_class`, `judge_verdict`, `attempt_count`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, `tool` (the id of the tool the execution receipt names, `null` when it names none; the engineering funnels count a scenario as executed only under that tool), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. |
-| `comparison` | Per scenario, the tools' `agreement` and each tool's `outcome`, `reason` (a capability gap's or a failure's), `attempt_count`, and `stimulus_digest`, from `comparison.json` or computed from the per-tool result records. The reports do not read it yet. |
-| `twin` | `null`, or `{twin_run, pairs}` with the pairing cell, reasons, and the twin's outcome, violation class, and execution status per scenario (its first tool's pair). |
+| `schema`, `run_id`, `target`, `tools` | Identity. `tools` lists the tools the run selected in recorded order, then any more that ran. |
+| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, from `comparison.json` or computed from the per-tool result records) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its capture is incomplete), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status`, `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports still render one tool, the first that executed, from it, and count only scenarios some tool executed as executed. |
+| `twin` | `null`, or `{twin_run, pairs}` where each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
 
 `asago-orch run` writes `runs/<run-id>/report/` (`summary.html`,

@@ -296,7 +296,8 @@ def test_report_run_with_a_twin_run_adds_pairs_to_results(
     results = json.loads((tmp_path / "out" / "results.json").read_text())
     assert results["twin"]["twin_run"] == "twin-1"
     assert set(results["twin"]["pairs"]) == {"SCN-001"}
-    assert results["twin"]["pairs"]["SCN-001"]["cell"] == "twin_only"
+    (pair,) = results["twin"]["pairs"]["SCN-001"].values()
+    assert pair["cell"] == "twin_only"
     assert (tmp_path / "out" / "summary.html").is_file()
 
 

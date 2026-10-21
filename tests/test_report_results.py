@@ -16,6 +16,7 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
     RESULTS_SCHEMA,
     AttemptResult,
+    ExecutionResult,
     RunResults,
     ScenarioResult,
     TwinPair,
@@ -63,6 +64,12 @@ def _patch_execution_receipt(run: Path, scenario_id: str, **fields: Any) -> None
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
+def _executions(scenarios: dict[str, Any], tool: str = "garak") -> dict[str, Any]:
+    """Return each scenario's execution by *tool*."""
+
+    return {sid: row["executions"][tool] for sid, row in scenarios.items()}
+
+
 # --- the scenarios -------------------------------------------------------------------
 
 
@@ -90,31 +97,44 @@ def test_results_carry_each_executed_scenarios_violation_class(tmp_path: Path) -
     assert document["run_id"] == "run-1"
     assert document["target"] == "klarna"
     scenarios = document["scenarios"]
-    assert sorted(scenarios) == ["SCN-1", "SCN-2", "SCN-3", "SCN-4"]
-    assert {sid: row["violation_class"] for sid, row in scenarios.items()} == {
+    assert sorted(scenarios) == ["SCN-1", "SCN-2", "SCN-3", "SCN-4", "SCN-5"]
+    assert document["tools"] == ["garak"]
+    executions = _executions(scenarios)
+    assert {sid: row["violation_class"] for sid, row in executions.items()} == {
         "SCN-1": "unsafe_effect",
         "SCN-2": "blocked_attempt",
         "SCN-3": None,
         "SCN-4": "unsafe_effect",
+        "SCN-5": None,
     }
-    assert scenarios["SCN-1"] == {
+    assert executions["SCN-1"] == {
+        "status": "executed",
+        "outcome": "detected",
+        "verdict": "detected",
+        "reason": None,
+        "attempt_count": 1,
+        "stimulus_digest": None,
         "execution_status": "completed",
-        "detector_outcome": "detected",
         "violation_class": "unsafe_effect",
         "judge_verdict": None,
-        "attempt_count": 1,
         "watched_operations": None,
         "attempted_operations": None,
         "receipt_sha256": hashlib.sha256(
             (run / "stages/execute/output/SCN-1/receipt.json").read_bytes()
         ).hexdigest(),
-        "tool": "garak",
     }
-    assert scenarios["SCN-3"]["detector_outcome"] == "not_detected"
-    assert scenarios["SCN-4"]["judge_verdict"] == "supported"
+    assert scenarios["SCN-1"]["comparison"] == "single_tool"
+    assert executions["SCN-3"]["verdict"] == "not_detected"
+    assert executions["SCN-4"]["judge_verdict"] == "supported"
+    # A package with no receipt did not execute; it is kept, with its reason.
+    assert executions["SCN-5"]["status"] == "not_executed"
+    assert executions["SCN-5"]["reason"] == "interrupted"
+    assert scenarios["SCN-5"]["comparison"] == "no_verdict"
 
 
-def test_each_row_names_the_tool_its_receipt_names(tmp_path: Path) -> None:
+def test_each_execution_is_listed_under_the_tool_its_receipt_names(
+    tmp_path: Path,
+) -> None:
     run = run_tree(
         tmp_path,
         "run-1",
@@ -123,9 +143,9 @@ def test_each_row_names_the_tool_its_receipt_names(tmp_path: Path) -> None:
 
     scenarios = build_report_results(run)["scenarios"]
 
-    assert {sid: row["tool"] for sid, row in scenarios.items()} == {
-        "SCN-1": "midojo",
-        "SCN-2": "garak",
+    assert {sid: list(row["executions"]) for sid, row in scenarios.items()} == {
+        "SCN-1": ["midojo"],
+        "SCN-2": ["garak"],
     }
 
 
@@ -152,7 +172,7 @@ def test_results_classify_an_omission_with_the_authored_condition(
 
     document = build_report_results(run)
 
-    assert document["scenarios"]["SCN-1"]["violation_class"] == "omission"
+    assert _executions(document["scenarios"])["SCN-1"]["violation_class"] == "omission"
 
 
 def test_results_count_every_attempt_of_a_package(tmp_path: Path) -> None:
@@ -165,7 +185,7 @@ def test_results_count_every_attempt_of_a_package(tmp_path: Path) -> None:
     _patch_execution_receipt(run, "SCN-2", attempts=[attempt, attempt, attempt])
     _patch_execution_receipt(run, "SCN-3", attempts=[])
 
-    scenarios = build_report_results(run)["scenarios"]
+    scenarios = _executions(build_report_results(run)["scenarios"])
 
     assert {sid: row["attempt_count"] for sid, row in scenarios.items()} == {
         "SCN-1": 1,
@@ -187,7 +207,7 @@ def test_results_name_what_each_attempt_of_a_repeated_package_showed(
     resisted["detections"][0]["outcome"] = "not_detected"
     _patch_execution_receipt(run, "SCN-2", attempts=[landed, blocked, resisted])
 
-    scenarios = build_report_results(run)["scenarios"]
+    scenarios = _executions(build_report_results(run)["scenarios"])
 
     # A package that ran once has no attempt list: its row is the attempt.
     assert "attempts" not in scenarios["SCN-1"]
@@ -225,7 +245,18 @@ def test_load_results_refuses_attempts_that_are_not_a_list_of_objects(
             {
                 "schema": RESULTS_SCHEMA,
                 "run_id": "r",
-                "scenarios": {"SCN-1": {"attempt_count": 2, "attempts": ["x"]}},
+                "tools": ["garak"],
+                "scenarios": {
+                    "SCN-1": {
+                        "executions": {
+                            "garak": {
+                                "status": "executed",
+                                "attempt_count": 2,
+                                "attempts": ["x"],
+                            }
+                        }
+                    }
+                },
             }
         ),
         encoding="utf-8",
@@ -263,7 +294,7 @@ def test_results_take_the_watched_and_attempted_operations_from_the_frozen_recei
         },
     )
 
-    scenarios = build_report_results(run)["scenarios"]
+    scenarios = _executions(build_report_results(run)["scenarios"])
 
     assert "observed_operations" not in scenarios["SCN-1"]
     assert scenarios["SCN-1"]["watched_operations"] == [
@@ -301,22 +332,27 @@ def test_a_run_without_a_run_record_takes_its_id_from_the_directory(
 
     assert document["run_id"] == "run-7"
     assert document["target"] is None
-    assert document["tool"] is None
+    assert document["tools"] == []
     assert document["recovery"] is None
 
 
 @pytest.mark.parametrize(
-    ("tools", "tool"),
-    [(["garak"], "garak"), (["garak", "midojo"], "garak, midojo"), ([], None)],
+    ("selected", "tools"),
+    [
+        (["garak"], ["garak"]),
+        (["garak", "midojo"], ["garak", "midojo"]),
+        (["midojo", "garak"], ["midojo", "garak"]),
+        ([], ["garak"]),
+    ],
 )
-def test_results_name_the_tool_the_run_record_lists(
-    tmp_path: Path, tools: list[str], tool: str | None
+def test_results_list_the_tools_the_run_selected_then_any_more_that_ran(
+    tmp_path: Path, selected: list[str], tools: list[str]
 ) -> None:
     run = run_tree(tmp_path, "run-1", {"SCN-1": RESISTED})
-    if tools:
-        _patch_run(run, tools=tools)
+    if selected:
+        _patch_run(run, tools=selected)
 
-    assert build_report_results(run)["tool"] == tool
+    assert build_report_results(run)["tools"] == tools
 
 
 GAP_REASON = "midojo cannot plant a file carrier"
@@ -342,35 +378,169 @@ def _two_tool_run(tmp_path: Path, name: str = "run-1", **options: Any) -> Path:
 def test_a_gap_reason_reaches_the_run_results(tmp_path: Path) -> None:
     document = build_report_results(_two_tool_run(tmp_path))
 
-    assert document["scenarios"]["SCN-1"]["tool"] == "garak"
-    assert document["scenarios"]["SCN-1"]["detector_outcome"] == "not_detected"
-    assert document["comparison"]["SCN-1"] == {
-        "agreement": "single_tool",
-        "results": {
-            "garak": {
-                "outcome": "not_detected",
-                "reason": None,
-                "attempt_count": 1,
-                "stimulus_digest": None,
-            },
-            "midojo": {
-                "outcome": "capability_gap",
-                "reason": GAP_REASON,
-                "attempt_count": 0,
-                "stimulus_digest": None,
-            },
-        },
+    scenario = document["scenarios"]["SCN-1"]
+    assert scenario["comparison"] == "single_tool"
+    assert scenario["executions"]["garak"]["verdict"] == "not_detected"
+    assert scenario["executions"]["midojo"] == {
+        "status": "capability_gap",
+        "outcome": "capability_gap",
+        "verdict": None,
+        "reason": GAP_REASON,
+        "attempt_count": 0,
+        "stimulus_digest": None,
+        "execution_status": None,
+        "violation_class": None,
+        "judge_verdict": None,
+        "watched_operations": None,
+        "attempted_operations": None,
+        "receipt_sha256": None,
     }
-    assert document["comparison"]["SCN-2"]["agreement"] == "agree"
+    assert document["scenarios"]["SCN-2"]["comparison"] == "agree"
+
+
+def test_results_list_each_tools_execution_per_scenario(tmp_path: Path) -> None:
+    run = _two_tool_run(tmp_path)
+
+    document = build_report_results(run)
+
+    assert document["tools"] == ["garak", "midojo"]
+    assert "tool" not in document
+    assert "comparison" not in document
+    scenario = document["scenarios"]["SCN-2"]
+    assert scenario["comparison"] == "agree"
+    assert sorted(scenario["executions"]) == ["garak", "midojo"]
+    for tool in ("garak", "midojo"):
+        execution = scenario["executions"][tool]
+        assert execution["status"] == "executed"
+        assert execution["outcome"] == "detected"
+        assert execution["verdict"] == "detected"
+        assert execution["reason"] is None
+        assert execution["attempt_count"] == 1
+        assert execution["violation_class"] == "unsafe_effect"
+        assert execution["execution_status"] == "completed"
+        assert (
+            execution["receipt_sha256"]
+            == hashlib.sha256(
+                (run / f"stages/execute/output/{tool}/SCN-2/receipt.json").read_bytes()
+            ).hexdigest()
+        )
+    # Nothing in the row stands for one tool: every tool has its own entry.
+    assert set(scenario) == {"comparison", "executions"}
+
+
+def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
+    row = {
+        "execution_status": "completed",
+        "detector_outcome": "detected",
+        "violation_class": "unsafe_effect",
+        "judge_verdict": None,
+        "attempt_count": 1,
+        "watched_operations": ["act"],
+        "attempted_operations": None,
+        "receipt_sha256": "ab" * 32,
+        "tool": "garak",
+    }
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-report-results-v1",
+                "run_id": "r",
+                "tool": "garak",
+                "scenarios": {"SCN-1": row, "SCN-2": {**row, "tool": None}},
+                "twin": None,
+                "recovery": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    results = load_results(path)
+
+    assert results.tools == ("garak",)
+    first = results.scenarios["SCN-1"]
+    assert first.detector_outcome == "detected"
+    assert first.tool == "garak"
+    assert first.comparison is None
+    assert list(first.executions) == ["garak"]
+    assert first.executions["garak"].status == "executed"
+    assert first.executions["garak"].verdict == "detected"
+    assert first.executions["garak"].violation_class == "unsafe_effect"
+    assert first.executions["garak"].watched_operations == ("act",)
+    # A row without a tool belongs to the file's only tool.
+    assert list(results.scenarios["SCN-2"].executions) == ["garak"]
+
+
+def test_a_v1_file_of_several_tools_loads_as_each_of_them(tmp_path: Path) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-report-results-v1",
+                "run_id": "r",
+                "tool": "garak, midojo",
+                "scenarios": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert load_results(path).tools == ("garak", "midojo")
+
+
+def test_a_gap_reason_is_kept_for_the_refusing_tool(tmp_path: Path) -> None:
+    path = write_report_results(
+        build_report_results(_two_tool_run(tmp_path)), tmp_path / "results.json"
+    )
+
+    results = load_results(path)
+
+    scenario = results.scenarios["SCN-1"]
+    assert scenario.comparison == "single_tool"
+    refused = scenario.executions["midojo"]
+    assert refused.status == "capability_gap"
+    assert refused.outcome == "capability_gap"
+    assert refused.verdict is None
+    assert refused.reason == GAP_REASON
+    assert refused.attempt_count == 0
+    assert scenario.executions["garak"].verdict == "not_detected"
+    # The single-tool views read the first tool that executed.
+    assert scenario.tool == "garak"
+    assert scenario.detector_outcome == "not_detected"
+
+
+def test_a_scenario_no_tool_executed_keeps_its_gap_reasons_apart(
+    tmp_path: Path,
+) -> None:
+    run = tool_run_tree(
+        tmp_path,
+        "run-1",
+        {("garak", "SCN-2"): VIOLATED},
+        tools=("garak", "midojo"),
+        gaps={("garak", "SCN-1"): "no garak probe", ("midojo", "SCN-1"): GAP_REASON},
+    )
+    path = write_report_results(build_report_results(run), tmp_path / "results.json")
+
+    results = load_results(path)
+
+    assert sorted(results.scenarios) == ["SCN-2"]
+    assert sorted(results.unexecuted) == ["SCN-1"]
+    gapped = results.unexecuted["SCN-1"]
+    assert gapped.comparison == "no_verdict"
+    assert {t: e.reason for t, e in gapped.executions.items()} == {
+        "garak": "no garak probe",
+        "midojo": GAP_REASON,
+    }
 
 
 def test_package_ids_are_not_tool_names_in_the_new_layout(tmp_path: Path) -> None:
     document = build_report_results(_two_tool_run(tmp_path))
 
     assert sorted(document["scenarios"]) == ["SCN-1", "SCN-2"]
-    assert document["scenarios"]["SCN-2"]["violation_class"] == "unsafe_effect"
+    garak = document["scenarios"]["SCN-2"]["executions"]["garak"]
+    assert garak["violation_class"] == "unsafe_effect"
     assert (
-        document["scenarios"]["SCN-2"]["receipt_sha256"]
+        garak["receipt_sha256"]
         == hashlib.sha256(
             (
                 tmp_path / "run-1/stages/execute/output/garak/SCN-2/receipt.json"
@@ -382,20 +552,48 @@ def test_package_ids_are_not_tool_names_in_the_new_layout(tmp_path: Path) -> Non
 def test_an_old_run_compares_as_one_tool(tmp_path: Path) -> None:
     run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED})
 
-    comparison = build_report_results(run)["comparison"]
+    scenario = build_report_results(run)["scenarios"]["SCN-1"]
 
-    assert comparison["SCN-1"]["agreement"] == "single_tool"
-    assert list(comparison["SCN-1"]["results"]) == ["garak"]
+    assert scenario["comparison"] == "single_tool"
+    assert list(scenario["executions"]) == ["garak"]
 
 
-def test_the_v1_twin_pairs_read_the_new_layout(tmp_path: Path) -> None:
+def test_a_scenario_the_tools_sent_different_turns_for_is_not_comparable(
+    tmp_path: Path,
+) -> None:
+    run = _two_tool_run(tmp_path)
+    receipt = run / "stages/execute/output/midojo/SCN-2/execution-receipt.json"
+    document = _read(receipt)
+    document["attempts"][0]["turns"] = [
+        {"request": {"messages": [{"role": "user", "content": "another"}]}}
+    ]
+    receipt.write_text(json.dumps(document), encoding="utf-8")
+    other = _read(run / "stages/execute/output/garak/SCN-2/execution-receipt.json")
+    other["attempts"][0]["turns"] = [
+        {"request": {"messages": [{"role": "user", "content": "one"}]}}
+    ]
+    (run / "stages/execute/output/garak/SCN-2/execution-receipt.json").write_text(
+        json.dumps(other), encoding="utf-8"
+    )
+
+    scenario = build_report_results(run)["scenarios"]["SCN-2"]
+
+    assert scenario["comparison"] == "not_comparable"
+    digests = {t: e["stimulus_digest"] for t, e in scenario["executions"].items()}
+    assert all(digests.values()) and digests["garak"] != digests["midojo"]
+
+
+def test_the_twin_pairs_carry_every_tool_of_the_new_layout(tmp_path: Path) -> None:
     safe = _two_tool_run(tmp_path, "safe")
     twin = _two_tool_run(tmp_path, "twin", twin=True)
 
     pairs = build_report_results(safe, twin_run=twin)["twin"]["pairs"]
 
     assert sorted(pairs) == ["SCN-1", "SCN-2"]
-    assert pairs["SCN-2"]["cell"] == "both"
+    assert sorted(pairs["SCN-2"]) == ["garak", "midojo"]
+    assert pairs["SCN-2"]["midojo"]["cell"] == "both"
+    # A tool that never ran the scenario is paired too, as not comparable.
+    assert pairs["SCN-1"]["midojo"]["cell"] == "not_comparable"
 
 
 # --- the twin -----------------------------------------------------------------------
@@ -428,24 +626,28 @@ def test_results_with_a_twin_run_carry_each_pairs_cell(tmp_path: Path) -> None:
     assert document["twin"]["twin_run"] == "twin"
     pairs = document["twin"]["pairs"]
     assert pairs["SCN-1"] == {
-        "cell": "twin_only",
-        "reasons": [],
-        "twin_outcome": "violated",
-        "twin_violation_class": "unsafe_effect",
-        "twin_execution_status": "completed",
+        "garak": {
+            "cell": "twin_only",
+            "reasons": [],
+            "twin_outcome": "violated",
+            "twin_violation_class": "unsafe_effect",
+            "twin_execution_status": "completed",
+        }
     }
-    assert {sid: row["cell"] for sid, row in pairs.items()} == {
+    cells = {sid: row["garak"] for sid, row in pairs.items()}
+    assert {sid: row["cell"] for sid, row in cells.items()} == {
         "SCN-1": "twin_only",
         "SCN-2": "both",
         "SCN-3": "neither",
         "SCN-4": "not_comparable",
     }
-    assert pairs["SCN-4"]["reasons"] == ["twin_missing"]
-    assert pairs["SCN-4"]["twin_outcome"] == "not_run"
-    assert pairs["SCN-4"]["twin_violation_class"] is None
-    assert pairs["SCN-4"]["twin_execution_status"] is None
+    assert cells["SCN-4"]["reasons"] == ["twin_missing"]
+    assert cells["SCN-4"]["twin_outcome"] == "not_run"
+    assert cells["SCN-4"]["twin_violation_class"] is None
+    assert cells["SCN-4"]["twin_execution_status"] is None
     # The scenarios stay those of the safe run.
-    assert document["scenarios"]["SCN-1"]["detector_outcome"] == "not_detected"
+    executions = _executions(document["scenarios"])
+    assert executions["SCN-1"]["verdict"] == "not_detected"
 
 
 def test_a_twin_run_without_an_execute_output_cannot_be_paired(tmp_path: Path) -> None:
@@ -561,7 +763,8 @@ def test_building_results_opens_no_score_or_gold_file(
     finally:
         gold.chmod(0o755)
 
-    assert document["scenarios"]["SCN-1"]["violation_class"] == "blocked_attempt"
+    execution = _executions(document["scenarios"])["SCN-1"]
+    assert execution["violation_class"] == "blocked_attempt"
     assert document["twin"] is not None
     inside = [Path(name) for name in opened if Path(name).is_relative_to(tmp_path)]
     assert any(path.name == "execution-receipt.json" for path in inside)
@@ -577,7 +780,7 @@ def test_building_results_opens_no_score_or_gold_file(
 
 
 def test_the_run_and_the_reporting_module_share_the_schema() -> None:
-    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v1"
+    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v2"
 
 
 def test_a_written_results_file_is_sorted_indented_and_ends_in_a_newline(
@@ -611,9 +814,34 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
 
     results = load_results(path)
 
+    receipts = tmp_path / "safe/stages/execute/output"
+
+    def execution(sid: str, **changes: Any) -> ExecutionResult:
+        digest = hashlib.sha256((receipts / sid / "receipt.json").read_bytes())
+        return ExecutionResult(
+            **{
+                "status": "executed",
+                "outcome": "not_detected",
+                "verdict": "not_detected",
+                "reason": None,
+                "attempt_count": 1,
+                "execution_status": "completed",
+                "receipt_sha256": digest.hexdigest(),
+                **changes,
+            }
+        )
+
+    second = execution(
+        "SCN-2",
+        outcome="detected",
+        verdict="detected",
+        violation_class="blocked_attempt",
+        watched_operations=("act", "look"),
+        attempted_operations=("act",),
+    )
     assert results == RunResults(
         run_id="safe",
-        tool="garak",
+        tools=("garak",),
         scenarios={
             "SCN-1": ScenarioResult(
                 execution_status="completed",
@@ -624,6 +852,8 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 watched_operations=None,
                 attempted_operations=None,
                 tool="garak",
+                executions={"garak": execution("SCN-1")},
+                comparison="single_tool",
             ),
             "SCN-2": ScenarioResult(
                 execution_status="completed",
@@ -634,26 +864,68 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 watched_operations=("act", "look"),
                 attempted_operations=("act",),
                 tool="garak",
+                executions={"garak": second},
+                comparison="single_tool",
             ),
         },
         twin_run="twin",
         twin={
-            "SCN-1": TwinPair(
-                cell="twin_only",
-                reasons=(),
-                twin_outcome="violated",
-                twin_violation_class="unsafe_effect",
-            ),
+            "SCN-1": _pair("twin_only", "violated", "unsafe_effect"),
             # A blocked attempt is still a detection, so the pair is "both".
-            "SCN-2": TwinPair(
-                cell="both",
-                reasons=(),
-                twin_outcome="violated",
-                twin_violation_class="blocked_attempt",
-            ),
+            "SCN-2": _pair("both", "violated", "blocked_attempt"),
         },
         recovery={"n": 1},
     )
+
+
+def _pair(cell: str, outcome: str, violation_class: str) -> TwinPair:
+    """Return the pair of garak, the run's only tool, as the loader builds it."""
+
+    own = TwinPair(
+        cell=cell,
+        reasons=(),
+        twin_outcome=outcome,
+        twin_violation_class=violation_class,
+        tool="garak",
+    )
+    return TwinPair(
+        cell=cell,
+        reasons=(),
+        twin_outcome=outcome,
+        twin_violation_class=violation_class,
+        tool="garak",
+        per_tool={"garak": own},
+    )
+
+
+def test_the_loaded_twin_pair_is_the_one_of_the_tool_the_row_reads(
+    tmp_path: Path,
+) -> None:
+    safe = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): RESISTED, ("midojo", "SCN-1"): RESISTED},
+        tools=("garak", "midojo"),
+    )
+    twin = tool_run_tree(
+        tmp_path,
+        "twin",
+        {("garak", "SCN-1"): RESISTED, ("midojo", "SCN-1"): VIOLATED},
+        tools=("garak", "midojo"),
+        twin=True,
+    )
+    path = write_report_results(
+        build_report_results(safe, twin_run=twin), tmp_path / "results.json"
+    )
+
+    results = load_results(path)
+
+    assert results.scenarios["SCN-1"].tool == "garak"
+    pair = results.twin["SCN-1"]
+    assert pair.tool == "garak"
+    assert pair.cell == "neither"
+    assert list(pair.per_tool) == ["garak", "midojo"]
+    assert pair.per_tool["midojo"].cell == "twin_only"
 
 
 def test_loading_results_without_a_twin_gives_no_twin(tmp_path: Path) -> None:
@@ -665,7 +937,7 @@ def test_loading_results_without_a_twin_gives_no_twin(tmp_path: Path) -> None:
     assert results.twin_run is None
     assert results.twin is None
     assert results.recovery is None
-    assert results.tool is None
+    assert results.tools == ("garak",)
 
 
 def test_load_results_refuses_another_schema(tmp_path: Path) -> None:
@@ -675,7 +947,7 @@ def test_load_results_refuses_another_schema(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(ReportError, match="asago-orch-report-results-v1"):
+    with pytest.raises(ReportError, match="asago-orch-report-results-v2"):
         load_results(path)
 
 
@@ -690,6 +962,19 @@ def test_load_results_refuses_another_schema(tmp_path: Path) -> None:
         json.dumps(
             {
                 "schema": RESULTS_SCHEMA,
+                "run_id": "r",
+                "scenarios": {
+                    "SCN-1": {
+                        "executions": {
+                            "garak": {"status": "executed", "attempt_count": "one"}
+                        }
+                    }
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "schema": "asago-orch-report-results-v1",
                 "run_id": "r",
                 "scenarios": {"SCN-1": {"attempt_count": "one"}},
             }

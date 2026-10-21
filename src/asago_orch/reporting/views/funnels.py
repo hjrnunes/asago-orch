@@ -258,7 +258,7 @@ def _for_tool(
         sid: row
         for sid, row in results.scenarios.items()
         if row.tool == tool
-        or (row.tool is None and (not several or results.tool == tool))
+        or (row.tool is None and (not several or results.tools == (tool,)))
     }
     if not rows and several:
         return None
