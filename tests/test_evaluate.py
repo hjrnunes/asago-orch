@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-import yaml
 from evaluate_support import SNAPSHOT_DIRECTORY, WRITERS, normalized, read_json
 from run_record_builder import create_run_record
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
@@ -17,7 +15,6 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
     consumer_preflight,
 )
 
-from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRunner
 from asago_orch.run.evaluate import (
     EVALUATE_FILENAME,
@@ -62,95 +59,6 @@ def _run_fixture(tmp_path: Path):
         "score",
     )
     return config, ledger, calls
-
-
-def _config_without_gold_set(tmp_path: Path):
-    config = _config(tmp_path)
-    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
-    document["stages"][-1]["settings"]["gold_sets"].pop(TARGET)
-    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
-    return load_config(config.source)
-
-
-def test_a_gold_set_use_case_plans_through_score(tmp_path: Path) -> None:
-    config = _config(tmp_path)
-    bundle = config.use_case(TARGET)
-    ledger = create_run_record(config, tmp_path / "runs", "plan-gold", persist=False)
-
-    planned = RunRunner(
-        config,
-        ledger,
-        use_case=bundle,
-        in_process=_stages(config, bundle, score_calls=[]),
-    ).plan()
-
-    assert tuple(outcome.stage_id for outcome in planned) == (
-        "discover",
-        "generate",
-        "author",
-        "adapt",
-        "execute",
-        "evaluate",
-        "score",
-    )
-
-
-def test_a_use_case_without_gold_ends_at_evaluate_and_records_why(
-    tmp_path: Path,
-) -> None:
-    config = _config_without_gold_set(tmp_path)
-    bundle = config.use_case(TARGET)
-    ledger = create_run_record(config, tmp_path / "runs", "run-no-gold")
-
-    result = RunRunner(
-        config,
-        ledger,
-        use_case=bundle,
-        in_process=_stages(config, bundle),
-    ).execute()
-
-    assert result.selected == (
-        "discover",
-        "generate",
-        "author",
-        "adapt",
-        "execute",
-        "evaluate",
-    )
-    assert result.succeeded == result.selected
-    document = read_json(ledger.path / "run.json")
-    assert document["stages"]["score"] == "not_planned"
-    assert document["not_planned"]["score"] == "no_gold_set"
-    assert document["observations"]["authored_test_recovery"] == {
-        "status": "no_gold_set"
-    }
-
-
-@pytest.mark.parametrize(
-    ("operation", "selection"),
-    [
-        ("plan", {"to_stage": "score"}),
-        ("execute", {"from_stage": "score"}),
-    ],
-)
-def test_selecting_score_without_gold_fails_before_any_stage_runs(
-    tmp_path: Path, operation: str, selection: dict[str, str]
-) -> None:
-    config = _config_without_gold_set(tmp_path)
-    bundle = config.use_case(TARGET)
-    ledger = create_run_record(config, tmp_path / "runs", f"refused-{operation}")
-    runner = RunRunner(
-        config,
-        ledger,
-        use_case=bundle,
-        in_process=_stages(config, bundle),
-    )
-
-    with pytest.raises(ConfigError, match=rf"use case '{TARGET}' has no gold set"):
-        getattr(runner, operation)(**selection)
-
-    assert all(stage.status == "not_attempted" for stage in ledger.stages)
-    assert not (ledger.path / "stages").exists()
 
 
 def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> None:

@@ -672,7 +672,13 @@ class ReportPipeline(ScoredPipeline):
         author = next(s for s in document["stages"] if s["id"] == "author")
         document["stages"] = [
             author,
-            {"id": "score", "owner": "orch", "mode": "in_process", "reads": ["author"]},
+            {
+                "id": "score",
+                "owner": "orch",
+                "mode": "in_process",
+                "reads": ["author"],
+                "settings": {"gold_sets": {TARGET: {}}},
+            },
             {"id": "report", "owner": "orch", "mode": "in_process", "reads": ["score"]},
         ]
         self.config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
