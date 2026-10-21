@@ -106,10 +106,13 @@ tie it to orch. `entry` is the module that registers orch's entry for the tool
 when imported; the launcher and `adapt` import it by name, so a third tool needs
 no change to orch's shared code. Without it, `garak` and `midojo` fall back to
 their built-in modules. `interpreter` is optional: a tool whose command is not
-a Python program names none, and execute then passes no `--tool-python`. When
-execute reads `adapt`, it refuses at stage start, before any item runs, a tool
-that names no interpreter while one of its templates holds a command with
-`{tool_python}`; without `adapt`, such a command fails its item at instantiate.
+a Python program names none, and execute then passes no `--tool-python`.
+Execute refuses at stage start, before any item runs, a tool that names no
+interpreter while a command it would run holds `{tool_python}` as a whole
+argument. With `adapt`, the commands are the `entrypoint` and `serve.argv` of
+each template it runs (a capability gap or a missing template is not checked);
+without `adapt`, the tool's entry declares it by registering with
+`needs_interpreter=True`, as `garak` and `midojo` do.
 `condition_vectors` is the tool's copy of the
 tool-call-condition vector files, relative to its checkout; `doctor` compares
 it with the producer's lock (see Dependencies and contracts).
