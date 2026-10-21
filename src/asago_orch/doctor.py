@@ -22,6 +22,7 @@ from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import sha256_file
 from asago_orch.run import abandoned
 from asago_orch.runtime_contract import runtime_contract_drift
+from asago_orch.sandbox_image import check_image_record
 from asago_orch.target_manifest import (
     TargetEntry,
     TargetManifest,
@@ -115,10 +116,36 @@ def check_tools(config: ProjectsConfig) -> Iterator[Finding]:
         if warning:
             yield _warning(warning)
         yield _line(f"tool {key:10s} {tool.revision[:12]}… {state}")
+        yield from check_tool_image(tool)
         if tool.adapter:
             adapter = config.adapter_for(key)
             if not adapter.is_file():
                 yield _problem(f"tool {key}: adapter {adapter} is missing")
+
+
+def check_tool_image(tool: Tool) -> Iterator[Finding]:
+    """Report a tool's sandbox image as built or missing from its record.
+
+    Doctor reads only the record the setup script writes and never runs
+    docker; a missing or stale image is a warning, as a missing checkout is.
+    """
+
+    record_path = tool.image_record
+    if tool.image is None or record_path is None:
+        return
+    image = tool.image
+    checked = check_image_record(image, record_path)
+    if checked.record is not None:
+        yield _line(
+            f"tool {tool.key:10s} image {image.tag} built "
+            f"({checked.record['image_id']})"
+        )
+        return
+    yield _line(f"tool {tool.key:10s} image {image.tag} MISSING")
+    yield _warning(
+        f"tool {tool.key}: sandbox image {image.tag} is not built "
+        f"({checked.problem}; run scripts/setup-{tool.key}-image.sh)"
+    )
 
 
 def check_condition_vectors(config: ProjectsConfig) -> Iterator[Finding]:
@@ -679,4 +706,4 @@ def _lock_file_digest(
     return digest
 
 
-__all__ = ["Finding", "check", "check_tool", "summary"]
+__all__ = ["Finding", "check", "check_tool", "check_tool_image", "summary"]
