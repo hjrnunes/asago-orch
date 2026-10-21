@@ -6,6 +6,7 @@ import dataclasses
 import json
 import shlex
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from test_execute_adapt import _adapt_config
 
 from asago_orch.config import ConfigError, Tool, load_config
 from asago_orch.qualification.bundle_entry import bundle_commands, fill_tool_python
+from asago_orch.qualification.tool_entry import needs_interpreter
 from asago_orch.run.comparison import COMPARISON_FILENAME, compare
 from asago_orch.run.execute import ToolSettings, make_execute_runner
 from asago_orch.run.execute_layout import read_manifest
@@ -352,6 +354,112 @@ def test_a_gap_or_a_missing_template_is_not_checked_for_the_slot(
     assert [item.get("kind") for item in items] == ["capability_gap", None]
     assert [item["executed"] for item in items] == [False, False]
     assert read_manifest(ledger.stage_output_dir("execute")) is not None
+
+
+@pytest.fixture
+def fakebench_module(isolated_registry: None) -> Iterator[None]:
+    """Keep ``fake_third_tool.entry``'s import and registration out of other tests."""
+
+    for name in ("fake_third_tool.entry", "fake_third_tool"):
+        sys.modules.pop(name, None)
+    yield
+    for name in ("fake_third_tool.entry", "fake_third_tool"):
+        sys.modules.pop(name, None)
+
+
+def _no_adapt_run(
+    tmp_path: Path,
+    calls: list,
+    *,
+    interpreter: bool,
+    tool: str = "garak",
+    target_mode: str = "safe",
+):
+    """Return an execute without adapt of ``tool`` over two packages.
+
+    ``tool`` is ``garak``, whose registration says its compiled command runs
+    ``{tool_python}``, or ``fakebench``, whose registration does not.
+    """
+
+    config = _config(tmp_path)
+    if tool == "fakebench":
+        checkout = tmp_path / "fakebench" / "checkout"
+        checkout.mkdir(parents=True)
+        chosen = Tool(
+            key="fakebench",
+            repository="https://example.invalid/fakebench.git",
+            revision="2" * 40,
+            checkout=checkout,
+            adapter="fakebench-adapter",
+            entry="fake_third_tool.entry",
+        )
+    else:
+        chosen = config.tools["garak"]
+    if not interpreter:
+        chosen = dataclasses.replace(chosen, interpreter=None)
+    config = dataclasses.replace(config, tools={**config.tools, tool: chosen})
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-1", "SCN-2"))(config.stage("author"), ledger)
+    runner = make_execute_runner(
+        config,
+        config.use_case(TARGET),
+        tools=(tool,),
+        command_runner=_launcher(calls, {}),
+        target_mode=target_mode,
+    )
+    return runner, config.stage("execute"), ledger
+
+
+def test_the_built_in_tools_register_a_command_that_needs_an_interpreter() -> None:
+    assert needs_interpreter("garak") is True
+    assert needs_interpreter("midojo") is True
+
+
+@pytest.mark.parametrize("target_mode", ["safe", "twin"])
+def test_a_tool_python_command_without_adapt_or_interpreter_is_refused_at_start(
+    tmp_path: Path, target_mode: str
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, ledger = _no_adapt_run(
+        tmp_path, calls, interpreter=False, target_mode=target_mode
+    )
+
+    assert not runner.settings(stage, ledger).reads_adapt
+    with pytest.raises(
+        ConfigError,
+        match=(
+            r"tool 'garak' names no interpreter, but the command its adapter "
+            r"compiles runs \{tool_python\}: set tools\.garak\.interpreter "
+            r"\(or ASAGO_ORCH_TEST_GARAK_PYTHON\)"
+        ),
+    ):
+        runner.run(stage, ledger)
+
+    assert calls == []
+    assert read_manifest(ledger.stage_output_dir("execute")) is None
+
+
+@pytest.mark.parametrize(
+    ("tool", "interpreter"),
+    [("garak", True), ("fakebench", False)],
+    ids=["interpreter", "command-without-slot"],
+)
+@pytest.mark.usefixtures("fakebench_module")
+def test_execute_without_adapt_runs_a_tool_whose_command_can_start(
+    tmp_path: Path, tool: str, interpreter: bool
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    runner, stage, ledger = _no_adapt_run(
+        tmp_path, calls, interpreter=interpreter, tool=tool
+    )
+
+    result = runner.run(stage, ledger)
+
+    entry = runner.config.tools[tool].entry or None
+    assert needs_interpreter(tool, entry) is interpreter
+    assert [_item(argv) for argv in calls] == [f"{tool}/SCN-1", f"{tool}/SCN-2"]
+    assert all(("--tool-python" in argv) is interpreter for argv in calls)
+    assert [item["executed"] for item in result.items] == [True, True]
 
 
 def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(

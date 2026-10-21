@@ -40,7 +40,11 @@ from asago_orch.qualification.bundle_entry import (
     read_manifest,
     runs_tool_python,
 )
-from asago_orch.qualification.tool_entry import ToolIdentity
+from asago_orch.qualification.tool_entry import (
+    ToolIdentity,
+    UnknownTool,
+    needs_interpreter,
+)
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
@@ -854,13 +858,10 @@ def _read_gap(template: Path) -> dict[str, Any] | None:
 def _require_interpreter_for_slot(
     tool: Tool, plans: Mapping[tuple[str, str], _ItemPlan]
 ) -> None:
-    """Raise when a tool names no interpreter but a template it runs needs one.
+    """Raise when a tool names no interpreter but a command it runs needs one.
 
-    A template's commands are those its ``tool-bundle-v1`` manifest names; one
-    that runs the ``{tool_python}`` slot, by the rule ``fill_tool_python``
-    applies, cannot run without the interpreter that fills it, so every item
-    would fail at instantiate. Without adapt the launcher compiles each
-    template, and the item reports it instead.
+    A command that runs the ``{tool_python}`` slot cannot run without the
+    interpreter that fills it, so every item would fail at instantiate.
     """
 
     if tool.interpreter is not None:
@@ -868,23 +869,43 @@ def _require_interpreter_for_slot(
     for (key, _scenario), plan in plans.items():
         if (
             key != tool.key
-            or plan.template is None
             or plan.manifest_plan != PLAN_RUN
             or plan.invalid_gap is not None
         ):
             continue
-        try:
-            manifest = read_manifest(plan.template)
-        except (OSError, ValueError):
-            continue
-        if any(runs_tool_python(command) for command in bundle_commands(manifest)):
+        source = _slot_source(tool, plan)
+        if source is not None:
             setting = f"tools.{tool.key}.interpreter"
             if tool.interpreter_env:
                 setting += f" (or {tool.interpreter_env})"
             raise ConfigError(
-                f"tool '{tool.key}' names no interpreter, but its template "
-                f"{plan.template} runs {TOOL_PYTHON_SLOT}: set {setting}"
+                f"tool '{tool.key}' names no interpreter, but {source} runs "
+                f"{TOOL_PYTHON_SLOT}: set {setting}"
             )
+
+
+def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
+    """Return what holds an item's ``{tool_python}`` command, or None.
+
+    With adapt, the template's ``tool-bundle-v1`` commands decide, by the rule
+    ``fill_tool_python`` applies. Without adapt the launcher compiles each
+    template, so the tool's registration says whether that command runs the
+    slot; a tool with no entry is left to the launcher's own error.
+    """
+
+    if plan.template is None:
+        try:
+            needed = needs_interpreter(tool.key, tool.entry or None)
+        except UnknownTool:
+            return None
+        return "the command its adapter compiles" if needed else None
+    try:
+        manifest = read_manifest(plan.template)
+    except (OSError, ValueError):
+        return None
+    if any(runs_tool_python(command) for command in bundle_commands(manifest)):
+        return f"its template {plan.template}"
+    return None
 
 
 def _failed(item: Mapping[str, Any]) -> bool:
