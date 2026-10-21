@@ -319,7 +319,8 @@ def _operations_config(
             discovery=SimpleNamespace(
                 read_only_operations=tuple(read_only),
                 mutating_operations=tuple(mutating),
-            )
+            ),
+            declared=None,
         )
 
     return SimpleNamespace(

@@ -10,7 +10,9 @@ stage still succeeds. Execute reads these directories instead of compiling.
 
 The MiDojo adapter also compiles against the target's MiDojo base file
 (``src/mini_agents/midojo-base.json`` in the target checkout) for the run's
-target domain, so a MiDojo selection needs ``--target``.
+target domain, so a MiDojo selection needs ``--target``. A declared target has
+no mini-agents domain, so a tool whose compile needs the target is refused
+when the run is planned (:func:`check_declared_tools`), before any stage runs.
 """
 
 from __future__ import annotations
@@ -82,6 +84,25 @@ def author_packages(
             f"--scenario names no package in the author output: {', '.join(missing)}"
         )
     return tuple(path for path in found if path.name in scenarios)
+
+
+def check_declared_tools(
+    config: ProjectsConfig, use_case: UseCase | None, tools: Sequence[str]
+) -> None:
+    """Refuse a tool whose adapt needs a live target, for a declared target."""
+
+    for key in tools:
+        if (
+            use_case is not None
+            and adapt_hooks(key, config.tools[key].entry or None).needs_target
+            and use_case.target.is_declared
+        ):
+            raise ConfigError(
+                f"{key} adapt compiles against a live mini-agents target, and "
+                f"use case '{use_case.key}' has declared target "
+                f"'{use_case.target.key}'; select a tool that needs no running "
+                "target"
+            )
 
 
 def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
@@ -193,6 +214,7 @@ class AdaptRunner(StageDefaults):
             self.config.adapter_tool(key)
             if self._hooks(key).needs_target and self.use_case is None:
                 raise ConfigError(f"{key} adapt needs a target")
+        check_declared_tools(self.config, self.use_case, tools)
         return tools
 
     def _hooks(self, tool: str) -> AdaptHooks:
@@ -409,6 +431,7 @@ __all__ = [
     "GAP_FILENAME",
     "SUMMARY_FILENAME",
     "author_packages",
+    "check_declared_tools",
     "make_adapt_runner",
     "template_dir",
 ]
