@@ -136,7 +136,10 @@
         },
         "extra_inputs": {
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
-          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
+          "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711",
+          "tools": [
+            "garak"
+          ]
         },
         "foreach": null,
         "owner_repository": {
@@ -192,11 +195,12 @@
         "stages/discover/output/execution-target-profile.json",
         "stages/discover/output/runtime-context.json",
         "stages/discover/stage.json",
-        "stages/execute/items/A.log",
-        "stages/execute/items/B.log",
+        "stages/execute/items/garak-A.log",
+        "stages/execute/items/garak-B.log",
         "stages/execute/log.txt",
-        "stages/execute/output/A/execution-receipt.json",
-        "stages/execute/output/A/receipt.json",
+        "stages/execute/output/garak/A/execution-receipt.json",
+        "stages/execute/output/garak/A/receipt.json",
+        "stages/execute/output/manifest.json",
         "stages/execute/stage.json",
         "stages/generate/log.txt",
         "stages/generate/output/scenarios/A.feature",
@@ -284,23 +288,24 @@
           },
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "failure": {
               "detail": "RuntimeError: fake launcher exploded",
               "kind": "exception",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=0 execution_status=completed detector_outcome=detected"
+                "garak/A: exit_code=0 execution_status=completed detector_outcome=detected"
               ]
             },
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
-                "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
+                "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca"
               },
-              "tree_sha256": "ba004f798b19701ae20ceca4ad54f9fa524e892f9b48b873c61a208614836f0e"
+              "tree_sha256": "da0d1586b2d7198b6ecf37a11f84ad70364a2f3129d5f44fabd16b2dd001c7ba"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -732,13 +737,13 @@
         },
         "execute": {
           "logs": {
-            "items/A.log": "fake launcher ok\n",
-            "items/B.log": "fake launcher explode\n",
-            "log.txt": "execute: 3 package(s) for target demo\nA: exit_code=0 execution_status=completed detector_outcome=detected\n"
+            "items/garak-A.log": "fake launcher ok\n",
+            "items/garak-B.log": "fake launcher explode\n",
+            "log.txt": "execute: 3 package(s) for target demo\ngarak/A: exit_code=0 execution_status=completed detector_outcome=detected\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
+              "<PYTHON> -m asago_orch.qualification.run_fresh_package_live --package '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --target demo --run-dir '<ROOT>/runs/run-1/stages/execute/output/garak/<SCN-ID>' --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --target-root <ROOT>/target --target-python <PYTHON> --tool garak --tool-checkout <ROOT>/garak/checkout --tool-python <ROOT>/garak/venv/bin/python --tool-revision 0000000000000000000000000000000000000000 --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --generation-model gemma-4-26b-a4b-it"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": "<duration>",
@@ -749,7 +754,7 @@
               "kind": "exception",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
-                "A: exit_code=0 execution_status=completed detector_outcome=detected"
+                "garak/A: exit_code=0 execution_status=completed detector_outcome=detected"
               ]
             },
             "failure_signature": {
@@ -786,10 +791,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
-                "A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3"
+                "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
+                "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca"
               },
-              "tree_sha256": "ba004f798b19701ae20ceca4ad54f9fa524e892f9b48b873c61a208614836f0e"
+              "tree_sha256": "da0d1586b2d7198b6ecf37a11f84ad70364a2f3129d5f44fabd16b2dd001c7ba"
             },
             "owner": "orch",
             "reused_from": null,

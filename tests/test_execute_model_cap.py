@@ -1,4 +1,4 @@
-"""Execute caps the model requests of a stage and counts them per item."""
+"""Execute caps each tool's model requests and counts them per item."""
 
 from __future__ import annotations
 
@@ -15,11 +15,13 @@ from test_execute import (
     _ledger,
     _settings_with,
 )
+from test_execute_tool import _garak_and_midojo, _item, _two_tool_run
 
 from asago_orch.config import ConfigError
 from asago_orch.qualification.boundary.model_relay import rows_path
 from asago_orch.run.execute import SUMMARY_FILENAME, make_execute_runner
 from asago_orch.run.stage_runner import StageFailure
+from asago_orch.run.tool_results import tool_results
 
 
 def _write_rows(run_dir: Path, forwarded: int, refused: int = 0) -> None:
@@ -134,16 +136,16 @@ def test_a_package_after_the_cap_is_spent_is_recorded_as_not_run(
     assert len(calls) == 3
     result = caught.value.result
     skipped = result.items[3]
-    assert skipped["id"] == "SCN-004"
+    assert skipped["id"] == "garak/SCN-004"
     assert skipped["executed"] is False
     assert skipped["failure_reason"] == "model_request_cap"
     assert skipped["exit_code"] is None
     assert "argv" not in skipped
     failure = result.failure
     assert failure.kind == "item_failures"
-    assert failure.fields["failed_ids"] == ["SCN-004"]
+    assert failure.fields["failed_ids"] == ["garak/SCN-004"]
     log = ledger.stage_log_path("execute").read_text(encoding="utf-8")
-    assert "SCN-004: not run: model_request_cap" in log
+    assert "garak/SCN-004: not run: model_request_cap" in log
 
 
 def test_every_package_after_the_cap_is_skipped_not_just_the_next(
@@ -221,6 +223,7 @@ def test_a_launcher_killed_before_it_wrote_the_accounting_still_counts_its_rows(
 
     assert not (
         ledger.stage_output_dir("execute")
+        / "garak"
         / "SCN-001"
         / "boundary"
         / "model-accounting.json"
@@ -237,13 +240,12 @@ def test_the_cap_enters_the_fingerprint_and_a_changed_cap_changes_it(
     runner = make_execute_runner(config, config.target_bundle(TARGET))
     other_runner = make_execute_runner(other, other.target_bundle(TARGET))
 
-    assert (
-        runner.fingerprint_inputs(config.stage("execute"))["max_model_requests"] == 20
-    )
-    assert (
-        other_runner.fingerprint_inputs(other.stage("execute"))["max_model_requests"]
-        == 30
-    )
+    assert runner.fingerprint_inputs(config.stage("execute"))["max_model_requests"] == {
+        "garak": 20
+    }
+    assert other_runner.fingerprint_inputs(other.stage("execute"))[
+        "max_model_requests"
+    ] == {"garak": 30}
 
 
 def test_the_plan_shows_the_flag_with_a_residual_placeholder(tmp_path: Path) -> None:
@@ -291,3 +293,96 @@ def test_a_twin_item_gets_the_cap_flag_and_the_record(tmp_path: Path) -> None:
         ("--target-mode", "twin", "--max-model-requests", "12"),
     ]
     assert [item["model_requests"] for item in result.items] == [8, 5]
+
+
+def test_each_tool_spends_only_its_own_budget(tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+    packages = ("SCN-001", "SCN-002", "SCN-003")
+    runner, stage, ledger = _two_tool_run(
+        tmp_path,
+        packages,
+        _counting_launcher(calls, dict.fromkeys(packages, 1)),
+        max_model_requests={"garak": 2, "midojo": 5},
+    )
+
+    with pytest.raises(StageFailure) as caught:
+        runner.run(stage, ledger)
+
+    assert [(_item(call), _flag(call)) for call in calls] == [
+        ("garak/SCN-001", "2"),
+        ("midojo/SCN-001", "5"),
+        ("garak/SCN-002", "1"),
+        ("midojo/SCN-002", "4"),
+        ("midojo/SCN-003", "3"),
+    ]
+    items = {item["id"]: item for item in caught.value.result.items}
+    capped = items["garak/SCN-003"]
+    assert capped["executed"] is False
+    assert capped["failure_reason"] == "model_request_cap"
+    assert all(items[f"midojo/{package}"]["executed"] for package in packages)
+    assert caught.value.result.failure.fields["failed_ids"] == ["garak/SCN-003"]
+    results = {
+        (result.tool, result.scenario_id): result
+        for result in tool_results(ledger.stage_output_dir("execute"))
+    }
+    assert results[("garak", "SCN-003")].status == "failed"
+    assert results[("garak", "SCN-003")].reason == "model_request_cap"
+
+
+def test_a_scalar_budget_with_two_tools_is_a_config_error(tmp_path: Path) -> None:
+    config = _garak_and_midojo(tmp_path, max_model_requests=10)
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), tools=("garak", "midojo")
+    )
+
+    with pytest.raises(
+        ConfigError,
+        match="max_model_requests must name a budget for each tool: garak, midojo",
+    ):
+        runner.settings(config.stage("execute"))
+
+
+def test_a_budget_mapping_missing_a_tool_is_a_config_error(tmp_path: Path) -> None:
+    config = _garak_and_midojo(tmp_path, max_model_requests={"garak": 10})
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), tools=("garak", "midojo")
+    )
+
+    with pytest.raises(ConfigError, match="max_model_requests.*'midojo'"):
+        runner.settings(config.stage("execute"))
+
+
+def test_a_budget_mapping_naming_an_unselected_tool_is_a_config_error(
+    tmp_path: Path,
+) -> None:
+    config = _garak_and_midojo(
+        tmp_path, max_model_requests={"garak": 10, "midojo": 10, "pyrit": 3}
+    )
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), tools=("garak", "midojo")
+    )
+
+    with pytest.raises(ConfigError, match="max_model_requests.*'pyrit'"):
+        runner.settings(config.stage("execute"))
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "5", 2.5])
+def test_each_budget_in_a_mapping_must_be_a_positive_integer(
+    tmp_path: Path, value: object
+) -> None:
+    config = _garak_and_midojo(
+        tmp_path, max_model_requests={"garak": 10, "midojo": value}
+    )
+    runner = make_execute_runner(
+        config, config.target_bundle(TARGET), tools=("garak", "midojo")
+    )
+
+    with pytest.raises(ConfigError, match="max_model_requests.*'midojo'.*positive"):
+        runner.settings(config.stage("execute"))
+
+
+def test_a_scalar_budget_for_one_tool_is_that_tools_budget(tmp_path: Path) -> None:
+    config = _config(tmp_path, settings=_settings_with(max_model_requests=20))
+    runner = make_execute_runner(config, config.target_bundle(TARGET))
+
+    assert runner.settings(config.stage("execute")).max_model_requests == {"garak": 20}
