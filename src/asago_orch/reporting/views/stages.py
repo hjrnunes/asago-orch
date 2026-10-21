@@ -35,6 +35,7 @@ STAGE_STATUS = {
     "interrupted": "warn",
     "failed": "fail",
     "not_attempted": "skip",
+    "not_planned": "skip",
 }
 # Where a stage's report sits from the page, which lives in ``runs/<id>/report/``.
 REPORT_HREF = "../stages/{stage}/output/report/{report}"

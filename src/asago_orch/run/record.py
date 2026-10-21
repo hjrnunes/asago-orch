@@ -23,6 +23,7 @@ STAGE_FILENAME = "stage.json"
 STAGE_STATUSES = frozenset(
     {
         "not_attempted",
+        "not_planned",
         "running",
         "succeeded",
         "partial",
@@ -161,6 +162,8 @@ class RunRecord:
     tools: tuple[str, ...] = ()
     # ``twin`` for a run of the twin execute pass; a safe run adds no key.
     target_mode: str = SAFE
+    # Stage id -> reason for a stage the run's inputs do not support.
+    not_planned: dict[str, str] = field(default_factory=dict)
     # Problems that did not fail the run, such as a report page it could not
     # write; a run without one adds no key.
     warnings: list[str] = field(default_factory=list)
@@ -252,6 +255,18 @@ class RunRecord:
 
         self.warnings.extend(messages)
 
+    def mark_not_planned(self, stage_id: str, reason: str) -> None:
+        """Record that a configured stage is outside this run's supported plan."""
+
+        record = self.stage(stage_id)
+        if record.status not in {"not_attempted", "not_planned"}:
+            raise RunRecordError(
+                f"cannot mark stage '{stage_id}' not planned from {record.status!r}"
+            )
+        record.status = "not_planned"
+        self.not_planned[stage_id] = reason
+        self.write()
+
     def stage(self, stage_id: str) -> StageRecord:
         for record in self.stages:
             if record.id == stage_id:
@@ -307,6 +322,8 @@ class RunRecord:
             document["tools"] = list(self.tools)
         if self.target_mode == TWIN:
             document["target_mode"] = TWIN
+        if self.not_planned:
+            document["not_planned"] = dict(self.not_planned)
         # Present only when the run recorded a problem that did not fail it, so
         # records of runs without one keep their earlier shape.
         if self.warnings:
