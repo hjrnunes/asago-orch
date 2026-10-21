@@ -29,11 +29,22 @@ from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
+    Tool,
     UseCase,
 )
 from asago_orch.qualification import orch_root
 from asago_orch.qualification.boundary.model_accounting import read_model_accounting
-from asago_orch.qualification.tool_entry import ToolIdentity
+from asago_orch.qualification.bundle_entry import (
+    TOOL_PYTHON_SLOT,
+    bundle_commands,
+    read_manifest,
+    runs_tool_python,
+)
+from asago_orch.qualification.tool_entry import (
+    ToolIdentity,
+    UnknownTool,
+    needs_interpreter,
+)
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
@@ -273,14 +284,15 @@ class ExecuteRunner(StageDefaults):
         """Return the tools whose adapt output execute runs, or raise.
 
         The adapt record names the tools adapt compiled for; a CLI selection
-        is the fallback when no record exists and must agree when one does.
+        is the fallback when no record exists and must name the same tools,
+        in any order, when one does. The record's order is the run order.
         """
 
         selected = tuple(dict.fromkeys(self.tools))
         recorded = _recorded_tools(ledger)
         if recorded is None:
             tools = selected or self.config.select_tools(())
-        elif selected and selected != recorded:
+        elif selected and set(selected) != set(recorded):
             raise ConfigError(
                 f"the adapt record names '{', '.join(recorded)}' but the run "
                 f"selects '{', '.join(selected)}'"
@@ -419,6 +431,8 @@ class ExecuteRunner(StageDefaults):
         output_dir = ledger.stage_output_dir(stage.id)
         packages = author_packages(_author_output(ledger).resolve(), self.scenarios)
         plans = self._plans(ledger, settings, packages)
+        for tool in settings.tools:
+            _require_interpreter_for_slot(self.config.tools[tool], plans)
         write_manifest(
             output_dir,
             make_manifest(
@@ -839,6 +853,59 @@ def _read_gap(template: Path) -> dict[str, Any] | None:
     if violation is not None:
         raise InvalidGapRecord(violation)
     return gap
+
+
+def _require_interpreter_for_slot(
+    tool: Tool, plans: Mapping[tuple[str, str], _ItemPlan]
+) -> None:
+    """Raise when a tool names no interpreter but a command it runs needs one.
+
+    A command that runs the ``{tool_python}`` slot cannot run without the
+    interpreter that fills it, so every item would fail at instantiate.
+    """
+
+    if tool.interpreter is not None:
+        return
+    for (key, _scenario), plan in plans.items():
+        if (
+            key != tool.key
+            or plan.manifest_plan != PLAN_RUN
+            or plan.invalid_gap is not None
+        ):
+            continue
+        source = _slot_source(tool, plan)
+        if source is not None:
+            setting = f"tools.{tool.key}.interpreter"
+            if tool.interpreter_env:
+                setting += f" (or {tool.interpreter_env})"
+            raise ConfigError(
+                f"tool '{tool.key}' names no interpreter, but {source} runs "
+                f"{TOOL_PYTHON_SLOT}: set {setting}"
+            )
+
+
+def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
+    """Return what holds an item's ``{tool_python}`` command, or None.
+
+    With adapt, the template's ``tool-bundle-v1`` commands decide, by the rule
+    ``fill_tool_python`` applies. Without adapt the launcher compiles each
+    template, so the tool's registration says whether that command runs the
+    slot; a tool with no entry is left to the launcher's own error.
+    """
+
+    if plan.template is None:
+        try:
+            needed = needs_interpreter(tool.key, tool.entry or None)
+        except UnknownTool:
+            return None
+        return "the command its adapter compiles" if needed else None
+    try:
+        manifest = read_manifest(plan.template)
+    except (OSError, ValueError):
+        return None
+    if any(runs_tool_python(command) for command in bundle_commands(manifest)):
+        return f"its template {plan.template}"
+    return None
 
 
 def _failed(item: Mapping[str, Any]) -> bool:
