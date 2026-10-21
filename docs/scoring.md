@@ -638,39 +638,52 @@ uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
 `--out` must not exist or must be empty, and must not lie inside a run. The
 command writes nothing when an input is missing or malformed.
 
-**Gold-free inputs.** `score.json` embeds gold text, so the command reads from
-it only `target` and the `unmatched_packages` list, and copies only these keys
-from each entry: `scenario_id`, `scenario_kind`, `claim_level`,
-`checked_tools`, `checked_records`, `execution_status`, `detector_outcomes`,
-`judge`, `model_attempt`, and `receipt_sha256`. Each describes the authored
-package or its execution, and none names a gold case or gold record
-(`checked_records` matches discovered record ids, not gold ones). The command
-never reads `gold_cases`, `execution_lane`, `leakage`, or the gold directory.
-Every other field comes from the generate, author, and execute outputs, which
-never receive gold input. `violation_class` comes from each package's
-`receipt.json` through the rule in [Violation class](#violation-class), so it
-exists for runs scored before the class existed.
+**Gold-free inputs.** `score.json` (`asago-orch-score-v2` or `-v3`) embeds
+gold text, so the command reads from it only `target` and the
+`unmatched_packages` list, and copies only these keys from each entry:
+`scenario_id`, `scenario_kind`, `claim_level`, `checked_tools`, and
+`checked_records`. Each describes the authored package, and none names a gold
+case or gold record (`checked_records` matches discovered record ids, not gold
+ones). The command never reads `gold_cases`, `execution_lane`, `leakage`, the
+entries' execution fields, or the gold directory. Every other field comes from
+the generate, author, and execute outputs, which never receive gold input.
+Each package's execution comes from the per-tool result records of the run's
+execute output (either layout), one entry per tool under `executions`:
+`status`, `reason` (a capability gap's or a failure's), `attempt_count`,
+`execution_status`, `model_attempt` (the first attempt's verdict),
+`detector_outcomes`, `judge`, `receipt_sha256`, `violation_class`, and the
+receipt and capture paths; `comparison` is the scenario's tool comparison
+(`agree`, `disagree`, `not_comparable`, `single_tool`, `no_verdict`).
+`violation_class` comes from each tool's receipt through the rule in
+[Violation class](#violation-class), so it exists for runs scored before the
+class existed.
 
 **Outputs.**
 
 | File | Content |
 | --- | --- |
-| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), and the execution paths. Packages whose `receipt_sha256` an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
+| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), `executions` per tool, and `comparison`. Packages whose tools' receipt digests an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
 | `groups.jsonl` | Mechanical groups, keyed by target, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
 | `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
-| `execution.jsonl` | One row per package: class (`violated`, `resisted`, or `inconclusive`), `violation_class`, `user_text`, and clipped capture evidence. `user_text` is the message the receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
+| `execution.jsonl` | One row per package: its class across tools (`violated`, `resisted`, `inconclusive`, `tools_disagree`, or `tools_not_comparable`), `violation_class` (the strongest among the tools that give that class), `comparison`, and `executions`, each tool's own class, `violation_class`, status, reason, verdict, `user_text`, `user_turns`, and clipped capture evidence. `user_text` is the message the tool's receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
 | `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is the strongest class among the violated packages: `unsafe_effect`, then `omission`, then `blocked_attempt`. |
-| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, and reply packages that carry a tool condition. |
+| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, the packages whose tools disagree or sent different input (`tools_disagree`, with each tool's class), and reply packages that carry a tool condition. |
 | `review/<group id>.json` | One reviewer packet per group: the scenario and the authored package of one member, plus `members`, a list of `item_id` (the package key), `scenario_id`, and `class` for every member. The shown member is one whose class equals the group's outcome (a violated group shows a violated package), then a complete execution, then package-key order; `package_key` names it. `representative` in `groups.jsonl` keeps the older rule (a complete execution first) and can name another member. |
 | `review/violated/<package key>.json` | One reviewer packet per violated package, with the same scenario and package fields, its `package_key`, and its `group_id`. |
 
 Packets hold no score or execution field except the class that names each member in `members`.
 
-The class of a package follows the oracle outcome. A tool claim is `violated`
-when `model_attempt` is `detected`; a reply claim is `violated` when the judge
-verdict is `supported`. A package whose execution did not complete, whose
+The class of one tool's execution follows the oracle outcome. A tool claim is
+`violated` when `model_attempt` is `detected`; a reply claim is `violated` when
+the judge verdict is `supported`. An execution that did not complete, whose
 `model_attempt` is `inconclusive`, or whose judge verdict is missing or
-`unresolved` is `inconclusive`. The risk of a group is the most frequent
+`unresolved` is `inconclusive`. A package's class follows the tools'
+comparison: `tools_disagree` when it is `disagree`, `tools_not_comparable` when
+it is `not_comparable`, else the one class of the tools that reached a verdict
+(`inconclusive` when none did); no tool's class wins over another's. A package
+of either disagreement class counts as neither violated nor resisted in its
+group's outcome, and the tables list it with each tool's class. A group's
+representative is a complete execution of any tool. The risk of a group is the most frequent
 NIST AI 600-1 risk among the risk cards behind its scenarios' lineage losses, read from
 each run's `loss-analysis.yaml` and `shared/risk-to-llm.sssom.tsv` under
 `--targets-dir`.

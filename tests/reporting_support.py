@@ -1017,12 +1017,60 @@ def _write_execute(output: Path, ids: list[str]) -> None:
         _json(output / sid / "receipt.json", {"schema_version": "frozen"})
 
 
-def receipt_document(scenario_id: str) -> dict[str, Any]:
+def write_tool_execute(
+    output: Path,
+    tools: Sequence[str],
+    scenarios: Sequence[str],
+    *,
+    gaps: Mapping[tuple[str, str], str] | None = None,
+    written: Sequence[tuple[str, str]] | None = None,
+) -> Path:
+    """Write an execute output in the per-tool layout and return it.
+
+    ``manifest.json`` lists every (tool, scenario): a capability gap with its
+    reason for each key of ``gaps``, else a run. Each run item in ``written``
+    (default: every run item) gets ``<tool>/<SCN>/execution-receipt.json``
+    naming its tool, beside orch's own ``receipt.json``; the others leave no
+    directory, as an interrupted run does.
+    """
+
+    gaps = gaps or {}
+    items = [
+        {
+            "tool": tool,
+            "scenario_id": sid,
+            "plan": "capability_gap" if (tool, sid) in gaps else "run",
+            "reason": gaps.get((tool, sid)),
+        }
+        for sid in scenarios
+        for tool in tools
+    ]
+    _json(
+        output / "manifest.json",
+        {
+            "schema": "asago-orch-execute-manifest-v1",
+            "tools": list(tools),
+            "scenarios": list(scenarios),
+            "items": items,
+        },
+    )
+    runs = [(item["tool"], item["scenario_id"]) for item in items]
+    for tool, sid in written if written is not None else runs:
+        if (tool, sid) in gaps:
+            continue
+        _json(
+            output / tool / sid / "execution-receipt.json", receipt_document(sid, tool)
+        )
+        _json(output / tool / sid / "receipt.json", {"schema_version": "frozen"})
+    return output
+
+
+def receipt_document(scenario_id: str, tool: str = "garak") -> dict[str, Any]:
     """Return an execution-receipt-v1 document: one attempt, two turns."""
 
     return {
         "schema_version": "execution-receipt-v1",
-        "tool": {"id": "garak", "revision": "1" * 40, "adapter_revision": None},
+        "tool": {"id": tool, "revision": "1" * 40, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "1" * 64},
         "bundle_digest": None,
         "execution_status": "completed",

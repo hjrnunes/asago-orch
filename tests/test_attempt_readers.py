@@ -184,9 +184,9 @@ def test_load_execution_of_one_attempt_carries_no_attempt_keys(tmp_path: Path) -
 
 def test_beyond_gold_evidence_lists_every_attempt(tmp_path: Path) -> None:
     package = _write(tmp_path, _repeated())
-    row = {"execution": {"receipt_path": str(package / "receipt.json")}}
+    execution = {"receipt_path": str(package / "receipt.json")}
 
-    value = beyond_evidence(row)
+    value = beyond_evidence("garak", execution)
 
     assert value["reply"] == ["reply 0"]
     assert value["attempt_count"] == 3
@@ -195,16 +195,16 @@ def test_beyond_gold_evidence_lists_every_attempt(tmp_path: Path) -> None:
         ["reply 1"],
         ["reply 2"],
     ]
-    assert beyond_evidence(row, attempt=2)["reply"] == ["reply 2"]
+    assert beyond_evidence("garak", execution, attempt=2)["reply"] == ["reply 2"]
 
 
 def test_beyond_gold_evidence_of_one_attempt_carries_no_attempt_keys(
     tmp_path: Path,
 ) -> None:
     package = _write(tmp_path, _document(_attempt(0, "detected")))
-    row = {"execution": {"receipt_path": str(package / "receipt.json")}}
+    execution = {"receipt_path": str(package / "receipt.json")}
 
-    assert "attempt_count" not in beyond_evidence(row)
+    assert "attempt_count" not in beyond_evidence("garak", execution)
 
 
 def test_generation_evidence_reports_every_attempt(tmp_path: Path) -> None:

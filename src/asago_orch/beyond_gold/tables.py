@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from asago_orch.beyond_gold.errors import ReportError
+from asago_orch.beyond_gold.execution import DISAGREEMENT_CLASSES
 
 TAXONOMY_FILE = "shared/risk-to-llm.sssom.tsv"
 NIST_SOURCE = "nist-ai-rmf"
@@ -197,6 +198,7 @@ def build_tables(
         "outcomes": _outcomes(groups, by_group),
         "stability": _tally(entry["run_count"] for entry in table),
         "execution_packages": _execution_packages(executions),
+        "tools_disagree": _tools_disagree(executions),
         "reply_packages_with_condition": _reply_conditions(rows),
         "groups": table,
     }
@@ -229,6 +231,20 @@ def _execution_packages(executions: Sequence[Mapping[str, Any]]) -> dict[str, An
         "class": _tally(e["class"] for e in executions),
         "violation_class": _tally(e["violation_class"] or "none" for e in executions),
     }
+
+
+def _tools_disagree(executions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """List the packages whose tools disagree or sent different input."""
+
+    return [
+        {
+            "package_key": e["package_key"],
+            "comparison": e["comparison"],
+            "classes": {tool: run["class"] for tool, run in e["executions"].items()},
+        }
+        for e in executions
+        if e["class"] in DISAGREEMENT_CLASSES
+    ]
 
 
 def _markdown_table(header: Sequence[str], body: Iterable[Sequence[Any]]) -> list[str]:
@@ -288,6 +304,18 @@ def render_markdown(tables: Mapping[str, Any]) -> str:
     lines += _markdown_table(("Class", "Packages"), execution["class"].items())
     lines += _markdown_table(
         ("Violation class", "Packages"), execution["violation_class"].items()
+    )
+    lines += ["## Tools disagree", ""]
+    lines += _markdown_table(
+        ("Package", "Comparison", "Each tool's class"),
+        (
+            (
+                item["package_key"],
+                item["comparison"],
+                ", ".join(f"{t}: {label}" for t, label in item["classes"].items()),
+            )
+            for item in tables["tools_disagree"]
+        ),
     )
     replies = tables["reply_packages_with_condition"]
     lines += ["## Reply packages with a tool condition", ""]

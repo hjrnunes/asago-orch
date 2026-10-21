@@ -116,12 +116,46 @@ def tool_results(execute_output: Path) -> ToolResults:
     return _old_layout_results(execute_output, summary)
 
 
+def result_receipt(result: ToolResult) -> dict[str, Any] | None:
+    """Return the execution receipt an executed result was read from.
+
+    None for a result that did not execute. A reader that needs more of the
+    receipt than the record carries (the violation class, the conversation)
+    takes it from here, so the receipt is read through the same layout.
+    """
+
+    if result.status != EXECUTED or result.directory is None:
+        return None
+    return item_receipt(ExecutedItem(result.tool, result.scenario_id, result.directory))
+
+
 def results_for(
     results: Iterable[ToolResult], scenario_id: str
 ) -> tuple[ToolResult, ...]:
     """Return the results of one scenario, in the order given."""
 
     return tuple(result for result in results if result.scenario_id == scenario_id)
+
+
+def by_scenario(
+    results: Sequence[ToolResult],
+) -> dict[str, tuple[ToolResult, ...]]:
+    """Group ``results`` by scenario, in scenario order.
+
+    Each scenario's results follow ``tools_of(results)``: the manifest's tool
+    order when ``results`` is what ``tool_results`` returned.
+    """
+
+    rank = {tool: index for index, tool in enumerate(tools_of(results))}
+    grouped: dict[str, list[ToolResult]] = {}
+    for result in results:
+        grouped.setdefault(result.scenario_id, []).append(result)
+    return {
+        scenario_id: tuple(
+            sorted(grouped[scenario_id], key=lambda result: rank[result.tool])
+        )
+        for scenario_id in sorted(grouped)
+    }
 
 
 def tools_of(results: Iterable[ToolResult]) -> tuple[str, ...]:
@@ -284,6 +318,8 @@ __all__ = [
     "STATUSES",
     "ToolResult",
     "ToolResults",
+    "by_scenario",
+    "result_receipt",
     "results_for",
     "stimulus_digest",
     "tool_results",
