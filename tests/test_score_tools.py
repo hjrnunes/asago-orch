@@ -337,7 +337,7 @@ def test_score_takes_tools_from_the_execute_stage_not_the_run_record(
     # the execute stage, from the evaluate stage.
     attempt = ledger.observations.model_tool_attempt
     assert attempt["source"] == "stages/evaluate/output/evaluate.json"
-    assert list(attempt["all_packages"]) == list(TOOLS)
+    assert list(attempt["by_tool"]) == list(TOOLS)
     assert sum(attempt["comparison"].values()) == attempt["packages"]
     markdown = (output / SCORE_MARKDOWN).read_text(encoding="utf-8")
     assert "(midojo)" in markdown

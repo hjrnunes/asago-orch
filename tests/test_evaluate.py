@@ -166,7 +166,7 @@ def test_evaluate_document_shape_and_gold_free_measurements(tmp_path: Path) -> N
         "source": "stages/evaluate/output/evaluate.json",
         "packages": 3,
         "executed": 2,
-        "all_packages": document[MODEL_ATTEMPT_KEY]["by_tool"],
+        "by_tool": document[MODEL_ATTEMPT_KEY]["by_tool"],
         "comparison": {"no_verdict": 1, "single_tool": 2},
     }
 
