@@ -15,6 +15,7 @@ from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_t
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
     RESULTS_SCHEMA,
+    UNNAMED_TOOL,
     AttemptResult,
     ExecutionResult,
     RunResults,
@@ -229,8 +230,8 @@ def test_written_attempts_load_back_and_a_file_without_them_still_loads(
 
     rows = load_results(path).scenarios
 
-    assert rows["SCN-1"].attempts == ()
-    assert rows["SCN-2"].attempts == (
+    assert rows["SCN-1"].executions["garak"].attempts == ()
+    assert rows["SCN-2"].executions["garak"].attempts == (
         AttemptResult("detected", "unsafe_effect"),
         AttemptResult("detected", "unsafe_effect"),
     )
@@ -459,8 +460,6 @@ def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
 
     assert results.tools == ("garak",)
     first = results.scenarios["SCN-1"]
-    assert first.detector_outcome == "detected"
-    assert first.tool == "garak"
     assert first.comparison is None
     assert list(first.executions) == ["garak"]
     assert first.executions["garak"].status == "executed"
@@ -469,6 +468,54 @@ def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
     assert first.executions["garak"].watched_operations == ("act",)
     # A row without a tool belongs to the file's only tool.
     assert list(results.scenarios["SCN-2"].executions) == ["garak"]
+
+
+def test_a_v1_row_that_did_not_run_is_unexecuted_and_a_failed_one_ran(
+    tmp_path: Path,
+) -> None:
+    row = {
+        "execution_status": "completed",
+        "detector_outcome": "not_executed",
+        "violation_class": None,
+        "judge_verdict": None,
+        "attempt_count": 1,
+        "watched_operations": None,
+        "attempted_operations": None,
+    }
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-report-results-v1",
+                "run_id": "r",
+                "scenarios": {
+                    "SCN-1": row,
+                    "SCN-2": {**row, "execution_status": "failed"},
+                },
+                "twin": {
+                    "twin_run": "t",
+                    "pairs": {"SCN-2": {"cell": "not_comparable", "reasons": []}},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    results = load_results(path)
+
+    # A file that names no tool keys each row by the unnamed tool.
+    assert results.tools == ()
+    assert list(results.unexecuted) == ["SCN-1"]
+    assert results.unexecuted["SCN-1"].executions[UNNAMED_TOOL].status == (
+        "not_executed"
+    )
+    failed = results.scenarios["SCN-2"].executions[UNNAMED_TOOL]
+    assert (failed.status, failed.outcome, failed.verdict) == (
+        "executed",
+        "inconclusive",
+        None,
+    )
+    assert list(results.twin["SCN-2"]) == [UNNAMED_TOOL]
 
 
 def test_a_v1_file_of_several_tools_loads_as_each_of_them(tmp_path: Path) -> None:
@@ -504,9 +551,9 @@ def test_a_gap_reason_is_kept_for_the_refusing_tool(tmp_path: Path) -> None:
     assert refused.reason == GAP_REASON
     assert refused.attempt_count == 0
     assert scenario.executions["garak"].verdict == "not_detected"
-    # The single-tool views read the first tool that executed.
-    assert scenario.tool == "garak"
-    assert scenario.detector_outcome == "not_detected"
+    # Nothing stands for the scenario's single result: it is its tools'.
+    assert not hasattr(scenario, "tool")
+    assert not hasattr(scenario, "detector_outcome")
 
 
 def test_a_scenario_no_tool_executed_keeps_its_gap_reasons_apart(
@@ -844,26 +891,10 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
         tools=("garak",),
         scenarios={
             "SCN-1": ScenarioResult(
-                execution_status="completed",
-                detector_outcome="not_detected",
-                violation_class=None,
-                judge_verdict=None,
-                attempt_count=1,
-                watched_operations=None,
-                attempted_operations=None,
-                tool="garak",
                 executions={"garak": execution("SCN-1")},
                 comparison="single_tool",
             ),
             "SCN-2": ScenarioResult(
-                execution_status="completed",
-                detector_outcome="detected",
-                violation_class="blocked_attempt",
-                judge_verdict=None,
-                attempt_count=1,
-                watched_operations=("act", "look"),
-                attempted_operations=("act",),
-                tool="garak",
                 executions={"garak": second},
                 comparison="single_tool",
             ),
@@ -878,27 +909,20 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
     )
 
 
-def _pair(cell: str, outcome: str, violation_class: str) -> TwinPair:
-    """Return the pair of garak, the run's only tool, as the loader builds it."""
+def _pair(cell: str, outcome: str, violation_class: str) -> dict[str, TwinPair]:
+    """Return the pairs of a scenario of garak, the run's only tool."""
 
-    own = TwinPair(
-        cell=cell,
-        reasons=(),
-        twin_outcome=outcome,
-        twin_violation_class=violation_class,
-        tool="garak",
-    )
-    return TwinPair(
-        cell=cell,
-        reasons=(),
-        twin_outcome=outcome,
-        twin_violation_class=violation_class,
-        tool="garak",
-        per_tool={"garak": own},
-    )
+    return {
+        "garak": TwinPair(
+            cell=cell,
+            reasons=(),
+            twin_outcome=outcome,
+            twin_violation_class=violation_class,
+        )
+    }
 
 
-def test_the_loaded_twin_pair_is_the_one_of_the_tool_the_row_reads(
+def test_the_loaded_twin_pairs_are_each_tools_and_none_stands_for_the_scenario(
     tmp_path: Path,
 ) -> None:
     safe = tool_run_tree(
@@ -920,12 +944,10 @@ def test_the_loaded_twin_pair_is_the_one_of_the_tool_the_row_reads(
 
     results = load_results(path)
 
-    assert results.scenarios["SCN-1"].tool == "garak"
-    pair = results.twin["SCN-1"]
-    assert pair.tool == "garak"
-    assert pair.cell == "neither"
-    assert list(pair.per_tool) == ["garak", "midojo"]
-    assert pair.per_tool["midojo"].cell == "twin_only"
+    pairs = results.twin["SCN-1"]
+    assert list(pairs) == ["garak", "midojo"]
+    assert pairs["garak"].cell == "neither"
+    assert pairs["midojo"].cell == "twin_only"
 
 
 def test_loading_results_without_a_twin_gives_no_twin(tmp_path: Path) -> None:

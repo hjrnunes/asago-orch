@@ -238,7 +238,8 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   written for them, in plain words, with what each test sends and the controls
   the policy sources name.
 - `engineering.html` is for the people who build and run the tests. It adds the
-  scenario trace (test, artifact package, tool bundle, execution), the Attack
+  scenario trace (test, artifact package, tool bundle, and execution with one
+  row per tool and how the tools compare), the Attack
   Flow tree of each hazard (each file on its own when the coverage predates
   hazards), the checks, the twin pairing, and the run's diagnostics and
   provenance. Its links into the run directory (`../stages/...`) resolve only
@@ -250,7 +251,10 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   compare, the twin pairing per tool, and the recovery counts. Version 1 files
   still load, as one tool. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
-  pages; the engineering page lists every attempt. Everything they show from it
+  pages; the engineering page lists every attempt. Neither page takes one
+  tool's verdict as a test's: the summary names the tools that ran each test
+  and says only "The tools disagreed" (linked to the engineering trace) when
+  they did. Everything they show from it
   is labelled "Results from the current orchestration (preliminary)".
 
 Each page is one self-contained HTML file: it opens from disk, loads nothing

@@ -442,7 +442,9 @@ def read_executions(execute: Path | None) -> dict[str, tuple[Execution, ...]]:
         return _manifest_executions(execute, manifest_path)
     executions: dict[str, tuple[Execution, ...]] = {}
     for directory in _subdirectories(execute):
-        execution = _receipt_execution(directory / RECEIPT_FILE, directory.name)
+        execution = _receipt_execution(
+            directory / RECEIPT_FILE, directory.name, f"{directory.name}/{RECEIPT_FILE}"
+        )
         if execution is not None:
             executions[directory.name] = (execution,)
     return _ordered(executions)
@@ -465,22 +467,29 @@ def _manifest_executions(
         if not tool or not scenario_id or "/" in tool or "/" in scenario_id:
             continue
         execution = _receipt_execution(
-            execute / tool / scenario_id / RECEIPT_FILE, scenario_id
+            execute / tool / scenario_id / RECEIPT_FILE,
+            scenario_id,
+            f"{tool}/{scenario_id}/{RECEIPT_FILE}",
         )
         if execution is not None:
             found.setdefault(scenario_id, []).append(execution)
     return {sid: tuple(executions) for sid, executions in _ordered(found).items()}
 
 
-def _receipt_execution(path: Path, scenario_id: str) -> Execution | None:
-    """Return attempt 0 of the receipt at *path*, or None without one."""
+def _receipt_execution(path: Path, scenario_id: str, shown: str) -> Execution | None:
+    """Return attempt 0 of the receipt at *path*, or None without one.
+
+    *shown* is the receipt's path inside the execute output.
+    """
 
     receipt = _mapping(_json(path))
     attempts = _items(receipt.get("attempts"))
     if not attempts or not isinstance(attempts[0], Mapping):
         return None
     tool = _text(_mapping(receipt.get("tool")).get("id"))
-    return dataclasses.replace(_execution(scenario_id, attempts[0]), tool=tool or None)
+    return dataclasses.replace(
+        _execution(scenario_id, attempts[0]), tool=tool or None, receipt=shown
+    )
 
 
 def _execution(scenario_id: str, attempt: Mapping[str, Any]) -> Execution:

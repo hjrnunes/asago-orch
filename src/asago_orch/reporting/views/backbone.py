@@ -41,7 +41,14 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import ADAPT, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Risk
 from asago_orch.reporting.readers import natural_key
-from asago_orch.reporting.results import RunResults, ScenarioResult
+from asago_orch.reporting.results import RunResults
+from asago_orch.reporting.views.outcomes import (
+    DISAGREE,
+    NOT_RUN,
+    common_cell,
+    outcome_words,
+    scenario_outcome,
+)
 
 DEVELOPER = "developer"
 RESULTS_LABEL = "Results from the current orchestration (preliminary)"
@@ -68,29 +75,8 @@ PER_FILE = (
     "trees are shown per Attack Flow file, in the order of the hazard ids the "
     "files are named after, and are not linked to a harm."
 )
-# Detector outcomes -> badge status and text.
-OUTCOMES = {
-    "detected": ("fail", "Detected"),
-    "not_detected": ("info", "Not detected"),
-    "inconclusive": ("unknown", "Inconclusive"),
-}
-# A result row with one of these outcomes did not run the test.
-NOT_RUN = (None, "not_executed")
-# Detector outcomes, severest first: a repeated scenario shows its worst attempt.
-_SEVERITY = ("detected", "inconclusive", "not_detected")
-
-
-def worst_outcome(row: ScenarioResult | None) -> str | None:
-    """Return the severest detector outcome over the row's attempts.
-
-    A row without its attempts (one run, or a file that predates the list)
-    gives its own outcome, as does a row whose outcomes are none of the known.
-    """
-
-    if row is None:
-        return None
-    found = {row.detector_outcome, *(a.detector_outcome for a in row.attempts)}
-    return next((o for o in _SEVERITY if o in found), row.detector_outcome)
+# The name of a tool a version 1 results file does not name.
+UNNAMED_TOOL_NAME = "Unnamed tool"
 
 
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_.-]")
@@ -100,27 +86,23 @@ _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 def result_marks(results: RunResults | None) -> Callable[[str], Sequence[str]]:
     """Return the marks a scenario node carries in an attack tree.
 
-    With results, a scenario carries what its run found ("detected", "not
-    detected", "inconclusive" or "not run") and, when the twin pairing puts its
-    violation in the twin run only, "discriminates". A box row in the drawing
-    holds 28 characters and the marks share one row, so the longest pair
-    ("not detected · discriminates") fills it exactly; a longer mark would be
-    cut. Without results there are no marks.
+    With results, a scenario carries what the tools that ran it found
+    ("detected", "not detected", "inconclusive" or "not run"; "tools disagree",
+    "different input" or "tools differ" when they did not all find the same)
+    and, when the twin pairing puts the violation in the twin run only for
+    every tool, "discriminates". A box row in the drawing holds 28 characters
+    and the marks share one row, so the longest pair of one tool's words ("not
+    detected · discriminates") fills it exactly; a longer mark would be cut.
+    Without results there are no marks.
     """
 
     if results is None:
         return lambda _scenario_id: ()
 
     def marks(scenario_id: str) -> Sequence[str]:
-        outcome = worst_outcome(results.scenarios.get(scenario_id))
-        text = (
-            "not run"
-            if outcome in NOT_RUN
-            else OUTCOMES.get(outcome or "", ("unknown", outcome or ""))[1].lower()
-        )
-        found = [text]
-        pair = None if results.twin is None else results.twin.get(scenario_id)
-        if pair is not None and pair.cell == "twin_only":
+        outcome = scenario_outcome(results.scenarios.get(scenario_id))
+        found = [outcome_words(outcome)[1].lower()]
+        if twin_cell_of(results, scenario_id) == "twin_only":
             found.append("discriminates")
         return found
 
@@ -147,9 +129,22 @@ def readiness(backbone: Backbone) -> tuple[str, Callable[[str], bool]]:
 
 
 def tool_name(tool: str) -> str:
-    """Return the name a reader sees for *tool* ("garak" is "Garak")."""
+    """Return the name a reader sees for *tool* ("garak" is "Garak").
 
-    return TOOL_NAMES.get(tool, tool)
+    A tool a page has no name for is shown by its id; the empty id, which a
+    version 1 results file gives a row that names no tool, is "Unnamed tool".
+    """
+
+    return TOOL_NAMES.get(tool, tool) or UNNAMED_TOOL_NAME
+
+
+def twin_cell_of(results: RunResults, scenario_id: str) -> str | None:
+    """Return the scenario's twin cell: the one every tool's pair has.
+
+    ``differ`` when the tools' pairs differ; None without a pair.
+    """
+
+    return common_cell(None if results.twin is None else results.twin.get(scenario_id))
 
 
 def _check_audience(audience: str) -> None:
@@ -451,28 +446,30 @@ def _test_nodes(backbone: Backbone, units: Sequence[_Unit]) -> list[MapNode]:
 
 
 def _check_nodes(units: Sequence[_Unit], results: RunResults) -> list[MapNode]:
-    """Return one node per unit: its detections, twin-only and not-run counts.
+    """Return one node per unit: its detections, not-run and twin-only counts.
 
-    A test is not run when the results hold no row for it or the row's
-    detector outcome says it was not executed. A test discriminates when the
-    twin pairing puts its violation in the twin run only.
+    A test is detected when every tool that ran it detected a violation, and
+    not run when no tool ran it. A run of several tools also counts the tests
+    the tools disagree on. A test discriminates when the twin pairing puts its
+    violation in the twin run only, for every tool.
     """
 
+    several = len(results.tools) > 1
     nodes = []
     for unit in units:
         node_id, href = anchor_id("checks", unit.id), "#" + unit.anchor
         if not unit.tests:
             nodes.append(MapNode(node_id, "No tests", href=href, tone="skip"))
             continue
-        rows = [results.scenarios.get(sid) for sid in unit.tests]
-        detected = sum(worst_outcome(r) == "detected" for r in rows)
-        not_run = sum(worst_outcome(r) in NOT_RUN for r in rows)
-        twin = sum(
-            results.twin is not None
-            and sid in results.twin
-            and results.twin[sid].cell == "twin_only"
-            for sid in unit.tests
-        )
+        found = [scenario_outcome(results.scenarios.get(sid)) for sid in unit.tests]
+        detected = found.count("detected")
+        not_run = sum(outcome in NOT_RUN for outcome in found)
+        notes = []
+        if several:
+            notes.append(count_noun(found.count(DISAGREE), "disagreement"))
+        if results.twin is not None:
+            twin = sum(twin_cell_of(results, sid) == "twin_only" for sid in unit.tests)
+            notes.append(f"{twin} twin-discriminating")
         nodes.append(
             MapNode(
                 node_id,
@@ -481,9 +478,9 @@ def _check_nodes(units: Sequence[_Unit], results: RunResults) -> list[MapNode]:
                 tone="fail"
                 if detected
                 else "skip"
-                if not_run == len(rows)
+                if not_run == len(found)
                 else "neutral",
-                note=None if results.twin is None else f"{twin} twin-discriminating",
+                note=" · ".join(notes) or None,
             )
         )
     return nodes
@@ -816,16 +813,9 @@ class _TestLines:
     def _badges(self, scenario_id: str) -> list[Markup]:
         if self._results is None:
             return []
-        outcome = worst_outcome(self._results.scenarios.get(scenario_id))
-        status, text = (
-            ("skip", "Not run")
-            if outcome in NOT_RUN
-            else OUTCOMES.get(outcome or "", ("unknown", outcome or ""))
-        )
-        badges = [kit.badge(status, text)]
-        twin = self._results.twin
-        pair = None if twin is None else twin.get(scenario_id)
-        if pair is not None and pair.cell == "twin_only":
+        outcome = scenario_outcome(self._results.scenarios.get(scenario_id))
+        badges = [kit.badge(*outcome_words(outcome))]
+        if twin_cell_of(self._results, scenario_id) == "twin_only":
             badges.append(kit.badge("warn", "Twin only"))
         return badges
 

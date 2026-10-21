@@ -565,9 +565,32 @@ run of that tool:
 | Key | Content |
 | --- | --- |
 | `schema`, `run_id`, `target`, `tools` | Identity. `tools` lists the tools the run selected in recorded order, then any more that ran. |
-| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, from `comparison.json` or computed from the per-tool result records) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its capture is incomplete), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status`, `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports still render one tool, the first that executed, from it, and count only scenarios some tool executed as executed. |
+| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, from `comparison.json` or computed from the per-tool result records) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its capture is incomplete), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status`, `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
 | `twin` | `null`, or `{twin_run, pairs}` where each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
+
+The pages show every tool and how the tools compare, and pick no winner:
+
+- The engineering report's scenario trace gives one row per tool, under its
+  name: its status (executed, or a capability gap, failure or not run, with
+  the reason), the verdict, the detector reason, the conversation and tool
+  calls from that tool's receipt, a link to the receipt in its own directory
+  (`execute/output/<tool>/<SCN>/`, or `execute/output/<SCN>/` in the old
+  layout), and its twin pair. A scenario with several tools leads with the
+  comparison: "The tools agree", "The tools disagree", "The tools sent
+  different input" (`not_comparable`), "Only one tool reached a verdict" or
+  "No tool reached a verdict".
+- Where a view has room for one word per scenario (the scenario table, the
+  harm cards, the marks on an attack tree, the checks column of the map), it
+  shows the outcome every tool that ran the scenario found, else "Tools
+  disagree", "Different input" or "Tools differ". In a run of several tools
+  the checks column counts the disagreements, the validation summary counts
+  each tool's executions and the scenarios by comparison, and the scenario
+  funnels count each tool's executed packages.
+- The summary's results table names the tools that ran each test. A test the
+  tools disagreed on reads only "The tools disagreed", linked to its trace in
+  `engineering.html`; one whose tools sent different input or otherwise
+  differ shows each tool's result under its name.
 
 `asago-orch run` writes `runs/<run-id>/report/` (`summary.html`,
 `engineering.html`, `results.json`) as the last step of creating the run, after

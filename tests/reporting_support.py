@@ -50,6 +50,12 @@ from asago_orch.reporting.model import (
     Risk,
     Scenario,
 )
+from asago_orch.reporting.results import (
+    UNNAMED_TOOL,
+    AttemptResult,
+    ExecutionResult,
+    ScenarioResult,
+)
 
 V1 = "policy-coverage-v1"
 V2 = "policy-coverage-v2"
@@ -1150,6 +1156,66 @@ def receipt_document(scenario_id: str, tool: str = "garak") -> dict[str, Any]:
         ],
         "native": [],
     }
+
+
+# --- results built from values -------------------------------------------------------
+
+
+def tool_execution(
+    outcome: str | None = "not_detected",
+    violation: str | None = None,
+    *,
+    status: str | None = "completed",
+    attempts: int = 1,
+    history: tuple[AttemptResult, ...] = (),
+    judge: str | None = None,
+    watched: tuple[str, ...] | None = None,
+    attempted: tuple[str, ...] | None = None,
+    reason: str | None = None,
+) -> ExecutionResult:
+    """Return one tool's execution of a package.
+
+    *outcome* is the first attempt's detector outcome; None or
+    ``not_executed`` means the tool did not run the package, unless its
+    execution *status* says it failed or stopped on the way (it ran, with no
+    verdict).
+    """
+
+    verdict = outcome if outcome not in (None, "not_executed") else None
+    ran = verdict is not None or status in ("failed", "incomplete")
+    return ExecutionResult(
+        status="executed" if ran else "not_executed",
+        outcome=(verdict or "inconclusive") if ran else "not_executed",
+        verdict=verdict,
+        reason=reason,
+        attempt_count=attempts,
+        execution_status=status if ran else None,
+        violation_class=violation,
+        judge_verdict=judge,
+        watched_operations=watched,
+        attempted_operations=attempted,
+        attempts=history,
+    )
+
+
+def scenario_result(
+    outcome: str | None = "not_detected",
+    violation: str | None = None,
+    *,
+    tool: str | None = None,
+    comparison: str | None = None,
+    **options: Any,
+) -> ScenarioResult:
+    """Return a scenario one tool ran (see ``tool_execution``).
+
+    *tool* None keys the execution as a version 1 row that names no tool.
+    """
+
+    execution = tool_execution(outcome, violation, **options)
+    return ScenarioResult(
+        executions={UNNAMED_TOOL if tool is None else tool: execution},
+        comparison=comparison,
+    )
 
 
 # --- backbones built from values -----------------------------------------------------

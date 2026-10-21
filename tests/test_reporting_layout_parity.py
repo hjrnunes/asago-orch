@@ -133,11 +133,17 @@ def test_read_executions_gives_one_execution_per_tool(tmp_path: Path) -> None:
     assert [e.tool for e in executions["SCN-002"]] == ["garak"]
     assert {e.scenario_id for e in executions["SCN-001"]} == {"SCN-001"}
     assert executions["SCN-001"][0].turns[0] == ("user", HISTORY_TEXT)
+    # Each execution names its receipt's path inside the execute output.
+    assert [e.receipt for e in executions["SCN-001"]] == [
+        "garak/SCN-001/execution-receipt.json",
+        "midojo/SCN-001/execution-receipt.json",
+    ]
 
     old = read_executions(_old_layout(tmp_path / "old"))
 
     assert list(old) == ["SCN-001", "SCN-002"]
     assert [(e.tool, e.scenario_id) for e in old["SCN-001"]] == [("garak", "SCN-001")]
+    assert old["SCN-001"][0].receipt == "SCN-001/execution-receipt.json"
 
 
 def test_tool_names_are_not_scenarios_in_the_new_layout(tmp_path: Path) -> None:

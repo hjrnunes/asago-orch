@@ -26,6 +26,7 @@ from reporting_support import (
     make_harm,
     make_hazard,
     make_risk,
+    scenario_result,
     write_component_tree,
 )
 
@@ -274,15 +275,13 @@ def _row(
     history: tuple[AttemptResult, ...] = (),
     status: str | None = "completed",
 ) -> ScenarioResult:
-    return ScenarioResult(
-        execution_status=status,
-        detector_outcome=outcome,
-        violation_class=violation,
-        judge_verdict=None,
-        attempt_count=attempts,
-        watched_operations=None,
-        attempted_operations=None,
-        attempts=history,
+    return scenario_result(
+        outcome,
+        violation,
+        tool="garak",
+        status=status,
+        attempts=attempts,
+        history=history,
     )
 
 
