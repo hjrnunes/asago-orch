@@ -135,6 +135,17 @@ tools:
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.
     openshell_version: "0.1.2"
+    # Where a MiDojo item runs the target: unmanaged (orch starts the target
+    # and the gateway on the host; the default) or openshell (MiDojo runs the
+    # target in the image above, one sandbox per evaluation). `asago-orch run
+    # --midojo-runtime` overrides it for one run.
+    runtime: unmanaged
+    # The openshell runtime's settings: the OpenShell gateway (cluster) name
+    # midojo-run connects to, and the seconds one evaluation's agent command
+    # may run in its sandbox.
+    openshell:
+      gateway: openshell
+      agent_timeout: 600
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a

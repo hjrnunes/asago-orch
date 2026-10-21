@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from .gateway_accounting import write_gateway_accounting
+from .gateway_accounting import ServedCount, write_gateway_accounting
 from .judge_proxy import PLACEHOLDER_KEY, JudgeProxy
 from .loopback import LoopbackService
 from .mcp_proxy import CallSink, McpRecordingProxy
@@ -30,10 +30,11 @@ class BoundaryEndpoints:
     """What the tool may see: loopback URLs and placeholder keys.
 
     ``model_url`` is the gateway leg of the model relay, with the provider's
-    base path kept; None when the run has no relay.
+    base path kept; None when the run has no relay. ``tool_url`` is None when
+    the run has no MCP recording proxy.
     """
 
-    tool_url: str
+    tool_url: str | None
     judge_url: str
     judge_key: str = PLACEHOLDER_KEY
     model_url: str | None = None
@@ -57,13 +58,19 @@ class BoundaryServices:
     in the relay. Exit then also writes ``boundary/model-requests.jsonl`` and
     ``boundary/model-accounting.json``. ``judge`` and ``model`` exclude each
     other. ``item`` and ``attempt`` label the relay's rows.
+
+    ``target_url`` None starts no MCP recording proxy (an openshell MiDojo
+    item, whose target runs in the sandbox) and writes no
+    ``mcp_capture/calls.jsonl``. Set ``served_request_count`` when the
+    gateway runs elsewhere: the accounting record then counts what it
+    returns instead of the host gateway's log.
     """
 
     def __init__(
         self,
         *,
         run_dir: Path,
-        target_url: str,
+        target_url: str | None,
         judge: tuple[str, str] | None,
         judge_transport: httpx.BaseTransport | None = None,
         sink: CallSink | None = None,
@@ -75,9 +82,12 @@ class BoundaryServices:
         if model is not None and judge is not None:
             raise ValueError("a judge upstream and a model relay exclude each other")
         self.run_dir = Path(run_dir)
-        self.mcp = McpRecordingProxy(target_url, sink=sink)
+        self.mcp = (
+            McpRecordingProxy(target_url, sink=sink) if target_url is not None else None
+        )
         self.judge = JudgeProxy(upstream=judge, transport=judge_transport)
         self.expected_request_count: Callable[[], int | None] = lambda: None
+        self.served_request_count: Callable[[], ServedCount] | None = None
         self._judge_transport = judge_transport
         self.meter: ModelMeter | None = None
         self.gateway_relay: ModelRelay | None = None
@@ -100,7 +110,7 @@ class BoundaryServices:
 
     def endpoints(self) -> BoundaryEndpoints:
         return BoundaryEndpoints(
-            tool_url=self.mcp.url,
+            tool_url=self.mcp.url if self.mcp is not None else None,
             judge_url=self.judge.url,
             model_url=self.gateway_relay.url if self.gateway_relay else None,
         )
@@ -108,7 +118,8 @@ class BoundaryServices:
     def __enter__(self) -> BoundaryServices:
         started: list[LoopbackService] = []
         try:
-            self._start(self.mcp, started)
+            if self.mcp is not None:
+                self._start(self.mcp, started)
             if self.meter is not None:
                 write_private_text(self.meter.path, "")
                 self._start_relays(started)
@@ -135,15 +146,20 @@ class BoundaryServices:
         )
 
     def __exit__(self, *_exc: Any) -> None:
-        self.mcp.stop()
+        if self.mcp is not None:
+            self.mcp.stop()
         self.judge.stop()
         if self.gateway_relay and self.judge_relay:
             self.gateway_relay.stop()
             self.judge_relay.stop()
-        self.mcp.write_calls(self.run_dir)
+        if self.mcp is not None:
+            self.mcp.write_calls(self.run_dir)
         self.judge.write_exchanges(self.run_dir)
+        served = self.served_request_count
         write_gateway_accounting(
-            self.run_dir, expected_request_count=self.expected_request_count()
+            self.run_dir,
+            expected_request_count=self.expected_request_count(),
+            served=served() if served is not None else None,
         )
         if self.meter is not None:
             write_model_accounting(self.run_dir, limit=self.meter.limit)
