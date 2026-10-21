@@ -22,7 +22,7 @@ from asago_orch.qualification.tool_entry import UnknownTool, safe_target_only
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
-from asago_orch.run.adapt import check_declared_tools, make_adapt_runner
+from asago_orch.run.adapt import make_adapt_runner, select_run_tools
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
@@ -462,6 +462,7 @@ def _new_run(
     persist: bool = True,
     tools: Sequence[str] = (),
     target_mode: str = SAFE,
+    notes: Sequence[str] = (),
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -472,7 +473,10 @@ def _new_run(
             stage_ids=[s.id for s in config.stages],
             run_id=args.run_id,
             reused_from=reused_from,
-            notes=["plan only"] if getattr(args, "dry_run", False) else [],
+            notes=[
+                *(["plan only"] if getattr(args, "dry_run", False) else []),
+                *notes,
+            ],
             target=_target_document(use_case),
             use_case=_use_case_document(use_case),
             persist=persist,
@@ -485,16 +489,20 @@ def _new_run(
 
 def _selected_tools(
     args: argparse.Namespace, config: ProjectsConfig, use_case: UseCase | None
-) -> tuple[str, ...]:
-    """Return the run's tools; refuse one a declared target cannot compile for."""
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the run's tools and a note for each default tool left out.
 
+    A declared target's run leaves out a default tool it cannot compile for,
+    and refuses one named with ``--tool``.
+    """
+
+    flags = getattr(args, "tools", None) or ()
     try:
-        tools = config.select_tools(getattr(args, "tools", None) or ())
-        if config.has_stage("adapt"):
-            check_declared_tools(config, use_case, tools)
+        if not config.has_stage("adapt"):
+            return config.select_tools(flags), ()
+        return select_run_tools(config, use_case, flags)
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
-    return tools
 
 
 def default_registry(
@@ -559,13 +567,15 @@ def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools = _selected_tools(args, config, use_case)
+    tools, left_out = _selected_tools(args, config, use_case)
     scenarios = tuple(args.scenarios or ())
-    run = _new_run(config, args, use_case=use_case, persist=False, tools=tools)
+    run = _new_run(
+        config, args, use_case=use_case, persist=False, tools=tools, notes=left_out
+    )
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
     _print_target(run)
-    _print_tools(run)
+    _print_tools(run, left_out)
 
     runner = RunRunner(
         config,
@@ -634,7 +644,7 @@ def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools = _selected_tools(args, config, use_case)
+    tools, left_out = _selected_tools(args, config, use_case)
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
@@ -652,6 +662,7 @@ def command_run(args: argparse.Namespace) -> int:
         use_case=use_case,
         tools=tools,
         target_mode=mode,
+        notes=left_out,
     )
     if stage_coverage is not None:
         run.notes.append(
@@ -697,7 +708,7 @@ def command_run(args: argparse.Namespace) -> int:
 
     if not args.dry_run:
         _record_run_report(run)
-    _print_run_result(result)
+    _print_run_result(result, left_out)
     for message in run.warnings:
         print(f"warning: {message}")
     return run_exit_code(result)
@@ -924,16 +935,18 @@ def _print_target(run: RunRecord) -> None:
         print(f"target: {target.get('id')} (declared: never started, nothing executes)")
 
 
-def _print_tools(run: RunRecord) -> None:
+def _print_tools(run: RunRecord, left_out: Sequence[str] = ()) -> None:
     if run.tools:
         print(f"tools: {', '.join(run.tools)}")
+    for note in left_out:
+        print(f"note: {note}")
 
 
-def _print_run_result(result) -> None:
+def _print_run_result(result, left_out: Sequence[str] = ()) -> None:
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
     _print_target(result.ledger)
-    _print_tools(result.ledger)
+    _print_tools(result.ledger, left_out)
     document = read_run(result.ledger.path)
     for stage_id, status in document["stages"].items():
         record = result.ledger.stage(stage_id)

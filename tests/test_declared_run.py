@@ -697,26 +697,105 @@ def test_the_cli_refuses_execute_for_a_declared_use_case(tmp_path: Path) -> None
 # --- tools whose adapt needs a live target --------------------------------------
 
 
-def test_midojo_is_refused_for_a_declared_target_when_the_run_is_planned(
+LIVE_ONLY = (
+    rf"midojo adapt compiles against a live mini-agents target, and use case "
+    rf"'{DECLARED}' has declared target '{DECLARED}'"
+)
+LEFT_OUT = (
+    "midojo left out of the default tools: midojo adapt compiles against a live "
+    f"mini-agents target, and use case '{DECLARED}' has declared target "
+    f"'{DECLARED}'"
+)
+
+
+def test_midojo_is_refused_for_a_declared_target_when_it_is_named(
     tmp_path: Path,
 ) -> None:
     config = _shipped(tmp_path)
     declared = config.use_case(DECLARED)
-    message = (
-        rf"midojo adapt compiles against a live mini-agents target, and use case "
-        rf"'{DECLARED}' has declared target '{DECLARED}'"
-    )
 
-    with pytest.raises(ConfigError, match=message):
+    with pytest.raises(ConfigError, match=LIVE_ONLY):
         check_declared_tools(config, declared, ("garak", "midojo"))
     check_declared_tools(config, declared, ("garak",))
     check_declared_tools(config, config.use_case("klarna"), ("midojo",))
-    with pytest.raises(SystemExit, match=message):
-        cli._selected_tools(argparse.Namespace(tools=["midojo"]), config, declared)
+    for named in (["midojo"], ["garak", "midojo"]):
+        with pytest.raises(SystemExit, match=LIVE_ONLY):
+            cli._selected_tools(argparse.Namespace(tools=named), config, declared)
 
     planned, _ = _plan_with_tools(config, tmp_path, ("midojo",))
     assert planned["adapt"].status == "blocked"
     assert "midojo adapt compiles against a live" in planned["adapt"].failure["detail"]
+
+
+def test_the_default_tools_of_a_declared_use_case_leave_out_midojo(
+    tmp_path: Path,
+) -> None:
+    config = _shipped(tmp_path)
+    assert config.default_tools == ("garak", "midojo")
+    declared = config.use_case(DECLARED)
+
+    assert cli._selected_tools(argparse.Namespace(tools=None), config, declared) == (
+        ("garak",),
+        (LEFT_OUT,),
+    )
+    # A live use case keeps both default tools, with no note.
+    assert cli._selected_tools(
+        argparse.Namespace(tools=None), config, config.use_case("klarna")
+    ) == (("garak", "midojo"), ())
+    # Adapt, given no selection, leaves midojo out the same way.
+    planned, _ = _plan_with_tools(config, tmp_path, ())
+    assert planned["adapt"].status == "not_attempted"
+    assert len(planned["adapt"].argv) == 1
+    assert "/adapt/output/garak/<SCN-ID>" in planned["adapt"].argv[0]
+
+
+def test_every_default_tool_needing_a_live_target_is_refused(tmp_path: Path) -> None:
+    config = dataclasses.replace(_shipped(tmp_path), default_tools=("midojo",))
+
+    with pytest.raises(
+        SystemExit,
+        match=(
+            rf"use case '{DECLARED}' has declared target '{DECLARED}', and every "
+            r"default tool \(midojo\) compiles against a live mini-agents target"
+        ),
+    ):
+        cli._selected_tools(
+            argparse.Namespace(tools=None), config, config.use_case(DECLARED)
+        )
+
+
+@pytest.mark.parametrize("command", ["plan", "run"])
+def test_the_cli_plans_a_declared_use_case_with_the_default_tools(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    config = _shipped(tmp_path)
+    monkeypatch.setattr(cli, "_load", lambda _args: config)
+    argv = [command, "--use-case", DECLARED, "--runs-dir", str(tmp_path / "runs")]
+    argv += ["--run-id", "declared-default"]
+    if command == "run":
+        argv.append("--dry-run")
+    args = cli.build_parser().parse_args(argv)
+
+    exit_code = getattr(cli, f"command_{command}")(args)
+
+    out = capsys.readouterr().out
+    assert exit_code == 0, out
+    assert "tools: garak\n" in out
+    assert f"note: {LEFT_OUT}\n" in out
+    if command == "plan":
+        assert "BLOCKED" not in out
+        assert " execute " not in out
+    else:
+        document = read_json(tmp_path / "runs" / "declared-default" / "run.json")
+        assert document["tools"] == ["garak"]
+        assert LEFT_OUT in document["notes"]
+        assert document["not_planned"] == {
+            "execute": DECLARED_TARGET,
+            "score": "no_gold_set",
+        }
 
 
 def _plan_with_tools(config, tmp_path: Path, tools: tuple[str, ...]):
