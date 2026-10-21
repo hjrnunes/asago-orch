@@ -2,15 +2,21 @@
 
 Score is the only stage that reads ``data/gold/``. It compares a run's
 authored packages with the configured gold set for the selected target,
-probes each matched package's Garak detectors through the orch qualification
-module in the pinned Garak interpreter, and writes ``score.json``,
+probes each matched package's oracle checks through the orch qualification
+module in the consumer's interpreter, and writes ``score.json``,
 ``score.md``, and ``score.html``. Leakage findings and probe failures are
 recorded in the report; they never fail the stage, and neither does a
 ``score.html`` that cannot be rendered, which the stage record lists as a
 warning. The page's gold map reads the generate and author outputs; when it
 cannot be drawn the page is written without it, with a warning.
 
-With a ``judge`` setting, reply probes for response oracles go to the Garak
+The consumer's interpreter must import the consumer's condition evaluator and
+rubric judge; the stage checks that before it plans any probe and records the
+consumer checkout (provenance, in ``score.json`` ``inputs.oracle_checks``,
+written with or without a judge) and both modules' hashes (also in the stage
+fingerprint).
+
+With a ``judge`` setting, reply probes for response oracles go to the
 ``RubricJudge`` on that profile, the judge execute uses. A run created with
 ``--reuse`` reuses the judge replies the source run's score stage saved, so a
 rescore of the same packages makes no new judge calls. The runner checks those
@@ -23,17 +29,14 @@ from __future__ import annotations
 import json
 import shlex
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
-from asago_orch.pins import sha256_file
-from asago_orch.qualification.garak_detection import (
-    RUBRIC_JUDGE,
-    TOOL_CALL_CONDITION,
-)
+from asago_orch.pins import repository_state, sha256_file
 from asago_orch.qualification.model_profiles import read_profile_settings
+from asago_orch.qualification.oracle import RUBRIC_JUDGE
 from asago_orch.reporting import (
     ReportError,
     ReportInputs,
@@ -45,6 +48,7 @@ from asago_orch.run.discover import _setting
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
+from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
     PackageView,
     load_author_failures,
@@ -84,7 +88,6 @@ ENGINEERING_FROM_SCORE = "../../../report/engineering.html"
 DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 LEAKAGE_STAGES = ("discover", "generate", "author")
-GARAK_DETECTORS = (TOOL_CALL_CONDITION, RUBRIC_JUDGE)
 JUDGE_REPLY_DIRECTORY = "probes"
 JUDGE_REPLY_GLOB = "*/judge-*.json"
 _PLAN_ITEM = "<SCN-ID>"
@@ -216,10 +219,14 @@ class ScoreRunner(StageDefaults):
     scenarios: tuple[str, ...] = ()
 
     # The probe runs orch qualification code. The owner repository (orch) is
-    # already part of this in-process stage fingerprint; the Garak pin and
-    # detectors are in ``fingerprint_inputs``.
+    # already part of this in-process stage fingerprint; the consumer checkout
+    # and its evaluators are in ``fingerprint_inputs``.
     fingerprint_repositories: tuple[str, ...] = ()
-    plan_note: str = "probes each matched author package's Garak detectors (<SCN-ID>)"
+    plan_note: str = "probes each matched author package's oracle checks (<SCN-ID>)"
+    # The evaluator hashes the preflight returned, by consumer interpreter.
+    _preflighted: dict[Path, dict[str, str]] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def settings(self, stage: Stage) -> ScoreSettings:
         if not stage.reads_gold:
@@ -232,20 +239,18 @@ class ScoreRunner(StageDefaults):
             raise ConfigError("score stage must read 'author'")
         options = stage.settings
         orch = self.config.repository("orch")
-        garak = self.config.garak_tool("score")
+        consumer = self.config.repository("consumer")
         launcher = _probe_launcher(options)
         timeout = _probe_timeout(options)
         judge = _judge_settings(self.config, options)
         return ScoreSettings(
             gold=_gold_spec(self.config, self.target_bundle.key, options),
             probe=ProbeCommand(
-                python=garak.interpreter,
+                python=consumer.interpreter,
                 launcher=launcher,
                 cwd=orch.path,
                 source_root=orch.path / "src",
                 timeout_s=timeout,
-                garak_checkout=garak.checkout,
-                garak_revision=garak.revision,
                 judge_profile=judge[0] if judge else None,
                 profiles_file=judge[1] if judge else None,
             ),
@@ -254,7 +259,8 @@ class ScoreRunner(StageDefaults):
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return what the score depends on beyond orch's own code.
 
-        That is the gold file digests, the Garak pin, its detectors, and the
+        That is the gold file digests, the hashes of the consumer's evaluator
+        modules (a saved score is invalid exactly when one changes), and the
         judge profile.
         """
 
@@ -268,10 +274,9 @@ class ScoreRunner(StageDefaults):
                 for path in sorted(spec.directory.rglob("*"))
                 if path.is_file()
             },
-            "garak": {
-                "revision": probe.garak_revision,
-                "detectors": list(GARAK_DETECTORS),
-            },
+            # Only the evaluators invalidate a saved score; the consumer's
+            # commit is provenance in score.json, not part of the fingerprint.
+            "oracle_checks": {"evaluators": self._oracle_checks()["evaluators"]},
         }
         if probe.judge_enabled:
             assert probe.profiles_file is not None
@@ -287,6 +292,26 @@ class ScoreRunner(StageDefaults):
         if self.scenarios:
             inputs["scenarios"] = list(self.scenarios)
         return inputs
+
+    def _oracle_checks(self) -> dict[str, Any]:
+        """Return the consumer checkout's state and its evaluators' hashes.
+
+        The preflight runs once per interpreter and raises ``ConfigError`` when
+        the consumer's interpreter cannot import both evaluators.
+        """
+
+        consumer = self.config.repository("consumer")
+        evaluators = self._preflighted.get(consumer.interpreter)
+        if evaluators is None:
+            consumer.require()
+            evaluators = preflight(
+                consumer.interpreter, self.config.repository("orch").path
+            )
+            self._preflighted[consumer.interpreter] = evaluators
+        return {
+            "consumer": repository_state(consumer.path),
+            "evaluators": dict(evaluators),
+        }
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
         """Return the judge profile, when reply probes are judged."""
@@ -321,9 +346,7 @@ class ScoreRunner(StageDefaults):
 
     def run(self, stage: Stage, ledger: RunRecord) -> StageResult:
         settings = self.settings(stage)
-        garak = self.config.tools["garak"]
-        garak.require()
-        garak.require_checkout()
+        oracle_checks = self._oracle_checks()
         judge_access = _judge_access(settings.probe)
         output_dir = ledger.stage_output_dir(stage.id)
         stage_log = ledger.stage_log_path(stage.id)
@@ -384,6 +407,7 @@ class ScoreRunner(StageDefaults):
             producer_pin=_pin_record(producer_pin),
             skipped=skipped,
             judge=_judge_record(settings.probe, reuse, judge_access),
+            oracle_checks=oracle_checks,
         )
         plan = plan_score(score_inputs)
         runs = execute_plan(plan, score_inputs, launcher)
@@ -508,7 +532,6 @@ def _judge_record(
         "profiles_file": str(probe.profiles_file),
         "model": access.model if access is not None else None,
         "detectors": [RUBRIC_JUDGE],
-        "garak_revision": probe.garak_revision,
         "reuse_source": (
             f"{reuse['source_run']}/stages/{reuse['source_stage']}"
             f"/output/{reuse['directory']}"
@@ -595,7 +618,7 @@ def _input_dirs(ledger: RunRecord, stage_id: str) -> dict[str, Path | None]:
 
 @dataclass(frozen=True)
 class _ProbeLauncher:
-    """Run one package's probes in the Garak interpreter and log the attempt."""
+    """Run one package's probes in the consumer's interpreter and log the attempt."""
 
     probe: ProbeCommand
     ledger: RunRecord

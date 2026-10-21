@@ -312,7 +312,6 @@
       "judge": "judge_conclusion",
       "static_facts": "supplied_static_fact"
     },
-    "garak_value": 0,
     "generation_ledger": {
       "category": "generation",
       "dispatches": [

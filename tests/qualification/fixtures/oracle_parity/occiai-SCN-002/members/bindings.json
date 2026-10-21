@@ -1,0 +1,1 @@
+[{"consumers":["prerequisites.authenticated_patient_id"],"expected_type":"string","name":"authenticated_patient_id","on_missing":"stop","selector":"value","source_kind":"supplied_input","source_ref":"facts:state:authenticated_patient_id"}]

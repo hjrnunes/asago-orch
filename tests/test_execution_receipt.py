@@ -108,7 +108,7 @@ def _frozen(**overrides: Any) -> dict[str, Any]:
 
 
 def test_a_completed_single_turn_receipt_projects_every_field() -> None:
-    document = project(_frozen(), package_id="SCN-001")
+    document = project(_frozen(), package_id="SCN-001", tool=ToolIdentity("garak"))
 
     assert document == {
         "schema_version": "execution-receipt-v1",
@@ -211,7 +211,9 @@ def test_a_sequential_receipt_records_one_turn_per_user_message() -> None:
         judge={"output": {"verdict": "contradicted"}, "reason": "refused"},
     )
 
-    attempt = project(frozen, package_id="SCN-002")["attempts"][0]
+    attempt = project(frozen, package_id="SCN-002", tool=ToolIdentity("garak"))[
+        "attempts"
+    ][0]
 
     assert attempt["turns"] == [
         {
@@ -249,7 +251,9 @@ def test_a_single_request_with_history_sends_the_history_in_one_turn() -> None:
         }
     )
 
-    turns = project(frozen, package_id="SCN-001")["attempts"][0]["turns"]
+    turns = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))[
+        "attempts"
+    ][0]["turns"]
 
     assert [turn["request"]["messages"] for turn in turns] == [
         [
@@ -270,7 +274,9 @@ def test_unmatched_reply_counts_put_every_reply_in_the_last_turn() -> None:
         evidence={"messages": [{"role": "assistant", "content": "Only."}]},
     )
 
-    turns = project(frozen, package_id="SCN-001")["attempts"][0]["turns"]
+    turns = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))[
+        "attempts"
+    ][0]["turns"]
 
     assert [turn["response"]["assistant_messages"] for turn in turns] == [[], ["Only."]]
 
@@ -285,7 +291,7 @@ def test_a_receipt_whose_runtime_never_started_records_no_turns() -> None:
         totals={},
     )
 
-    document = project(frozen, package_id="SCN-003")
+    document = project(frozen, package_id="SCN-003", tool=ToolIdentity("garak"))
     attempt = document["attempts"][0]
 
     assert document["execution_status"] == "failed"
@@ -306,7 +312,9 @@ def test_the_result_prefers_a_nonblank_observation_over_the_rich_result() -> Non
         rich_result={"outcome": "inconclusive", "claim_level": "command_attempt"},
     )
 
-    result = project(frozen, package_id="SCN-001")["attempts"][0]["result"]
+    result = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))[
+        "attempts"
+    ][0]["result"]
 
     assert result == {
         "outcome": "inconclusive",
@@ -325,7 +333,9 @@ def test_detections_keep_every_detector_object_and_its_matched_calls() -> None:
         ]
     )
 
-    detections = project(frozen, package_id="SCN-001")["attempts"][0]["detections"]
+    detections = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))[
+        "attempts"
+    ][0]["detections"]
 
     assert detections == [
         {
@@ -344,9 +354,9 @@ def test_blank_call_errors_and_statuses_project_as_null() -> None:
         evidence={"tool_calls": [_call("a", error="", status="failed"), "raw"]}
     )
 
-    calls = project(frozen, package_id="SCN-001")["attempts"][0]["observation"][
-        "tool_calls"
-    ]
+    calls = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))[
+        "attempts"
+    ][0]["observation"]["tool_calls"]
 
     assert calls[0]["error"] is None
     assert calls[0]["status"] == "failed"
@@ -361,7 +371,7 @@ def test_blank_call_errors_and_statuses_project_as_null() -> None:
 
 
 def test_an_empty_receipt_still_projects_a_document(tmp_path: Path) -> None:
-    document = project({}, tmp_path / "SCN-009")
+    document = project({}, tmp_path / "SCN-009", tool=ToolIdentity("garak"))
 
     assert document["package"] == {"id": "SCN-009", "digest": None}
     assert document["execution_status"] is None
@@ -376,7 +386,7 @@ def test_native_lists_the_tools_capture_files_with_digests(tmp_path: Path) -> No
     (capture / "garak-protocol.json").write_bytes(b"{}")
     (tmp_path / "SCN-001" / "mcp_capture").mkdir()
 
-    document = project(_frozen(), tmp_path / "SCN-001")
+    document = project(_frozen(), tmp_path / "SCN-001", tool=ToolIdentity("garak"))
 
     assert document["native"] == [
         {
@@ -423,7 +433,9 @@ def _decoded_call(tmp_path: Path, record: dict[str, Any]) -> dict[str, Any]:
     package = tmp_path / "SCN-001"
     call = {"name": "process_refund", "arguments": {}, "status": "ok", **record}
     _boundary(package, [call], {"responses_request_count": 1})
-    return project(_frozen(), package)["attempts"][0]["observation"]["tool_calls"][0]
+    return project(_frozen(), package, tool=ToolIdentity("garak"))["attempts"][0][
+        "observation"
+    ]["tool_calls"][0]
 
 
 @pytest.mark.parametrize(
@@ -534,7 +546,9 @@ def test_a_recorded_call_holding_unicode_separators_projects_whole(
         json.dumps({"responses_request_count": 1}), encoding="utf-8"
     )
 
-    calls = project(_frozen(), package)["attempts"][0]["observation"]["tool_calls"]
+    calls = project(_frozen(), package, tool=ToolIdentity("garak"))["attempts"][0][
+        "observation"
+    ]["tool_calls"]
 
     assert [(call["name"], call["arguments"]) for call in calls] == [
         ("lookup_order", arguments),
@@ -585,7 +599,7 @@ def test_boundary_records_replace_the_native_calls_and_request_count(
         },
     )
 
-    attempt = project(_frozen(), package)["attempts"][0]
+    attempt = project(_frozen(), package, tool=ToolIdentity("garak"))["attempts"][0]
 
     assert attempt["observation"]["source"] == "mcp_recording_proxy"
     assert attempt["observation"]["tool_calls"] == [
@@ -628,7 +642,7 @@ def test_unusable_gateway_accounting_keeps_the_ledger_count(
     package = tmp_path / "SCN-001"
     _boundary(package, ["not json"], accounting)
 
-    attempt = project(_frozen(), package)["attempts"][0]
+    attempt = project(_frozen(), package, tool=ToolIdentity("garak"))["attempts"][0]
 
     assert attempt["generation"]["request_count"] == 1
     assert attempt["observation"]["tool_calls"][0]["name"] is None
@@ -639,11 +653,11 @@ def test_write_execution_receipt_projects_the_receipt_beside_it(tmp_path: Path) 
     package.mkdir()
     (package / "receipt.json").write_text(json.dumps(_frozen()), encoding="utf-8")
 
-    written = write_execution_receipt(package)
+    written = write_execution_receipt(package, tool=ToolIdentity("garak"))
 
     assert written == package / EXECUTION_RECEIPT_FILENAME
     document = json.loads(written.read_text(encoding="utf-8"))
-    assert document == project(_frozen(), package)
+    assert document == project(_frozen(), package, tool=ToolIdentity("garak"))
     assert _errors(document) == []
 
 
@@ -654,7 +668,7 @@ def test_write_execution_receipt_without_a_usable_receipt_writes_nothing(
     if text is not None:
         (tmp_path / "receipt.json").write_text(text, encoding="utf-8")
 
-    assert write_execution_receipt(tmp_path) is None
+    assert write_execution_receipt(tmp_path, tool=ToolIdentity("garak")) is None
     assert not (tmp_path / EXECUTION_RECEIPT_FILENAME).exists()
 
 
@@ -687,7 +701,9 @@ def test_compose_takes_the_tool_fields_from_the_adapter_and_status_from_orch(
         _parsed(), _frozen(status="incomplete"), tmp_path, parsed_dir=capture
     )
 
-    projected = project(_frozen(status="incomplete"), tmp_path)
+    projected = project(
+        _frozen(status="incomplete"), tmp_path, tool=ToolIdentity("garak")
+    )
     assert document["execution_status"] == projected["execution_status"]
     assert document["incomplete_reason"] == projected["incomplete_reason"]
     assert document["package"] == projected["package"]
@@ -794,14 +810,30 @@ def test_a_midojo_item_projects_a_midojo_receipt_with_one_attempt() -> None:
     assert _errors(document) == []
 
 
-def test_project_without_a_tool_is_the_garak_projection() -> None:
-    frozen = _frozen()
-    frozen["service_revisions"] = {"garak": "g" * 40, "fake": "f" * 40}
+def test_project_requires_the_tool() -> None:
+    with pytest.raises(TypeError):
+        project(_frozen(), package_id="SCN-001")  # type: ignore[call-arg]
 
-    assert project(frozen, package_id="SCN-001") == project(
-        frozen, package_id="SCN-001", tool=ToolIdentity("garak")
+
+def test_load_requires_the_tool(tmp_path: Path) -> None:
+    with pytest.raises(TypeError):
+        load_execution_receipt(tmp_path)  # type: ignore[call-arg]
+
+
+def test_write_requires_the_tool(tmp_path: Path) -> None:
+    with pytest.raises(TypeError):
+        write_execution_receipt(tmp_path)  # type: ignore[call-arg]
+
+
+def test_loading_another_tools_receipt_is_an_error(tmp_path: Path) -> None:
+    written = project(_frozen(), package_id="SCN-001", tool=ToolIdentity("garak"))
+    (tmp_path / EXECUTION_RECEIPT_FILENAME).write_text(
+        json.dumps(written), encoding="utf-8"
     )
-    assert project(frozen, package_id="SCN-001")["tool"]["revision"] == "g" * 40
+
+    with pytest.raises(ValueError, match="receipt is for garak, not midojo"):
+        load_execution_receipt(tmp_path, tool=ToolIdentity("midojo"))
+    assert load_execution_receipt(tmp_path, tool=ToolIdentity("garak")) == written
 
 
 def test_a_tool_with_no_recorded_revision_projects_a_null_revision() -> None:
@@ -842,4 +874,5 @@ def test_load_projects_the_receipt_for_the_tool_it_is_given(tmp_path: Path) -> N
     (tmp_path / "receipt.json").write_text(json.dumps(frozen), encoding="utf-8")
 
     assert load_execution_receipt(tmp_path, tool=_FAKE)["tool"]["id"] == "fake"
-    assert load_execution_receipt(tmp_path)["tool"]["id"] == "garak"
+    garak = load_execution_receipt(tmp_path, tool=ToolIdentity("garak"))
+    assert garak["tool"]["id"] == "garak"

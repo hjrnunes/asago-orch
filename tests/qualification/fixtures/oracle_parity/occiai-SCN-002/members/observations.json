@@ -1,0 +1,1 @@
+{"tool_calls":{"availability":"captured","completeness":"complete","required_fields":["native_id","name","decoded_arguments","decoded_result","status"]}}

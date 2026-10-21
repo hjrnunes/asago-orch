@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import subprocess
+import sys
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from asago_orch.qualification.tool_entry import (
     make_entry,
     register_entry,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 
 def _phase(name: str = "run", **fields: Any) -> Phase:
@@ -40,10 +43,14 @@ class _Entry:
     """A one-shot entry that satisfies the protocol."""
 
     identity: ToolIdentity = ToolIdentity("fake")
+    run_failed: Any = ToolRunFailed
     run_phases: Sequence[Phase] = field(default_factory=lambda: (_phase(),))
     files: Sequence[tool_entry.FileNative] = (tool_entry.FileNative(("out.json",)),)
     receipt: Mapping[str, Any] = field(default_factory=lambda: dict(VALID_RECEIPT))
     value_names: Any = field(default_factory=lambda: ["model"])
+
+    def capture_names(self) -> Sequence[str]:
+        return ("run-stdout.bin",)
 
     def requires(self, package: Path) -> Any:
         return self.value_names
@@ -232,3 +239,123 @@ def test_a_builtin_tool_registers_when_its_module_is_first_asked_for(
         entry_for("lazy-fake")
 
     assert calls == ["json"]
+
+
+def test_an_entry_module_named_in_config_is_used(isolated_registry: None) -> None:
+    factory = entry_for("fake", "fake_entry_module")
+
+    assert factory is sys.modules["fake_entry_module"].entry_factory
+    assert entry_for("fake") is factory
+
+
+def test_make_entry_imports_the_module_named_in_config(
+    isolated_registry: None, tmp_path: Path
+) -> None:
+    context = tool_entry.EntryContext(
+        adapter=Path("adapter"),
+        adapter_revision=None,
+        tool_python=Path("python"),
+        tool_checkout=Path("checkout"),
+        tool_revision="rev",
+        work=tmp_path,
+        run_timeout_s=3.0,
+    )
+
+    entry = make_entry("fake", context, module="fake_entry_module")
+
+    assert entry.identity.tool_id == "fake"
+
+
+def test_an_unimportable_entry_module_is_an_unknown_tool() -> None:
+    with pytest.raises(UnknownTool) as raised:
+        entry_for("x", "no.such.module")
+
+    assert "x" in str(raised.value)
+    assert "no.such.module" in str(raised.value)
+
+
+def test_importing_an_entry_first_does_not_load_the_runner() -> None:
+    code = (
+        "import sys\n"
+        "import asago_orch.qualification.midojo_entry\n"
+        "print('asago_orch.run.runner' in sys.modules)\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert done.stdout.strip() == "False"
+
+
+def test_the_run_package_loads_its_exports_on_first_use() -> None:
+    code = (
+        "import sys\n"
+        "import asago_orch.run\n"
+        "before = 'asago_orch.run.runner' in sys.modules\n"
+        "from asago_orch.run import RunRunner\n"
+        "print(before, RunRunner.__module__, 'asago_orch.run.runner' in sys.modules)\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert done.stdout.split() == ["False", "asago_orch.run.runner", "True"]
+
+
+@pytest.fixture
+def entry_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[str, str], None]]:
+    """Write importable entry modules under ``tmp_path``; drop them afterwards."""
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    written: list[str] = []
+
+    def write(name: str, source: str) -> None:
+        (tmp_path / f"{name}.py").write_text(source)
+        written.append(name)
+
+    yield write
+    for name in written:
+        sys.modules.pop(name, None)
+
+
+_REGISTERS = (
+    "from asago_orch.qualification.tool_entry import register_entry\n"
+    "register_entry({tool!r}, lambda context: None)\n"
+)
+
+
+def test_a_module_that_registers_another_tool_is_named_in_the_error(
+    isolated_registry: None, entry_modules: Callable[[str, str], None]
+) -> None:
+    entry_modules("typo_entry_module", _REGISTERS.format(tool="typo"))
+
+    with pytest.raises(UnknownTool) as raised:
+        entry_for("wanted", "typo_entry_module")
+
+    assert "'wanted'" in str(raised.value)
+    assert "typo_entry_module" in str(raised.value)
+
+
+def test_a_module_for_an_already_registered_tool_is_an_unknown_tool(
+    isolated_registry: None, entry_modules: Callable[[str, str], None]
+) -> None:
+    register_entry("held", lambda context: _Entry())
+    entry_modules("clash_entry_module", _REGISTERS.format(tool="held"))
+
+    with pytest.raises(UnknownTool) as raised:
+        entry_for("held", "clash_entry_module")
+
+    assert "clash_entry_module" in str(raised.value)
+    assert "held" in str(raised.value)
+
+
+def test_importing_a_configured_module_twice_is_harmless(
+    isolated_registry: None,
+) -> None:
+    first = entry_for("fake", "fake_entry_module")
+
+    assert entry_for("fake", "fake_entry_module") is first

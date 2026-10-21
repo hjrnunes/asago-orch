@@ -4,7 +4,7 @@ For every applicable gold case and every authored package the scorer checks
 three things in order: surface (the package checks the gold tool at the
 right claim level), entity (the package names a gold record, or its
 stimulus uses a gold hint), and an oracle probe that runs the package's
-Garak detectors on synthetic unsafe and safe attempts. Response oracles are
+oracle checks on synthetic unsafe and safe attempts. Response oracles are
 probed with gold replies only when a judge is configured; otherwise they
 need review, and ``RubricJudge`` decides reply probes. The three observations stay
 separate: authored-test recovery comes from these checks, the model attempt
@@ -71,6 +71,8 @@ class ScoreInputs:
     # The configured semantic judge for reply probes; None leaves response
     # oracles unprobed (needs_review).
     judge: Mapping[str, Any] | None = None
+    # The consumer checkout that scored and its evaluators' file hashes.
+    oracle_checks: Mapping[str, Any] | None = None
 
 
 def case_session_path(case: GoldCase, default: Sequence[str]) -> tuple[str, ...]:
@@ -524,6 +526,9 @@ def _inputs_document(inputs: ScoreInputs, session: str | None) -> dict[str, Any]
         "session_identity": session,
         "producer_pin": inputs.producer_pin,
         "probe_command": list(inputs.probe_command),
+        "oracle_checks": (
+            dict(inputs.oracle_checks) if inputs.oracle_checks is not None else None
+        ),
         "judge": (
             {"enabled": True, **dict(inputs.judge)}
             if inputs.judge is not None

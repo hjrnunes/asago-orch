@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import (
-    DEFAULT_TOOL,
     ConfigError,
     ProjectsConfig,
     Stage,
@@ -189,7 +188,7 @@ class ExecuteRunner(StageDefaults):
         producer = self.config.repository("producer")
         target_repository = self.config.repository("target")
         adapted = self._adapted_tool(ledger) if _ADAPT_STAGE in stage.reads else None
-        chosen = self.config.tool_for(adapted or DEFAULT_TOOL, "execute")
+        chosen = self.config.tool_for(adapted or self._selected_tool(), "execute")
         options = stage.settings
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
@@ -232,6 +231,15 @@ class ExecuteRunner(StageDefaults):
                 self.config.source.resolve() if self.config.explicit_source else None
             ),
         )
+
+    def _selected_tool(self) -> str:
+        """Return the one tool an execute without an adapt stage runs, or raise."""
+
+        tools = self.config.select_tools(self.tools)
+        if len(tools) != 1:
+            named = ", ".join(tools) or "none"
+            raise ConfigError(f"execute without adapt runs one tool; selected: {named}")
+        return tools[0]
 
     def _adapted_tool(self, ledger: RunRecord | None) -> str:
         """Return the one tool whose adapt output execute runs, or raise.
@@ -501,7 +509,9 @@ class ExecuteRunner(StageDefaults):
             write_execution_receipt(
                 run_dir, tool=ToolIdentity(settings.tool_settings.tool)
             )
-        record.update(classify(run_dir, exit_code))
+        record.update(
+            classify(run_dir, exit_code, tool=ToolIdentity(settings.tool_settings.tool))
+        )
         record.update(_model_figures(run_dir))
         return record
 

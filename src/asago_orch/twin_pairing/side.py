@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
-from asago_orch.qualification.garak_detection import GARAK_VALUES
-from asago_orch.run.execution_receipt import first_attempt, load_execution_receipt
+from asago_orch.qualification.oracle import VERDICTS
+from asago_orch.run.execute_layout import executed_items, item_receipt, scenario_item
+from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import (
     RECEIPT_FILENAME,
     read_object,
@@ -50,9 +51,7 @@ class RunTree:
     def package_ids(self) -> list[str]:
         """Return the names of the packages execute left a directory for."""
 
-        return sorted(
-            item.name for item in self.execute_output.iterdir() if item.is_dir()
-        )
+        return [item.scenario_id for item in executed_items(self.execute_output)]
 
 
 def read_run_tree(path: Path) -> RunTree:
@@ -126,10 +125,11 @@ class Side:
 def read_side(tree: RunTree, scenario_id: str) -> Side:
     """Return the side of ``scenario_id`` in ``tree``; absent when it has none."""
 
-    package_dir = tree.execute_output / scenario_id
-    if not package_dir.is_dir():
+    item = scenario_item(tree.execute_output, scenario_id)
+    if item is None:
         return Side()
-    document = load_execution_receipt(package_dir)
+    package_dir = item.directory
+    document = item_receipt(item)
     if document is None:
         return Side(present=True, failure=_runtime_failure(package_dir))
     fields = receipt_fields(document)
@@ -145,7 +145,7 @@ def read_side(tree: RunTree, scenario_id: str) -> Side:
         failure=fields["incomplete_reason"] or _runtime_failure(package_dir),
         package_digest=fields["package_digest"],
         claim_level=claim_level if isinstance(claim_level, str) else None,
-        model_attempt=detector if detector in GARAK_VALUES else "not_executed",
+        model_attempt=detector if detector in VERDICTS else "not_executed",
         judge_verdict=judge["verdict"] if judge else None,
         violation_class=violation_class(document, _condition(tree, scenario_id)),
         receipt_sha256=receipt_digest(package_dir),

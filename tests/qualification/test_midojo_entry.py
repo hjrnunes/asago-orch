@@ -21,7 +21,7 @@ from fake_midojo import (
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
 from asago_orch.qualification.boundary.records import write_jsonl
-from asago_orch.qualification.garak_entry import AdapterFailed, BundleEntry
+from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.midojo_entry import (
     KEY_PLACEHOLDER,
     MidojoEntry,
@@ -36,6 +36,7 @@ from asago_orch.qualification.tool_entry import (
     UnknownTool,
     entry_for,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 
@@ -165,6 +166,17 @@ def test_the_phases_are_serve_with_a_health_check_then_run(tmp_path: Path) -> No
     assert run.timeout_s == 60.0
     assert serve.timeout_s > run.timeout_s
     assert "--protocol" in run.argv
+
+
+def test_the_entry_names_its_run_failure_and_capture_files(tmp_path: Path) -> None:
+    entry, _ = built(tmp_path)
+
+    assert entry.run_failed is ToolRunFailed
+    assert tuple(entry.capture_names()) == (
+        "run-stdout.bin",
+        "run-stderr.bin",
+        "run-status.json",
+    )
 
 
 def test_a_bundle_without_a_serve_object_has_one_run_phase(tmp_path: Path) -> None:

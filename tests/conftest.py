@@ -5,13 +5,69 @@ This file must exist: pytest's rootdir-based import mode puts ``tests/`` on
 builders (``artifact_package_builder``, ``run_record_builder``).
 """
 
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import network_guard
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Block every outbound socket except loopback and Unix sockets."""
+
+    network_guard.install(monkeypatch)
+
+
+@pytest.fixture
+def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep a fake entry module's registration, and its import, out of other tests.
+
+    Isolates both tool registries (``_FACTORIES`` and ``_ADAPT``), makes
+    ``tests/qualification/fake_entry_module`` importable, and drops it from
+    ``sys.modules`` before and after the test. Another test module registers
+    its own ``"fake"`` for the whole session, so it is not carried in.
+    """
+
+    from asago_orch.qualification import tool_entry
+
+    kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
+    monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
+    monkeypatch.setattr(tool_entry, "_ADAPT", dict(tool_entry._ADAPT))
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "qualification"))
+    sys.modules.pop("fake_entry_module", None)
+    yield
+    sys.modules.pop("fake_entry_module", None)
+
+
+@pytest.fixture
+def consumer_src(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put the consumer checkout's ``src`` on ``sys.path`` and return it.
+
+    The checkout is ``repositories.consumer`` of ``config/projects.yaml``
+    (``ASAGO_ORCH_CONSUMER`` overrides it). Skips when the checkout is absent
+    or predates the shared rubric judge (``authoring/rubric_judge.py``).
+    """
+
+    from asago_orch.config import ConfigError, load_config
+
+    try:
+        checkout = load_config().repository("consumer").path
+    except ConfigError as exc:
+        pytest.skip(f"the consumer checkout is not configured: {exc}")
+    source = checkout / "src"
+    judge = source / "asago_artifact_generator" / "authoring" / "rubric_judge.py"
+    if not judge.is_file():
+        pytest.skip(f"the consumer checkout has no shared rubric judge: {judge}")
+    monkeypatch.syspath_prepend(str(source))
+    return source
 
 
 @pytest.fixture(autouse=True)
 def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the judge's retry after a transport error from sleeping in tests."""
 
-    from asago_orch.qualification import garak_child
+    from asago_orch.qualification import judge_transport
 
-    monkeypatch.setattr(garak_child, "RETRY_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(judge_transport, "RETRY_DELAY_SECONDS", 0.0)

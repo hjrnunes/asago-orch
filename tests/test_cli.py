@@ -190,7 +190,7 @@ def test_shipped_plan_resolves_every_stage_command(
     assert "note: runs once per author package directory" in output
     assert "BLOCKED" not in output
     assert "asago_orch.qualification.probe_detector" in output
-    assert "note: probes each matched author package's Garak detectors" in output
+    assert "note: probes each matched author package's oracle checks" in output
 
 
 def test_the_default_registry_holds_the_hub_owned_in_process_stages(config) -> None:

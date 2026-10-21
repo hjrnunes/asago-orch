@@ -108,7 +108,7 @@ def test_results_carry_each_executed_scenarios_violation_class(tmp_path: Path) -
         "receipt_sha256": hashlib.sha256(
             (run / "stages/execute/output/SCN-1/receipt.json").read_bytes()
         ).hexdigest(),
-        "tool": None,
+        "tool": "garak",
     }
     assert scenarios["SCN-3"]["detector_outcome"] == "not_detected"
     assert scenarios["SCN-4"]["judge_verdict"] == "supported"
@@ -544,6 +544,7 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 attempt_count=1,
                 watched_operations=None,
                 attempted_operations=None,
+                tool="garak",
             ),
             "SCN-2": ScenarioResult(
                 execution_status="completed",
@@ -553,6 +554,7 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 attempt_count=1,
                 watched_operations=("act", "look"),
                 attempted_operations=("act",),
+                tool="garak",
             ),
         },
         twin_run="twin",

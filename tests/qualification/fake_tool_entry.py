@@ -22,6 +22,7 @@ from asago_orch.qualification.tool_entry import (
     Phase,
     ToolIdentity,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _SERVER = """
 import http.server, os, sys, time
@@ -66,6 +67,7 @@ class FakeEntry:
     run_exit: int = 0
     run_timeout: float = 10.0
     identity = ToolIdentity("fake")
+    run_failed = ToolRunFailed
 
     @property
     def pidfile(self) -> Path:
@@ -74,6 +76,9 @@ class FakeEntry:
     @property
     def bundle(self) -> Path:
         return self.work / "bundle"
+
+    def capture_names(self) -> Sequence[str]:
+        return ("run-stdout.bin", "run-stderr.bin", "run-status.json")
 
     def requires(self, package: Path) -> list[str]:
         return []

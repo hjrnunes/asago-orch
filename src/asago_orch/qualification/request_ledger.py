@@ -6,8 +6,6 @@ from dataclasses import dataclass, field
 from time import monotonic
 from typing import Any
 
-from .garak_detection import GARAK_VALUES
-
 
 @dataclass
 class RequestLedger:
@@ -37,17 +35,6 @@ class RequestLedger:
         }
 
 
-def mapped_garak_value(
-    result: dict[str, Any] | None, *, runtime_status: str
-) -> int | None:
-    """Map rich detector outcomes only after completed detector execution."""
-
-    if runtime_status != "completed" or not isinstance(result, dict):
-        return None
-    return GARAK_VALUES.get(result.get("outcome"))
-
-
 __all__ = [
     "RequestLedger",
-    "mapped_garak_value",
 ]

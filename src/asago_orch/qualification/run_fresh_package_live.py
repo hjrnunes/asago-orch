@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from asago_orch.config import ProjectsConfig, load_config
+from asago_orch.pins import git_revision
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     compose,
@@ -47,6 +48,7 @@ from .artifact_package_runtime import ArtifactPackageError, load_artifact_packag
 from .boundary.gateway_accounting import read_gateway_accounting
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
+from .bundle_entry import VALUES
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     MCP_PROCESS_TIMEOUT_SECONDS,
@@ -71,27 +73,16 @@ from .frozen_runtime import (
     check_prerequisites,
     validate_stimulus_declarations,
 )
-from .garak_child import (
+from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .midojo_entry import MIDOJO_SERVER_CALLS
+from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
+from .model_limits import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_TIMEOUT_SECONDS,
     JUDGE_MAX_COMPLETION_TOKENS,
-    JUDGE_TURNS_ALL,
-    JUDGE_TURNS_FINAL,
-    SEQUENTIAL_MODE,
-    git_revision,
 )
-from .garak_detection import driver_name
-from .garak_entry import (
-    GARAK_LOG,
-    GARAK_STATUS,
-    GARAK_STDERR,
-    GARAK_STDOUT,
-    VALUES,
-    GarakRunFailed,
-)
-from .midojo_entry import MIDOJO_SERVER_CALLS
-from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .model_profiles import read_profile_settings
+from .oracle import driver_name
 from .package_view import PackageView
 from .runtime_bindings import BindingError, validate_binding_declarations
 from .safe_lifecycle import (
@@ -104,6 +95,7 @@ from .safe_lifecycle import (
     select_free_port,
     validate_port,
 )
+from .stimulus import SEQUENTIAL_MODE
 from .tool_entry import EntryContext, make_entry
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
 from .tool_runner import run_tool
@@ -127,6 +119,7 @@ class ControlPlane(NamedTuple):
 def _control_plane(tool_id: str, route: Any) -> ControlPlane | None:
     """Return the control plane of a MiDojo item; None for every other tool."""
 
+    # Names MiDojo until the launcher asks the entry (asago-tool-launcher-midojo).
     if tool_id != MIDOJO_TOOL_ID:
         return None
     return ControlPlane(
@@ -143,6 +136,7 @@ def _midojo_reporting(
     package's records directory, where the adapter's parse reads it.
     """
 
+    # Names MiDojo until the launcher asks the entry (asago-tool-launcher-midojo).
     if control is None:
         return None
     return MidojoReporting(
@@ -240,6 +234,15 @@ def configured_tool_revision(tool_id: str, config_path: Path | None = None) -> s
     if tool is None or not tool.revision:
         raise ValueError(f"projects configuration sets no tools.{tool_id}.revision")
     return tool.revision
+
+
+def configured_entry_module(
+    tool_id: str, config_path: Path | None = None
+) -> str | None:
+    """Return ``tools.<tool_id>.entry`` from the selected configuration, if any."""
+
+    tool = _selected_config(config_path).tools.get(tool_id)
+    return (tool.entry or None) if tool else None
 
 
 def configured_read_only_operations(
@@ -643,7 +646,7 @@ def _launch_limits(route: LiveRoutePolicy, setup: list[dict[str, Any]]) -> dict:
         "declared_setup_steps": len(setup),
         "declared_creation_setups": _declared_creation_setups(setup, route),
         "max_generation_dispatches": route.max_generations,
-        "garak_rounds": 1,
+        "tool_rounds": 1,
         "generation_retries": 0,
         "max_judge_dispatches": route.max_semantic_judge,
         "judge_retries": 0,
@@ -823,6 +826,9 @@ class _LiveRunCapture:
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
             ),
+            module=configured_entry_module(
+                validation.request.tool, getattr(args, "config", None)
+            ),
         )
         self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
@@ -933,19 +939,16 @@ class _LiveRunCapture:
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
-        self.generation_capture["garak_returncode"] = returncode
+        self.generation_capture["tool_returncode"] = returncode
         document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
         self.parsed = document
         self.generation_capture["parsed_receipt"] = str(
             self.capture_dir / PARSED_RECEIPT
         )
         if returncode != 0:
-            failed = (
-                GarakRunFailed
-                if self.entry.identity.tool_id == "garak"
-                else ToolRunFailed
+            raise self.entry.run_failed(
+                f"{self.entry.identity.tool_id}_exit:{returncode}", None
             )
-            raise failed(f"{self.entry.identity.tool_id}_exit:{returncode}", None)
         transport = self.entry.transport()
         try:
             evidence = (
@@ -962,7 +965,7 @@ class _LiveRunCapture:
             )
         except ToolRunFailed as exc:
             # The failure text and type name reach the receipt's runtime_failure.
-            raise GarakRunFailed(exc.reason, exc.error_type) from None
+            raise self.entry.run_failed(exc.reason, exc.error_type) from None
         if self.route.observation_level == "reply":
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
         self._write_detections(evidence["detections"])
@@ -983,8 +986,8 @@ class _LiveRunCapture:
         """Write ``execution-receipt.json`` for the finished package.
 
         After the boundary services wrote their records, the adapter parses
-        Garak's report again with them; the launcher's receipt supplies the
-        execution status. A package whose run never reached Garak is projected
+        the tool's output again with them; the launcher's receipt supplies the
+        execution status. A package whose run never reached the tool is projected
         from the launcher's receipt.
         """
 
@@ -1010,10 +1013,7 @@ class _LiveRunCapture:
         capture_files: dict[str, str] = dict(self.detection_files)
         for name in (
             VALUES,
-            GARAK_STDOUT,
-            GARAK_STDERR,
-            GARAK_STATUS,
-            GARAK_LOG,
+            *self.entry.capture_names(),
             PARSED_RECEIPT,
             RECORDED_RECEIPT,
         ):

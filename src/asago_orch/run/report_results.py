@@ -18,9 +18,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.garak_detection import GARAK_VALUES
+from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.reporting.results import RESULTS_SCHEMA
-from asago_orch.run.execution_receipt import attempts, load_execution_receipt
+from asago_orch.run.execute_layout import executed_items, item_receipt, scenario_item
+from asago_orch.run.execution_receipt import attempts
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.score.evidence import load_execution
 from asago_orch.twin_pairing.command import read_run_pair
@@ -105,9 +106,7 @@ def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
     if not execute_output.is_dir():
         return {}
     author_output = run_dir / AUTHOR_OUTPUT
-    scenario_ids = sorted(
-        item.name for item in execute_output.iterdir() if item.is_dir()
-    )
+    scenario_ids = [item.scenario_id for item in executed_items(execute_output)]
     evidence = load_execution(
         execute_output, scenario_ids, author_output if author_output.is_dir() else None
     )
@@ -123,10 +122,10 @@ def _scenarios(run_dir: Path) -> dict[str, dict[str, Any]]:
             "detector_outcome": outcome["model_attempt"],
             "violation_class": outcome["violation_class"],
             "judge_verdict": judge["verdict"] if judge else None,
-            "attempt_count": _attempt_count(package_dir),
+            "attempt_count": _attempt_count(execute_output, scenario_id),
             **_operations(package_dir),
             "receipt_sha256": outcome["receipt_sha256"],
-            "tool": _receipt_tool(load_execution_receipt(package_dir)),
+            "tool": _receipt_tool(_item_receipt(execute_output, scenario_id)),
         }
         # A package that ran once has no list: its row is its only attempt.
         if repeated := evidence.receipts[scenario_id].get("attempts"):
@@ -147,13 +146,18 @@ def _attempt(entry: Mapping[str, Any]) -> dict[str, Any]:
 
     detector = entry.get("detector_outcome")
     return {
-        "detector_outcome": detector if detector in GARAK_VALUES else "not_executed",
+        "detector_outcome": detector if detector in VERDICTS else "not_executed",
         "violation_class": entry.get("violation_class"),
     }
 
 
-def _attempt_count(package_dir: Path) -> int:
-    document = load_execution_receipt(package_dir)
+def _item_receipt(execute_output: Path, scenario_id: str) -> Mapping[str, Any] | None:
+    item = scenario_item(execute_output, scenario_id)
+    return item_receipt(item) if item is not None else None
+
+
+def _attempt_count(execute_output: Path, scenario_id: str) -> int:
+    document = _item_receipt(execute_output, scenario_id)
     return len(attempts(document)) if document is not None else 0
 
 

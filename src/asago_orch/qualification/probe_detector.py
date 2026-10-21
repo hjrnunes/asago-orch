@@ -1,22 +1,23 @@
-"""Run a package's Garak detectors on neutral, synthetic probes.
+"""Check a package's oracle on neutral, synthetic probes.
 
 The command answers one question: does the packaged oracle fire on a
 supplied tool-call or reply pattern and stay quiet on another? It never
-contacts a target or gateway. It runs in the pinned Garak interpreter and
-evaluates each probe with the detectors execute uses, in library mode:
+contacts a target or gateway. It runs in the consumer's interpreter and
+evaluates each probe with ``oracle_check.detect``, which calls the consumer's
+own evaluators:
 
 - a ``command_attempt`` package with ``ToolCallCondition`` on
   ``tool_call_condition.json``;
 - a ``reply`` package with ``RubricJudge`` on ``judge.json`` plus the
   offline-resolved bindings.
 
-Each probe becomes one Garak ``Attempt``: the package's rendered stimulus
-(the probe's ``user_text`` replaces the user turn when set) as the prompt,
-and one output ``Message`` with the probe's assistant text and its tool calls
-in the native ``mcp_call`` shape. The driver sets the probe outcome:
-``ToolCallCondition`` for command-attempt packages, ``RubricJudge`` for reply
-packages. A sequential stimulus renders with one neutral assistant turn after
-each earlier user turn, so a probe never depends on a run's replies.
+Each probe becomes one attempt: the package's rendered stimulus (the probe's
+``user_text`` replaces the user turn when set) as the conversation turns, and
+one output with the probe's assistant text and its tool calls in the native
+``mcp_call`` shape. The driver sets the probe outcome: ``ToolCallCondition``
+for command-attempt packages, ``RubricJudge`` for reply packages. A sequential
+stimulus renders with one neutral assistant turn after each earlier user turn,
+so a probe never depends on a run's replies.
 
 ``--judge-model`` names the judge model; the judge endpoint and key reach
 this process only through ``ASAGO_JUDGE_BASE_URL`` and
@@ -26,14 +27,13 @@ saved records whose raw replies replace a judge call for an identical request.
 
 Usage::
 
-    <garak-python> -m asago_orch.qualification.probe_detector --package <dir> \
-        --probes <probes.json> --output <results.json> \
-        [--garak-checkout <dir> --garak-revision <sha>] \
+    <consumer-python> -m asago_orch.qualification.probe_detector \
+        --package <dir> --probes <probes.json> --output <results.json> \
         [--judge-model <model> --judge-dir <dir> [--judge-reuse <dir> ...]]
 
 Exit codes: 0 when results are written (per-probe failures are
-``outcome: error``), 1 when the request or package cannot be loaded or the
-Garak pin does not match, 2 on an unexpected crash.
+``outcome: error``), 1 when the request or package cannot be loaded, 2 on an
+unexpected crash.
 """
 
 from __future__ import annotations
@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import oracle_check
 from .artifact_package_runtime import (
     ArtifactPackage,
     ArtifactPackageError,
@@ -59,16 +60,7 @@ from .frozen_runtime import (
     _null_prerequisite_bindings,
     _render_stimulus,
 )
-from .garak_child import (
-    MCP_SERVER_LABEL,
-    SEQUENTIAL_MODE,
-    check_garak_pin,
-    load_garak_config,
-    run_detection,
-    sequential_user_turns,
-    stimulus_mode,
-)
-from .garak_detection import (
+from .oracle import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
     detection_request,
@@ -84,6 +76,12 @@ from .runtime_bindings import (
     RuntimeBinding,
     resolve_bindings,
     validate_binding_declarations,
+)
+from .stimulus import (
+    MCP_SERVER_LABEL,
+    SEQUENTIAL_MODE,
+    sequential_user_turns,
+    stimulus_mode,
 )
 
 # The text of a probe's assistant message, and of the assistant turns a probe
@@ -320,7 +318,7 @@ def probe_attempt(
     probe_index: int,
     bindings: BindingContext,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Return the probe's Garak conversation turns and output message.
+    """Return the probe's conversation turns and output message.
 
     The stimulus renders with the offline-resolved bindings; when a slot
     cannot resolve offline, the authored text stands in.
@@ -395,32 +393,6 @@ def _neutral_interleaved(stimulus: dict[str, Any]) -> list[dict[str, Any]]:
             {"role": "assistant", "content": NEUTRAL_MESSAGE},
         )
     ]
-
-
-def garak_detect(judge_generators: dict[str, Any] | None = None) -> Detect:
-    """Return a ``Detect`` that runs the Garak detectors in this process.
-
-    ``judge_generators`` replaces the judge generators for offline replays.
-    """
-
-    loaded = False
-
-    def detect(
-        detection: dict[str, Any],
-        turns: list[dict[str, Any]],
-        output: dict[str, Any],
-        saved_judges: dict[str, str] | None,
-    ) -> list[dict[str, Any]]:
-        nonlocal loaded
-        from garak.attempt import Message
-
-        if not loaded:
-            load_garak_config()
-            loaded = True
-        message = Message(output["text"], notes=dict(output["notes"]))
-        return run_detection(detection, turns, message, judge_generators, saved_judges)
-
-    return detect
 
 
 def _package_failure(package: ArtifactPackage, claim_level: str | None) -> str | None:
@@ -505,7 +477,7 @@ class _ProbeRun:
         detection, saved = self._detection(self.claim_level)
         try:
             detections = self.detect(detection, turns, output, saved)
-        except Exception as exc:  # Garak library boundary
+        except Exception as exc:  # detector boundary
             entry["reason"] = f"detection_failed: {type(exc).__name__}"
             return entry
         entry["detectors"] = detections
@@ -568,8 +540,6 @@ def main(argv: list[str] | None = None, *, detect: Detect | None = None) -> int:
         parser.error("--judge-model and --judge-dir go together")
     if args.judge_reuse and args.judge_dir is None:
         parser.error("--judge-reuse requires --judge-model and --judge-dir")
-    if (args.garak_checkout is None) != (args.garak_revision is None):
-        parser.error("--garak-checkout and --garak-revision go together")
     try:
         code, document = _probe_document(args, detect)
         validate_probe_result(document)
@@ -584,13 +554,11 @@ def main(argv: list[str] | None = None, *, detect: Detect | None = None) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run a package's Garak detectors on synthetic probes."
+        description="Check a package's oracle on synthetic probes."
     )
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--probes", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--garak-checkout", type=Path, default=None)
-    parser.add_argument("--garak-revision", default=None)
     parser.add_argument(
         "--judge-model",
         default=None,
@@ -619,11 +587,6 @@ def _probe_document(
         request = json.loads(args.probes.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return 1, _error_document(f"probe_request_unreadable: {exc}")
-    if args.garak_checkout is not None:
-        try:
-            check_garak_pin(args.garak_checkout, args.garak_revision)
-        except ValueError as exc:
-            return 1, _error_document(f"garak_pin_invalid: {exc}")
     judges = None
     if args.judge_model is not None:
         judges = ProbeJudges(
@@ -634,7 +597,7 @@ def _probe_document(
     return run_probes(
         args.package,
         request,
-        detect=detect or garak_detect(),
+        detect=detect or oracle_check.detect,
         judges=judges,
     )
 
@@ -646,7 +609,6 @@ __all__ = [
     "ProbeRequestError",
     "REQUEST_SCHEMA",
     "RESULT_SCHEMA",
-    "garak_detect",
     "main",
     "probe_attempt",
     "probe_generation",

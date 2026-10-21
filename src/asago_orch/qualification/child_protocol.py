@@ -12,10 +12,11 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .garak_child import GARAK_LOG_FILE_ENV, JUDGE_API_KEY_ENV, JUDGE_BASE_URL_ENV
+from .judge_transport import JUDGE_API_KEY_ENV, JUDGE_BASE_URL_ENV
 
 GENERATION_PROCESS_TIMEOUT_SECONDS = 210.0
 MCP_PROCESS_TIMEOUT_SECONDS = 45.0
@@ -70,7 +71,7 @@ def persist_child_output(
     returncode: int | None,
     status: str,
     failure_type: str | None = None,
-    prefix: str = "garak",
+    prefix: str,
 ) -> dict[str, Any]:
     """Persist both protocol streams and exit status before any parse or raise."""
 
@@ -100,7 +101,7 @@ def persist_child_output(
 
 
 def parse_child_protocol(
-    capture_dir: Path, capture: dict[str, Any], *, prefix: str = "garak"
+    capture_dir: Path, capture: dict[str, Any], *, prefix: str
 ) -> dict[str, Any]:
     """Parse only after stdout, stderr, and exit status are safely recorded."""
 
@@ -183,14 +184,14 @@ def child_environment(
     api_key: str | None = None,
     *,
     judge: tuple[str, str] | None = None,
-    garak_log: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Return the parent environment without inherited API credentials.
 
     ``judge`` is the judge ``(base_url, api_key)``; the Garak helper reads it
     from the environment so neither value enters a request or a capture.
-    ``garak_log`` is the file that receives Garak's log, which records the
-    full target request bodies.
+    ``extra_env`` adds named variables to the child environment, after the
+    credential filter.
     """
 
     secret_names = {"openai_api_key", "api_key", "authorization"}
@@ -205,8 +206,8 @@ def child_environment(
         environment["OPENAI_API_KEY"] = api_key
     if judge is not None:
         environment[JUDGE_BASE_URL_ENV], environment[JUDGE_API_KEY_ENV] = judge
-    if garak_log is not None:
-        environment[GARAK_LOG_FILE_ENV] = str(garak_log)
+    if extra_env is not None:
+        environment.update(extra_env)
     return environment
 
 

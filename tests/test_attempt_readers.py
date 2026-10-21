@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.execution import evidence as beyond_evidence
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.qualification.tool_evidence import generation_evidence, turns_evidence
 from asago_orch.run.execution_receipt import (
     attempts,
@@ -63,6 +64,7 @@ def _attempt(
 def _document(*items: dict[str, Any]) -> dict[str, Any]:
     return {
         "schema_version": "execution-receipt-v1",
+        "tool": {"id": "garak"},
         "package": {"id": "SCN-001", "digest": "sha256:x"},
         "execution_status": "completed",
         "incomplete_reason": None,
@@ -144,8 +146,8 @@ def test_receipt_fields_select_an_attempt() -> None:
 def test_read_receipt_and_classify_pass_the_attempts_through(tmp_path: Path) -> None:
     package = _write(tmp_path, _repeated())
 
-    assert read_receipt(package)["attempt_count"] == 3
-    assert classify(package, 0)["attempt_count"] == 3
+    assert read_receipt(package, tool=ToolIdentity("garak"))["attempt_count"] == 3
+    assert classify(package, 0, tool=ToolIdentity("garak"))["attempt_count"] == 3
     assert read_execution_receipt(package) is not None
 
 

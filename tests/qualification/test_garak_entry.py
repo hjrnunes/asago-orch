@@ -12,10 +12,10 @@ import pytest
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
 from asago_orch.qualification import garak_entry, tool_evidence, tool_runner
+from asago_orch.qualification.bundle_entry import AdapterFailed
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from asago_orch.qualification.garak_child import GARAK_LOG_FILE_ENV
 from asago_orch.qualification.garak_entry import (
-    AdapterFailed,
+    GARAK_LOG_FILE_ENV,
     GarakEntry,
     GarakRunFailed,
 )
@@ -338,6 +338,18 @@ def _bundled(tmp_path: Path, runner: _Runner) -> GarakEntry:
 
 def test_the_entry_identifies_garak(tmp_path: Path) -> None:
     assert _entry(tmp_path, _Runner()).identity == ToolIdentity("garak")
+
+
+def test_the_entry_names_its_run_failure_and_capture_files(tmp_path: Path) -> None:
+    entry = _entry(tmp_path, _Runner())
+
+    assert entry.run_failed is GarakRunFailed
+    assert tuple(entry.capture_names()) == (
+        "garak-stdout.bin",
+        "garak-stderr.bin",
+        "garak-status.json",
+        "garak.log",
+    )
 
 
 def test_one_run_phase_comes_from_the_manifest_entrypoint(tmp_path: Path) -> None:
