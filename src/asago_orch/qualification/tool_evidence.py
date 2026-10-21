@@ -19,6 +19,8 @@ from .oracle import RUBRIC_JUDGE
 SCORES = {"detected": 1.0, "not_detected": 0.0}
 FAILURE_PREFIX = "generation_failed:"
 TURN_FAILED_PREFIX = "turn_failed:"
+# The error a failed turn names when the receipt names none.
+TURN_FAILED = "TurnFailed"
 
 
 class ToolRunFailed(RuntimeError):
@@ -139,11 +141,13 @@ def turns_evidence(
     The evidence is attempt ``attempt``'s (the first by default); a receipt of
     more than one attempt also reports ``attempt_count`` and every attempt.
     Raise ``TurnFailed`` (from ``frozen_runtime``) with the turns sent when a
-    turn failed, and ``ToolRunFailed`` when the receipt holds no attempt.
+    turn failed, even when the receipt holds no attempt, and ``ToolRunFailed``
+    when it holds none for another reason.
     """
 
     record = _attempt(document, attempt)
     if record is None:
+        _raise_unread_turn_failure(document, stimulus)
         raise ToolRunFailed(_text(document.get("incomplete_reason")), None)
     turns = _turn_records(record, document)
     _require_planned_turns(record, document, turns, planned)
@@ -189,7 +193,7 @@ def _require_planned_turns(
 
     position = _failed_turn(document)
     if position is not None:
-        error = _error_name(attempt) or "TurnFailed"
+        error = _error_name(attempt) or TURN_FAILED
         sent = [turn for turn in turns if turn["position"] <= position]
         sent[-1]["generation_error_type"] = error
         raise TurnFailed(position, error, sent)
@@ -197,6 +201,36 @@ def _require_planned_turns(
         raise ToolRunFailed(
             _text(document.get("incomplete_reason")), _error_name(attempt)
         )
+
+
+def _raise_unread_turn_failure(
+    document: Mapping[str, Any], stimulus: Mapping[str, Any]
+) -> None:
+    """Raise ``TurnFailed`` when the receipt names a failed turn but no attempt.
+
+    A MiDojo receipt whose records disagree names the failed turn and keeps no
+    attempt. The turns up to it were sent; each record holds only the message
+    the stimulus gave it, as nothing of the reply was read.
+    """
+
+    position = _failed_turn(document)
+    messages = [item.get("content") for item in stimulus.get("history") or []]
+    messages.append(stimulus.get("user_text"))
+    if position is None or not 0 < position <= len(messages):
+        return
+    sent = [
+        {
+            "position": number,
+            "user_text": text,
+            "reply_text": None,
+            "tool_call_count": None,
+            "response_status": None,
+            "generation_error_type": None,
+        }
+        for number, text in enumerate(messages[:position], start=1)
+    ]
+    sent[-1]["generation_error_type"] = TURN_FAILED
+    raise TurnFailed(position, TURN_FAILED, sent)
 
 
 def _failed_turn(document: Mapping[str, Any]) -> int | None:
