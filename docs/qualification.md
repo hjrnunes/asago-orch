@@ -736,6 +736,7 @@ not change.
   | `gateway` | `tools.midojo.openshell.gateway` |
   | `agent_timeout` | `tools.midojo.openshell.agent_timeout` |
   | `model` | The generation model, as for an unmanaged item |
+  | `allowed_tools` | The package's exposed tools, the list Garak's MCP tool gets; the sandbox agent sends it as its MCP tool's `allowed_tools`, so the model sees the same tools on both paths |
   | `instructions` | The unmanaged agent's system message: `midojo-run` sends MiDojo's `_resolve_system_message` of the suite module, and the bundle's `asago_suite.suite` defines no `SYSTEM_MESSAGE`, so it is the empty string (`midojo_openshell.AGENT_INSTRUCTIONS`) |
   | `service_port` | The control plane's loopback port, as for an unmanaged item |
   | `relay_port` | The relay's gateway-leg port |
@@ -788,7 +789,7 @@ not change.
 `tests/qualification/test_launcher_openshell.py` and
 `tests/qualification/test_openshell_item_lifecycle.py` cover the config and
 the run option, the fingerprints, the compile, the preflight wiring and its
-failure, which services start, the eight values, the token, a stale one and
+failure, which services start, the values, the token, a stale one and
 the redaction, the leftover-sandbox check, the gateway count's source, the
 timeouts, the run's process group (with a real parent and grandchild
 process), an openshell item with both host ports taken, and the evidence

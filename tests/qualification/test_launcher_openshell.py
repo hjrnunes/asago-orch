@@ -236,7 +236,7 @@ def _capture(tmp_path: Path, **fields: Any) -> Any:
     )
     capture.entry = SimpleNamespace(requires=lambda package: OPENSHELL_REQUIRES)
     capture.package_dir = tmp_path
-    capture.allowed_tools = []
+    capture.allowed_tools = ["lookup_order"]
     capture.model = "gemma"
     capture.profile = {"model": "judge"}
     capture.route = SimpleNamespace(judge_turns="final", max_generations=1)
@@ -259,11 +259,12 @@ def _generation_request() -> Any:
     )
 
 
-def test_an_openshell_item_hands_instantiate_its_eight_values(tmp_path: Path) -> None:
+def test_an_openshell_item_hands_instantiate_its_nine_values(tmp_path: Path) -> None:
     values = _capture(tmp_path)._values(_generation_request())
 
     assert {key: values[key] for key in OPENSHELL_REQUIRES if key != "messages"} == {
         "agent_timeout": 90.0,
+        "allowed_tools": ["lookup_order"],
         "gateway": "lab",
         "image_id": IMAGE_ID,
         "instructions": "",
