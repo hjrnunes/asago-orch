@@ -25,8 +25,10 @@ named by its place in the producer (``target_discovery``):
   types and JSON Schemas ``McpToolObservation`` validates;
 - the inventory: unique tool names after NFC normalization.
 
-Orch adds two checks of its own: the list names at least one tool, and an
-annotation hint is true, false or null, because orch classifies tools by it.
+An empty ``{"tools": []}`` is a valid result: the scanner builds an empty
+profile from it, and an agent may be planned with no tools. Orch adds one
+check of its own: an annotation hint is true, false or null, because orch
+classifies tools by it.
 """
 
 from __future__ import annotations
@@ -58,8 +60,6 @@ def read_tools_list(path: Path) -> list[dict[str, Any]]:
         for index, (rows, _) in enumerate(read)
         for position, tool in enumerate(rows)
     ]
-    if not tools:
-        raise ToolsListError(f"{path}: the tools list names no tool")
     seen: set[str] = set()
     for tool in tools:
         name = unicodedata.normalize("NFC", tool["name"])
