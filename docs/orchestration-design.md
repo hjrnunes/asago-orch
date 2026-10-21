@@ -342,8 +342,11 @@ beside the status (`succeeded    execute (1 executed, 2 capability gaps)`).
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds
-`not_planned` for `score` when the use case has no gold set, and for `execute`
-and `score` when its target is declared; such a stage has no `stage.json`. An item-based stage (a foreach
+`not_planned` for `score` when the use case has no gold set (`no_gold_set`),
+for `execute` when its target is declared (`declared_target`), and for `score`
+when the target is declared and a gold set exists (`declared_target`;
+`no_gold_set` takes precedence). Such a stage has no `stage.json`. An
+item-based stage (a foreach
 stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
 least one item succeeds and at least one fails, and `failed` when every item
 fails; capability-gap items count toward neither side, so a stage of gaps

@@ -432,9 +432,11 @@ attempt fingerprint.
 
 A stage status is `not_attempted`, `not_planned`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. Only `run.json`
-uses `not_planned`, for `score` when the use case has no gold set
-(`no_gold_set`) and for `execute` and `score` when its target is declared
-(`declared_target`); such a stage has no `stage.json`. Item-based stages (foreach stages and
+uses `not_planned`: for `score` when the use case has no gold set
+(`no_gold_set`), for `execute` when its target is declared
+(`declared_target`), and for `score` when the target is declared and a gold
+set exists (`declared_target`; `no_gold_set` takes precedence). Such a stage
+has no `stage.json`. Item-based stages (foreach stages and
 `execute`) are `succeeded` when every item succeeds, `partial` when at least
 one item succeeds and at least one fails, and `failed` when every item fails.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
