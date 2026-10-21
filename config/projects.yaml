@@ -116,6 +116,16 @@ tools:
     # MiDojo's copy of the tool-call-condition vectors, relative to the
     # checkout; doctor compares it with the producer lock.
     condition_vectors: tests/fixtures/tool_call_condition
+    # The sandbox image the target runs in. scripts/setup-midojo-image.sh
+    # builds `dockerfile` from `git archive <revision>` of the target checkout
+    # (repositories.target, MIDOJO_IMAGE_SOURCE to build from another clone),
+    # tags it `tag`, and records it in image.json beside the checkout.
+    # Dockerfile.sandbox is not at this revision yet: it arrives with
+    # asago-eysb.2 in mini-agents, and the first real build waits for it.
+    image:
+      revision: 81d31ac023945f5a71928e63ce9c96f4cfbbe17f
+      dockerfile: Dockerfile.sandbox
+      tag: asago-mini-agents-sandbox:81d31ac
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a
