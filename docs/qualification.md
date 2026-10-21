@@ -93,8 +93,9 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
 `adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
 in that order. A run that reuses adapt (`--from execute --reuse <run>`) and
 passes no `--tool` selects the tools the reused adapt record names, in its
-order, so reusing a saved run whose adapt compiled for Garak alone runs Garak
-alone and one that compiled for both runs both; the run record, execute's
+order (even when the configuration sets no `default_tools`), so reusing a
+saved run whose adapt compiled for Garak alone runs Garak alone and one that
+compiled for both runs both; the run record, execute's
 settings, and the loop guard's fingerprint all use that selection. An explicit
 `--tool` must agree with the record: execute refuses `--tool garak --tool
 midojo` over a Garak-only record with `the adapt record names 'garak' but the

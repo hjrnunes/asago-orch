@@ -59,8 +59,8 @@ executed, `capability_gap`, and failed items. Tools come only from `--tool`
 (repeatable, `run` and `plan`), else, for a run that reuses adapt, the tools
 the reused adapt record names, else `default_tools` in the configuration; no
 tool is chosen on the run's behalf, and a configuration with an `adapt` stage
-and neither is a configuration error (`no tool selected: pass --tool or set
-default_tools`). The shipped `default_tools` is `[garak, midojo]`, so a run
+and none of the three is a configuration error (`no tool selected: pass --tool
+or set default_tools`). The shipped `default_tools` is `[garak, midojo]`, so a run
 without `--tool` adapts and executes every package on both tools; `--tool
 garak` runs Garak alone. A twin run (`--target-mode twin`) refuses a tool whose
 entry registers `safe_target_only` (MiDojo), so it passes `--tool garak` and,
