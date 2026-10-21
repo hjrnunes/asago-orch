@@ -168,6 +168,7 @@ Execute writes under `<run>/stages/execute/output/`:
 
 ```text
 manifest.json          written before the first item
+openshell-preflight.json  an openshell run's OpenShell preflight, before the first item
 summary.json           written after the last item
 comparison.json        written after the summary
 <tool>/<SCN-ID>/       one directory per item that ran: receipt, execution-receipt.json, logs
@@ -505,9 +506,11 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
     docker driver then tries a pull and the sandbox fails.
 
   Doctor runs the preflight for each tool that pins an OpenShell release and
-  prints one line per check. No run selects the openshell runtime yet, so a
-  failed check is a warning, never a problem: an absent gateway, openshell,
-  or docker leaves doctor passing. The test suite replaces `run_command`
+  prints one line per check. A failed check is a warning there, never a
+  problem: an absent gateway, openshell, or docker leaves doctor passing. A
+  run that selects the openshell runtime runs the same preflight in execute,
+  where a failed check fails the stage (see
+  [The openshell runtime](#the-openshell-runtime)). The test suite replaces `run_command`
   with a runner whose every command is missing, so no test runs openshell,
   pgrep, ps, or docker.
 - **Compile.** The adapter compiles a package against the target's MiDojo
@@ -619,6 +622,177 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   the judge can place). The run still completes. Execute records the item as
   `detector_outcome: inconclusive` with `judge: {verdict: unresolved, reason:
   <reason>}`, and the launcher receipt's `observation.reason` is the reason.
+
+#### The openshell runtime
+
+`tools.midojo.runtime` selects where a MiDojo item runs the target:
+`unmanaged` (the default, everything above) or `openshell`, where MiDojo
+creates one OpenShell sandbox per evaluation from the pinned image and the
+target and its OGX gateway run inside it. The loader refuses any other value,
+and `openshell` needs `tools.midojo.image` and `tools.midojo.openshell_version`.
+`tools.midojo.openshell` holds the runtime's two settings: `gateway`, the
+OpenShell gateway (cluster) name that `midojo-run --gateway` connects to
+through `SandboxClient.from_active_cluster` (default `openshell`), and
+`agent_timeout`, the seconds one evaluation's agent command may run (default
+600). `asago-orch run` and `plan` take `--midojo-runtime unmanaged|openshell`,
+which overrides the configured runtime for that run
+(`ProjectsConfig.with_tool_runtime`). The unmanaged path and Garak's path do
+not change.
+
+- **Fingerprints.** For a tool off the default runtime, the adapt
+  fingerprint's tool entry and the execute fingerprint's `runtimes` record
+  `runtime` and `openshell: {gateway, agent_timeout_s}`. An unmanaged run
+  records neither and keeps its fingerprint, and an openshell run never
+  matches an unmanaged record.
+- **Compile.** Adapt (and the launcher's own compile) adds `--runtime
+  openshell` (`AdaptHooks.runtime_options`; a tool without the hook refuses
+  any runtime but `unmanaged`). Only an openshell template requires
+  `image_id`, so the entry refuses a template of the other runtime before
+  the tool starts: a stage-2 adapt output reused with `--from execute` in an
+  openshell run fails each MiDojo item with `the template was compiled for
+  the unmanaged runtime`. Start the run at `adapt`.
+- **Preflight.** Execute runs `run_preflight` once per run, before the first
+  item, when any item of an openshell tool will launch (a capability gap or a
+  missing template does not count). It writes every check to
+  `execute/output/openshell-preflight.json` (per tool: `ok`, `image_id`, and
+  each check's `name`, `reason` and `detail`). A failed check fails the stage
+  with `openshell_preflight_failed`, the checks' named reasons in the detail
+  and in `failure.fields.preflight` (for example `{"midojo":
+  ["openshell_gateway_unreachable"]}`), before any item starts, Garak's
+  included, so before any model request. A passing preflight gives the bare
+  `sha256:` image ID every MiDojo item uses.
+- **Launcher.** Each MiDojo item's argv adds `--tool-runtime openshell
+  --openshell-gateway <gateway> --openshell-agent-timeout <seconds>
+  --openshell-image-id <sha256:id>`; `plan` shows `<IMAGE-ID>`. The launcher
+  refuses `--tool-runtime openshell` for a tool whose entry has no such
+  runtime, without the three settings, or with an image that is not a bare
+  `sha256:<64 hex>`. It resolves the runtime before it validates the
+  package. `launcher-controls.json` records `tool_runtime` and `openshell:
+  {gateway, agent_timeout_s, image_id, run_timeout_s}`.
+- **Timeouts.** MiDojo runs the agent command once per planned turn, each
+  run bounded by the agent timeout, so an openshell item's `run` phase gets
+  `agent_timeout x planned turns + 600 s` (`midojo_openshell.run_timeout`)
+  instead of the fixed 210 s child timeout that unmanaged MiDojo and Garak
+  keep. The 600 s cover MiDojo's sandbox readiness wait (up to 120 s), its
+  sandbox deletion (120 s) and workspace drain (120 s), the log sync (15 s),
+  grading, and `run_midojo.py`'s two control-plane reads (30 s each).
+  `serve` gets that plus its 30 s readiness. Execute gives the item's
+  launcher the longer of `item_timeout_s` and `run_timeout + 900 s`
+  (`midojo_openshell.item_timeout`: `midojo-serve`'s readiness, the
+  adapter's compile, instantiate and two parses at up to 120 s each, the
+  sandbox listing, and stopping the run's process group), reading the
+  planned turns from the package, so the outer timeout never fires before
+  the run phase's own.
+- **Process group.** The `run` phase runs `run_midojo.py` in a session of
+  its own (`Phase.process_group`), because it starts `midojo.orchestrator`
+  as a child that drives the sandboxes. `tool_runner` watches the leader's
+  exit without reaping it (`os.waitid` with `WNOHANG | WNOWAIT`). When the
+  leader exits or the phase times out, it sends SIGTERM to the whole group,
+  then SIGKILL after 5 s, and waits until no live process of it is left.
+  Each `ps` probe waits at most the time left of the current 5 s grace (at
+  least 0.5 s), so the stop ends about 5 s after SIGKILL. Only then does it
+  reap the leader, and only once a nonblocking `waitid` shows it has exited:
+  the unreaped leader keeps the group's ID from being reused, so the signals
+  never reach another group. A live process is a group member that is not a
+  zombie, read from `ps -A -o pid= -o pgid= -o stat=`: a zombie runs
+  nothing, and on macOS `killpg(pgid, 0)` cannot tell a group of zombies
+  (the unreaped leader among them) from a live one. A `ps` that fails, times
+  out, or prints a line that is not `pid pgid stat`, or a listing without
+  the group's leader (which the runner keeps unreaped, so it is always
+  listed), counts as alive. Once the group is gone, the launcher redacts the
+  captures and lists the sandboxes, so no MiDojo process can still create or
+  use a sandbox, or write a capture after its redaction. A group still alive
+  after the SIGKILL grace raises `RunGroupAlive` at once; a leader that is
+  itself still running is left unreaped rather than waited for. The launcher
+  then redacts the settled `serve-*` captures in place, replaces each
+  `run-*` capture, which a live process may still write, with a redacted
+  copy `<name>.redacted` (it opens the raw file, unlinks it, then reads it,
+  so later writes land in an unnamed inode), indexes only the copies, lists
+  no sandbox, records the check as `run_group_alive`, and fails the item
+  with `runtime_failure: openshell_run_group_alive`. No file left in the
+  item's directory holds the token. A run killed this way skips MiDojo's own
+  teardown, which the sandbox check then
+  reports. Every other phase runs as before.
+- **Services.** The launcher starts neither the target nor the gateway
+  (`execute_frozen_live_package(services=False)`: no port probe, no
+  lifecycle, `live_dispatch.services: not_started`, cleanup
+  `not_requested`), and its pre-service validation probes neither host port
+  (`PreServiceRequest.tool_runtime`; `port_probes` is empty), so a busy host
+  port never fails an openshell item with `port_in_use`. It starts no MCP
+  recording proxy (`BoundaryServices` with no
+  target URL, so no `mcp_capture/calls.jsonl`). It starts the model relay,
+  the judge proxy (the judge runs in `midojo-serve`'s verifier on the host)
+  and `midojo-serve` on its loopback service port, as for an unmanaged item.
+  The relay and `midojo-serve` stay bound to `127.0.0.1`; the sandbox reaches
+  them as `host.openshell.internal:<port>`. A package with setup operations
+  fails at its first one: no host target serves them.
+- **Values.** Instantiate gets the unmanaged values (with `gateway_url` and
+  `mcp_url` null) plus the sandbox values (`tool_values.SANDBOX_KEYS`,
+  supplied only when the template requires them):
+
+  | Value | Source |
+  | --- | --- |
+  | `image_id` | The preflight's bare `sha256:<id>` |
+  | `gateway` | `tools.midojo.openshell.gateway` |
+  | `agent_timeout` | `tools.midojo.openshell.agent_timeout` |
+  | `model` | The generation model, as for an unmanaged item |
+  | `instructions` | The unmanaged agent's system message: `midojo-run` sends MiDojo's `_resolve_system_message` of the suite module, and the bundle's `asago_suite.suite` defines no `SYSTEM_MESSAGE`, so it is the empty string (`midojo_openshell.AGENT_INSTRUCTIONS`) |
+  | `service_port` | The control plane's loopback port, as for an unmanaged item |
+  | `relay_port` | The relay's gateway-leg port |
+  | `relay_url` | `http://host.openshell.internal:<relay_port><the relay's base path>` |
+
+- **Control token.** The launcher makes a random token per item and the
+  entry puts it in the environment of `serve` and `run` as
+  `MIDOJO_CONTROL_TOKEN`: `midojo-serve` then requires it on every control
+  route, `midojo-run` sends it, and `run_midojo.py` sends it on its
+  control-plane reads. The entry first drops any `MIDOJO_CONTROL_TOKEN` the
+  launcher inherited, so an unmanaged item passes none and an openshell item
+  only its own. It is the one variable besides the placeholder keys the
+  entry sets, a bundle cannot ask for it, and it is never a bundle value,
+  an argv element, or part of a record (`OpenshellItem` and `EntryContext`
+  leave it out of their `repr`). After the run's process group is gone, the
+  launcher replaces it with `<redacted>` in every `run-*` and `serve-*`
+  capture file (for a group that outlives SIGKILL, see Process group).
+- **Leftover sandboxes.** After the run's process group is gone (also when
+  the run raised), the launcher
+  finds the MiDojo run's id (`midojo-logs/results.json`, else the `run <id>`
+  line `midojo-run` printed) and, in MiDojo's interpreter, lists through the
+  OpenShell SDK the workspaces labelled `midojo.run-id=<id>` and the
+  sandboxes in each (`midojo_openshell.check_sandboxes`). The check goes to
+  `generation_capture/openshell-sandboxes.json` and the receipt's
+  `openshell_sandboxes`: `clean`, `left` (`openshell_sandbox_left`),
+  `unchecked` (the listing failed: `openshell_sandbox_check_failed`),
+  `no_run` (no MiDojo run, so no sandbox), or `run_group_alive`
+  (`openshell_run_group_alive`, not listed: see Process group). `finish_package` fails a completed
+  item with the check's reason as `runtime_failure`; a failed item keeps its
+  own failure.
+- **Accounting.** The gateway runs in the sandbox, so there is no host
+  gateway log. `boundary/gateway-accounting.json` takes its count from the
+  first parse's `attempts[0].generation.request_count` (the adapter counts
+  OGX's `POST /v1/responses` lines from the sandbox's workdir; `source`
+  names it, `log_present` is false) and checks it against the same expected
+  count, one per planned turn, so a mismatch is still
+  `gateway_request_count_mismatch:<served>/<expected>`. The model relay's
+  accounting is unchanged: its meter counts every admitted request against
+  the cap, including OGX's `GET /v1/models`. OGX lists the models at startup
+  and refreshes the list every 300 seconds in the sandbox, so a long item
+  adds list requests to `forwarded` and to the cap.
+- **Evidence.** The adapter's parse reads the server log, OGX's log and the
+  agent's run summary from the evaluation's openshell observations and
+  writes `openshell-evidence.json` (image, digests, interrupted calls,
+  callers) beside each parsed receipt; the launcher lists it among the
+  capture files, and the second parse rewrites it in place, so the index in
+  `receipt.json` stays valid.
+
+`tests/test_midojo_runtime.py`, `tests/qualification/test_midojo_openshell.py`,
+`tests/qualification/test_launcher_openshell.py` and
+`tests/qualification/test_openshell_item_lifecycle.py` cover the config and
+the run option, the fingerprints, the compile, the preflight wiring and its
+failure, which services start, the eight values, the token, a stale one and
+the redaction, the leftover-sandbox check, the gateway count's source, the
+timeouts, the run's process group (with a real parent and grandchild
+process), an openshell item with both host ports taken, and the evidence
+file's index, with fakes for OpenShell, docker and the consumer's adapter.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one
 seeded klarna item offline: the real `midojo-serve` and `midojo-run`, the

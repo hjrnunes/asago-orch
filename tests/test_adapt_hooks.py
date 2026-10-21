@@ -28,7 +28,7 @@ FAKE = Tool(
 def _use_case(key: str) -> SimpleNamespace:
     """Stand in for a use case whose target has the same key."""
 
-    return SimpleNamespace(key=key, target=SimpleNamespace(key=key))
+    return SimpleNamespace(key=key, target=SimpleNamespace(key=key, is_declared=False))
 
 
 def _fake_setup(tmp_path: Path, target: object = None):
@@ -121,7 +121,7 @@ def test_the_midojo_fingerprint_keeps_its_key(tmp_path: Path) -> None:
     base = tmp_path / "target" / "src" / "mini_agents" / "midojo-base.json"
     base.parent.mkdir(parents=True)
     base.write_bytes(base_bytes)
-    runner = make_adapt_runner(config, SimpleNamespace(key="klarna"), tools=("midojo",))
+    runner = make_adapt_runner(config, _use_case("klarna"), tools=("midojo",))
 
     inputs = runner.fingerprint_inputs(config.stage("adapt"))
 
@@ -142,7 +142,7 @@ def test_an_unreadable_midojo_base_is_a_config_error(tmp_path: Path) -> None:
             ),
         },
     )
-    runner = make_adapt_runner(config, SimpleNamespace(key="klarna"), tools=("midojo",))
+    runner = make_adapt_runner(config, _use_case("klarna"), tools=("midojo",))
 
     with pytest.raises(ConfigError, match="cannot read the target's MiDojo base"):
         runner.fingerprint_inputs(config.stage("adapt"))

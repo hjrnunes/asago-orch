@@ -97,7 +97,8 @@
       "enum": ["agree", "disagree", "not_comparable", "single_tool", "no_verdict"]
     },
     "status": {
-      "enum": ["executed", "capability_gap", "failed", "not_executed"]
+      "description": "A tool's status for one package: an execute result's (tool_results.STATUSES), or not_attempted when the run planned no execute (a declared target, which is never started; its reason is declared_target).",
+      "enum": ["executed", "capability_gap", "failed", "not_executed", "not_attempted"]
     },
     "package": {
       "type": "object",
@@ -114,7 +115,7 @@
         "scenario_id": {"$ref": "#/$defs/name"},
         "claim_level": {"type": ["string", "null"]},
         "executions": {
-          "description": "One entry per tool of the execute stage, keyed by tool id.",
+          "description": "One entry per tool of the execute stage, keyed by tool id; for a run that planned no execute, one not_attempted entry per tool adapt compiled for.",
           "type": "object",
           "propertyNames": {"$ref": "#/$defs/name"},
           "additionalProperties": {"$ref": "#/$defs/package_execution"}

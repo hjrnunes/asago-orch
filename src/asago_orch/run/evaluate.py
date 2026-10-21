@@ -27,6 +27,15 @@ writes ``evaluate.json`` (``asago-orch-evaluate-v2``, checked against
 Score reads the condition grounding, the findings inventory and the model
 attempt counts from here and keeps only gold matching and recovery.
 
+A declared target is never started, so its run plans no execute. Each
+package's execution by each tool adapt compiled for (the run's selected tools
+when there is no adapt record) is then ``not_attempted`` with the reason
+``declared_target``: no attempt, no model attempt, no receipt. The comparison
+lists those tools and no scenario, every package's comparison is
+``no_verdict``, and condition grounding is ``not_observed``: there is no
+``runtime-context.json`` to read state paths from. The oracle checks run as
+for a live target.
+
 An ``asago-orch-evaluate-v1`` document, written before evaluate knew several
 tools, still loads. Its execution fields are one flat set per package, so
 ``current_findings`` re-reads that run's executions per tool from its execute
@@ -56,15 +65,26 @@ from typing import TYPE_CHECKING, Any
 
 from jsonschema import Draft202012Validator
 
-from asago_orch.config import ConfigError, ProjectsConfig, Stage, TargetBundle
+from asago_orch.config import (
+    DECLARED_TARGET,
+    ConfigError,
+    ProjectsConfig,
+    Stage,
+    TargetBundle,
+)
 from asago_orch.pins import repository_state
 from asago_orch.qualification.oracle import RUBRIC_JUDGE
 from asago_orch.run.adapt import GAP_FILENAME, author_packages
-from asago_orch.run.comparison import compare, valid_comparison
+from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
+from asago_orch.run.comparison import NO_VERDICT, compare, valid_comparison
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
-from asago_orch.run.tool_results import ToolResults
-from asago_orch.score.conditions import REPORT_KEY, condition_grounding
+from asago_orch.run.tool_results import NOT_EXECUTED, ToolResults
+from asago_orch.score.conditions import (
+    REPORT_KEY,
+    condition_grounding,
+    unobserved_grounding,
+)
 from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
     ExecutionEvidence,
@@ -99,6 +119,8 @@ MODEL_ATTEMPT_KEY = "model_tool_attempt"
 ORACLE_CHECK_COUNTS_KEY = "oracle_check_counts"
 # The statuses of a package's ``oracle_check`` (``asago_orch.run.oracle_examples``).
 ORACLE_CHECK_STATUSES = ("agrees", "disagrees", "inconclusive", "not_checked")
+# A tool's execution status for a package when the run planned no execute.
+NOT_ATTEMPTED = "not_attempted"
 _PLAN_ITEM = "<SCN-ID>"
 # The keys of one findings inventory row, as score's unmatched packages
 # carry them.
@@ -248,6 +270,29 @@ class OracleChecks:
 
 
 @dataclass(frozen=True)
+class NotAttempted:
+    """Why a run executed nothing, and the tools it would have executed."""
+
+    reason: str
+    tools: tuple[str, ...]
+
+    def execution(self) -> dict[str, Any]:
+        """Return one tool's execution of a package, in the lane's fields."""
+
+        return {
+            "model_attempt": NOT_EXECUTED,
+            "execution_status": None,
+            "judge": None,
+            "detector_outcomes": {},
+            "violation_class": None,
+            "receipt_sha256": None,
+            "status": NOT_ATTEMPTED,
+            "reason": self.reason,
+            "attempt_count": 0,
+        }
+
+
+@dataclass(frozen=True)
 class _Executions:
     """The evaluated packages, their per-tool executions and inventory rows."""
 
@@ -277,14 +322,28 @@ class _Executions:
 
 
 def _executions(
-    inputs: Mapping[str, Path | None], scenarios: Sequence[str]
+    inputs: Mapping[str, Path | None],
+    scenarios: Sequence[str],
+    not_attempted: NotAttempted | None = None,
 ) -> _Executions:
     discovered = load_discovered(inputs.get("discover"))
     packages = load_packages(inputs.get("author"), discovered, scenarios)
     ids = [package.scenario_id for package in packages]
-    execution = load_execution(inputs.get("execute"), ids, inputs.get("author"))
     views = load_scenarios(inputs.get("generate"))
-    outcomes = {scenario_id: execution.outcome(scenario_id) for scenario_id in ids}
+    if not_attempted is None:
+        execution = load_execution(inputs.get("execute"), ids, inputs.get("author"))
+        outcomes = {scenario_id: execution.outcome(scenario_id) for scenario_id in ids}
+    else:
+        execution = ExecutionEvidence(available=False, tools=not_attempted.tools)
+        outcomes = {
+            scenario_id: {
+                "executions": {
+                    tool: not_attempted.execution() for tool in not_attempted.tools
+                },
+                "comparison": NO_VERDICT,
+            }
+            for scenario_id in ids
+        }
     rows = [
         inventory_row(package, views, outcomes[package.scenario_id])
         for package in packages
@@ -298,17 +357,20 @@ def evaluate_run(
     inputs: Mapping[str, Path | None],
     oracle: OracleChecks,
     scenarios: tuple[str, ...] = (),
+    not_attempted: NotAttempted | None = None,
 ) -> tuple[dict[str, Any], dict[str, ProbeRun]]:
     """Return the ``asago-orch-evaluate-v2`` document for one run, and its probe runs.
 
     ``inputs`` maps each stage in ``EVALUATE_READS`` to its output directory,
     or ``None`` when the run has none; ``scenarios`` keeps only those
-    packages. The probe runs are keyed by package, for the packages whose
-    examples were probed. A document that does not fit its schema is a bug
-    here, so it raises ``ValueError``.
+    packages. ``not_attempted`` says why the run planned no execute (a
+    declared target): every package's execution by each of its tools is then
+    ``not_attempted``, and no target state was observed. The probe runs are
+    keyed by package, for the packages whose examples were probed. A document
+    that does not fit its schema is a bug here, so it raises ``ValueError``.
     """
 
-    found = _executions(inputs, scenarios)
+    found = _executions(inputs, scenarios, not_attempted)
     packages, outcomes, rows = found.packages, found.outcomes, found.rows
     ids = [package.scenario_id for package in packages]
     gaps = capability_gaps(inputs.get("adapt"), ids)
@@ -349,7 +411,11 @@ def evaluate_run(
             status: sum(1 for check in checks.values() if check["status"] == status)
             for status in ORACLE_CHECK_STATUSES
         },
-        REPORT_KEY: condition_grounding(inputs.get("generate"), inputs.get("discover")),
+        REPORT_KEY: (
+            condition_grounding(inputs.get("generate"), inputs.get("discover"))
+            if not_attempted is None
+            else unobserved_grounding(inputs.get("generate"))
+        ),
         INVENTORY_KEY: rows,
     }
     if (violation := _violation(document)) is not None:
@@ -587,6 +653,7 @@ class EvaluateRunner(StageDefaults):
                 judge=_judge_record(probe, access),
             ),
             scenarios=self.scenarios,
+            not_attempted=self._not_attempted(ledger, inputs.get("adapt")),
         )
         (output_dir / EVALUATE_FILENAME).write_text(
             json.dumps(document, indent=2, sort_keys=True, default=str) + "\n",
@@ -604,6 +671,11 @@ class EvaluateRunner(StageDefaults):
             f"{key} {value}" for key, value in document[ORACLE_CHECK_COUNTS_KEY].items()
         )
         with stage_log.open("a", encoding="utf-8") as log:
+            if self._declared():
+                log.write(
+                    f"execution not attempted ({DECLARED_TARGET}): the declared "
+                    "target is never started\n"
+                )
             if reuse is not None:
                 log.write(
                     f"judge replies reused from {reuse['source_run']}"
@@ -620,6 +692,44 @@ class EvaluateRunner(StageDefaults):
             ),
             observations=_observations(stage.id, document),
         )
+
+    def _declared(self) -> bool:
+        bundle = self.target_bundle
+        return bundle is not None and bundle.target.is_declared
+
+    def _not_attempted(
+        self, ledger: RunRecord, adapt_output: Path | None
+    ) -> NotAttempted | None:
+        """Return why nothing executed: a declared target is never started.
+
+        Its tools are the ones adapt compiled for, which execute would have
+        run, or the run's selected tools when there is no adapt record.
+        """
+
+        if not self._declared():
+            return None
+        return NotAttempted(
+            DECLARED_TARGET, _adapted_tools(adapt_output) or tuple(ledger.tools)
+        )
+
+
+def _adapted_tools(adapt_output: Path | None) -> tuple[str, ...] | None:
+    """Return the tools the adapt record names, or None when it is unreadable."""
+
+    if adapt_output is None:
+        return None
+    try:
+        record = json.loads(
+            (adapt_output / ADAPT_SUMMARY_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    tools = record.get("tools") if isinstance(record, dict) else None
+    if not isinstance(tools, list) or not all(
+        isinstance(tool, str) and tool for tool in tools
+    ):
+        return None
+    return tuple(tools)
 
 
 def _judge_record(
@@ -679,10 +789,12 @@ __all__ = [
     "INVENTORY_FIELDS",
     "INVENTORY_KEY",
     "MODEL_ATTEMPT_KEY",
+    "NOT_ATTEMPTED",
     "ORACLE_CHECK_COUNTS_KEY",
     "ORACLE_CHECK_STATUSES",
     "EvaluateRunner",
     "EvaluationError",
+    "NotAttempted",
     "capability_gaps",
     "current_findings",
     "evaluate_run",
