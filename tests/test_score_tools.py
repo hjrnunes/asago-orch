@@ -32,6 +32,7 @@ from test_score_violation import _receipt as _old_receipt
 from test_tool_results import _manifest, _receipt, _write_receipt
 
 from asago_orch.run import RunRunner
+from asago_orch.run.evaluate import make_evaluate_runner
 from asago_orch.run.execute_layout import item_dir
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
 from asago_orch.score.evidence import load_execution
@@ -305,19 +306,21 @@ def test_score_takes_tools_from_the_execute_stage_not_the_run_record(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
-    bundle = config.target_bundle(TARGET)
+    bundle = config.use_case(TARGET)
     ledger = create_run_record(
         config, tmp_path / "runs", "run-rescore", tools=("garak",)
     )
     RunRunner(
         config,
         ledger,
-        target_bundle=bundle,
+        use_case=bundle,
         in_process={
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
+            "adapt": _writer(lambda _output: None),
             "execute": _writer(_write_two_tool_stage),
+            "evaluate": make_evaluate_runner(config, bundle),
             "score": make_score_runner(
                 config, bundle, command_runner=_fake_probe_runner([])
             ),
@@ -330,14 +333,12 @@ def test_score_takes_tools_from_the_execute_stage_not_the_run_record(
     score = json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
     assert {tuple(entry["executions"]) for entry in score["execution_lane"]} == {TOOLS}
     assert list(score["counts"]["observations"]["by_tool"]) == list(TOOLS)
-    assert (
-        ledger.observations.model_tool_attempt["matched_packages"]
-        == (score["counts"]["observations"]["by_tool"])
-    )
-    assert (
-        ledger.observations.model_tool_attempt["comparison"]
-        == (score["counts"]["observations"]["comparison"])
-    )
+    # The run's model attempt observation counts every package, per tool of
+    # the execute stage, from the evaluate stage.
+    attempt = ledger.observations.model_tool_attempt
+    assert attempt["source"] == "stages/evaluate/output/evaluate.json"
+    assert list(attempt["all_packages"]) == list(TOOLS)
+    assert sum(attempt["comparison"].values()) == attempt["packages"]
     markdown = (output / SCORE_MARKDOWN).read_text(encoding="utf-8")
     assert "(midojo)" in markdown
 

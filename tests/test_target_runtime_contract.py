@@ -307,7 +307,7 @@ def test_the_generator_rewrites_a_drifted_contract(tmp_path: Path) -> None:
 def test_every_shipped_target_reads_its_own_generated_contract(key: str) -> None:
     spec = yaml.safe_load((DATA / key / "target.yaml").read_text(encoding="utf-8"))
 
-    assert spec["inputs"]["runtime_contract"] == f"{key}/runtime-contract.json"
+    assert spec["runtime_contract"] == "runtime-contract.json"
 
 
 def test_the_generator_script_checks_the_shipped_contracts_and_reports_drift(
@@ -337,7 +337,7 @@ def test_doctor_reports_a_drifted_contract_as_a_problem(tmp_path: Path) -> None:
     root = tmp_path / "targets"
     shutil.copytree(DATA, root)
     (root / "occiai" / "runtime-contract.json").write_text("{}\n", encoding="utf-8")
-    shifted = dataclasses.replace(config, target_bundle_root=root)
+    shifted = dataclasses.replace(config, target_root=root)
 
     findings = list(doctor.check_runtime_contracts(shifted, None))
 
@@ -371,7 +371,7 @@ def test_doctor_skips_a_bundle_root_without_the_shared_contract(
     tmp_path: Path,
 ) -> None:
     config = load_config(REPO_ROOT / "config" / "projects.yaml")
-    shifted = dataclasses.replace(config, target_bundle_root=tmp_path)
+    shifted = dataclasses.replace(config, target_root=tmp_path)
 
     assert list(doctor.check_runtime_contracts(shifted, None)) == []
 

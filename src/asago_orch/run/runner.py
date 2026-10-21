@@ -18,7 +18,7 @@ from asago_orch.config import (
     ConfigError,
     ProjectsConfig,
     Stage,
-    TargetBundle,
+    UseCase,
 )
 from asago_orch.gold_guard import GoldGuard, GoldGuardError, GoldLeakError
 from asago_orch.gold_policy import value_reaches_gold
@@ -71,6 +71,7 @@ DEFAULT_STAGE_TIMEOUT = 3600.0
 REUSED_OUTPUT_KIND = "reused_output"
 REUSED_OUTPUT_DIRNAME = "reused-output"
 FINALIZE_LOG = "finalize.log"
+NO_GOLD_SET = "no_gold_set"
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -361,7 +362,7 @@ def _reused_output_record(
 def _input_digests(
     inputs: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the read-stage tree digests and target-bundle file digests."""
+    """Return the read-stage tree digests and use-case and target file digests."""
 
     read_digests = {
         str(item["stage"]): (item.get("output_digest") or {}).get("tree_sha256")
@@ -419,7 +420,7 @@ class RunRunner:
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT
     dry_run: bool = False
     retry: bool = False
-    target_bundle: TargetBundle | None = None
+    use_case: UseCase | None = None
     gold_guard: GoldGuard | None = None
     coverage: StageCoverage | None = None
     item_filters: Mapping[str, ItemFilter] = field(
@@ -438,7 +439,48 @@ class RunRunner:
     ) -> tuple[Stage, ...]:
         """Return the inclusive configured stage range."""
 
-        return select_stage_range(self.config, from_stage=from_stage, to_stage=to_stage)
+        if not self._score_lacks_gold_set():
+            return select_stage_range(
+                self.config, from_stage=from_stage, to_stage=to_stage
+            )
+
+        assert self.use_case is not None
+        if from_stage == "score" or to_stage == "score":
+            raise ConfigError(
+                f"use case '{self.use_case.key}' has no gold set; "
+                "the score stage cannot be selected"
+            )
+
+        selected_to = to_stage
+        if selected_to is None:
+            score_index = next(
+                index
+                for index, stage in enumerate(self.config.stages)
+                if stage.id == "score"
+            )
+            selected_to = self.config.stages[score_index - 1].id
+
+        stages = select_stage_range(
+            self.config, from_stage=from_stage, to_stage=selected_to
+        )
+        if any(stage.id == "score" for stage in stages):
+            raise ConfigError(
+                f"use case '{self.use_case.key}' has no gold set; "
+                "the score stage cannot be selected"
+            )
+        return stages
+
+    def _score_lacks_gold_set(self) -> bool:
+        if self.use_case is None or not self.config.has_stage("score"):
+            return False
+        # Score is opt-in: only a mapping entry for this use case enables it.
+        return not self.config.has_gold_set(self.use_case.key)
+
+    def _record_score_not_planned(self) -> None:
+        """Keep the unsupported score stage and recovery observation explicit."""
+
+        self.ledger.observations.authored_test_recovery = {"status": NO_GOLD_SET}
+        self.ledger.mark_not_planned("score", NO_GOLD_SET)
 
     def plan(
         self,
@@ -449,6 +491,8 @@ class RunRunner:
         """Resolve the selected commands without starting any stage."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if self._score_lacks_gold_set():
+            self._record_score_not_planned()
         input_dirs: dict[str, Path] = {}
         planned: list[StageOutcome] = []
         for stage in stages:
@@ -500,6 +544,8 @@ class RunRunner:
         """Execute the selected inclusive pipeline range."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if self._score_lacks_gold_set():
+            self._record_score_not_planned()
         if (
             not self.dry_run
             and from_stage is not None
@@ -549,6 +595,10 @@ class RunRunner:
             progress.failed or progress.blocked or progress.partial
         ):
             self.ledger.notes.append("dry run: nothing executed")
+        if self._score_lacks_gold_set():
+            # Evaluate replaces the observation set with its gold-free result.
+            # Restore the recovery status owned by the unsupported score stage.
+            self._record_score_not_planned()
         self.ledger.finish(
             run_outcome(
                 failed=bool(progress.failed),
@@ -1142,7 +1192,7 @@ class RunRunner:
                 stage.resolve_value(
                     configured_file,
                     self.config,
-                    target_bundle=self.target_bundle,
+                    use_case=self.use_case,
                 )
             )
         except ConfigError as exc:
@@ -1336,13 +1386,14 @@ class RunRunner:
                     "output_digest": source.output_digest,
                 }
             )
-        if self.target_bundle is not None:
+        if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            target_files = self.target_bundle.files_for(target_keys)
+            target_files = self.use_case.files_for(target_keys)
             records.extend(
                 {
                     "kind": "target_bundle",
-                    "target": self.target_bundle.key,
+                    "use_case": self.use_case.key,
+                    "target": self.use_case.target.key,
                     "path": str(path),
                     "sha256": sha256_file(path),
                     "size": path.stat().st_size,
@@ -1372,7 +1423,7 @@ class RunRunner:
                 self.config,
                 self.ledger.stage_output_dir(stage.id),
                 input_dirs,
-                self.target_bundle,
+                self.use_case,
             )
         )
         for value in self.extra_argv.get(stage.id, ()):
@@ -1382,7 +1433,7 @@ class RunRunner:
                     self.config,
                     output_dir=self.ledger.stage_output_dir(stage.id),
                     input_dirs=input_dirs,
-                    target_bundle=self.target_bundle,
+                    use_case=self.use_case,
                 )
             )
         return tuple(argv)
@@ -1417,7 +1468,7 @@ class RunRunner:
             self.config,
             input_dirs=input_dirs,
             output_dir=self.ledger.stage_output_dir(stage.id),
-            target_bundle=self.target_bundle,
+            use_case=self.use_case,
         )
         matched = sorted(
             (Path(path).resolve() for path in glob(pattern) if Path(path).is_file()),
@@ -1507,7 +1558,7 @@ class RunRunner:
         if stage.foreach is None or not stage.foreach.finalize:
             return None
         argv = stage.resolve_finalize_argv(
-            self.config, output_dir, input_dirs, self.target_bundle
+            self.config, output_dir, input_dirs, self.use_case
         )
         self._check_gold_argv(stage, argv)
         log_path = self.ledger.stage_dir(stage.id) / FINALIZE_LOG
@@ -1606,7 +1657,7 @@ class RunRunner:
                 self.config,
                 output_dir,
                 input_dirs,
-                self.target_bundle,
+                self.use_case,
                 item=item,
             )
         )
@@ -1617,7 +1668,7 @@ class RunRunner:
                     self.config,
                     output_dir=output_dir,
                     input_dirs=input_dirs,
-                    target_bundle=self.target_bundle,
+                    use_case=self.use_case,
                     item=item,
                 )
             )
@@ -1722,7 +1773,7 @@ class RunRunner:
                     self.config,
                     _stage_output_path(self.ledger, stage.id),
                     input_dirs,
-                    self.target_bundle,
+                    self.use_case,
                 ),
             )
 
@@ -1769,10 +1820,10 @@ class RunRunner:
         guard = self.gold_guard or GoldGuard.from_config(self.config)
         bundle_candidates: list[Path] = []
         supplied: tuple[Path, ...] = ()
-        if self.target_bundle is not None:
+        if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            bundle_candidates.extend(self.target_bundle.files_for(target_keys))
-            supplied = self.target_bundle.used_files()
+            bundle_candidates.extend(self.use_case.files_for(target_keys))
+            supplied = self.use_case.used_files()
         stage_candidates: list[Path] = []
         for directory in input_dirs.values():
             if directory.is_dir():

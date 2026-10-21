@@ -311,9 +311,9 @@ def _operations_config(
     if manifest is not None:
         _write(manifest_path, manifest)
 
-    def target_bundle(key: str) -> SimpleNamespace:
+    def target(key: str) -> SimpleNamespace:
         if key in broken or key not in bundles:
-            raise ConfigError(f"target bundle {key!r} is broken")
+            raise ConfigError(f"target {key!r} is broken")
         read_only, mutating = bundles[key]
         return SimpleNamespace(
             discovery=SimpleNamespace(
@@ -324,8 +324,8 @@ def _operations_config(
 
     return SimpleNamespace(
         contracts=_contracts_for(manifest_path) if contracts else (),
-        target_bundle_root=root,
-        target_bundle=target_bundle,
+        target_root=root,
+        target=target,
     )
 
 
@@ -443,13 +443,13 @@ def test_operations_leave_an_unloadable_bundle_to_the_bundle_check(
 
     assert list(doctor.check_target_operations(config, "a")) == []
     assert list(doctor.check_target_operations(config, None)) == [
-        doctor.Finding("problem", "target bundle 'a' is broken")
+        doctor.Finding("problem", "target 'a' is broken")
     ]
 
 
 def test_operations_skip_a_missing_bundle_root(tmp_path: Path) -> None:
     config = _operations_config(tmp_path, {}, _document())
-    config.target_bundle_root = tmp_path / "no-bundles"
+    config.target_root = tmp_path / "no-bundles"
 
     assert list(doctor.check_target_operations(config, None)) == []
 

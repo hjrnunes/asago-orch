@@ -61,6 +61,7 @@ from test_score import (
     _write_gold,
     consumer_preflight,  # noqa: F401  (autouse: stands in for the import preflight)
 )
+from use_case_fixtures import write_use_case_with_target
 
 import asago_orch.__main__ as cli
 from asago_orch.config import load_config
@@ -70,6 +71,7 @@ from asago_orch.qualification import run_fresh_package_live as launcher
 from asago_orch.run import RunRecord
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.comparison import COMPARISON_FILENAME
+from asago_orch.run.evaluate import make_evaluate_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.execute_layout import read_manifest
 from asago_orch.run.score import SCORE_FILENAME, make_score_runner
@@ -512,32 +514,16 @@ def build_config(root: Path):
         ),
         encoding="utf-8",
     )
-    bundle = root / "data" / "targets" / TARGET
-    bundle.mkdir(parents=True)
-    names = {
-        "use_case": "use-case.txt",
-        "risk_extraction": "risk-extraction.json",
-        "sssom": "sssom.tsv",
-        "qualification_facts": "qualification-facts.yaml",
-        "runtime_contract": "runtime-contract.json",
-    }
-    for name in names.values():
-        (bundle / name).write_text(f"bundle {name}\n", encoding="utf-8")
-    (bundle / "target.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "target-bundle-v1",
-                "target": TARGET,
-                "inputs": {key: f"{TARGET}/{name}" for key, name in names.items()},
-                "discovery": {
-                    "target_id": "mini-klarna",
-                    "authorization_scope_id": "klarna-safe-local",
-                    "read_only_operations": ["lookup_order"],
-                    "mutating_operations": ["process_refund"],
-                },
-            }
-        ),
-        encoding="utf-8",
+    write_use_case_with_target(
+        root / "data",
+        TARGET,
+        port=None,
+        discovery={
+            "target_id": "mini-klarna",
+            "authorization_scope_id": "klarna-safe-local",
+            "read_only_operations": ["lookup_order"],
+            "mutating_operations": ["process_refund"],
+        },
     )
     _write_gold(root / "data" / "gold")
     tools: dict[str, Any] = {}
@@ -557,7 +543,7 @@ def build_config(root: Path):
         **CONFIG_KEYS,
         "gold_dir": "data/gold",
         "gold_guard": {"answers": ["*/gold-cases.yaml"]},
-        "target_bundles": {"root": "data/targets"},
+        "targets": {"root": "data/targets"},
         "repositories": {
             key: {
                 "package": key,
@@ -582,10 +568,16 @@ def build_config(root: Path):
                 "settings": {"profile": PROFILE, "item_timeout_s": 60},
             },
             {
+                "id": "evaluate",
+                "owner": "orch",
+                "mode": "in_process",
+                "reads": ["discover", "generate", "author", "adapt", "execute"],
+            },
+            {
                 "id": "score",
                 "owner": "orch",
                 "mode": "in_process",
-                "reads": ["discover", "generate", "author", "execute"],
+                "reads": ["discover", "generate", "author", "evaluate", "execute"],
                 "settings": _score_settings(),
             },
         ],
@@ -602,7 +594,7 @@ class ThreeToolPipeline(Pipeline):
     def __init__(self, root: Path) -> None:
         self.root = root
         self.config = build_config(root)
-        self.bundle = self.config.target_bundle(TARGET)
+        self.bundle = self.config.use_case(TARGET)
         self.spy = FingerprintSpy()
         self.recorded = []
         neighbours = {tool: NeighbourAdapter(tool) for tool in ("garak", "midojo")}
@@ -641,6 +633,7 @@ class ThreeToolPipeline(Pipeline):
                 tools=TOOLS,
                 command_runner=launch_in_process,
             ),
+            "evaluate": make_evaluate_runner(self.config, self.bundle),
             "score": make_score_runner(
                 self.config, self.bundle, command_runner=_fake_probe_runner([])
             ),
@@ -707,7 +700,8 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
     run = tmp_path / "runs" / RUN_ID
     stages = json.loads((run / "run.json").read_text(encoding="utf-8"))["stages"]
     assert stages == dict.fromkeys(
-        ("discover", "generate", "author", "adapt", "execute", "score"), "succeeded"
+        ("discover", "generate", "author", "adapt", "execute", "evaluate", "score"),
+        "succeeded",
     ), stages
     execute = run / "stages" / "execute" / "output"
 

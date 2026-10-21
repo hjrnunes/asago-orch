@@ -83,14 +83,12 @@ def test_the_scenario_selection_enters_the_fingerprint_only_when_given(
         (
             execute,
             "execute",
-            lambda **kw: make_execute_runner(
-                execute, execute.target_bundle(TARGET), **kw
-            ),
+            lambda **kw: make_execute_runner(execute, execute.use_case(TARGET), **kw),
         ),
         (
             score,
             "score",
-            lambda **kw: make_score_runner(score, score.target_bundle(TARGET), **kw),
+            lambda **kw: make_score_runner(score, score.use_case(TARGET), **kw),
         ),
     )
     for config, stage_id, make in cases:

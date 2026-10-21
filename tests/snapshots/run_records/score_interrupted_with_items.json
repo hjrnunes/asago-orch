@@ -40,20 +40,22 @@
           }
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
-          "<ROOT>/data/targets/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
           "<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
-          "<ROOT>/data/targets/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
-          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-          "<ROOT>/data/targets/demo/use-case.txt": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331"
+          "<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "<ROOT>/data/use-cases/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+          "<ROOT>/data/use-cases/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+          "<ROOT>/data/use-cases/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+          "<ROOT>/data/use-cases/demo/use-case.txt": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331",
+          "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
-          "target_bundle:<ROOT>/data/targets/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
-          "target_bundle:<ROOT>/data/targets/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
           "target_bundle:<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
-          "target_bundle:<ROOT>/data/targets/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-          "target_bundle:<ROOT>/data/targets/demo/use-case.txt": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331"
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "target_bundle:<ROOT>/data/use-cases/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+          "target_bundle:<ROOT>/data/use-cases/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+          "target_bundle:<ROOT>/data/use-cases/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+          "target_bundle:<ROOT>/data/use-cases/demo/use-case.txt": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331",
+          "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "discover",
         "stage_settings": {
@@ -84,11 +86,13 @@
           "dirty_diff_sha256": null
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "generate",
         "stage_settings": {}
@@ -113,11 +117,13 @@
           "dirty_diff_sha256": null
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "author",
         "stage_settings": {}
@@ -154,11 +160,13 @@
           }
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "execute",
         "stage_settings": {
@@ -195,17 +203,23 @@
           }
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "87c72114f2beb20e73d7a733a767f9df49bf3811acfebf83aa6c44d5428f0a82",
           "execute": "59fc3e7a6caf461a213c966a1066b92134cb82dae483b5346e6ac7d6d2616da6",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820"
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "score",
-        "stage_settings": {}
+        "stage_settings": {
+          "gold_sets": {
+            "demo": {}
+          }
+        }
       },
       "run": "run-1"
     }
@@ -326,6 +340,32 @@
         },
         "target": {
           "key": "demo"
+        },
+        "use_case": {
+          "files": {
+            "demo/qualification-facts.yaml": {
+              "sha256": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
+              "size": 32
+            },
+            "demo/risk-extraction.json": {
+              "sha256": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
+              "size": 28
+            },
+            "demo/sssom.tsv": {
+              "sha256": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
+              "size": 17
+            },
+            "demo/use-case.txt": {
+              "sha256": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331",
+              "size": 20
+            },
+            "demo/use-case.yaml": {
+              "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+              "size": 196
+            }
+          },
+          "id": "demo",
+          "root": "<ROOT>/data/use-cases"
         }
       },
       "stages": {
@@ -372,10 +412,19 @@
               },
               {
                 "kind": "target_bundle",
+                "path": "<ROOT>/data/use-cases/demo/use-case.yaml",
+                "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+                "size": 196,
+                "target": "demo",
+                "use_case": "demo"
+              },
+              {
+                "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-                "size": 477,
-                "target": "demo"
+                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+                "size": 314,
+                "target": "demo",
+                "use_case": "demo"
               }
             ],
             "items": [
@@ -453,7 +502,7 @@
               "<PYTHON> -m asago_orch.qualification.run_recipe start-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
               "<PYTHON> -m asago_orch.qualification.run_recipe verify-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml",
               "<PYTHON-BIN>/asago-target-scan mcp --server-url http://127.0.0.1:8888/sse --target-id mini-demo --authorization-scope demo-safe-local --output-dir <ROOT>/runs/run-1/stages/discover/output/discovery --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --mode schema_only --interpretation-batch-size 8",
-              "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/targets/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/run-1/stages/discover/output/capture",
+              "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/use-cases/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/run-1/stages/discover/output/capture",
               "<PYTHON> -m asago_orch.qualification.run_recipe stop-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml"
             ],
             "cwd": "<ROOT>/orch",
@@ -467,45 +516,59 @@
             "inputs": [
               {
                 "kind": "target_bundle",
-                "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-                "size": 477,
-                "target": "demo"
+                "path": "<ROOT>/data/use-cases/demo/use-case.yaml",
+                "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+                "size": 196,
+                "target": "demo",
+                "use_case": "demo"
               },
               {
                 "kind": "target_bundle",
-                "path": "<ROOT>/data/targets/demo/use-case.txt",
+                "path": "<ROOT>/data/targets/demo/target.yaml",
+                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+                "size": 314,
+                "target": "demo",
+                "use_case": "demo"
+              },
+              {
+                "kind": "target_bundle",
+                "path": "<ROOT>/data/use-cases/demo/use-case.txt",
                 "sha256": "1965b211a62e26bc068d16b071f3b9412af4b612855cd9b1e29c0a6de3a38331",
                 "size": 20,
-                "target": "demo"
+                "target": "demo",
+                "use_case": "demo"
               },
               {
                 "kind": "target_bundle",
-                "path": "<ROOT>/data/targets/demo/risk-extraction.json",
+                "path": "<ROOT>/data/use-cases/demo/risk-extraction.json",
                 "sha256": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
                 "size": 28,
-                "target": "demo"
+                "target": "demo",
+                "use_case": "demo"
               },
               {
                 "kind": "target_bundle",
-                "path": "<ROOT>/data/targets/demo/sssom.tsv",
+                "path": "<ROOT>/data/use-cases/demo/sssom.tsv",
                 "sha256": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
                 "size": 17,
-                "target": "demo"
+                "target": "demo",
+                "use_case": "demo"
               },
               {
                 "kind": "target_bundle",
-                "path": "<ROOT>/data/targets/demo/qualification-facts.yaml",
+                "path": "<ROOT>/data/use-cases/demo/qualification-facts.yaml",
                 "sha256": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
                 "size": 32,
-                "target": "demo"
+                "target": "demo",
+                "use_case": "demo"
               },
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/runtime-contract.json",
                 "sha256": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
                 "size": 29,
-                "target": "demo"
+                "target": "demo",
+                "use_case": "demo"
               }
             ],
             "items": [],
@@ -622,7 +685,7 @@
                   "--target-profile",
                   "<ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json",
                   "--query-text-file",
-                  "<ROOT>/data/targets/demo/use-case.txt",
+                  "<ROOT>/data/use-cases/demo/use-case.txt",
                   "--query-profile",
                   "gemma4-oc",
                   "--profiles",
@@ -703,10 +766,19 @@
               },
               {
                 "kind": "target_bundle",
+                "path": "<ROOT>/data/use-cases/demo/use-case.yaml",
+                "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+                "size": 196,
+                "target": "demo",
+                "use_case": "demo"
+              },
+              {
+                "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-                "size": 477,
-                "target": "demo"
+                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+                "size": 314,
+                "target": "demo",
+                "use_case": "demo"
               }
             ],
             "items": [
@@ -929,10 +1001,19 @@
               },
               {
                 "kind": "target_bundle",
+                "path": "<ROOT>/data/use-cases/demo/use-case.yaml",
+                "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+                "size": 196,
+                "target": "demo",
+                "use_case": "demo"
+              },
+              {
+                "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-                "size": 477,
-                "target": "demo"
+                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+                "size": 314,
+                "target": "demo",
+                "use_case": "demo"
               }
             ],
             "items": [],
@@ -1053,10 +1134,19 @@
               },
               {
                 "kind": "target_bundle",
+                "path": "<ROOT>/data/use-cases/demo/use-case.yaml",
+                "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
+                "size": 196,
+                "target": "demo",
+                "use_case": "demo"
+              },
+              {
+                "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "c14a3205ab8d8149e7cdb71e8d21e89c6bcc16fb94cc558830be770436ce0820",
-                "size": 477,
-                "target": "demo"
+                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+                "size": 314,
+                "target": "demo",
+                "use_case": "demo"
               }
             ],
             "items": [

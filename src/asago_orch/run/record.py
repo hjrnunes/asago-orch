@@ -23,6 +23,7 @@ STAGE_FILENAME = "stage.json"
 STAGE_STATUSES = frozenset(
     {
         "not_attempted",
+        "not_planned",
         "running",
         "succeeded",
         "partial",
@@ -154,11 +155,15 @@ class RunRecord:
     reused_from: str | None = None
     notes: list[str] = field(default_factory=list)
     target: dict[str, Any] | None = None
+    # The use case the run was given; a run without one adds no key.
+    use_case: dict[str, Any] | None = None
     persist: bool = True
     # The tools the run uses; empty for a configuration that selects none.
     tools: tuple[str, ...] = ()
     # ``twin`` for a run of the twin execute pass; a safe run adds no key.
     target_mode: str = SAFE
+    # Stage id -> reason for a stage the run's inputs do not support.
+    not_planned: dict[str, str] = field(default_factory=dict)
     # Problems that did not fail the run, such as a report page it could not
     # write; a run without one adds no key.
     warnings: list[str] = field(default_factory=list)
@@ -175,6 +180,7 @@ class RunRecord:
         reused_from: str | None = None,
         notes: Sequence[str] = (),
         target: Mapping[str, Any] | None = None,
+        use_case: Mapping[str, Any] | None = None,
         persist: bool = True,
         tools: Sequence[str] = (),
         target_mode: str = SAFE,
@@ -206,6 +212,7 @@ class RunRecord:
             reused_from=reused_from,
             notes=list(notes),
             target=dict(target) if target is not None else None,
+            use_case=dict(use_case) if use_case is not None else None,
             persist=persist,
             tools=tuple(tools),
             target_mode=require_target_mode(target_mode),
@@ -247,6 +254,18 @@ class RunRecord:
         """Append *messages* to the run's warnings; the caller writes ``run.json``."""
 
         self.warnings.extend(messages)
+
+    def mark_not_planned(self, stage_id: str, reason: str) -> None:
+        """Record that a configured stage is outside this run's supported plan."""
+
+        record = self.stage(stage_id)
+        if record.status not in {"not_attempted", "not_planned"}:
+            raise RunRecordError(
+                f"cannot mark stage '{stage_id}' not planned from {record.status!r}"
+            )
+        record.status = "not_planned"
+        self.not_planned[stage_id] = reason
+        self.write()
 
     def stage(self, stage_id: str) -> StageRecord:
         for record in self.stages:
@@ -295,12 +314,16 @@ class RunRecord:
             "observations": self.observations.to_document(),
             "notes": list(self.notes),
         }
+        if self.use_case is not None:
+            document["use_case"] = self.use_case
         # Present only when the run selected tools, so records of a
         # configuration that selects none keep their earlier shape.
         if self.tools:
             document["tools"] = list(self.tools)
         if self.target_mode == TWIN:
             document["target_mode"] = TWIN
+        if self.not_planned:
+            document["not_planned"] = dict(self.not_planned)
         # Present only when the run recorded a problem that did not fail it, so
         # records of runs without one keep their earlier shape.
         if self.warnings:
@@ -392,6 +415,29 @@ def read_run(path: Path) -> dict[str, Any]:
     return document
 
 
+def recorded_target(document: Mapping[str, Any]) -> str | None:
+    """Return the target id a run document names, or None."""
+
+    return _recorded_id(document.get("target"))
+
+
+def recorded_use_case(document: Mapping[str, Any]) -> str | None:
+    """Return the use case id a run document names, or None.
+
+    A record written before use cases names only ``target.id``, the key of a
+    bundle that was at once the use case and the target, so it reads as both.
+    """
+
+    if "use_case" in document:
+        return _recorded_id(document.get("use_case"))
+    return recorded_target(document)
+
+
+def _recorded_id(value: Any) -> str | None:
+    identifier = value.get("id") if isinstance(value, Mapping) else None
+    return identifier if isinstance(identifier, str) and identifier else None
+
+
 __all__ = [
     "ObservationSet",
     "RunRecord",
@@ -405,5 +451,7 @@ __all__ = [
     "new_run_id",
     "output_digest",
     "read_run",
+    "recorded_target",
+    "recorded_use_case",
     "sha256_file",
 ]

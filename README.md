@@ -4,10 +4,10 @@
 the configured stages in order, records each attempt, captures repository pins,
 and reuses verified outputs from earlier runs.
 
-Check the environment and target bundle:
+Check the environment, a use case, and its target:
 
 ```bash
-uv run asago-orch doctor --target airbnb
+uv run asago-orch doctor --use-case airbnb
 ```
 
 ## Ownership
@@ -23,7 +23,21 @@ provides the local evaluation targets. The orch-owned
 live package execution, and offline Garak detector probing. The producer retains
 target scanning and the model-profile file.
 
-The current pipeline is `discover → generate → author → adapt → execute → score`.
+The full pipeline is every stage the use case's inputs support:
+`discover → generate → author → adapt → execute → evaluate`, then `score`
+when the use case has a gold set. Gold scoring is development support, so
+the plan includes `score` only when the use case has a gold set: a mapping
+entry for its id in the `score` stage's `settings.gold_sets` in
+`config/projects.yaml`. A missing `gold_sets`, an absent id, or a `null` entry
+means no gold set. A mapping entry with `active: false` still counts: `score`
+runs and reports the set as supplemental, without thresholds. Without a gold
+set, the default run ends at `evaluate`. In `run.json`, `stages.score` is
+`not_planned` and `not_planned.score` is `no_gold_set`, even when `--to` ends
+the range earlier; other stages left out by range selection or an earlier
+failure stay `not_attempted`. The run-level
+observation `authored_test_recovery` reads `{"status": "no_gold_set"}`.
+`--to score` or `--from score` for such a use case fails before any stage runs,
+and the error names the use case.
 `discover` starts only the selected safe target through
 `python -m asago_orch.qualification.run_recipe`, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
@@ -67,6 +81,10 @@ winner. Unresolved scenarios have no package directory and are not executed.
 An execute output without `manifest.json` is the old single-tool layout,
 `stages/execute/output/<SCN-ID>/`, and still reads. See
 [Execute output](docs/qualification.md#execute-output).
+`evaluate` is an in-process, gold-free stage that summarizes every package's
+execution and condition grounding in `stages/evaluate/output/evaluate.json`,
+and checks each package's oracle on its own examples (`docs/scoring.md`).
+It makes no target call; only its `judge` setting contacts a model.
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus each configured tool's checkout revision, adapter executable, and
 copy of the producer's locked tool-call-condition vectors
@@ -75,7 +93,9 @@ interpreter lacks an optional extra declared under `extras` in
 `config/projects.yaml`; run `uv sync --locked --extra <extra>` in that
 repository to fix it.
 `score` is an in-process hub stage and the only stage that reads `data/gold/`.
-It compares the run's author packages with the target's configured gold set,
+It runs only for a use case with a gold set.
+It compares the run's author packages with the gold set that the `score`
+stage's `settings.gold_sets` names for the use case,
 probes each matched author package's oracle checks through
 `python -m asago_orch.qualification.probe_detector` in the consumer's
 interpreter (after a preflight that imports the consumer's condition evaluator
@@ -155,7 +175,11 @@ To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
 
 The script reads `tools.midojo` from `config/projects.yaml` (repository, full
 revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
-`.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. Set
+`.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. The pin is the
+fork's `asago/main` branch: upstream plus the fork's stage-1 control-plane
+changes, multi-turn user tasks (a sequential package's turns go out one
+Responses request each, chained by `previous_response_id`), and call IDs on
+function-call records. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
 paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
 `default_tools` stays `[garak]`. For a `midojo` item the launcher starts the
@@ -199,11 +223,17 @@ uv run asago-orch run --target airbnb --to author
 Stop after authoring: `uv run asago-orch run --target airbnb --to author`.
 Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
-Pass the same `--target` as the reused run; `run` refuses a source that
-records another target, or none, and names both targets. The source's author
-stage must be reusable (see Run records). A run saved before the `adapt` stage resumes with
-`--from adapt --reuse <run-id>` or `--from score --reuse <run-id>`; `--from
-execute` fails and names the first command.
+Pass the same use case as the reused run; `run` refuses a source that
+records another use case, or none, and names both. Reusing a stage that read
+the target (`discover`, `execute`) also requires the same target. A run
+recorded before use cases existed reads its `target.id` as both its use case
+and its target. The source's author stage must be reusable (see Run records).
+A run saved before the `adapt` stage resumes with `--from adapt --reuse
+<run-id>`; `--from execute` fails and names that command, and `execute` runs
+again against the target. A run that already has `adapt` output but predates
+`evaluate` can be re-evaluated without target calls using `--from
+evaluate --to evaluate --reuse <run-id>`; it cannot start with `--from score`.
+Reports over older runs still read their existing `score.json`.
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
@@ -363,8 +393,10 @@ not be written). `report/` holds the run reports (see Run reports). Each
 `stage.json` records the command, inputs, output digest, timing, failure, and
 attempt fingerprint.
 
-A stage status is `not_attempted`, `running`, `succeeded`, `partial`,
-`failed`, `blocked`, `reused`, or `interrupted`. Item-based stages (foreach stages and
+A stage status is `not_attempted`, `not_planned`, `running`, `succeeded`,
+`partial`, `failed`, `blocked`, `reused`, or `interrupted`. Only `run.json`
+uses `not_planned`, for `score` when the use case has no gold set; that stage
+has no `stage.json`. Item-based stages (foreach stages and
 `execute`) are `succeeded` when every item succeeds, `partial` when at least
 one item succeeds and at least one fails, and `failed` when every item fails.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
@@ -424,12 +456,26 @@ profile also fingerprint each resolved profile name and a SHA-256 of its
 profile entry without credential fields, so a changed profile entry starts a
 new attempt. Pass `--retry` only with a stated reason.
 
-## Target bundles and gold isolation
+## Use cases, targets, and gold isolation
 
-`data/targets/` pins the shared SSSOM, risk extractions, runtime contract, and
-target-specific use-case and qualification-facts files. Loss analysis and
-capability profiles remain producer-derived. Use `--target klarna`,
-`--target airbnb`, or `--target occiai` to select a bundle.
+A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yaml`
+(`use-case-v1`) holds the use-case text, the risk extraction, the SSSOM mapping
+and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
+(`target-v2`) holds the target's discovery section, its runtime contract and
+its `kind`; only `kind: live`, a local mini-agent, loads. Several use cases may
+share one target and repeat nothing of it. `data/targets/shared/` pins the
+shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
+analysis and capability profiles remain producer-derived.
+
+Select a use case with `--use-case ID`. `--target ID` selects the use case of
+that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
+The safe port, the mini-agents domain, the target-manifest entry and the
+launcher's `--target` come from the target; the gold set is the mapping entry
+for the use case id in the `score` stage's `settings.gold_sets`. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
+operator-owned and keyed by target: a target it does not list fails to load,
+and a use case cannot name a port. Adding a mini-agents domain is one
+allowlist entry plus a target directory. `run.json` records `use_case` and
+`target`, each with the digests of the input files under its root.
 
 Each target's `runtime-contract.json` is generated, never edited:
 `scripts/gen_runtime_contracts.py` adds the target's seed slots from the
@@ -441,12 +487,12 @@ the tests check each one against the mirrored `contracts/runtime-contract/`
 schema.
 
 The hub keeps path-based gold isolation and adds a content-based guard. Before
-each non-score stage, the guard compares bundle and upstream files with the
+each non-score stage, the guard compares use-case, target and upstream files with the
 configured answer corpus by raw digest, canonical JSON/YAML digest, large
 subtrees, and long strings. A match blocks the stage without printing answer
 content. An upstream subtree or long string made only of values from the
-target bundle does not count, because the stage already received that content;
-bundle files and whole-file matches get no such allowance. The score stage
+use case or its target does not count, because the stage already received that
+content; the input files themselves and whole-file matches get no such allowance. The score stage
 remains exempt.
 
 `data/gold/` is a scoring input. Only the `score` stage may reference it.

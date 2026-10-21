@@ -91,8 +91,10 @@ class FakeMidojoAdapter:
         fail_step: str | None = None,
         requires: Sequence[str] = (),
         serve_script: str = STUB_SERVE,
+        delivery: str | None = None,
     ) -> None:
         self.requires = list(requires)
+        self.delivery = delivery
         self.serve_script = serve_script
         self.serve = serve
         self.host = host
@@ -137,6 +139,8 @@ class FakeMidojoAdapter:
             "environment": self.environment,
             "native_outputs": NATIVE,
         }
+        if self.delivery is not None:
+            manifest |= {"delivery": self.delivery, "requires": self.requires}
         if self.serve:
             manifest["serve"] = {
                 "argv": [

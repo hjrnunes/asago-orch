@@ -9,13 +9,23 @@ run never inherits twin receipts and a twin run never inherits safe ones.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
-from asago_orch.config import ConfigError
+from asago_orch.config import TARGET_FILE_KEYS, ConfigError, Stage
+from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
+from asago_orch.run.record import STAGE_FILENAME, RunRecordError, read_run
 from asago_orch.target_mode import TWIN
 
 _ADAPT = "adapt"
 _EXECUTE = "execute"
+# Hub stages whose output depends on the target whatever their configuration:
+# discover and execute run against it, and score's leakage scan reads the
+# target's files (the use case's ``used_files()`` include them).
+TARGET_STAGES = frozenset({"discover", _EXECUTE, "score"})
+_MANIFEST = "target.yaml"
 
 
 def _starts(first: str) -> str:
@@ -69,28 +79,192 @@ def check_twin_range(
     return _check_end(stage_ids, to_stage)
 
 
-def check_reuse_target(
-    *, run_target: str | None, source_target: str | None, source_id: str | None
+def target_readers(
+    stages: Sequence[Stage],
+    extra_argv: Mapping[str, Sequence[str]],
+    tools: Sequence[str],
+) -> frozenset[str]:
+    """Return the stages that read the target in this run's configuration.
+
+    A stage reads the target when one of its templates names a target-owned
+    file (``{target:KEY}`` or a ``target_inputs`` key the target supplies),
+    when it is a hub stage of :data:`TARGET_STAGES`, or when it is adapt and
+    the run compiles for MiDojo.
+    """
+
+    return frozenset(
+        stage.id
+        for stage in stages
+        if stage.id in TARGET_STAGES
+        or (stage.id == _ADAPT and MIDOJO in tools)
+        or set(stage.target_keys(extra_argv.get(stage.id, ()))) & set(TARGET_FILE_KEYS)
+    )
+
+
+def recorded_target_readers(
+    source_root: Path, source: Mapping[str, Any], stage_ids: Sequence[str]
+) -> frozenset[str]:
+    """Return the source run's stages that read the target, or may have.
+
+    The record of the run that produced a stage's output decides, not this
+    run's configuration: a stage the source run reused is followed through
+    each ``reused_from`` link to that run. A hub stage of
+    :data:`TARGET_STAGES` reads the target; so does an adapt stage of a run
+    whose ``tools`` name MiDojo or that recorded no tools, and a stage whose
+    recorded inputs hold a file of the target's directory other than its
+    manifest, which every stage of a run with a use case records. A stage
+    whose records cannot rule it out counts too: no readable ``stage.json``
+    or input list, no recorded target, or a reuse chain that is broken,
+    unreadable or loops. Stages the source run did not record are not copied,
+    so they are skipped.
+    """
+
+    recorded = source.get("stages") or {}
+    return frozenset(
+        stage_id
+        for stage_id in stage_ids
+        if stage_id in recorded
+        and (
+            stage_id in TARGET_STAGES
+            or _produced_reading_target(Path(source_root), source, stage_id)
+        )
+    )
+
+
+def _produced_reading_target(root: Path, run: Mapping[str, Any], stage_id: str) -> bool:
+    """Follow ``stage_id`` back to the run that produced it and classify it there.
+
+    A run that reused a stage records it from its own configuration, so a
+    chain of reuses could otherwise hide that the output read the target.
+    """
+
+    seen: set[Path] = set()
+    while True:
+        key = root.resolve()
+        if key in seen:
+            return True
+        seen.add(key)
+        stage_dir = root / "stages" / stage_id
+        record = _stage_record(stage_dir)
+        if record is None:
+            return True
+        if record.get("status") != "reused" and record.get("reused_from") is None:
+            return (stage_id == _ADAPT and _compiled_for_midojo(run)) or (
+                _inputs_read_target(record, _recorded_target_dir(run))
+            )
+        producer = _producing_run(root, record.get("reused_from"), stage_id)
+        if producer is None:
+            return True
+        root, run = producer
+
+
+def _stage_record(stage_dir: Path) -> Mapping[str, Any] | None:
+    try:
+        record = json.loads((stage_dir / STAGE_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return record if isinstance(record, Mapping) else None
+
+
+def _producing_run(
+    root: Path, link: Any, stage_id: str
+) -> tuple[Path, Mapping[str, Any]] | None:
+    """Return the run a reused stage was copied from, or None when unknown.
+
+    A reuse source lives beside the run that reused it, under its run id.
+    """
+
+    if not isinstance(link, Mapping) or link.get("stage", stage_id) != stage_id:
+        return None
+    run_id = link.get("run_id")
+    if not isinstance(run_id, str) or run_id in {"", ".", ".."}:
+        return None
+    if Path(run_id).name != run_id:
+        return None
+    source_root = root.parent / run_id
+    try:
+        source = read_run(source_root)
+    except (RunRecordError, ValueError):
+        return None
+    if source.get("run_id") != run_id or stage_id not in (source.get("stages") or {}):
+        return None
+    return source_root, source
+
+
+def _recorded_target_dir(source: Mapping[str, Any]) -> Path | None:
+    target = source.get("target")
+    if not isinstance(target, Mapping):
+        return None
+    key, root = target.get("id"), target.get("root")
+    if not isinstance(key, str) or not isinstance(root, str):
+        return None
+    return Path(root) / key
+
+
+def _compiled_for_midojo(source: Mapping[str, Any]) -> bool:
+    tools = source.get("tools")
+    return not isinstance(tools, list) or MIDOJO in tools
+
+
+def _inputs_read_target(record: Mapping[str, Any], target: Path | None) -> bool:
+    inputs = record.get("inputs")
+    if not isinstance(inputs, list):
+        return True
+    for item in inputs:
+        if not isinstance(item, Mapping) or item.get("kind") != "target_bundle":
+            continue
+        path = item.get("path")
+        if target is None or not isinstance(path, str):
+            return True
+        if Path(path).is_relative_to(target) and Path(path).name != _MANIFEST:
+            return True
+    return False
+
+
+def check_reuse_use_case(
+    *,
+    run_use_case: str | None,
+    run_target: str | None,
+    source_use_case: str | None,
+    source_target: str | None,
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
 ) -> None:
-    """Raise when the saved run belongs to another target than this run.
+    """Raise when the saved run belongs to another use case or target (D405).
 
     Output digests show a copied stage is intact, not that it was produced for
-    the requested target. A source whose record names no target cannot show
-    that either, so it is refused too.
+    the requested use case. A source whose record names no use case cannot
+    show that either, so it is refused too. ``reused`` names the stages the
+    run copies and ``readers`` the stages that read the target (see
+    :func:`target_readers` and :func:`recorded_target_readers`); when a copied
+    stage read it, the target must
+    match too, because a use case's file may since name another target.
     """
 
     if source_id is None:
         return
-    if source_target is None:
-        if run_target is None:
+    if source_use_case is None:
+        if run_use_case is None:
             return
-        raise ConfigError(f"cannot reuse run '{source_id}': it records no target")
-    if source_target == run_target:
-        return
-    this = f"this run's is '{run_target}'" if run_target else "this run names no target"
-    raise ConfigError(
-        f"cannot reuse run '{source_id}': its target is '{source_target}' and {this}"
-    )
+        raise ConfigError(f"cannot reuse run '{source_id}': it records no use case")
+    if source_use_case != run_use_case:
+        this = (
+            f"this run's is '{run_use_case}'"
+            if run_use_case
+            else "this run names no use case"
+        )
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its use case is "
+            f"'{source_use_case}' and {this}"
+        )
+    copied = [stage for stage in reused if stage in readers]
+    if copied and source_target != run_target:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its target is '{source_target}' and "
+            f"this run's is '{run_target}'; its {copied[0]} output belongs to "
+            "its target"
+        )
 
 
 def check_reuse_source(

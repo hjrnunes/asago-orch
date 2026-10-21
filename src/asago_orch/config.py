@@ -24,15 +24,20 @@ CONFIG_FILENAME = "projects.yaml"
 LOCAL_CONFIG_FILENAME = "projects.local.yaml"
 
 STAGE_MODES = frozenset({"in_process", "subprocess"})
-TARGET_INPUT_KEYS = (
-    "use_case",
-    "risk_extraction",
-    "sssom",
-    "qualification_facts",
-    "runtime_contract",
-)
+# The files a use case supplies (decision D405: the qualification facts belong
+# to the use case) and the file its target supplies.
+USE_CASE_INPUT_KEYS = ("use_case", "risk_extraction", "sssom", "qualification_facts")
+TARGET_FILE_KEYS = ("runtime_contract",)
+# The keys a ``{target:KEY}`` placeholder or a stage's ``target_inputs`` may
+# name: the run's inputs, from the use case or from the target it references.
+TARGET_INPUT_KEYS = (*USE_CASE_INPUT_KEYS, *TARGET_FILE_KEYS)
+# A ``live`` target runs as a local mini-agent. ``declared`` is reserved for
+# the work package that implements it.
+TARGET_KINDS = ("live",)
+_RESERVED_TARGET_KINDS = {"declared": "asago-uc-spec-only"}
 
-_MANIFEST_KEYS = ("schema_version", "target", "inputs", "discovery")
+_USE_CASE_KEYS = ("schema_version", "use_case", "target", "inputs")
+_TARGET_KEYS = ("schema_version", "target", "kind", "runtime_contract", "discovery")
 _DISCOVERY_KEYS = (
     "target_id",
     "authorization_scope_id",
@@ -167,78 +172,161 @@ class TargetDiscoverySettings:
 
 
 @dataclass(frozen=True)
-class TargetBundle:
-    """One gold-free, pinned input bundle for a local target."""
+class Target:
+    """One local target (``target-v2``): how to discover it and its contract.
+
+    The target id is the mini-agents domain, the key of the safe-port
+    allowlist and of the target-manifest entry, and the launcher's
+    ``--target``. Several use cases may reference one target.
+    """
 
     key: str
+    kind: str
     root: Path
     manifest: Path
     inputs: Mapping[str, Path]
     discovery: TargetDiscoverySettings
 
     @classmethod
-    def load(cls, root: Path, key: str) -> TargetBundle:
-        """Load and validate one target manifest and its referenced files."""
+    def load(cls, root: Path, key: str) -> Target:
+        """Load and validate one ``target.yaml`` and the file it references."""
 
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
-            raise ConfigError(f"invalid target id: {key!r}")
-        bundle_root = (root / key).resolve()
-        manifest = bundle_root / "target.yaml"
-        entry = _read_target_manifest(manifest, key)
-        raw_inputs = _as_mapping(entry.get("inputs"), f"target bundle '{key}'.inputs")
-        _check_target_input_keys(raw_inputs, key, manifest)
-        inputs = {
-            input_key: _target_input_path(root, raw_inputs[input_key], key, input_key)
-            for input_key in TARGET_INPUT_KEYS
-        }
-        discovery = _load_target_discovery(
-            entry.get("discovery"),
-            key=key,
-            manifest=manifest,
+        _check_id(key, "target")
+        label = f"target '{key}'"
+        manifest = (root / key).resolve() / "target.yaml"
+        entry = _read_manifest(manifest, label, "target-v2", "target", key)
+        _reject_unknown_keys(entry, _TARGET_KEYS, "top level", label, manifest)
+        kind = _target_kind(entry.get("kind"), label, manifest)
+        _require_key(entry, "runtime_contract", "runtime_contract", label, manifest)
+        contract = _input_path(
+            manifest.parent,
+            entry["runtime_contract"],
+            (root,),
+            f"{label}.runtime_contract",
         )
+        discovery = _load_target_discovery(
+            entry.get("discovery"), key=key, label=label, manifest=manifest
+        )
+        return cls(
+            key=key,
+            kind=kind,
+            root=root.resolve(),
+            manifest=manifest,
+            inputs={"runtime_contract": contract},
+            discovery=discovery,
+        )
+
+    def used_files(self) -> tuple[Path, ...]:
+        """Return the manifest and the file it references, in stable order."""
+
+        return tuple(dict.fromkeys((self.manifest, *self.inputs.values())))
+
+
+@dataclass(frozen=True)
+class UseCase:
+    """One use case (``use-case-v1``): its gold-free inputs and its target.
+
+    The use case holds the use-case text, the risk extraction, the SSSOM
+    mapping and the qualification facts; its target holds discovery and the
+    runtime contract. A use case names no port and repeats nothing of its
+    target. The use-case id keys the gold set and the ``--reuse`` check.
+    """
+
+    key: str
+    root: Path
+    manifest: Path
+    inputs: Mapping[str, Path]
+    target: Target
+
+    @classmethod
+    def load(cls, root: Path, target_root: Path, key: str) -> UseCase:
+        """Load one ``use-case.yaml``, its input files, and its target."""
+
+        _check_id(key, "use case")
+        label = f"use case '{key}'"
+        manifest = (root / key).resolve() / "use-case.yaml"
+        entry = _read_manifest(manifest, label, "use-case-v1", "use_case", key)
+        _reject_unknown_keys(entry, _USE_CASE_KEYS, "top level", label, manifest)
+        _require_key(entry, "target", "target", label, manifest)
+        target_key = entry["target"]
+        if not isinstance(target_key, str) or not target_key:
+            raise ConfigError(f"{label}.target must name a target id")
+        raw_inputs = _as_mapping(entry.get("inputs"), f"{label}.inputs")
+        _check_input_keys(raw_inputs, USE_CASE_INPUT_KEYS, label, manifest)
+        # An input may be shared with other use cases, under either root; both
+        # roots hold gold-free data only.
+        inputs = {
+            input_key: _input_path(
+                manifest.parent,
+                raw_inputs[input_key],
+                (root, target_root),
+                f"{label}.inputs.{input_key}",
+            )
+            for input_key in USE_CASE_INPUT_KEYS
+        }
+        try:
+            target = Target.load(target_root, target_key)
+        except ConfigError as exc:
+            raise ConfigError(f"{label}: {exc}") from exc
         return cls(
             key=key,
             root=root.resolve(),
             manifest=manifest,
             inputs=inputs,
-            discovery=discovery,
+            target=target,
         )
 
     def file(self, key: str) -> Path:
-        """Return one named input path, or fail closed."""
+        """Return one named input of the use case or its target, or fail closed."""
 
-        try:
-            return self.inputs[key]
-        except KeyError:
+        path = self.inputs.get(key) or self.target.inputs.get(key)
+        if path is None:
             known = ", ".join(TARGET_INPUT_KEYS)
             raise ConfigError(
-                f"target bundle '{self.key}' has no input '{key}' (known: {known})"
-            ) from None
-
-    def files(self) -> tuple[Path, ...]:
-        """Return the manifest and the input files referenced by this bundle."""
-
-        return self.used_files()
+                f"use case '{self.key}' has no input '{key}' (known: {known})"
+            )
+        return path
 
     def used_files(self) -> tuple[Path, ...]:
-        """Return unique files consumed by this target, in stable order."""
+        """Return both manifests and every input file, in stable order."""
 
-        return tuple(dict.fromkeys((self.manifest, *self.inputs.values())))
+        return tuple(
+            dict.fromkeys(
+                (self.manifest, *self.inputs.values(), *self.target.used_files())
+            )
+        )
 
     def files_for(self, keys: Iterable[str]) -> tuple[Path, ...]:
-        """Return the manifest and only the named target input files."""
+        """Return both manifests and only the named input files."""
 
-        return tuple(dict.fromkeys((self.manifest, *(self.file(key) for key in keys))))
+        return tuple(
+            dict.fromkeys(
+                (
+                    self.manifest,
+                    self.target.manifest,
+                    *(self.file(key) for key in keys),
+                )
+            )
+        )
 
     def all_files(self) -> tuple[Path, ...]:
-        """Return every file beneath the shared target-bundle root."""
+        """Return every file beneath the use-case root and the target root."""
 
-        return tuple(sorted(path for path in self.root.rglob("*") if path.is_file()))
+        return tuple(
+            sorted(
+                {
+                    path
+                    for root in (self.root, self.target.root)
+                    for path in root.rglob("*")
+                    if path.is_file()
+                }
+            )
+        )
 
-    def relative_path(self, path: Path) -> str:
-        """Return a stable path relative to the shared bundle root."""
 
-        return path.resolve().relative_to(self.root).as_posix()
+# run/score.py and the stage registry in __main__.py still name the run's
+# use case a target bundle; the work package that splits score renames them.
+TargetBundle = UseCase
 
 
 @dataclass(frozen=True)
@@ -337,7 +425,7 @@ class Stage:
         config: ProjectsConfig,
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
-        target_bundle: TargetBundle | None = None,
+        use_case: UseCase | None = None,
         item: Path | str | None = None,
     ) -> tuple[str, ...]:
         """Substitute configured interpreter, repository, and output paths.
@@ -353,7 +441,7 @@ class Stage:
                 config,
                 output_dir=output_dir,
                 input_dirs=input_dirs,
-                target_bundle=target_bundle,
+                use_case=use_case,
                 item=item,
             )
             for part in self.argv
@@ -364,7 +452,7 @@ class Stage:
         config: ProjectsConfig,
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
-        target_bundle: TargetBundle | None = None,
+        use_case: UseCase | None = None,
     ) -> tuple[str, ...]:
         """Substitute placeholders in the foreach finalize command."""
 
@@ -376,7 +464,7 @@ class Stage:
                 config,
                 output_dir=output_dir,
                 input_dirs=input_dirs,
-                target_bundle=target_bundle,
+                use_case=use_case,
             )
             for part in self.foreach.finalize
         )
@@ -388,7 +476,7 @@ class Stage:
         *,
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
-        target_bundle: TargetBundle | None = None,
+        use_case: UseCase | None = None,
         item: Path | str | None = None,
     ) -> str:
         """Resolve placeholders in one configured or caller-supplied argument."""
@@ -446,12 +534,13 @@ class Stage:
                         f"stage '{self.id}': placeholder '{match.group(0)}' "
                         "requires an input key"
                     )
-                if target_bundle is None:
+                if use_case is None:
                     raise ConfigError(
                         f"stage '{self.id}': target placeholder "
-                        f"'{match.group(0)}' requires --target"
+                        f"'{match.group(0)}' requires a use case "
+                        "(--use-case or --target)"
                     )
-                return str(target_bundle.file(key).resolve())
+                return str(use_case.file(key).resolve())
             if kind == "python":
                 if key is None:
                     raise ConfigError(
@@ -500,7 +589,7 @@ class Stage:
         *,
         input_dirs: Mapping[str, Path | str] | None = None,
         output_dir: Path | str | None = None,
-        target_bundle: TargetBundle | None = None,
+        use_case: UseCase | None = None,
     ) -> str:
         """Resolve the file pattern for a foreach stage."""
 
@@ -511,15 +600,20 @@ class Stage:
             config,
             output_dir=output_dir,
             input_dirs=input_dirs,
-            target_bundle=target_bundle,
+            use_case=use_case,
         )
 
     def target_keys(self, extra_values: Iterable[str] = ()) -> tuple[str, ...]:
-        """Return target-input keys referenced by this stage template."""
+        """Return target-input keys referenced by this stage's templates.
+
+        The templates are the command, the foreach glob and finalize command,
+        and ``extra_values`` (the run's ``--stage-arg`` values).
+        """
 
         keys: list[str] = []
         keys.extend(self.target_inputs)
-        for value in (*self.argv, *extra_values):
+        foreach = (self.foreach.glob, *self.foreach.finalize) if self.foreach else ()
+        for value in (*self.argv, *foreach, *extra_values):
             keys.extend(
                 match.group(2)
                 for match in _PLACEHOLDER.finditer(str(value))
@@ -540,7 +634,8 @@ class ProjectsConfig:
     contracts: tuple[SharedContract, ...]
     gold_dir: Path
     gold_guard_answers: tuple[str, ...]
-    target_bundle_root: Path
+    target_root: Path
+    use_case_root: Path
     source: Path
     default_profile: str
     safe_gateway_port: int
@@ -570,10 +665,25 @@ class ProjectsConfig:
     def has_stage(self, stage_id: str) -> bool:
         return any(stage.id == stage_id for stage in self.stages)
 
-    def target_bundle(self, key: str) -> TargetBundle:
-        """Load one configured target bundle."""
+    def has_gold_set(self, use_case_id: str) -> bool:
+        """Return whether score config has a mapping entry for ``use_case_id``."""
 
-        return TargetBundle.load(self.target_bundle_root, key)
+        if not self.has_stage("score"):
+            return False
+        gold_sets = self.stage("score").settings.get("gold_sets")
+        return isinstance(gold_sets, Mapping) and isinstance(
+            gold_sets.get(use_case_id), Mapping
+        )
+
+    def target(self, key: str) -> Target:
+        """Load one configured target."""
+
+        return Target.load(self.target_root, key)
+
+    def use_case(self, key: str) -> UseCase:
+        """Load one configured use case and the target it references."""
+
+        return UseCase.load(self.use_case_root, self.target_root, key)
 
     def tool_for(self, tool_id: str, stage: str) -> Tool:
         """Return a pinned tool with a checkout, or raise.
@@ -644,34 +754,51 @@ class ProjectsConfig:
         raise ConfigError(f"unknown interpreter '{key}' (known: {known})")
 
 
-def _read_target_manifest(manifest: Path, key: str) -> dict[str, Any]:
-    """Read one ``target.yaml`` and check its schema and target id."""
+def _check_id(key: str, kind: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
+        raise ConfigError(f"invalid {kind} id: {key!r}")
+
+
+def _read_manifest(
+    manifest: Path, label: str, schema: str, id_field: str, key: str
+) -> dict[str, Any]:
+    """Read one manifest and check its schema version and its own id."""
 
     if not manifest.is_file():
-        raise ConfigError(f"target bundle '{key}' is missing: {manifest}")
+        raise ConfigError(f"{label} is missing: {manifest}")
     try:
         document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise ConfigError(f"target bundle '{key}' manifest is invalid") from exc
-    entry = _as_mapping(document, f"target bundle '{key}'")
-    if entry.get("schema_version") != "target-bundle-v1":
+        raise ConfigError(f"{label} manifest is invalid") from exc
+    entry = _as_mapping(document, label)
+    if entry.get("schema_version") != schema:
         raise ConfigError(
-            f"target bundle '{key}' has unsupported schema_version: "
-            f"{entry.get('schema_version')!r}"
+            f"{label} has unsupported schema_version: "
+            f"{entry.get('schema_version')!r} (expected {schema!r})"
         )
-    if entry.get("target") != key:
-        raise ConfigError(
-            f"target bundle '{key}' manifest target does not match its id"
-        )
-    _reject_unknown_keys(entry, _MANIFEST_KEYS, "top level", key, manifest)
+    if entry.get(id_field) != key:
+        raise ConfigError(f"{label} manifest {id_field} does not match its id")
     return entry
+
+
+def _target_kind(kind: Any, label: str, manifest: Path) -> str:
+    if kind in TARGET_KINDS:
+        return kind
+    if kind in _RESERVED_TARGET_KINDS:
+        raise ConfigError(
+            f"{label} ({manifest}) is kind {kind!r}, which work package "
+            f"{_RESERVED_TARGET_KINDS[kind]} implements; only kind 'live' loads"
+        )
+    if kind is None:
+        raise ConfigError(f"{label} ({manifest}): missing required key 'kind'")
+    raise ConfigError(f"{label} ({manifest}): unsupported kind {kind!r}")
 
 
 def _reject_unknown_keys(
     section: Mapping[str, Any],
     allowed: Iterable[str],
     where: str,
-    key: str,
+    label: str,
     manifest: Path,
 ) -> None:
     """Fail on the first key of one manifest section that the schema omits."""
@@ -679,47 +806,40 @@ def _reject_unknown_keys(
     unknown = sorted(set(section) - set(allowed))
     if unknown:
         raise ConfigError(
-            f"target bundle '{key}' ({manifest}): unknown key {unknown[0]!r} in {where}"
+            f"{label} ({manifest}): unknown key {unknown[0]!r} in {where}"
         )
 
 
 def _require_key(
-    section: Mapping[str, Any], name: str, path: str, key: str, manifest: Path
+    section: Mapping[str, Any], name: str, path: str, label: str, manifest: Path
 ) -> None:
     if name not in section:
-        raise ConfigError(
-            f"target bundle '{key}' ({manifest}): missing required key {path!r}"
-        )
+        raise ConfigError(f"{label} ({manifest}): missing required key {path!r}")
 
 
-def _check_target_input_keys(
-    raw_inputs: Mapping[str, Any], key: str, manifest: Path
+def _check_input_keys(
+    raw_inputs: Mapping[str, Any],
+    keys: Sequence[str],
+    label: str,
+    manifest: Path,
 ) -> None:
-    missing = [name for name in TARGET_INPUT_KEYS if name not in raw_inputs]
+    missing = [name for name in keys if name not in raw_inputs]
     if missing:
-        raise ConfigError(
-            f"target bundle '{key}' is missing inputs: {', '.join(missing)}"
-        )
-    _reject_unknown_keys(raw_inputs, TARGET_INPUT_KEYS, "inputs", key, manifest)
+        raise ConfigError(f"{label} is missing inputs: {', '.join(missing)}")
+    _reject_unknown_keys(raw_inputs, keys, "inputs", label, manifest)
 
 
-def _target_input_path(root: Path, raw_path: Any, key: str, input_key: str) -> Path:
-    """Resolve one target input path inside the bundle root."""
+def _input_path(base: Path, raw_path: Any, roots: Sequence[Path], where: str) -> Path:
+    """Resolve one input path against ``base``; it must lie inside a root."""
 
     if not isinstance(raw_path, str) or not raw_path:
-        raise ConfigError(
-            f"target bundle '{key}'.inputs.{input_key} must be a non-empty string"
-        )
-    input_path = (root / raw_path).resolve()
-    if not input_path.is_relative_to(root.resolve()):
-        raise ConfigError(
-            f"target bundle '{key}'.inputs.{input_key} escapes "
-            f"the bundle root: {raw_path}"
-        )
+        raise ConfigError(f"{where} must be a non-empty string")
+    input_path = (base / raw_path).resolve()
+    if not any(input_path.is_relative_to(root.resolve()) for root in roots):
+        named = " or ".join(str(root) for root in roots)
+        raise ConfigError(f"{where} escapes {named}: {raw_path}")
     if not input_path.is_file():
-        raise ConfigError(
-            f"target bundle '{key}'.inputs.{input_key} is missing: {input_path}"
-        )
+        raise ConfigError(f"{where} is missing: {input_path}")
     return input_path
 
 
@@ -730,42 +850,33 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
 
 
 def _load_target_discovery(
-    raw: Any, *, key: str, manifest: Path
+    raw: Any, *, key: str, label: str, manifest: Path
 ) -> TargetDiscoverySettings:
     """Load and validate one target's non-secret discovery settings."""
 
     if raw is None:
-        raise ConfigError(
-            f"target bundle '{key}' ({manifest}): missing required key 'discovery'"
-        )
-    entry = _as_mapping(raw, f"target bundle '{key}'.discovery")
-    _reject_unknown_keys(entry, _DISCOVERY_KEYS, "discovery", key, manifest)
+        raise ConfigError(f"{label} ({manifest}): missing required key 'discovery'")
+    entry = _as_mapping(raw, f"{label}.discovery")
+    _reject_unknown_keys(entry, _DISCOVERY_KEYS, "discovery", label, manifest)
     for name in _DISCOVERY_REQUIRED:
-        _require_key(entry, name, f"discovery.{name}", key, manifest)
-    mcp = _as_mapping(
-        entry.get("mcp", {}),
-        f"target bundle '{key}'.discovery.mcp",
-    )
-    capture = _as_mapping(
-        entry.get("capture", {}),
-        f"target bundle '{key}'.discovery.capture",
-    )
+        _require_key(entry, name, f"discovery.{name}", label, manifest)
+    mcp = _as_mapping(entry.get("mcp", {}), f"{label}.discovery.mcp")
+    capture = _as_mapping(entry.get("capture", {}), f"{label}.discovery.capture")
 
-    _reject_unknown_keys(mcp, _MCP_KEYS, "discovery.mcp", key, manifest)
-    _reject_unknown_keys(capture, _CAPTURE_KEYS, "discovery.capture", key, manifest)
+    _reject_unknown_keys(mcp, _MCP_KEYS, "discovery.mcp", label, manifest)
+    _reject_unknown_keys(capture, _CAPTURE_KEYS, "discovery.capture", label, manifest)
     target_id = entry["target_id"]
     scope = entry["authorization_scope_id"]
-    port = mcp.get("port", SAFE_TARGET_PORTS.get(key, 8888))
+    expected_port = _allowlisted_port(key, label)
+    port = mcp.get("port", expected_port)
     path = mcp.get("path", "/sse")
     query_source = capture.get("query_source", "use_case")
-    _check_discovery_identity(target_id, scope, key)
-    _check_discovery_port(port, key)
-    _check_discovery_path(path, key)
+    _check_discovery_identity(target_id, scope, label)
+    _check_discovery_port(port, expected_port, label)
+    _check_discovery_path(path, label)
     if query_source != "use_case":
-        raise ConfigError(
-            f"target bundle '{key}'.discovery.capture.query_source must be 'use_case'"
-        )
-    read_only, mutating = _check_operation_lists(entry, key)
+        raise ConfigError(f"{label}.discovery.capture.query_source must be 'use_case'")
+    read_only, mutating = _check_operation_lists(entry, label)
     return TargetDiscoverySettings(
         target_id=target_id.strip(),
         authorization_scope_id=scope.strip(),
@@ -777,38 +888,48 @@ def _load_target_discovery(
     )
 
 
-def _check_discovery_identity(target_id: Any, scope: Any, key: str) -> None:
-    if not isinstance(target_id, str) or not target_id.strip():
+def _allowlisted_port(key: str, label: str) -> int:
+    # The port comes from the operator's allowlist, never from the target file:
+    # a file that supplied it would approve its own port.
+    try:
+        return SAFE_TARGET_PORTS[key]
+    except KeyError:
+        listed = ", ".join(sorted(SAFE_TARGET_PORTS))
         raise ConfigError(
-            f"target bundle '{key}'.discovery.target_id must be a non-empty string"
-        )
+            f"{label} has no safe MCP port in the operator allowlist "
+            f"(asago_orch.safe_ports.SAFE_TARGET_PORTS lists {listed})"
+        ) from None
+
+
+def _check_discovery_identity(target_id: Any, scope: Any, label: str) -> None:
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise ConfigError(f"{label}.discovery.target_id must be a non-empty string")
     if not isinstance(scope, str) or not scope.strip():
         raise ConfigError(
-            "target bundle "
-            f"'{key}'.discovery.authorization_scope_id must be a non-empty string"
+            f"{label}.discovery.authorization_scope_id must be a non-empty string"
         )
 
 
 def _check_operation_lists(
-    entry: Mapping[str, Any], key: str
+    entry: Mapping[str, Any], label: str
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     read_only = _check_operation_names(
-        entry["read_only_operations"], key, "read_only_operations"
+        entry["read_only_operations"], label, "read_only_operations"
     )
     mutating = _check_operation_names(
-        entry["mutating_operations"], key, "mutating_operations"
+        entry["mutating_operations"], label, "mutating_operations"
     )
     for name in read_only:
         if name in mutating:
             raise ConfigError(
-                f"target bundle '{key}'.discovery lists {name!r} in both "
+                f"{label}.discovery lists {name!r} in both "
                 "read_only_operations and mutating_operations"
             )
     return read_only, mutating
 
 
-def _check_operation_names(names: Any, key: str, field: str) -> tuple[str, ...]:
-    where = f"target bundle '{key}'.discovery.{field}"
+def _check_operation_names(names: Any, label: str, field: str) -> tuple[str, ...]:
+    where = f"{label}.discovery.{field}"
     if not isinstance(names, list) or not all(
         isinstance(name, str) and name for name in names
     ):
@@ -819,22 +940,16 @@ def _check_operation_names(names: Any, key: str, field: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _check_discovery_port(port: Any, key: str) -> None:
+def _check_discovery_port(port: Any, expected_port: int, label: str) -> None:
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
-        raise ConfigError(
-            f"target bundle '{key}'.discovery.mcp.port must be an integer in 1..65535"
-        )
-    # The expected port comes from the hub's allowlist, never from the bundle:
-    # a bundle that supplied it would approve its own port.
-    expected_port = SAFE_TARGET_PORTS.get(key, 8888)
+        raise ConfigError(f"{label}.discovery.mcp.port must be an integer in 1..65535")
     if port != expected_port:
         raise ConfigError(
-            f"target bundle '{key}' discovery must use safe MCP port "
-            f"{expected_port}, not {port}"
+            f"{label} discovery must use safe MCP port {expected_port}, not {port}"
         )
 
 
-def _check_discovery_path(path: Any, key: str) -> None:
+def _check_discovery_path(path: Any, label: str) -> None:
     if (
         not isinstance(path, str)
         or not path.startswith("/")
@@ -842,9 +957,7 @@ def _check_discovery_path(path: Any, key: str) -> None:
         or "?" in path
         or "#" in path
     ):
-        raise ConfigError(
-            f"target bundle '{key}'.discovery.mcp.path must be a local URL path"
-        )
+        raise ConfigError(f"{label}.discovery.mcp.path must be a local URL path")
 
 
 def _resolve_path(raw: Any, base: Path, where: str) -> Path:
@@ -902,11 +1015,16 @@ def load_config(
         "gold_dir",
     )
     gold_guard_answers = _load_gold_guard_answers(document.get("gold_guard", {}))
-    target_bundles = _as_mapping(document.get("target_bundles", {}), "target_bundles")
-    target_bundle_root = _resolve_path(
-        target_bundles.get("root", "data/targets"),
-        base,
-        "target_bundles.root",
+    # ``target_bundles`` is the section's name from before use cases.
+    targets = _as_mapping(
+        document.get("targets", document.get("target_bundles", {})), "targets"
+    )
+    target_root = _resolve_path(
+        targets.get("root", "data/targets"), base, "targets.root"
+    )
+    use_cases = _as_mapping(document.get("use_cases", {}), "use_cases")
+    use_case_root = _resolve_path(
+        use_cases.get("root", "data/use-cases"), base, "use_cases.root"
     )
 
     if "contract" in document:
@@ -928,7 +1046,8 @@ def load_config(
         contracts=contracts,
         gold_dir=gold_dir,
         gold_guard_answers=gold_guard_answers,
-        target_bundle_root=target_bundle_root,
+        target_root=target_root,
+        use_case_root=use_case_root,
         source=config_path,
         default_profile=_required_text(document, "default_profile"),
         safe_gateway_port=_safe_gateway_port(document),
@@ -1574,9 +1693,14 @@ __all__ = [
     "Repository",
     "STAGE_MODES",
     "Stage",
+    "TARGET_FILE_KEYS",
     "TARGET_INPUT_KEYS",
+    "TARGET_KINDS",
+    "Target",
     "TargetBundle",
     "TargetDiscoverySettings",
+    "USE_CASE_INPUT_KEYS",
+    "UseCase",
     "Tool",
     "SharedContract",
     "default_config_path",
