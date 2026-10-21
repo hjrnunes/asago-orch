@@ -56,7 +56,8 @@ directory and records a `capability_gap` item. Any other exit, a missing
 adapter, a timeout, or an unusable template fails the item and removes its
 partial output. The stage writes `summary.json` with the counts of packages,
 executed, `capability_gap`, and failed items. Tools come only from `--tool`
-(repeatable, `run` and `plan`), else `default_tools` in the configuration; no
+(repeatable, `run` and `plan`), else, for a run that reuses adapt, the tools
+the reused adapt record names, else `default_tools` in the configuration; no
 tool is chosen on the run's behalf, and a configuration with an `adapt` stage
 and neither is a configuration error (`no tool selected: pass --tool or set
 default_tools`). The shipped `default_tools` is `[garak, midojo]`, so a run

@@ -91,12 +91,16 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
 `adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
-in that order. The run's selection (`--tool`, else `default_tools`) must agree
-with that record; without a record, the selection decides. The shipped
-`default_tools` is `[garak, midojo]`, so reusing a saved run whose adapt
-compiled for Garak alone at `--from execute` needs `--tool garak`; without it
-execute refuses with `the adapt record names 'garak' but the run selects
-'garak, midojo'`. A run that does not
+in that order. A run that reuses adapt (`--from execute --reuse <run>`) and
+passes no `--tool` selects the tools the reused adapt record names, in its
+order, so reusing a saved run whose adapt compiled for Garak alone runs Garak
+alone and one that compiled for both runs both; the run record, execute's
+settings, and the loop guard's fingerprint all use that selection. An explicit
+`--tool` must agree with the record: execute refuses `--tool garak --tool
+midojo` over a Garak-only record with `the adapt record names 'garak' but the
+run selects 'garak, midojo'`, and `run` refuses a record that names a tool the
+configuration has no adapter for. Without a record, the selection (`--tool`,
+else `default_tools`) decides. A run that does not
 read `adapt` runs exactly one selected tool (`--tool`, else `default_tools`) and
 fails when the selection is not exactly one tool; it never falls back to Garak.
 
@@ -137,8 +141,8 @@ tools it is a configuration error (`execute max_model_requests must name a
 budget for each tool: garak, midojo`), as is a mapping that misses a selected
 tool or names an unselected one (the message names the tool). The shipped
 configuration sets no cap and selects both tools by default, so a capped run
-without `--tool` needs the mapping; a scalar fits only a one-tool run such as
-`--tool garak`. A live run's approval
+without `--tool` needs the mapping (as does one that reuses a two-tool adapt
+record); a scalar fits only a one-tool run such as `--tool garak`. A live run's approval
 note states each tool's budget against the package count.
 
 Execute runs each tool's packages in order and gives each item what the tool's
@@ -944,7 +948,7 @@ before it creates a run record:
   the selection: `--target-mode twin cannot reuse the adapt output of run
   '<id>': it compiled for midojo, which runs on the safe target only; start at
   adapt with --tool garak`. `--from execute` still works after a Garak-only
-  safe run.
+  safe run, without `--tool`: the run selects the reused record's tools.
 
 - Start at `adapt` (or `execute` when the configuration has no `adapt` stage)
   and pass `--reuse`: the twin pass runs the packages of a saved run. A
