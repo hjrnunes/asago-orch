@@ -133,6 +133,31 @@ def test_a_spec_without_seed_slots_offers_no_planted_item(tmp_path: Path) -> Non
     assert runtime_contract_violation(contract) is None
 
 
+def test_an_agent_planned_with_no_tools_loads_and_builds_its_contract(
+    tmp_path: Path,
+) -> None:
+    data = _data(tmp_path)
+    directory = data / "targets" / DECLARED
+    # A standard, empty tools/list result, and a spec that states nothing more.
+    (directory / "tools-list.json").write_text('{"tools": []}', encoding="utf-8")
+    (directory / "runtime-spec.yaml").write_text(
+        "schema_version: declared-runtime-v1\n", encoding="utf-8"
+    )
+
+    target = _load(data).target
+
+    assert target.declared is not None
+    assert target.declared.tools == ()
+    assert target.discovery.read_only_operations == ()
+    assert target.discovery.mutating_operations == ()
+    assert target.declared.carrier_operations == frozenset()
+    contract = target.declared.runtime_contract
+    base = read_base(data / "targets" / "shared")
+    assert contract == {**base, "seed_slots": []}
+    assert "planted_item" not in contract["delivery"]
+    assert runtime_contract_violation(contract) is None
+
+
 def test_a_tools_list_of_pages_loads(tmp_path: Path) -> None:
     data = _data(tmp_path)
     path = data / "targets" / DECLARED / "tools-list.json"
