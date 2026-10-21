@@ -101,8 +101,12 @@ tools:
     # verifiers the conversation (bddb79b: VerificationContext.turns, read by
     # the consumer's sequential reply judge), and the unfinished calls merge
     # (082bb49: a tool call's start record, unfinished calls kept visible, and
-    # a started call keeps the turn it started in).
-    revision: 082bb496a453e3aad76054371898fe061af1ab2a
+    # a started call keeps the turn it started in), then the stage-3 merges
+    # (a b0fb457 head): the optional control token, multi-turn for the
+    # openshell runtime (one agent run per turn), a configurable agent timeout,
+    # the sandbox image and policy digests, and seeded files observed at
+    # absolute paths.
+    revision: b0fb4576983be510ecf06fec3f7e3659e33dc329
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -120,12 +124,13 @@ tools:
     # builds `dockerfile` from `git archive <revision>` of the target checkout
     # (repositories.target, MIDOJO_IMAGE_SOURCE to build from another clone),
     # tags it `tag`, and records it in image.json beside the checkout.
-    # Dockerfile.sandbox is not at this revision yet: it arrives with
-    # asago-eysb.2 in mini-agents, and the first real build waits for it.
+    # This revision runs under OpenShell: a /sandbox workspace owned by uid
+    # 1500, the per-server interpreter copies, the sandbox policy and the
+    # in-sandbox agent command.
     image:
-      revision: 81d31ac023945f5a71928e63ce9c96f4cfbbe17f
+      revision: 728b731c2500580c0427dca87130c01cf4586832
       dockerfile: Dockerfile.sandbox
-      tag: asago-mini-agents-sandbox:81d31ac
+      tag: asago-mini-agents-sandbox:728b731
     # The OpenShell release that runs the image: the openshell preflight
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.
