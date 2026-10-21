@@ -5,11 +5,18 @@ pipeline boundary without taking ownership of component semantics.
 
 ## Pipeline and ownership
 
-The configured pipeline is:
+The full pipeline is every stage the use case's inputs support:
 
 ```text
-discover → generate → author → adapt → execute → evaluate → score
+discover → generate → author → adapt → execute → evaluate [→ score]
 ```
+
+`score` is development support and opt-in: the default plan includes it only
+when the use case has a gold set, an entry for its id in the `score` stage's
+`settings.gold_sets`. Without one, the plan ends at `evaluate`, `run.json`
+records `score` as not planned with the reason `no_gold_set`, distinct from
+`not_attempted` after an earlier failure, and `--to score` or `--from score`
+fails before any stage runs, naming the use case.
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.
@@ -505,7 +512,7 @@ are the trusted root and get no allowance, and whole-file matches always count.
 `score` is an in-process runner and the only stage that loads `data/gold/`.
 It still reads discover, generate, author, and execute, and consumes evaluate's
 inventory and condition grounding before it loads
-the gold set that `settings.gold_sets.<target>` names, and writes
+the gold set that `settings.gold_sets.<use-case>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
@@ -514,7 +521,8 @@ interpreter once for that package, after a preflight that imports the
 consumer's condition evaluator and rubric judge; the probes meet those
 evaluators, and no Garak runtime is needed. The stage returns the three observations in
 its `StageResult`, and the run loop records them separately in `run.json`:
-`authored_test_recovery` comes from the score, `model_tool_attempt` from
+`authored_test_recovery` comes from the score (`{"status": "no_gold_set"}`
+when the use case has no gold set and score is not planned), `model_tool_attempt` from
 evaluate's count of every package (including unmatched packages), and
 `executor_state_change` stays
 `not_observed`. Probe failures and leakage findings are reported, not stage
