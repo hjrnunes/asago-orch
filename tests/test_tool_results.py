@@ -294,6 +294,29 @@ def test_an_incomplete_receipt_never_reads_not_detected(tmp_path: Path) -> None:
     assert (shown.verdict, shown.reason) == ("detected", "capture_truncated")
 
 
+def test_a_receipt_with_no_attempt_reads_failed_with_its_reason(
+    tmp_path: Path,
+) -> None:
+    # A tool that stopped before writing anything made no attempt: its
+    # adapter's receipt says why, and nothing executed to read a verdict from.
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    stopped = {
+        **_receipt("garak", "SCN-001", status="failed", incomplete_reason="stopped"),
+        "attempts": [],
+    }
+    directory = _write_receipt(item_dir(tmp_path, "garak", "SCN-001"), stopped)
+    _write_summary(tmp_path, [{"id": "garak/SCN-001", "executed": True}])
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.verdict, result.reason) == (
+        "failed",
+        None,
+        "stopped",
+    )
+    assert (result.attempt_count, result.directory) == (0, directory)
+
+
 def test_the_stimulus_digest_covers_only_the_user_turns_sent() -> None:
     turns = [_turn(0, "first", "reply one"), _turn(1, "second", "reply two")]
     same_users = [_turn(0, "first", "other"), _turn(1, "second", "replies")]
