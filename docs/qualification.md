@@ -206,6 +206,9 @@ The verdict is the first attempt's. An incomplete receipt never reads as
 that holds no attempt (the tool stopped before it wrote a result) reads as
 `failed` with the receipt's reason. `counts` tallies
 the scenarios per agreement. No reader picks a winner when tools disagree.
+The `evaluate` stage carries the same comparison, computed by the same code
+over the evaluated packages, in `evaluate.json` (`docs/scoring.md`, "The
+evaluate document"), and score and the beyond-gold report read it from there.
 
 The CLI prints the execute line's totals as before and, when the stage's items
 span more than one tool, one indented count line per tool beneath it.

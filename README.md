@@ -82,8 +82,11 @@ An execute output without `manifest.json` is the old single-tool layout,
 `stages/execute/output/<SCN-ID>/`, and still reads. See
 [Execute output](docs/qualification.md#execute-output).
 `evaluate` is an in-process, gold-free stage that summarizes every package's
-execution and condition grounding in `stages/evaluate/output/evaluate.json`,
-and checks each package's oracle on its own examples (`docs/scoring.md`).
+execution, one entry per tool, the tools' comparison, and condition grounding
+in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v2`; v1
+documents still read), and checks each package's oracle on its own examples
+(`docs/scoring.md`). Score and the beyond-gold report read per-tool execution
+and the comparison from it.
 It makes no target call; only its `judge` setting contacts a model.
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus each configured tool's checkout revision, adapter executable, and
