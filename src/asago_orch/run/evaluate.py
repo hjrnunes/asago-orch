@@ -9,10 +9,11 @@ writes ``evaluate.json`` (``asago-orch-evaluate-v2``, checked against
   stage (its status and reason, the verdicts its oracles reached, the model's
   tool attempt), the tools' agreement, and the capability gaps adapt
   recorded for it;
-- ``comparison``: the tool comparison of the evaluated packages, a
-  ``tool-comparison-v1`` document computed by ``asago_orch.run.comparison``
-  from the same per-tool result records execute's ``comparison.json`` comes
-  from;
+- ``comparison``: the tool comparison of the evaluated packages that have
+  execute items, as ``comparison.json`` covers them, a ``tool-comparison-v1``
+  document computed by ``asago_orch.run.comparison`` from the same per-tool
+  result records. A package with no item is not in it; its own
+  ``comparison`` reads ``no_verdict``, and ``model_tool_attempt`` counts it;
 - ``model_tool_attempt``: the model attempts counted per tool over every
   package, whether or not a gold case matched it, and the agreements;
 - ``condition_grounding``: the report ``asago_orch.score.conditions`` builds
@@ -256,7 +257,11 @@ class _Executions:
     rows: list[dict[str, Any]]
 
     def comparison(self) -> dict[str, Any]:
-        """Return the ``tool-comparison-v1`` document of these packages."""
+        """Return the ``tool-comparison-v1`` document of these packages' results.
+
+        Like ``comparison.json``, it holds only the packages with an execute
+        item; a package without one has no result to compare.
+        """
 
         ids = {package.scenario_id for package in self.packages}
         return compare(

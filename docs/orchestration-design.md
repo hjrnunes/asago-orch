@@ -135,8 +135,8 @@ stays the digest of `receipt.json`.
 gold-free package, model-attempt, and condition-grounding summaries to
 `evaluate.json` (`asago-orch-evaluate-v2`). Each package carries one execution
 per tool of the execute stage and the tools' agreement, and the document
-carries the tool comparison of its packages, computed by the code that writes
-execute's `comparison.json`, so score and the beyond-gold report read per-tool
+carries the tool comparison of its packages that have execute items, computed
+by the code that writes execute's `comparison.json`, so score and the beyond-gold report read per-tool
 execution and the comparison from evaluate rather than from execute's files.
 An `asago-orch-evaluate-v1` document from before evaluate knew several tools
 still loads (`docs/scoring.md`, "The evaluate document"). It also
