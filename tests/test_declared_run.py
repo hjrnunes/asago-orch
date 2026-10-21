@@ -694,6 +694,46 @@ def test_the_cli_refuses_execute_for_a_declared_use_case(tmp_path: Path) -> None
     assert not (tmp_path / "runs" / "cli-refused" / "stages").exists()
 
 
+def test_a_twin_run_of_a_declared_use_case_is_refused_before_any_stage_runs(
+    tmp_path: Path,
+) -> None:
+    config = _declared_config(tmp_path)
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["tools"] = {
+        "garak": {"repository": "r", "revision": "0" * 40, "adapter": "adapter"}
+    }
+    document["default_tools"] = ["garak"]
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    source, _, _ = _runner(config, tmp_path, "declared-source")
+    source.execute()
+    args = cli.build_parser().parse_args(
+        [
+            "run",
+            "--config",
+            str(config.source),
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            "--use-case",
+            DECLARED,
+            "--target-mode",
+            "twin",
+            "--from",
+            "adapt",
+            "--reuse",
+            "declared-source",
+            "--run-id",
+            "twin-refused",
+        ]
+    )
+
+    # The twin checks pass (garak runs on either target); the declared
+    # target's plan then refuses the execute stage a twin run ends at.
+    with pytest.raises(SystemExit, match=REFUSAL.format(stage="execute")):
+        cli.command_run(args)
+
+    assert not (tmp_path / "runs" / "twin-refused" / "stages").exists()
+
+
 # --- tools whose adapt needs a live target --------------------------------------
 
 
