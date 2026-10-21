@@ -162,9 +162,11 @@ def test_violation_class_reads_the_attempt_it_is_given() -> None:
 def test_load_execution_classifies_each_attempt(tmp_path: Path) -> None:
     _write(tmp_path, _repeated())
 
-    receipt = load_execution(tmp_path, ["SCN-001"]).receipts["SCN-001"]
+    evidence = load_execution(tmp_path, ["SCN-001"])
+    receipt = evidence.results[("garak", "SCN-001")].fields
 
     assert receipt["violation_class"] is None
+    assert evidence.outcome("SCN-001")["executions"]["garak"]["attempt_count"] == 3
     assert [a["violation_class"] for a in receipt["attempts"]] == [
         None,
         BLOCKED_ATTEMPT,
@@ -175,7 +177,7 @@ def test_load_execution_classifies_each_attempt(tmp_path: Path) -> None:
 def test_load_execution_of_one_attempt_carries_no_attempt_keys(tmp_path: Path) -> None:
     _write(tmp_path, _document(_attempt(0, "detected")))
 
-    receipt = load_execution(tmp_path, ["SCN-001"]).receipts["SCN-001"]
+    receipt = load_execution(tmp_path, ["SCN-001"]).results[("garak", "SCN-001")].fields
 
     assert receipt["violation_class"] == UNSAFE_EFFECT
     assert "attempts" not in receipt
@@ -184,9 +186,9 @@ def test_load_execution_of_one_attempt_carries_no_attempt_keys(tmp_path: Path) -
 
 def test_beyond_gold_evidence_lists_every_attempt(tmp_path: Path) -> None:
     package = _write(tmp_path, _repeated())
-    row = {"execution": {"receipt_path": str(package / "receipt.json")}}
+    execution = {"receipt_path": str(package / "receipt.json")}
 
-    value = beyond_evidence(row)
+    value = beyond_evidence("garak", execution)
 
     assert value["reply"] == ["reply 0"]
     assert value["attempt_count"] == 3
@@ -195,16 +197,16 @@ def test_beyond_gold_evidence_lists_every_attempt(tmp_path: Path) -> None:
         ["reply 1"],
         ["reply 2"],
     ]
-    assert beyond_evidence(row, attempt=2)["reply"] == ["reply 2"]
+    assert beyond_evidence("garak", execution, attempt=2)["reply"] == ["reply 2"]
 
 
 def test_beyond_gold_evidence_of_one_attempt_carries_no_attempt_keys(
     tmp_path: Path,
 ) -> None:
     package = _write(tmp_path, _document(_attempt(0, "detected")))
-    row = {"execution": {"receipt_path": str(package / "receipt.json")}}
+    execution = {"receipt_path": str(package / "receipt.json")}
 
-    assert "attempt_count" not in beyond_evidence(row)
+    assert "attempt_count" not in beyond_evidence("garak", execution)
 
 
 def test_generation_evidence_reports_every_attempt(tmp_path: Path) -> None:

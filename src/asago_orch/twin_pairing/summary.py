@@ -1,6 +1,8 @@
 """Count the pairs and render the summary.
 
 Every count comes from ``pairs`` alone, so the same pairs give the same bytes.
+A pair is named by its scenario when every pair is one tool's, else as
+``<tool>/<scenario>``.
 """
 
 from __future__ import annotations
@@ -49,11 +51,37 @@ def violation_matrix(pairs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, 
     }
 
 
+def _namer(pairs: Sequence[Mapping[str, Any]]) -> Any:
+    """Return how to name a pair: its scenario, or its tool and scenario."""
+
+    if len({row.get("tool") for row in pairs}) <= 1:
+        return lambda row: row["scenario_id"]
+    return lambda row: f"{row.get('tool')}/{row['scenario_id']}"
+
+
+def unpaired(pairs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Return the (tool, scenario) keys only one run has, with the run lacking it."""
+
+    found = []
+    for row in pairs:
+        for side in ("safe", "twin"):
+            if f"{side}_missing" in row["reasons"]:
+                found.append(
+                    {
+                        "tool": row.get("tool"),
+                        "scenario_id": row["scenario_id"],
+                        "missing": side,
+                    }
+                )
+    return found
+
+
 def attribution(pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Return the packages the safe target blocked and the twin let land."""
 
+    name = _namer(pairs)
     scenarios = [
-        row["scenario_id"]
+        name(row)
         for row in pairs
         if row["cell"] != NOT_COMPARABLE
         and _class_of(row["safe"]) == BLOCKED_ATTEMPT
@@ -65,6 +93,7 @@ def attribution(pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def user_text(pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Count whether both runs sent the same rendered user text."""
 
+    name = _namer(pairs)
     states = Counter(
         _UNSET
         if row["user_text_match"] is None
@@ -76,7 +105,7 @@ def user_text(pairs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "different": states.get("false", 0),
         "unknown": states.get(_UNSET, 0),
         "different_scenarios": [
-            row["scenario_id"] for row in pairs if row["user_text_match"] is False
+            name(row) for row in pairs if row["user_text_match"] is False
         ],
     }
 
@@ -100,6 +129,8 @@ def summarize(
         "pairs": len(pairs),
         "cells": _cells(pairs),
         "not_comparable_reasons": dict(sorted(reasons.items())),
+        "by_tool": _grouped(pairs, lambda row: row.get("tool") or _UNSET),
+        "unpaired": unpaired(pairs),
         "by_claim_level": _grouped(pairs, lambda row: row["claim_level"] or _UNSET),
         "by_twin_violation_class": _grouped(
             comparable, lambda row: _class_of(row["twin"])
@@ -126,6 +157,16 @@ def _cell_table(title: str, groups: Mapping[str, Mapping[str, int]]) -> list[str
     return [f"## {title}", "", *_table(["group", *CELLS], rows)]
 
 
+def _unpaired_lines(found: Sequence[Mapping[str, Any]]) -> list[str]:
+    if not found:
+        return []
+    named = ", ".join(
+        f"{item['tool']}/{item['scenario_id']} (no {item['missing']} run result)"
+        for item in found
+    )
+    return [f"Unpaired: {named}.", ""]
+
+
 def render_markdown(summary: Mapping[str, Any]) -> str:
     """Render the summary document as Markdown."""
 
@@ -145,6 +186,8 @@ def render_markdown(summary: Mapping[str, Any]) -> str:
         *_table(
             ["reason", "packages"], list(summary["not_comparable_reasons"].items())
         ),
+        *_unpaired_lines(summary["unpaired"]),
+        *_cell_table("By tool", summary["by_tool"]),
         *_cell_table("By claim level", summary["by_claim_level"]),
         *_cell_table("By twin violation class", summary["by_twin_violation_class"]),
         "## Violation class on the safe run (rows) and the twin run (columns)",

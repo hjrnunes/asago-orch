@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from .bundle_entry import (
-    TOOL_PYTHON_SLOT,
     AdapterFailed,
     BundleEntry,
+    fill_tool_python,
     read_manifest,
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
@@ -119,7 +119,7 @@ class GarakEntry(BundleEntry):
         }
 
 
-def entrypoint(bundle: Path, tool_python: Path) -> list[str]:
+def entrypoint(bundle: Path, tool_python: Path | None) -> list[str]:
     """Return the concrete bundle's command, run by the Garak interpreter."""
 
     command = read_manifest(bundle).get("entrypoint")
@@ -127,7 +127,7 @@ def entrypoint(bundle: Path, tool_python: Path) -> list[str]:
         raise AdapterFailed(
             "instantiate", 0, "the bundle names no entrypoint", adapter=ADAPTER
         )
-    return [str(tool_python) if arg == TOOL_PYTHON_SLOT else arg for arg in command]
+    return fill_tool_python(command, tool_python, adapter=ADAPTER)
 
 
 def _garak_entry(context: EntryContext) -> GarakEntry:

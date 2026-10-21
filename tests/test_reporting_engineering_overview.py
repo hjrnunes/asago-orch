@@ -27,6 +27,7 @@ from reporting_support import (
     make_harm,
     make_hazard,
     make_risk,
+    scenario_result,
     write_component_tree,
 )
 
@@ -51,7 +52,7 @@ from asago_orch.reporting.model import (
     Risk,
     Scenario,
 )
-from asago_orch.reporting.results import ScenarioResult, TwinPair
+from asago_orch.reporting.results import UNNAMED_TOOL, ScenarioResult, TwinPair
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views.funnels import (
     risk_funnel,
@@ -90,16 +91,7 @@ def _tree(tmp_path: Path, **options: Any) -> Backbone:
 def _result(
     outcome: str | None = "not_detected", tool: str | None = None
 ) -> ScenarioResult:
-    return ScenarioResult(
-        execution_status="completed",
-        detector_outcome=outcome,
-        violation_class=None,
-        judge_verdict=None,
-        attempt_count=1,
-        watched_operations=None,
-        attempted_operations=None,
-        tool=tool,
-    )
+    return scenario_result(outcome, tool=tool)
 
 
 def _results(
@@ -109,12 +101,15 @@ def _results(
 
     return RunResults(
         run_id="run-1",
-        tool="garak",
+        tools=("garak",),
         scenarios={sid: _result(outcome) for sid, outcome in outcomes.items()},
         twin_run=None if twin is None else "run-1-twin",
         twin=None
         if twin is None
-        else {sid: TwinPair(cell, (), None, None) for sid, cell in twin.items()},
+        else {
+            sid: {UNNAMED_TOOL: TwinPair(cell, (), None, None)}
+            for sid, cell in twin.items()
+        },
         recovery=None,
     )
 
@@ -437,7 +432,7 @@ def test_each_tools_funnel_counts_only_what_that_tool_ran(tmp_path: Path) -> Non
     backbone = _two_tools(tmp_path)
     results = dataclasses.replace(
         _results({}),
-        tool="garak, midojo",
+        tools=("garak", "midojo"),
         scenarios={
             "SCN-001": _result("detected", tool="midojo"),
             "SCN-002": _result("not_detected", tool="midojo"),
@@ -461,10 +456,10 @@ def test_rows_that_name_no_tool_belong_to_a_single_tool_run_only(
     legacy = {"SCN-001": "detected", "SCN-002": "not_detected"}
 
     both = scenario_funnel(
-        backbone, dataclasses.replace(_results(legacy), tool="garak, midojo")
+        backbone, dataclasses.replace(_results(legacy), tools=("garak", "midojo"))
     )
     midojo = scenario_funnel(
-        backbone, dataclasses.replace(_results(legacy), tool="midojo")
+        backbone, dataclasses.replace(_results(legacy), tools=("midojo",))
     )
 
     # With several tools and rows that name none, nothing says who ran them.

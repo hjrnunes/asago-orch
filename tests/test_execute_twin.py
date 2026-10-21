@@ -82,7 +82,9 @@ def test_the_mode_enters_the_fingerprint_for_a_twin_run_only(tmp_path: Path) -> 
 def test_the_plan_names_the_mode_of_a_twin_run_only(tmp_path: Path) -> None:
     _config_, safe, twin = _runners(tmp_path)
 
-    assert safe.plan_note == "runs once per author package directory (<SCN-ID>)"
+    assert safe.plan_note == (
+        "runs once per selected tool and author package (<tool>/<SCN-ID>)"
+    )
     assert twin.plan_note.startswith(safe.plan_note)
     assert "twin" in twin.plan_note
 

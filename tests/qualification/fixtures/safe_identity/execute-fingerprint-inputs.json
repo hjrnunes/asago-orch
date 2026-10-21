@@ -1,4 +1,7 @@
 {
   "profiles_file": "<tmp>/producer/config/model-profiles.yaml",
-  "profiles_sha256": null
+  "profiles_sha256": null,
+  "tools": [
+    "garak"
+  ]
 }

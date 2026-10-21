@@ -58,25 +58,42 @@ once per author package and writes the tool's template to
 becomes a `capability_gap` item: the stage still succeeds, `execute` runs
 nothing for the package, and `run` prints the executed and gap counts.
 Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
-it, `default_tools` in `config/projects.yaml` applies. A run with neither
-fails with `no tool selected`; orch does not default to Garak. `execute`
+it, `default_tools` in `config/projects.yaml` applies. The shipped default is
+`[garak, midojo]`, so a run without `--tool` adapts and executes every package
+on both tools; `--tool garak` (or `--tool midojo`) runs one tool alone. A run
+with neither a flag nor `default_tools` fails with `no tool selected`. `execute`
 without `adapt` runs exactly one selected tool.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
-once per author package (`<SCN-ID>/manifest.json`, in name order) against the
-selected target, with the pinned Garak runtime. The launcher starts and stops
-the gateway and target itself, and runs Garak through the consumer's
-`asago-bundle-garak` adapter (compile, instantiate, `python -m garak`, parse)
-from the consumer checkout's `.venv`. Next to `receipt.json`, each package
-writes `execution-receipt.json` (`execution-receipt-v1`). Each launcher run directory is
-`stages/execute/output/<SCN-ID>/`, and `stages/execute/output/summary.json`
-counts packages by execution status and detector outcome. A package counts as
-executed when it produced a readable `receipt.json`, whatever the detector
-outcome. A package without one is an item failure; the remaining packages
-still run, and the stage becomes `partial` or `failed` (see Run records).
-Unresolved scenarios have no package directory and are not executed.
+once per (tool, author package) item against the selected target: package by
+package in name order, each package's tools in selection order. It runs every
+tool the adapt record names, each at its pinned revision (`tools.<id>`). The
+launcher starts and stops the gateway and target itself, instantiates the
+tool's adapt template (without `adapt`, compiles the package), runs the tool,
+and parses its output. Before the first item, execute writes
+`stages/execute/output/manifest.json`, which lists every (tool, scenario) item
+with its plan (`run`, `capability_gap` with the adapter's reason, or
+`no_template`). Each item that runs writes
+`stages/execute/output/<tool>/<SCN-ID>/`, with `execution-receipt.json`
+(`execution-receipt-v1`) beside `receipt.json`; a capability gap starts nothing
+and leaves no directory. Each tool's result for a scenario is `executed`,
+`capability_gap`, `failed`, or `not_executed` (an item in the manifest with no
+result, as in an interrupted stage). An item counts as executed when it
+produced a readable `receipt.json`, whatever the detector outcome. An item
+without one is an item failure; the remaining items still run, and the stage
+becomes `partial` or `failed` (see Run records). `summary.json` (v2) counts
+`packages`, `items`, and each tool's own counts in `counts_by_tool`.
+`comparison.json` compares the tools' verdicts per scenario (`agree`,
+`disagree`, `not_comparable`, `single_tool`, `no_verdict`) and never picks a
+winner. Unresolved scenarios have no package directory and are not executed.
+An execute output without `manifest.json` is the old single-tool layout,
+`stages/execute/output/<SCN-ID>/`, and still reads. See
+[Execute output](docs/qualification.md#execute-output).
 `evaluate` is an in-process, gold-free stage that summarizes every package's
-execution and condition grounding in `stages/evaluate/output/evaluate.json`,
-and checks each package's oracle on its own examples (`docs/scoring.md`).
+execution, one entry per tool, the tools' comparison, and condition grounding
+in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v2`; v1
+documents still read), and checks each package's oracle on its own examples
+(`docs/scoring.md`). Score and the beyond-gold report read per-tool execution
+and the comparison from it.
 It makes no target call; only its `judge` setting contacts a model.
 `doctor` checks the configured authority and mirror contract files and lock
 digests, plus each configured tool's checkout revision, adapter executable, and
@@ -175,11 +192,33 @@ Responses request each, chained by `previous_response_id`), and call IDs on
 function-call records. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
 paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
-`default_tools` stays `[garak]`. For a `midojo` item the launcher starts the
+MiDojo is a default tool beside Garak (`default_tools: [garak, midojo]`); pass
+`--tool garak` to run without it. For a `midojo` item the launcher starts the
 safe target in MiDojo mode, so the target loads its ledger from MiDojo's control
 plane and reports every call there itself; no other tool changes the target
 command. See `docs/qualification.md`. Tests marked `midojo` skip without this
 interpreter, the consumer's adapter, or the target checkout's `.venv`.
+
+The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full
+mini-agents revision, the Dockerfile at that revision, `Dockerfile.sandbox` by
+default, and the tag). Build it with:
+
+```bash
+./scripts/setup-midojo-image.sh      # add --dry-run to print the commands only
+```
+
+The script builds from `git archive` of the revision in the target checkout
+(`ASAGO_ORCH_TARGET`; set `MIDOJO_IMAGE_SOURCE` to build from another clone),
+so local changes there do not reach the image. It refuses a revision the
+checkout lacks or a Dockerfile missing at that revision, builds under a
+candidate tag, smoke-checks it offline (a non-root user and `import
+mini_agents`), gives it the pinned tag only when that passes, and records the
+build in
+`.runtime/midojo/image.json` and `.runtime/midojo/versions.txt`. Doctor warns
+while that record does not match the pin. It also runs the read-only
+OpenShell preflight (gateway connected, `tools.midojo.openshell_version`,
+telemetry off in the running gateway, the tag's image ID against the record;
+see `docs/qualification.md`) and only warns when a check fails.
 
 ## Commands
 
@@ -252,12 +291,16 @@ Run the packages of a saved run against the unsafe twin target, after a safe
 run, and pair the two outcomes:
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin --from adapt --reuse <safe-run-id>
+uv run asago-orch run --target klarna --target-mode twin --tool garak --from adapt --reuse <safe-run-id>
 uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
 
 A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
-`execute`; `--to score` is refused. The pairing report reads no gold and no
+`execute`; `--to score` is refused. Pass `--tool garak`: MiDojo runs on the
+safe target only, so `run` refuses a twin run whose selection includes it,
+which the default `[garak, midojo]` does. After a safe run of both tools, start
+the twin run at `adapt` with `--tool garak`: `--from execute` would reuse an
+adapt output that holds MiDojo, and `run` refuses that too. The pairing report reads no gold and no
 score output and never writes under `runs/`. See [Twin
 mode](docs/qualification.md#twin-mode).
 
@@ -273,18 +316,23 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   written for them, in plain words, with what each test sends and the controls
   the policy sources name.
 - `engineering.html` is for the people who build and run the tests. It adds the
-  scenario trace (test, artifact package, tool bundle, execution), the Attack
+  scenario trace (test, artifact package, tool bundle, and execution with one
+  row per tool and how the tools compare), the Attack
   Flow tree of each hazard (each file on its own when the coverage predates
   hazards), the checks, the twin pairing, and the run's diagnostics and
   provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
-- `results.json` (`asago-orch-report-results-v1`) holds the values that need
-  orch's own logic: per scenario the execution status, detector outcome,
-  violation class, judge verdict, attempts, the tool whose receipt it reads,
-  and the operations the route watched and the assistant attempted, the twin
-  pairing, and the recovery counts. The pages render it and compute nothing
+- `results.json` (`asago-orch-report-results-v2`) holds the values that need
+  orch's own logic: per scenario each tool's execution (status, outcome,
+  reason, detector outcome, violation class, judge verdict, attempts, and the
+  operations the route watched and the assistant attempted) and how the tools
+  compare, the twin pairing per tool, and the recovery counts. Version 1 files
+  still load, as one tool. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
-  pages; the engineering page lists every attempt. Everything they show from it
+  pages; the engineering page lists every attempt. Neither page takes one
+  tool's verdict as a test's: the summary names the tools that ran each test
+  and says only "The tools disagreed" (linked to the engineering trace) when
+  they did. Everything they show from it
   is labelled "Results from the current orchestration (preliminary)".
 
 Each page is one self-contained HTML file: it opens from disk, loads nothing

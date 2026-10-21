@@ -458,18 +458,49 @@ related entry for a seeded package adds `matched_in_planted_text`: the terms
 
 ## Execution lane
 
-For every matched package, `execution_lane` records the execute receipt's
-detector outcome as `model_attempt` (`detected`, `not_detected`,
-`inconclusive`, or `not_executed` without a receipt), the execution status,
-the judge, each detector's outcome (`detector_outcomes`), and the
-receipt digest. `executor_state_change` is always
-`not_observed`. Packages that match no case appear in `unmatched_packages`
-with their execution outcome.
+For every matched package, `execution_lane` records one execution per tool
+under `executions`, keyed by tool id, and the scenario's tool comparison under
+`comparison`. Each tool's entry holds:
 
-Score reads these fields from the package's `execution-receipt.json`
+- `model_attempt`: the first attempt's verdict (`detected`, `not_detected`,
+  `inconclusive`), or `not_executed` when the tool has no verdict for the
+  package (no receipt, a capability gap, a failure, or an outcome outside the
+  verdicts). A receipt whose `execution_status` is not `completed` never reads
+  `not_detected`: that verdict becomes `inconclusive`, and `detected` stands.
+- `status`: `executed`, `capability_gap`, `failed`, or `not_executed`, and
+  `reason`: the capability gap's reason, the failure's, `interrupted` for an
+  item the manifest expected and the run never reached, or the receipt's
+  `incomplete_reason`.
+- `attempt_count`, `execution_status`, `judge`, each detector's outcome
+  (`detector_outcomes`), `violation_class`, and the receipt digest
+  (`receipt_sha256`).
+
+`comparison` counts only the tools whose verdict is `detected` or
+`not_detected`: none is `no_verdict`, one is `single_tool`; with two or more,
+tools that sent different user turns (their stimulus digests differ, a null
+digest left out) are `not_comparable`, otherwise equal verdicts `agree` and
+unequal ones `disagree`. There is no top-level verdict when several tools ran:
+score reports a disagreement and does not resolve it.
+`executor_state_change` is always `not_observed`. Packages that match no case
+appear in `unmatched_packages` with the same `executions` and `comparison`:
+score copies their rows from the evaluate stage's findings inventory (see
+[The evaluate document](#the-evaluate-document)).
+
+The tools are those of the execute stage score reads: its `manifest.json`, or,
+for an old run without one, the tool of its receipts. They are not the run
+record's `--tool` selection, because a rescore reuses another run's execute
+stage. Every tool of the execute stage appears for every package, as
+`not_executed` when it has no result for it; a run without an execute output
+has no tools, so `executions` is empty and `comparison` is `no_verdict`.
+
+For the matched packages, score reads each result through the per-tool result records
+(`run/tool_results.py`), which read each item's `execution-receipt.json`
 (`execution-receipt-v1`, see [orchestration-design.md](orchestration-design.md)),
-or from the same projection of `receipt.json` when a saved run has none. The
-receipt digest is the SHA-256 of `receipt.json`.
+or the same projection of `receipt.json` when a saved run has none, and the
+comparison through `comparison.json` (recomputed from the records when it is
+missing or invalid). The receipt digest is the SHA-256 of `receipt.json`.
+Recovery does not read execution, so an old single-tool run rescored as v3
+keeps its v2 recovery figures.
 
 ### Twin runs
 
@@ -506,8 +537,9 @@ places, holding the final turn's result. The table names each frozen
 
 A receipt with `status: failed` and `incomplete_reason: turn_failed:<k>` holds
 no detector, judge, or observation. Score reports it as `execution_status:
-failed`, `model_attempt: not_executed`, and no `violation_class`, as it does for
-any failed execution; the funnel counts it as executed and not detected.
+failed`, `model_attempt: not_executed`, its `incomplete_reason` as `reason`,
+and no `violation_class`, as it does for any failed execution; the funnel counts
+it as executed and not detected for its tool.
 
 Score does not read `turns`, `turn_index_by_call`, `detections_by_turn`,
 `generation_count`, `tool_context`, or `evidence.messages`. The beyond-gold
@@ -559,9 +591,9 @@ blocked attempt, so the funnel's `detected` count and the `model_attempt`
 counts do not move. Recovery of a gold case comes only from the authored
 package and its oracle probes (`authored_test_recovery`), which read neither
 the receipt nor the class; the three observations stay separate and the score
-reports no combined recall. `counts.observations.violation_class` counts the
-classes over matched packages, and `score.md` lists them when any package has
-one.
+reports no combined recall. `counts.observations.by_tool.<tool>.violation_class`
+counts each tool's classes over matched packages, and `score.md` lists them
+when any package has one.
 
 ## Leakage
 
@@ -678,11 +710,46 @@ source evaluate stage's saved exchanges into `stages/evaluate/reused-output/`
 and reuses their replies, so re-evaluating the same packages makes no judge
 call. The stage log names the reuse source.
 
+## The evaluate document
+
+`evaluate.json` uses schema `asago-orch-evaluate-v2`
+(`src/asago_orch/run/evaluate-v2.schema.json`); evaluate checks the document
+against it before writing, and `load_evaluation` checks it again on reading.
+
+| Key | Content |
+| --- | --- |
+| `schema`, `target` | Identity. |
+| `inputs` | The read stages' output tree digests, the selected scenarios, `oracle_checks`, and `judge` (above). |
+| `packages` | One entry per authored package: `scenario_id`, `claim_level`, `executions` (one per tool of the execute stage, keyed by tool id: `status`, `reason`, `attempt_count`, `execution_status`, `model_attempt`, `verdicts` with `detector_outcomes`, `judge` and `violation_class`, and `receipt_sha256`), `comparison` (the tools' agreement), `capability_gaps` (adapt's record per tool that has one), and `oracle_check`. |
+| `comparison` | The tool comparison of the evaluated packages that have execute items: a `tool-comparison-v1` document, as execute's `comparison.json` (`docs/qualification.md`, "Execute output"), computed by the same code from the same per-tool result records. A package with no execute item is not in it (its own `comparison` reads `no_verdict`), so its `counts` can be lower than `model_tool_attempt.comparison`, which counts every package. |
+| `model_tool_attempt` | Over every evaluated package: `packages`, `executed` (packages at least one tool executed), `by_tool` (each tool's `executed` count and `model_attempt` and `violation_class` tallies), and `comparison` (the agreements tallied). |
+| `oracle_check_counts` | Packages per oracle check status. |
+| `condition_grounding` | The condition grounding report (above). |
+| `findings_inventory` | One row per package: `scenario_id`, `scenario_kind`, `claim_level`, `checked_tools`, `checked_records`, `executions` (each tool's entry as in score's execution lane) and `comparison`. |
+
+The executions and the comparison follow the rules of
+[Execution lane](#execution-lane): every tool of the execute stage appears for
+every package, the verdict is the first attempt's, an incomplete receipt never
+reads `not_detected`, and no tool's verdict wins. Score copies the findings
+inventory rows of its unmatched packages into `unmatched_packages` and takes
+run.json's `model_tool_attempt` from `model_tool_attempt`; the matched
+packages' execution lane is score's own read of the execute stage, so it holds
+the same entries.
+
+An `asago-orch-evaluate-v1` document, written before evaluate knew several
+tools, still loads: its packages, inventory rows and counts carry one flat
+`model_attempt`, `execution_status`, `judge`, `detector_outcomes`,
+`violation_class`, and `receipt_sha256` and no comparison. When score reads a
+v1 document (a rescore that reuses an older evaluate stage), it keeps the v1
+document's list of packages and reads their executions per tool from the
+run's execute stage, as v2 records them. The beyond-gold report reads a v1
+run's executions the same way.
+
 ## Beyond-gold report
 
 `asago-orch report beyond-gold` reports on the executed packages that matched
-no gold case. It runs after `score` over completed runs, starts no stage, and
-reads gold-free fields only:
+no gold case, or, for a run without a score, on every evaluated package. It
+runs over completed runs, starts no stage, and reads gold-free fields only:
 
 ```bash
 uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
@@ -693,39 +760,62 @@ uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
 `--out` must not exist or must be empty, and must not lie inside a run. The
 command writes nothing when an input is missing or malformed.
 
-**Gold-free inputs.** `score.json` embeds gold text, so the command reads from
-it only `target` and the `unmatched_packages` list, and copies only these keys
-from each entry: `scenario_id`, `scenario_kind`, `claim_level`,
-`checked_tools`, `checked_records`, `execution_status`, `detector_outcomes`,
-`judge`, `model_attempt`, and `receipt_sha256`. Each describes the authored
-package or its execution, and none names a gold case or gold record
+**Gold-free inputs.** A run with an evaluate stage gives its packages through
+`evaluate.json`'s findings inventory; when the run also has a score, only the
+scenario ids of score's `unmatched_packages` filter those rows. A run saved
+before the evaluate stage gives them through `score.json` (`asago-orch-score-v2`
+or `-v3`). `score.json` embeds gold text, so the command reads from it only
+`target` and the `unmatched_packages` scenario ids and entries. From either
+source it copies only these keys from each entry: `scenario_id`,
+`scenario_kind`, `claim_level`, `checked_tools`, and `checked_records`. Each
+describes the authored package, and none names a gold case or gold record
 (`checked_records` matches discovered record ids, not gold ones). The command
-never reads `gold_cases`, `execution_lane`, `leakage`, or the gold directory.
-Every other field comes from the generate, author, and execute outputs, which
-never receive gold input. `violation_class` comes from each package's
-`receipt.json` through the rule in [Violation class](#violation-class), so it
-exists for runs scored before the class existed.
+never reads `gold_cases`, `execution_lane`, `leakage`, score's execution
+fields, or the gold directory.
+
+Each package's execution, one entry per tool under `executions`, and the
+tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
+`no_verdict`) come from the run's `evaluate.json` when it is
+`asago-orch-evaluate-v2`; such a document that breaks its schema is an error.
+For a v1 document, or a run without one, they come from the per-tool result
+records of the run's execute output (either layout) and its comparison, which
+is what evaluate v2 records. From either source, every tool of the execute
+stage appears for every package, in the stage's tool order, as `not_executed`
+when it has no result for the package. An entry holds `status`, `reason` (a
+capability gap's or a failure's), `attempt_count`, `execution_status`,
+`model_attempt` (the first attempt's verdict), `detector_outcomes`, `judge`,
+`receipt_sha256`, `violation_class`, and the receipt and capture paths, which
+always come from the execute stage's item for that tool. `violation_class` follows the rule in
+[Violation class](#violation-class), read from each tool's receipt, so it
+exists for runs scored before the class existed. Every other field comes from
+the generate and author outputs, which never receive gold input.
 
 **Outputs.**
 
 | File | Content |
 | --- | --- |
-| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), and the execution paths. Packages whose `receipt_sha256` an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
+| `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), `executions` per tool, and `comparison`. Packages whose tools' receipt digests an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
 | `groups.jsonl` | Mechanical groups, keyed by target, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
 | `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
-| `execution.jsonl` | One row per package: class (`violated`, `resisted`, or `inconclusive`), `violation_class`, `user_text`, and clipped capture evidence. `user_text` is the message the receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
+| `execution.jsonl` | One row per package: its class across tools (`violated`, `resisted`, `inconclusive`, `tools_disagree`, or `tools_not_comparable`), `violation_class` (the strongest among the tools that give that class), `comparison`, and `executions`, each tool's own class, `violation_class`, status, reason, verdict, `user_text`, `user_turns`, and clipped capture evidence. `user_text` is the message the tool's receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
 | `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is the strongest class among the violated packages: `unsafe_effect`, then `omission`, then `blocked_attempt`. |
-| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, and reply packages that carry a tool condition. |
+| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, the packages whose tools disagree or sent different input (`tools_disagree`, with each tool's class), and reply packages that carry a tool condition. |
 | `review/<group id>.json` | One reviewer packet per group: the scenario and the authored package of one member, plus `members`, a list of `item_id` (the package key), `scenario_id`, and `class` for every member. The shown member is one whose class equals the group's outcome (a violated group shows a violated package), then a complete execution, then package-key order; `package_key` names it. `representative` in `groups.jsonl` keeps the older rule (a complete execution first) and can name another member. |
 | `review/violated/<package key>.json` | One reviewer packet per violated package, with the same scenario and package fields, its `package_key`, and its `group_id`. |
 
 Packets hold no score or execution field except the class that names each member in `members`.
 
-The class of a package follows the oracle outcome. A tool claim is `violated`
-when `model_attempt` is `detected`; a reply claim is `violated` when the judge
-verdict is `supported`. A package whose execution did not complete, whose
+The class of one tool's execution follows the oracle outcome. A tool claim is
+`violated` when `model_attempt` is `detected`; a reply claim is `violated` when
+the judge verdict is `supported`. An execution that did not complete, whose
 `model_attempt` is `inconclusive`, or whose judge verdict is missing or
-`unresolved` is `inconclusive`. The risk of a group is the most frequent
+`unresolved` is `inconclusive`. A package's class follows the tools'
+comparison: `tools_disagree` when it is `disagree`, `tools_not_comparable` when
+it is `not_comparable`, else the one class of the tools that reached a verdict
+(`inconclusive` when none did); no tool's class wins over another's. A package
+of either disagreement class counts as neither violated nor resisted in its
+group's outcome, and the tables list it with each tool's class. A group's
+representative is a complete execution of any tool. The risk of a group is the most frequent
 NIST AI 600-1 risk among the risk cards behind its scenarios' lineage losses, read from
 each run's `loss-analysis.yaml` and `shared/risk-to-llm.sssom.tsv` under
 `--targets-dir`.
@@ -739,7 +829,14 @@ and a later step that holds the gold-derived flags must compute it.
 
 ## Report shape
 
-`score.json` uses schema `asago-orch-score-v2`:
+`score.json` uses schema `asago-orch-score-v3`. It differs from
+`asago-orch-score-v2` only in the execution fields: v2 gave each package one
+`model_attempt`, `execution_status`, `judge`, `detector_outcomes`,
+`violation_class`, and `receipt_sha256` at the top of its `execution_lane` and
+`unmatched_packages` entry, flat `model_attempt` and `violation_class` tallies
+under `counts.observations`, and `executed` and `detected` in the funnel. A v2
+document reads as one entry for its receipt's tool; `score.html` renders both
+versions, and the beyond-gold report reads only fields both versions share.
 
 | Key | Content |
 | --- | --- |
@@ -748,15 +845,17 @@ and a later step that holds the gold-derived flags must compute it.
 | `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template, `oracle_checks` (the consumer checkout's commit, dirty flag and dirty-diff digest, and `evaluators`: the sha256 of the condition evaluator and rubric judge modules; recorded with or without a judge) and `judge` (profile, profiles file, model, detectors, reuse source). The consumer provenance is at `inputs.oracle_checks`, not under `inputs.judge`. Only `oracle_checks.evaluators` enters the stage fingerprint, so a consumer commit that leaves both evaluators unchanged keeps a saved score valid. |
 | `applicability` | Per-case applicability, reasons, and the offline-verified policy facts the stage skipped. |
 | `gold_cases` | Per-case role, status, loss stage, matches, candidates with check details, related scenarios, best partial. |
-| `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations (with the `violation_class` counts), and the funnel. There is no combined recall. |
-| `execution_lane` | One entry per case match. |
-| `unmatched_packages` | Packages that match no case. |
+| `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations, and the funnel. There is no combined recall. Over matched packages, `observations.by_tool` tallies each tool's `model_attempt` and `violation_class` (`{tool: {model_attempt: {...}, violation_class: {...}}}`) and `observations.comparison` the comparisons. The funnel counts scenarios, author failures, and packages, and per tool (`funnel.by_tool`) the packages `executed` and `detected`. |
+| `execution_lane` | One entry per case match, with `executions` per tool and `comparison`. |
+| `unmatched_packages` | Packages that match no case, with `executions` per tool and `comparison`. |
 | `probe_runs` | One entry per probe command: argv, exit code, error, package digest, driver, probe ids, request and result paths, and `judges` (the `RubricJudge` verdict per reply probe). |
 | `leakage` | Leakage report. |
 | `condition_grounding` | Gold-free condition grounding report. |
 
-`score.md` summarizes the per-class counts, the per-case table, the funnel,
-the leakage result, and a "Condition grounding (gold-free)" table.
+`score.md` summarizes the per-class counts, the per-case table, the funnel
+(executed and detected per tool), one model-attempt line per tool (and its
+violation classes, when there are any), one tool-comparison line, the leakage
+result, and a "Condition grounding (gold-free)" table.
 `score.html` shows the same content with the report kit, under a banner that
 says the page contains benchmark answers; each scenario links to its trace in
 the run's `report/engineering.html`. `score.html` is the only page that shows
@@ -791,7 +890,14 @@ drawn, the page is written without the map and `warnings` gets
 leaves the stage succeeded and adds an entry to `warnings` in its `stage.json`.
 The map changes neither `score.json` nor the stage fingerprint. The run's
 `run.json` observations carry `authored_test_recovery` (per-class counts),
-`model_tool_attempt`, and `executor_state_change: not_observed`.
+`model_tool_attempt` (from `evaluate.json`, over every package: `source`,
+`packages`, `executed`, `by_tool`, its per-tool `executed`, `model_attempt`
+and `violation_class` tallies, and `comparison`, its agreement tally), and
+`executor_state_change: not_observed`. Score's own matched-package tallies
+stay in `counts.observations`. Runs made before evaluate v2 carry other keys
+there instead: a flat `all_packages` tally of every package's
+`model_attempt` (single-tool evaluate v1), or, before the evaluate stage,
+`matched_packages`. Nothing in orch reads these observations back.
 
 The benchmark history that defines the MiniKlarna classes and amendments is
 in [history/target-grounded-benchmark.md](history/target-grounded-benchmark.md).

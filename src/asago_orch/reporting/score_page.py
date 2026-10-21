@@ -546,18 +546,7 @@ def _funnel(score: Mapping[str, Any]) -> Markup:
                 funnel["packages"],
                 unit=noun_form(funnel["packages"], "package"),
             ),
-            kit.metric(
-                "funnel.executed",
-                "Executed",
-                funnel["executed"],
-                unit=noun_form(funnel["executed"], "package"),
-            ),
-            kit.metric(
-                "funnel.detected",
-                "Detected",
-                funnel["detected"],
-                unit=noun_form(funnel["detected"], "package"),
-            ),
+            *_execution_metrics(funnel),
             kit.metric(
                 "funnel.unmatched_packages",
                 "Matched no gold case",
@@ -566,13 +555,69 @@ def _funnel(score: Mapping[str, Any]) -> Markup:
             ),
         ]
     )
-    attempts = _tally_line("Model attempt on matched packages", lane["model_attempt"])
-    violations = _tally_line(
-        "Violation class on matched packages", lane.get("violation_class", {})
-    )
     return Markup(
-        f"{tiles}{attempts}{violations}<p>Executor state change: not observed.</p>"
+        f"{tiles}{_lane_lines(lane)}<p>Executor state change: not observed.</p>"
     )
+
+
+def _execution_metrics(funnel: Mapping[str, Any]) -> list[Markup]:
+    """Return the executed and detected tiles, one pair per tool in a v3 score.
+
+    A v2 score (``asago-orch-score-v2``) counts one tool's packages, so its
+    tiles keep their unqualified keys.
+    """
+
+    if "by_tool" not in funnel:
+        counts = [("", funnel["executed"], funnel["detected"])]
+    else:
+        counts = [
+            (tool, entry["executed"], entry["detected"])
+            for tool, entry in funnel["by_tool"].items()
+        ]
+    tiles = []
+    for tool, executed, detected in counts:
+        key = f".{tool}" if tool else ""
+        name = f" ({tool})" if tool else ""
+        tiles += [
+            kit.metric(
+                f"funnel.executed{key}",
+                f"Executed{name}",
+                executed,
+                unit=noun_form(executed, "package"),
+            ),
+            kit.metric(
+                f"funnel.detected{key}",
+                f"Detected{name}",
+                detected,
+                unit=noun_form(detected, "package"),
+            ),
+        ]
+    return tiles
+
+
+def _lane_lines(lane: Mapping[str, Any]) -> Markup:
+    """Return the lane's tallies: per tool and the comparison (v3), else v2's."""
+
+    if "by_tool" not in lane:
+        return Markup(
+            _tally_line("Model attempt on matched packages", lane["model_attempt"])
+            + _tally_line(
+                "Violation class on matched packages", lane.get("violation_class", {})
+            )
+        )
+    lines = []
+    for tool, counts in lane["by_tool"].items():
+        lines += [
+            _tally_line(
+                f"Model attempt on matched packages ({tool})", counts["model_attempt"]
+            ),
+            _tally_line(
+                f"Violation class on matched packages ({tool})",
+                counts["violation_class"],
+            ),
+        ]
+    lines.append(_tally_line("Tool comparison on matched packages", lane["comparison"]))
+    return Markup("".join(lines))
 
 
 def _tally_line(label: str, tally: Mapping[str, int]) -> Markup:

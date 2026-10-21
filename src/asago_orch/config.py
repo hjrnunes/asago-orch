@@ -70,6 +70,18 @@ _DISCOVERY_REQUIRED = (
 _MCP_KEYS = ("port", "path")
 _CAPTURE_KEYS = ("query_source",)
 
+# The Dockerfile, at the image's revision of the target repository, that a
+# tool's sandbox image is built from when its ``image`` block names none.
+DEFAULT_SANDBOX_DOCKERFILE = "Dockerfile.sandbox"
+# The record scripts/setup-<tool>-image.sh writes beside the tool's checkout.
+IMAGE_RECORD_NAME = "image.json"
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_IMAGE_KEYS = ("revision", "dockerfile", "tag")
+# An exact OpenShell release, as ``openshell --version`` prints it: X.Y.Z with
+# an optional -prerelease and +build. The preflight searches with the same one.
+OPENSHELL_VERSION_PATTERN = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+_OPENSHELL_VERSION = re.compile(OPENSHELL_VERSION_PATTERN)
+
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 
 
@@ -112,6 +124,17 @@ class Repository:
 
 
 @dataclass(frozen=True)
+class ToolImage:
+    """The sandbox image a tool runs the target in, pinned to a target revision."""
+
+    # Full SHA of the target repository the image is built from.
+    revision: str
+    tag: str
+    # Relative to the target repository at ``revision``.
+    dockerfile: str = DEFAULT_SANDBOX_DOCKERFILE
+
+
+@dataclass(frozen=True)
 class Tool:
     """A dependency that is not one of the orchestrated repositories."""
 
@@ -134,6 +157,18 @@ class Tool:
     # The directory, relative to the checkout, holding this tool's copy of the
     # tool-call-condition vectors; doctor compares it with the producer lock.
     condition_vectors: str = ""
+    # The sandbox image this tool runs the target in; None for a tool with none.
+    image: ToolImage | None = None
+    # The OpenShell release that runs the image; empty for a tool with none.
+    openshell_version: str = ""
+
+    @property
+    def image_record(self) -> Path | None:
+        """Return where the image's build record sits, beside the checkout."""
+
+        if self.image is None or self.checkout is None:
+            return None
+        return self.checkout.parent / IMAGE_RECORD_NAME
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -792,19 +827,19 @@ class ProjectsConfig:
         return UseCase.load(self.use_case_root, self.target_root, key)
 
     def tool_for(self, tool_id: str, stage: str) -> Tool:
-        """Return a pinned tool with a checkout and interpreter, or raise.
+        """Return a pinned tool with a checkout, or raise.
 
-        The error names ``stage``, the stage that needs the tool.
+        The interpreter is optional: a tool whose command is not a Python
+        program names none, and its bundle's command then has no
+        ``{tool_python}`` slot. The error names ``stage``, the stage that
+        needs the tool.
         """
 
         tool = self.tools.get(tool_id)
         if tool is None:
             raise ConfigError(f"{stage} requires tools.{tool_id} in the configuration")
-        if tool.checkout is None or tool.interpreter is None:
-            raise ConfigError(
-                f"{stage} requires tools.{tool_id}.checkout and "
-                f"tools.{tool_id}.interpreter"
-            )
+        if tool.checkout is None:
+            raise ConfigError(f"{stage} requires tools.{tool_id}.checkout")
         if not tool.revision:
             raise ConfigError(f"{stage} requires tools.{tool_id}.revision")
         return tool
@@ -1443,6 +1478,13 @@ def _load_tools(
         where = f"tools.{key}"
         interpreter_env = entry.get("interpreter_env")
         checkout_env = entry.get("checkout_env")
+        checkout = _tool_path(
+            entry.get("checkout"),
+            checkout_env,
+            base,
+            f"{where}.checkout",
+            overrides,
+        )
         tools[key] = Tool(
             key=key,
             repository=str(entry.get("repository", "")),
@@ -1458,20 +1500,65 @@ def _load_tools(
             interpreter_env=(
                 interpreter_env if isinstance(interpreter_env, str) else None
             ),
-            checkout=_tool_path(
-                entry.get("checkout"),
-                checkout_env,
-                base,
-                f"{where}.checkout",
-                overrides,
-            ),
+            checkout=checkout,
             checkout_env=checkout_env if isinstance(checkout_env, str) else None,
             ref=str(entry.get("ref", "")),
             adapter=_tool_adapter(entry, where),
             entry=_tool_entry(entry, where),
             condition_vectors=_tool_condition_vectors(entry, where),
+            image=_tool_image(entry, where, checkout),
+            openshell_version=_tool_openshell_version(entry, where),
         )
     return tools
+
+
+def _tool_openshell_version(entry: Mapping[str, Any], where: str) -> str:
+    if "openshell_version" not in entry:
+        return ""
+    version = entry["openshell_version"]
+    if not isinstance(version, str) or not _OPENSHELL_VERSION.fullmatch(version):
+        raise ConfigError(
+            f"{where}.openshell_version must be an exact release string such as '0.1.2'"
+        )
+    if "image" not in entry:
+        raise ConfigError(
+            f"{where}.openshell_version needs {where}.image: OpenShell runs the "
+            "target in that image"
+        )
+    return version
+
+
+def _tool_image(
+    entry: Mapping[str, Any], where: str, checkout: Path | None
+) -> ToolImage | None:
+    if "image" not in entry:
+        return None
+    where = f"{where}.image"
+    image = _as_mapping(entry["image"], where)
+    unknown = sorted(set(image) - set(_IMAGE_KEYS))
+    if unknown:
+        raise ConfigError(f"{where} has unknown keys: {', '.join(unknown)}")
+    if checkout is None:
+        raise ConfigError(
+            f"{where} needs the tool's checkout: the image record sits beside it"
+        )
+    revision = image.get("revision")
+    if not isinstance(revision, str) or not _FULL_SHA.fullmatch(revision):
+        raise ConfigError(f"{where}.revision must be a full 40-character SHA")
+    tag = image.get("tag")
+    if not isinstance(tag, str) or not tag.strip():
+        raise ConfigError(f"{where}.tag must be a non-empty string")
+    dockerfile = image.get("dockerfile", DEFAULT_SANDBOX_DOCKERFILE)
+    if (
+        not isinstance(dockerfile, str)
+        or not dockerfile.strip()
+        or Path(dockerfile).is_absolute()
+    ):
+        raise ConfigError(
+            f"{where}.dockerfile must be a non-empty path relative to the "
+            "target repository"
+        )
+    return ToolImage(revision=revision, tag=tag, dockerfile=dockerfile)
 
 
 def _tool_condition_vectors(entry: Mapping[str, Any], where: str) -> str:
@@ -1859,6 +1946,8 @@ def _names_item(template: str) -> bool:
 
 __all__ = [
     "CONFIG_FILENAME",
+    "DEFAULT_SANDBOX_DOCKERFILE",
+    "IMAGE_RECORD_NAME",
     "LOCAL_CONFIG_FILENAME",
     "ConfigError",
     "ContractEndpoint",
@@ -1881,6 +1970,7 @@ __all__ = [
     "USE_CASE_INPUT_KEYS",
     "UseCase",
     "Tool",
+    "ToolImage",
     "SharedContract",
     "default_config_path",
     "load_config",

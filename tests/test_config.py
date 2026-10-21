@@ -748,13 +748,22 @@ def test_tool_for_names_the_tool_and_the_stage_that_needs_it(
     incomplete = dataclasses.replace(
         both, tools={"other": dataclasses.replace(other, checkout=None)}
     )
-    with pytest.raises(ConfigError, match="^execute requires tools.other.checkout and"):
+    with pytest.raises(ConfigError, match="^execute requires tools.other.checkout$"):
         incomplete.tool_for("other", "execute")
     unpinned = dataclasses.replace(
         both, tools={"other": dataclasses.replace(other, revision="")}
     )
     with pytest.raises(ConfigError, match="^execute requires tools.other.revision$"):
         unpinned.tool_for("other", "execute")
+
+
+def test_tool_for_accepts_a_tool_that_names_no_interpreter(
+    config: ProjectsConfig,
+) -> None:
+    bare = dataclasses.replace(config.tools["garak"], key="bare", interpreter=None)
+    with_bare = dataclasses.replace(config, tools={**config.tools, "bare": bare})
+
+    assert with_bare.tool_for("bare", "execute") is bare
 
 
 def test_garak_paths_default_under_the_runtime_directory(
@@ -836,6 +845,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "tool-call-condition": ("producer", "consumer"),
         "artifact-package": ("consumer", "orch"),
         "execution-receipt": ("consumer", "orch"),
+        "capability-gap": ("consumer", "orch"),
         "runtime-context": ("consumer", "orch"),
         "runtime-contract": ("consumer", "orch"),
         "target-manifest": ("target", "orch"),

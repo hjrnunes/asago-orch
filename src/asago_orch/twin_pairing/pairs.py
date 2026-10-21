@@ -1,16 +1,19 @@
-"""Pair the outcome of one package on the safe run and on the twin run.
+"""Pair the outcome of one package on the safe run and on the twin run, per tool.
 
-The cell says where the violation happened: on both targets, on the twin only
-(the safe target's guard held), on the safe target only, or on neither. A pair
-whose two outcomes cannot be compared lands in ``not_comparable`` with every
-reason that applies.
+Pairs are keyed by (tool, scenario): each tool's result on the safe target is
+paired with the same tool's result on the twin. The cell says where the
+violation happened: on both targets, on the twin only (the safe target's guard
+held), on the safe target only, or on neither. A pair whose two outcomes cannot
+be compared lands in ``not_comparable`` with every reason that applies; a key
+only one run has is unpaired, reported with its tool and the side that lacks it
+(``safe_missing`` or ``twin_missing``), never dropped.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from asago_orch.twin_pairing.side import RunTree, Side, read_side
+from asago_orch.twin_pairing.side import RunTree, Side, side_of
 
 BOTH = "both"
 TWIN_ONLY = "twin_only"
@@ -80,11 +83,14 @@ def user_text_match(safe: Side, twin: Side) -> bool | None:
     return safe.user_text == twin.user_text
 
 
-def pair(scenario_id: str, safe: Side, twin: Side) -> dict[str, Any]:
-    """Return the pairs.jsonl row of one package."""
+def pair(
+    scenario_id: str, safe: Side, twin: Side, *, tool: str | None = None
+) -> dict[str, Any]:
+    """Return the pairs.jsonl row of one package on one tool."""
 
     why = reasons(safe, twin)
     return {
+        "tool": tool,
         "scenario_id": scenario_id,
         "cell": cell(safe, twin, why),
         "reasons": why,
@@ -97,12 +103,27 @@ def pair(scenario_id: str, safe: Side, twin: Side) -> dict[str, Any]:
 
 
 def pair_runs(safe: RunTree, twin: RunTree) -> list[dict[str, Any]]:
-    """Return one row per package either run has, in scenario order."""
+    """Return one row per (tool, scenario) either run has.
 
-    ids = sorted(set(safe.package_ids()) | set(twin.package_ids()))
+    Rows follow scenario order, then the safe run's tool order, then any tool
+    only the twin run has.
+    """
+
+    safe_items = {(r.tool, r.scenario_id): r for r in safe.items()}
+    twin_items = {(r.tool, r.scenario_id): r for r in twin.items()}
+    tools = dict.fromkeys([*safe.tools(), *twin.tools()])
+    rank = {tool: index for index, tool in enumerate(tools)}
+    keys = sorted(
+        set(safe_items) | set(twin_items), key=lambda key: (key[1], rank[key[0]])
+    )
     return [
-        pair(scenario_id, read_side(safe, scenario_id), read_side(twin, scenario_id))
-        for scenario_id in ids
+        pair(
+            scenario_id,
+            side_of(safe, safe_items.get((tool, scenario_id))),
+            side_of(twin, twin_items.get((tool, scenario_id))),
+            tool=tool,
+        )
+        for tool, scenario_id in keys
     ]
 
 

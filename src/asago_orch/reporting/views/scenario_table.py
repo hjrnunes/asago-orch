@@ -8,7 +8,10 @@ to ``#<SCN>``, the anchor the scenario trace owns.
 
 Filters cover the kind, the authoring outcome, the tools and the result
 columns. The kit's filter matches a facet value exactly, so a scenario several
-tools prepared has one value for the whole set (``garak+midojo``).
+tools prepared has one value for the whole set (``garak+midojo``). The result
+columns hold one word per scenario: what every tool that ran it found, or that
+the tools disagree, sent different input or differ (``outcomes``); the trace
+holds each tool's own result.
 """
 
 from __future__ import annotations
@@ -23,14 +26,14 @@ from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Scenario
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults, ScenarioResult
-from asago_orch.reporting.views.backbone import (
-    KINDS,
-    NOT_RUN,
-    OUTCOMES,
-    tool_name,
-    worst_outcome,
-)
+from asago_orch.reporting.views.backbone import KINDS, tool_name, twin_cell_of
 from asago_orch.reporting.views.funnels import NO_AUTHORING_RECORD
+from asago_orch.reporting.views.outcomes import (
+    NOT_RUN,
+    TOOL_OUTCOMES,
+    outcome_words,
+    scenario_outcome,
+)
 
 TABLE_ID = "scenario-table"
 NONE = "none"
@@ -156,13 +159,17 @@ def _tool_label(facet: str) -> str:
 
 
 def _outcome(row: ScenarioResult | None) -> tuple[str, str, str]:
-    """Return a result row's facet value, badge status and text."""
+    """Return a scenario's facet value, badge status and text."""
 
-    outcome = worst_outcome(row)
+    outcome = scenario_outcome(row)
     if outcome in NOT_RUN:
-        return "not_run", "skip", "Not run"
-    status, text = OUTCOMES.get(outcome or "", ("unknown", outcome or ""))
+        return "not_run", *outcome_words(None)
+    status, text = outcome_words(outcome)
     return outcome or "unknown", status, text or "Unknown"
+
+
+def _twin_words(cell: str) -> tuple[str, str]:
+    return TWIN_CELLS.get(cell) or TOOL_OUTCOMES.get(cell) or ("unknown", cell)
 
 
 @dataclass(frozen=True)
@@ -209,17 +216,16 @@ def _row(context: _Context, scenario: Scenario) -> Row:
         facets["execution"] = facet
         cells.append(kit.badge(status, text))
         if results.twin is not None:
-            pair = results.twin.get(sid)
-            facets["twin"] = pair.cell if pair is not None else NONE
-            cells.append(_twin_cell(pair.cell if pair is not None else None))
+            cell = twin_cell_of(results, sid)
+            facets["twin"] = cell if cell is not None else NONE
+            cells.append(_twin_cell(cell))
     return Row(cells, id=f"{ROW_PREFIX}{sid}" if anchored else None, facets=facets)
 
 
 def _twin_cell(cell: str | None) -> Markup:
     if cell is None:
         return _muted("Not paired")
-    status, text = TWIN_CELLS.get(cell, ("unknown", cell))
-    return kit.badge(status, text)
+    return kit.badge(*_twin_words(cell))
 
 
 def _columns(backbone: Backbone, results: RunResults | None) -> list[Column]:
@@ -270,12 +276,12 @@ def _filters(
 
 def _outcome_label(facet: str) -> str:
     if facet == "not_run":
-        return "Not run"
-    return OUTCOMES.get(facet, ("unknown", facet))[1] or facet
+        return outcome_words(None)[1]
+    return outcome_words(facet)[1] or facet
 
 
 def _twin_label(facet: str) -> str:
-    return "Not paired" if facet == NONE else TWIN_CELLS.get(facet, ("", facet))[1]
+    return "Not paired" if facet == NONE else _twin_words(facet)[1]
 
 
 def scenario_table(backbone: Backbone, results: RunResults | None) -> Markup:

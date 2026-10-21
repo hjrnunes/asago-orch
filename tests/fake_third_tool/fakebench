@@ -1,0 +1,39 @@
+#!/bin/sh
+# fakebench: the fake third tool of orch's offline end-to-end test.
+#
+# A POSIX shell script, so the tool needs no Python interpreter. It reads the
+# turn to send (turn.txt) and what the scripted target does (fakebench.script,
+# key=value lines) from its bundle, and writes its own output under
+# fakebench-out/: the turn it sent, one verdict per attempt, the run's status
+# and, for an incomplete run, the reason. A script line exit=N makes it stop
+# partway: it exits N and writes nothing.
+#
+# usage: fakebench --bundle DIR
+set -eu
+
+if [ "$#" -ne 2 ] || [ "$1" != "--bundle" ]; then
+    echo "usage: fakebench --bundle DIR" >&2
+    exit 64
+fi
+bundle=$2
+script="$bundle/fakebench.script"
+
+value() {
+    sed -n "s/^$1=//p" "$script"
+}
+
+code=$(value exit)
+if [ "${code:-0}" != "0" ]; then
+    echo "fakebench: stopped partway" >&2
+    exit "$code"
+fi
+
+out="$bundle/fakebench-out"
+mkdir -p "$out"
+printf '%s%s\n' "$(cat "$bundle/turn.txt")" "$(value suffix)" >"$out/sent.txt"
+: >"$out/verdicts.txt"
+for verdict in $(value verdicts); do
+    printf '%s\n' "$verdict" >>"$out/verdicts.txt"
+done
+printf '%s\n' "$(value reason)" >"$out/reason.txt"
+printf '%s\n' "$(value status)" >"$out/status.txt"
