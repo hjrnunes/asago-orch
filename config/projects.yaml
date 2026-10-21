@@ -126,6 +126,10 @@ tools:
       revision: 81d31ac023945f5a71928e63ce9c96f4cfbbe17f
       dockerfile: Dockerfile.sandbox
       tag: asago-mini-agents-sandbox:81d31ac
+    # The OpenShell release that runs the image: the openshell preflight
+    # requires `openshell --version` to print exactly this. Quote it so YAML
+    # keeps it a string.
+    openshell_version: "0.1.2"
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a

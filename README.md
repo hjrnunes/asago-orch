@@ -207,7 +207,10 @@ candidate tag, smoke-checks it offline (a non-root user and `import
 mini_agents`), gives it the pinned tag only when that passes, and records the
 build in
 `.runtime/midojo/image.json` and `.runtime/midojo/versions.txt`. Doctor warns
-while that record does not match the pin, and never runs docker.
+while that record does not match the pin. It also runs the read-only
+OpenShell preflight (gateway connected, `tools.midojo.openshell_version`,
+telemetry off in the running gateway, the tag's image ID against the record;
+see `docs/qualification.md`) and only warns when a check fails.
 
 ## Commands
 
