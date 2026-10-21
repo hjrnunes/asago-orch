@@ -10,7 +10,7 @@ from test_tool_selection import ADAPT_STAGE, BASE, _load
 
 from asago_orch.doctor import check_tool
 
-REVISION = "bddb79bc5a859aec4a520e8ce3342e39096601d2"
+REVISION = "082bb496a453e3aad76054371898fe061af1ab2a"
 
 MIDOJO = f"""tools:
   garak:
