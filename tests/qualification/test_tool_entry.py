@@ -196,7 +196,9 @@ def test_an_unknown_tool_has_no_entry() -> None:
         entry_for("nosuch")
 
 
-def test_a_registered_factory_builds_an_entry_from_a_context(tmp_path: Path) -> None:
+def test_a_registered_factory_builds_an_entry_from_a_context(
+    isolated_registry: None, tmp_path: Path
+) -> None:
     seen: list[tool_entry.EntryContext] = []
 
     def factory(context: tool_entry.EntryContext) -> ToolEntry:
@@ -220,7 +222,7 @@ def test_a_registered_factory_builds_an_entry_from_a_context(tmp_path: Path) -> 
     assert replace(context, template=tmp_path).template == tmp_path
 
 
-def test_a_tool_registers_once(tmp_path: Path) -> None:
+def test_a_tool_registers_once(isolated_registry: None, tmp_path: Path) -> None:
     register_entry("registered-once", lambda context: _Entry())
 
     with pytest.raises(ValueError, match="registered-once"):
