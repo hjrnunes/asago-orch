@@ -54,32 +54,42 @@ default_tools`). The selection lands in `run.json` `tools`. Each tool's
 vectors (see [Qualification](qualification.md)).
 
 `execute` is an in-process runner that invokes the orch
-`asago_orch.qualification.run_fresh_package_live` module once per author
-package, in directory-name order. A package is an author output directory that
-contains `manifest.json`; unresolved scenarios leave only failure evidence and
-are not executed. Each invocation receives the package, the selected target
-id, a new run directory `stages/execute/output/<SCN-ID>/`, the model profile
-and producer-owned profiles file, the target checkout and interpreter, the
-pinned Garak checkout and interpreter, and the Garak revision. It runs with the
-orch interpreter and checkout as its working directory, with a per-item
-timeout. A run selected with `--config` passes that file to each invocation, so
+`asago_orch.qualification.run_fresh_package_live` module once per (tool, author
+package) item: package by package in directory-name order, each package's tools
+in selection order. A package is an author output directory that contains
+`manifest.json`; unresolved scenarios leave only failure evidence and are not
+executed. Before the first item it writes `stages/execute/output/manifest.json`
+(`asago-orch-execute-manifest-v1`), which lists every (tool, scenario) item and
+its plan, so an interrupted stage still names the items it did not reach. Each
+invocation receives the package, the selected target id, a new run directory
+`stages/execute/output/<tool>/<SCN-ID>/`, the model profile and producer-owned
+profiles file, the target checkout and interpreter, the tool id, its pinned
+checkout and revision, and its interpreter when the tool names one. It runs
+with the orch interpreter and checkout as its working directory, with a
+per-item timeout. A run selected with `--config` passes that file to each invocation, so
 the launcher resolves the adapter, its revision, the tool pin, and the target's
 read-only operations from the same configuration that `adapt` used; a run on
 the default configuration passes nothing and the launcher loads the default,
 overlay included. The launcher owns preflight, the gateway and target
-lifecycle, Garak generation, detection, and `receipt.json`; the hub starts no
-service for this stage.
+lifecycle, the tool's generation, detection, and `receipt.json`; the hub starts
+no service for this stage.
 
-A package counts as executed when it produced a readable `receipt.json`,
-whatever its detector outcome. The item record adds the receipt's execution status,
-detector outcome, judge verdict or reason, each Garak detector's outcome
-(`detector_outcomes`), the package digest, and the receipt SHA-256; missing receipt fields are `null`. A package without a
-receipt is an item failure that records the preflight rejection reason when
-`preflight.json` exists. The stage runs every package, writes `summary.json`
-with per-item records and counts by execution status and detector outcome. If
-any package has no receipt, it records `failure.kind=item_failures`; the stage
-is `partial` when at least one package executed and `failed` when none did.
-Zero packages is a success with an empty summary.
+An item counts as executed when it produced a readable `receipt.json`,
+whatever its detector outcome. The item record (`id` `<tool>/<SCN-ID>`, `tool`)
+adds the receipt's execution status, detector outcome, judge verdict or reason,
+each detector's outcome (`detector_outcomes`), the package digest, and the
+receipt SHA-256; missing receipt fields are `null`. An item without a receipt
+is an item failure that records the preflight rejection reason when
+`preflight.json` exists. The stage runs every item and writes `summary.json`
+(`asago-orch-execute-summary-v2`) with the per-item records, `counts`
+(`packages`, then `items` and the other counts of items) and `counts_by_tool`,
+then `comparison.json`, which compares the tools' verdicts per scenario. If
+any item failed, it records `failure.kind=item_failures`; the stage is
+`partial` when at least one item executed and `failed` when none did. Zero
+packages is a success with an empty summary. An execute output without
+`manifest.json` is the old layout, one tool per run and one directory per
+scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualification.md`,
+"Execute output", describes both layouts, the summary, and the comparison.
 
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
@@ -90,10 +100,10 @@ a capability gap becomes an `execute` item `{id, tool, kind: capability_gap,
 executed: false, gap}`: no launcher runs, no service starts, and no run
 directory exists for it. A package with neither a template nor a gap record
 (its adapt item failed) is an item failure that names the missing template.
-`summary.json` (v2) adds `counts.capability_gap`, `tools` and
-`counts_by_tool`; a gap is neither executed nor failed. A configuration whose
-`execute` does not read `adapt` keeps the launcher compile and the earlier
-summary.
+`summary.json` counts gaps in `counts.capability_gap` and in each tool's
+`counts_by_tool` entry; a gap is neither executed nor failed. A configuration whose
+`execute` does not read `adapt` keeps the launcher compile and runs its one
+selected tool.
 
 After the launcher returns, execute projects `receipt.json`
 (`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
@@ -591,6 +601,13 @@ The pages show every tool and how the tools compare, and pick no winner:
   tools disagreed on reads only "The tools disagreed", linked to its trace in
   `engineering.html`; one whose tools sent different input or otherwise
   differ shows each tool's result under its name.
+
+A single-tool run's pages read per-tool results too, which changes two things
+from earlier reports: the validation summary's "did not run to completion"
+note counts the tool's `failed` and `not_executed` items as well as its
+executed packages with no verdict, and a scenario the tool refused shows
+"Capability gap" with the adapter's reason instead of "This scenario was not
+run".
 
 `asago-orch run` writes `runs/<run-id>/report/` (`summary.html`,
 `engineering.html`, `results.json`) as the last step of creating the run, after

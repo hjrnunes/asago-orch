@@ -20,7 +20,7 @@
 | Architecture | `docs/orchestration-design.md` |
 | Discover, execute, or probe tooling | `docs/qualification.md` |
 | Recovery, loss stages, leakage | `docs/scoring.md` |
-| Diagnosing a run | `runs/<id>/stages/<stage>/stage.json`, then `author/output/<SCN>.failure-evidence.json` (`terminal`), `execute/output/<SCN>/receipt.json`, `score/output/score.md` |
+| Diagnosing a run | `runs/<id>/stages/<stage>/stage.json`, then `author/output/<SCN>.failure-evidence.json` (`terminal`), `execute/output/comparison.json` (each tool's outcome and reason per scenario), `execute/output/<tool>/<SCN>/execution-receipt.json` (old runs without `execute/output/manifest.json`: `execute/output/<SCN>/`), `score/output/score.md` |
 | Current work and open decisions | the newest `docs/history/*-handoff.md` |
 | Past decisions | `docs/history/` when a task asks about history |
 
