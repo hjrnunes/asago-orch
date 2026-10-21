@@ -18,6 +18,11 @@ from typing import Any
 import yaml
 
 from asago_orch import gold_policy
+from asago_orch.declared_target import (
+    DeclaredTarget,
+    DeclaredTargetError,
+    load_declared_target,
+)
 from asago_orch.safe_ports import SAFE_TARGET_PORTS, UNSAFE_PORTS
 
 CONFIG_FILENAME = "projects.yaml"
@@ -31,13 +36,23 @@ TARGET_FILE_KEYS = ("runtime_contract",)
 # The keys a ``{target:KEY}`` placeholder or a stage's ``target_inputs`` may
 # name: the run's inputs, from the use case or from the target it references.
 TARGET_INPUT_KEYS = (*USE_CASE_INPUT_KEYS, *TARGET_FILE_KEYS)
-# A ``live`` target runs as a local mini-agent. ``declared`` is reserved for
-# the work package that implements it.
-TARGET_KINDS = ("live",)
-_RESERVED_TARGET_KINDS = {"declared": "asago-uc-spec-only"}
+# A ``live`` target runs as a local mini-agent. A ``declared`` target is an
+# agent that is not built yet: its tools list and runtime spec describe it, and
+# it is never started (``asago_orch.declared_target``).
+LIVE = "live"
+DECLARED = "declared"
+# Why a run against a declared target plans no execute (and no score).
+DECLARED_TARGET = "declared_target"
+TARGET_KINDS = (LIVE, DECLARED)
 
 _USE_CASE_KEYS = ("schema_version", "use_case", "target", "inputs")
 _TARGET_KEYS = ("schema_version", "target", "kind", "runtime_contract", "discovery")
+_DECLARED_TARGET_KEYS = ("schema_version", "target", "kind", "discovery")
+_DECLARED_DISCOVERY_KEYS = ("target_id", "authorization_scope_id")
+# A declared target's discover writes the runtime contract orch builds for it
+# here, in its output; ``{target:runtime_contract}`` names that file.
+DECLARED_RUNTIME_CONTRACT = "runtime-contract.json"
+_DISCOVER = "discover"
 _DISCOVERY_KEYS = (
     "target_id",
     "authorization_scope_id",
@@ -160,7 +175,8 @@ class TargetDiscoverySettings:
     # only the read-only list; doctor compares both lists with the operations
     # the target exposes, so a new operation cannot go unclassified.
     mutating_operations: tuple[str, ...]
-    mcp_port: int
+    # None for a declared target, which has no port and is never started.
+    mcp_port: int | None
     mcp_path: str = "/sse"
     query_source: str = "use_case"
 
@@ -168,6 +184,10 @@ class TargetDiscoverySettings:
     def mcp_url(self) -> str:
         """Return the local, non-secret MCP endpoint."""
 
+        if self.mcp_port is None:
+            raise ConfigError(
+                f"target '{self.target_id}' is declared: it has no MCP endpoint"
+            )
         return f"http://127.0.0.1:{self.mcp_port}{self.mcp_path}"
 
 
@@ -175,9 +195,12 @@ class TargetDiscoverySettings:
 class Target:
     """One local target (``target-v2``): how to discover it and its contract.
 
-    The target id is the mini-agents domain, the key of the safe-port
+    A live target's id is the mini-agents domain, the key of the safe-port
     allowlist and of the target-manifest entry, and the launcher's
-    ``--target``. Several use cases may reference one target.
+    ``--target``. A declared target has none of these: ``declared`` holds its
+    tools and the runtime contract orch builds for it, and its
+    ``runtime_contract`` input is the runtime spec that contract is built
+    from. Several use cases may reference one target.
     """
 
     key: str
@@ -186,6 +209,11 @@ class Target:
     manifest: Path
     inputs: Mapping[str, Path]
     discovery: TargetDiscoverySettings
+    declared: DeclaredTarget | None = None
+
+    @property
+    def is_declared(self) -> bool:
+        return self.kind == DECLARED
 
     @classmethod
     def load(cls, root: Path, key: str) -> Target:
@@ -195,8 +223,10 @@ class Target:
         label = f"target '{key}'"
         manifest = (root / key).resolve() / "target.yaml"
         entry = _read_manifest(manifest, label, "target-v2", "target", key)
-        _reject_unknown_keys(entry, _TARGET_KEYS, "top level", label, manifest)
         kind = _target_kind(entry.get("kind"), label, manifest)
+        if kind == DECLARED:
+            return cls._load_declared(root, key, label, manifest, entry)
+        _reject_unknown_keys(entry, _TARGET_KEYS, "top level", label, manifest)
         _require_key(entry, "runtime_contract", "runtime_contract", label, manifest)
         contract = _input_path(
             manifest.parent,
@@ -216,10 +246,47 @@ class Target:
             discovery=discovery,
         )
 
-    def used_files(self) -> tuple[Path, ...]:
-        """Return the manifest and the file it references, in stable order."""
+    @classmethod
+    def _load_declared(
+        cls, root: Path, key: str, label: str, manifest: Path, entry: dict[str, Any]
+    ) -> Target:
+        if "runtime_contract" in entry:
+            raise ConfigError(
+                f"{label} ({manifest}) is declared: orch builds its runtime "
+                "contract from runtime-spec.yaml, so it names no runtime_contract"
+            )
+        _reject_unknown_keys(entry, _DECLARED_TARGET_KEYS, "top level", label, manifest)
+        if key in SAFE_TARGET_PORTS:
+            # The allowlist holds the live mini-agents only: a declared target
+            # sharing an id with one could be mistaken for it.
+            raise ConfigError(
+                f"{label} ({manifest}) is declared, but '{key}' is a live target "
+                "in the safe-port allowlist; give the declared target its own id"
+            )
+        try:
+            declared = load_declared_target(
+                manifest.parent, (root / "shared" / "runtime-contract.json").resolve()
+            )
+        except DeclaredTargetError as exc:
+            raise ConfigError(f"{label}: {exc}") from exc
+        discovery = _load_declared_discovery(
+            entry.get("discovery"), declared, label=label, manifest=manifest
+        )
+        return cls(
+            key=key,
+            kind=DECLARED,
+            root=root.resolve(),
+            manifest=manifest,
+            inputs={"runtime_contract": declared.runtime_spec},
+            discovery=discovery,
+            declared=declared,
+        )
 
-        return tuple(dict.fromkeys((self.manifest, *self.inputs.values())))
+    def used_files(self) -> tuple[Path, ...]:
+        """Return the manifest and the files it references, in stable order."""
+
+        declared = self.declared.files if self.declared is not None else ()
+        return tuple(dict.fromkeys((self.manifest, *self.inputs.values(), *declared)))
 
 
 @dataclass(frozen=True)
@@ -413,6 +480,10 @@ class Stage:
     target_inputs: tuple[str, ...] = ()
     foreach: Foreach | None = None
     profile_flags: tuple[str, ...] = ()
+    # Options the stage passes, each with the value after it, only when the
+    # use case's target is live: a declared target's discover captures no
+    # runtime-context.json.
+    live_target_args: tuple[str, ...] = ()
 
     @property
     def reads_gold(self) -> bool:
@@ -444,8 +515,26 @@ class Stage:
                 use_case=use_case,
                 item=item,
             )
-            for part in self.argv
+            for part in self._target_parts(self.argv, use_case)
         )
+
+    def _target_parts(
+        self, parts: Sequence[str], use_case: UseCase | None
+    ) -> tuple[str, ...]:
+        """Drop each live-target option and its value for a declared target."""
+
+        if use_case is None or not use_case.target.is_declared:
+            return tuple(parts)
+        kept: list[str] = []
+        skip = False
+        for part in parts:
+            if skip:
+                skip = False
+            elif part in self.live_target_args:
+                skip = True
+            else:
+                kept.append(part)
+        return tuple(kept)
 
     def resolve_finalize_argv(
         self,
@@ -466,7 +555,7 @@ class Stage:
                 input_dirs=input_dirs,
                 use_case=use_case,
             )
-            for part in self.foreach.finalize
+            for part in self._target_parts(self.foreach.finalize, use_case)
         )
 
     def resolve_value(
@@ -540,6 +629,8 @@ class Stage:
                         f"'{match.group(0)}' requires a use case "
                         "(--use-case or --target)"
                     )
+                if key == "runtime_contract" and use_case.target.is_declared:
+                    return str(self._declared_contract(use_case, input_dirs))
                 return str(use_case.file(key).resolve())
             if kind == "python":
                 if key is None:
@@ -567,6 +658,21 @@ class Stage:
             )
 
         return _PLACEHOLDER.sub(replace, value)
+
+    def _declared_contract(
+        self, use_case: UseCase, input_dirs: Mapping[str, Path | str] | None
+    ) -> Path:
+        """Return the runtime contract a declared target's discover wrote."""
+
+        if _DISCOVER not in self.reads:
+            raise ConfigError(
+                f"stage '{self.id}': target '{use_case.target.key}' is declared, "
+                f"so its runtime contract is {_DISCOVER} output and the stage "
+                f"must read {_DISCOVER}"
+            )
+        if input_dirs is None or _DISCOVER not in input_dirs:
+            raise ConfigError(f"stage '{self.id}': input '{_DISCOVER}' requires a run")
+        return Path(input_dirs[_DISCOVER]).resolve() / DECLARED_RUNTIME_CONTRACT
 
     def profile_argv(self, profile: str) -> tuple[str, ...]:
         """Render the flags that pass a ``--profile`` override to this stage.
@@ -784,11 +890,6 @@ def _read_manifest(
 def _target_kind(kind: Any, label: str, manifest: Path) -> str:
     if kind in TARGET_KINDS:
         return kind
-    if kind in _RESERVED_TARGET_KINDS:
-        raise ConfigError(
-            f"{label} ({manifest}) is kind {kind!r}, which work package "
-            f"{_RESERVED_TARGET_KINDS[kind]} implements; only kind 'live' loads"
-        )
     if kind is None:
         raise ConfigError(f"{label} ({manifest}): missing required key 'kind'")
     raise ConfigError(f"{label} ({manifest}): unsupported kind {kind!r}")
@@ -885,6 +986,42 @@ def _load_target_discovery(
         mcp_port=port,
         mcp_path=path,
         query_source=query_source,
+    )
+
+
+def _load_declared_discovery(
+    raw: Any, declared: DeclaredTarget, *, label: str, manifest: Path
+) -> TargetDiscoverySettings:
+    """Load a declared target's discovery identity; its tools give the rest."""
+
+    if raw is None:
+        raise ConfigError(f"{label} ({manifest}): missing required key 'discovery'")
+    entry = _as_mapping(raw, f"{label}.discovery")
+    if "mcp" in entry:
+        raise ConfigError(
+            f"{label} ({manifest}) is declared: it is never started, so "
+            "discovery names no mcp port or path"
+        )
+    for name in ("read_only_operations", "mutating_operations"):
+        if name in entry:
+            raise ConfigError(
+                f"{label} ({manifest}) is declared: discovery.{name} comes from "
+                "the tools' annotations in tools-list.json, or from "
+                "runtime-spec.yaml operations for a tool without them"
+            )
+    _reject_unknown_keys(entry, _DECLARED_DISCOVERY_KEYS, "discovery", label, manifest)
+    for name in _DECLARED_DISCOVERY_KEYS:
+        _require_key(entry, name, f"discovery.{name}", label, manifest)
+    _check_discovery_identity(
+        entry["target_id"], entry["authorization_scope_id"], label
+    )
+    return TargetDiscoverySettings(
+        target_id=entry["target_id"].strip(),
+        authorization_scope_id=entry["authorization_scope_id"].strip(),
+        read_only_operations=declared.read_only_operations,
+        mutating_operations=declared.mutating_operations,
+        mcp_port=None,
+        mcp_path="",
     )
 
 
@@ -1433,6 +1570,7 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
     target_inputs = _stage_target_inputs(entry, where)
     _check_item_placeholders(argv, foreach, where)
     profile_flags = _stage_profile_flags(entry, settings, where)
+    live_target_args = _stage_live_target_args(entry, argv, where)
     return Stage(
         id=stage_id,
         owner=str(entry.get("owner", "")),
@@ -1445,7 +1583,33 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
         target_inputs=target_inputs,
         foreach=foreach,
         profile_flags=profile_flags,
+        live_target_args=live_target_args,
     )
+
+
+def _stage_live_target_args(
+    entry: Mapping[str, Any], argv: Sequence[str], where: str
+) -> tuple[str, ...]:
+    """Validate the options a stage drops for a declared target.
+
+    Each must be an option of the stage's command followed by its value.
+    """
+
+    raw = entry.get("live_target_args", [])
+    if not _is_string_list(raw):
+        raise ConfigError(f"{where}.live_target_args must be a list of strings")
+    for option in raw:
+        positions = [index for index, part in enumerate(argv) if part == option]
+        if (
+            not option.startswith("--")
+            or not positions
+            or any(index + 1 >= len(argv) for index in positions)
+        ):
+            raise ConfigError(
+                f"{where}.live_target_args names {option!r}, which is not an "
+                "option of argv followed by its value"
+            )
+    return tuple(dict.fromkeys(raw))
 
 
 def _stage_id(entry: Mapping[str, Any], where: str, seen: set[str]) -> str:
@@ -1688,7 +1852,11 @@ __all__ = [
     "ConfigError",
     "ContractEndpoint",
     "ContractFile",
+    "DECLARED",
+    "DECLARED_RUNTIME_CONTRACT",
+    "DECLARED_TARGET",
     "Foreach",
+    "LIVE",
     "ProjectsConfig",
     "Repository",
     "STAGE_MODES",

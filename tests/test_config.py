@@ -610,19 +610,20 @@ def test_a_use_case_manifest_must_name_its_own_id(tmp_path: Path) -> None:
         _load_use_case(tmp_path, _use_case_document(use_case="other"))
 
 
-def test_a_declared_target_is_reserved_for_a_later_package(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError) as error:
+def test_a_live_target_document_does_not_load_as_declared(tmp_path: Path) -> None:
+    # Declared targets have their own tests (test_declared_target.py); a live
+    # target's runtime_contract file is not one of their files.
+    with pytest.raises(ConfigError, match="is declared: orch builds its runtime"):
         _load_bundle(tmp_path, _bundle_document(kind="declared"))
-
-    assert "kind 'declared'" in str(error.value)
-    assert "asago-uc-spec-only" in str(error.value)
 
 
 @pytest.mark.parametrize(
     ("kind", "message"),
     [(None, "missing required key 'kind'"), ("remote", "unsupported kind 'remote'")],
 )
-def test_a_target_must_be_live(tmp_path: Path, kind: Any, message: str) -> None:
+def test_a_target_must_be_live_or_declared(
+    tmp_path: Path, kind: Any, message: str
+) -> None:
     document = _bundle_document()
     if kind is None:
         del document["kind"]
