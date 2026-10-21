@@ -460,6 +460,51 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         ),
         "so it names no runtime_contract",
     ),
+    "discovery that is not a mapping": (
+        "target.yaml",
+        lambda data: _edit_target(data, lambda target: target.update(discovery=["x"])),
+        "): discovery must be a mapping",
+    ),
+    "blank target id": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data, lambda target: target["discovery"].update(target_id="  ")
+        ),
+        "discovery.target_id must be a non-empty string",
+    ),
+    "scope that is not text": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data, lambda target: target["discovery"].update(authorization_scope_id=7)
+        ),
+        "discovery.authorization_scope_id must be a non-empty string",
+    ),
+    "target.yaml that is not YAML": (
+        "target.yaml",
+        lambda data: (data / "targets" / DECLARED / "target.yaml").write_text(
+            "kind: [declared\n", encoding="utf-8"
+        ),
+        "manifest is invalid",
+    ),
+    "target.yaml that is not a mapping": (
+        "target.yaml",
+        lambda data: (data / "targets" / DECLARED / "target.yaml").write_text(
+            "- declared\n", encoding="utf-8"
+        ),
+        "target.yaml) must be a mapping",
+    ),
+    "target.yaml of another schema": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data, lambda target: target.update(schema_version="target-v1")
+        ),
+        "has unsupported schema_version: 'target-v1' (expected 'target-v2')",
+    ),
+    "target.yaml naming another id": (
+        "target.yaml",
+        lambda data: _edit_target(data, lambda target: target.update(target="other")),
+        "manifest target does not match its id",
+    ),
     "target without a discovery scope": (
         "target.yaml",
         lambda data: _edit_target(
@@ -483,7 +528,7 @@ def test_a_malformed_declared_target_fails_at_load_naming_file_and_problem(
 
     message = str(error.value)
     assert message.startswith(f"use case '{DECLARED}': target '{DECLARED}'")
-    assert name in message
+    assert str((data / "targets" / DECLARED).resolve() / name) in message
     assert problem in message
 
 
