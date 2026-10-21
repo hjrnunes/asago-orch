@@ -371,6 +371,50 @@ def _two_tool_run(runs: Path) -> Path:
     return run_dir
 
 
+def test_both_reading_paths_list_every_tool_of_the_execute_stage(
+    runs: Path,
+) -> None:
+    # SCN-005 was authored but has no execute item for either tool.
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", condition=_condition("A.id"))
+    run.package("SCN-005", condition=_condition("E.id"))
+    run_dir = run.finish()
+    _to_tool_layout(run_dir, {"SCN-001": {"garak": "detected"}})
+    not_run = {
+        "status": "not_executed",
+        "model_attempt": "not_executed",
+        "execution_status": None,
+        "attempt_count": 0,
+        "detector_outcomes": {},
+        "judge": None,
+        "receipt_sha256": None,
+    }
+
+    # Without evaluate v2: from the result records.
+    from_records = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
+    # With evaluate v2: from its rows, which list every tool.
+    _write_evaluate_v2(
+        run,
+        {"garak": {**not_run, "violation_class": None}, "midojo": not_run},
+        "no_verdict",
+    )
+    from_evaluate = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
+
+    for rows in (from_records, from_evaluate):
+        unexecuted = rows["SCN-005"]
+        assert list(unexecuted["executions"]) == list(TOOLS)
+        assert {
+            tool: (execution["status"], execution["model_attempt"])
+            for tool, execution in unexecuted["executions"].items()
+        } == dict.fromkeys(TOOLS, ("not_executed", "not_executed"))
+        assert unexecuted["comparison"] == "no_verdict"
+        assert unexecuted["executions"]["midojo"]["receipt_path"] is None
+        assert scenario_class(unexecuted) == "inconclusive"
+    assert set(from_records["SCN-005"]["executions"]["garak"]) == set(
+        from_evaluate["SCN-005"]["executions"]["garak"]
+    )
+
+
 def test_a_disagreement_lands_in_tools_disagree(
     runs: Path, taxonomy: Path, tmp_path: Path
 ) -> None:

@@ -779,11 +779,13 @@ tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
 `asago-orch-evaluate-v2`; such a document that breaks its schema is an error.
 For a v1 document, or a run without one, they come from the per-tool result
 records of the run's execute output (either layout) and its comparison, which
-is what evaluate v2 records. An entry holds `status`, `reason` (a capability
-gap's or a failure's), `attempt_count`, `execution_status`, `model_attempt`
-(the first attempt's verdict), `detector_outcomes`, `judge`, `receipt_sha256`,
-`violation_class`, and the receipt and capture paths, which always come from
-the execute stage's item for that tool. `violation_class` follows the rule in
+is what evaluate v2 records. From either source, every tool of the execute
+stage appears for every package, in the stage's tool order, as `not_executed`
+when it has no result for the package. An entry holds `status`, `reason` (a
+capability gap's or a failure's), `attempt_count`, `execution_status`,
+`model_attempt` (the first attempt's verdict), `detector_outcomes`, `judge`,
+`receipt_sha256`, `violation_class`, and the receipt and capture paths, which
+always come from the execute stage's item for that tool. `violation_class` follows the rule in
 [Violation class](#violation-class), read from each tool's receipt, so it
 exists for runs scored before the class existed. Every other field comes from
 the generate and author outputs, which never receive gold input.
