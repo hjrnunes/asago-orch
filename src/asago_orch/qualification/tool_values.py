@@ -6,8 +6,12 @@ they were when only Garak ran: ``gateway_url``, ``mcp_url``, ``allowed_tools``,
 ``model``, ``messages``, ``user_turn_<n>``, ``judge_url``, ``judge_model``,
 ``judge_runtime_facts``, and ``judge_turns``. A key beyond them is supplied
 only when ``requires`` names it, and orch refuses a ``requires`` key outside
-the catalog before the tool starts. The only such key today is
-``service_port``, a free loopback port outside the ports the run already uses.
+the catalog before the tool starts. Such keys are ``service_port``, a free
+loopback port outside the ports the run already uses, and the sandbox keys of
+an item whose tool runs the target in OpenShell: ``image_id``,
+``relay_port``, ``relay_url``, ``instructions``, ``gateway`` and
+``agent_timeout``. Such an item writes ``gateway_url`` and ``mcp_url`` as
+null: orch starts no gateway and no MCP proxy for it.
 """
 
 from __future__ import annotations
@@ -28,6 +32,15 @@ BASE_KEYS = (
     "messages",
     "model",
 )
+# The values of an item whose tool runs the target in an OpenShell sandbox.
+SANDBOX_KEYS = (
+    "agent_timeout",
+    "gateway",
+    "image_id",
+    "instructions",
+    "relay_port",
+    "relay_url",
+)
 EXTRA_KEYS = ("service_port",)
 _USER_TURN = re.compile(r"user_turn_[1-9][0-9]*")
 
@@ -42,12 +55,13 @@ class ValuesContext:
 
     ``service_port`` reserves a free loopback port when called; it is called
     only for a template that requires the key, and is None where the caller
-    has no port to offer.
+    has no port to offer. ``sandbox`` holds the ``SANDBOX_KEYS`` values of an
+    item whose tool runs the target in OpenShell; None for any other item.
     """
 
     stimulus: Mapping[str, Any]
-    gateway_url: str
-    mcp_url: str
+    gateway_url: str | None
+    mcp_url: str | None
     allowed_tools: list[str]
     model: str
     judge_url: str
@@ -55,13 +69,14 @@ class ValuesContext:
     judge_runtime_facts: Mapping[str, Any]
     judge_turns: str
     service_port: Callable[[], int] | None = None
+    sandbox: Mapping[str, Any] | None = None
 
 
 def adapter_values(
     stimulus: Mapping[str, Any],
     *,
-    gateway_url: str,
-    mcp_url: str,
+    gateway_url: str | None,
+    mcp_url: str | None,
     allowed_tools: list[str],
     model: str,
     judge_url: str,
@@ -108,6 +123,7 @@ def check_requires(requires: Iterable[str]) -> None:
         for key in requires
         if key not in BASE_KEYS
         and key not in EXTRA_KEYS
+        and key not in SANDBOX_KEYS
         and not _USER_TURN.fullmatch(key)
     )
     if unknown:
@@ -142,6 +158,12 @@ def values_for(requires: Iterable[str], context: ValuesContext) -> dict[str, Any
         if context.service_port is None:
             raise UnsupportedValues("service_port: this run has no port to offer")
         values["service_port"] = context.service_port()
+    for key in SANDBOX_KEYS:
+        if key not in required:
+            continue
+        if context.sandbox is None or key not in context.sandbox:
+            raise UnsupportedValues(f"{key}: this item runs no OpenShell sandbox")
+        values[key] = context.sandbox[key]
     missing = sorted(key for key in required if key not in values)
     if missing:
         raise UnsupportedValues(
@@ -153,6 +175,7 @@ def values_for(requires: Iterable[str], context: ValuesContext) -> dict[str, Any
 __all__ = [
     "BASE_KEYS",
     "EXTRA_KEYS",
+    "SANDBOX_KEYS",
     "UnsupportedValues",
     "ValuesContext",
     "adapter_values",

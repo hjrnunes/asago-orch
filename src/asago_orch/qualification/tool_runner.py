@@ -10,6 +10,15 @@ started.
 Each phase writes ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and
 ``<stem>-status.json`` (``{argv, returncode, timeout_seconds}``) beside the
 bundle; ``stem`` is ``Phase.capture_stem``.
+
+A ``run`` phase with ``process_group`` starts in a session of its own. When it
+exits or times out, the runner signals the whole group (SIGTERM, then SIGKILL
+after ``STOP_GRACE_SECONDS``) and waits until no live process of it is left,
+so a child the phase started cannot keep running or writing its captures
+after ``run_tool`` returns. The session leader is reaped only after that: its
+unreaped exit keeps the group's ID from being reused, so the signals never
+reach an unrelated group. A group still alive after the SIGKILL grace raises
+``RunGroupAlive``; the phase's captures are then not settled.
 """
 
 from __future__ import annotations
@@ -36,6 +45,26 @@ from .tool_entry import (
 
 STOP_GRACE_SECONDS = 5.0
 POLL_SECONDS = 0.05
+# The reason of a ``run`` phase whose process group outlived the SIGKILL grace.
+RUN_GROUP_ALIVE = "run_group_alive"
+PS_TIMEOUT_SECONDS = 5.0
+# The least time one ``ps`` probe gets, even past the grace's deadline.
+PS_MIN_TIMEOUT_SECONDS = 0.5
+
+
+class RunGroupAlive(RuntimeError):
+    """A ``run`` phase's process group could not be confirmed gone."""
+
+    reason = RUN_GROUP_ALIVE
+
+    def __init__(self, pgid: int) -> None:
+        super().__init__(
+            f"process group {pgid} still had a live process "
+            f"{STOP_GRACE_SECONDS:g}s after SIGKILL"
+        )
+        self.pgid = pgid
+
+
 PROBE_TIMEOUT_SECONDS = 1.0
 
 
@@ -130,6 +159,8 @@ def _start(
 
 
 def _run(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
+    if phase.process_group:
+        return _run_group(phase, work, environment)
     with (
         _capture(phase, work, "stdout.bin").open("wb") as out,
         _capture(phase, work, "stderr.bin").open("wb") as err,
@@ -147,6 +178,142 @@ def _run(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
         except subprocess.TimeoutExpired:
             return -1
     return completed.returncode
+
+
+def _run_group(phase: Phase, work: Path, environment: Mapping[str, str]) -> int:
+    """Run the phase in its own session; stop its whole group before returning.
+
+    The leader's exit is observed without reaping it, the group is stopped,
+    and only then is the leader reaped. Raises ``RunGroupAlive`` when a live
+    process of the group outlives the SIGKILL grace.
+    """
+
+    process = _start(phase, work, environment)
+    exited = False
+    try:
+        exited = _await_exit(process.pid, phase.timeout_s)
+    finally:
+        try:
+            _end_group(process.pid)
+        except RunGroupAlive:
+            # Reap only a leader that has exited: waiting on a live one (stuck
+            # in uninterruptible I/O, say) would block, and the failure must
+            # reach the caller now. A live leader stays unreaped.
+            if _has_exited(process.pid):
+                process.wait()
+            raise
+        # The group is gone, so the leader has exited and reaping it cannot
+        # block. Confirm it anyway: a leader still running is a live group.
+        if not _has_exited(process.pid):
+            raise RunGroupAlive(process.pid)
+        returncode = process.wait()
+    return returncode if exited else -1
+
+
+def _has_exited(pid: int) -> bool:
+    """Say whether ``pid`` has exited, without waiting and without reaping it."""
+
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def _await_exit(pid: int, timeout_s: float) -> bool:
+    """Wait up to ``timeout_s`` for ``pid`` to exit, without reaping it."""
+
+    deadline = time.monotonic() + timeout_s
+    while not _has_exited(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL_SECONDS)
+    return True
+
+
+def _end_group(pgid: int) -> None:
+    """Stop every process of group ``pgid``; return once none is alive.
+
+    The caller keeps the group's leader unreaped, so ``pgid`` names this group
+    alone. Each signal gets ``STOP_GRACE_SECONDS``, and each ``ps`` probe at
+    most the time left of it (``PS_MIN_TIMEOUT_SECONDS`` at least), so this
+    returns or raises about ``STOP_GRACE_SECONDS`` after SIGKILL. Raises
+    ``RunGroupAlive`` when a live process remains then. A leader that is the
+    surviving member is left unreaped: reaping a live process would block until
+    it exits, and the failure must reach the caller now.
+    """
+
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        deadline = time.monotonic() + STOP_GRACE_SECONDS
+        if not _group_alive(pgid, deadline):
+            return
+        _signal_pgid(pgid, sent)
+        while True:
+            if not _group_alive(pgid, deadline):
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(POLL_SECONDS)
+    raise RunGroupAlive(pgid)
+
+
+def _signal_pgid(pgid: int, sent: signal.Signals) -> None:
+    try:
+        os.killpg(pgid, sent)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _group_alive(pgid: int, deadline: float) -> bool:
+    """Return whether group ``pgid`` has a process that is not a zombie.
+
+    A zombie runs no code and writes nothing, so it does not count. The
+    group's own leader stays a zombie until the runner reaps it, and on macOS
+    ``killpg(pgid, 0)`` cannot tell a group of zombies from a live one (it
+    fails with EPERM), so the check reads each process's ID, group and state
+    from ``ps`` instead, waiting at most until ``deadline``. Whatever ``ps``
+    cannot settle counts as alive, so the runner never reports a group gone
+    that it did not see go: see ``group_members``.
+    """
+
+    timeout = max(PS_MIN_TIMEOUT_SECONDS, deadline - time.monotonic())
+    try:
+        listed = subprocess.run(
+            ["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="],
+            capture_output=True,
+            text=True,
+            timeout=min(timeout, PS_TIMEOUT_SECONDS),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if listed.returncode != 0:
+        return True
+    members = group_members(listed.stdout, pgid)
+    return members is None or any(not stat.startswith("Z") for stat in members)
+
+
+def group_members(listing: str, pgid: int) -> list[str] | None:
+    """Return the states of group ``pgid``'s processes in a ``ps`` listing.
+
+    ``listing`` holds ``pid pgid stat`` lines, as ``ps -A -o pid= -o pgid=
+    -o stat=`` prints them on macOS and Linux. None means the listing cannot
+    settle the question: a line that is not three fields with two integers,
+    or no line for the group's leader (``pid == pgid``). The runner keeps the
+    leader unreaped, so it is listed, as a zombie once it exited; a listing
+    without it, an empty one included (``ps -A`` lists at least itself), is
+    not one the runner can trust to say the group is gone.
+    """
+
+    states: list[str] = []
+    leader = False
+    for line in listing.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) != 3 or not (fields[0].isdigit() and fields[1].isdigit()):
+            return None
+        if int(fields[1]) != pgid:
+            continue
+        states.append(fields[2])
+        leader = leader or int(fields[0]) == pgid
+    return states if leader else None
 
 
 def _wait_ready(
@@ -239,4 +406,10 @@ def _native(entry: ToolEntry, run_phase: Phase) -> dict[str, tuple[str, ...]]:
     }
 
 
-__all__ = ["ToolRun", "run_tool"]
+__all__ = [
+    "RUN_GROUP_ALIVE",
+    "RunGroupAlive",
+    "ToolRun",
+    "group_members",
+    "run_tool",
+]

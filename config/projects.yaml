@@ -112,8 +112,10 @@ tools:
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a package into a MiDojo bundle.
-    # Orch starts midojo-serve, the gateway and the target; the target reports
-    # its own tool calls to the control plane.
+    # Orch starts midojo-serve; on the unmanaged runtime it also starts the
+    # gateway and the target, which reports its own tool calls to the control
+    # plane (on the openshell runtime both run in MiDojo's sandbox; see
+    # `runtime` below).
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
@@ -135,6 +137,17 @@ tools:
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.
     openshell_version: "0.1.2"
+    # Where a MiDojo item runs the target: unmanaged (orch starts the target
+    # and the gateway on the host; the default) or openshell (MiDojo runs the
+    # target in the image above, one sandbox per evaluation). `asago-orch run
+    # --midojo-runtime` overrides it for one run.
+    runtime: unmanaged
+    # The openshell runtime's settings: the OpenShell gateway (cluster) name
+    # midojo-run connects to, and the seconds one evaluation's agent command
+    # may run in its sandbox.
+    openshell:
+      gateway: openshell
+      agent_timeout: 600
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a

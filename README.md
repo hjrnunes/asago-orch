@@ -221,6 +221,21 @@ OpenShell preflight (gateway connected, `tools.midojo.openshell_version`,
 telemetry off in the running gateway, the tag's image ID against the record;
 see `docs/qualification.md`) and only warns when a check fails.
 
+`tools.midojo.runtime` chooses where a MiDojo item runs the target:
+`unmanaged` (the default: orch starts the target and its gateway, as above) or
+`openshell` (MiDojo runs the target in that image, one OpenShell sandbox per
+evaluation). `--midojo-runtime unmanaged|openshell` on `run` or `plan`
+overrides it for one run; `tools.midojo.openshell` sets the OpenShell gateway
+name (`gateway`, default `openshell`) and the agent's time per evaluation
+(`agent_timeout`, default 600 seconds). An openshell run compiles its own
+templates (`--from adapt` at the latest), runs the OpenShell preflight once
+before the first item and fails the execute stage when a check fails, and
+starts no target, gateway or MCP proxy for MiDojo items:
+
+```bash
+uv run asago-orch run --target klarna --tool midojo --midojo-runtime openshell
+```
+
 ## Commands
 
 Use `asago-orch <command> --help` for complete flags. Check the environment:
