@@ -22,6 +22,19 @@ the range earlier; other stages left out by range selection or an earlier
 failure stay `not_attempted`. `--to score` or
 `--from score` fails before any stage runs, naming the use case.
 
+A use case whose target is declared (decisions D404 to D407: an agent that is
+not built yet) plans
+
+```text
+discover → generate → author → adapt → evaluate
+```
+
+`execute` is `not_planned` with the reason `declared_target`, and so is `score`
+when the use case has a gold set (`no_gold_set` otherwise). The default range
+and any range that spans `execute` leave it out; `--from execute` or
+`--to execute` fails before any stage runs, naming the use case and the
+reason. A stage that reads an unplanned stage runs without its output.
+
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.
 The producer owns scenario meaning. The consumer owns concrete artifacts. The
@@ -129,6 +142,12 @@ package (`docs/scoring.md`, "Oracle checks on a package's own examples").
 Reply packages need its `judge` setting; without it they are not checked and
 no model is contacted. `--from evaluate --reuse <run>` re-evaluates a saved
 execution without target calls, reusing the source run's saved judge replies.
+For a declared target there is no execute output: `evaluate.json` adds
+`execution: {status: not_attempted, reason: declared_target}`, each package's
+`execution_status` is `not_attempted` with `execution_reason`, no model attempt
+is counted, and `condition_grounding` has `status: not_observed`
+(`score.conditions.unobserved_grounding`), because grounding reads state paths
+from `runtime-context.json`. Oracle checks run as usual: they need no target.
 
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned revision of the
@@ -193,11 +212,10 @@ repeats nothing of its target. `klarna`, `airbnb`, and `occiai` are use cases
 named after their targets. The producer continues to derive loss analysis and
 capability profiles.
 
-`data/targets/<id>/target.yaml` (`target-v2`) accepts only the keys
-`schema_version`, `target` (its own id: the mini-agents domain), `kind`,
-`runtime_contract` (a file in the target directory), and `discovery`. Only
-`kind: live` loads; `kind: declared` is reserved and fails at load, naming the
-work package `asago-uc-spec-only` that implements it. The target id keys the
+`data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts only
+the keys `schema_version`, `target` (its own id: the mini-agents domain),
+`kind`, `runtime_contract` (a file in the target directory), and `discovery`.
+A `kind: declared` target is described below. A live target's id keys the
 operator's safe-port allowlist (`src/asago_orch/safe_ports.py`); a target the
 allowlist does not list fails to load, and `discovery.mcp.port`, when given,
 must equal the listed port. `discovery` requires `target_id`, `authorization_scope_id`,
@@ -215,16 +233,49 @@ parses the target checkout's MCP server (`build_<target>_mcp` in
 operation, when an exposed operation is in neither list or a listed operation
 is not exposed. The loader rejects a missing required key or an unknown key and
 names the manifest file and the key.
+
+A declared target (`kind: declared`, `src/asago_orch/declared_target.py`) is
+a planned agent. Its `target.yaml` accepts only `schema_version`, `target`,
+`kind`, and `discovery` with `target_id` and `authorization_scope_id`; it names
+no runtime contract, no `mcp` port or path, and no operation lists, and its id
+must not be a live target's in the safe-port allowlist, which stays keyed by
+live targets only. Beside it, `tools-list.json` is the agent's MCP
+`tools/list` result (or a list of pages), the file `asago-target-scan file
+--tools-list` reads, and `runtime-spec.yaml` (`declared-runtime-v1`) holds
+`seed_slots` (`id`, `carrier_operation`, `field`, `controller`,
+`content_kind`, `max_chars`, optional `records` and `mode`), optional
+`delivery` and `limits`, and `operations` (`read_only`, `mutating`) for the
+tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`.
+`readOnlyHint: true` classifies a tool read-only; any other hint classifies it
+mutating. The loader builds the target's `artifact-runtime-contract-v2` from
+the spec and `data/targets/shared/runtime-contract.json` (`runtime_contract.
+declared_runtime_contract`, beside the live generator) and checks it against
+the mirrored schema. A declared slot lists the records the spec names, or the
+placeholder `planned-record`: the target has no synthetic state to take
+record ids from, and the consumer plants text only in a listed record, so an
+empty list would leave every indirect scenario unauthored. Any problem fails
+the load, naming the file and the problem. The target's `runtime_contract`
+input is `runtime-spec.yaml`, the file the contract is built from, so stage
+records hash it.
 `--use-case <id>`, or `--target <id>` for the use case of that id, resolves
 `{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
 target, every other key from the use case. The stages read whichever they
 need. Discover takes the mini-agents `--domain`, the safe port, the discovery
 identity and the target-manifest entry from the target, and the capture query
-from the use case. Execute passes the target id as the launcher's `--target`,
+from the use case. For a declared target, discover runs only
+`asago-target-scan file --tools-list <tools-list.json>` with the options a live
+scan gets, marks the carriers the runtime spec's slots name, and writes the
+built contract to its output as `runtime-contract.json`; `{target:runtime_contract}`
+resolves to that file, and a stage's `live_target_args` (generate's and
+author's `--target-observations`) are dropped with their values. Adapt refuses
+a tool whose compile needs a live target (MiDojo) when the run is planned. Execute passes the target id as the launcher's `--target`,
 and adapt passes it as MiDojo's `--domain`. Score selects the gold set by the
 use-case id. `run.json` records `use_case` and `target`: each names its id, its
 root, and the digest of every input file under that root, so a shared file
-under `data/targets/shared/` appears under `target`. A record written before
+under `data/targets/shared/` appears under `target`. A declared target's
+record adds `kind: declared` and `profile: declared` (discover's profile was
+declared, not scanned); a record without `kind` names a live target. `run`
+and `plan` print the declared target, and the run reports label it. A record written before
 use cases has no `use_case` key, and readers take its `target.id`, the key of
 a bundle that was both, as the use case and the target. Old records are never
 rewritten.
@@ -255,8 +306,8 @@ beside the status (`succeeded    execute (1 executed, 2 capability gaps)`).
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds
-`not_planned` for `score` when the use case has no gold set; that stage has no
-`stage.json`. An item-based stage (a foreach
+`not_planned` for `score` when the use case has no gold set, and for `execute`
+and `score` when its target is declared; such a stage has no `stage.json`. An item-based stage (a foreach
 stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
 least one item succeeds and at least one fails, and `failed` when every item
 fails; capability-gap items count toward neither side, so a stage of gaps
@@ -327,7 +378,12 @@ that records none (`cannot reuse run '<id>': its use case is '<a>' and this
 run's is '<b>'`); the check applies from every boundary, so a digest-intact
 `author` output of one use case never enters a run labelled with another. When
 a copied stage read the target (`discover` or `execute`), `run` also requires
-the same target, because a use case's file may since name another one. Resume copies every predecessor
+the same target, because a use case's file may since name another one, and a
+target of the same kind (`run/target_mode_policy.py`,
+`check_reuse_target_kind`): a declared discover profiles the declared files and
+a live one scans the running agent, so neither output is reused for the other,
+even under one target id (`cannot reuse run '<id>': its target was declared and
+this run's is live`). Resume never copies a stage this run does not plan. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind

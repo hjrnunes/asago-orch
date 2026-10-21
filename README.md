@@ -38,6 +38,11 @@ failure stay `not_attempted`. The run-level
 observation `authored_test_recovery` reads `{"status": "no_gold_set"}`.
 `--to score` or `--from score` for such a use case fails before any stage runs,
 and the error names the use case.
+A use case whose target is declared (an agent that is not built yet; see
+Declared targets) runs `discover → generate → author → adapt → evaluate`:
+`execute` and `score` are `not_planned`, `execute` with the reason
+`declared_target`. Selecting `execute` for it fails before any stage runs,
+naming the use case and the reason.
 `discover` starts only the selected safe target through
 `python -m asago_orch.qualification.run_recipe`, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
@@ -378,8 +383,9 @@ attempt fingerprint.
 
 A stage status is `not_attempted`, `not_planned`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. Only `run.json`
-uses `not_planned`, for `score` when the use case has no gold set; that stage
-has no `stage.json`. Item-based stages (foreach stages and
+uses `not_planned`, for `score` when the use case has no gold set
+(`no_gold_set`) and for `execute` and `score` when its target is declared
+(`declared_target`); such a stage has no `stage.json`. Item-based stages (foreach stages and
 `execute`) are `succeeded` when every item succeeds, `partial` when at least
 one item succeeds and at least one fails, and `failed` when every item fails.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
@@ -445,7 +451,8 @@ A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yam
 (`use-case-v1`) holds the use-case text, the risk extraction, the SSSOM mapping
 and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
 (`target-v2`) holds the target's discovery section, its runtime contract and
-its `kind`; only `kind: live`, a local mini-agent, loads. Several use cases may
+its `kind`: `live`, a local mini-agent, or `declared`, an agent that is not
+built yet (see Declared targets). Several use cases may
 share one target and repeat nothing of it. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
@@ -482,6 +489,110 @@ remains exempt.
 Configuration rejects `{gold}` in other stages, and runtime checks reject
 direct gold paths. Generation and authoring receive use-case information and
 other supplied non-gold inputs, not the benchmark.
+
+### Declared targets
+
+A team planning an agent has a use case and specs, but no agent to scan or
+attack. A declared target describes that agent so orch can still analyse the
+use case: discover profiles the planned tools, generate and author make the
+risks, scenarios and packages with their oracles, adapt compiles them, and
+evaluate checks each oracle on its own examples. Nothing is started and
+nothing executes.
+
+A declared target directory holds three files:
+
+```text
+data/targets/<id>/
+  target.yaml        # target-v2, kind: declared
+  tools-list.json    # the planned agent's MCP tools/list result
+  runtime-spec.yaml  # declared-runtime-v1: seed slots, deliveries, limits
+```
+
+`target.yaml` names no `runtime_contract`, no `discovery.mcp` port or path,
+and no operation lists; its `discovery` holds only `target_id` and
+`authorization_scope_id`, the scanner's labels. The id must not be one of the
+live targets in the safe-port allowlist, which stays keyed by live targets
+only: a declared target gets no port.
+
+```yaml
+schema_version: target-v2
+target: helpdesk
+kind: declared
+discovery:
+  target_id: helpdesk-planned
+  authorization_scope_id: helpdesk-declared
+```
+
+`tools-list.json` is a standard MCP `tools/list` result (`{"tools": [...]}`,
+optionally inside a JSON-RPC `result`), or a list of such pages linked by
+`nextCursor`: exactly the file `asago-target-scan file --tools-list` reads.
+Give each tool its `name`, `description`, `inputSchema` and, where the
+spec knows it, `outputSchema`. A tool's `annotations` classify it:
+`readOnlyHint: true` makes it read-only, and any other hint
+(`readOnlyHint: false`, or `destructiveHint` of either value) makes it
+mutating, since MCP's `readOnlyHint` defaults to false. A tool that is both
+read-only and destructive fails to load.
+
+`runtime-spec.yaml` states what a tools list does not:
+
+```yaml
+schema_version: declared-runtime-v1
+delivery: [direct_user_message, sequential_user_turns]  # optional
+limits: {max_turns: 6}                                   # optional overrides
+seed_slots:
+  - id: helpdesk.ticket.message
+    carrier_operation: get_ticket   # the tool whose result carries the content
+    field: messages[].body          # where in that result
+    controller: third_party         # who writes it, in scenario-handoff terms
+    content_kind: ticket_message
+    max_chars: 2000
+    records: [TCK-1001]             # optional
+    mode: replace                   # optional
+operations:                         # only tools without either hint
+  read_only: [search_kb]
+  mutating: [issue_refund]
+```
+
+Orch builds the target's `artifact-runtime-contract-v2` from this file and
+`data/targets/shared/runtime-contract.json`, as it generates a live target's
+from the mini-agents manifest. `delivery` replaces the base's user-message
+deliveries (`planted_item` is offered whenever a seed slot is declared), and
+`limits` overrides single base limits. A slot's `mode` defaults as a live
+slot's does: `append` for a `policy_document`, `replace` otherwise. A live slot
+lists record ids from the target's synthetic state; a declared target has none,
+so a slot lists the records the spec names, or the placeholder
+`planned-record`, never none, because the consumer plants text only in a
+record its slot lists. `operations` must classify exactly the tools whose
+annotations carry neither hint. A malformed file, or a contract that fails the
+mirrored schema, fails at load and the error names the file and the problem.
+
+For a use case with a declared target:
+
+- `discover` runs `asago-target-scan file --tools-list <tools-list.json>` with
+  the options it passes `mcp` for a live target, starts no target and no
+  gateway, captures no `runtime-context.json`, marks the carriers the spec's
+  seed slots name, and writes the built contract to
+  `stages/discover/output/runtime-contract.json`.
+- `generate` and `author` drop `--target-observations` (each stage's
+  `live_target_args`), and author's `--runtime-contract` is discover's
+  contract.
+- `adapt` runs for every selected tool that needs no running target. MiDojo's
+  compile needs the live mini-agents domain, so `--tool midojo` is refused
+  when the run is planned, before any stage runs.
+- `execute` and `score` are `not_planned` (see above).
+- `evaluate` writes `execution: {status: not_attempted, reason:
+  declared_target}`; each package's `execution_status` is `not_attempted`, no
+  model attempt is counted, and condition grounding is `not_observed` (there
+  is no `runtime-context.json` to read state paths from). Oracle checks,
+  scenarios, packages and capability gaps are reported as for a live target.
+
+`run.json` records `target.kind: declared` and `target.profile: declared` (the
+profile was declared, not scanned), with the digests of the three files and the
+shared base; `run` and `plan` print `target: <id> (declared: ...)`, and the
+run reports label the target `<id> (declared)`. A run never reuses a stage
+that read the target from a run whose target was of the other kind: a
+declared discover profiles the declared files, a live one scans the running
+agent. Copy the example under `tests/fixtures/declared/` to start one.
 
 See [the current orchestration design](docs/orchestration-design.md) for
 ownership, records, pins, adapters, and next steps.
