@@ -534,10 +534,97 @@ def test_a_reused_two_tool_adapt_record_selects_both_tools(
         }
         for key in ("garak", "midojo")
     }
-    assert {call[call.index("--tool") + 1] for call in pipeline.calls} == {
-        "garak",
-        "midojo",
-    }
+    assert {_tool(call) for call in pipeline.calls} == {"garak", "midojo"}
+    persisted = json.dumps(
+        [pipeline.document("safe-2"), pipeline.stage_record("safe-2", "execute")]
+    )
+    assert "max_model_requests" not in persisted
+    assert '"error"' not in persisted
+
+
+def _tool(call: tuple[str, ...]) -> str:
+    return call[call.index("--tool") + 1]
+
+
+def test_a_reused_adapt_record_keeps_its_tool_order(both: Pipeline) -> None:
+    # Adapt compiled for MiDojo first; the default selection names Garak first.
+    assert (
+        both.run(
+            "--run-id",
+            "reversed",
+            "--to",
+            "execute",
+            "--tool",
+            "midojo",
+            "--tool",
+            "garak",
+        )
+        == 0
+    )
+    both.calls.clear()
+
+    code = both.run(
+        "--run-id",
+        "safe-2",
+        "--from",
+        "execute",
+        "--to",
+        "execute",
+        "--reuse",
+        "reversed",
+    )
+
+    assert code == 0
+    assert both.document("safe-2")["tools"] == ["midojo", "garak"]
+    assert [_tool(call) for call in both.calls] == ["midojo", "garak"] * len(PACKAGES)
+
+
+def _without_default_tools(config_path: Path) -> Path:
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    del document["default_tools"]
+    path = config_path.with_name("no-default-tools.yaml")
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+def test_a_reuse_of_adapt_needs_no_default_tools(saved: Pipeline) -> None:
+    saved.config = load_config(_without_default_tools(saved.config.source))
+
+    assert saved.run("--run-id", "safe-2", *REUSE_ADAPT) == 0
+
+    assert saved.document("safe-2")["tools"] == ["garak"]
+    assert len(saved.calls) == len(PACKAGES)
+
+
+def test_a_fresh_run_without_default_tools_is_refused(pipeline: Pipeline) -> None:
+    pipeline.config = load_config(_without_default_tools(pipeline.config.source))
+
+    _refused(
+        pipeline,
+        r"error: no tool selected: pass --tool or set default_tools",
+        "--to",
+        "execute",
+    )
+
+
+def test_a_reuse_by_run_document_selects_the_record_tools(saved: Pipeline) -> None:
+    saved.config = load_config(_two_tools(saved.config.source))
+    document = saved.runs / "safe-1" / "run.json"
+
+    code = saved.run(
+        "--run-id",
+        "safe-2",
+        "--from",
+        "execute",
+        "--to",
+        "execute",
+        "--reuse",
+        str(document),
+    )
+
+    assert code == 0
+    assert saved.document("safe-2")["tools"] == ["garak"]
+    assert all("midojo" not in call for call in saved.calls)
 
 
 def test_a_reused_garak_only_adapt_record_runs_garak_alone(

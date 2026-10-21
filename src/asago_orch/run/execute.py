@@ -171,6 +171,8 @@ class ExecuteRunner(StageDefaults):
                 else None
             ),
         }
+        # A set for the loop guard: each item runs alone on its tool's own
+        # budget, so the tool order changes launch order, not any result.
         inputs["tools"] = sorted(settings.tools)
         # Present only when scenarios are named, so a full run keeps its fingerprint.
         if self.scenarios:
