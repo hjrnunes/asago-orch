@@ -460,9 +460,15 @@ class RunRunner:
             )
             selected_to = self.config.stages[score_index - 1].id
 
-        return select_stage_range(
+        stages = select_stage_range(
             self.config, from_stage=from_stage, to_stage=selected_to
         )
+        if any(stage.id == "score" for stage in stages):
+            raise ConfigError(
+                f"use case '{self.use_case.key}' has no gold set; "
+                "the score stage cannot be selected"
+            )
+        return stages
 
     def _score_lacks_gold_set(self) -> bool:
         if self.use_case is None or not self.config.has_stage("score"):

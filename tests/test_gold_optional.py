@@ -161,6 +161,43 @@ def test_selecting_score_without_gold_fails_before_any_stage_runs(
     assert not (ledger.path / "stages").exists()
 
 
+def test_selecting_a_later_stage_without_gold_refuses_the_score_in_its_range(
+    tmp_path: Path,
+) -> None:
+    config = _config_without_gold_set(tmp_path)
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["stages"].append(
+        {
+            "id": "report",
+            "owner": "orch",
+            "mode": "in_process",
+            "reads": ["score"],
+        }
+    )
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    config = load_config(config.source)
+    bundle = config.use_case(TARGET)
+    ledger = create_run_record(config, tmp_path / "runs", "refused-later-stage")
+    runner = RunRunner(
+        config,
+        ledger,
+        use_case=bundle,
+        in_process=_stages(config, bundle),
+    )
+
+    with pytest.raises(
+        ConfigError,
+        match=(
+            rf"use case '{TARGET}' has no gold set; "
+            r"the score stage cannot be selected"
+        ),
+    ):
+        runner.execute(to_stage="report")
+
+    assert all(stage.status == "not_attempted" for stage in ledger.stages)
+    assert not (ledger.path / "stages").exists()
+
+
 def test_missing_gold_sets_setting_ends_the_plan_at_evaluate(tmp_path: Path) -> None:
     config = _mutate_score_settings(
         tmp_path, lambda settings: settings.pop("gold_sets")
