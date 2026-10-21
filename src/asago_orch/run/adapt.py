@@ -11,8 +11,11 @@ stage still succeeds. Execute reads these directories instead of compiling.
 The MiDojo adapter also compiles against the target's MiDojo base file
 (``src/mini_agents/midojo-base.json`` in the target checkout) for the run's
 target domain, so a MiDojo selection needs ``--target``. A declared target has
-no mini-agents domain, so a tool whose compile needs the target is refused
-when the run is planned (:func:`check_declared_tools`), before any stage runs.
+no mini-agents domain, so a tool whose compile needs the target cannot run for
+it: the default tools of a declared target's run leave such a tool out, with
+a note saying why (:func:`select_run_tools`), and a run that names one with
+``--tool`` is refused when it is planned (:func:`check_declared_tools`),
+before any stage runs.
 """
 
 from __future__ import annotations
@@ -86,23 +89,66 @@ def author_packages(
     return tuple(path for path in found if path.name in scenarios)
 
 
+def _needs_live_target(
+    config: ProjectsConfig, use_case: UseCase | None, key: str
+) -> str | None:
+    """Return why ``key`` cannot adapt for the use case's declared target, or None."""
+
+    if (
+        use_case is None
+        or not use_case.target.is_declared
+        or not adapt_hooks(key, config.tools[key].entry or None).needs_target
+    ):
+        return None
+    return (
+        f"{key} adapt compiles against a live mini-agents target, and use case "
+        f"'{use_case.key}' has declared target '{use_case.target.key}'"
+    )
+
+
 def check_declared_tools(
     config: ProjectsConfig, use_case: UseCase | None, tools: Sequence[str]
 ) -> None:
     """Refuse a tool whose adapt needs a live target, for a declared target."""
 
     for key in tools:
-        if (
-            use_case is not None
-            and adapt_hooks(key, config.tools[key].entry or None).needs_target
-            and use_case.target.is_declared
-        ):
+        if (reason := _needs_live_target(config, use_case, key)) is not None:
+            raise ConfigError(f"{reason}; select a tool that needs no running target")
+
+
+def select_run_tools(
+    config: ProjectsConfig, use_case: UseCase | None, flags: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the run's tools, and a note for each default tool left out.
+
+    The tools are ``flags``, else the configured default tools. For a declared
+    target's use case, the default selection leaves out every tool whose adapt
+    needs a live target, and says why in a note; a named tool of that kind is
+    refused (:func:`check_declared_tools`), and so is a default selection that
+    leaves no tool.
+    """
+
+    tools = config.select_tools(flags)
+    left_out = {
+        key: reason
+        for key in (() if flags else tools)
+        if (reason := _needs_live_target(config, use_case, key)) is not None
+    }
+    if left_out:
+        assert use_case is not None
+        tools = tuple(key for key in tools if key not in left_out)
+        if not tools:
             raise ConfigError(
-                f"{key} adapt compiles against a live mini-agents target, and "
                 f"use case '{use_case.key}' has declared target "
-                f"'{use_case.target.key}'; select a tool that needs no running "
-                "target"
+                f"'{use_case.target.key}', and every default tool "
+                f"({', '.join(left_out)}) compiles against a live mini-agents "
+                "target; select a tool that needs no running target with --tool"
             )
+    check_declared_tools(config, use_case, tools)
+    return tools, tuple(
+        f"{key} left out of the default tools: {reason}"
+        for key, reason in left_out.items()
+    )
 
 
 def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
@@ -207,7 +253,9 @@ class AdaptRunner(StageDefaults):
         return StageResult(items=tuple(items))
 
     def _selection(self) -> tuple[str, ...]:
-        tools = tuple(dict.fromkeys(self.tools)) or self.config.select_tools(())
+        tools = tuple(dict.fromkeys(self.tools))
+        if not tools:
+            tools, _ = select_run_tools(self.config, self.use_case, ())
         if not tools:
             raise ConfigError("adapt requires a tool: name one with --tool")
         for key in tools:
@@ -433,5 +481,6 @@ __all__ = [
     "author_packages",
     "check_declared_tools",
     "make_adapt_runner",
+    "select_run_tools",
     "template_dir",
 ]
