@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
-from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.tool_results import (
+    FAILED,
     ToolResult,
     ToolResults,
     result_receipt,
@@ -180,12 +180,13 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
         failure = (
             _runtime_failure(package_dir) if package_dir is not None else result.reason
         )
+        if failure is None and result.status == FAILED:
+            failure = result.reason
         return Side(present=True, failure=failure)
     fields = result.fields or {}
     attempt = first_attempt(document)
     outcome = attempt.get("result")
     claim_level = outcome.get("claim_level") if isinstance(outcome, Mapping) else None
-    detector = fields.get("detector_outcome")
     judge = fields.get("judge")
     return Side(
         present=True,
@@ -194,7 +195,7 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
         failure=fields.get("incomplete_reason") or _runtime_failure(package_dir),
         package_digest=fields.get("package_digest"),
         claim_level=claim_level if isinstance(claim_level, str) else None,
-        model_attempt=detector if detector in VERDICTS else "not_executed",
+        model_attempt=result.verdict or "not_executed",
         judge_verdict=judge["verdict"] if judge else None,
         violation_class=violation_class(document, _condition(tree, result.scenario_id)),
         receipt_sha256=fields.get("receipt_sha256"),
