@@ -41,6 +41,7 @@ from asago_orch.run.adapt import (
     SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME,
 )
 from asago_orch.run.discover import _setting
+from asago_orch.run.execute_layout import SUMMARY_FILENAME
 from asago_orch.run.execution_receipt import (
     read_execution_receipt,
     write_execution_receipt,
@@ -60,7 +61,6 @@ from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 _GAP_CONTRACT_VERSION = "capability-gap-v1"
 _VIOLATION_LIMIT = 200
-SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
