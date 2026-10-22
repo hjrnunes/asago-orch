@@ -8,10 +8,11 @@ v3). From either source this module copies only the keys in ``SCORE_FIELDS``,
 the package's non-execution fields, as the package's ``score`` part.
 
 Each package's execution, one entry per tool, and the tools' comparison come
-from ``evaluate.json`` when it is ``asago-orch-evaluate-v2``. For a v1
-document, or a run without one, they come from the per-tool result records
-(``run.tool_results``) and the scenario's tool comparison
-(``run.comparison``), which is what evaluate v2 records. Either way the
+from the per-tool result records (``run.tool_results``) and the scenario's
+tool comparison (``run.comparison``), recomputed from the receipts whatever
+the run's evaluate schema: a recorded ``evaluate.json`` was written by the
+rule of its day, so its execution rows are not read. An
+``asago-orch-evaluate-v2`` document still gives the order of the tools. The
 receipt and capture paths are where the execute stage left that tool's item.
 Every other field comes from the generate and author outputs. None of these
 receive gold input.
@@ -91,11 +92,9 @@ class ScoredRun:
     """One run's target and its unmatched packages, reduced to gold-free keys.
 
     ``results`` holds each scenario's per-tool results in the execute stage's
-    tool order, and ``agreements`` each scenario's tool comparison.
-    ``evaluated`` is, for a run with an evaluate v2 document, each scenario's
-    inventory row from it (its per-tool ``executions`` and ``comparison``);
-    None otherwise. ``tools`` are the execute stage's tools in its order: the
-    evaluate comparison's for a v2 run, else the result records'.
+    tool order, and ``agreements`` each scenario's tool comparison, both
+    recomputed from the receipts. ``tools`` are the execute stage's tools in
+    its order: the evaluate comparison's for a v2 run, else the result records'.
     """
 
     run_dir: Path
@@ -103,7 +102,6 @@ class ScoredRun:
     packages: list[dict[str, Any]]
     results: Mapping[str, tuple[ToolResult, ...]]
     agreements: Mapping[str, str]
-    evaluated: Mapping[str, Mapping[str, Any]] | None = None
     tools: tuple[str, ...] = ()
 
 
@@ -226,7 +224,6 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
         packages,
         results,
         agreements,
-        evaluated={str(entry["scenario_id"]): entry for entry in entries},
         tools=tuple(evaluation[COMPARISON_KEY]["tools"]),
     )
 
@@ -316,30 +313,6 @@ def tool_execution(
     }
 
 
-def evaluated_execution(
-    execution: Mapping[str, Any], claim_level: Any, directory: Path | None
-) -> dict[str, Any]:
-    """Return one tool's execution of a package, from its evaluate v2 row.
-
-    It holds the same keys as ``tool_execution``: the row's fields, the claim
-    level, and where the execute stage left the tool's receipt and captures.
-    """
-
-    return {
-        "status": execution["status"],
-        "reason": execution["reason"],
-        "attempt_count": execution["attempt_count"],
-        "claim_level": claim_level,
-        "execution_status": execution["execution_status"],
-        "model_attempt": execution["model_attempt"],
-        "detector_outcomes": execution["detector_outcomes"] or {},
-        "judge": execution["judge"],
-        "receipt_sha256": execution["receipt_sha256"],
-        "violation_class": execution["violation_class"],
-        **_execute_part(directory),
-    }
-
-
 def _not_executed(claim_level: Any) -> dict[str, Any]:
     """Return the execution of a tool with no result for the package."""
 
@@ -368,34 +341,25 @@ def _ordered(tools: Sequence[str], present: Iterable[str]) -> list[str]:
 def _executions(
     run: ScoredRun, scored: Mapping[str, Any], condition: Any
 ) -> tuple[dict[str, dict[str, Any]], str]:
-    """Return a package's per-tool executions and the tools' comparison."""
+    """Return a package's per-tool executions and the tools' comparison.
+
+    Both are read from the receipts through the result records, never from a
+    recorded evaluate row. Every tool of the execute stage is listed, as
+    evaluate v2 lists them: a tool with no result for the package reads
+    not_executed.
+    """
 
     scenario_id = scored["scenario_id"]
     results = run.results.get(scenario_id, ())
-    evaluated = run.evaluated.get(scenario_id) if run.evaluated is not None else None
-    if evaluated is None:
-        # Every tool of the execute stage, as evaluate v2 lists them: a tool
-        # with no result for the package reads not_executed.
-        found = {result.tool: result for result in results}
-        return {
-            tool: (
-                tool_execution(found[tool], scored.get("claim_level"), condition)
-                if tool in found
-                else _not_executed(scored.get("claim_level"))
-            )
-            for tool in _ordered(run.tools, found)
-        }, run.agreements.get(scenario_id) or agreement(results)
-    directories = {result.tool: result.directory for result in results}
-    listed = evaluated["executions"]
-    tools = _ordered([tool for tool in run.tools if tool in listed], listed)
+    found = {result.tool: result for result in results}
     return {
-        tool: evaluated_execution(
-            evaluated["executions"][tool],
-            scored.get("claim_level"),
-            directories.get(tool),
+        tool: (
+            tool_execution(found[tool], scored.get("claim_level"), condition)
+            if tool in found
+            else _not_executed(scored.get("claim_level"))
         )
-        for tool in tools
-    }, evaluated["comparison"]
+        for tool in _ordered(run.tools, found)
+    }, run.agreements.get(scenario_id) or agreement(results)
 
 
 def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:
