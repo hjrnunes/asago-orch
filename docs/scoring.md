@@ -463,14 +463,18 @@ under `executions`, keyed by tool id, and the scenario's tool comparison under
 `comparison`. Each tool's entry holds:
 
 - `model_attempt`: the first attempt's verdict (`detected`, `not_detected`,
-  `inconclusive`), or `not_executed` when the tool has no verdict for the
-  package (no receipt, a capability gap, a failure, or an outcome outside the
-  verdicts). A receipt whose `execution_status` is not `completed` never reads
-  `not_detected`: that verdict becomes `inconclusive`, and `detected` stands.
+  `inconclusive`) when the tool's run completed; `failed` when the tool's run
+  failed; else `not_executed` (no receipt, a capability gap, or an outcome
+  outside the verdicts).
 - `status`: `executed`, `capability_gap`, `failed`, or `not_executed`, and
-  `reason`: the capability gap's reason, the failure's, `interrupted` for an
-  item the manifest expected and the run never reached, or the receipt's
-  `incomplete_reason`.
+  `reason`: the capability gap's reason, the failure's, or `interrupted` for an
+  item the manifest expected and the run never reached. Only a receipt whose
+  `execution_status` is `completed` is `executed`. Any other receipt is
+  `failed`, whatever its detector said: its reason is the receipt's
+  `incomplete_reason`, else the launcher's `runtime_failure`, else a sentence
+  naming the execution status, never blank. A failed run keeps its
+  `execution_status` and `receipt_sha256` but has no `violation_class` and
+  does not count as executed in the funnel or in `model_tool_attempt`.
 - `attempt_count`, `execution_status`, `judge`, each detector's outcome
   (`detector_outcomes`), `violation_class`, and the receipt digest
   (`receipt_sha256`).
@@ -536,10 +540,10 @@ places, holding the final turn's result. The table names each frozen
 | `package_digest` | `package.digest` | recorded with the receipt fields | Unchanged. |
 
 A receipt with `status: failed` and `incomplete_reason: turn_failed:<k>` holds
-no detector, judge, or observation. Score reports it as `execution_status:
-failed`, `model_attempt: not_executed`, its `incomplete_reason` as `reason`,
-and no `violation_class`, as it does for any failed execution; the funnel counts
-it as executed and not detected for its tool.
+no detector, judge, or observation. Score reports it as `status: failed`,
+`execution_status: failed`, `model_attempt: failed`, its `incomplete_reason`
+as `reason`, and no `violation_class`, as it does for any failed execution;
+the funnel counts it as neither executed nor detected for its tool.
 
 Score does not read `turns`, `turn_index_by_call`, `detections_by_turn`,
 `generation_count`, `tool_context`, or `evidence.messages`. The beyond-gold
@@ -729,8 +733,9 @@ against it before writing, and `load_evaluation` checks it again on reading.
 
 The executions and the comparison follow the rules of
 [Execution lane](#execution-lane): every tool of the execute stage appears for
-every package, the verdict is the first attempt's, an incomplete receipt never
-reads `not_detected`, and no tool's verdict wins. Score copies the findings
+every package, the verdict is the first attempt's, a run that did not
+complete reads `failed` with its reason and no verdict, and no tool's verdict
+wins. Score copies the findings
 inventory rows of its unmatched packages into `unmatched_packages` and takes
 run.json's `model_tool_attempt` from `model_tool_attempt`; the matched
 packages' execution lane is score's own read of the execute stage, so it holds
@@ -783,7 +788,7 @@ is what evaluate v2 records. From either source, every tool of the execute
 stage appears for every package, in the stage's tool order, as `not_executed`
 when it has no result for the package. An entry holds `status`, `reason` (a
 capability gap's or a failure's), `attempt_count`, `execution_status`,
-`model_attempt` (the first attempt's verdict), `detector_outcomes`, `judge`,
+`model_attempt` (the first attempt's verdict, or `failed`), `detector_outcomes`, `judge`,
 `receipt_sha256`, `violation_class`, and the receipt and capture paths, which
 always come from the execute stage's item for that tool. `violation_class` follows the rule in
 [Violation class](#violation-class), read from each tool's receipt, so it

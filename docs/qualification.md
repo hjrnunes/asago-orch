@@ -174,8 +174,12 @@ to do: `plan` is `run`, `capability_gap` (with the adapter's reason), or
 It exists so that an item without a directory (a gap, a missing template, an
 item that failed before its launcher wrote anything) still has its reason, and
 so that an interrupted stage lists every item it meant to run: an item in the
-manifest with no result reads as `not_executed` with reason `interrupted`. A
-manifest also means the per-tool layout; an execute output without one is the
+manifest with no result reads as `not_executed` with reason `interrupted`. An
+item the summary does not cover (the stage stopped before writing it) is
+classified from its launcher files the way execute classifies a finished item
+(`run/receipts.py`, `classify`), so a run they show never started, such as a
+`port_in_use` receipt or a `preflight.json` rejection, reads as `failed` with
+that reason. A manifest also means the per-tool layout; an execute output without one is the
 old layout, one directory per scenario (`<SCN-ID>/`, a Garak item), and keeps
 reading without being rewritten.
 
@@ -209,10 +213,18 @@ and `stimulus_digest`, and one `agreement`:
 | `single_tool` | Exactly one tool reached a verdict; the others' reasons say why (a capability gap, a failure, `model_request_cap`) |
 | `no_verdict` | No tool reached a verdict |
 
-The verdict is the first attempt's. An incomplete receipt never reads as
-`not_detected`: it is `inconclusive` with the incomplete reason. A receipt
-that holds no attempt (the tool stopped before it wrote a result) reads as
-`failed` with the receipt's reason. `counts` tallies
+The verdict is the first attempt's, and only a run that completed has one. A
+tool run whose receipt's `execution_status` is anything but `completed`
+(`failed`, `incomplete`, `lifecycle_failed`, or none) reads as `failed`,
+whatever its detector recorded, so it never counts toward `agree` or
+`disagree`. Its reason is the receipt's `incomplete_reason`; when the receipt
+has none, the launcher's `runtime_failure` (from `receipt.json`, else an
+attempt's generation error); and when neither exists, a sentence naming the
+execution status, so a failure always carries a reason. A receipt that holds
+no attempt (the tool stopped before it wrote a result) reads as `failed` the
+same way. A failed run keeps its receipt's fields (`execution_status`,
+`receipt_sha256`) for the readers that show them, but no verdict and no
+violation class. A completed run reads as it always has. `counts` tallies
 the scenarios per agreement. No reader picks a winner when tools disagree.
 The `evaluate` stage carries the same comparison, computed by the same code
 over the evaluated packages that have execute items (the packages

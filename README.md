@@ -72,8 +72,10 @@ with its plan (`run`, `capability_gap` with the adapter's reason, or
 (`execution-receipt-v1`) beside `receipt.json`; a capability gap starts nothing
 and leaves no directory. Each tool's result for a scenario is `executed`,
 `capability_gap`, `failed`, or `not_executed` (an item in the manifest with no
-result, as in an interrupted stage). An item counts as executed when it
-produced a readable `receipt.json`, whatever the detector outcome. An item
+result, as in an interrupted stage); the result is `executed` only when the
+tool's run completed, and a run that did not complete is `failed` with its
+reason. The stage counts an item as executed when it produced a readable
+`receipt.json`, whatever the detector outcome. An item
 without one is an item failure; the remaining items still run, and the stage
 becomes `partial` or `failed` (see Run records). `summary.json` (v2) counts
 `packages`, `items`, and each tool's own counts in `counts_by_tool`.
