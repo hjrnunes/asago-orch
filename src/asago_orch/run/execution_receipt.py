@@ -361,9 +361,22 @@ def project(
     reads the boundary records and hashes the native capture files there, and
     takes the package id from its name unless ``package_id`` is given.
     ``tool`` names the tool: the receipt carries its id and takes the
-    revision from ``service_revisions[tool.tool_id]``.
+    revision from ``service_revisions[tool.tool_id]``. A failed run that names
+    no incomplete reason takes the launcher's ``runtime_failure_reason``.
     """
 
+    document = _project(frozen, package_dir, package_id=package_id, tool=tool)
+    _take_launcher_reason(document, frozen)
+    return document
+
+
+def _project(
+    frozen: Mapping[str, Any],
+    package_dir: Path | None,
+    *,
+    package_id: str | None,
+    tool: ToolIdentity,
+) -> dict[str, Any]:
     if package_id is None and package_dir is not None:
         package_id = package_dir.name
     return {
@@ -424,6 +437,24 @@ def _take_adapter_reason(document: dict[str, Any], parsed: Mapping[str, Any]) ->
         document["incomplete_reason"] = reason
 
 
+def _take_launcher_reason(document: dict[str, Any], frozen: Mapping[str, Any]) -> None:
+    """Take the launcher's failure reason for a run that still names none.
+
+    The launcher records why a generation failed in ``runtime_failure_reason``
+    (``runtime_failure`` names only the failure's type), so a tool that exited
+    non-zero while its adapter read a completed run keeps ``<tool>_exit:<code>``
+    and stays ``failed``.
+    """
+
+    reason = _text(frozen.get("runtime_failure_reason"))
+    if (
+        document["execution_status"] not in (None, "completed")
+        and document["incomplete_reason"] is None
+        and reason is not None
+    ):
+        document["incomplete_reason"] = reason
+
+
 def compose(
     parsed: Mapping[str, Any],
     frozen: Mapping[str, Any],
@@ -440,14 +471,18 @@ def compose(
     alone reads the boundary records, so a run the launcher completed but the
     adapter failed (a MiDojo call that missed the control plane reads
     ``sink_failed``) takes the adapter's status and reason, and so does a run
-    the launcher failed without naming a reason. A failed attempt
+    the launcher failed without naming a reason. A failed run that still names
+    no reason takes the launcher's ``runtime_failure_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
     the launcher's runtime failure.
     """
 
-    document = project(frozen, package_dir, tool=ToolIdentity(parsed["tool"]["id"]))
+    document = _project(
+        frozen, package_dir, package_id=None, tool=ToolIdentity(parsed["tool"]["id"])
+    )
     _take_adapter_failure(document, parsed)
     _take_adapter_reason(document, parsed)
+    _take_launcher_reason(document, frozen)
     attempts = [
         dict(attempt) for attempt in _list(parsed.get("attempts")) if _mapping(attempt)
     ]
