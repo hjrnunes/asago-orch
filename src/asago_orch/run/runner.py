@@ -1431,7 +1431,9 @@ class RunRunner:
             )
         if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            target_files = self.use_case.files_for(target_keys)
+            target_files = self.use_case.files_for(
+                target_keys, runtime_context=bool(stage.live_target_args)
+            )
             records.extend(
                 {
                     "kind": "target_bundle",
@@ -1865,7 +1867,11 @@ class RunRunner:
         supplied: tuple[Path, ...] = ()
         if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
-            bundle_candidates.extend(self.use_case.files_for(target_keys))
+            bundle_candidates.extend(
+                self.use_case.files_for(
+                    target_keys, runtime_context=bool(stage.live_target_args)
+                )
+            )
             supplied = self.use_case.used_files()
         stage_candidates: list[Path] = []
         for directory in input_dirs.values():

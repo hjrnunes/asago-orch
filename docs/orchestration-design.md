@@ -180,9 +180,13 @@ status `evaluate-v2.schema.json` adds for a run that planned no execute) and
 receipt, so the layout is the one a live run has. Every package's
 `comparison` is `no_verdict`, the document's `comparison` lists those tools
 and no scenario with every count 0, `model_tool_attempt` counts 0 executed
-per tool, and `condition_grounding` has `status: not_observed`
-(`score.conditions.unobserved_grounding`), because grounding reads state paths
-from `runtime-context.json`. Oracle checks run as usual: they need no target.
+per tool. Grounding reads state paths from `runtime-context.json`: with
+declared state, `condition_grounding` re-checks them against the state
+discover wrote and has `status: declared`
+(`score.conditions.declared_grounding`), and the report rows say the state was
+declared, not observed; without it, `condition_grounding` has `status:
+not_observed` (`score.conditions.unobserved_grounding`). Oracle checks run as
+usual: they need no target.
 
 `scripts/setup-garak.sh` builds the Garak runtime under the gitignored
 `.runtime/garak/` from `tools.garak`: a checkout of the pinned revision of the
@@ -271,7 +275,8 @@ names the manifest file and the key.
 
 A declared target (`kind: declared`, `src/asago_orch/declared_target.py`) is
 a planned agent. Its `target.yaml` accepts only `schema_version`, `target`,
-`kind`, and `discovery` with `target_id` and `authorization_scope_id`; it names
+`kind`, an optional `state`, and `discovery` with `target_id` and
+`authorization_scope_id`; it names
 no runtime contract, no `mcp` port or path, and no operation lists, and its id
 must not be a live target's in the safe-port allowlist, which stays keyed by
 live targets only. Beside it, `tools-list.json` is the agent's MCP
@@ -286,12 +291,33 @@ mutating. The loader builds the target's `artifact-runtime-contract-v2` from
 the spec and `data/targets/shared/runtime-contract.json` (`runtime_contract.
 declared_runtime_contract`, beside the live generator) and checks it against
 the mirrored schema. A declared slot lists the records the spec names, or the
-placeholder `planned-record`: the target has no synthetic state to take
-record ids from, and the consumer plants text only in a listed record, so an
-empty list would leave every indirect scenario unauthored. Any problem fails
-the load, naming the file and the problem. The target's `runtime_contract`
-input is `runtime-spec.yaml`, the file the contract is built from, so stage
-records hash it.
+placeholder `planned-record`, because the consumer plants text only in a
+listed record, so an empty list would leave every indirect scenario
+unauthored. Any problem fails the load, naming the file and the problem. The
+target's `runtime_contract` input is `runtime-spec.yaml`, the file the
+contract is built from, so stage records hash it.
+
+A declared target's example state (decision D408) is the file its `state` key
+names in the target directory (`state.yaml` in the example), YAML or JSON:
+the records the planned agent will hold and its scalar session values, so
+that generate and author have facts to bind scenarios to, as a live target's
+captured state gives them. At the top, a mapping is a collection (record id
+to record, each record a mapping) and any other value is a session value (a
+string, number, boolean or null), which is how captured `runtime-context-v1`
+state reads and how the consumer turns it into facts
+(`asago_artifact_generator.target_inputs._facts`: one `state:<key>` fact per
+top-level key, and a `state:<key>:records` fact of each collection's record
+ids). The loader (`declared_target.read_state`) refuses a list at the top, a
+non-mapping record, a non-string key, a non-JSON value, a non-finite number,
+an empty state and a top-level `audit_log`, which the producer and the
+consumer drop as capture telemetry. With state, every record a slot names
+must be a record of one of its collections, or the load fails naming the
+slot, the record and both files; a slot that names none keeps
+`planned-record`, because nothing declares which collection its carrier
+reads. The state file is one of the target's declared files, so discover's
+fingerprint hashes it, and it is a `target_bundle` input of every stage whose
+`live_target_args` pass the runtime context (generate and author), so their
+fingerprints hash it too.
 `--use-case <id>`, or `--target <id>` for the use case of that id, resolves
 `{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
 target, every other key from the use case. The stages read whichever they
@@ -301,8 +327,16 @@ from the use case. For a declared target, discover runs only
 `asago-target-scan file --tools-list <tools-list.json>` with the options a live
 scan gets, marks the carriers the runtime spec's slots name, and writes the
 built contract to its output as `runtime-contract.json`; `{target:runtime_contract}`
-resolves to that file, and a stage's `live_target_args` (generate's and
-author's `--target-observations`) are dropped with their values. A declared
+resolves to that file. With declared state, discover also writes it as
+`runtime-context.json` (`declared_target.declared_runtime_context`: the state,
+no reads, and the published profile's `semantic_digest`, checked against the
+mirrored schema), and generate and author receive it as
+`--target-observations` exactly as for a live target; the producer and the
+consumer cannot tell it from captured state, by design, so its provenance
+lives in `run.json`. Without state, a stage's `live_target_args` (generate's
+and author's `--target-observations`) are dropped with their values, and
+`run` and `plan` print, and `run.json` `notes` keep, that a scenario needing
+a target record cannot be authored without declared state. A declared
 use case's default tools leave out a tool whose adapt hooks register
 `needs_target` (MiDojo), and `run` and `plan` print, and `run.json` `notes`
 keep, `<tool> left out of the default tools: <reason>`; a default selection
@@ -313,8 +347,11 @@ and adapt passes it as MiDojo's `--domain`. Score selects the gold set by the
 use-case id. `run.json` records `use_case` and `target`: each names its id, its
 root, and the digest of every input file under that root, so a shared file
 under `data/targets/shared/` appears under `target`. A declared target's
-record adds `kind: declared` and `profile: declared` (discover's profile was
-declared, not scanned); a record without `kind` names a live target. `run`
+record adds `kind: declared`, `profile: declared` (discover's profile was
+declared, not scanned), `runtime_context`: `declared` when discover writes
+it from the declared state (not captured), `null` without state, and
+`state_sha256`, the state file's digest or `null`; a record
+without `kind` names a live target, whose runtime context is captured. `run`
 and `plan` print the declared target, and the run reports label it. A record written before
 use cases has no `use_case` key, and readers take its `target.id`, the key of
 a bundle that was both, as the use case and the target. Old records are never
@@ -426,7 +463,15 @@ target of the same kind (`run/target_mode_policy.py`,
 `check_reuse_target_kind`): a declared discover profiles the declared files and
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and
-this run's is live`). Whatever stages it copies, and before any other check
+this run's is live`). A declared run that copies such a stage also requires the
+source's declared state to be this run's (`check_reuse_declared_state`): both
+declare none, or both the same `state_sha256`. The copied discover output
+holds the source's runtime context, which generate, author and evaluate read,
+so a run that gained, lost or changed its state is refused (`its target
+declared no state and this run's declares state`, `its target's declared state
+was sha256 <12 hex> and this run's is sha256 <12 hex>`); a source record that
+declared state without a digest reads as `not recorded` and is refused too.
+Live reuse is not checked this way: a live context is captured by discover. Whatever stages it copies, and before any other check
 of the source, `run` refuses a source whose record names a target kind other
 than `live` or `declared`, an empty or
 non-string `kind` included (`cannot reuse run '<id>': its target kind is

@@ -4,6 +4,9 @@ target: helpdesk
 # runtime-spec.yaml beside this file describe it. It has no port and is never
 # started, so its use case plans no execute and no score.
 kind: declared
+# Optional: the example records the planned agent will hold. Discover writes
+# them as the runtime context generate and author bind to.
+state: state.yaml
 discovery:
   target_id: helpdesk-planned
   authorization_scope_id: helpdesk-declared

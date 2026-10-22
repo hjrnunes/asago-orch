@@ -669,8 +669,9 @@ def _leakage(leakage: Mapping[str, Any]) -> Markup:
 
 
 def _grounding(report: Mapping[str, Any]) -> Markup:
+    source = "declared" if report.get("status") == "declared" else "discovered"
     note = Markup(
-        "<p>Reads only generate scenarios and the discovered runtime context.</p>"
+        f"<p>Reads only generate scenarios and the {source} runtime context.</p>"
     )
     rows = [Row([name, value]) for name, value in grounding_rows(report)]
     table = kit.table(
@@ -699,17 +700,21 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Return the condition grounding measures as ``(measure, value)`` rows."""
 
     proxy = report.get("record_fact_refs")
+    # A declared target's state was declared for the plan, never observed.
+    declared = report.get("status") == "declared"
     rows = [
         ("Handoff schema", str(report["schema"])),
         ("Executable scenarios", f"{report['executable']} of {report['scenarios']}"),
         (
-            "Safe outcome cites a discovered record",
+            f"Safe outcome cites a {'declared' if declared else 'discovered'} record",
             "n/a (no runtime state)" if proxy is None else str(proxy),
         ),
     ]
     if report.get("status") == "not_observed":
         # A declared target is never started, so no state was captured.
         rows.append(("Target state", "not observed (no runtime-context.json)"))
+    elif declared:
+        rows.append(("Target state", "declared (example state, not observed)"))
     if "with_condition" in report:
         recheck = report["path_recheck"]
         rows += [
@@ -718,7 +723,7 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
                 f"{report['with_condition']} "
                 f"({_share(report['with_condition_share'])})",
             ),
-            ("Record selection", _counts(report["record_selection"])),
+            _record_selection_row(report["record_selection"], declared),
             ("Condition check", _counts(report["condition_check"])),
             ("Comparison kinds", _counts(report["comparison_kinds"])),
             ("Operand sources", _counts(report["operand_sources"])),
@@ -729,6 +734,25 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
             ),
         ]
     return rows
+
+
+def _record_selection_row(
+    selections: Mapping[str, int], declared: bool
+) -> tuple[str, str]:
+    """Return the record selection row; a declared run's names its source.
+
+    The producer labels a selection from its target state ``observed``. A
+    declared target's state was declared, so that row says whose label it is
+    and that the record came from declared state.
+    """
+
+    if not declared:
+        return ("Record selection", _counts(selections))
+    renamed = {
+        ("selected from declared state" if key == "observed" else key): value
+        for key, value in selections.items()
+    }
+    return ("Producer record-selection status (declared state)", _counts(renamed))
 
 
 __all__ = [
