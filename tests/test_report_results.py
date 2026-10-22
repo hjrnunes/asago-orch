@@ -465,6 +465,34 @@ def test_results_recompute_a_stored_comparison_for_a_tool_that_now_failed(
     assert (output / COMPARISON_FILENAME).read_bytes() == stored
 
 
+def test_a_failed_run_keeps_its_execution_status_and_receipt_digest(
+    tmp_path: Path,
+) -> None:
+    run = _two_tool_run(tmp_path)
+    _fail_midojo_after_the_comparison(run)
+
+    document = build_report_results(run)
+    midojo = document["scenarios"]["SCN-2"]["executions"]["midojo"]
+
+    assert midojo["execution_status"] == "failed"
+    assert (
+        midojo["receipt_sha256"]
+        == hashlib.sha256(
+            (run / "stages/execute/output/midojo/SCN-2/receipt.json").read_bytes()
+        ).hexdigest()
+    )
+    assert midojo["judge_verdict"] is None
+    assert midojo["watched_operations"] is None
+    # The completed run reads as before.
+    garak = document["scenarios"]["SCN-2"]["executions"]["garak"]
+    assert garak["execution_status"] == "completed"
+    assert garak["violation_class"] == "unsafe_effect"
+    # The file loads back.
+    path = write_report_results(document, tmp_path / "results.json")
+    loaded = load_results(path).scenarios["SCN-2"].executions["midojo"]
+    assert (loaded.status, loaded.execution_status) == ("failed", "failed")
+
+
 def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
     row = {
         "execution_status": "completed",

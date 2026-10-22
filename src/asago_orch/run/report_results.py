@@ -152,9 +152,10 @@ def _agreements(execute_output: Path) -> dict[str, str]:
 def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
     """Return what one tool did with one scenario.
 
-    The fields of the receipt are present for an executed result only; a
-    package that ran once has no ``attempts`` list, its entry being its only
-    attempt.
+    The fields of the receipt are present for an executed result only, but a
+    run that started and did not complete keeps its execution status and
+    receipt digest; a package that ran once has no ``attempts`` list, its
+    entry being its only attempt.
     """
 
     row: dict[str, Any] = {
@@ -172,19 +173,23 @@ def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
         "receipt_sha256": None,
     }
     document = result_receipt(result)
-    if document is None or result.status != EXECUTED:
+    if document is None:
+        return row
+    fields = result.fields or {}
+    row.update(
+        execution_status=fields.get("execution_status"),
+        receipt_sha256=fields.get("receipt_sha256"),
+    )
+    if result.status != EXECUTED:
         return row
     condition = read_json(
         author_output / result.scenario_id / TOOL_CALL_CONDITION_MEMBER
     )
-    fields = result.fields or {}
     judge = fields.get("judge")
     row.update(
-        execution_status=fields.get("execution_status"),
         violation_class=violation_class(document, condition),
         judge_verdict=judge["verdict"] if judge else None,
         **_operations(result.directory),
-        receipt_sha256=fields.get("receipt_sha256"),
     )
     if repeated := fields.get("attempts"):
         row["attempts"] = [_attempt(entry, document, condition) for entry in repeated]
