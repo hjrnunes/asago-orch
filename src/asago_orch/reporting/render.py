@@ -147,6 +147,9 @@ def _identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
         # A declared target is planned, not built: nothing ran against it.
         declared = isinstance(target, Mapping) and target.get("kind") == "declared"
         rows.append(("Target", f"{target_id} (declared)" if declared else target_id))
+        if declared and target.get("runtime_context") == "declared":
+            # Its example state stood in for captured state: nothing observed it.
+            rows.append(("Target state", "declared, not observed"))
     tools = run.get("tools")
     if isinstance(tools, list) and tools and all(isinstance(t, str) for t in tools):
         rows.append(("Tools", ", ".join(tools)))

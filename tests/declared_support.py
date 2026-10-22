@@ -2,14 +2,17 @@
 
 The example lives under ``tests/fixtures/declared/`` in the layout of the
 shipped ``data/``: ``targets/helpdesk/`` (``target.yaml``, ``tools-list.json``,
-``runtime-spec.yaml``) and ``use-cases/helpdesk/``. Its use case reads shared
-inputs under ``targets/shared/``, which the installer copies from ``data/``.
+``runtime-spec.yaml``, ``state.yaml``) and ``use-cases/helpdesk/``. Its use
+case reads shared inputs under ``targets/shared/``, which the installer copies
+from ``data/``.
 """
 
 from __future__ import annotations
 
 import shutil
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "declared"
@@ -21,13 +24,20 @@ SHARED_FILES = (
 )
 
 
-def install_declared(data: Path, key: str = DECLARED) -> Path:
-    """Copy the example into ``data`` under ``key``; return its target directory."""
+def install_declared(data: Path, key: str = DECLARED, *, state: bool = True) -> Path:
+    """Copy the example into ``data`` under ``key``; return its target directory.
+
+    Without ``state`` the target declares no example state: ``target.yaml``
+    names no state file and ``state.yaml`` is left out. The seed slots keep the
+    records they name, which nothing checks without state.
+    """
 
     target = data / "targets" / key
     use_case = data / "use-cases" / key
     shutil.copytree(FIXTURE / "targets" / DECLARED, target)
     shutil.copytree(FIXTURE / "use-cases" / DECLARED, use_case)
+    if not state:
+        _drop_state(target)
     if key != DECLARED:
         for manifest, field in (
             (target / "target.yaml", "target"),
@@ -44,6 +54,14 @@ def install_declared(data: Path, key: str = DECLARED) -> Path:
         if not (shared / name).is_file():
             shutil.copy2(ROOT / "data" / "targets" / "shared" / name, shared / name)
     return target
+
+
+def _drop_state(target: Path) -> None:
+    (target / "state.yaml").unlink()
+    manifest = target / "target.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    del document["state"]
+    manifest.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
 __all__ = ["DECLARED", "FIXTURE", "install_declared"]
