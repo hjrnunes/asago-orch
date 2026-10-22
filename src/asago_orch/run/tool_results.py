@@ -9,7 +9,8 @@ layout itself is read through ``execute_layout``.
 
 Only a run that completed reads ``executed``. Every other run of a tool reads
 ``failed``, with no verdict, whatever stopped it: the reason is the receipt's
-incomplete reason, else the launcher's runtime failure, so a failure is never
+incomplete reason, else the launcher's failure reason (``runtime_failure_reason``,
+such as ``<tool>_exit:<code>``), else its runtime failure, so a failure is never
 without one. An item no summary covers is first classified from the launcher's
 files, so a run that never started (``port_in_use``) reads failed too.
 """
@@ -307,9 +308,10 @@ def _failure_reason(
 ) -> str:
     """Return why a run did not complete; never blank.
 
-    The receipt's incomplete reason, else the launcher's runtime failure (in
-    ``receipt.json``, else as an attempt's generation error), else what the
-    receipt does say: that it holds no attempt, or its execution status.
+    The receipt's incomplete reason, else the launcher's failure reason or
+    runtime failure (in ``receipt.json``, else as an attempt's generation
+    error), else what the receipt does say: that it holds no attempt, or its
+    execution status.
     """
 
     return _recorded_reason(directory, fields, found) or _unexplained(
@@ -322,16 +324,23 @@ def _recorded_reason(
     fields: Mapping[str, Any],
     found: Sequence[Mapping[str, Any]],
 ) -> str | None:
-    """Return the receipt's incomplete reason, else the runtime failure, or None."""
+    """Return the receipt's incomplete reason, else the launcher's, or None.
+
+    The launcher's is ``receipt.json``'s ``runtime_failure_reason`` (such as
+    ``<tool>_exit:<code>``), else its ``runtime_failure``, else an attempt's
+    generation error.
+    """
 
     frozen, _ = read_object(directory / RECEIPT_FILENAME)
     errors = (
         _text(_mapping(attempt.get("generation")).get("error_type"))
         for attempt in found
     )
+    launcher = frozen or {}
     return (
         fields["incomplete_reason"]
-        or _text((frozen or {}).get("runtime_failure"))
+        or _text(launcher.get("runtime_failure_reason"))
+        or _text(launcher.get("runtime_failure"))
         or next((error for error in errors if error is not None), None)
     )
 
@@ -340,7 +349,8 @@ def _summary_failure(item: ExecutedItem, entry: Mapping[str, Any]) -> str:
     """Return why the summary says an item failed; never blank.
 
     The summary's failure reason, else what the item's receipt records (its
-    incomplete reason, else the runtime failure), else a fixed sentence.
+    incomplete reason, else the launcher's failure reason or runtime failure),
+    else a fixed sentence.
     """
 
     reason = _text(entry.get("failure_reason"))

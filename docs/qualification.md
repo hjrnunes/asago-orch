@@ -242,12 +242,14 @@ tool run whose receipt's `execution_status` is anything but `completed`
 (`failed`, `incomplete`, `lifecycle_failed`, or none) reads as `failed`,
 whatever its detector recorded, so it never counts toward `agree` or
 `disagree`. Its reason is the receipt's `incomplete_reason`; when the receipt
-has none, the launcher's `runtime_failure` (from `receipt.json`, else an
-attempt's generation error); and when neither exists, a sentence naming the
-execution status, so a failure always carries a reason. A blank or
-whitespace-only reason counts as none. When `summary.json` records the item
-as not executed without a reason, the reason is the receipt's
-`incomplete_reason`, else its `runtime_failure`, else a fixed sentence. A
+has none, the launcher's `runtime_failure_reason` (such as `<tool>_exit:<code>`
+for a tool that exited non-zero), else its `runtime_failure` (both from
+`receipt.json`), else an attempt's generation error; and when none exists, a
+sentence naming the execution status, so a failure always carries a reason. A
+blank or whitespace-only reason counts as none. When `summary.json` records
+the item as not executed without a reason, the reason is the receipt's
+`incomplete_reason`, else its `runtime_failure_reason`, else its
+`runtime_failure`, else a fixed sentence. A
 receipt that holds no attempt (the tool stopped before it wrote a result)
 reads as `failed` the same way. A failed run keeps its receipt's fields
 (`execution_status`, `receipt_sha256`) for the readers that show them, but no
