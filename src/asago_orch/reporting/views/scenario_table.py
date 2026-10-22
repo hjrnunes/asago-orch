@@ -10,8 +10,9 @@ Filters cover the kind, the authoring outcome, the tools and the result
 columns. The kit's filter matches a facet value exactly, so a scenario several
 tools prepared has one value for the whole set (``garak+midojo``). The result
 columns hold one word per scenario: what every tool that ran it found, or that
-the tools disagree, sent different input or differ (``outcomes``); the trace
-holds each tool's own result.
+the tools disagree, sent different input or differ (``outcomes``); in a run
+of several tools, a word only one tool gave names that tool. The trace holds
+each tool's own result.
 """
 
 from __future__ import annotations
@@ -26,7 +27,12 @@ from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Scenario
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults, ScenarioResult
-from asago_orch.reporting.views.backbone import KINDS, tool_name, twin_cell_of
+from asago_orch.reporting.views.backbone import (
+    KINDS,
+    sole_tool_hint,
+    tool_name,
+    twin_cell_of,
+)
 from asago_orch.reporting.views.funnels import NO_AUTHORING_RECORD
 from asago_orch.reporting.views.outcomes import (
     NOT_RUN,
@@ -214,12 +220,17 @@ def _row(context: _Context, scenario: Scenario) -> Row:
     if results is not None:
         facet, status, text = _outcome(results.scenarios.get(sid))
         facets["execution"] = facet
-        cells.append(kit.badge(status, text))
+        cells.append(_execution_cell(results, sid, kit.badge(status, text)))
         if results.twin is not None:
             cell = twin_cell_of(results, sid)
             facets["twin"] = cell if cell is not None else NONE
             cells.append(_twin_cell(cell))
     return Row(cells, id=f"{ROW_PREFIX}{sid}" if anchored else None, facets=facets)
+
+
+def _execution_cell(results: RunResults, scenario_id: str, badge: Markup) -> Markup:
+    hint = sole_tool_hint(results, scenario_id)
+    return badge if hint is None else kit.join([badge, hint], " ")
 
 
 def _twin_cell(cell: str | None) -> Markup:

@@ -51,7 +51,7 @@ from reporting_support import (
     midojo_bundle_files,
     write_component_tree,
 )
-from run_record_harness import FingerprintSpy, Pipeline, fixed_pins
+from run_record_harness import fixed_pins
 from stage_doubles import FunctionStage
 from test_score import (
     RUNTIME_CONTEXT,
@@ -65,7 +65,6 @@ from use_case_fixtures import write_use_case_with_target
 
 import asago_orch.__main__ as cli
 from asago_orch.config import load_config
-from asago_orch.pins import sha256_file
 from asago_orch.qualification import bundle_entry, frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as launcher
 from asago_orch.run import RunRecord
@@ -588,36 +587,26 @@ def build_config(root: Path):
     return load_config(path)
 
 
-class ThreeToolPipeline(Pipeline):
+class ThreeToolPipeline:
     """The harness pipeline over the three-tool configuration."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.config = build_config(root)
         self.bundle = self.config.use_case(TARGET)
-        self.spy = FingerprintSpy()
-        self.recorded = []
         neighbours = {tool: NeighbourAdapter(tool) for tool in ("garak", "midojo")}
         self.adapters = AdapterRouter(
             {str(self.config.adapter_for(t)): fake for t, fake in neighbours.items()}
         )
 
-    def new_run(
-        self, run_id: str, *, reused_from: str | None = None, persist: bool = True
-    ) -> RunRecord:
-        return RunRecord.create(
-            self.root / "runs",
-            pins=fixed_pins(self.config),
-            config_digest=sha256_file(self.config.source),
-            stage_ids=[stage.id for stage in self.config.stages],
-            run_id=run_id,
-            reused_from=reused_from,
-            target={"key": TARGET},
-            persist=persist,
-            tools=TOOLS,
-        )
-
-    def registry(self, **_unused: Any) -> dict[str, Any]:
+    def registry(
+        self,
+        config: Any,
+        bundle: Any,
+        *,
+        tools: tuple[str, ...],
+        **_unused: Any,
+    ) -> dict[str, Any]:
         return {
             "discover": _writer(
                 lambda output: _write_discover(output, RUNTIME_CONTEXT)
@@ -625,17 +614,17 @@ class ThreeToolPipeline(Pipeline):
             "generate": _writer(_write_generate),
             "author": _writer(_write_author),
             "adapt": make_adapt_runner(
-                self.config, self.bundle, tools=TOOLS, adapter_runner=self.adapters
+                config, bundle, tools=tools, adapter_runner=self.adapters
             ),
             "execute": make_execute_runner(
-                self.config,
-                self.bundle,
-                tools=TOOLS,
+                config,
+                bundle,
+                tools=tools,
                 command_runner=launch_in_process,
             ),
-            "evaluate": make_evaluate_runner(self.config, self.bundle),
+            "evaluate": make_evaluate_runner(config, bundle),
             "score": make_score_runner(
-                self.config, self.bundle, command_runner=_fake_probe_runner([])
+                config, bundle, command_runner=_fake_probe_runner([])
             ),
         }
 
@@ -693,10 +682,27 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
     tmp_path: Path, fake_tool_module: None, edges: None
 ) -> None:
     pipe = ThreeToolPipeline(tmp_path)
-    with mock.patch.object(bundle_entry, "run_command", pipe.adapters):
-        recorded = pipe.go(RUN_ID, pipe.registry())
+    with (
+        mock.patch.object(bundle_entry, "run_command", pipe.adapters),
+        mock.patch.object(cli, "default_registry", pipe.registry),
+        mock.patch.object(cli, "capture_pins", fixed_pins),
+    ):
+        status = cli.main(
+            [
+                "run",
+                "--config",
+                str(pipe.config.source),
+                "--runs-dir",
+                str(tmp_path / "runs"),
+                "--target",
+                TARGET,
+                "--run-id",
+                RUN_ID,
+                *(flag for tool in TOOLS for flag in ("--tool", tool)),
+            ]
+        )
 
-    assert recorded.raised is None, recorded.raised
+    assert status == 0
     run = tmp_path / "runs" / RUN_ID
     stages = json.loads((run / "run.json").read_text(encoding="utf-8"))["stages"]
     assert stages == dict.fromkeys(

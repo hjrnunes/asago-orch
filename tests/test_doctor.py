@@ -144,7 +144,11 @@ def _tool(tmp_path: Path, **overrides) -> Tool:
 def test_check_tool_accepts_an_interpreter_without_a_checkout(tmp_path: Path) -> None:
     tool = _tool(tmp_path)
 
-    assert doctor.check_tool(tool) == (f"ok  {tool.interpreter}", None, None)
+    assert doctor.check_tool(tool) == (
+        f"ok  interpreter {tool.interpreter}",
+        None,
+        None,
+    )
 
 
 def test_check_tool_accepts_a_tool_that_names_no_interpreter(tmp_path: Path) -> None:
@@ -152,7 +156,7 @@ def test_check_tool_accepts_a_tool_that_names_no_interpreter(tmp_path: Path) -> 
     checkout.mkdir()
     tool = _tool(tmp_path, interpreter=None, checkout=checkout, revision="")
 
-    assert doctor.check_tool(tool) == (f"ok  {checkout}", None, None)
+    assert doctor.check_tool(tool) == (f"ok  checkout {checkout}", None, None)
 
 
 def test_check_tool_reports_a_tool_with_neither_interpreter_nor_checkout(
@@ -188,7 +192,11 @@ def test_check_tool_accepts_a_checkout_at_the_expected_revision(
     tool = _tool(tmp_path, checkout=checkout)
     monkeypatch.setattr(doctor, "_git_head", lambda repository: "a" * 40)
 
-    assert doctor.check_tool(tool) == (f"ok  {tool.interpreter}", None, None)
+    assert doctor.check_tool(tool) == (
+        f"ok  interpreter {tool.interpreter}",
+        None,
+        None,
+    )
 
 
 def _fake_git(monkeypatch: pytest.MonkeyPatch, outcome) -> list[list[str]]:

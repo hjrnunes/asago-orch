@@ -5,6 +5,11 @@ target. It starts at adapt or execute, reuses the earlier stages, and stops at
 execute: score never reads a twin run. A run reuses the execute output or later
 stages of a saved run only when both runs have the same target mode, so a safe
 run never inherits twin receipts and a twin run never inherits safe ones.
+
+A run also reuses a stage that read the target only from a run whose target
+was of the same kind: a declared target's discover profiles its declared
+files and a live target's scans the running agent, so neither output stands in
+for the other, even under one target id.
 """
 
 from __future__ import annotations
@@ -326,6 +331,32 @@ def check_reuse_use_case(
             f"cannot reuse run '{source_id}': its target is '{source_target}' and "
             f"this run's is '{run_target}'; its {copied[0]} output belongs to "
             "its target"
+        )
+
+
+def check_reuse_target_kind(
+    *,
+    run_kind: str | None,
+    source_kind: str | None,
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
+) -> None:
+    """Raise when a copied stage that read the target was made for another kind.
+
+    ``run_kind`` and ``source_kind`` are ``live`` or ``declared`` (a record that
+    names no kind names a live target). ``reused`` and ``readers`` are as for
+    :func:`check_reuse_use_case`.
+    """
+
+    if source_id is None or run_kind is None or source_kind is None:
+        return
+    copied = [stage for stage in reused if stage in readers]
+    if copied and source_kind != run_kind:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its target was {source_kind} and "
+            f"this run's is {run_kind}; its {copied[0]} output was made from "
+            f"the {source_kind} target"
         )
 
 
