@@ -50,7 +50,9 @@ def read_object(path: Path) -> tuple[dict[str, Any] | None, str | None]:
 
 
 def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
+    """Return ``value`` when it is a string with text, else None (blank included)."""
+
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
