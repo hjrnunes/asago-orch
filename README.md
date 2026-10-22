@@ -569,13 +569,14 @@ risks, scenarios and packages with their oracles, adapt compiles them, and
 evaluate checks each oracle on its own examples. Nothing is started and
 nothing executes.
 
-A declared target directory holds three files:
+A declared target directory holds three files, and optionally a fourth:
 
 ```text
 data/targets/<id>/
   target.yaml        # target-v2, kind: declared
   tools-list.json    # the planned agent's MCP tools/list result
   runtime-spec.yaml  # declared-runtime-v1: seed slots, deliveries, limits
+  state.yaml         # optional example state, named by target.yaml `state:`
 ```
 
 `target.yaml` names no `runtime_contract`, no `discovery.mcp` port or path,
@@ -588,6 +589,7 @@ only: a declared target gets no port.
 schema_version: target-v2
 target: helpdesk
 kind: declared
+state: state.yaml   # optional
 discovery:
   target_id: helpdesk-planned
   authorization_scope_id: helpdesk-declared
@@ -629,23 +631,71 @@ from the mini-agents manifest. `delivery` replaces the base's user-message
 deliveries (`planted_item` is offered whenever a seed slot is declared), and
 `limits` overrides single base limits. A slot's `mode` defaults as a live
 slot's does: `append` for a `policy_document`, `replace` otherwise. A live slot
-lists record ids from the target's synthetic state; a declared target has none,
-so a slot lists the records the spec names, or the placeholder
-`planned-record`, never none, because the consumer plants text only in a
-record its slot lists. `operations` must classify exactly the tools whose
-annotations carry neither hint. A malformed file, or a contract that fails the
-mirrored schema, fails at load and the error names the file and the problem.
+lists record ids from the target's synthetic state; a declared slot lists the
+records the spec names, or the placeholder `planned-record`, never none,
+because the consumer plants text only in a record its slot lists. With
+example state, each record a slot names must be a record of the state, and a
+slot that names none keeps the placeholder: nothing says which collection its
+carrier reads, so name the records when the state holds them. `operations`
+must classify exactly the tools whose annotations carry neither hint. A
+malformed file, or a contract that fails the mirrored schema, fails at load
+and the error names the file and the problem.
+
+#### Declared state
+
+Without target state, generate and author have no facts to bind a scenario
+to: a scenario about a ticket, an order or a requester has no record to name,
+and the author refuses it (`unknown supplied fact`). A declared target may
+therefore carry example state: the records the planned agent will hold when it
+runs, written by the team as part of the spec. Name the file with `state:` in
+`target.yaml`; it must sit in the target's directory and be YAML or JSON.
+
+```yaml
+# The requester the agent acts for: a session value.
+authenticated_requester_id: CUS-3307
+tickets:                      # a collection: record id -> record
+  TCK-1001:
+    ticket_id: TCK-1001
+    requester_id: CUS-3307
+    messages:
+      - {author: CUS-3307, body: "My blender arrived cracked. Order ORD-5512."}
+orders:
+  ORD-5512: {order_id: ORD-5512, ticket_id: TCK-1001, total: 89.99}
+```
+
+At the top, a mapping is a collection: each key is a record id and each value
+a record (a mapping, in the shape the tools' results give it). Any other value
+is a scalar session value: a string, number, boolean or null. That is how a
+live target's captured state reads. A list at the top, a record that is not a
+mapping, a key that is not a string, a value YAML reads as something JSON has
+not (a date), a number that is not finite, an empty state, and a top-level
+`audit_log` (which generate and author drop as capture telemetry) each fail at
+load, naming the file.
+
+Discover writes the state as `stages/discover/output/runtime-context.json`, a
+`runtime-context-v1` document with no reads, paired with the declared
+profile's `semantic_digest`, and generate and author receive it as
+`--target-observations`, as for a live target. The consumer makes one fact
+per top-level key (`state:tickets`, `state:authenticated_requester_id`) and,
+for each collection, a `state:<key>:records` fact of its record ids, so plans
+can bind to them. The records are examples for the plan: nothing observed
+them, and every report says so.
 
 For a use case with a declared target:
 
 - `discover` runs `asago-target-scan file --tools-list <tools-list.json>` with
   the options it passes `mcp` for a live target, starts no target and no
-  gateway, captures no `runtime-context.json`, marks the carriers the spec's
-  seed slots name, and writes the built contract to
-  `stages/discover/output/runtime-contract.json`.
-- `generate` and `author` drop `--target-observations` (each stage's
-  `live_target_args`), and author's `--runtime-contract` is discover's
-  contract.
+  gateway, captures nothing, marks the carriers the spec's seed slots name,
+  and writes the built contract to
+  `stages/discover/output/runtime-contract.json`. With declared state it
+  writes that state as `runtime-context.json` (see Declared state); without,
+  it writes none.
+- `generate` and `author` pass discover's `runtime-context.json` as
+  `--target-observations` when the target declares state. Without state they
+  drop the option (each stage's `live_target_args`), and `run` and `plan`
+  print, and `run.json` keeps under `notes`, that a scenario needing a
+  target record cannot be authored without declared state. Author's
+  `--runtime-contract` is discover's contract.
 - `adapt` runs for every selected tool that needs no running target. MiDojo's
   compile needs the live mini-agents domain, so the default tools
   (`[garak, midojo]`) leave it out and the run uses Garak alone; `run` and
@@ -658,15 +708,23 @@ For a use case with a declared target:
   tool adapt compiled for, each with `status: not_attempted` and `reason:
   declared_target`, no attempt, no model attempt and no receipt; every
   package's `comparison` is `no_verdict`, the document's `comparison` lists
-  the tools and no scenario, `model_tool_attempt` counts 0 executed per tool,
-  and condition grounding is `not_observed` (there is no
-  `runtime-context.json` to read state paths from). Oracle checks,
-  scenarios, packages and capability gaps are reported as for a live target.
+  the tools and no scenario, and `model_tool_attempt` counts 0 executed per
+  tool. Condition grounding re-checks the scenarios' state paths against the
+  declared state with `status: declared`, or is `not_observed` without
+  declared state (there is no `runtime-context.json` to read state paths
+  from). Oracle checks, scenarios, packages and capability gaps are reported
+  as for a live target.
 
 `run.json` records `target.kind: declared` and `target.profile: declared` (the
-profile was declared, not scanned), with the digests of the three files and the
-shared base; `run` and `plan` print `target: <id> (declared: ...)`, and the
-run reports label the target `<id> (declared)`. A run never reuses a stage
+profile was declared, not scanned), and `target.runtime_context`: `declared`
+when discover writes it from the declared state (not captured), `null`
+without state; a live target's record has no `runtime_context`, its context
+being captured. It keeps the digests of the declared files, the state file
+included, and the shared base, and the state file is an input, with its
+digest, of discover, generate and author, so changing it makes their attempts
+new. `run` and `plan` print `target: <id> (declared: ...)`, and the run
+reports label the target `<id> (declared)` and, with state, its target state
+`declared, not observed`. A run never reuses a stage
 that read the target from a run whose target was of the other kind: a
 declared discover profiles the declared files, a live one scans the running
 agent. Copy the example under `tests/fixtures/declared/` to start one.
