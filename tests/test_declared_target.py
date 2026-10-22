@@ -555,7 +555,17 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: (data / "targets" / DECLARED / "target.yaml").write_text(
             "kind: [declared\n", encoding="utf-8"
         ),
-        "manifest is invalid",
+        ") is not valid YAML: line 2, column 1: expected ',' or ']', "
+        "but got '<stream end>' (while parsing a flow sequence)",
+    ),
+    "runtime spec that is not YAML": (
+        "runtime-spec.yaml",
+        lambda data: (data / "targets" / DECLARED / "runtime-spec.yaml").write_text(
+            "schema_version: declared-runtime-v1\noperations: read_only: [a]\n",
+            encoding="utf-8",
+        ),
+        "runtime-spec.yaml: not valid YAML: "
+        "line 2, column 22: mapping values are not allowed here",
     ),
     "target.yaml that is not a mapping": (
         "target.yaml",
