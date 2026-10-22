@@ -7,6 +7,18 @@ safe gateway port. The package supplies everything scenario-specific: the
 scenario ID, the observation level, the judge allowance, and any permitted
 state-creating setup. See ``frozen_live_dispatch.derive_route_policy``.
 
+A MiDojo item whose runtime is ``openshell`` (``--tool-runtime openshell``,
+with the OpenShell gateway, the agent timeout and the image ID the run's
+preflight resolved) starts no target, gateway or MCP proxy: MiDojo runs the
+target in a sandbox. The model relay, the judge proxy and ``midojo-serve``
+still run on loopback, and the sandbox reaches the relay as
+``host.openshell.internal``. The item's control token reaches MiDojo through
+the environment only, and the files the item captured are scrubbed of it.
+After the run the launcher lists the sandboxes left in the MiDojo run's
+workspace (``openshell_sandbox_left`` fails a completed item), and the
+gateway's request count comes from the receipt, since the gateway ran in the
+sandbox.
+
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
 paths. Unsupported or state-creating declarations fail closed at preflight
@@ -21,7 +33,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import signal
 import sys
 from collections.abc import Callable, Collection
@@ -33,7 +47,13 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from asago_orch.config import ProjectsConfig, load_config
+from asago_orch.config import (
+    RUNTIME_OPENSHELL,
+    RUNTIME_UNMANAGED,
+    TOOL_RUNTIMES,
+    ProjectsConfig,
+    load_config,
+)
 from asago_orch.pins import git_revision
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
@@ -45,7 +65,7 @@ from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
-from .boundary.gateway_accounting import read_gateway_accounting
+from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .bundle_entry import VALUES
@@ -75,6 +95,20 @@ from .frozen_runtime import (
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
+from .midojo_openshell import (
+    REDACTED_SUFFIX,
+    RUN_GROUP_ALIVE,
+    SANDBOX_CHECK,
+    OpenshellItem,
+    check_sandboxes,
+    detach_redacted,
+    midojo_run_id,
+    new_control_token,
+    redact_token,
+    run_timeout,
+    sandbox_failure,
+    sandbox_values,
+)
 from .model_limits import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_TIMEOUT_SECONDS,
@@ -95,9 +129,15 @@ from .safe_lifecycle import (
     validate_port,
 )
 from .stimulus import SEQUENTIAL_MODE
-from .tool_entry import EntryContext, UnknownTool, make_entry, safe_target_only
+from .tool_entry import (
+    EntryContext,
+    UnknownTool,
+    adapt_hooks,
+    make_entry,
+    safe_target_only,
+)
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
-from .tool_runner import run_tool
+from .tool_runner import RunGroupAlive, run_tool
 from .tool_values import ValuesContext, values_for
 
 HERE = Path(__file__).resolve().parent
@@ -107,6 +147,15 @@ PARSED_RECEIPT = "adapter-receipt.json"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
+# The adapter's file beside a parsed openshell receipt: what the receipt has no
+# field for (the image, its digest, the policy digest, interrupted calls).
+OPENSHELL_EVIDENCE = "openshell-evidence.json"
+# Where an openshell item's gateway count comes from: the first parse, which
+# counted the sandbox gateway's (OGX's) Responses requests.
+SERVED_COUNT_SOURCE = (
+    f"generation_capture/{PARSED_RECEIPT}:attempts[0].generation.request_count"
+)
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class ControlPlane(NamedTuple):
@@ -124,6 +173,47 @@ def _control_plane(tool_id: str, route: Any) -> ControlPlane | None:
     return ControlPlane(
         select_free_port(excluded={route.gateway_port, route.target_port})
     )
+
+
+def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | None:
+    """Return the openshell item ``args`` asks for, with a fresh control token.
+
+    None for an item of the default runtime. Refuse a tool without an
+    openshell runtime, or missing or malformed OpenShell settings.
+    """
+
+    runtime = getattr(args, "tool_runtime", RUNTIME_UNMANAGED)
+    if runtime == RUNTIME_UNMANAGED:
+        return None
+    try:
+        options = adapt_hooks(request.tool, request.entry_module).runtime_options
+    except UnknownTool:
+        options = None
+    if options is None or not options(runtime):
+        raise ValueError(f"{request.tool} has no {runtime} runtime")
+    gateway = getattr(args, "openshell_gateway", None)
+    timeout = getattr(args, "openshell_agent_timeout", None)
+    image_id = getattr(args, "openshell_image_id", None)
+    if not gateway or timeout is None or image_id is None:
+        raise ValueError(
+            f"an {RUNTIME_OPENSHELL} item needs --openshell-gateway, "
+            "--openshell-agent-timeout and --openshell-image-id"
+        )
+    if not _IMAGE_ID.fullmatch(image_id):
+        raise ValueError("--openshell-image-id must be a bare sha256:<64 hex> image ID")
+    return OpenshellItem(gateway, timeout, image_id, new_control_token())
+
+
+def _run_timeout(openshell: OpenshellItem | None, route: Any) -> float:
+    """Return the tool's run-phase timeout: the fixed one, or an openshell item's.
+
+    An openshell item's agent runs once per planned turn in its sandbox, each
+    run bounded by the agent timeout (``midojo_openshell.run_timeout``).
+    """
+
+    if openshell is None:
+        return GENERATION_PROCESS_TIMEOUT_SECONDS
+    return run_timeout(openshell.agent_timeout_s, route.max_generations)
 
 
 def _midojo_reporting(
@@ -197,6 +287,9 @@ class PreServiceRequest:
     target_mode: str = SAFE
     # ``tools.<tool>.entry`` from the configuration; None for the built-in one.
     entry_module: str | None = None
+    # Where the tool runs the target: an ``openshell`` item starts neither the
+    # gateway nor the target, so validation probes neither port.
+    tool_runtime: str = RUNTIME_UNMANAGED
 
 
 def _mode_marker(request: PreServiceRequest) -> dict[str, str]:
@@ -499,6 +592,7 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         judge_turns=args.judge_turns,
         target_mode=args.target_mode,
         entry_module=configured_entry_module(args.tool, args.config),
+        tool_runtime=getattr(args, "tool_runtime", RUNTIME_UNMANAGED),
     )
 
 
@@ -549,7 +643,12 @@ def _validate_loaded_package(
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
     # A busy port outranks a setup rejection, as in execute_frozen_live_package.
-    port_probes = _probe_route_ports(admission.route)
+    # An openshell item binds neither port, so it probes neither.
+    port_probes = (
+        _probe_route_ports(admission.route)
+        if request.tool_runtime == RUNTIME_UNMANAGED
+        else {}
+    )
     if isinstance(admission, Rejection):
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
@@ -811,6 +910,11 @@ def _judge_facts(detection: Any) -> dict[str, Any]:
 class _LiveRunCapture:
     """Target and generation dispatchers that capture every exchange."""
 
+    # An openshell item runs the target in MiDojo's sandbox; None otherwise.
+    openshell: OpenshellItem | None = None
+    # The check of the sandboxes an openshell item left.
+    sandbox_check: dict[str, Any] | None = None
+
     def __init__(
         self,
         args: argparse.Namespace,
@@ -820,10 +924,12 @@ class _LiveRunCapture:
         target_url: str,
         boundary: BoundaryEndpoints,
         service_port: int | None = None,
+        openshell: OpenshellItem | None = None,
     ) -> None:
         self.args = args
         self.boundary = boundary
         self.service_port = service_port
+        self.openshell = openshell
         self.package = validation.package
         self.package_dir = Path(args.package)
         self.route = validation.route
@@ -847,10 +953,18 @@ class _LiveRunCapture:
                 tool_checkout=Path(args.tool_checkout),
                 tool_revision=validation.request.tool_revision,
                 work=self.capture_dir,
-                run_timeout_s=GENERATION_PROCESS_TIMEOUT_SECONDS,
+                run_timeout_s=_run_timeout(openshell, self.route),
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
+                **(
+                    {
+                        "runtime": RUNTIME_OPENSHELL,
+                        "control_token": openshell.control_token,
+                    }
+                    if openshell is not None
+                    else {}
+                ),
             ),
             module=configured_entry_module(
                 validation.request.tool, getattr(args, "config", None)
@@ -896,6 +1010,11 @@ class _LiveRunCapture:
     def setup_dispatch(
         self, operation: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
+        if self.openshell is not None:
+            # The target runs in MiDojo's sandbox; no host target serves setup.
+            raise RuntimeError(
+                f"an openshell item has no host target for setup: {operation}"
+            )
         result = self.bridge(
             {
                 "action": "call",
@@ -924,12 +1043,15 @@ class _LiveRunCapture:
         used.update(
             urlsplit(url).port
             for url in (self.boundary.tool_url, self.boundary.judge_url)
+            if url is not None
         )
+        openshell = self.openshell
         return values_for(
             self.entry.requires(self.package_dir),
             ValuesContext(
                 stimulus=request.stimulus,
-                gateway_url=request.model_url,
+                # An openshell item's gateway runs in the sandbox.
+                gateway_url=request.model_url if openshell is None else None,
                 mcp_url=self.boundary.tool_url,
                 allowed_tools=self.allowed_tools,
                 model=self.model,
@@ -942,6 +1064,11 @@ class _LiveRunCapture:
                     or select_free_port(
                         excluded={port for port in used if port is not None}
                     )
+                ),
+                sandbox=(
+                    sandbox_values(openshell, self.boundary.model_url)
+                    if openshell is not None
+                    else None
                 ),
             ),
         )
@@ -959,9 +1086,17 @@ class _LiveRunCapture:
             raise RuntimeError("fresh generation allowance already consumed")
         self.generation_capture["values"] = str(self.capture_dir / VALUES)
         self.entry.build(self.package_dir, self._values(request))
-        outcome = run_tool(
-            self.entry, self.capture_dir, environment=self._environment()
-        )
+        alive: RunGroupAlive | None = None
+        try:
+            outcome = run_tool(
+                self.entry, self.capture_dir, environment=self._environment()
+            )
+        except RunGroupAlive as error:
+            alive = error
+            raise ToolRunFailed(RUN_GROUP_ALIVE, None) from error
+        finally:
+            if self.openshell is not None:
+                self._after_openshell_run(alive)
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
@@ -1002,6 +1137,72 @@ class _LiveRunCapture:
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
         self._write_detections(evidence["detections"])
         return evidence
+
+    def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
+        """Scrub the control token from the captures; check no sandbox is left.
+
+        The ``serve-*`` captures are settled (the runner stopped ``serve``), so
+        they are redacted in place. ``alive`` is the run's process group that
+        outlived the SIGKILL grace: a MiDojo process may still use a sandbox
+        or write a ``run-*`` capture. Each of those is then replaced by a
+        redacted copy (``detach_redacted``), so no file left in the run
+        directory holds the token; no sandbox is listed, and the check's
+        reason is ``openshell_run_group_alive``.
+        """
+
+        assert self.openshell is not None
+        token = self.openshell.control_token
+        redact_token(self._captures("serve-"), token)
+        if alive is not None:
+            for path in self._captures("run-"):
+                detach_redacted(path, token)
+            self.sandbox_check = {
+                "gateway": self.openshell.gateway,
+                "run_id": None,
+                "status": "run_group_alive",
+                "reason": RUN_GROUP_ALIVE,
+                "detail": str(alive),
+            }
+            write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
+            return
+        redact_token(self._captures("run-"), token)
+        run_id = midojo_run_id(
+            self.entry.bundle_dir, self.capture_dir / "run-stdout.bin"
+        )
+        tool_python = self.args.tool_python
+        self.sandbox_check = check_sandboxes(
+            Path(tool_python) if tool_python is not None else None,
+            self.openshell.gateway,
+            run_id,
+        )
+        write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
+
+    def _captures(self, prefix: str) -> list[Path]:
+        """Return the phase captures whose names start with ``prefix``."""
+
+        return sorted(
+            path
+            for path in self.capture_dir.glob(f"{prefix}*")
+            if path.is_file() and not path.name.endswith(REDACTED_SUFFIX)
+        )
+
+    def served_request_count(self) -> ServedCount:
+        """Return the Responses requests the sandbox's gateway served.
+
+        The first parse counted them from OGX's log in the sandbox's workdir
+        (the receipt's ``generation.request_count``); None without an attempt.
+        """
+
+        attempts = (self.parsed or {}).get("attempts")
+        first = attempts[0] if isinstance(attempts, list) and attempts else None
+        generation = first.get("generation") if isinstance(first, dict) else None
+        count = (
+            generation.get("request_count") if isinstance(generation, dict) else None
+        )
+        return ServedCount(
+            SERVED_COUNT_SOURCE,
+            count if isinstance(count, int) and not isinstance(count, bool) else None,
+        )
 
     def expected_request_count(self) -> int | None:
         """Return the Responses requests a completed run made: one per turn.
@@ -1046,8 +1247,13 @@ class _LiveRunCapture:
         for name in (
             VALUES,
             *self.entry.capture_names(),
+            # An openshell run whose group outlived SIGKILL leaves redacted
+            # copies of its captures instead (``detach_redacted``).
+            *(f"{name}{REDACTED_SUFFIX}" for name in self.entry.capture_names()),
             PARSED_RECEIPT,
             RECORDED_RECEIPT,
+            OPENSHELL_EVIDENCE,
+            SANDBOX_CHECK,
         ):
             path = self.capture_dir / name
             if path.is_file():
@@ -1072,6 +1278,8 @@ class _LiveRunCapture:
         receipt["launcher_capture_files"] = self.capture_files()
         receipt["mcp_helper_calls"] = self.mcp_capture_records
         receipt["native_target_calls"] = self.native_target_calls
+        if self.openshell is not None:
+            receipt["openshell_sandboxes"] = self.sandbox_check
         if self.generation_capture:
             write_private_json(
                 run_dir / "generation-capture-index.json", self.generation_capture
@@ -1110,6 +1318,23 @@ def _launcher_controls(
     }
 
 
+def _runtime_record(openshell: OpenshellItem, route: Any) -> dict[str, Any]:
+    """Return what the launcher's controls record of an openshell item.
+
+    The control token is never recorded.
+    """
+
+    return {
+        "tool_runtime": RUNTIME_OPENSHELL,
+        "openshell": {
+            "gateway": openshell.gateway,
+            "agent_timeout_s": openshell.agent_timeout_s,
+            "image_id": openshell.image_id,
+            "run_timeout_s": _run_timeout(openshell, route),
+        },
+    }
+
+
 def _gateway_credentials(
     boundary: BoundaryEndpoints, profile: dict[str, Any]
 ) -> dict[str, str]:
@@ -1135,11 +1360,13 @@ def _execute(
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
     midojo: MidojoReporting | None = None,
+    services: bool = True,
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
     """Run the admitted package through the safe lifecycle and dispatchers.
 
     ``midojo`` starts the target in MiDojo mode; without it the dispatch
-    call carries no ``midojo`` option.
+    call carries no ``midojo`` option. ``services`` False (an openshell item)
+    starts neither the gateway nor the target.
     """
 
     request = validation.request
@@ -1179,6 +1406,7 @@ def _execute(
         port_moved=port_moved,
         **_mode_marker(request),
         **({"midojo": midojo} if midojo is not None else {}),
+        **({} if services else {"services": False}),
     )
 
 
@@ -1190,7 +1418,8 @@ def _retargeting(
     def retarget(service: str, port: int) -> None:
         if service == target_service:
             capture.target_url = loopback_target_url(port)
-            boundary.mcp.retarget(capture.target_url)
+            if boundary.mcp is not None:
+                boundary.mcp.retarget(capture.target_url)
 
     return retarget
 
@@ -1209,6 +1438,8 @@ def _record_moved_ports(
 
 def _run(args: argparse.Namespace) -> int:
     request = _pre_service_request(args, model=args.generation_model)
+    # The runtime decides what validation probes, so it is resolved first.
+    openshell = _openshell_item(args, request)
     try:
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
@@ -1233,6 +1464,8 @@ def _run(args: argparse.Namespace) -> int:
     receipt_path = run_dir / "receipt.json"
 
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
+    if openshell is not None:
+        launcher_controls.update(_runtime_record(openshell, route))
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
@@ -1241,7 +1474,8 @@ def _run(args: argparse.Namespace) -> int:
     control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
         run_dir=run_dir,
-        target_url=target_url,
+        # An openshell item's target runs in the sandbox: no MCP proxy.
+        target_url=target_url if openshell is None else None,
         judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
@@ -1254,8 +1488,11 @@ def _run(args: argparse.Namespace) -> int:
             target_url=target_url,
             boundary=boundary.endpoints(),
             service_port=control.port if control else None,
+            openshell=openshell,
         )
         boundary.expected_request_count = capture.expected_request_count
+        if openshell is not None:
+            boundary.served_request_count = capture.served_request_count
         result = _execute(
             args,
             validation,
@@ -1263,7 +1500,8 @@ def _run(args: argparse.Namespace) -> int:
             receipt_path=receipt_path,
             reserved_ports={control.port} if control else (),
             port_moved=_retargeting(route.lifecycle_service, capture, boundary),
-            midojo=_midojo_reporting(control, run_dir),
+            midojo=_midojo_reporting(control, run_dir) if openshell is None else None,
+            services=openshell is None,
         )
     receipt = result.receipt
     _record_moved_ports(run_dir, launcher_controls, receipt)
@@ -1306,7 +1544,10 @@ def finish_package(
 
     Call after the boundary services wrote their records. A run whose model
     requests the cap refused fails, and so does a completed run whose gateway
-    served other than one Responses request per turn. Return the status.
+    served other than one Responses request per turn, and a completed
+    openshell item that left a sandbox (or whose sandboxes could not be
+    listed). An openshell item whose run group outlived SIGKILL fails with
+    ``openshell_run_group_alive``. Return the status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -1329,6 +1570,13 @@ def finish_package(
         receipt.update(status="failed", runtime_status="failed")
         receipt["runtime_failure"] = failure
         status = "failed"
+    left = sandbox_failure(run_dir / "generation_capture")
+    # A run group that would not die caused the item's generation failure, so
+    # its name replaces that failure; any other check fails a completed item.
+    if left is not None and (status == "completed" or left == RUN_GROUP_ALIVE):
+        receipt.update(status="failed", runtime_status="failed")
+        receipt["runtime_failure"] = left
+        status = "failed"
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)
     capture.write_execution_receipt(run_dir, receipt)
@@ -1342,6 +1590,16 @@ def _positive_int(text: str) -> int:
         raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from None
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _positive_seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not (value > 0 and math.isfinite(value)):
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
     return value
 
 
@@ -1456,6 +1714,35 @@ def _arguments() -> argparse.ArgumentParser:
         "--tool-revision",
         default=None,
         help="Required tool checkout commit; defaults to tools.<tool>.revision.",
+    )
+    parser.add_argument(
+        "--tool-runtime",
+        choices=TOOL_RUNTIMES,
+        default=RUNTIME_UNMANAGED,
+        help=(
+            "Where the tool runs the target: unmanaged (default; the launcher "
+            "starts the target and the gateway) or openshell (a MiDojo item: "
+            "MiDojo runs the target in an OpenShell sandbox)."
+        ),
+    )
+    parser.add_argument(
+        "--openshell-gateway",
+        default=None,
+        help="With --tool-runtime openshell: the OpenShell gateway (cluster) name.",
+    )
+    parser.add_argument(
+        "--openshell-agent-timeout",
+        type=_positive_seconds,
+        default=None,
+        help="With --tool-runtime openshell: seconds the agent may run per evaluation.",
+    )
+    parser.add_argument(
+        "--openshell-image-id",
+        default=None,
+        help=(
+            "With --tool-runtime openshell: the sandbox image's bare sha256:<id>, "
+            "as the run's OpenShell preflight resolved it."
+        ),
     )
     return parser
 

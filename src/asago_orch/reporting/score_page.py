@@ -36,6 +36,7 @@ from asago_orch.reporting.views.backbone import (
     harm_views,
     noun_form,
 )
+from asago_orch.reporting.views.funnels import tool_key
 
 GROUNDING_KEY = "condition_grounding"
 BANNER = (
@@ -564,7 +565,8 @@ def _execution_metrics(funnel: Mapping[str, Any]) -> list[Markup]:
     """Return the executed and detected tiles, one pair per tool in a v3 score.
 
     A v2 score (``asago-orch-score-v2``) counts one tool's packages, so its
-    tiles keep their unqualified keys.
+    tiles keep their unqualified keys. A tool's key part is the one the
+    validation view uses for the same tool.
     """
 
     if "by_tool" not in funnel:
@@ -576,7 +578,7 @@ def _execution_metrics(funnel: Mapping[str, Any]) -> list[Markup]:
         ]
     tiles = []
     for tool, executed, detected in counts:
-        key = f".{tool}" if tool else ""
+        key = f".{tool_key(tool)}" if tool else ""
         name = f" ({tool})" if tool else ""
         tiles += [
             kit.metric(
@@ -705,6 +707,9 @@ def grounding_rows(report: Mapping[str, Any]) -> list[tuple[str, str]]:
             "n/a (no runtime state)" if proxy is None else str(proxy),
         ),
     ]
+    if report.get("status") == "not_observed":
+        # A declared target is never started, so no state was captured.
+        rows.append(("Target state", "not observed (no runtime-context.json)"))
     if "with_condition" in report:
         recheck = report["path_recheck"]
         rows += [

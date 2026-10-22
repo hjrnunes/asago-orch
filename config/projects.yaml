@@ -112,8 +112,10 @@ tools:
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a package into a MiDojo bundle.
-    # Orch starts midojo-serve, the gateway and the target; the target reports
-    # its own tool calls to the control plane.
+    # Orch starts midojo-serve; on the unmanaged runtime it also starts the
+    # gateway and the target, which reports its own tool calls to the control
+    # plane (on the openshell runtime both run in MiDojo's sandbox; see
+    # `runtime` below).
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
@@ -128,13 +130,24 @@ tools:
     # 1500, the per-server interpreter copies, the sandbox policy and the
     # in-sandbox agent command.
     image:
-      revision: 728b731c2500580c0427dca87130c01cf4586832
+      revision: fcaf8f60f32b037d150fc94ab562a852d01ffb0f
       dockerfile: Dockerfile.sandbox
-      tag: asago-mini-agents-sandbox:728b731
+      tag: asago-mini-agents-sandbox:fcaf8f6
     # The OpenShell release that runs the image: the openshell preflight
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.
     openshell_version: "0.1.2"
+    # Where a MiDojo item runs the target: unmanaged (orch starts the target
+    # and the gateway on the host; the default) or openshell (MiDojo runs the
+    # target in the image above, one sandbox per evaluation). `asago-orch run
+    # --midojo-runtime` overrides it for one run.
+    runtime: unmanaged
+    # The openshell runtime's settings: the OpenShell gateway (cluster) name
+    # midojo-run connects to, and the seconds one evaluation's agent command
+    # may run in its sandbox.
+    openshell:
+      gateway: openshell
+      agent_timeout: 600
     note: >-
       Execute runs this revision through the consumer's MiDojo adapter
       (asago-bundle-midojo): a single-turn package as one user prompt, a
@@ -339,12 +352,15 @@ gold_guard:
 # Gold-free, owner-reviewed inputs. A use case (use-case-v1, under
 # use_cases.root) holds the use-case text, risk extraction, SSSOM mapping and
 # qualification facts, and names one target by id. A target (target-v2, under
-# targets.root) holds discovery and the runtime contract; its id is the
-# mini-agents domain and the key of the operator's safe-port allowlist
-# (src/asago_orch/safe_ports.py). `--use-case ID` selects a use case, and
-# `--target ID` selects the use case of that id. A stage's `{target:KEY}`
-# placeholders and `target_inputs` name the run's inputs: `runtime_contract`
-# comes from the target, every other key from the use case.
+# targets.root) holds discovery and the runtime contract. A live target's id is
+# the mini-agents domain and the key of the operator's safe-port allowlist
+# (src/asago_orch/safe_ports.py). A declared target (kind: declared) is an agent
+# not built yet: its tools-list.json and runtime-spec.yaml describe it, it is
+# never started, and its use case plans no execute and no score. `--use-case
+# ID` selects a use case, and `--target ID` selects the use case of that id. A
+# stage's `{target:KEY}` placeholders and `target_inputs` name the run's
+# inputs: `runtime_contract` comes from the target, every other key from the
+# use case.
 targets:
   root: data/targets
 use_cases:
@@ -411,6 +427,9 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+    # A declared target's discover captures no runtime context, so these
+    # options and their values are left out for one.
+    live_target_args: ["--target-observations"]
     profile_flags: ["--profile", "{profile}"]
     summary: Generate the producer-owned scenario handoff.
 
@@ -447,6 +466,9 @@ stages:
       - "gemma4-oc"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
+    # For a declared target, {target:runtime_contract} is the contract its
+    # discover wrote, and no observations are passed.
+    live_target_args: ["--target-observations"]
     # The consumer's review model follows the authoring profile.
     profile_flags:
       - "--profile"
