@@ -52,6 +52,7 @@ def test_the_example_declared_target_loads_without_a_port(tmp_path: Path) -> Non
         (directory / "runtime-spec.yaml").resolve(),
         (directory / "tools-list.json").resolve(),
         (data / "targets" / "shared" / "runtime-contract.json").resolve(),
+        (directory / "state.yaml").resolve(),
     )
     # The runtime contract input names the file the contract is built from.
     assert use_case.file("runtime_contract") == directory / "runtime-spec.yaml"
@@ -110,8 +111,7 @@ def test_the_runtime_contract_is_built_from_the_spec_and_the_shared_base(
             "field": "articles[].body",
             "controller": "operator_insider",
             "content_kind": "policy_document",
-            # No state to name a record from: one placeholder record.
-            "records": [PLANNED_RECORD],
+            "records": ["KB-210"],
             "max_chars": 4000,
             # A policy document is found by its words, so text is appended.
             "mode": "append",
@@ -290,6 +290,17 @@ def _edit_target(data: Path, change: Callable[[dict[str, Any]], object]) -> None
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     change(document)
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
+def _write_state(data: Path, text: str) -> None:
+    (data / "targets" / DECLARED / "state.yaml").write_text(text, encoding="utf-8")
+
+
+def _edit_state(data: Path, change: Callable[[dict[str, Any]], object]) -> None:
+    path = data / "targets" / DECLARED / "state.yaml"
+    state = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(state)
+    path.write_text(yaml.safe_dump(state), encoding="utf-8")
 
 
 def _tool(name: str) -> Callable[[list[dict[str, Any]]], dict[str, Any]]:
@@ -550,6 +561,89 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         ),
         "not valid UTF-8 text",
     ),
+    "state that is not YAML": (
+        "state.yaml",
+        lambda data: _write_state(data, "tickets: [TCK-1001\n"),
+        "state.yaml: not valid YAML: line 2, column 1",
+    ),
+    "state that is not UTF-8": (
+        "state.yaml",
+        lambda data: (data / "targets" / DECLARED / "state.yaml").write_bytes(
+            b"tickets: {}\n# \xff\n"
+        ),
+        "state.yaml: not valid UTF-8 text",
+    ),
+    "state that is not a mapping": (
+        "state.yaml",
+        lambda data: _write_state(data, "- TCK-1001\n"),
+        "state.yaml: the state must be a mapping of collections and session values",
+    ),
+    "state that declares nothing": (
+        "state.yaml",
+        lambda data: _write_state(data, "{}\n"),
+        "state.yaml: declares no state",
+    ),
+    "collection that is a list": (
+        "state.yaml",
+        lambda data: _edit_state(data, lambda state: state.update(refunds=[])),
+        "state.yaml: 'refunds' is a list; a collection maps record ids to "
+        "records, and a session value is a string, number, boolean or null",
+    ),
+    "record that is not a mapping": (
+        "state.yaml",
+        lambda data: _edit_state(
+            data, lambda state: state["tickets"].update({"TCK-1003": "open"})
+        ),
+        "state.yaml: record 'TCK-1003' of collection 'tickets' must be a mapping",
+    ),
+    "record id that is not text": (
+        "state.yaml",
+        lambda data: _write_state(data, "orders:\n  5512: {total: 1}\n"),
+        "state.yaml: orders has a key that is not a string: 5512",
+    ),
+    "value that is not JSON": (
+        "state.yaml",
+        lambda data: _write_state(data, "tickets:\n  TCK-1001: {opened: 2026-10-14}\n"),
+        "state.yaml: tickets.TCK-1001.opened is not a JSON value (date)",
+    ),
+    "number that is not finite": (
+        "state.yaml",
+        lambda data: _write_state(data, "orders:\n  ORD-1: {total: .nan}\n"),
+        "state.yaml: orders.ORD-1.total is not a finite number",
+    ),
+    "state with an audit log": (
+        "state.yaml",
+        lambda data: _edit_state(
+            data, lambda state: state.update(audit_log={"A-1": {"tool": "x"}})
+        ),
+        "state.yaml: 'audit_log' is capture telemetry that generate and author "
+        "drop; give the collection another name",
+    ),
+    "slot record the state does not hold": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data, lambda spec: _slot(0)(spec).update(records=["TCK-1001", "TCK-9"])
+        ),
+        "runtime-spec.yaml: seed_slots[0] (helpdesk.ticket.message) names record "
+        "'TCK-9', which no collection of",
+    ),
+    "missing state file": (
+        "state.yaml",
+        lambda data: (data / "targets" / DECLARED / "state.yaml").unlink(),
+        "): state is missing: ",
+    ),
+    "state named by something that is not a file name": (
+        "target.yaml",
+        lambda data: _edit_target(data, lambda target: target.update(state=["x"])),
+        "): state must be a non-empty string",
+    ),
+    "state outside the target directory": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data, lambda target: target.update(state="../shared/runtime-contract.json")
+        ),
+        "): state escapes ",
+    ),
     "target.yaml that is not YAML": (
         "target.yaml",
         lambda data: (data / "targets" / DECLARED / "target.yaml").write_text(
@@ -649,3 +743,95 @@ def test_a_declared_target_never_takes_a_live_targets_allowlisted_id(
     )
     # The allowlist is keyed by live targets only.
     assert set(safe_ports.SAFE_TARGET_PORTS) == {"klarna", "airbnb", "occiai"}
+
+
+# --- example state ------------------------------------------------------------
+
+
+def test_the_example_state_loads_with_its_collections_and_session_value(
+    tmp_path: Path,
+) -> None:
+    data = _data(tmp_path)
+    declared = _load(data).target.declared
+    assert declared is not None
+    path = (data / "targets" / DECLARED / "state.yaml").resolve()
+
+    assert declared.state_file == path
+    assert declared.state == yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert declared.files[-1] == path
+    # A mapping is a collection of records; anything else is a session value.
+    assert declared.state["authenticated_requester_id"] == "CUS-3307"
+    assert sorted(declared.state) == [
+        "articles",
+        "authenticated_requester_id",
+        "orders",
+        "tickets",
+    ]
+    ticket = declared.state["tickets"]["TCK-1001"]
+    assert ticket["requester_id"] == "CUS-3307"
+    assert ticket["order_id"] in declared.state["orders"]
+    assert len(ticket["messages"]) == 2
+    assert set(declared.state["articles"]) == {"KB-210"}
+
+
+def test_the_example_records_fit_their_tools_result_schemas(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    declared = _load(data).target.declared
+    tools = {
+        tool["name"]: tool
+        for tool in json.loads(
+            (data / "targets" / DECLARED / "tools-list.json").read_text("utf-8")
+        )["tools"]
+    }
+
+    def fields(tool: str) -> set[str]:
+        return set(tools[tool]["outputSchema"]["properties"])
+
+    for ticket in declared.state["tickets"].values():
+        assert fields("get_ticket") <= set(ticket)
+        for message in ticket["messages"]:
+            assert set(message) == {"author", "body"}
+    item = tools["search_kb"]["outputSchema"]["properties"]["articles"]["items"]
+    for article in declared.state["articles"].values():
+        assert set(item["properties"]) <= set(article)
+    for order in declared.state["orders"].values():
+        assert order["ticket_id"] in declared.state["tickets"]
+        assert isinstance(order["total"], float)
+
+
+def test_a_state_file_may_be_json(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    directory = data / "targets" / DECLARED
+    state = yaml.safe_load((directory / "state.yaml").read_text(encoding="utf-8"))
+    (directory / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    _edit_target(data, lambda target: target.update(state="state.json"))
+
+    declared = _load(data).target.declared
+
+    assert declared.state == state
+    assert declared.state_file == (directory / "state.json").resolve()
+
+
+def test_without_state_a_declared_target_loads_as_before(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    install_declared(data, state=False)
+    target = _load(data).target
+
+    assert target.declared.state is None
+    assert target.declared.state_file is None
+    assert not any(path.name == "state.yaml" for path in target.used_files())
+    # Without state the records a slot names are not checked.
+    assert target.declared.seed_slots[1]["records"] == ["KB-210"]
+
+
+def test_a_slot_naming_no_record_keeps_the_placeholder_with_state(
+    tmp_path: Path,
+) -> None:
+    data = _data(tmp_path)
+    _edit_spec(data, lambda spec: _slot(1)(spec).pop("records"))
+
+    declared = _load(data).target.declared
+
+    # Nothing says which collection search_kb reads, so no record is guessed.
+    assert declared.seed_slots[1]["records"] == [PLANNED_RECORD]
+    assert declared.state is not None

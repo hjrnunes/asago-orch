@@ -21,16 +21,33 @@ target's ``artifact-runtime-contract-v2`` is built from the spec and the shared
 base, as ``asago_orch.runtime_contract`` builds a live target's from the
 mini-agents manifest, and checked against orch's mirror of its schema.
 
+A declared target may also carry example state, in a file its ``target.yaml``
+names with ``state:`` (``state.yaml`` beside the other two): the records the
+planned agent will hold, keyed by collection and then by record id, and any
+scalar session values. It is YAML or JSON. At the top, a mapping is a
+collection, and each of its values is a record (a mapping); any other value is
+a session value: a string, number, boolean or null. That is how a live
+target's captured ``runtime-context-v1`` state reads, and how the consumer
+turns state into facts: one ``state:<key>`` fact per top-level key, and a
+``state:<key>:records`` fact naming the record ids of each collection. Declared
+discover writes the state as its ``runtime-context.json``
+(:func:`declared_runtime_context`), so generate and author bind to its records
+as they do to a live target's.
+
 A live seed slot lists record ids from the target's synthetic state. A declared
-target has no state, so each slot lists the record ids the spec names, or one
-placeholder, :data:`PLANNED_RECORD`. The slot cannot list none: the consumer
-plants text only in a record its slot lists, so an empty list would leave every
-indirect scenario without a package.
+slot lists the record ids the spec names, or one placeholder,
+:data:`PLANNED_RECORD`. With example state, each record a slot names must be a
+record of one of its collections. A slot that names none keeps the placeholder
+even then: nothing declares which collection the carrier reads, so no record is
+guessed. The slot cannot list none: the consumer plants text only in a record
+its slot lists, so an empty list would leave every indirect scenario without a
+package.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +71,9 @@ RUNTIME_SPEC_VERSION = "declared-runtime-v1"
 # The record a declared seed slot lists when the spec names none.
 PLANNED_RECORD = "planned-record"
 USER_DELIVERIES = ("direct_user_message", "sequential_user_turns")
+# The producer and the consumer drop this state key as capture telemetry, so a
+# declared collection of that name would never reach a prompt.
+STATE_TELEMETRY_KEY = "audit_log"
 
 _SPEC_KEYS = ("schema_version", "delivery", "limits", "seed_slots", "operations")
 _SLOT_KEYS = (
@@ -98,12 +118,16 @@ class DeclaredTarget:
     read_only_operations: tuple[str, ...]
     mutating_operations: tuple[str, ...]
     runtime_contract: Mapping[str, Any]
+    # The example state and its file, or None when the target declares none.
+    state_file: Path | None = None
+    state: Mapping[str, Any] | None = None
 
     @property
     def files(self) -> tuple[Path, ...]:
         """Return the files the target is read from, beside its manifest."""
 
-        return (self.tools_list, self.runtime_spec, self.shared_base)
+        state = (self.state_file,) if self.state_file is not None else ()
+        return (self.tools_list, self.runtime_spec, self.shared_base, *state)
 
     @property
     def carrier_operations(self) -> frozenset[str]:
@@ -119,8 +143,13 @@ class DeclaredTarget:
         return tuple(self.runtime_contract.get("seed_slots", ()))
 
 
-def load_declared_target(directory: Path, shared_base: Path) -> DeclaredTarget:
-    """Read a declared target's two files and build its runtime contract."""
+def load_declared_target(
+    directory: Path, shared_base: Path, state_file: Path | None = None
+) -> DeclaredTarget:
+    """Read a declared target's files and build its runtime contract.
+
+    ``state_file`` is the example state ``target.yaml`` names, or None.
+    """
 
     tools_list = directory / TOOLS_LIST_FILE
     runtime_spec = directory / RUNTIME_SPEC_FILE
@@ -138,6 +167,9 @@ def load_declared_target(directory: Path, shared_base: Path) -> DeclaredTarget:
         _slot(raw, index, names, runtime_spec) for index, raw in enumerate(raw_slots)
     ]
     _check_unique([slot["id"] for slot in slots], runtime_spec, "seed slot id")
+    state = read_state(state_file) if state_file is not None else None
+    if state is not None:
+        _check_slot_records(raw_slots, slots, state, runtime_spec, state_file)
     base = _read_base(shared_base)
     contract = declared_runtime_contract(
         base,
@@ -159,7 +191,120 @@ def load_declared_target(directory: Path, shared_base: Path) -> DeclaredTarget:
         read_only_operations=read_only,
         mutating_operations=mutating,
         runtime_contract=contract,
+        state_file=state_file,
+        state=state,
     )
+
+
+def declared_runtime_context(
+    state: Mapping[str, Any], profile_digest: str
+) -> dict[str, Any]:
+    """Return the ``runtime-context-v1`` document of a declared target's state.
+
+    ``profile_digest`` is the ``semantic_digest`` of the profile discover
+    published. A declared target takes no reads, so the document has none.
+    """
+
+    return {"state": dict(state), "target_profile_digest": profile_digest}
+
+
+def read_state(path: Path) -> dict[str, Any]:
+    """Read and check a declared target's example state; errors name the file."""
+
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise DeclaredTargetError(f"{path} is missing") from None
+    except UnicodeDecodeError as exc:
+        raise DeclaredTargetError(f"{path}: not valid UTF-8 text: {exc}") from None
+    except yaml.YAMLError as exc:
+        raise DeclaredTargetError(
+            f"{path}: not valid YAML: {yaml_error_detail(exc)}"
+        ) from None
+    except OSError as exc:
+        raise DeclaredTargetError(f"{path}: cannot read YAML: {exc}") from None
+    if not isinstance(document, dict):
+        raise DeclaredTargetError(
+            f"{path}: the state must be a mapping of collections and session values"
+        )
+    if not document:
+        raise DeclaredTargetError(
+            f"{path}: declares no state; remove the target's state key instead"
+        )
+    _check_json(document, path, "the state")
+    for key, value in document.items():
+        if key == STATE_TELEMETRY_KEY:
+            raise DeclaredTargetError(
+                f"{path}: '{key}' is capture telemetry that generate and author "
+                "drop; give the collection another name"
+            )
+        if isinstance(value, list):
+            raise DeclaredTargetError(
+                f"{path}: '{key}' is a list; a collection maps record ids to "
+                "records, and a session value is a string, number, boolean or null"
+            )
+        if isinstance(value, dict):
+            for record_id, record in value.items():
+                if not isinstance(record, dict):
+                    raise DeclaredTargetError(
+                        f"{path}: record '{record_id}' of collection '{key}' "
+                        "must be a mapping"
+                    )
+    return document
+
+
+def state_record_ids(state: Mapping[str, Any]) -> frozenset[str]:
+    """Return the id of every record of every collection of ``state``."""
+
+    return frozenset(
+        record_id
+        for value in state.values()
+        if isinstance(value, Mapping)
+        for record_id in value
+    )
+
+
+def _check_slot_records(
+    raw_slots: Sequence[Any],
+    slots: Sequence[Mapping[str, Any]],
+    state: Mapping[str, Any],
+    spec_path: Path,
+    state_path: Path,
+) -> None:
+    """Require every record a slot names to be a record of the state."""
+
+    held = state_record_ids(state)
+    for index, (raw, slot) in enumerate(zip(raw_slots, slots, strict=True)):
+        if "records" not in raw:
+            continue
+        for record in slot["records"]:
+            if record not in held:
+                raise DeclaredTargetError(
+                    f"{spec_path}: seed_slots[{index}] ({slot['id']}) names "
+                    f"record '{record}', which no collection of {state_path} holds"
+                )
+
+
+def _check_json(value: Any, path: Path, where: str) -> None:
+    """Require a JSON value: string keys, finite numbers, no YAML-only types."""
+
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise DeclaredTargetError(
+                    f"{path}: {where} has a key that is not a string: {key!r}"
+                )
+            _check_json(child, path, key if where == "the state" else f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _check_json(child, path, f"{where}[{index}]")
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise DeclaredTargetError(f"{path}: {where} is not a finite number")
+    elif value is not None and not isinstance(value, (str, int, bool)):
+        raise DeclaredTargetError(
+            f"{path}: {where} is not a JSON value ({type(value).__name__})"
+        )
 
 
 def classify_operations(
@@ -380,9 +525,13 @@ __all__ = [
     "PLANNED_RECORD",
     "RUNTIME_SPEC_FILE",
     "RUNTIME_SPEC_VERSION",
+    "STATE_TELEMETRY_KEY",
     "TOOLS_LIST_FILE",
     "USER_DELIVERIES",
     "classify_operations",
+    "declared_runtime_context",
     "load_declared_target",
+    "read_state",
     "read_tools_list",
+    "state_record_ids",
 ]

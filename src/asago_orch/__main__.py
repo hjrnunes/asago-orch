@@ -28,6 +28,7 @@ from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 from asago_orch.run.record import (
+    recorded_declared_state,
     recorded_target,
     recorded_target_kind,
     recorded_use_case,
@@ -46,6 +47,7 @@ from asago_orch.run.status import (
     run_exit_code,
 )
 from asago_orch.run.target_mode_policy import (
+    check_reuse_declared_state,
     check_reuse_kind_known,
     check_reuse_source,
     check_reuse_target_kind,
@@ -606,14 +608,15 @@ def command_plan(args: argparse.Namespace) -> int:
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
     tools, left_out = _selected_tools(args, config, use_case)
+    notes = (*left_out, *_target_notes(use_case))
     scenarios = tuple(args.scenarios or ())
     run = _new_run(
-        config, args, use_case=use_case, persist=False, tools=tools, notes=left_out
+        config, args, use_case=use_case, persist=False, tools=tools, notes=notes
     )
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
     _print_target(run)
-    _print_tools(run, left_out)
+    _print_tools(run, notes)
 
     runner = RunRunner(
         config,
@@ -695,6 +698,7 @@ def command_run(args: argparse.Namespace) -> int:
     reuse_path, reused_from, tools, left_out = _resolve_reuse_for_mode(
         args, config, mode, use_case, extra_argv=extra_argv, flags=flags
     )
+    notes = (*left_out, *_target_notes(use_case))
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
@@ -705,7 +709,7 @@ def command_run(args: argparse.Namespace) -> int:
         use_case=use_case,
         tools=tools,
         target_mode=mode,
-        notes=left_out,
+        notes=notes,
     )
     if stage_coverage is not None:
         run.notes.append(
@@ -751,7 +755,7 @@ def command_run(args: argparse.Namespace) -> int:
 
     if not args.dry_run:
         _record_run_report(run)
-    _print_run_result(result, left_out)
+    _print_run_result(result, notes)
     for message in run.warnings:
         print(f"warning: {message}")
     return run_exit_code(result)
@@ -877,6 +881,15 @@ def _resolve_reuse_for_mode(
             check_reuse_target_kind(
                 run_kind=use_case.target.kind if use_case else None,
                 source_kind=recorded_target_kind(source),
+                source_id=reused_from,
+                reused=reused,
+                readers=readers,
+            )
+            check_reuse_declared_state(
+                run_kind=use_case.target.kind if use_case else None,
+                run_state=_declared_state_digest(use_case),
+                source_kind=recorded_target_kind(source),
+                source_state=recorded_declared_state(source),
                 source_id=reused_from,
                 reused=reused,
                 readers=readers,
@@ -1031,18 +1044,18 @@ def _print_target(run: RunRecord) -> None:
         print(f"target: {target.get('id')} (declared: never started, nothing executes)")
 
 
-def _print_tools(run: RunRecord, left_out: Sequence[str] = ()) -> None:
+def _print_tools(run: RunRecord, notes: Sequence[str] = ()) -> None:
     if run.tools:
         print(f"tools: {', '.join(run.tools)}")
-    for note in left_out:
+    for note in notes:
         print(f"note: {note}")
 
 
-def _print_run_result(result, left_out: Sequence[str] = ()) -> None:
+def _print_run_result(result, notes: Sequence[str] = ()) -> None:
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
     _print_target(result.ledger)
-    _print_tools(result.ledger, left_out)
+    _print_tools(result.ledger, notes)
     document = read_run(result.ledger.path)
     for stage_id, status in document["stages"].items():
         record = result.ledger.stage(stage_id)
@@ -1207,17 +1220,48 @@ def _use_case(config: ProjectsConfig, use_case_id: str | None) -> UseCase | None
 def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
     """Return the run's target record.
 
-    A declared target's record also states its kind, and that discover's
-    profile was declared (built from the target's tools list), not scanned
-    from a running agent; a live target's record keeps its earlier shape.
+    A declared target's record also states its kind, that discover's profile
+    was declared (built from the target's tools list), not scanned from a
+    running agent, its ``runtime_context``: ``declared`` when discover writes
+    it from the target's example state, null when the target declares none,
+    and ``state_sha256``, the state file's digest or null, which the reuse
+    check compares. A live target's record keeps its earlier shape: its
+    runtime context is captured.
     """
 
     if use_case is None:
         return None
-    document = _input_document(use_case.target.key, use_case.target.root, use_case)
-    if use_case.target.is_declared:
-        document.update(kind=DECLARED, profile=DECLARED)
+    target = use_case.target
+    document = _input_document(target.key, target.root, use_case)
+    if target.is_declared:
+        document.update(
+            kind=DECLARED,
+            profile=DECLARED,
+            runtime_context=DECLARED if target.has_runtime_context else None,
+            state_sha256=_declared_state_digest(use_case),
+        )
     return document
+
+
+def _declared_state_digest(use_case: UseCase | None) -> str | None:
+    """Return the sha256 of a declared target's state file, or None without one."""
+
+    declared = use_case.target.declared if use_case is not None else None
+    if declared is None or declared.state_file is None:
+        return None
+    return sha256_file(declared.state_file)
+
+
+def _target_notes(use_case: UseCase | None) -> tuple[str, ...]:
+    """Return the note of a declared target that declares no example state."""
+
+    if use_case is None or use_case.target.has_runtime_context:
+        return ()
+    return (
+        f"target '{use_case.target.key}' declares no example state: generate "
+        "and author get no target observations, so a scenario that needs a "
+        "target record cannot be authored; name a state file in its target.yaml",
+    )
 
 
 def _use_case_document(use_case: UseCase | None) -> dict[str, object] | None:

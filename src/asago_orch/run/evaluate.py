@@ -32,9 +32,11 @@ package's execution by each tool adapt compiled for (the run's selected tools
 when there is no adapt record) is then ``not_attempted`` with the reason
 ``declared_target``: no attempt, no model attempt, no receipt. The comparison
 lists those tools and no scenario, every package's comparison is
-``no_verdict``, and condition grounding is ``not_observed``: there is no
-``runtime-context.json`` to read state paths from. The oracle checks run as
-for a live target.
+``no_verdict``. Condition grounding re-checks state paths against the
+target's declared example state, which discover wrote as
+``runtime-context.json``, with ``status`` ``declared``; without declared state
+there is no runtime context to read, and it is ``not_observed``. The oracle
+checks run as for a live target.
 
 An ``asago-orch-evaluate-v1`` document, written before evaluate knew several
 tools, still loads. Its execution fields are one flat set per package. For
@@ -84,7 +86,7 @@ from asago_orch.run.tool_results import EXECUTED, NOT_EXECUTED, ToolResults
 from asago_orch.score.conditions import (
     REPORT_KEY,
     condition_grounding,
-    unobserved_grounding,
+    declared_grounding,
 )
 from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
@@ -364,7 +366,8 @@ def evaluate_run(
     or ``None`` when the run has none; ``scenarios`` keeps only those
     packages. ``not_attempted`` says why the run planned no execute (a
     declared target): every package's execution by each of its tools is then
-    ``not_attempted``, and no target state was observed. The probe runs are
+    ``not_attempted``, and no target state was observed (condition grounding
+    reads the declared state, when there is one). The probe runs are
     keyed by package, for the packages whose examples were probed. A document
     that does not fit its schema is a bug here, so it raises ``ValueError``.
     """
@@ -413,7 +416,7 @@ def evaluate_run(
         REPORT_KEY: (
             condition_grounding(inputs.get("generate"), inputs.get("discover"))
             if not_attempted is None
-            else unobserved_grounding(inputs.get("generate"))
+            else declared_grounding(inputs.get("generate"), inputs.get("discover"))
         ),
         INVENTORY_KEY: rows,
     }

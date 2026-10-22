@@ -20,10 +20,21 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import TARGET_FILE_KEYS, TARGET_KINDS, ConfigError, Stage
+from asago_orch.config import (
+    DECLARED,
+    TARGET_FILE_KEYS,
+    TARGET_KINDS,
+    ConfigError,
+    Stage,
+)
 from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
 from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
-from asago_orch.run.record import STAGE_FILENAME, RunRecordError, read_run
+from asago_orch.run.record import (
+    STAGE_FILENAME,
+    UNRECORDED_STATE,
+    RunRecordError,
+    read_run,
+)
 from asago_orch.target_mode import TWIN
 
 _ADAPT = "adapt"
@@ -382,6 +393,57 @@ def check_reuse_target_kind(
             f"this run's is {run_kind}; its {copied[0]} output was made from "
             f"the {source_kind} target"
         )
+
+
+def check_reuse_declared_state(
+    *,
+    run_kind: str | None,
+    run_state: str | None,
+    source_kind: str | None,
+    source_state: str | None,
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
+) -> None:
+    """Raise when a copied reader was made from other declared state.
+
+    Declared discover writes the target's example state as the runtime context
+    that generate, author and evaluate read, so a copied stage that read the
+    target is reused only when the source's state is this run's: both declare
+    none, or both the same file content. ``run_state`` and ``source_state`` are
+    a state file's sha256 or None without state (``source_state`` as
+    :func:`~asago_orch.run.record.recorded_declared_state` reads it). A live
+    target's runtime context is captured, so live reuse is not checked here;
+    a source of the other kind is refused by :func:`check_reuse_target_kind`.
+    """
+
+    if source_id is None or run_kind != DECLARED or source_kind != DECLARED:
+        return
+    copied = [stage for stage in reused if stage in readers]
+    if not copied or source_state == run_state:
+        return
+    if source_state is not None and run_state is not None:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its target's declared state was "
+            f"{_state(source_state)} and this run's is {_state(run_state)}; its "
+            f"{copied[0]} output was made from the other state"
+        )
+    raise ConfigError(
+        f"cannot reuse run '{source_id}': its target declared "
+        f"{_presence(source_state)} and this run's declares {_presence(run_state)}; "
+        f"its {copied[0]} output was made {'with' if source_state else 'without'} "
+        "declared state"
+    )
+
+
+def _presence(state: str | None) -> str:
+    return "no state" if state is None else "state"
+
+
+def _state(digest: str) -> str:
+    if digest == UNRECORDED_STATE:
+        return "not recorded"
+    return f"sha256 {digest[:12]}"
 
 
 def check_reuse_source(
