@@ -607,9 +607,12 @@ def _tests(backbone: Backbone) -> Markup:
 
 
 def _executed(row: ScenarioResult | None) -> dict[str, ExecutionResult]:
-    """Return the executions of the tools that ran the test, by tool."""
+    """Return the executions of the tools that ran the test, by tool.
 
-    return {} if row is None else row.executed
+    A tool whose run failed after an attempt ran the test, without a result.
+    """
+
+    return {} if row is None else row.ran
 
 
 def _ran(row: ScenarioResult | None) -> bool:

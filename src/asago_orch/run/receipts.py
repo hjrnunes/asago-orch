@@ -133,8 +133,14 @@ def preflight_reason(preflight: Mapping[str, Any]) -> str | None:
     return _text(rejection.get("reason")) or _text(rejection.get("code"))
 
 
-def classify(run_dir: Path, exit_code: int, *, tool: ToolIdentity) -> dict[str, Any]:
-    """Classify one launcher attempt of ``tool`` from its run directory's files."""
+def classify(
+    run_dir: Path, exit_code: int | None, *, tool: ToolIdentity
+) -> dict[str, Any]:
+    """Classify one launcher attempt of ``tool`` from its run directory's files.
+
+    ``exit_code`` is the launcher's, None when it is not known (a run read back
+    after execute stopped).
+    """
 
     outcome: dict[str, Any] = {
         "executed": False,
@@ -183,9 +189,9 @@ def classify(run_dir: Path, exit_code: int, *, tool: ToolIdentity) -> dict[str, 
             else "preflight rejected without a recorded reason"
         )
         return outcome
+    code = "" if exit_code is None else f" with code {exit_code}"
     outcome["failure_reason"] = (
-        f"launcher exited with code {exit_code} without writing "
-        "receipt.json or preflight.json"
+        f"launcher exited{code} without writing receipt.json or preflight.json"
     )
     return outcome
 

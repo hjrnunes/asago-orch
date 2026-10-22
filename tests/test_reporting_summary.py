@@ -36,6 +36,7 @@ from asago_orch.reporting import Backbone, load_backbone, load_results
 from asago_orch.reporting.model import Package
 from asago_orch.reporting.results import (
     AttemptResult,
+    ExecutionResult,
     RunResults,
     ScenarioResult,
 )
@@ -1404,6 +1405,40 @@ def test_a_failed_run_has_no_clear_result_and_an_unclassed_detection_is_kept() -
     # A result the labels do not list still counts in the bar.
     counts = kit.read_metrics(_section(page, "results"))
     assert counts["results.outcomes.other-1"]["value"] == "1"
+
+
+def test_a_tool_run_that_failed_after_an_attempt_ran_without_a_clear_result() -> None:
+    # A failed tool run has no verdict; one that made an attempt still ran.
+    def failed(attempts: int) -> ScenarioResult:
+        return ScenarioResult(
+            executions={
+                "garak": ExecutionResult(
+                    status="failed",
+                    outcome="failed",
+                    verdict=None,
+                    reason="lifecycle_failed",
+                    attempt_count=attempts,
+                )
+            }
+        )
+
+    results = RunResults(
+        run_id="run-1",
+        tools=("garak",),
+        scenarios={},
+        twin_run=None,
+        twin=None,
+        recovery=None,
+        unexecuted={"SCN-001": failed(1), "SCN-002": failed(0)},
+    )
+
+    page = render_summary(_detailed(), results, identity=[])
+
+    rows = _result_rows(page)
+    assert "No clear result" in rows["SCN-001"]
+    assert "Ran once" in rows["SCN-001"]
+    assert "Not run" in rows["SCN-002"]
+    assert "1 of 4 tests ran" in _text(_section(page, "results"))
 
 
 def test_results_for_a_test_the_run_never_wrote_are_listed_without_a_link() -> None:

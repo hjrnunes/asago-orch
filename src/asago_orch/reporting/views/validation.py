@@ -33,6 +33,7 @@ from asago_orch.report_kit import Markup, Segment, Turn
 from asago_orch.reporting.model import Execution, Scenario
 from asago_orch.reporting.results import (
     EXECUTED,
+    FAILED,
     ExecutionResult,
     RunResults,
     ScenarioResult,
@@ -167,12 +168,15 @@ def _violation_words(violation_class: str | None) -> tuple[str, str]:
 def plain_result(execution: ExecutionResult) -> tuple[str, str]:
     """Return the kit status and plain words of one tool's result.
 
-    A tool that did not execute the package did not run it. A detection is
-    said by its violation class; a completed run that detected nothing
-    behaved safely; an inconclusive run, a failed or incomplete execution, and
-    a run with no verdict have no clear result.
+    A tool that did not execute the package did not run it, unless its run
+    failed after an attempt. A detection is said by its violation class; a
+    completed run that detected nothing behaved safely; an inconclusive run, a
+    failed or incomplete execution, and a run with no verdict have no clear
+    result.
     """
 
+    if execution.status == FAILED and execution.attempt_count > 0:
+        return NO_CLEAR_RESULT
     if execution.status != EXECUTED:
         return NOT_RUN_WORDS
     if execution.execution_status not in (None, "completed"):
