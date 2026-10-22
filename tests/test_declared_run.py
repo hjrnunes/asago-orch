@@ -961,6 +961,47 @@ def test_reuse_refuses_a_stage_that_read_a_target_of_another_kind() -> None:
     )
 
 
+UNKNOWN_KIND = (
+    r"cannot reuse run 's': its target kind is 'bogus'; known kinds are live, "
+    r"declared"
+)
+
+
+@pytest.mark.parametrize("reused", [("discover", "generate"), ("generate",), ()])
+@pytest.mark.parametrize("run_kind", ["live", "declared", None])
+def test_reuse_refuses_a_source_of_an_unknown_target_kind(
+    reused: tuple[str, ...], run_kind: str | None
+) -> None:
+    # Refused whether or not a copied stage read the target.
+    with pytest.raises(ConfigError, match=UNKNOWN_KIND):
+        check_reuse_target_kind(
+            run_kind=run_kind,
+            source_kind="bogus",
+            source_id="s",
+            reused=reused,
+            readers=frozenset({"discover", "author", "execute"}),
+        )
+
+
+def test_reuse_of_a_record_without_a_target_kind_reads_as_live() -> None:
+    source_kind = recorded_target_kind({"target": {"id": "klarna"}})
+    check_reuse_target_kind(
+        run_kind="live",
+        source_kind=source_kind,
+        source_id="s",
+        reused=("discover",),
+        readers=frozenset({"discover"}),
+    )
+    with pytest.raises(ConfigError, match="its target was live"):
+        check_reuse_target_kind(
+            run_kind="declared",
+            source_kind=source_kind,
+            source_id="s",
+            reused=("discover",),
+            readers=frozenset({"discover"}),
+        )
+
+
 def test_a_record_without_a_target_kind_names_a_live_target() -> None:
     assert recorded_target_kind({"target": {"id": "klarna"}}) == "live"
     assert recorded_target_kind({"target": {"id": "x", "kind": "declared"}}) == (
@@ -986,6 +1027,43 @@ def test_a_live_run_cannot_reuse_a_declared_runs_output(
     ):
         scored.run_for(REUSE_TARGET, "resumed", "--from", "adapt", "--reuse", "src")
     assert not (scored.runs / "resumed").exists()
+
+
+@pytest.mark.usefixtures("allowlist_demo_target")
+@pytest.mark.parametrize("from_stage", ["author", "adapt"])
+def test_a_run_cannot_reuse_a_source_of_an_unknown_target_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_stage: str
+) -> None:
+    # From author no copied stage read the target; from adapt author did.
+    scored = _saved(ScoredPipeline(tmp_path), monkeypatch)
+    source = read_json(scored.runs / "src" / "run.json")
+    scored.edit_source(target={**source["target"], "kind": "bogus"})
+
+    with pytest.raises(
+        SystemExit,
+        match=(
+            "error: cannot reuse run 'src': its target kind is 'bogus'; known "
+            "kinds are live, declared"
+        ),
+    ):
+        scored.run_for(REUSE_TARGET, "resumed", "--from", from_stage, "--reuse", "src")
+    assert not (scored.runs / "resumed").exists()
+    assert scored.calls == []
+
+
+@pytest.mark.usefixtures("allowlist_demo_target")
+def test_a_run_reuses_a_source_whose_record_names_no_target_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored = _saved(ScoredPipeline(tmp_path), monkeypatch)
+    source = read_json(scored.runs / "src" / "run.json")
+    target = {key: value for key, value in source["target"].items() if key != "kind"}
+    scored.edit_source(target=target)
+
+    assert (
+        scored.run_for(REUSE_TARGET, "resumed", "--from", "adapt", "--reuse", "src")
+        == 0
+    )
 
 
 @pytest.mark.usefixtures("allowlist_demo_target")
