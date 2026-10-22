@@ -838,6 +838,77 @@ def test_the_cli_plans_a_declared_use_case_with_the_default_tools(
         }
 
 
+def _declared_cli_config(tmp_path: Path):
+    """Return a declared configuration whose default tools are garak and midojo."""
+
+    config = _declared_config(tmp_path)
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["tools"] = {
+        key: {"repository": "r", "revision": "0" * 40, "adapter": "adapter"}
+        for key in ("garak", "midojo")
+    }
+    document["default_tools"] = ["garak", "midojo"]
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return load_config(config.source)
+
+
+def _declared_cli_run(config, tmp_path: Path, run_id: str, *extra: str):
+    argv = ["run", "--config", str(config.source)]
+    argv += ["--runs-dir", str(tmp_path / "runs"), "--use-case", DECLARED]
+    argv += ["--run-id", run_id, "--dry-run", *extra]
+    return cli.command_run(cli.build_parser().parse_args(argv))
+
+
+@pytest.mark.parametrize(
+    ("reuse", "tools", "notes"),
+    [
+        # Rule 3: no --tool and no reused adapt: the default leaves midojo out.
+        (False, ["garak"], [LEFT_OUT]),
+        # Rule 2: no --tool, adapt reused: the record's tools, with no note.
+        (True, ["garak"], []),
+    ],
+    ids=["default-selection", "reused-adapt-record"],
+)
+def test_a_declared_run_without_tool_flags_selects_by_whether_it_reuses_adapt(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    reuse: bool,
+    tools: list[str],
+    notes: list[str],
+) -> None:
+    config = _declared_cli_config(tmp_path)
+    source, _, _ = _runner(config, tmp_path, "declared-source", ("garak",))
+    source.execute()
+    capsys.readouterr()
+    extra = ("--from", "evaluate", "--reuse", "declared-source") if reuse else ()
+
+    exit_code = _declared_cli_run(config, tmp_path, "resumed", *extra)
+
+    out = capsys.readouterr().out
+    assert exit_code == 0, out
+    assert "tools: garak\n" in out
+    assert ("note: " in out) is bool(notes)
+    document = read_json(tmp_path / "runs" / "resumed" / "run.json")
+    assert document["tools"] == tools
+    assert [note for note in document["notes"] if "left out" in note] == notes
+
+
+@pytest.mark.parametrize("reuse", [False, True], ids=["fresh", "reused-adapt"])
+def test_a_declared_run_refuses_a_live_target_tool_named_with_tool(
+    tmp_path: Path, reuse: bool
+) -> None:
+    # Rule 1: an explicit --tool is checked up front, even when adapt is reused.
+    config = _declared_cli_config(tmp_path)
+    source, _, _ = _runner(config, tmp_path, "declared-source", ("garak",))
+    source.execute()
+    extra = ("--from", "evaluate", "--reuse", "declared-source") if reuse else ()
+
+    with pytest.raises(SystemExit, match=LIVE_ONLY):
+        _declared_cli_run(config, tmp_path, "refused", "--tool", "midojo", *extra)
+
+    assert not (tmp_path / "runs" / "refused").exists()
+
+
 def _plan_with_tools(config, tmp_path: Path, tools: tuple[str, ...]):
     use_case = config.use_case(DECLARED)
     ledger = create_run_record(config, tmp_path / "runs", "midojo", persist=False)
