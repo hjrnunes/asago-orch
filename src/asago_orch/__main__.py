@@ -135,7 +135,12 @@ def _add_use_case_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
+def _add_tool_flag(parser: argparse.ArgumentParser, *, reuse: bool = False) -> None:
+    fallback = (
+        "the tools of the adapt stage it reuses, else default_tools"
+        if reuse
+        else "default_tools"
+    )
     parser.add_argument(
         "--tool",
         action="append",
@@ -145,7 +150,7 @@ def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
         help=(
             "Run the tool with this id (a tool in projects.yaml that has an "
             "adapter). Repeat the flag for several tools. Without it, the "
-            "run uses default_tools."
+            f"run uses {fallback}."
         ),
     )
 
@@ -261,7 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Copy and verify stages before --from from an existing run.",
     )
     _add_stage_arg_flag(run)
-    _add_tool_flag(run)
+    _add_tool_flag(run, reuse=True)
     _add_scenario_flag(run)
     _add_profile_override_flag(run)
     _add_midojo_runtime_flag(run)
@@ -519,11 +524,22 @@ def _selected_tools(
 
     flags = getattr(args, "tools", None) or ()
     try:
-        if not config.has_stage("adapt"):
-            return config.select_tools(flags), ()
-        return select_run_tools(config, use_case, flags)
+        return _select_tools(config, use_case, flags)
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
+
+
+def _select_tools(
+    config: ProjectsConfig, use_case: UseCase | None, flags: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return ``flags``, else the default tools, and the left-out notes.
+
+    Raise :class:`ConfigError` on a refusal; see :func:`_selected_tools`.
+    """
+
+    if not config.has_stage("adapt"):
+        return config.select_tools(flags), ()
+    return select_run_tools(config, use_case, flags)
 
 
 def default_registry(
@@ -665,13 +681,18 @@ def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools, left_out = _selected_tools(args, config, use_case)
+    # Only the flags here: without them, the selection waits for --reuse.
+    flags = (
+        _selected_tools(args, config, use_case)[0]
+        if getattr(args, "tools", None)
+        else ()
+    )
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
-    reuse_path, reused_from = _resolve_reuse_for_mode(
-        args, config, mode, use_case, extra_argv=extra_argv, tools=tools
+    reuse_path, reused_from, tools, left_out = _resolve_reuse_for_mode(
+        args, config, mode, use_case, extra_argv=extra_argv, flags=flags
     )
     stage_coverage = None
     if args.coverage and not args.dry_run:
@@ -788,13 +809,26 @@ def _resolve_reuse_for_mode(
     use_case: UseCase | None,
     *,
     extra_argv: Mapping[str, Sequence[str]],
-    tools: Sequence[str],
-) -> tuple[Path | None, str | None]:
-    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
+    flags: Sequence[str],
+) -> tuple[Path | None, str | None, tuple[str, ...], tuple[str, ...]]:
+    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal.
+
+    Return the reuse source, its run id, the run's tool selection, and a note
+    for each default tool left out. The selection is the ``--tool`` flags
+    (already checked by :func:`_selected_tools`); without them, the tools the
+    reused adapt record names when the run reuses adapt (no notes: the record
+    is what adapt compiled), else the default selection
+    (:func:`select_run_tools`), which may leave tools out. A run that reuses
+    adapt needs the default selection only when the record names no tools.
+    """
 
     stage_ids = [stage.id for stage in config.stages]
+    left_out: tuple[str, ...] = ()
     try:
         reuses_adapt = "adapt" in _reused_stage_ids(stage_ids, args.from_stage)
+        tools = tuple(flags)
+        if not tools and not reuses_adapt:
+            tools, left_out = _select_tools(config, use_case, ())
         if mode == TWIN:
             args.to_stage = check_twin_range(
                 stage_ids, args.from_stage, args.to_stage, args.reuse
@@ -802,6 +836,16 @@ def _resolve_reuse_for_mode(
             if not reuses_adapt:
                 _check_twin_tools(config, tools)
         reuse_path, reused_from = _resolve_reuse(args)
+        if reuses_adapt and not flags:
+            recorded = (
+                _reused_adapt_tools(config, reuse_path, reused_from)
+                if reuse_path is not None
+                else None
+            )
+            if recorded:
+                tools = recorded
+            else:
+                tools, left_out = _select_tools(config, use_case, ())
         if mode == TWIN and reuses_adapt:
             _check_twin_tools(config, tools, reuse_path, reused_from)
         if reuse_path is not None:
@@ -838,7 +882,30 @@ def _resolve_reuse_for_mode(
             )
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
-    return reuse_path, reused_from
+    return reuse_path, reused_from, tools, left_out
+
+
+def _reused_adapt_tools(
+    config, reuse_path: Path, reused_from: str | None
+) -> tuple[str, ...] | None:
+    """Return the tools a reused adapt record names, in its order, or None.
+
+    Execute runs the tools adapt compiled for, so a run that reuses adapt
+    without ``--tool`` selects them. A record that names no tools, or cannot
+    be read, returns None; one that names a
+    tool without an adapter in this configuration is refused.
+    """
+
+    source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+    recorded = recorded_adapt_tools(source_root)
+    if not recorded:
+        return None
+    try:
+        return config.select_tools(recorded)
+    except ConfigError as exc:
+        raise ConfigError(
+            f"cannot reuse the adapt output of run '{reused_from}': {exc}"
+        ) from exc
 
 
 def _check_twin_tools(
