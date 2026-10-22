@@ -269,15 +269,23 @@ def test_compare_counts_every_scenario_once_in_scenario_order() -> None:
     }
 
 
-def _write_receipt(directory: Path, tool: str, scenario_id: str, outcome: str) -> None:
+def _write_receipt(
+    directory: Path,
+    tool: str,
+    scenario_id: str,
+    outcome: str,
+    *,
+    status: str = "completed",
+    incomplete_reason: str | None = None,
+) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     document = {
         "schema_version": "execution-receipt-v1",
         "tool": {"id": tool, "revision": None, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "p" * 64},
-        "execution_status": "completed",
+        "execution_status": status,
         "runtime_status": "completed",
-        "incomplete_reason": None,
+        "incomplete_reason": incomplete_reason,
         "attempts": [
             {
                 "index": 0,
@@ -318,6 +326,165 @@ def test_the_tools_follow_the_manifest_order_not_the_alphabet(tmp_path: Path) ->
     (scenario,) = document["scenarios"]
     assert list(scenario["results"]) == ["midojo", "garak"]
     assert scenario["agreement"] == "agree"
+
+
+def _write_frozen(directory: Path, **fields: Any) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    document = {"schema": "frozen-execution-receipt-v1", **fields}
+    (directory / "receipt.json").write_text(json.dumps(document), encoding="utf-8")
+
+
+def _run_manifest(execute_output: Path, scenarios: tuple[str, ...]) -> None:
+    tools = ("garak", "midojo")
+    write_manifest(
+        execute_output,
+        make_manifest(
+            tools,
+            scenarios,
+            {(tool, scenario): "run" for tool in tools for scenario in scenarios},
+        ),
+    )
+
+
+def _write_summary(execute_output: Path) -> None:
+    items = [
+        {"id": f"{tool}/{scenario}", "executed": True}
+        for tool in ("garak", "midojo")
+        for scenario in ("SCN-001", "SCN-002", "SCN-003", "SCN-004")
+    ]
+    (execute_output / "summary.json").write_text(
+        json.dumps({"schema": "asago-orch-execute-summary-v1", "items": items}),
+        encoding="utf-8",
+    )
+
+
+def test_a_tool_run_that_did_not_complete_gives_no_verdict(tmp_path: Path) -> None:
+    # Each failure kind beside a completed verdict: none can agree or disagree.
+    _run_manifest(tmp_path, ("SCN-001", "SCN-002", "SCN-003", "SCN-004"))
+    for scenario in ("SCN-001", "SCN-002", "SCN-003"):
+        _write_receipt(
+            item_dir(tmp_path, "garak", scenario), "garak", scenario, "detected"
+        )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        "midojo",
+        "SCN-001",
+        "detected",
+        status="incomplete",
+        incomplete_reason="prerequisite_value_mismatch",
+    )
+    _write_frozen(
+        item_dir(tmp_path, "midojo", "SCN-002"),
+        status="failed",
+        runtime_status="failed",
+        incomplete_reason="lifecycle_failed",
+        runtime_failure="TimeoutError: ports did not open",
+    )
+    _write_frozen(
+        item_dir(tmp_path, "midojo", "SCN-003"),
+        status="failed",
+        runtime_status="failed",
+        runtime_failure="generation_failed:RuntimeError",
+        observation={"outcome": "not_detected"},
+    )
+    for tool in ("garak", "midojo"):
+        _write_receipt(
+            item_dir(tmp_path, tool, "SCN-004"),
+            tool,
+            "SCN-004",
+            "not_detected",
+            status="failed",
+            incomplete_reason="seed_failed:unknown_record",
+        )
+    _write_summary(tmp_path)
+
+    document = compare(tool_results(tmp_path))
+
+    found = {s["scenario_id"]: s for s in document["scenarios"]}
+    assert {sid: s["agreement"] for sid, s in found.items()} == {
+        "SCN-001": "single_tool",
+        "SCN-002": "single_tool",
+        "SCN-003": "single_tool",
+        "SCN-004": "no_verdict",
+    }
+    assert {
+        sid: (s["results"]["midojo"]["outcome"], s["results"]["midojo"]["reason"])
+        for sid, s in found.items()
+    } == {
+        "SCN-001": ("failed", "prerequisite_value_mismatch"),
+        "SCN-002": ("failed", "lifecycle_failed"),
+        "SCN-003": ("failed", "generation_failed:RuntimeError"),
+        "SCN-004": ("failed", "seed_failed:unknown_record"),
+    }
+    assert found["SCN-004"]["results"]["garak"]["outcome"] == "failed"
+    assert not list(_schema().iter_errors(document))
+
+
+@pytest.mark.parametrize("verdict", ["detected", "not_detected"])
+def test_a_lifecycle_failed_execution_status_reads_failed_with_its_reason(
+    tmp_path: Path, verdict: str
+) -> None:
+    # The receipt's own execution status is lifecycle_failed: whatever its
+    # attempt's outcome, the tool has no verdict to agree or disagree with.
+    _run_manifest(tmp_path, ("SCN-001",))
+    _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"), "garak", "SCN-001", "detected"
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        "midojo",
+        "SCN-001",
+        verdict,
+        status="lifecycle_failed",
+        incomplete_reason="TimeoutError: ports did not open",
+    )
+    (tmp_path / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-execute-summary-v1",
+                "items": [
+                    {"id": f"{tool}/SCN-001", "executed": True}
+                    for tool in ("garak", "midojo")
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["midojo"]["outcome"] == "failed"
+    assert scenario["results"]["midojo"]["reason"] == (
+        "TimeoutError: ports did not open"
+    )
+
+
+def test_a_run_interrupted_before_a_tool_started_gives_no_verdict(
+    tmp_path: Path,
+) -> None:
+    # No summary: midojo's receipt shows a run that never started.
+    _run_manifest(tmp_path, ("SCN-001",))
+    _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"), "garak", "SCN-001", "detected"
+    )
+    _write_frozen(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        status="failed",
+        runtime_status="not_started",
+        incomplete_reason="port_in_use:8080",
+        observation={"outcome": "detected"},
+    )
+
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["midojo"] == {
+        "outcome": "failed",
+        "reason": "preflight rejected: port_in_use:8080",
+        "attempt_count": 0,
+        "stimulus_digest": None,
+    }
 
 
 def test_compare_on_an_old_run_is_single_tool(tmp_path: Path) -> None:
@@ -387,14 +554,47 @@ def test_read_comparison_computes_it_when_the_file_is_absent(tmp_path: Path) -> 
     assert read_comparison(output) == compare(tool_results(output))
 
 
-def test_read_comparison_returns_the_file_when_valid(tmp_path: Path) -> None:
-    output = _execute_output(tmp_path)
-    stored = compare(
-        [_verdict("garak", "detected"), _verdict("midojo", "not_detected")]
-    )
-    (output / COMPARISON_FILENAME).write_text(json.dumps(stored), encoding="utf-8")
+def _stale_two_tool_output(execute_output: Path) -> bytes:
+    """Write a two-tool output whose stored comparison predates its results.
 
-    assert read_comparison(output) == stored
+    garak detected and midojo not_detected SCN-001, and comparison.json was
+    written then (disagree); midojo's receipt now reads failed. Return the
+    stored file's bytes.
+    """
+
+    _run_manifest(execute_output, ("SCN-001",))
+    for tool, verdict in (("garak", "detected"), ("midojo", "not_detected")):
+        _write_receipt(
+            item_dir(execute_output, tool, "SCN-001"), tool, "SCN-001", verdict
+        )
+    stored = compare(tool_results(execute_output))
+    assert stored["scenarios"][0]["agreement"] == "disagree"
+    content = json.dumps(stored).encode("utf-8")
+    (execute_output / COMPARISON_FILENAME).write_bytes(content)
+    _write_receipt(
+        item_dir(execute_output, "midojo", "SCN-001"),
+        "midojo",
+        "SCN-001",
+        "not_detected",
+        status="failed",
+        incomplete_reason="lifecycle_failed",
+    )
+    return content
+
+
+def test_read_comparison_recomputes_a_valid_stored_file(tmp_path: Path) -> None:
+    # A recorded run's comparison.json was written by the rule of its day.
+    stored = _stale_two_tool_output(tmp_path)
+
+    document = read_comparison(tmp_path)
+
+    assert document == compare(tool_results(tmp_path))
+    (scenario,) = document["scenarios"]
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["midojo"]["outcome"] == "failed"
+    assert scenario["results"]["midojo"]["reason"] == "lifecycle_failed"
+    # Reading never rewrites the record.
+    assert (tmp_path / COMPARISON_FILENAME).read_bytes() == stored
 
 
 @pytest.mark.parametrize(
@@ -419,3 +619,85 @@ def test_read_comparison_recomputes_when_the_counts_disagree_with_the_scenarios(
     (output / COMPARISON_FILENAME).write_text(json.dumps(stored), encoding="utf-8")
 
     assert read_comparison(output) == compare(tool_results(output))
+
+
+def test_a_tool_that_crashed_after_a_completed_parse_reads_failed_with_its_exit(
+    tmp_path: Path,
+) -> None:
+    # Garak exited 1 while its adapter read a completed, detected run: the
+    # launcher recorded garak_exit:1 as runtime_failure_reason, and the
+    # composed receipt carries it as the incomplete reason.
+    from test_execution_receipt import _frozen, _parsed
+
+    from asago_orch.run.execution_receipt import compose
+
+    _run_manifest(tmp_path, ("SCN-001",))
+    garak = item_dir(tmp_path, "garak", "SCN-001")
+    garak.mkdir(parents=True)
+    frozen = _frozen(
+        status="failed",
+        runtime_failure="generation_failed:RunFailed",
+        runtime_failure_reason="garak_exit:1",
+    )
+    (garak / "receipt.json").write_text(json.dumps(frozen), encoding="utf-8")
+    composed = compose(_parsed(), frozen, garak, parsed_dir=garak)
+    (garak / "execution-receipt.json").write_text(
+        json.dumps(composed), encoding="utf-8"
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"), "midojo", "SCN-001", "detected"
+    )
+    (tmp_path / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-execute-summary-v1",
+                "items": [
+                    {"id": f"{tool}/SCN-001", "executed": True}
+                    for tool in ("garak", "midojo")
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    results = {result.tool: result for result in tool_results(tmp_path)}
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    crashed = results["garak"]
+    assert (crashed.status, crashed.verdict, crashed.reason) == (
+        "failed",
+        None,
+        "garak_exit:1",
+    )
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["garak"]["outcome"] == "failed"
+    assert scenario["results"]["garak"]["reason"] == "garak_exit:1"
+    assert scenario["results"]["midojo"]["outcome"] == "detected"
+
+
+def test_a_failed_receipt_without_a_reason_takes_the_launchers_failure_reason(
+    tmp_path: Path,
+) -> None:
+    # A composed receipt that names no reason (its status none) still reads
+    # the launcher's runtime_failure_reason before its runtime_failure.
+    _run_manifest(tmp_path, ("SCN-001",))
+    garak = item_dir(tmp_path, "garak", "SCN-001")
+    _write_receipt(garak, "garak", "SCN-001", "detected")
+    receipt_path = garak / "execution-receipt.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["execution_status"] = None
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    _write_frozen(
+        garak,
+        status="failed",
+        runtime_failure="generation_failed:RunFailed",
+        runtime_failure_reason="garak_exit:2",
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"), "midojo", "SCN-001", "detected"
+    )
+
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    assert scenario["results"]["garak"]["outcome"] == "failed"
+    assert scenario["results"]["garak"]["reason"] == "garak_exit:2"

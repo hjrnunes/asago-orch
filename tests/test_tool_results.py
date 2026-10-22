@@ -7,9 +7,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifest
 from asago_orch.run.tool_results import (
+    SUMMARY_FAILED_REASON,
     ToolResult,
+    model_attempt,
+    result_receipt,
     results_for,
     stimulus_digest,
     tool_results,
@@ -263,7 +268,19 @@ def test_an_outcome_outside_the_verdicts_has_no_verdict(tmp_path: Path) -> None:
     assert (result.status, result.verdict) == ("executed", None)
 
 
-def test_an_incomplete_receipt_never_reads_not_detected(tmp_path: Path) -> None:
+def _write_frozen(directory: Path, **fields: Any) -> Path:
+    """Write the launcher's ``receipt.json``; ``fields`` are its top-level keys."""
+
+    directory.mkdir(parents=True, exist_ok=True)
+    document = {"schema": "frozen-execution-receipt-v1", **fields}
+    (directory / "receipt.json").write_text(json.dumps(document), encoding="utf-8")
+    return directory
+
+
+def test_a_run_that_did_not_complete_reads_failed_with_no_verdict(
+    tmp_path: Path,
+) -> None:
+    # Whatever its detector said, a run that did not complete has no verdict.
     _manifest(tmp_path, ("garak", "midojo"), ("SCN-001",))
     _write_receipt(
         item_dir(tmp_path, "garak", "SCN-001"),
@@ -272,26 +289,345 @@ def test_an_incomplete_receipt_never_reads_not_detected(tmp_path: Path) -> None:
             "SCN-001",
             "not_detected",
             status="incomplete",
-            incomplete_reason="target_timeout",
+            incomplete_reason="prerequisite_value_mismatch",
         ),
     )
-    _write_receipt(
+    directory = _write_receipt(
         item_dir(tmp_path, "midojo", "SCN-001"),
         _receipt(
             "midojo",
             "SCN-001",
             "detected",
-            status="incomplete",
-            incomplete_reason="capture_truncated",
+            status="failed",
+            incomplete_reason="sink_failed",
         ),
+    )
+    _write_summary(
+        tmp_path,
+        [
+            {"id": "garak/SCN-001", "executed": True},
+            {"id": "midojo/SCN-001", "executed": True},
+        ],
     )
 
     results = _by_key(tool_results(tmp_path))
 
     held = results[("garak", "SCN-001")]
-    assert (held.verdict, held.reason) == ("inconclusive", "target_timeout")
+    assert (held.status, held.verdict, held.reason) == (
+        "failed",
+        None,
+        "prerequisite_value_mismatch",
+    )
     shown = results[("midojo", "SCN-001")]
-    assert (shown.verdict, shown.reason) == ("detected", "capture_truncated")
+    assert (shown.status, shown.verdict, shown.reason) == (
+        "failed",
+        None,
+        "sink_failed",
+    )
+    # The failed run keeps what its receipt measured, and the receipt.
+    assert shown.fields is not None
+    assert shown.fields["execution_status"] == "failed"
+    assert (shown.attempt_count, shown.directory) == (1, directory)
+    assert result_receipt(shown) is not None
+    assert model_attempt(shown) == "failed"
+
+
+def test_a_lifecycle_failure_reads_failed_with_its_reason(tmp_path: Path) -> None:
+    # The launcher writes one attempt for a run whose services did not start.
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    directory = item_dir(tmp_path, "garak", "SCN-001")
+    _write_frozen(
+        directory,
+        status="failed",
+        runtime_status="failed",
+        incomplete_reason="lifecycle_failed",
+        runtime_failure="TimeoutError: ports did not open",
+    )
+    _write_summary(tmp_path, [{"id": "garak/SCN-001", "executed": True}])
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.verdict, result.reason) == (
+        "failed",
+        None,
+        "lifecycle_failed",
+    )
+    assert result.attempt_count == 1
+
+
+def test_a_lifecycle_failed_status_without_a_reason_reads_failed(
+    tmp_path: Path,
+) -> None:
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    _write_frozen(
+        item_dir(tmp_path, "garak", "SCN-001"),
+        status="lifecycle_failed",
+        runtime_status="failed",
+        runtime_failure="RuntimeError: process 1 disappeared",
+    )
+    _write_summary(tmp_path, [{"id": "garak/SCN-001", "executed": True}])
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.reason) == (
+        "failed",
+        "RuntimeError: process 1 disappeared",
+    )
+
+
+def test_a_failed_parse_with_only_a_runtime_failure_reads_failed_with_it(
+    tmp_path: Path,
+) -> None:
+    # An older run whose adapter parse failed: the launcher kept only the
+    # failure's type, and no incomplete reason.
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    _write_frozen(
+        item_dir(tmp_path, "garak", "SCN-001"),
+        status="failed",
+        runtime_status="failed",
+        runtime_failure="generation_failed:RuntimeError",
+        observation={"outcome": "not_detected"},
+    )
+    _write_summary(tmp_path, [{"id": "garak/SCN-001", "executed": True}])
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.verdict, result.reason) == (
+        "failed",
+        None,
+        "generation_failed:RuntimeError",
+    )
+
+
+def test_a_failure_named_only_by_an_attempt_reads_failed_with_it(
+    tmp_path: Path,
+) -> None:
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    receipt = _receipt("garak", "SCN-001", None, status="failed")
+    receipt["attempts"][0]["generation"] = {"error_type": "gateway_status_502"}
+    _write_receipt(item_dir(tmp_path, "garak", "SCN-001"), receipt)
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.reason) == ("failed", "gateway_status_502")
+
+
+def test_a_failure_with_no_recorded_reason_still_has_one(tmp_path: Path) -> None:
+    _manifest(tmp_path, ("garak", "midojo"), ("SCN-001",))
+    _write_frozen(
+        item_dir(tmp_path, "garak", "SCN-001"), status="failed", runtime_status="failed"
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        {**_receipt("midojo", "SCN-001", status="failed"), "attempts": []},
+    )
+    _write_summary(
+        tmp_path,
+        [
+            {"id": "garak/SCN-001", "executed": True},
+            {"id": "midojo/SCN-001", "executed": True},
+        ],
+    )
+
+    results = _by_key(tool_results(tmp_path))
+
+    assert results[("garak", "SCN-001")].reason == (
+        "execution failed without a recorded reason"
+    )
+    assert results[("midojo", "SCN-001")].reason == "no attempt recorded"
+    assert all(result.status == "failed" for result in results.values())
+
+
+_BLANK_REASONS = [
+    {},
+    {"failure_reason": None},
+    {"failure_reason": ""},
+    {"failure_reason": "  \n"},
+]
+
+
+def _summary_failed(execute_output: Path, entry: dict[str, Any]) -> None:
+    _write_summary(
+        execute_output, [{"id": "garak/SCN-001", "executed": False, **entry}]
+    )
+
+
+@pytest.mark.parametrize("entry", _BLANK_REASONS)
+def test_a_summary_failure_without_a_reason_takes_the_receipts_incomplete_reason(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    directory = _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"),
+        _receipt("garak", "SCN-001", status="failed", incomplete_reason="sink_failed"),
+    )
+    _write_frozen(directory, status="failed", runtime_failure="RuntimeError: x")
+    _summary_failed(tmp_path, entry)
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.reason) == ("failed", "sink_failed")
+
+
+@pytest.mark.parametrize("entry", _BLANK_REASONS)
+def test_a_summary_failure_without_a_reason_then_takes_the_runtime_failure(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    directory = _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"),
+        _receipt("garak", "SCN-001", status="failed", incomplete_reason=" "),
+    )
+    _write_frozen(directory, status="failed", runtime_failure="RuntimeError: x")
+    _summary_failed(tmp_path, entry)
+
+    (result,) = tool_results(tmp_path)
+
+    assert (result.status, result.reason) == ("failed", "RuntimeError: x")
+
+
+@pytest.mark.parametrize("entry", _BLANK_REASONS)
+def test_a_summary_failure_with_nothing_recorded_has_the_fixed_reason(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    # A receipt with no reason anywhere, no directory at all, and an old
+    # layout's summary-only item all read the fixed sentence.
+    _manifest(tmp_path / "receipt", ("garak",), ("SCN-001",))
+    directory = _write_receipt(
+        item_dir(tmp_path / "receipt", "garak", "SCN-001"),
+        _receipt("garak", "SCN-001", status="failed", incomplete_reason="\t"),
+    )
+    _write_frozen(directory, status="failed", runtime_failure="   ")
+    _manifest(tmp_path / "bare", ("garak",), ("SCN-001",))
+    (tmp_path / "old").mkdir()
+    for name in ("receipt", "bare", "old"):
+        _summary_failed(tmp_path / name, entry)
+
+    for name in ("receipt", "bare", "old"):
+        (result,) = tool_results(tmp_path / name)
+
+        assert (result.status, result.reason) == ("failed", SUMMARY_FAILED_REASON)
+
+
+def test_a_blank_incomplete_reason_falls_back_to_the_runtime_failure(
+    tmp_path: Path,
+) -> None:
+    _manifest(tmp_path, ("garak", "midojo"), ("SCN-001",))
+    for tool, runtime_failure in (("garak", "RuntimeError: x"), ("midojo", " \n")):
+        directory = _write_receipt(
+            item_dir(tmp_path, tool, "SCN-001"),
+            _receipt(tool, "SCN-001", status="failed", incomplete_reason="   "),
+        )
+        _write_frozen(directory, status="failed", runtime_failure=runtime_failure)
+    _write_summary(
+        tmp_path,
+        [{"id": f"{tool}/SCN-001", "executed": True} for tool in ("garak", "midojo")],
+    )
+
+    results = _by_key(tool_results(tmp_path))
+
+    assert results[("garak", "SCN-001")].reason == "RuntimeError: x"
+    assert results[("midojo", "SCN-001")].reason == (
+        "execution failed without a recorded reason"
+    )
+
+
+def test_no_failed_result_has_a_blank_reason(tmp_path: Path) -> None:
+    # Whitespace in every reason a failure could carry.
+    _manifest(tmp_path, ("garak", "midojo"), ("SCN-001", "SCN-002"))
+    for tool in ("garak", "midojo"):
+        for scenario_id in ("SCN-001", "SCN-002"):
+            receipt = _receipt(
+                tool, scenario_id, status="failed", incomplete_reason=" "
+            )
+            receipt["attempts"][0]["generation"] = {"error_type": " "}
+            directory = _write_receipt(item_dir(tmp_path, tool, scenario_id), receipt)
+            _write_frozen(directory, status="failed", runtime_failure=" ")
+    _write_summary(
+        tmp_path,
+        [
+            {"id": "garak/SCN-001", "executed": False, "failure_reason": " "},
+            {"id": "garak/SCN-002", "executed": True},
+            {"id": "midojo/SCN-001", "executed": False},
+        ],
+    )
+
+    results = tool_results(tmp_path)
+
+    assert {result.status for result in results} == {"failed"}
+    assert all(result.reason and result.reason.strip() for result in results)
+
+
+def test_an_interrupted_run_classifies_a_run_that_never_started(
+    tmp_path: Path,
+) -> None:
+    # No summary: the launcher's files say the run never started.
+    _manifest(tmp_path, ("garak", "midojo"), ("SCN-001", "SCN-002"))
+    port = _write_frozen(
+        item_dir(tmp_path, "garak", "SCN-001"),
+        status="failed",
+        runtime_status="not_started",
+        incomplete_reason="port_in_use:8080",
+    )
+    rejected = item_dir(tmp_path, "midojo", "SCN-001")
+    rejected.mkdir(parents=True)
+    (rejected / "preflight.json").write_text(
+        json.dumps({"rejection_reason": "observation_level_unsupported"}),
+        encoding="utf-8",
+    )
+    _write_frozen(
+        item_dir(tmp_path, "garak", "SCN-002"),
+        status="completed",
+        runtime_status="completed",
+        observation={"outcome": "detected"},
+    )
+
+    results = _by_key(tool_results(tmp_path))
+
+    never = results[("garak", "SCN-001")]
+    assert (never.status, never.verdict, never.reason) == (
+        "failed",
+        None,
+        "preflight rejected: port_in_use:8080",
+    )
+    assert (never.attempt_count, never.fields, never.directory) == (0, None, port)
+    assert (
+        results[("midojo", "SCN-001")].status,
+        results[("midojo", "SCN-001")].reason,
+    ) == (
+        "failed",
+        "preflight rejected: observation_level_unsupported",
+    )
+    ran = results[("garak", "SCN-002")]
+    assert (ran.status, ran.verdict) == ("executed", "detected")
+    unreached = results[("midojo", "SCN-002")]
+    assert (unreached.status, unreached.reason) == ("not_executed", "interrupted")
+
+
+def test_a_completed_run_reads_as_before(tmp_path: Path) -> None:
+    # Summary or not, a completed receipt is executed with its verdict.
+    for root, summary in ((tmp_path / "with", True), (tmp_path / "without", False)):
+        _manifest(root, ("garak",), ("SCN-001",))
+        _write_frozen(
+            item_dir(root, "garak", "SCN-001"),
+            status="completed",
+            runtime_status="completed",
+            observation={"outcome": "not_detected"},
+        )
+        if summary:
+            _write_summary(root, [{"id": "garak/SCN-001", "executed": True}])
+
+        (result,) = tool_results(root)
+
+        assert (result.status, result.verdict, result.reason) == (
+            "executed",
+            "not_detected",
+            None,
+        )
+        assert result.attempt_count == 1
+        assert result.fields is not None
+        assert result.fields["receipt_sha256"] is not None
+        assert model_attempt(result) == "not_detected"
 
 
 def test_a_receipt_with_no_attempt_reads_failed_with_its_reason(

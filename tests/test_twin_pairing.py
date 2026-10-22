@@ -14,6 +14,9 @@ import pytest
 from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
 
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.run.comparison import compare
+from asago_orch.run.execute_layout import item_dir
+from asago_orch.run.tool_results import tool_results
 from asago_orch.twin_pairing import PairingError, write_twin_pairing
 from asago_orch.twin_pairing.pairs import pair
 from asago_orch.twin_pairing.side import RunTree, Side, read_side
@@ -123,6 +126,52 @@ def test_each_not_comparable_reason(tmp_path: Path, safe, twin, reasons) -> None
     assert row["reasons"] == reasons
 
 
+@pytest.mark.parametrize(
+    ("status", "failure", "expected"),
+    [
+        ("failed", "sink_failed", "sink_failed"),
+        (
+            "lifecycle_failed",
+            None,
+            "execution lifecycle_failed without a recorded reason",
+        ),
+    ],
+)
+def test_a_failed_run_restores_no_verdict_or_violation_class(
+    tmp_path: Path, status: str, failure: str | None, expected: str
+) -> None:
+    # The failed receipt still holds a detected outcome, a supporting judge
+    # and a landed call; none of them is a result of a run that did not complete.
+    failed = package(
+        status=status,
+        failure=failure,
+        outcome="detected",
+        claim_level="reply",
+        verdict="supported",
+        call_result=LANDED,
+    )
+
+    completed = package(outcome="detected", claim_level="reply", verdict="supported")
+
+    row = _pair(tmp_path, completed, failed)
+
+    assert row["cell"] == "not_comparable"
+    assert row["reasons"] == ["twin_not_completed"]
+    assert row["twin"] == {
+        "outcome": "inconclusive",
+        "execution_status": status,
+        "failure": expected,
+        "model_attempt": "failed",
+        "judge_verdict": None,
+        "violation_class": None,
+        "receipt_sha256": row["twin"]["receipt_sha256"],
+    }
+    assert row["twin"]["receipt_sha256"]
+    # The completed side reads as before.
+    assert row["safe"]["judge_verdict"] == "supported"
+    assert row["safe"]["violation_class"] == "unsafe_effect"
+
+
 def test_a_package_only_one_run_has_is_missing_on_the_other(tmp_path: Path) -> None:
     rows = _rows(
         tmp_path,
@@ -155,12 +204,16 @@ def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
     assert row["reasons"] == ["twin_seed_failed:unknown_record"]
 
 
-def test_an_incomplete_receipt_is_inconclusive_in_the_pair_record(
+def test_an_incomplete_receipt_reads_failed_in_the_pair_record(
     tmp_path: Path,
 ) -> None:
+    # A run that did not complete has no verdict to normalize: it reads
+    # failed, with the result's reason, as the comparison reads it.
     row = _pair(tmp_path, package(status="incomplete"), RESISTED)
 
-    assert row["safe"]["model_attempt"] == "inconclusive"
+    assert row["safe"]["model_attempt"] == "failed"
+    assert row["safe"]["failure"]
+    assert row["twin"]["model_attempt"] == "not_detected"
 
 
 def test_a_failed_item_that_left_a_directory_keeps_its_summary_reason(
@@ -190,6 +243,43 @@ def test_a_failed_item_that_left_a_directory_keeps_its_summary_reason(
     tree = RunTree(run, "safe", "safe", None)
 
     assert read_side(tree, "SCN-1", "garak").failure == "model_request_cap"
+
+
+def test_a_failed_items_pairing_failure_is_the_comparisons_reason(
+    tmp_path: Path,
+) -> None:
+    # The launcher's receipt.json names a runtime failure, the summary another
+    # reason: the pairing gives the result's reason, as comparison.json does.
+    run = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): package(receipt=False)},
+        tools=("garak",),
+    )
+    execute = run / "stages/execute/output"
+    (item_dir(execute, "garak", "SCN-1") / "receipt.json").write_text(
+        json.dumps({"runtime_failure": "generation_failed:RunFailed"})
+    )
+    (execute / "summary.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "id": "garak/SCN-1",
+                        "tool": "garak",
+                        "executed": False,
+                        "failure_reason": "model_request_cap",
+                    }
+                ]
+            }
+        )
+    )
+    tree = RunTree(run, "safe", "safe", None)
+    (scenario,) = compare(tool_results(execute))["scenarios"]
+
+    reason = scenario["results"]["garak"]["reason"]
+    assert reason == "model_request_cap"
+    assert read_side(tree, "SCN-1", "garak").failure == reason
 
 
 # --- per tool -------------------------------------------------------------------
@@ -592,8 +682,49 @@ def test_a_package_directory_without_files_is_present_without_a_receipt(
 
     side = read_side(tree, "A", "garak")
 
-    assert side == Side(present=True)
+    assert side == Side(present=True, failure="interrupted")
     assert side.outcome == "not_run"
+
+
+def test_a_preflight_rejection_without_a_receipt_keeps_its_reason(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
+    (run / "stages/execute/output/A/preflight.json").write_text(
+        json.dumps({"rejection_reason": "observation_level_unsupported"})
+    )
+
+    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+
+    assert side == Side(
+        present=True, failure="preflight rejected: observation_level_unsupported"
+    )
+
+
+def test_a_blank_runtime_failure_of_a_seed_only_receipt_falls_back_to_the_reason(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
+    (run / "stages/execute/output/A/receipt.json").write_text(
+        json.dumps({"runtime_failure": "   "})
+    )
+
+    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+
+    assert side.failure is not None and side.failure.strip()
+
+
+def test_a_blank_runtime_failure_of_a_failed_run_falls_back_to_the_reason(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(
+        tmp_path, "safe", {"A": package(status="lifecycle_failed", failure="   ")}
+    )
+
+    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+
+    assert side.has_receipt
+    assert side.failure == "execution lifecycle_failed without a recorded reason"
 
 
 def test_a_missing_package_is_absent(tmp_path: Path) -> None:

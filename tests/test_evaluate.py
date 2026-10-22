@@ -295,6 +295,50 @@ def test_executed_count_uses_receipts_when_detector_outcome_is_invalid(
     }
 
 
+def test_a_run_that_did_not_complete_reads_failed_and_not_executed(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    bundle = config.use_case(TARGET)
+
+    def write_failed(output: Path) -> None:
+        WRITERS["execute"](output)
+        path = output / "SCN-004" / "receipt.json"
+        receipt = read_json(path)
+        receipt["status"] = "failed"
+        receipt["incomplete_reason"] = "lifecycle_failed"
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    stages = _stages(config, bundle)
+    stages["execute"] = _writer(write_failed)
+    ledger = create_run_record(config, tmp_path / "runs", "run-failed-execution")
+    RunRunner(
+        config,
+        ledger,
+        use_case=bundle,
+        in_process=stages,
+    ).execute(to_stage="evaluate")
+
+    document = read_json(ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME)
+    packages = {item["scenario_id"]: item for item in document["packages"]}
+    garak = packages["SCN-004"]["executions"]["garak"]
+    # The detector's "detected" is no verdict: the run did not complete.
+    assert (garak["status"], garak["reason"], garak["model_attempt"]) == (
+        "failed",
+        "lifecycle_failed",
+        "failed",
+    )
+    assert garak["execution_status"] == "failed"
+    assert garak["verdicts"]["violation_class"] is None
+    assert packages["SCN-004"]["comparison"] == "no_verdict"
+    assert document[MODEL_ATTEMPT_KEY]["executed"] == 1
+    assert document[MODEL_ATTEMPT_KEY]["by_tool"]["garak"]["model_attempt"] == {
+        "failed": 1,
+        "not_detected": 1,
+        "not_executed": 1,
+    }
+
+
 def _two_tool_run(tmp_path: Path):
     config = _config(tmp_path)
     bundle = config.use_case(TARGET)

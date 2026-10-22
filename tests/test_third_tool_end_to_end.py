@@ -744,12 +744,17 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
         sid
         for (tool, sid), r in results.items()
         if tool == FAKE_TOOL and r.status == "executed"
-    } == {"SCN-001", "SCN-002", "SCN-003", "SCN-005"}
+    } == {"SCN-001", "SCN-002", "SCN-005"}
     three = results[(FAKE_TOOL, "SCN-001")]
     assert (three.verdict, three.attempt_count) == ("detected", 3)
     assert results[(FAKE_TOOL, "SCN-002")].verdict == "inconclusive"
+    # A run that did not complete failed, with its reason and no verdict.
     incomplete = results[(FAKE_TOOL, "SCN-003")]
-    assert (incomplete.verdict, incomplete.reason) == ("inconclusive", INCOMPLETE)
+    assert (incomplete.status, incomplete.verdict, incomplete.reason) == (
+        "failed",
+        None,
+        INCOMPLETE,
+    )
     stopped = results[(FAKE_TOOL, "SCN-004")]
     assert (stopped.status, stopped.reason) == ("failed", FAKEBENCH_STOPPED)
     gapped = results[(FAKE_TOOL, "SCN-006")]
@@ -827,7 +832,7 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
         )
         for sid, s in report["scenarios"].items()
     }
-    assert shown["SCN-003"] == ("inconclusive", INCOMPLETE)
+    assert shown["SCN-003"] == ("failed", INCOMPLETE)
     assert shown["SCN-004"] == ("failed", FAKEBENCH_STOPPED)
     assert shown["SCN-006"] == ("capability_gap", FAKEBENCH_GAP)
     page = (out / "engineering.html").read_text(encoding="utf-8")

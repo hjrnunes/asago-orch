@@ -159,8 +159,10 @@ gold-free package, model-attempt, and condition-grounding summaries to
 `evaluate.json` (`asago-orch-evaluate-v2`). Each package carries one execution
 per tool of the execute stage and the tools' agreement, and the document
 carries the tool comparison of its packages that have execute items, computed
-by the code that writes execute's `comparison.json`, so score and the beyond-gold report read per-tool
-execution and the comparison from evaluate rather than from execute's files.
+by the code that writes execute's `comparison.json`. Score and the beyond-gold
+report take the packages from evaluate and recompute their per-tool execution
+and the comparison from execute's receipts, so a recorded document's stale
+rows are never copied.
 An `asago-orch-evaluate-v1` document from before evaluate knew several tools
 still loads (`docs/scoring.md`, "The evaluate document"). It also
 runs each `command_attempt` and `reply` package's own oracle on the unsafe and
@@ -726,7 +728,7 @@ target:
 | Key | Content |
 | --- | --- |
 | `schema`, `run_id`, `target`, `target_kind`, `tools` | Identity. `target` is the target id `run.json` names and `target_kind` its kind, `live` or `declared` (a record that names no kind names a live target, as the reuse check reads it); both are `null` when `run.json` names no target, and only then. A run record naming another kind is refused, and so is a results file whose kind is another word or whose target and kind are not both named or both `null`. `tools` lists the tools the run selected in recorded order, then any more that ran. |
-| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, from `comparison.json` or computed from the per-tool result records) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its capture is incomplete), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status`, `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), `receipt_sha256`, and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
+| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, computed from the per-tool result records; a stored `comparison.json` is not read) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its run failed: a run that did not complete is `failed`, not `executed`), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status` and `receipt_sha256` (which a run that started and did not complete keeps too), `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
 | `twin` | `null`, or `{twin_run, pairs}` where each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
 
