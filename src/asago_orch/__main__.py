@@ -28,6 +28,7 @@ from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 from asago_orch.run.record import (
+    recorded_declared_state,
     recorded_target,
     recorded_target_kind,
     recorded_use_case,
@@ -46,6 +47,7 @@ from asago_orch.run.status import (
     run_exit_code,
 )
 from asago_orch.run.target_mode_policy import (
+    check_reuse_declared_state,
     check_reuse_kind_known,
     check_reuse_source,
     check_reuse_target_kind,
@@ -883,6 +885,15 @@ def _resolve_reuse_for_mode(
                 reused=reused,
                 readers=readers,
             )
+            check_reuse_declared_state(
+                run_kind=use_case.target.kind if use_case else None,
+                run_state=_declared_state_digest(use_case),
+                source_kind=recorded_target_kind(source),
+                source_state=recorded_declared_state(source),
+                source_id=reused_from,
+                reused=reused,
+                readers=readers,
+            )
             check_reuse_source(
                 stage_ids,
                 run_mode=mode,
@@ -1211,10 +1222,11 @@ def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
 
     A declared target's record also states its kind, that discover's profile
     was declared (built from the target's tools list), not scanned from a
-    running agent, and its ``runtime_context``: ``declared`` when discover
-    writes it from the target's example state, null when the target declares
-    none. A live target's record keeps its earlier shape: its runtime context
-    is captured.
+    running agent, its ``runtime_context``: ``declared`` when discover writes
+    it from the target's example state, null when the target declares none,
+    and ``state_sha256``, the state file's digest or null, which the reuse
+    check compares. A live target's record keeps its earlier shape: its
+    runtime context is captured.
     """
 
     if use_case is None:
@@ -1226,8 +1238,18 @@ def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
             kind=DECLARED,
             profile=DECLARED,
             runtime_context=DECLARED if target.has_runtime_context else None,
+            state_sha256=_declared_state_digest(use_case),
         )
     return document
+
+
+def _declared_state_digest(use_case: UseCase | None) -> str | None:
+    """Return the sha256 of a declared target's state file, or None without one."""
+
+    declared = use_case.target.declared if use_case is not None else None
+    if declared is None or declared.state_file is None:
+        return None
+    return sha256_file(declared.state_file)
 
 
 def _target_notes(use_case: UseCase | None) -> tuple[str, ...]:
