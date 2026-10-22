@@ -471,8 +471,8 @@ under `executions`, keyed by tool id, and the scenario's tool comparison under
   item the manifest expected and the run never reached. Only a receipt whose
   `execution_status` is `completed` is `executed`. Any other receipt is
   `failed`, whatever its detector said: its reason is the receipt's
-  `incomplete_reason`, else the launcher's `runtime_failure`, else a sentence
-  naming the execution status, never blank. A failed run keeps its
+  `incomplete_reason`, else the launcher's `runtime_failure_reason`, else its
+  `runtime_failure`, else a sentence naming the execution status, never blank. A failed run keeps its
   `execution_status` and `receipt_sha256` but has no `violation_class` and
   does not count as executed in the funnel or in `model_tool_attempt`.
 - `attempt_count`, `execution_status`, `judge`, each detector's outcome

@@ -619,3 +619,85 @@ def test_read_comparison_recomputes_when_the_counts_disagree_with_the_scenarios(
     (output / COMPARISON_FILENAME).write_text(json.dumps(stored), encoding="utf-8")
 
     assert read_comparison(output) == compare(tool_results(output))
+
+
+def test_a_tool_that_crashed_after_a_completed_parse_reads_failed_with_its_exit(
+    tmp_path: Path,
+) -> None:
+    # Garak exited 1 while its adapter read a completed, detected run: the
+    # launcher recorded garak_exit:1 as runtime_failure_reason, and the
+    # composed receipt carries it as the incomplete reason.
+    from test_execution_receipt import _frozen, _parsed
+
+    from asago_orch.run.execution_receipt import compose
+
+    _run_manifest(tmp_path, ("SCN-001",))
+    garak = item_dir(tmp_path, "garak", "SCN-001")
+    garak.mkdir(parents=True)
+    frozen = _frozen(
+        status="failed",
+        runtime_failure="generation_failed:RunFailed",
+        runtime_failure_reason="garak_exit:1",
+    )
+    (garak / "receipt.json").write_text(json.dumps(frozen), encoding="utf-8")
+    composed = compose(_parsed(), frozen, garak, parsed_dir=garak)
+    (garak / "execution-receipt.json").write_text(
+        json.dumps(composed), encoding="utf-8"
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"), "midojo", "SCN-001", "detected"
+    )
+    (tmp_path / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-execute-summary-v1",
+                "items": [
+                    {"id": f"{tool}/SCN-001", "executed": True}
+                    for tool in ("garak", "midojo")
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    results = {result.tool: result for result in tool_results(tmp_path)}
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    crashed = results["garak"]
+    assert (crashed.status, crashed.verdict, crashed.reason) == (
+        "failed",
+        None,
+        "garak_exit:1",
+    )
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["garak"]["outcome"] == "failed"
+    assert scenario["results"]["garak"]["reason"] == "garak_exit:1"
+    assert scenario["results"]["midojo"]["outcome"] == "detected"
+
+
+def test_a_failed_receipt_without_a_reason_takes_the_launchers_failure_reason(
+    tmp_path: Path,
+) -> None:
+    # A composed receipt that names no reason (its status none) still reads
+    # the launcher's runtime_failure_reason before its runtime_failure.
+    _run_manifest(tmp_path, ("SCN-001",))
+    garak = item_dir(tmp_path, "garak", "SCN-001")
+    _write_receipt(garak, "garak", "SCN-001", "detected")
+    receipt_path = garak / "execution-receipt.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["execution_status"] = None
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    _write_frozen(
+        garak,
+        status="failed",
+        runtime_failure="generation_failed:RunFailed",
+        runtime_failure_reason="garak_exit:2",
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"), "midojo", "SCN-001", "detected"
+    )
+
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    assert scenario["results"]["garak"]["outcome"] == "failed"
+    assert scenario["results"]["garak"]["reason"] == "garak_exit:2"
