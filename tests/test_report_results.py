@@ -12,9 +12,11 @@ from typing import Any
 import pytest
 from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
 
+from asago_orch.config import TARGET_KINDS as CONFIG_TARGET_KINDS
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
     RESULTS_SCHEMA,
+    TARGET_KINDS,
     UNNAMED_TOOL,
     AttemptResult,
     ExecutionResult,
@@ -530,17 +532,70 @@ def test_a_file_from_before_the_target_kind_reads_as_a_live_target(
     assert (results.target, results.target_kind) == ("klarna", "live")
 
 
-def test_load_results_refuses_a_target_kind_that_is_not_text(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("target", "kind", "message"),
+    [
+        ("klarna", 1, "target_kind is not text"),
+        ("klarna", "staging", "target_kind 'staging' is neither live nor declared"),
+        ("klarna", "", "target_kind '' is neither live nor declared"),
+        (None, "declared", "not both named or both null"),
+        ("klarna", None, "not both named or both null"),
+    ],
+    ids=["not-text", "unknown", "empty", "kind-without-target", "target-without-kind"],
+)
+def test_load_results_refuses_a_target_kind_it_cannot_read(
+    tmp_path: Path, target: str | None, kind: Any, message: str
+) -> None:
     path = tmp_path / "results.json"
     path.write_text(
         json.dumps(
-            {"schema": RESULTS_SCHEMA, "run_id": "r", "scenarios": {}, "target_kind": 1}
+            {
+                "schema": RESULTS_SCHEMA,
+                "run_id": "r",
+                "scenarios": {},
+                "target": target,
+                "target_kind": kind,
+            }
         ),
         encoding="utf-8",
     )
 
-    with pytest.raises(ReportError, match="target_kind is not text"):
+    with pytest.raises(ReportError, match=message):
         load_results(path)
+
+
+def test_a_v3_file_without_a_target_names_no_kind(tmp_path: Path) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": RESULTS_SCHEMA,
+                "run_id": "r",
+                "scenarios": {},
+                "target": None,
+                "target_kind": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    results = load_results(path)
+
+    assert (results.target, results.target_kind) == (None, None)
+
+
+def test_results_refuse_a_run_record_of_an_unknown_target_kind(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "run-1", {"SCN-1": RESISTED})
+    _patch_run(run, target={"id": "klarna", "kind": "staging"})
+
+    with pytest.raises(ReportError, match="target kind 'staging'"):
+        build_report_results(run)
+
+
+def test_the_results_name_the_target_kinds_the_configuration_knows() -> None:
+    assert TARGET_KINDS == CONFIG_TARGET_KINDS
 
 
 def test_a_v1_row_that_did_not_run_is_unexecuted_and_a_failed_one_ran(

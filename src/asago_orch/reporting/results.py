@@ -30,8 +30,10 @@ RESULTS_SCHEMA = "asago-orch-report-results-v3"
 RESULTS_SCHEMA_V2 = "asago-orch-report-results-v2"
 RESULTS_SCHEMA_V1 = "asago-orch-report-results-v1"
 _SCHEMAS = (RESULTS_SCHEMA, RESULTS_SCHEMA_V2, RESULTS_SCHEMA_V1)
-# The kind of target of a file written before results recorded one.
+# The kinds of target a version 3 file names; a file before it names live.
 LIVE = "live"
+DECLARED = "declared"
+TARGET_KINDS = (LIVE, DECLARED)
 EXECUTED = "executed"
 _NOT_EXECUTED = "not_executed"
 _INCONCLUSIVE = "inconclusive"
@@ -197,14 +199,21 @@ def _results(document: Mapping[str, Any]) -> RunResults:
 
 
 def _target(document: Mapping[str, Any]) -> dict[str, str | None]:
-    """Return the run's target id and kind; a file before version 3 names live."""
+    """Return the run's target id and kind; a file before version 3 names live.
 
-    kind = (
-        _text(document.get("target_kind"), "target_kind")
-        if document.get("schema") == RESULTS_SCHEMA
-        else LIVE
-    )
-    return {"target": _text(document.get("target"), "target"), "target_kind": kind}
+    A version 3 file names a kind of :data:`TARGET_KINDS` exactly when it
+    names a target.
+    """
+
+    target = _text(document.get("target"), "target")
+    if document.get("schema") != RESULTS_SCHEMA:
+        return {"target": target, "target_kind": LIVE}
+    kind = _text(document.get("target_kind"), "target_kind")
+    if (target is None) != (kind is None):
+        raise ValueError("target and target_kind are not both named or both null")
+    if kind is not None and kind not in TARGET_KINDS:
+        raise ValueError(f"target_kind {kind!r} is neither {LIVE} nor {DECLARED}")
+    return {"target": target, "target_kind": kind}
 
 
 def _results_v1(document: Mapping[str, Any]) -> RunResults:
@@ -397,6 +406,7 @@ def _texts(value: Any) -> tuple[str, ...]:
 
 
 __all__ = [
+    "DECLARED",
     "EXECUTED",
     "LIVE",
     "RESULTS_SCHEMA",
@@ -407,6 +417,7 @@ __all__ = [
     "RunResults",
     "ScenarioResult",
     "UNNAMED_TOOL",
+    "TARGET_KINDS",
     "TwinPair",
     "load_results",
 ]
