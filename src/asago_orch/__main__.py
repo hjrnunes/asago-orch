@@ -46,6 +46,7 @@ from asago_orch.run.status import (
     run_exit_code,
 )
 from asago_orch.run.target_mode_policy import (
+    check_reuse_kind_known,
     check_reuse_source,
     check_reuse_target_kind,
     check_reuse_use_case,
@@ -866,9 +867,14 @@ def _resolve_reuse_for_mode(
                 reused=reused,
                 readers=readers,
             )
+            # Every source of an unknown kind is refused, with a run id or not.
+            source_kind = recorded_target_kind(source)
+            check_reuse_kind_known(
+                source_kind=source_kind, source=reused_from or str(reuse_path)
+            )
             check_reuse_target_kind(
                 run_kind=use_case.target.kind if use_case else None,
-                source_kind=recorded_target_kind(source),
+                source_kind=source_kind,
                 source_id=reused_from,
                 reused=reused,
                 readers=readers,

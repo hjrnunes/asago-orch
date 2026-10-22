@@ -335,6 +335,24 @@ def check_reuse_use_case(
         )
 
 
+def check_reuse_kind_known(*, source_kind: str | None, source: str) -> None:
+    """Raise when the source record names a target kind orch does not know.
+
+    ``source_kind`` is what :func:`~asago_orch.run.record.recorded_target_kind`
+    reads (None when the record names no target, ``live`` when it names no
+    kind). Any other value but one of :data:`~asago_orch.config.TARGET_KINDS`
+    is refused whatever the run copies. ``source`` names the source run in the
+    message: its run id, or its path when its record names none.
+    """
+
+    if source_kind is None or source_kind in TARGET_KINDS:
+        return
+    raise ConfigError(
+        f"cannot reuse run '{source}': its target kind is {source_kind!r}; "
+        f"known kinds are {', '.join(TARGET_KINDS)}"
+    )
+
+
 def check_reuse_target_kind(
     *,
     run_kind: str | None,
@@ -346,20 +364,15 @@ def check_reuse_target_kind(
     """Raise when the source's kind is unknown or a copied reader had another.
 
     ``run_kind`` is ``live`` or ``declared``; ``source_kind`` is what the
-    source record names (a record that names no kind names a live target). A
-    source of a kind other than :data:`~asago_orch.config.TARGET_KINDS` is
-    refused whatever the run copies. Otherwise a stage that read the target
-    is copied only from a source of the run's kind. ``reused`` and
-    ``readers`` are as for :func:`check_reuse_use_case`.
+    source record names, refused as :func:`check_reuse_kind_known` refuses it.
+    Otherwise a stage that read the target is copied only from a source of the
+    run's kind. ``reused`` and ``readers`` are as for
+    :func:`check_reuse_use_case`.
     """
 
     if source_id is None or source_kind is None:
         return
-    if source_kind not in TARGET_KINDS:
-        raise ConfigError(
-            f"cannot reuse run '{source_id}': its target kind is {source_kind!r}; "
-            f"known kinds are {', '.join(TARGET_KINDS)}"
-        )
+    check_reuse_kind_known(source_kind=source_kind, source=source_id)
     if run_kind is None:
         return
     copied = [stage for stage in reused if stage in readers]

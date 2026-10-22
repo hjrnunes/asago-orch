@@ -24,8 +24,8 @@ from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 from test_evaluate_oracle_check import PACKAGES, FakeDetect, _probe_runner
 from test_evaluate_oracle_check import _write_author as write_author_with_examples
+from test_reuse_target import _ABSENT, ScoredPipeline, _saved
 from test_reuse_target import TARGET as REUSE_TARGET
-from test_reuse_target import ScoredPipeline, _saved
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
     _config,
     _write_json,
@@ -60,7 +60,10 @@ from asago_orch.run.evaluate import (
 )
 from asago_orch.run.record import recorded_target_kind
 from asago_orch.run.report_results import build_report_results, write_report_results
-from asago_orch.run.target_mode_policy import check_reuse_target_kind
+from asago_orch.run.target_mode_policy import (
+    check_reuse_kind_known,
+    check_reuse_target_kind,
+)
 from asago_orch.score.conditions import REPORT_KEY
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1010,6 +1013,50 @@ def test_a_record_without_a_target_kind_names_a_live_target() -> None:
     assert recorded_target_kind({"target": None}) is None
 
 
+@pytest.mark.parametrize(
+    ("kind", "read"),
+    [("bogus", "bogus"), ("", ""), (5, "5"), (None, "null"), ([], "[]")],
+)
+def test_a_record_that_names_a_malformed_target_kind_keeps_it(
+    kind: Any, read: str
+) -> None:
+    # Only a missing kind reads as live; anything there reaches the checks.
+    assert recorded_target_kind({"target": {"id": "x", "kind": kind}}) == read
+
+
+@pytest.mark.parametrize(("kind", "shown"), [("", "''"), (5, "'5'"), (None, "'null'")])
+def test_reuse_refuses_a_source_of_an_empty_or_non_string_target_kind(
+    kind: Any, shown: str
+) -> None:
+    with pytest.raises(
+        ConfigError,
+        match=(
+            rf"cannot reuse run 's': its target kind is {shown}; known kinds are "
+            "live, declared"
+        ),
+    ):
+        check_reuse_target_kind(
+            run_kind="live",
+            source_kind=recorded_target_kind({"target": {"id": "x", "kind": kind}}),
+            source_id="s",
+            reused=("generate",),
+            readers=frozenset({"discover"}),
+        )
+
+
+def test_a_source_without_a_run_id_is_refused_by_its_path() -> None:
+    with pytest.raises(
+        ConfigError,
+        match=(
+            r"cannot reuse run 'runs/old': its target kind is 'bogus'; known kinds "
+            "are live, declared"
+        ),
+    ):
+        check_reuse_kind_known(source_kind="bogus", source="runs/old")
+    for known in ("live", "declared", None):
+        check_reuse_kind_known(source_kind=known, source="runs/old")
+
+
 @pytest.mark.usefixtures("allowlist_demo_target")
 def test_a_live_run_cannot_reuse_a_declared_runs_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1047,6 +1094,26 @@ def test_a_run_cannot_reuse_a_source_of_an_unknown_target_kind(
         ),
     ):
         scored.run_for(REUSE_TARGET, "resumed", "--from", from_stage, "--reuse", "src")
+    assert not (scored.runs / "resumed").exists()
+    assert scored.calls == []
+
+
+@pytest.mark.usefixtures("allowlist_demo_target")
+def test_a_run_cannot_reuse_a_source_without_a_run_id_of_an_unknown_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored = _saved(ScoredPipeline(tmp_path), monkeypatch)
+    source = read_json(scored.runs / "src" / "run.json")
+    scored.edit_source(run_id=_ABSENT, target={**source["target"], "kind": "bogus"})
+
+    with pytest.raises(
+        SystemExit,
+        match=(
+            r"error: cannot reuse run '[^']*src': its target kind is 'bogus'; "
+            "known kinds are live, declared"
+        ),
+    ):
+        scored.run_for(REUSE_TARGET, "resumed", "--from", "author", "--reuse", "src")
     assert not (scored.runs / "resumed").exists()
     assert scored.calls == []
 
