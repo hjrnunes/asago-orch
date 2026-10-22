@@ -8,13 +8,16 @@ v3). From either source this module copies only the keys in ``SCORE_FIELDS``,
 the package's non-execution fields, as the package's ``score`` part.
 
 Each package's execution, one entry per tool, and the tools' comparison come
-from ``evaluate.json`` when it is ``asago-orch-evaluate-v2``. For a v1
-document, or a run without one, they come from the per-tool result records
-(``run.tool_results``) and the scenario's tool comparison
-(``run.comparison``), which is what evaluate v2 records. Either way the
-receipt and capture paths are where the execute stage left that tool's item.
-Every other field comes from the generate and author outputs. None of these
-receive gold input.
+from the per-tool result records (``run.tool_results``) and the scenario's
+tool comparison (``run.comparison``), recomputed from the receipts whatever
+the run's evaluate schema: a recorded ``evaluate.json`` was written by the
+rule of its day, so its execution rows are not read. An
+``asago-orch-evaluate-v2`` document still gives the order of the tools, and a
+tool's ``not_attempted`` execution (a declared target's run, which plans no
+execute) for a package that tool has no result for: nothing ran, so there is
+no receipt to recompute it from. The receipt and capture paths are where the
+execute stage left that tool's item. Every other field comes from the generate
+and author outputs. None of these receive gold input.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +37,17 @@ from asago_orch.run.evaluate import (
     COMPARISON_KEY,
     EVALUATE_SCHEMA,
     INVENTORY_KEY,
+    NOT_ATTEMPTED,
     EvaluationError,
     load_evaluation,
 )
 from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.run.tool_results import (
+    EXECUTED,
     NOT_EXECUTED,
     ToolResult,
     by_scenario,
+    model_attempt,
     result_receipt,
     tool_results,
     tools_of,
@@ -89,11 +95,12 @@ class ScoredRun:
     """One run's target and its unmatched packages, reduced to gold-free keys.
 
     ``results`` holds each scenario's per-tool results in the execute stage's
-    tool order, and ``agreements`` each scenario's tool comparison.
-    ``evaluated`` is, for a run with an evaluate v2 document, each scenario's
-    inventory row from it (its per-tool ``executions`` and ``comparison``);
-    None otherwise. ``tools`` are the execute stage's tools in its order: the
-    evaluate comparison's for a v2 run, else the result records'.
+    tool order, and ``agreements`` each scenario's tool comparison, both
+    recomputed from the receipts. ``tools`` are the execute stage's tools in
+    its order: the evaluate comparison's for a v2 run, else the result records'.
+    ``not_attempted`` holds, per scenario, each tool's ``not_attempted``
+    execution from an evaluate v2 row: the one execution not read from a
+    receipt, because the run attempted none.
     """
 
     run_dir: Path
@@ -101,8 +108,10 @@ class ScoredRun:
     packages: list[dict[str, Any]]
     results: Mapping[str, tuple[ToolResult, ...]]
     agreements: Mapping[str, str]
-    evaluated: Mapping[str, Mapping[str, Any]] | None = None
     tools: tuple[str, ...] = ()
+    not_attempted: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -224,9 +233,28 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
         packages,
         results,
         agreements,
-        evaluated={str(entry["scenario_id"]): entry for entry in entries},
         tools=tuple(evaluation[COMPARISON_KEY]["tools"]),
+        not_attempted=_not_attempted(entries),
     )
+
+
+def _not_attempted(
+    entries: Iterable[Mapping[str, Any]],
+) -> dict[str, dict[str, Mapping[str, Any]]]:
+    """Return each scenario's ``not_attempted`` executions from its v2 row."""
+
+    found: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for entry in entries:
+        executions = entry.get("executions")
+        for tool, execution in (
+            executions.items() if isinstance(executions, Mapping) else ()
+        ):
+            if (
+                isinstance(execution, Mapping)
+                and execution.get("status") == NOT_ATTEMPTED
+            ):
+                found.setdefault(str(entry["scenario_id"]), {})[tool] = execution
+    return found
 
 
 def scenario_part(run_dir: Path, scenario_id: str) -> dict[str, Any]:
@@ -292,18 +320,18 @@ def tool_execution(
     It holds what ``execution.classify`` reads (the claim level, the execution
     status, the first attempt's verdict as ``model_attempt``, the judge), the
     record's status, reason and attempt count, the violation class read from
-    the receipt, and where the receipt and captures are.
+    the receipt of an executed result, and where the receipt and captures are.
     """
 
     fields = result.fields or {}
-    document = result_receipt(result)
+    document = result_receipt(result) if result.status == EXECUTED else None
     return {
         "status": result.status,
         "reason": result.reason,
         "attempt_count": result.attempt_count,
         "claim_level": claim_level,
         "execution_status": fields.get("execution_status"),
-        "model_attempt": result.verdict or "not_executed",
+        "model_attempt": model_attempt(result),
         "detector_outcomes": fields.get("detector_outcomes") or {},
         "judge": fields.get("judge"),
         "receipt_sha256": fields.get("receipt_sha256"),
@@ -314,27 +342,23 @@ def tool_execution(
     }
 
 
-def evaluated_execution(
-    execution: Mapping[str, Any], claim_level: Any, directory: Path | None
+def _not_attempted_execution(
+    execution: Mapping[str, Any], claim_level: Any
 ) -> dict[str, Any]:
-    """Return one tool's execution of a package, from its evaluate v2 row.
-
-    It holds the same keys as ``tool_execution``: the row's fields, the claim
-    level, and where the execute stage left the tool's receipt and captures.
-    """
+    """Return a tool's execution the run never attempted, from its v2 row."""
 
     return {
-        "status": execution["status"],
-        "reason": execution["reason"],
-        "attempt_count": execution["attempt_count"],
+        "status": NOT_ATTEMPTED,
+        "reason": execution.get("reason"),
+        "attempt_count": 0,
         "claim_level": claim_level,
-        "execution_status": execution["execution_status"],
-        "model_attempt": execution["model_attempt"],
-        "detector_outcomes": execution["detector_outcomes"] or {},
-        "judge": execution["judge"],
-        "receipt_sha256": execution["receipt_sha256"],
-        "violation_class": execution["violation_class"],
-        **_execute_part(directory),
+        "execution_status": None,
+        "model_attempt": execution.get("model_attempt") or NOT_EXECUTED,
+        "detector_outcomes": {},
+        "judge": None,
+        "receipt_sha256": None,
+        "violation_class": None,
+        **_execute_part(None),
     }
 
 
@@ -366,34 +390,31 @@ def _ordered(tools: Sequence[str], present: Iterable[str]) -> list[str]:
 def _executions(
     run: ScoredRun, scored: Mapping[str, Any], condition: Any
 ) -> tuple[dict[str, dict[str, Any]], str]:
-    """Return a package's per-tool executions and the tools' comparison."""
+    """Return a package's per-tool executions and the tools' comparison.
+
+    Both are read from the receipts through the result records, never from a
+    recorded evaluate row. Every tool of the execute stage is listed, as
+    evaluate v2 lists them: a tool with no result for the package reads
+    not_executed, or not_attempted when its evaluate v2 row says the run
+    attempted none.
+    """
 
     scenario_id = scored["scenario_id"]
     results = run.results.get(scenario_id, ())
-    evaluated = run.evaluated.get(scenario_id) if run.evaluated is not None else None
-    if evaluated is None:
-        # Every tool of the execute stage, as evaluate v2 lists them: a tool
-        # with no result for the package reads not_executed.
-        found = {result.tool: result for result in results}
-        return {
-            tool: (
-                tool_execution(found[tool], scored.get("claim_level"), condition)
-                if tool in found
-                else _not_executed(scored.get("claim_level"))
-            )
-            for tool in _ordered(run.tools, found)
-        }, run.agreements.get(scenario_id) or agreement(results)
-    directories = {result.tool: result.directory for result in results}
-    listed = evaluated["executions"]
-    tools = _ordered([tool for tool in run.tools if tool in listed], listed)
+    found = {result.tool: result for result in results}
+    unattempted = run.not_attempted.get(scenario_id, {})
+    claim_level = scored.get("claim_level")
+
+    def execution(tool: str) -> dict[str, Any]:
+        if tool in found:
+            return tool_execution(found[tool], claim_level, condition)
+        if tool in unattempted:
+            return _not_attempted_execution(unattempted[tool], claim_level)
+        return _not_executed(claim_level)
+
     return {
-        tool: evaluated_execution(
-            evaluated["executions"][tool],
-            scored.get("claim_level"),
-            directories.get(tool),
-        )
-        for tool in tools
-    }, evaluated["comparison"]
+        tool: execution(tool) for tool in _ordered(run.tools, found)
+    }, run.agreements.get(scenario_id) or agreement(results)
 
 
 def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:

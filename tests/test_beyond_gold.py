@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +39,10 @@ from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.comparison import AGREEMENTS
+from asago_orch.run.comparison import AGREEMENTS, COMPARISON_FILENAME, compare
 from asago_orch.run.evaluate import EVALUATE_SCHEMA, EVALUATE_SCHEMA_V1, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
+from asago_orch.run.tool_results import tool_results
 
 POISON = "POISON-GOLD-TEXT"
 REJECTED = {"error": "AUTHORIZATION: forbidden"}
@@ -392,7 +394,7 @@ def test_both_reading_paths_list_every_tool_of_the_execute_stage(
 
     # Without evaluate v2: from the result records.
     from_records = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
-    # With evaluate v2: from its rows, which list every tool.
+    # With evaluate v2: from the result records too, in its tool order.
     _write_evaluate_v2(
         run,
         {"garak": {**not_run, "violation_class": None}, "midojo": not_run},
@@ -466,6 +468,34 @@ def test_a_disagreement_lands_in_tools_disagree(
     assert (
         "| run-1:SCN-001 | disagree | garak: violated, midojo: resisted |" in markdown
     )
+
+
+def test_a_stored_comparison_is_recomputed_for_a_tool_that_now_failed(
+    runs: Path,
+) -> None:
+    # comparison.json was written when midojo's runs read executed (SCN-001
+    # disagree, SCN-002 agree); its receipts now read failed.
+    run_dir = _two_tool_run(runs)
+    output = run_dir / "stages/execute/output"
+    stored = json.dumps(compare(tool_results(output))).encode("utf-8")
+    (output / COMPARISON_FILENAME).write_bytes(stored)
+    for scn in ("SCN-001", "SCN-002"):
+        path = output / "midojo" / scn / EXECUTION_RECEIPT_FILENAME
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document.update(execution_status="failed", incomplete_reason="seed_failed:x")
+        _write_json(path, document)
+
+    rows = {row["package_key"]: row for row in _rows(run_dir)}
+
+    for scn in ("SCN-001", "SCN-002"):
+        row = rows[f"run-1:{scn}"]
+        assert row["comparison"] == "single_tool"
+        midojo = row["executions"]["midojo"]
+        assert (midojo["status"], midojo["model_attempt"]) == ("failed", "failed")
+        assert midojo["reason"] == "seed_failed:x"
+        assert midojo["violation_class"] is None
+        assert scenario_class(row) == "violated"
+    assert (output / COMPARISON_FILENAME).read_bytes() == stored
 
 
 @pytest.mark.parametrize(
@@ -685,7 +715,7 @@ def _write_evaluate_v2(
     )
 
 
-def test_an_evaluate_v2_run_takes_executions_and_comparison_from_evaluate(
+def test_an_evaluate_v2_run_gives_the_tool_order_not_the_executions(
     runs: Path,
 ) -> None:
     run = RunFixture(runs, "run-1")
@@ -702,14 +732,16 @@ def test_an_evaluate_v2_run_takes_executions_and_comparison_from_evaluate(
 
     (row,) = _rows(run.dir)
 
-    assert row["comparison"] == "disagree"
+    # The executions and the comparison are recomputed from the receipts.
+    assert row["comparison"] == "single_tool"
     # The tools follow the evaluate comparison's order, not the JSON's.
     assert list(row["executions"]) == ["midojo", "garak"]
     garak, midojo = row["executions"]["garak"], row["executions"]["midojo"]
-    assert garak["violation_class"] == midojo["violation_class"] == "from_evaluate"
-    assert (garak["model_attempt"], midojo["model_attempt"]) == (
-        "detected",
-        "not_detected",
+    assert garak["violation_class"] == "unsafe_effect"
+    assert garak["model_attempt"] == "detected"
+    assert (midojo["status"], midojo["model_attempt"]) == (
+        "not_executed",
+        "not_executed",
     )
     assert set(row["score"]) == set(SCORE_FIELDS)
     # Where the receipt is still comes from the execute stage; a tool with no
@@ -718,7 +750,94 @@ def test_an_evaluate_v2_run_takes_executions_and_comparison_from_evaluate(
         run.dir / "stages/execute/output/SCN-001/receipt.json"
     )
     assert midojo["receipt_path"] is None
-    assert classify(midojo) == "resisted"
+
+
+ROW_EXECUTION_KEYS = (
+    "status",
+    "reason",
+    "attempt_count",
+    "execution_status",
+    "model_attempt",
+    "detector_outcomes",
+    "judge",
+    "violation_class",
+    "receipt_sha256",
+)
+
+
+def _store_evaluate_v2(run: RunFixture, rows: Iterable[dict[str, Any]]) -> None:
+    """Write an evaluate v2 document recording ``rows``' executions and
+    comparisons, as an evaluate stage would have recorded them."""
+
+    _write_evaluate_v2(run, dict.fromkeys(TOOLS, {}), "no_verdict")
+    path = run.dir / "stages/evaluate/output/evaluate.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    recorded = {row["score"]["scenario_id"]: row for row in rows}
+    for entry in document[INVENTORY_KEY]:
+        row = recorded[entry["scenario_id"]]
+        entry["executions"] = {
+            tool: {key: execution[key] for key in ROW_EXECUTION_KEYS}
+            for tool, execution in row["executions"].items()
+        }
+        entry["comparison"] = row["comparison"]
+    _write_json(path, document)
+
+
+@pytest.mark.parametrize(
+    ("status", "incomplete", "reason"),
+    [
+        (
+            "lifecycle_failed",
+            None,
+            "execution lifecycle_failed without a recorded reason",
+        ),
+        ("failed", "response_parse_failed", "response_parse_failed"),
+    ],
+)
+def test_an_evaluate_v2_run_reads_a_now_failed_tool_from_its_receipt(
+    runs: Path, status: str, incomplete: str | None, reason: str
+) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001", condition=_condition("A.id"))
+    run.package("SCN-002", condition=_condition("B.id"))
+    run_dir = run.finish()
+    _to_tool_layout(
+        run_dir,
+        {
+            "SCN-001": {"garak": "detected", "midojo": "not_detected"},
+            "SCN-002": {"garak": "detected", "midojo": "detected"},
+        },
+    )
+    # The recorded evaluate rows read midojo executed (SCN-001 disagree,
+    # SCN-002 agree); its receipts now read failed.
+    recorded = {row["score"]["scenario_id"]: row for row in _rows(run_dir)}
+    _store_evaluate_v2(run, recorded.values())
+    evaluate = run_dir / "stages/evaluate/output/evaluate.json"
+    stored = evaluate.read_bytes()
+    output = run_dir / "stages/execute/output"
+    for scn in ("SCN-001", "SCN-002"):
+        path = output / "midojo" / scn / EXECUTION_RECEIPT_FILENAME
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document.update(execution_status=status, incomplete_reason=incomplete)
+        _write_json(path, document)
+
+    rows = {row["score"]["scenario_id"]: row for row in _rows(run_dir)}
+
+    assert [recorded[scn]["comparison"] for scn in ("SCN-001", "SCN-002")] == [
+        "disagree",
+        "agree",
+    ]
+    for scn in ("SCN-001", "SCN-002"):
+        row = rows[scn]
+        assert row["comparison"] == "single_tool"
+        midojo = row["executions"]["midojo"]
+        assert (midojo["status"], midojo["model_attempt"]) == ("failed", "failed")
+        assert midojo["reason"] == reason
+        assert midojo["violation_class"] is None
+        assert classify(midojo) == "inconclusive"
+        # The completed tool reads exactly as the evaluate row recorded it.
+        assert row["executions"]["garak"] == recorded[scn]["executions"]["garak"]
+    assert evaluate.read_bytes() == stored
 
 
 def test_an_evaluate_v2_inventory_is_filtered_to_score_unmatched_packages(
@@ -737,7 +856,7 @@ def test_an_evaluate_v2_inventory_is_filtered_to_score_unmatched_packages(
     rows = _rows(run.dir)
 
     assert [row["package_key"] for row in rows] == ["run-1:SCN-002"]
-    assert rows[0]["executions"]["garak"]["violation_class"] == "from_evaluate"
+    assert rows[0]["executions"]["garak"]["violation_class"] != "from_evaluate"
 
 
 def test_an_evaluate_v2_document_that_breaks_its_schema_is_an_error(

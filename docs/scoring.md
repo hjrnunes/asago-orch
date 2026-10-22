@@ -463,14 +463,18 @@ under `executions`, keyed by tool id, and the scenario's tool comparison under
 `comparison`. Each tool's entry holds:
 
 - `model_attempt`: the first attempt's verdict (`detected`, `not_detected`,
-  `inconclusive`), or `not_executed` when the tool has no verdict for the
-  package (no receipt, a capability gap, a failure, or an outcome outside the
-  verdicts). A receipt whose `execution_status` is not `completed` never reads
-  `not_detected`: that verdict becomes `inconclusive`, and `detected` stands.
+  `inconclusive`) when the tool's run completed; `failed` when the tool's run
+  failed; else `not_executed` (no receipt, a capability gap, or an outcome
+  outside the verdicts).
 - `status`: `executed`, `capability_gap`, `failed`, or `not_executed`, and
-  `reason`: the capability gap's reason, the failure's, `interrupted` for an
-  item the manifest expected and the run never reached, or the receipt's
-  `incomplete_reason`.
+  `reason`: the capability gap's reason, the failure's, or `interrupted` for an
+  item the manifest expected and the run never reached. Only a receipt whose
+  `execution_status` is `completed` is `executed`. Any other receipt is
+  `failed`, whatever its detector said: its reason is the receipt's
+  `incomplete_reason`, else the launcher's `runtime_failure_reason`, else its
+  `runtime_failure`, else a sentence naming the execution status, never blank. A failed run keeps its
+  `execution_status` and `receipt_sha256` but has no `violation_class` and
+  does not count as executed in the funnel or in `model_tool_attempt`.
 - `attempt_count`, `execution_status`, `judge`, each detector's outcome
   (`detector_outcomes`), `violation_class`, and the receipt digest
   (`receipt_sha256`).
@@ -483,7 +487,8 @@ unequal ones `disagree`. There is no top-level verdict when several tools ran:
 score reports a disagreement and does not resolve it.
 `executor_state_change` is always `not_observed`. Packages that match no case
 appear in `unmatched_packages` with the same `executions` and `comparison`:
-score copies their rows from the evaluate stage's findings inventory (see
+the evaluate stage's findings inventory names them, and score reads their rows
+again from the execute stage (see
 [The evaluate document](#the-evaluate-document)).
 
 The tools are those of the execute stage score reads: its `manifest.json`, or,
@@ -497,10 +502,11 @@ For the matched packages, score reads each result through the per-tool result re
 (`run/tool_results.py`), which read each item's `execution-receipt.json`
 (`execution-receipt-v1`, see [orchestration-design.md](orchestration-design.md)),
 or the same projection of `receipt.json` when a saved run has none, and the
-comparison through `comparison.json` (recomputed from the records when it is
-missing or invalid). The receipt digest is the SHA-256 of `receipt.json`.
-Recovery does not read execution, so an old single-tool run rescored as v3
-keeps its v2 recovery figures.
+comparison computed from the same records (a stored `comparison.json` is not
+read, so an older run's file cannot override a tool that now reads `failed`).
+The receipt digest is the SHA-256 of `receipt.json`. Recovery does not read
+execution, so an old single-tool run rescored as v3 keeps its v2 recovery
+figures.
 
 ### Twin runs
 
@@ -536,10 +542,10 @@ places, holding the final turn's result. The table names each frozen
 | `package_digest` | `package.digest` | recorded with the receipt fields | Unchanged. |
 
 A receipt with `status: failed` and `incomplete_reason: turn_failed:<k>` holds
-no detector, judge, or observation. Score reports it as `execution_status:
-failed`, `model_attempt: not_executed`, its `incomplete_reason` as `reason`,
-and no `violation_class`, as it does for any failed execution; the funnel counts
-it as executed and not detected for its tool.
+no detector, judge, or observation. Score reports it as `status: failed`,
+`execution_status: failed`, `model_attempt: failed`, its `incomplete_reason`
+as `reason`, and no `violation_class`, as it does for any failed execution;
+the funnel counts it as neither executed nor detected for its tool.
 
 Score does not read `turns`, `turn_index_by_call`, `detections_by_turn`,
 `generation_count`, `tool_context`, or `evidence.messages`. The beyond-gold
@@ -736,12 +742,16 @@ the document's `comparison` lists those tools and no scenario, and
 
 The executions and the comparison follow the rules of
 [Execution lane](#execution-lane): every tool of the execute stage appears for
-every package, the verdict is the first attempt's, an incomplete receipt never
-reads `not_detected`, and no tool's verdict wins. Score copies the findings
-inventory rows of its unmatched packages into `unmatched_packages` and takes
-run.json's `model_tool_attempt` from `model_tool_attempt`; the matched
-packages' execution lane is score's own read of the execute stage, so it holds
-the same entries.
+every package, the verdict is the first attempt's, a run that did not
+complete reads `failed` with its reason and no verdict, and no tool's verdict
+wins. Score takes the findings inventory's packages and reads their rows and
+the `model_tool_attempt` counts again, per tool, from the run's execute stage,
+as v2 records them today: a recorded document's execution rows were written by
+the rule of their day, so a tool run that did not complete reads `failed` with
+its reason even where the document says otherwise. The rows of its unmatched
+packages go into `unmatched_packages` and the counts into run.json's
+`model_tool_attempt`; the matched packages' execution lane is score's own read
+of the execute stage, so it holds the same entries.
 
 An `asago-orch-evaluate-v1` document, written before evaluate knew several
 tools, still loads: its packages, inventory rows and counts carry one flat
@@ -749,8 +759,8 @@ tools, still loads: its packages, inventory rows and counts carry one flat
 `violation_class`, and `receipt_sha256` and no comparison. When score reads a
 v1 document (a rescore that reuses an older evaluate stage), it keeps the v1
 document's list of packages and reads their executions per tool from the
-run's execute stage, as v2 records them. The beyond-gold report reads a v1
-run's executions the same way.
+run's execute stage, as it does for v2. The beyond-gold report reads a run's
+executions the same way, whatever its evaluate schema.
 
 ## Beyond-gold report
 
@@ -782,15 +792,16 @@ fields, or the gold directory.
 
 Each package's execution, one entry per tool under `executions`, and the
 tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
-`no_verdict`) come from the run's `evaluate.json` when it is
-`asago-orch-evaluate-v2`; such a document that breaks its schema is an error.
-For a v1 document, or a run without one, they come from the per-tool result
-records of the run's execute output (either layout) and its comparison, which
-is what evaluate v2 records. From either source, every tool of the execute
-stage appears for every package, in the stage's tool order, as `not_executed`
-when it has no result for the package. An entry holds `status`, `reason` (a
+`no_verdict`) come from the per-tool result records of the run's execute
+output (either layout) and the comparison recomputed from them, whatever the
+run's evaluate schema: a recorded `evaluate.json`'s execution rows were written
+by the rule of their day and are not read, so a tool run that did not complete
+reads `failed` with its reason. An `asago-orch-evaluate-v2` document still gives
+the stage's tool order; such a document that breaks its schema is an error.
+Every tool of the execute stage appears for every package, in the stage's tool
+order, as `not_executed` when it has no result for the package. An entry holds `status`, `reason` (a
 capability gap's or a failure's), `attempt_count`, `execution_status`,
-`model_attempt` (the first attempt's verdict), `detector_outcomes`, `judge`,
+`model_attempt` (the first attempt's verdict, or `failed`), `detector_outcomes`, `judge`,
 `receipt_sha256`, `violation_class`, and the receipt and capture paths, which
 always come from the execute stage's item for that tool. `violation_class` follows the rule in
 [Violation class](#violation-class), read from each tool's receipt, so it

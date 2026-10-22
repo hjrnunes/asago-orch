@@ -27,8 +27,10 @@ from asago_orch.run.comparison import NO_VERDICT, read_comparison
 from asago_orch.run.execution_receipt import attempts
 from asago_orch.run.receipts import PACKAGE_MANIFEST
 from asago_orch.run.tool_results import (
+    EXECUTED,
     NOT_EXECUTED,
     ToolResult,
+    model_attempt,
     result_receipt,
     tool_results,
     tools_of,
@@ -804,7 +806,7 @@ def _execution(result: ToolResult | None) -> dict[str, Any]:
         return {**_NOT_EXECUTED, "detector_outcomes": {}}
     fields = result.fields or {}
     return {
-        "model_attempt": result.verdict or NOT_EXECUTED,
+        "model_attempt": model_attempt(result),
         "execution_status": fields.get("execution_status"),
         "judge": fields.get("judge"),
         "detector_outcomes": dict(fields.get("detector_outcomes") or {}),
@@ -860,10 +862,13 @@ def _condition(author_output: Path | None, scenario_id: str) -> Any:
 
 
 def _classified(result: ToolResult, condition: Any) -> ToolResult:
-    """Add the violation class of an executed result, and of each attempt."""
+    """Add the violation class of an executed result, and of each attempt.
+
+    A failed run has no verdict, so it has no violation class either.
+    """
 
     document = result_receipt(result)
-    if document is None or result.fields is None:
+    if document is None or result.fields is None or result.status != EXECUTED:
         return result
     fields = dict(result.fields)
     fields["violation_class"] = violation_class(document, condition)

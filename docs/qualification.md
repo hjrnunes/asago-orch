@@ -195,8 +195,12 @@ to do: `plan` is `run`, `capability_gap` (with the adapter's reason), or
 It exists so that an item without a directory (a gap, a missing template, an
 item that failed before its launcher wrote anything) still has its reason, and
 so that an interrupted stage lists every item it meant to run: an item in the
-manifest with no result reads as `not_executed` with reason `interrupted`. A
-manifest also means the per-tool layout; an execute output without one is the
+manifest with no result reads as `not_executed` with reason `interrupted`. An
+item the summary does not cover (the stage stopped before writing it) is
+classified from its launcher files the way execute classifies a finished item
+(`run/receipts.py`, `classify`), so a run they show never started, such as a
+`port_in_use` receipt or a `preflight.json` rejection, reads as `failed` with
+that reason. A manifest also means the per-tool layout; an execute output without one is the
 old layout, one directory per scenario (`<SCN-ID>/`, a Garak item), and keeps
 reading without being rewritten.
 
@@ -217,10 +221,13 @@ An interrupted stage writes neither the summary nor the comparison.
 **The comparison** (`comparison.json`, schema `tool-comparison-v1`,
 `src/asago_orch/run/tool-comparison-v1.schema.json`) is derived only from the
 per-tool result records (`run/tool_results.py`), checked against the schema
-before it is written, and so recomputable by any reader. Per scenario it has
-each tool's `outcome` (`detected`, `not_detected`, `inconclusive`,
-`capability_gap`, `failed` or `not_executed`) with its `reason`, `attempt_count`
-and `stimulus_digest`, and one `agreement`:
+before it is written, and so recomputable by any reader. A reader of the execute
+output (score, the run reports, the beyond-gold report) recomputes it from the
+records rather than reading the stored file, so a recorded run's comparison
+follows the rule below although its `comparison.json` was written under an
+older one; reading never rewrites the run. Per scenario it has each tool's `outcome` (`detected`,
+`not_detected`, `inconclusive`, `capability_gap`, `failed` or `not_executed`)
+with its `reason`, `attempt_count` and `stimulus_digest`, and one `agreement`:
 
 | Agreement | Meaning |
 | --- | --- |
@@ -230,11 +237,26 @@ and `stimulus_digest`, and one `agreement`:
 | `single_tool` | Exactly one tool reached a verdict; the others' reasons say why (a capability gap, a failure, `model_request_cap`) |
 | `no_verdict` | No tool reached a verdict |
 
-The verdict is the first attempt's. An incomplete receipt never reads as
-`not_detected`: it is `inconclusive` with the incomplete reason. A receipt
-that holds no attempt (the tool stopped before it wrote a result) reads as
-`failed` with the receipt's reason. `counts` tallies
-the scenarios per agreement. No reader picks a winner when tools disagree.
+The verdict is the first attempt's, and only a run that completed has one. A
+tool run whose receipt's `execution_status` is anything but `completed`
+(`failed`, `incomplete`, `lifecycle_failed`, or none) reads as `failed`,
+whatever its detector recorded, so it never counts toward `agree` or
+`disagree`. Its reason is the receipt's `incomplete_reason`; when the receipt
+has none, the launcher's `runtime_failure_reason` (such as `<tool>_exit:<code>`
+for a tool that exited non-zero), else its `runtime_failure` (both from
+`receipt.json`), else an attempt's generation error; and when none exists, a
+sentence naming the execution status, so a failure always carries a reason. A
+blank or whitespace-only reason counts as none. When `summary.json` records
+the item as not executed without a reason, the reason is the receipt's
+`incomplete_reason`, else its `runtime_failure_reason`, else its
+`runtime_failure`, else a fixed sentence. A
+receipt that holds no attempt (the tool stopped before it wrote a result)
+reads as `failed` the same way. A failed run keeps its receipt's fields
+(`execution_status`, `receipt_sha256`) for the readers that show them, but no
+verdict and no violation class; twin pairing likewise restores no detector
+verdict, judge verdict or violation class from it, and its model attempt
+reads `failed`. A completed run reads as it always has. `counts` tallies the
+scenarios per agreement. No reader picks a winner when tools disagree.
 The `evaluate` stage carries the same comparison, computed by the same code
 over the evaluated packages that have execute items (the packages
 `comparison.json` covers), in `evaluate.json` (`docs/scoring.md`, "The
@@ -1215,8 +1237,11 @@ reason that applies: `safe_missing`, `twin_missing`, `*_no_receipt`,
 A (tool, scenario) only one run has is unpaired: its row is `not_comparable`
 with `safe_missing` or `twin_missing`, and the summary lists it under
 `unpaired` with the tool and the run that lacks it. An item that did not
-execute (a capability gap, a failure) is present without a receipt, its
-failure the record's reason. The summary breaks the cells down by tool, by
+execute (a capability gap, a failure) is present without a receipt. A failed
+item's failure, with a receipt or without one, is its record's reason, the
+same reason the comparison gives; any other item's is the launcher's
+`runtime_failure` when it recorded one, else the record's reason. A completed
+run's model attempt is its normalized verdict. The summary breaks the cells down by tool, by
 claim level and by the twin's violation class, names a pair `<tool>/<scenario>`
 when the pairs span several tools, tabulates the safe
 against the twin violation class (`blocked_attempt`, `omission`,

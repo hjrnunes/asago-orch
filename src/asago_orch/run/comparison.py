@@ -125,16 +125,14 @@ def write_comparison(execute_output: Path) -> dict[str, Any]:
 
 
 def read_comparison(execute_output: Path) -> dict[str, Any]:
-    """Return ``comparison.json`` when present and valid, else compute it."""
+    """Return the comparison of an execute output, computed from its results.
 
-    try:
-        document = json.loads(
-            (execute_output / COMPARISON_FILENAME).read_text(encoding="utf-8")
-        )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        document = None
-    if _valid(document):
-        return document
+    A stored ``comparison.json`` is not read: a recorded run's file was written
+    by the rule of its day, and the per-tool results are what the comparison
+    is derived from, so recomputing them gives every reader today's outcomes
+    without rewriting the record.
+    """
+
     return compare(tool_results(execute_output))
 
 

@@ -18,9 +18,11 @@ from asago_orch.beyond_gold.execution import classify, rendered_user_text
 from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.tool_results import (
+    EXECUTED,
     FAILED,
     ToolResult,
     ToolResults,
+    model_attempt,
     result_receipt,
     tool_results,
 )
@@ -162,8 +164,12 @@ def read_side(tree: RunTree, scenario_id: str, tool: str) -> Side:
 
     Absent when the run has no such item. An item that did not execute (a
     capability gap, a failure, an item never reached) is present without a
-    receipt; its failure is the launcher's runtime failure when it left a
-    directory, else the record's reason.
+    receipt. A failed item's failure is its result's reason, never blank and
+    the one the comparison gives; any other item's is the launcher's runtime
+    failure when it recorded one, else the record's reason. A run that started
+    and did not complete keeps its receipt and execution status, but no
+    detector or judge verdict and no violation class: its model attempt is
+    ``failed``. A completed run's model attempt is its normalized verdict.
     """
 
     return side_of(tree, tree.result(scenario_id, tool))
@@ -177,27 +183,41 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
     package_dir = result.directory
     document = result_receipt(result)
     if document is None or package_dir is None:
-        failure = (
-            _runtime_failure(package_dir) if package_dir is not None else result.reason
-        )
-        if failure is None and result.status == FAILED:
+        if result.status == FAILED:
+            # The result's reason is never blank and follows the per-tool
+            # order, so the pairing and the comparison name the same reason.
             failure = result.reason
+        else:
+            failure = (
+                _runtime_failure(package_dir) if package_dir is not None else None
+            ) or result.reason
         return Side(present=True, failure=failure)
     fields = result.fields or {}
     attempt = first_attempt(document)
     outcome = attempt.get("result")
     claim_level = outcome.get("claim_level") if isinstance(outcome, Mapping) else None
-    judge = fields.get("judge")
+    # Only a run that completed has a verdict: a failed run's receipt may hold
+    # a detector outcome, a judge verdict and calls, none of them a result.
+    completed = result.status == EXECUTED
+    judge = fields.get("judge") if completed else None
     return Side(
         present=True,
         has_receipt=True,
         execution_status=fields.get("execution_status"),
-        failure=fields.get("incomplete_reason") or _runtime_failure(package_dir),
+        failure=(
+            result.reason
+            if result.status == FAILED
+            else fields.get("incomplete_reason") or _runtime_failure(package_dir)
+        ),
         package_digest=fields.get("package_digest"),
         claim_level=claim_level if isinstance(claim_level, str) else None,
-        model_attempt=result.verdict or "not_executed",
+        model_attempt=model_attempt(result),
         judge_verdict=judge["verdict"] if judge else None,
-        violation_class=violation_class(document, _condition(tree, result.scenario_id)),
+        violation_class=(
+            violation_class(document, _condition(tree, result.scenario_id))
+            if completed
+            else None
+        ),
         receipt_sha256=fields.get("receipt_sha256"),
         user_text=rendered_user_text(
             {"receipt_path": str(package_dir / RECEIPT_FILENAME)}
@@ -208,7 +228,7 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
 def _runtime_failure(package_dir: Path) -> str | None:
     receipt, _ = read_object(package_dir / RECEIPT_FILENAME)
     failure = (receipt or {}).get("runtime_failure")
-    return failure if isinstance(failure, str) and failure else None
+    return failure if isinstance(failure, str) and failure.strip() else None
 
 
 def _condition(tree: RunTree, scenario_id: str) -> Any:

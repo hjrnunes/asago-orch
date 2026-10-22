@@ -363,7 +363,8 @@ def test_a_failed_turn_receipt_reports_a_failed_execution_with_no_detection(
     ]
 
     assert outcome["execution_status"] == "failed"
-    assert outcome["model_attempt"] == "not_executed"
+    assert outcome["status"] == "failed"
+    assert outcome["model_attempt"] == "failed"
     assert outcome["detector_outcomes"] == {}
     assert outcome["judge"] is None
     assert outcome["violation_class"] is None
@@ -411,7 +412,8 @@ def test_the_lane_and_the_funnel_read_a_sequential_and_a_failed_turn_receipt(
     assert unmatched["scenario_id"] == "SCN-003"
     failed = unmatched["executions"]["garak"]
     assert failed["execution_status"] == "failed"
-    assert failed["model_attempt"] == "not_executed"
+    assert failed["status"] == "failed"
+    assert failed["model_attempt"] == "failed"
     assert failed["reason"] == "turn_failed:2"
     assert unmatched["comparison"] == "no_verdict"
     assert score["counts"]["funnel"]["by_tool"]["garak"]["detected"] == 1
