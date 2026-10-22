@@ -52,6 +52,7 @@ FAILED = "failed"
 NOT_EXECUTED = "not_executed"
 STATUSES = (EXECUTED, CAPABILITY_GAP, FAILED, NOT_EXECUTED)
 INTERRUPTED_REASON = "interrupted"
+SUMMARY_FAILED_REASON = "execute recorded a failure without a reason"
 _COMPLETED = "completed"
 
 
@@ -239,7 +240,7 @@ def _old_layout_results(
             results[(item_tool, scenario_id)] = _unrun(item, CAPABILITY_GAP, reason)
         elif _summary_failed(entry):
             results[(item_tool, scenario_id)] = _unrun(
-                item, FAILED, _text(entry.get("failure_reason"))
+                item, FAILED, _summary_failure(item, entry)
             )
     found = list(results.values())
     return ToolResults(found, tuple(dict.fromkeys(result.tool for result in found)))
@@ -254,7 +255,7 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
     """
 
     if entry is not None and _summary_failed(entry):
-        return _unrun(item, FAILED, _text(entry.get("failure_reason")))
+        return _unrun(item, FAILED, _summary_failure(item, entry))
     if entry is None and (stopped := _not_started(item)) is not None:
         return _unrun(item, FAILED, stopped)
     document = item_receipt(item)
@@ -311,18 +312,44 @@ def _failure_reason(
     receipt does say: that it holds no attempt, or its execution status.
     """
 
+    return _recorded_reason(directory, fields, found) or _unexplained(
+        fields["execution_status"], found
+    )
+
+
+def _recorded_reason(
+    directory: Path,
+    fields: Mapping[str, Any],
+    found: Sequence[Mapping[str, Any]],
+) -> str | None:
+    """Return the receipt's incomplete reason, else the runtime failure, or None."""
+
     frozen, _ = read_object(directory / RECEIPT_FILENAME)
     errors = (
         _text(_mapping(attempt.get("generation")).get("error_type"))
         for attempt in found
     )
-    status = fields["execution_status"]
     return (
         fields["incomplete_reason"]
         or _text((frozen or {}).get("runtime_failure"))
         or next((error for error in errors if error is not None), None)
-        or _unexplained(status, found)
     )
+
+
+def _summary_failure(item: ExecutedItem, entry: Mapping[str, Any]) -> str:
+    """Return why the summary says an item failed; never blank.
+
+    The summary's failure reason, else what the item's receipt records (its
+    incomplete reason, else the runtime failure), else a fixed sentence.
+    """
+
+    reason = _text(entry.get("failure_reason"))
+    document = item_receipt(item)
+    if reason is None and document is not None and item.directory is not None:
+        reason = _recorded_reason(
+            item.directory, receipt_fields(document), attempts(document)
+        )
+    return reason or SUMMARY_FAILED_REASON
 
 
 def _unexplained(status: str | None, found: Sequence[Mapping[str, Any]]) -> str:
@@ -397,7 +424,9 @@ def _summary_failed(item: Mapping[str, Any]) -> bool:
 
 
 def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
+    """Return ``value`` when it is a string with text, else None (blank included)."""
+
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -411,6 +440,7 @@ __all__ = [
     "INTERRUPTED_REASON",
     "NOT_EXECUTED",
     "STATUSES",
+    "SUMMARY_FAILED_REASON",
     "ToolResult",
     "ToolResults",
     "by_scenario",
