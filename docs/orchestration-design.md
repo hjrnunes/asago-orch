@@ -305,7 +305,8 @@ use case's default tools leave out a tool whose adapt hooks register
 `needs_target` (MiDojo), and `run` and `plan` print, and `run.json` `notes`
 keep, `<tool> left out of the default tools: <reason>`; a default selection
 with nothing left, or such a tool named with `--tool`, is refused when the run
-is planned (`run.adapt.select_run_tools`). Execute passes the target id as the launcher's `--target`,
+is planned (`run.adapt.select_run_tools`). A run that reuses adapt without
+`--tool` takes the reused adapt record's tools instead, with no note. Execute passes the target id as the launcher's `--target`,
 and adapt passes it as MiDojo's `--domain`. Score selects the gold set by the
 use-case id. `run.json` records `use_case` and `target`: each names its id, its
 root, and the digest of every input file under that root, so a shared file
