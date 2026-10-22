@@ -718,8 +718,8 @@ For a use case with a declared target:
 `run.json` records `target.kind: declared` and `target.profile: declared` (the
 profile was declared, not scanned), and `target.runtime_context`: `declared`
 when discover writes it from the declared state (not captured), `null`
-without state; a live target's record has no `runtime_context`, its context
-being captured. It keeps the digests of the declared files, the state file
+without state, with `target.state_sha256`, the state file's digest or `null`;
+a live target's record has neither, its context being captured. It keeps the digests of the declared files, the state file
 included, and the shared base, and the state file is an input, with its
 digest, of discover, generate and author, so changing it makes their attempts
 new. `run` and `plan` print `target: <id> (declared: ...)`, and the run
@@ -727,7 +727,13 @@ reports label the target `<id> (declared)` and, with state, its target state
 `declared, not observed`. A run never reuses a stage
 that read the target from a run whose target was of the other kind: a
 declared discover profiles the declared files, a live one scans the running
-agent. Copy the example under `tests/fixtures/declared/` to start one.
+agent. Nor does a declared run reuse such a stage from a run whose declared
+state differs: one declared state and the other none (`cannot reuse run
+'<id>': its target declared no state and this run's declares state; ...`), or
+both declared it with different content (`its target's declared state was
+sha256 <12 hex> and this run's is sha256 <12 hex>; ...`). The copied discover
+output holds the source's runtime context, so generate, author and evaluate
+would otherwise read state this run does not declare. Copy the example under `tests/fixtures/declared/` to start one.
 
 See [the current orchestration design](docs/orchestration-design.md) for
 ownership, records, pins, adapters, and next steps.

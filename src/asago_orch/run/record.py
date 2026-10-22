@@ -440,6 +440,27 @@ def recorded_target_kind(document: Mapping[str, Any]) -> str | None:
     return kind if isinstance(kind, str) else json.dumps(kind)
 
 
+# What a declared run record names when its target's runtime context was
+# declared but the record holds no state digest to compare.
+UNRECORDED_STATE = "unrecorded"
+
+
+def recorded_declared_state(document: Mapping[str, Any]) -> str | None:
+    """Return the digest of the declared state a run document's target had.
+
+    None when the target declared no state: its record's ``runtime_context``
+    is not ``declared``, as in every record from before declared state.
+    :data:`UNRECORDED_STATE` when the context was declared but the record keeps
+    no ``state_sha256``.
+    """
+
+    target = document.get("target")
+    if not isinstance(target, Mapping) or target.get("runtime_context") != "declared":
+        return None
+    digest = target.get("state_sha256")
+    return digest if isinstance(digest, str) and digest else UNRECORDED_STATE
+
+
 def recorded_use_case(document: Mapping[str, Any]) -> str | None:
     """Return the use case id a run document names, or None.
 
@@ -470,6 +491,8 @@ __all__ = [
     "new_run_id",
     "output_digest",
     "read_run",
+    "UNRECORDED_STATE",
+    "recorded_declared_state",
     "recorded_target",
     "recorded_target_kind",
     "recorded_use_case",

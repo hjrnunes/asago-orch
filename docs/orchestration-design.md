@@ -346,8 +346,9 @@ use-case id. `run.json` records `use_case` and `target`: each names its id, its
 root, and the digest of every input file under that root, so a shared file
 under `data/targets/shared/` appears under `target`. A declared target's
 record adds `kind: declared`, `profile: declared` (discover's profile was
-declared, not scanned) and `runtime_context`: `declared` when discover writes
-it from the declared state (not captured), `null` without state; a record
+declared, not scanned), `runtime_context`: `declared` when discover writes
+it from the declared state (not captured), `null` without state, and
+`state_sha256`, the state file's digest or `null`; a record
 without `kind` names a live target, whose runtime context is captured. `run`
 and `plan` print the declared target, and the run reports label it. A record written before
 use cases has no `use_case` key, and readers take its `target.id`, the key of
@@ -460,7 +461,15 @@ target of the same kind (`run/target_mode_policy.py`,
 `check_reuse_target_kind`): a declared discover profiles the declared files and
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and
-this run's is live`). Whatever stages it copies, and before any other check
+this run's is live`). A declared run that copies such a stage also requires the
+source's declared state to be this run's (`check_reuse_declared_state`): both
+declare none, or both the same `state_sha256`. The copied discover output
+holds the source's runtime context, which generate, author and evaluate read,
+so a run that gained, lost or changed its state is refused (`its target
+declared no state and this run's declares state`, `its target's declared state
+was sha256 <12 hex> and this run's is sha256 <12 hex>`); a source record that
+declared state without a digest reads as `not recorded` and is refused too.
+Live reuse is not checked this way: a live context is captured by discover. Whatever stages it copies, and before any other check
 of the source, `run` refuses a source whose record names a target kind other
 than `live` or `declared`, an empty or
 non-string `kind` included (`cannot reuse run '<id>': its target kind is

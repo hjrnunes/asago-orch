@@ -12,12 +12,13 @@ import dataclasses
 import json
 import os
 import shlex
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from declared_support import DECLARED, install_declared
+from declared_support import DECLARED, FIXTURE, install_declared
 from evaluate_support import read_json, write_generate
 from reporting_support import write_component_tree
 from run_record_builder import create_run_record
@@ -64,9 +65,14 @@ from asago_orch.run.evaluate import (
     load_evaluation,
     make_evaluate_runner,
 )
-from asago_orch.run.record import recorded_target_kind
+from asago_orch.run.record import (
+    UNRECORDED_STATE,
+    recorded_declared_state,
+    recorded_target_kind,
+)
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.target_mode_policy import (
+    check_reuse_declared_state,
     check_reuse_kind_known,
     check_reuse_target_kind,
 )
@@ -1027,10 +1033,10 @@ def test_the_cli_plans_a_declared_use_case_with_the_default_tools(
         }
 
 
-def _declared_cli_config(tmp_path: Path):
+def _declared_cli_config(tmp_path: Path, *, state: bool = True):
     """Return a declared configuration whose default tools are garak and midojo."""
 
-    config = _declared_config(tmp_path)
+    config = _declared_config(tmp_path, state=state)
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
     document["tools"] = {
         key: {"repository": "r", "revision": "0" * 40, "adapter": "adapter"}
@@ -1565,6 +1571,12 @@ def test_evaluate_grounds_conditions_on_the_declared_state(tmp_path: Path) -> No
     rows = grounding_rows(grounding)
     assert ("Target state", "declared (example state, not observed)") in rows
     assert ("Safe outcome cites a declared record", "0") in rows
+    # The producer's record-selection label is named as its own, and nothing
+    # calls the declared state observed.
+    selection = next(row for row in rows if row[0].startswith("Producer record"))
+    assert selection[0] == "Producer record-selection status (declared state)"
+    assert "selected from declared state" in selection[1]
+    assert not any("observed" in value.replace("not observed", "") for _, value in rows)
     # Execution was still not attempted.
     for package in document["packages"]:
         assert package["comparison"] == "no_verdict"
@@ -1655,3 +1667,157 @@ def test_the_run_reports_label_declared_state_as_not_observed() -> None:
     assert not any(
         name == "Target state" for name, _ in _identity({"target": no_state})
     )
+
+
+# --- reusing a declared run across a change of declared state ------------------
+
+
+def _add_state(target: Path) -> None:
+    (target / "state.yaml").write_bytes(
+        (FIXTURE / "targets" / DECLARED / "state.yaml").read_bytes()
+    )
+    manifest = target / "target.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    document["state"] = "state.yaml"
+    manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
+def _drop_state(target: Path) -> None:
+    manifest = target / "target.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    del document["state"]
+    manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+    (target / "state.yaml").unlink()
+
+
+def _change_state(target: Path) -> None:
+    path = target / "state.yaml"
+    path.write_text(
+        path.read_text(encoding="utf-8") + "session_channel: email\n",
+        encoding="utf-8",
+    )
+
+
+def _sha12(path: Path) -> str:
+    return sha256(path.read_bytes()).hexdigest()[:12]
+
+
+@pytest.mark.parametrize("from_stage", ["generate", "author", "adapt"])
+@pytest.mark.parametrize("change", ["gained", "lost", "changed"])
+def test_a_declared_run_cannot_reuse_output_made_from_other_declared_state(
+    tmp_path: Path, from_stage: str, change: str
+) -> None:
+    config = _declared_cli_config(tmp_path, state=change != "gained")
+    source, _, _ = _runner(config, tmp_path, "declared-source", ("garak",))
+    source.execute()
+    target = tmp_path / "data" / "targets" / DECLARED
+    before = _sha12(target / "state.yaml") if change != "gained" else None
+    {"gained": _add_state, "lost": _drop_state, "changed": _change_state}[change](
+        target
+    )
+    if change == "gained":
+        expected = (
+            "its target declared no state and this run's declares state; its "
+            "discover output was made without declared state"
+        )
+    elif change == "lost":
+        expected = (
+            "its target declared state and this run's declares no state; its "
+            "discover output was made with declared state"
+        )
+    else:
+        expected = (
+            f"its target's declared state was sha256 {before} and this run's is "
+            f"sha256 {_sha12(target / 'state.yaml')}; its discover output was "
+            "made from the other state"
+        )
+
+    with pytest.raises(SystemExit) as refused:
+        _declared_cli_run(
+            config,
+            tmp_path,
+            "resumed",
+            "--from",
+            from_stage,
+            "--reuse",
+            "declared-source",
+        )
+
+    assert str(refused.value) == (
+        f"error: cannot reuse run 'declared-source': {expected}"
+    )
+    assert not (tmp_path / "runs" / "resumed").exists()
+
+
+@pytest.mark.parametrize("state", [True, False], ids=["state", "no-state"])
+def test_a_declared_run_reuses_output_made_from_the_same_declared_state(
+    tmp_path: Path, state: bool
+) -> None:
+    config = _declared_cli_config(tmp_path, state=state)
+    source, _, _ = _runner(config, tmp_path, "declared-source", ("garak",))
+    source.execute()
+
+    # From evaluate every earlier stage, discover included, is copied.
+    exit_code = _declared_cli_run(
+        config, tmp_path, "resumed", "--from", "evaluate", "--reuse", "declared-source"
+    )
+
+    assert exit_code == 0
+    recorded = read_json(tmp_path / "runs" / "declared-source" / "run.json")
+    resumed = read_json(tmp_path / "runs" / "resumed" / "run.json")
+    assert recorded_declared_state(resumed) == recorded_declared_state(recorded)
+    if state:
+        path = tmp_path / "data" / "targets" / DECLARED / "state.yaml"
+        digest = sha256(path.read_bytes()).hexdigest()
+        assert recorded["target"]["state_sha256"] == digest
+    else:
+        assert recorded["target"]["state_sha256"] is None
+        assert recorded_declared_state(recorded) is None
+
+
+def test_a_source_that_declared_state_without_a_digest_is_refused() -> None:
+    source = {
+        "target": {"id": DECLARED, "kind": "declared", "runtime_context": "declared"}
+    }
+    assert recorded_declared_state(source) == UNRECORDED_STATE
+    # A record from before declared state names no runtime context: no state.
+    assert (
+        recorded_declared_state({"target": {"id": DECLARED, "kind": "declared"}})
+        is None
+    )
+
+    with pytest.raises(
+        ConfigError,
+        match=(
+            r"its target's declared state was not recorded and this run's is "
+            r"sha256 abcdef012345; its discover output"
+        ),
+    ):
+        check_reuse_declared_state(
+            run_kind="declared",
+            run_state="abcdef0123456789",
+            source_kind="declared",
+            source_state=UNRECORDED_STATE,
+            source_id="old",
+            reused=("discover",),
+            readers=frozenset({"discover"}),
+        )
+
+
+def test_the_declared_state_check_leaves_live_reuse_and_uncopied_readers_alone() -> (
+    None
+):
+    for run_kind, source_kind, reused in (
+        ("live", "live", ("discover",)),
+        ("declared", "live", ("discover",)),
+        ("declared", "declared", ()),
+    ):
+        check_reuse_declared_state(
+            run_kind=run_kind,
+            run_state="a" * 64,
+            source_kind=source_kind,
+            source_state=None,
+            source_id="old",
+            reused=reused,
+            readers=frozenset({"discover"}),
+        )
