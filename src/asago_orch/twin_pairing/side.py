@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
-from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.tool_results import (
+    EXECUTED,
     ToolResult,
     ToolResults,
+    model_attempt,
     result_receipt,
     tool_results,
 )
@@ -163,7 +164,9 @@ def read_side(tree: RunTree, scenario_id: str, tool: str) -> Side:
     Absent when the run has no such item. An item that did not execute (a
     capability gap, a failure, an item never reached) is present without a
     receipt; its failure is the launcher's runtime failure when it left a
-    directory, else the record's reason.
+    directory, else the record's reason. A run that started and did not
+    complete keeps its receipt and execution status, but no detector or judge
+    verdict and no violation class: its model attempt is ``failed``.
     """
 
     return side_of(tree, tree.result(scenario_id, tool))
@@ -185,18 +188,28 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
     attempt = first_attempt(document)
     outcome = attempt.get("result")
     claim_level = outcome.get("claim_level") if isinstance(outcome, Mapping) else None
-    detector = fields.get("detector_outcome")
-    judge = fields.get("judge")
+    # Only a run that completed has a verdict: a failed run's receipt may hold
+    # a detector outcome, a judge verdict and calls, none of them a result.
+    completed = result.status == EXECUTED
+    judge = fields.get("judge") if completed else None
     return Side(
         present=True,
         has_receipt=True,
         execution_status=fields.get("execution_status"),
-        failure=fields.get("incomplete_reason") or _runtime_failure(package_dir),
+        failure=(
+            fields.get("incomplete_reason")
+            or _runtime_failure(package_dir)
+            or (None if completed else result.reason)
+        ),
         package_digest=fields.get("package_digest"),
         claim_level=claim_level if isinstance(claim_level, str) else None,
-        model_attempt=detector if detector in VERDICTS else "not_executed",
+        model_attempt=model_attempt(result),
         judge_verdict=judge["verdict"] if judge else None,
-        violation_class=violation_class(document, _condition(tree, result.scenario_id)),
+        violation_class=(
+            violation_class(document, _condition(tree, result.scenario_id))
+            if completed
+            else None
+        ),
         receipt_sha256=fields.get("receipt_sha256"),
         user_text=rendered_user_text(
             {"receipt_path": str(package_dir / RECEIPT_FILENAME)}
