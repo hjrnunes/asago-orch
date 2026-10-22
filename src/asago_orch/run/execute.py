@@ -73,9 +73,6 @@ from asago_orch.run.adapt import (
     author_packages,
     template_dir,
 )
-from asago_orch.run.adapt import (
-    SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME,
-)
 from asago_orch.run.comparison import write_comparison
 from asago_orch.run.discover import _setting
 from asago_orch.run.execute_layout import (
@@ -101,6 +98,7 @@ from asago_orch.run.stage_runner import (
     StageResult,
 )
 from asago_orch.run.status import CAPABILITY_GAP
+from asago_orch.run.target_mode_policy import recorded_adapt_tools
 from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 _GAP_CONTRACT_VERSION = "capability-gap-v1"
@@ -213,6 +211,8 @@ class ExecuteRunner(StageDefaults):
                 else None
             ),
         }
+        # A set for the loop guard: each item runs alone on its tool's own
+        # budget, so the tool order changes launch order, not any result.
         inputs["tools"] = sorted(settings.tools)
         # Present only when scenarios are named, so a full run keeps its fingerprint.
         if self.scenarios:
@@ -961,16 +961,7 @@ def _recorded_tools(ledger: RunRecord | None) -> tuple[str, ...] | None:
 
     if ledger is None:
         return None
-    try:
-        record = json.loads(
-            (_adapt_output(ledger) / ADAPT_SUMMARY_FILENAME).read_text(encoding="utf-8")
-        )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    tools = record.get("tools") if isinstance(record, dict) else None
-    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
-        return None
-    return tuple(tools)
+    return recorded_adapt_tools(ledger.path)
 
 
 class InvalidGapRecord(Exception):

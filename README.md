@@ -62,6 +62,9 @@ Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
 it, `default_tools` in `config/projects.yaml` applies. The shipped default is
 `[garak, midojo]`, so a run without `--tool` adapts and executes every package
 on both tools; `--tool garak` (or `--tool midojo`) runs one tool alone. A run
+that reuses adapt (`--from execute --reuse <run>`) without `--tool` selects the
+tools the reused adapt record names instead, even when the configuration sets no
+`default_tools`. Any other run
 with neither a flag nor `default_tools` fails with `no tool selected`. `execute`
 without `adapt` runs exactly one selected tool.
 `execute` runs `python -m asago_orch.qualification.run_fresh_package_live`
@@ -499,7 +502,8 @@ command template plus stage arguments, read-stage output tree digests, and the
 owner repository's commit, dirty flag, and dirty-worktree diff digest. The
 `discover`, `adapt`, and `execute` fingerprints also include the same state for
 the repositories whose code the stage runs, plus the repository and revision of
-the tools the stage selects (`--tool`, else `default_tools`). A configured tool
+the tools the stage selects (`--tool`, else a reused adapt record's tools, else
+`default_tools`). A configured tool
 the stage does not select, such as `midojo` in a Garak run, does not change the
 fingerprint. A
 failed attempt also records its failure kind and exit code; per-item stages
