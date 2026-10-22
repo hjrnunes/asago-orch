@@ -781,13 +781,14 @@ fields, or the gold directory.
 
 Each package's execution, one entry per tool under `executions`, and the
 tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
-`no_verdict`) come from the run's `evaluate.json` when it is
-`asago-orch-evaluate-v2`; such a document that breaks its schema is an error.
-For a v1 document, or a run without one, they come from the per-tool result
-records of the run's execute output (either layout) and its comparison, which
-is what evaluate v2 records. From either source, every tool of the execute
-stage appears for every package, in the stage's tool order, as `not_executed`
-when it has no result for the package. An entry holds `status`, `reason` (a
+`no_verdict`) come from the per-tool result records of the run's execute
+output (either layout) and the comparison recomputed from them, whatever the
+run's evaluate schema: a recorded `evaluate.json`'s execution rows were written
+by the rule of their day and are not read, so a tool run that did not complete
+reads `failed` with its reason. An `asago-orch-evaluate-v2` document still gives
+the stage's tool order; such a document that breaks its schema is an error.
+Every tool of the execute stage appears for every package, in the stage's tool
+order, as `not_executed` when it has no result for the package. An entry holds `status`, `reason` (a
 capability gap's or a failure's), `attempt_count`, `execution_status`,
 `model_attempt` (the first attempt's verdict, or `failed`), `detector_outcomes`, `judge`,
 `receipt_sha256`, `violation_class`, and the receipt and capture paths, which
