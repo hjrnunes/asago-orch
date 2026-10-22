@@ -73,7 +73,36 @@ def run_package(
 ) -> dict[str, Any]:
     """Execute ``package``; return the receipt with its capture records."""
 
-    adapter = FakeAdapter(target, judge)
+    result, capture, run_dir = execute_package(
+        monkeypatch,
+        tmp_path,
+        package,
+        FakeAdapter(target, judge),
+        lifecycle=lifecycle,
+        execute_options=execute_options,
+        **admit_options,
+    )
+    receipt = result.receipt
+    capture.record(receipt, run_dir)
+    return receipt
+
+
+def execute_package(
+    monkeypatch: Any,
+    tmp_path: Path,
+    package: Path,
+    adapter: FakeAdapter,
+    *,
+    lifecycle: Any = None,
+    execute_options: dict[str, Any] | None = None,
+    **admit_options: Any,
+) -> tuple[Any, Any, Path]:
+    """Execute ``package`` through ``adapter``; return the result, capture, run dir.
+
+    The caller finishes the package: ``capture.record`` alone, or the
+    launcher's ``finish_package``, which also writes both receipts.
+    """
+
     install(monkeypatch, adapter)
     admission = admit(
         package,
@@ -124,9 +153,7 @@ def run_package(
         service_revisions={"downstream": "orch", "mini_agents": "target"},
         **(execute_options or {}),
     )
-    receipt = result.receipt
-    capture.record(receipt, run_dir)
-    return receipt
+    return result, capture, run_dir
 
 
 def normalized(value: Any, tmp_path: Path) -> Any:
