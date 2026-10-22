@@ -26,6 +26,7 @@ from asago_orch.reporting.errors import ReportError
 RESULTS_SCHEMA = "asago-orch-report-results-v2"
 RESULTS_SCHEMA_V1 = "asago-orch-report-results-v1"
 EXECUTED = "executed"
+FAILED = "failed"
 _NOT_EXECUTED = "not_executed"
 _INCONCLUSIVE = "inconclusive"
 # A version 1 execution that started and then failed or stopped ran.
@@ -98,6 +99,21 @@ class ScenarioResult:
             tool: execution
             for tool, execution in self.executions.items()
             if execution.status == EXECUTED
+        }
+
+    @property
+    def ran(self) -> dict[str, ExecutionResult]:
+        """The executions of the tools that started the scenario, by tool id.
+
+        Those that executed it, and those whose run failed after an attempt.
+        """
+
+        return {
+            tool: execution
+            for tool, execution in self.executions.items()
+            if execution.status == EXECUTED
+            or execution.status == FAILED
+            and execution.attempt_count > 0
         }
 
 

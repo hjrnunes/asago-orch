@@ -6,6 +6,12 @@ failure's reason reaches each of them without re-deriving it. A record is
 built from the manifest (when the run has one), ``summary.json`` when present
 (written last, so an interrupted run lacks it), and the item's receipt; the
 layout itself is read through ``execute_layout``.
+
+Only a run that completed reads ``executed``. Every other run of a tool reads
+``failed``, with no verdict, whatever stopped it: the reason is the receipt's
+incomplete reason, else the launcher's runtime failure, so a failure is never
+without one. An item no summary covers is first classified from the launcher's
+files, so a run that never started (``port_in_use``) reads failed too.
 """
 
 from __future__ import annotations
@@ -17,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.oracle import INCONCLUSIVE, NOT_DETECTED, VERDICTS
+from asago_orch.qualification.oracle import VERDICTS
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execute_layout import (
     PLAN_CAPABILITY_GAP,
     PLAN_NO_TEMPLATE,
@@ -29,7 +36,14 @@ from asago_orch.run.execute_layout import (
     read_manifest,
 )
 from asago_orch.run.execution_receipt import attempts
-from asago_orch.run.receipts import receipt_digest, receipt_fields
+from asago_orch.run.receipts import (
+    PREFLIGHT_FILENAME,
+    RECEIPT_FILENAME,
+    classify,
+    read_object,
+    receipt_digest,
+    receipt_fields,
+)
 from asago_orch.run.status import is_capability_gap
 
 EXECUTED = "executed"
@@ -45,9 +59,11 @@ _COMPLETED = "completed"
 class ToolResult:
     """What one tool did with one scenario's package.
 
-    ``verdict`` is the first attempt's, one of ``oracle.VERDICTS`` or None;
-    ``fields`` are the receipt's measurement fields plus ``receipt_sha256``,
-    present only for an executed item.
+    ``verdict`` is the first attempt's, one of ``oracle.VERDICTS`` or None,
+    and always None unless the item executed (its run completed); ``fields``
+    are the receipt's measurement fields plus ``receipt_sha256``, present for
+    an item read from a receipt with attempts: an executed item, or one whose
+    run started and did not complete.
     """
 
     tool: str
@@ -117,16 +133,30 @@ def tool_results(execute_output: Path) -> ToolResults:
 
 
 def result_receipt(result: ToolResult) -> dict[str, Any] | None:
-    """Return the execution receipt an executed result was read from.
+    """Return the execution receipt a result was read from.
 
-    None for a result that did not execute. A reader that needs more of the
-    receipt than the record carries (the violation class, the conversation)
-    takes it from here, so the receipt is read through the same layout.
+    None for a result read from no receipt with attempts (one that never ran).
+    A failed run's receipt is returned too, so check ``status`` before reading
+    a measurement from it. A reader that needs more of the receipt than the
+    record carries (the violation class, the conversation) takes it from here,
+    so the receipt is read through the same layout.
     """
 
-    if result.status != EXECUTED or result.directory is None:
+    if result.fields is None or result.directory is None:
         return None
     return item_receipt(ExecutedItem(result.tool, result.scenario_id, result.directory))
+
+
+def model_attempt(result: ToolResult) -> str:
+    """Return a result's model attempt: its verdict, else what kept it from one.
+
+    ``failed`` for a tool run that failed, else ``not_executed`` (an executed
+    item without a verdict included).
+    """
+
+    if result.verdict is not None:
+        return result.verdict
+    return FAILED if result.status == FAILED else NOT_EXECUTED
 
 
 def results_for(
@@ -216,40 +246,98 @@ def _old_layout_results(
 
 
 def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResult:
-    """Return the result of an item execute meant to run."""
+    """Return the result of an item execute meant to run.
+
+    Without a summary entry (an interrupted run), the launcher's files are
+    classified as execute classifies them, so a run they show never started
+    reads failed.
+    """
 
     if entry is not None and _summary_failed(entry):
         return _unrun(item, FAILED, _text(entry.get("failure_reason")))
+    if entry is None and (stopped := _not_started(item)) is not None:
+        return _unrun(item, FAILED, stopped)
     document = item_receipt(item)
     if document is None or item.directory is None:
         return _unrun(item, NOT_EXECUTED, INTERRUPTED_REASON)
     fields = receipt_fields(document)
-    if not attempts(document):
+    found = attempts(document)
+    if not found:
         # The tool stopped before it made an attempt: nothing executed.
-        return _unrun(item, FAILED, fields["incomplete_reason"])
+        return _unrun(item, FAILED, _failure_reason(item.directory, fields, found))
     fields["receipt_sha256"] = receipt_digest(item.directory)
+    completed = fields["execution_status"] == _COMPLETED
     return ToolResult(
         tool=item.tool,
         scenario_id=item.scenario_id,
-        status=EXECUTED,
-        verdict=_verdict(fields),
-        reason=fields["incomplete_reason"],
-        attempt_count=len(attempts(document)),
+        status=EXECUTED if completed else FAILED,
+        verdict=_verdict(fields) if completed else None,
+        reason=(
+            fields["incomplete_reason"]
+            if completed
+            else _failure_reason(item.directory, fields, found)
+        ),
+        attempt_count=len(found),
         stimulus_digest=stimulus_digest(document),
         fields=fields,
         directory=item.directory,
     )
 
 
+def _not_started(item: ExecutedItem) -> str | None:
+    """Return why the launcher's files show the item never ran, or None.
+
+    None when the item has no launcher file to classify, or they show a run.
+    """
+
+    directory = item.directory
+    if directory is None or not any(
+        (directory / name).is_file() for name in (RECEIPT_FILENAME, PREFLIGHT_FILENAME)
+    ):
+        return None
+    outcome = classify(directory, None, tool=ToolIdentity(item.tool))
+    return None if outcome["executed"] else outcome["failure_reason"]
+
+
+def _failure_reason(
+    directory: Path,
+    fields: Mapping[str, Any],
+    found: Sequence[Mapping[str, Any]],
+) -> str:
+    """Return why a run did not complete; never blank.
+
+    The receipt's incomplete reason, else the launcher's runtime failure (in
+    ``receipt.json``, else as an attempt's generation error), else what the
+    receipt does say: that it holds no attempt, or its execution status.
+    """
+
+    frozen, _ = read_object(directory / RECEIPT_FILENAME)
+    errors = (
+        _text(_mapping(attempt.get("generation")).get("error_type"))
+        for attempt in found
+    )
+    status = fields["execution_status"]
+    return (
+        fields["incomplete_reason"]
+        or _text((frozen or {}).get("runtime_failure"))
+        or next((error for error in errors if error is not None), None)
+        or _unexplained(status, found)
+    )
+
+
+def _unexplained(status: str | None, found: Sequence[Mapping[str, Any]]) -> str:
+    if not found:
+        return "no attempt recorded"
+    if status is None:
+        return "no execution status or reason recorded"
+    return f"execution {status} without a recorded reason"
+
+
 def _verdict(fields: Mapping[str, Any]) -> str | None:
-    """Return the first attempt's verdict; an incomplete capture never held."""
+    """Return the first attempt's verdict, None for an outcome outside them."""
 
     outcome = fields["detector_outcome"]
-    if outcome not in VERDICTS:
-        return None
-    if outcome == NOT_DETECTED and fields["execution_status"] != _COMPLETED:
-        return INCONCLUSIVE
-    return outcome
+    return outcome if outcome in VERDICTS else None
 
 
 def _unrun(item: ExecutedItem, status: str, reason: str | None) -> ToolResult:
@@ -312,6 +400,10 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
 __all__ = [
     "CAPABILITY_GAP",
     "EXECUTED",
@@ -322,6 +414,7 @@ __all__ = [
     "ToolResult",
     "ToolResults",
     "by_scenario",
+    "model_attempt",
     "result_receipt",
     "results_for",
     "stimulus_digest",

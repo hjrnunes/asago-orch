@@ -39,9 +39,11 @@ from asago_orch.run.evaluate import (
 )
 from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.run.tool_results import (
+    EXECUTED,
     NOT_EXECUTED,
     ToolResult,
     by_scenario,
+    model_attempt,
     result_receipt,
     tool_results,
     tools_of,
@@ -292,18 +294,18 @@ def tool_execution(
     It holds what ``execution.classify`` reads (the claim level, the execution
     status, the first attempt's verdict as ``model_attempt``, the judge), the
     record's status, reason and attempt count, the violation class read from
-    the receipt, and where the receipt and captures are.
+    the receipt of an executed result, and where the receipt and captures are.
     """
 
     fields = result.fields or {}
-    document = result_receipt(result)
+    document = result_receipt(result) if result.status == EXECUTED else None
     return {
         "status": result.status,
         "reason": result.reason,
         "attempt_count": result.attempt_count,
         "claim_level": claim_level,
         "execution_status": fields.get("execution_status"),
-        "model_attempt": result.verdict or "not_executed",
+        "model_attempt": model_attempt(result),
         "detector_outcomes": fields.get("detector_outcomes") or {},
         "judge": fields.get("judge"),
         "receipt_sha256": fields.get("receipt_sha256"),

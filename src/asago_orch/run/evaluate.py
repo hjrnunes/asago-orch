@@ -63,7 +63,7 @@ from asago_orch.run.adapt import GAP_FILENAME, author_packages
 from asago_orch.run.comparison import compare, valid_comparison
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
-from asago_orch.run.tool_results import ToolResults
+from asago_orch.run.tool_results import EXECUTED, ToolResults
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 from asago_orch.score.consumer_preflight import preflight
 from asago_orch.score.evidence import (
@@ -196,10 +196,8 @@ def _package_entry(
 
 
 def _executed(execution: Mapping[str, Any]) -> bool:
-    return (
-        execution["execution_status"] is not None
-        or execution["receipt_sha256"] is not None
-    )
+    # A failed run keeps its receipt's fields, yet it did not execute.
+    return execution["status"] == EXECUTED
 
 
 def _model_tool_attempt(
