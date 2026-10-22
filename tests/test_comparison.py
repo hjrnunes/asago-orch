@@ -420,6 +420,46 @@ def test_a_tool_run_that_did_not_complete_gives_no_verdict(tmp_path: Path) -> No
     assert not list(_schema().iter_errors(document))
 
 
+@pytest.mark.parametrize("verdict", ["detected", "not_detected"])
+def test_a_lifecycle_failed_execution_status_reads_failed_with_its_reason(
+    tmp_path: Path, verdict: str
+) -> None:
+    # The receipt's own execution status is lifecycle_failed: whatever its
+    # attempt's outcome, the tool has no verdict to agree or disagree with.
+    _run_manifest(tmp_path, ("SCN-001",))
+    _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"), "garak", "SCN-001", "detected"
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        "midojo",
+        "SCN-001",
+        verdict,
+        status="lifecycle_failed",
+        incomplete_reason="TimeoutError: ports did not open",
+    )
+    (tmp_path / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-execute-summary-v1",
+                "items": [
+                    {"id": f"{tool}/SCN-001", "executed": True}
+                    for tool in ("garak", "midojo")
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    (scenario,) = compare(tool_results(tmp_path))["scenarios"]
+
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["midojo"]["outcome"] == "failed"
+    assert scenario["results"]["midojo"]["reason"] == (
+        "TimeoutError: ports did not open"
+    )
+
+
 def test_a_run_interrupted_before_a_tool_started_gives_no_verdict(
     tmp_path: Path,
 ) -> None:
