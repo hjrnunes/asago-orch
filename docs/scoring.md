@@ -487,7 +487,8 @@ unequal ones `disagree`. There is no top-level verdict when several tools ran:
 score reports a disagreement and does not resolve it.
 `executor_state_change` is always `not_observed`. Packages that match no case
 appear in `unmatched_packages` with the same `executions` and `comparison`:
-score copies their rows from the evaluate stage's findings inventory (see
+the evaluate stage's findings inventory names them, and score reads their rows
+again from the execute stage (see
 [The evaluate document](#the-evaluate-document)).
 
 The tools are those of the execute stage score reads: its `manifest.json`, or,
@@ -736,11 +737,14 @@ The executions and the comparison follow the rules of
 [Execution lane](#execution-lane): every tool of the execute stage appears for
 every package, the verdict is the first attempt's, a run that did not
 complete reads `failed` with its reason and no verdict, and no tool's verdict
-wins. Score copies the findings
-inventory rows of its unmatched packages into `unmatched_packages` and takes
-run.json's `model_tool_attempt` from `model_tool_attempt`; the matched
-packages' execution lane is score's own read of the execute stage, so it holds
-the same entries.
+wins. Score takes the findings inventory's packages and reads their rows and
+the `model_tool_attempt` counts again, per tool, from the run's execute stage,
+as v2 records them today: a recorded document's execution rows were written by
+the rule of their day, so a tool run that did not complete reads `failed` with
+its reason even where the document says otherwise. The rows of its unmatched
+packages go into `unmatched_packages` and the counts into run.json's
+`model_tool_attempt`; the matched packages' execution lane is score's own read
+of the execute stage, so it holds the same entries.
 
 An `asago-orch-evaluate-v1` document, written before evaluate knew several
 tools, still loads: its packages, inventory rows and counts carry one flat
@@ -748,8 +752,8 @@ tools, still loads: its packages, inventory rows and counts carry one flat
 `violation_class`, and `receipt_sha256` and no comparison. When score reads a
 v1 document (a rescore that reuses an older evaluate stage), it keeps the v1
 document's list of packages and reads their executions per tool from the
-run's execute stage, as v2 records them. The beyond-gold report reads a v1
-run's executions the same way.
+run's execute stage, as it does for v2. The beyond-gold report reads a run's
+executions the same way, whatever its evaluate schema.
 
 ## Beyond-gold report
 

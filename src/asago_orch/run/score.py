@@ -20,9 +20,10 @@ Score reads the evaluate stage's ``evaluate.json`` for the gold-free parts:
 the condition grounding, copied as is, the findings inventory, which it
 filters to the packages no gold case matched (each with its per-tool
 executions and comparison), and the model attempt counts of every package,
-which become run.json's ``model_tool_attempt``. It computes none of them
-itself (for an ``asago-orch-evaluate-v1`` document, ``current_findings``
-re-reads the execution per tool) and keeps only gold matching and recovery.
+which become run.json's ``model_tool_attempt``. The document names the
+packages; ``current_findings`` re-reads their executions, the comparison and
+the counts per tool from the execute stage, so a recorded run's stale rows are
+not copied. Score keeps only gold matching and recovery.
 The matched packages' execution lane is score's own read of the execute
 stage.
 

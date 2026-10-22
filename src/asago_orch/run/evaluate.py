@@ -28,9 +28,10 @@ Score reads the condition grounding, the findings inventory and the model
 attempt counts from here and keeps only gold matching and recovery.
 
 An ``asago-orch-evaluate-v1`` document, written before evaluate knew several
-tools, still loads. Its execution fields are one flat set per package, so
-``current_findings`` re-reads that run's executions per tool from its execute
-stage, as v2 would have recorded them.
+tools, still loads. Its execution fields are one flat set per package. For
+either schema, ``current_findings`` re-reads that run's executions per tool
+from its execute stage, as v2 would record them today: a recorded document's
+execution rows were written by the rule of their day.
 
 The oracle checks run as score's probes do: the orch ``probe_detector`` module
 in the consumer's interpreter, after the same import preflight of the
@@ -412,17 +413,18 @@ def current_findings(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Return a loaded document's findings inventory and model attempt counts.
 
-    For v2 they are the document's own. A v1 document lists one flat set of
-    execution fields per package, so its packages' rows and counts are read
-    again, per tool, from ``inputs`` (the run's discover, generate, author
-    and execute outputs) as v2 records them; the v1 document still decides
-    which packages there are.
+    The document decides only which packages there are. Their rows and counts
+    are read again, per tool, from ``inputs`` (the run's discover, generate,
+    author and execute outputs) as v2 records them today, so a recorded run's
+    stale execution rows (a v1 document's flat set, or a v2 row written by an
+    older rule) are never copied.
     """
 
-    if document["schema"] == EVALUATE_SCHEMA:
-        return list(document[INVENTORY_KEY]), dict(document[MODEL_ATTEMPT_KEY])
     listed = sorted({str(row["scenario_id"]) for row in document[INVENTORY_KEY]})
     if not listed:
+        # No package executed anything, so a v2 document's zero counts stand.
+        if document["schema"] == EVALUATE_SCHEMA:
+            return [], dict(document[MODEL_ATTEMPT_KEY])
         return [], _model_tool_attempt([], ())
     found = _executions(inputs, listed)
     return found.rows, _model_tool_attempt(found.rows, found.execution.tools)
