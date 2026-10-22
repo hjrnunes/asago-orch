@@ -32,9 +32,11 @@ from test_score_violation import _receipt as _old_receipt
 from test_tool_results import _manifest, _receipt, _write_receipt
 
 from asago_orch.run import RunRunner
+from asago_orch.run.comparison import COMPARISON_FILENAME, compare
 from asago_orch.run.evaluate import make_evaluate_runner
 from asago_orch.run.execute_layout import item_dir
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
+from asago_orch.run.tool_results import tool_results
 from asago_orch.score.evidence import load_execution
 from asago_orch.score.gold import load_gold_set
 from asago_orch.score.report import SCORE_SCHEMA, render_markdown, score_run
@@ -203,6 +205,46 @@ def test_a_gap_reason_reaches_score(tmp_path: Path) -> None:
     assert entry["executions"]["garak"]["status"] == "executed"
     assert entry["executions"]["garak"]["receipt_sha256"]
     assert entry["comparison"] == "single_tool"
+
+
+def _fail_after_the_comparison(execute: Path) -> bytes:
+    """Store the comparison of ``execute``, then make midojo's SCN-001 fail.
+
+    The stored file says disagree, as a recorded run's file written before a
+    run that did not complete read failed. Return its bytes.
+    """
+
+    content = json.dumps(compare(tool_results(execute))).encode("utf-8")
+    (execute / COMPARISON_FILENAME).write_bytes(content)
+    _write_receipt(
+        item_dir(execute, "midojo", "SCN-001"),
+        _receipt(
+            "midojo",
+            "SCN-001",
+            "not_detected",
+            status="failed",
+            incomplete_reason="lifecycle_failed",
+        ),
+    )
+    return content
+
+
+def test_score_recomputes_a_stored_comparison_for_a_tool_that_now_failed(
+    tmp_path: Path,
+) -> None:
+    outputs = _two_tool_outputs(tmp_path)
+    stored = _fail_after_the_comparison(outputs["execute"])
+
+    evidence = load_execution(outputs["execute"], ["SCN-001"])
+    entry = _lane(_score(tmp_path, outputs))["SCN-001"]
+
+    assert evidence.comparison["SCN-001"] == "single_tool"
+    assert entry["comparison"] == "single_tool"
+    assert entry["executions"]["midojo"]["status"] == "failed"
+    assert entry["executions"]["midojo"]["model_attempt"] == "failed"
+    assert entry["executions"]["midojo"]["reason"] == "lifecycle_failed"
+    assert entry["executions"]["garak"]["model_attempt"] == "detected"
+    assert (outputs["execute"] / COMPARISON_FILENAME).read_bytes() == stored
 
 
 def test_load_execution_takes_the_tools_and_comparison_of_the_execute_stage(

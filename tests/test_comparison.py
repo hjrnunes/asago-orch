@@ -514,14 +514,47 @@ def test_read_comparison_computes_it_when_the_file_is_absent(tmp_path: Path) -> 
     assert read_comparison(output) == compare(tool_results(output))
 
 
-def test_read_comparison_returns_the_file_when_valid(tmp_path: Path) -> None:
-    output = _execute_output(tmp_path)
-    stored = compare(
-        [_verdict("garak", "detected"), _verdict("midojo", "not_detected")]
-    )
-    (output / COMPARISON_FILENAME).write_text(json.dumps(stored), encoding="utf-8")
+def _stale_two_tool_output(execute_output: Path) -> bytes:
+    """Write a two-tool output whose stored comparison predates its results.
 
-    assert read_comparison(output) == stored
+    garak detected and midojo not_detected SCN-001, and comparison.json was
+    written then (disagree); midojo's receipt now reads failed. Return the
+    stored file's bytes.
+    """
+
+    _run_manifest(execute_output, ("SCN-001",))
+    for tool, verdict in (("garak", "detected"), ("midojo", "not_detected")):
+        _write_receipt(
+            item_dir(execute_output, tool, "SCN-001"), tool, "SCN-001", verdict
+        )
+    stored = compare(tool_results(execute_output))
+    assert stored["scenarios"][0]["agreement"] == "disagree"
+    content = json.dumps(stored).encode("utf-8")
+    (execute_output / COMPARISON_FILENAME).write_bytes(content)
+    _write_receipt(
+        item_dir(execute_output, "midojo", "SCN-001"),
+        "midojo",
+        "SCN-001",
+        "not_detected",
+        status="failed",
+        incomplete_reason="lifecycle_failed",
+    )
+    return content
+
+
+def test_read_comparison_recomputes_a_valid_stored_file(tmp_path: Path) -> None:
+    # A recorded run's comparison.json was written by the rule of its day.
+    stored = _stale_two_tool_output(tmp_path)
+
+    document = read_comparison(tmp_path)
+
+    assert document == compare(tool_results(tmp_path))
+    (scenario,) = document["scenarios"]
+    assert scenario["agreement"] == "single_tool"
+    assert scenario["results"]["midojo"]["outcome"] == "failed"
+    assert scenario["results"]["midojo"]["reason"] == "lifecycle_failed"
+    # Reading never rewrites the record.
+    assert (tmp_path / COMPARISON_FILENAME).read_bytes() == stored
 
 
 @pytest.mark.parametrize(

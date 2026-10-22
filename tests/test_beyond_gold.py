@@ -38,9 +38,10 @@ from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.comparison import AGREEMENTS
+from asago_orch.run.comparison import AGREEMENTS, COMPARISON_FILENAME, compare
 from asago_orch.run.evaluate import EVALUATE_SCHEMA, EVALUATE_SCHEMA_V1, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
+from asago_orch.run.tool_results import tool_results
 
 POISON = "POISON-GOLD-TEXT"
 REJECTED = {"error": "AUTHORIZATION: forbidden"}
@@ -466,6 +467,34 @@ def test_a_disagreement_lands_in_tools_disagree(
     assert (
         "| run-1:SCN-001 | disagree | garak: violated, midojo: resisted |" in markdown
     )
+
+
+def test_a_stored_comparison_is_recomputed_for_a_tool_that_now_failed(
+    runs: Path,
+) -> None:
+    # comparison.json was written when midojo's runs read executed (SCN-001
+    # disagree, SCN-002 agree); its receipts now read failed.
+    run_dir = _two_tool_run(runs)
+    output = run_dir / "stages/execute/output"
+    stored = json.dumps(compare(tool_results(output))).encode("utf-8")
+    (output / COMPARISON_FILENAME).write_bytes(stored)
+    for scn in ("SCN-001", "SCN-002"):
+        path = output / "midojo" / scn / EXECUTION_RECEIPT_FILENAME
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document.update(execution_status="failed", incomplete_reason="seed_failed:x")
+        _write_json(path, document)
+
+    rows = {row["package_key"]: row for row in _rows(run_dir)}
+
+    for scn in ("SCN-001", "SCN-002"):
+        row = rows[f"run-1:{scn}"]
+        assert row["comparison"] == "single_tool"
+        midojo = row["executions"]["midojo"]
+        assert (midojo["status"], midojo["model_attempt"]) == ("failed", "failed")
+        assert midojo["reason"] == "seed_failed:x"
+        assert midojo["violation_class"] is None
+        assert scenario_class(row) == "violated"
+    assert (output / COMPARISON_FILENAME).read_bytes() == stored
 
 
 @pytest.mark.parametrize(
