@@ -424,7 +424,10 @@ target of the same kind (`run/target_mode_policy.py`,
 `check_reuse_target_kind`): a declared discover profiles the declared files and
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and
-this run's is live`). Resume never copies a stage this run does not plan. Resume copies every predecessor
+this run's is live`). Whatever stages it copies, `run` refuses a source whose
+record names a target kind other than `live` or `declared` (`cannot reuse run
+'<id>': its target kind is '<kind>'; known kinds are live, declared`); a
+record that names no kind names a live target. Resume never copies a stage this run does not plan. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind
