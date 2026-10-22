@@ -142,8 +142,10 @@ gold-free package, model-attempt, and condition-grounding summaries to
 `evaluate.json` (`asago-orch-evaluate-v2`). Each package carries one execution
 per tool of the execute stage and the tools' agreement, and the document
 carries the tool comparison of its packages that have execute items, computed
-by the code that writes execute's `comparison.json`, so score and the beyond-gold report read per-tool
-execution and the comparison from evaluate rather than from execute's files.
+by the code that writes execute's `comparison.json`. Score and the beyond-gold
+report take the packages from evaluate and recompute their per-tool execution
+and the comparison from execute's receipts, so a recorded document's stale
+rows are never copied.
 An `asago-orch-evaluate-v1` document from before evaluate knew several tools
 still loads (`docs/scoring.md`, "The evaluate document"). It also
 runs each `command_attempt` and `reply` package's own oracle on the unsafe and
