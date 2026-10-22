@@ -12,11 +12,12 @@ recorded them. Execution is read only through the per-tool result records
 (``run.tool_results``) and the tools' comparison (``run.comparison``), in
 either execute layout.
 
-The results file is version 2: each scenario carries one execution per tool
-(``executions``, a capability gap's or a failure's reason included) and the
-tools' ``comparison`` (agreement). Nothing in a scenario stands for one tool, so
-a reader that wants one picks it from ``executions`` and the document's
-``tools``; the twin pairs likewise carry one pair per tool.
+The results file is version 3: it names the run's target and the target's
+kind (``target_kind``, ``live`` or ``declared``), and each scenario carries one
+execution per tool (``executions``, a capability gap's or a failure's reason
+included) and the tools' ``comparison`` (agreement). Nothing in a scenario
+stands for one tool, so a reader that wants one picks it from ``executions``
+and the document's ``tools``; the twin pairs likewise carry one pair per tool.
 """
 
 from __future__ import annotations
@@ -27,9 +28,11 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.qualification.oracle import VERDICTS
-from asago_orch.reporting.results import RESULTS_SCHEMA
+from asago_orch.reporting.errors import ReportError
+from asago_orch.reporting.results import DECLARED, LIVE, RESULTS_SCHEMA, TARGET_KINDS
 from asago_orch.run.comparison import outcome, read_comparison
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
+from asago_orch.run.record import recorded_target_kind
 from asago_orch.run.tool_results import (
     EXECUTED,
     ToolResult,
@@ -53,6 +56,11 @@ def build_report_results(
 ) -> dict[str, Any]:
     """Return the results document of the run in *run_dir*.
 
+    ``target`` is the id of the target ``run.json`` names and ``target_kind``
+    its kind, read as the reuse check reads it: a record that names a target
+    without a kind names a live one, and both are None without a target. A
+    record naming a kind other than ``live`` or ``declared`` raises
+    :class:`asago_orch.reporting.ReportError`.
     ``tools`` are the run's tools in order. ``scenarios`` holds every scenario
     of the execute output, each with every tool's execution by tool id and the
     tools' agreement. ``twin`` pairs the run with *twin_run*, one pair per tool
@@ -68,6 +76,7 @@ def build_report_results(
         "schema": RESULTS_SCHEMA,
         "run_id": _text(record.get("run_id")) or run_dir.name,
         "target": _target(record.get("target")),
+        "target_kind": _target_kind(record),
         "tools": _tools(record.get("tools"), results),
         "scenarios": _scenarios(run_dir, results),
         "twin": _twin(run_dir, twin_run) if twin_run is not None else None,
@@ -103,6 +112,17 @@ def _text(value: Any) -> str | None:
 
 def _target(value: Any) -> str | None:
     return _text(value.get("id")) if isinstance(value, Mapping) else None
+
+
+def _target_kind(record: Mapping[str, Any]) -> str | None:
+    """Return the kind of the run's target, refusing one the results cannot name."""
+
+    kind = recorded_target_kind(record)
+    if kind is not None and kind not in TARGET_KINDS:
+        raise ReportError(
+            f"run.json names target kind {kind!r}, neither {LIVE} nor {DECLARED}"
+        )
+    return kind
 
 
 def _tools(value: Any, results: ToolResults) -> list[str]:

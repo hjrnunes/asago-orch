@@ -45,6 +45,7 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.reporting.render import _identity, render_reports
+from asago_orch.reporting.results import load_results
 from asago_orch.reporting.score_page import grounding_rows
 from asago_orch.run import RunRunner
 from asago_orch.run.adapt import check_declared_tools
@@ -58,6 +59,7 @@ from asago_orch.run.evaluate import (
     make_evaluate_runner,
 )
 from asago_orch.run.record import recorded_target_kind
+from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.target_mode_policy import check_reuse_target_kind
 from asago_orch.score.conditions import REPORT_KEY
 
@@ -1056,6 +1058,23 @@ def test_the_run_reports_of_a_declared_run_render_and_label_the_target(
     assert result.warnings == ()
     for path in result.written:
         assert f"{DECLARED} (declared)" in path.read_text(encoding="utf-8")
+
+
+def test_the_results_file_of_a_declared_run_records_its_target_as_declared(
+    tmp_path: Path,
+) -> None:
+    config = _declared_config(tmp_path)
+    runner, ledger, _ = _runner(config, tmp_path, "declared")
+    runner.execute()
+
+    path = write_report_results(
+        build_report_results(ledger.path), tmp_path / "results.json"
+    )
+
+    document = read_json(path)
+    assert (document["target"], document["target_kind"]) == (DECLARED, "declared")
+    results = load_results(path)
+    assert (results.target, results.target_kind) == (DECLARED, "declared")
 
 
 def test_doctor_reports_a_declared_target_and_checks_no_manifest_entry(
