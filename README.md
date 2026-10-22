@@ -341,12 +341,12 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   hazards), the checks, the twin pairing, and the run's diagnostics and
   provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
-- `results.json` (`asago-orch-report-results-v2`) holds the values that need
-  orch's own logic: per scenario each tool's execution (status, outcome,
+- `results.json` (`asago-orch-report-results-v3`) holds the target's id and
+  kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,
   reason, detector outcome, violation class, judge verdict, attempts, and the
   operations the route watched and the assistant attempted) and how the tools
-  compare, the twin pairing per tool, and the recovery counts. Version 1 files
-  still load, as one tool. The pages render it and compute nothing
+  compare, the twin pairing per tool, and the recovery counts. Version 2
+  files still load, and version 1 files as one tool; both read as live targets. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
   pages; the engineering page lists every attempt. Neither page takes one
   tool's verdict as a test's: the summary names the tools that ran each test
