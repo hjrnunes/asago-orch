@@ -793,6 +793,86 @@ def test_a_reason_the_launcher_named_is_kept_over_the_adapters(
     )
 
 
+def test_a_failed_run_whose_adapter_completed_takes_the_launchers_reason(
+    tmp_path: Path,
+) -> None:
+    # A tool that exited non-zero after its adapter read a completed run.
+    frozen = _frozen(
+        status="failed",
+        runtime_failure="generation_failed:RunFailed",
+        runtime_failure_reason="tool_exit:1",
+    )
+
+    document = compose(_parsed(), frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        "tool_exit:1",
+    )
+    assert document["attempts"][0]["generation"]["error_type"] == (
+        "generation_failed:RunFailed"
+    )
+
+
+def test_the_adapters_reason_is_kept_over_the_launchers_failure_reason(
+    tmp_path: Path,
+) -> None:
+    frozen = _frozen(
+        status="failed",
+        runtime_failure="generation_failed:RunFailed",
+        runtime_failure_reason="Tool run did not complete: x",
+    )
+    parsed = {
+        **_parsed(),
+        "execution_status": "incomplete",
+        "incomplete_reason": "the tool lost the last reply",
+    }
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "incomplete",
+        "the tool lost the last reply",
+    )
+
+
+def test_a_reason_the_launcher_named_is_kept_over_its_failure_reason(
+    tmp_path: Path,
+) -> None:
+    frozen = _frozen(
+        status="failed",
+        incomplete_reason="turn_failed:2",
+        runtime_failure="generation_failed:TurnFailed",
+        runtime_failure_reason="down",
+    )
+
+    document = compose(_parsed(), frozen, tmp_path, parsed_dir=tmp_path)
+    projected = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))
+
+    assert document["incomplete_reason"] == "turn_failed:2"
+    assert projected["incomplete_reason"] == "turn_failed:2"
+
+
+def test_a_projected_failed_run_takes_the_launchers_failure_reason() -> None:
+    frozen = _frozen(
+        status="failed",
+        runtime_status="not_started",
+        runtime_failure="generation_failed:RuntimeError",
+        runtime_failure_reason="tool_not_ready",
+    )
+
+    document = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        "tool_not_ready",
+    )
+    assert document["attempts"][0]["generation"]["error_type"] == (
+        "generation_failed:RuntimeError"
+    )
+    assert _errors(document) == []
+
+
 def test_an_error_the_adapter_named_is_kept(tmp_path: Path) -> None:
     frozen = _frozen(status="failed", runtime_failure="generation_failed:Other")
 

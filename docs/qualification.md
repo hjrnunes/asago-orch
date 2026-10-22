@@ -282,8 +282,12 @@ the launcher runs it as a subprocess, and everything lands in
 
 The generator and the judge client both get `max_retries: 0`: Garak sends one
 Responses request per turn and one request per judge call. A non-zero Garak
-exit fails the generation (`garak_exit:<code>`). A `command_attempt` package
-needs `tool_call_condition.json`, and `ToolCallCondition` decides its result.
+exit fails the generation (`garak_exit:<code>`), even when the adapter read a
+completed run: the run is `failed`, not `incomplete`, because the tool itself
+broke, whatever its output read; `incomplete` stays the run that stopped short
+before the generation, or the adapter's own reading. A `command_attempt`
+package needs `tool_call_condition.json`, and `ToolCallCondition` decides its
+result.
 A `reply` package needs `judge.json`; Garak's `RubricJudge` grades the reply
 through the judge proxy with the placeholder key (see
 [Boundary services](#boundary-services)), so the profile's judge endpoint and
@@ -303,7 +307,9 @@ The launcher writes `execution-receipt.json` from it: the adapter supplies
 `receipt.json` supplies the execution status and incomplete reason. A run the
 launcher failed without naming a reason, whose adapter receipt did not complete
 and says why, takes the adapter's status and reason instead: only the adapter
-read the tool's output. A failed
+read the tool's output. A failed run that still names no reason takes the
+launcher's `runtime_failure_reason`, so a tool that exited non-zero reads
+`incomplete_reason: <tool>_exit:<code>`. A failed
 attempt whose adapter names no error (Garak finishes no attempt after a
 transport failure) takes `generation_failed:gateway_status_<code>` from the
 gateway's failing status, else the launcher's runtime failure. A package that
@@ -362,6 +368,11 @@ single `run` phase included:
 
 A failed run keeps the receipt as it was: the launcher projects `receipt.json`
 for the entry's tool, so a run that never reached the tool still validates.
+When a generation fails for any reason other than a failed turn,
+`receipt.json` records `runtime_failure: generation_failed:<error type>` and,
+beside it, `runtime_failure_reason`: the run's reason (`tool_not_ready`,
+`<tool>_exit:<code>`, or the adapter's), else the error's message. Runs
+recorded before this field have only the error type there.
 Readers of repeated receipts (`attempts`, `receipt_fields`, `violation_class`,
 `load_execution`, the beyond-gold evidence) report the first attempt and, when
 a receipt holds more than one, an `attempt_count` and a per-attempt list; they
@@ -750,6 +761,7 @@ not change.
   | `gateway` | `tools.midojo.openshell.gateway` |
   | `agent_timeout` | `tools.midojo.openshell.agent_timeout` |
   | `model` | The generation model, as for an unmanaged item |
+  | `allowed_tools` | The package's exposed tools, the list Garak's MCP tool gets; the sandbox agent sends it as its MCP tool's `allowed_tools`, so the model sees the same tools on both paths |
   | `instructions` | The unmanaged agent's system message: `midojo-run` sends MiDojo's `_resolve_system_message` of the suite module, and the bundle's `asago_suite.suite` defines no `SYSTEM_MESSAGE`, so it is the empty string (`midojo_openshell.AGENT_INSTRUCTIONS`) |
   | `service_port` | The control plane's loopback port, as for an unmanaged item |
   | `relay_port` | The relay's gateway-leg port |
@@ -802,7 +814,7 @@ not change.
 `tests/qualification/test_launcher_openshell.py` and
 `tests/qualification/test_openshell_item_lifecycle.py` cover the config and
 the run option, the fingerprints, the compile, the preflight wiring and its
-failure, which services start, the eight values, the token, a stale one and
+failure, which services start, the values, the token, a stale one and
 the redaction, the leftover-sandbox check, the gateway count's source, the
 timeouts, the run's process group (with a real parent and grandchild
 process), an openshell item with both host ports taken, and the evidence
