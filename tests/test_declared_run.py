@@ -25,6 +25,7 @@ from stage_doubles import FunctionStage
 from test_evaluate_oracle_check import PACKAGES, FakeDetect, _probe_runner
 from test_evaluate_oracle_check import _write_author as write_author_with_examples
 from test_reuse_target import _ABSENT, ScoredPipeline, _saved
+from test_reuse_target import OTHER as REUSE_OTHER
 from test_reuse_target import TARGET as REUSE_TARGET
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
     _config,
@@ -48,6 +49,7 @@ from asago_orch.reporting.render import _identity, render_reports
 from asago_orch.reporting.results import load_results
 from asago_orch.reporting.score_page import grounding_rows
 from asago_orch.run import RunRunner
+from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY
 from asago_orch.run.adapt import check_declared_tools
 from asago_orch.run.comparison import AGREEMENTS
 from asago_orch.run.discover import make_discover_runner
@@ -1116,6 +1118,65 @@ def test_a_run_cannot_reuse_a_source_without_a_run_id_of_an_unknown_kind(
         scored.run_for(REUSE_TARGET, "resumed", "--from", "author", "--reuse", "src")
     assert not (scored.runs / "resumed").exists()
     assert scored.calls == []
+
+
+BOGUS_SOURCE = (
+    "error: cannot reuse run 'src': its target kind is 'bogus'; known kinds are "
+    "live, declared"
+)
+
+
+def _refused_first_for_its_kind(
+    scored: ScoredPipeline, other: str, use_case: str, *extra: str
+) -> None:
+    """Show ``other`` refuses the run, then that the unknown kind wins over it."""
+
+    with pytest.raises(SystemExit, match=other):
+        scored.run_for(use_case, "resumed", *extra)
+    source = read_json(scored.runs / "src" / "run.json")
+    scored.edit_source(target={**source["target"], "kind": "bogus"})
+
+    with pytest.raises(SystemExit, match=BOGUS_SOURCE):
+        scored.run_for(use_case, "resumed", *extra)
+    assert not (scored.runs / "resumed").exists()
+    assert scored.calls == []
+
+
+@pytest.mark.usefixtures("allowlist_demo_target")
+def test_an_unknown_source_kind_is_refused_before_a_use_case_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored = _saved(ScoredPipeline(tmp_path), monkeypatch)
+
+    _refused_first_for_its_kind(
+        scored,
+        f"its use case is '{REUSE_TARGET}' and this run's is '{REUSE_OTHER}'",
+        REUSE_OTHER,
+        "--from",
+        "adapt",
+        "--reuse",
+        "src",
+    )
+
+
+@pytest.mark.usefixtures("allowlist_demo_target")
+def test_an_unknown_source_kind_is_refused_before_its_adapt_tools_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored = _saved(ScoredPipeline(tmp_path), monkeypatch)
+    summary = scored.runs / "src" / "stages" / "adapt" / "output" / ADAPT_SUMMARY
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(json.dumps({"tools": ["nosuch"]}), encoding="utf-8")
+
+    _refused_first_for_its_kind(
+        scored,
+        "cannot reuse the adapt output of run 'src': unknown tool 'nosuch'",
+        REUSE_TARGET,
+        "--from",
+        "execute",
+        "--reuse",
+        "src",
+    )
 
 
 @pytest.mark.usefixtures("allowlist_demo_target")

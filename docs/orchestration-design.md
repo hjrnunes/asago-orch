@@ -424,8 +424,9 @@ target of the same kind (`run/target_mode_policy.py`,
 `check_reuse_target_kind`): a declared discover profiles the declared files and
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and
-this run's is live`). Whatever stages it copies, `run` refuses a source whose
-record names a target kind other than `live` or `declared`, an empty or
+this run's is live`). Whatever stages it copies, and before any other check
+of the source, `run` refuses a source whose record names a target kind other
+than `live` or `declared`, an empty or
 non-string `kind` included (`cannot reuse run '<id>': its target kind is
 '<kind>'; known kinds are live, declared`, with the source's path for `<id>`
 when its record names no run id); only a record without a `kind` key names a
