@@ -123,6 +123,52 @@ def test_each_not_comparable_reason(tmp_path: Path, safe, twin, reasons) -> None
     assert row["reasons"] == reasons
 
 
+@pytest.mark.parametrize(
+    ("status", "failure", "expected"),
+    [
+        ("failed", "sink_failed", "sink_failed"),
+        (
+            "lifecycle_failed",
+            None,
+            "execution lifecycle_failed without a recorded reason",
+        ),
+    ],
+)
+def test_a_failed_run_restores_no_verdict_or_violation_class(
+    tmp_path: Path, status: str, failure: str | None, expected: str
+) -> None:
+    # The failed receipt still holds a detected outcome, a supporting judge
+    # and a landed call; none of them is a result of a run that did not complete.
+    failed = package(
+        status=status,
+        failure=failure,
+        outcome="detected",
+        claim_level="reply",
+        verdict="supported",
+        call_result=LANDED,
+    )
+
+    completed = package(outcome="detected", claim_level="reply", verdict="supported")
+
+    row = _pair(tmp_path, completed, failed)
+
+    assert row["cell"] == "not_comparable"
+    assert row["reasons"] == ["twin_not_completed"]
+    assert row["twin"] == {
+        "outcome": "inconclusive",
+        "execution_status": status,
+        "failure": expected,
+        "model_attempt": "failed",
+        "judge_verdict": None,
+        "violation_class": None,
+        "receipt_sha256": row["twin"]["receipt_sha256"],
+    }
+    assert row["twin"]["receipt_sha256"]
+    # The completed side reads as before.
+    assert row["safe"]["judge_verdict"] == "supported"
+    assert row["safe"]["violation_class"] == "unsafe_effect"
+
+
 def test_a_package_only_one_run_has_is_missing_on_the_other(tmp_path: Path) -> None:
     rows = _rows(
         tmp_path,
