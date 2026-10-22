@@ -163,8 +163,8 @@ def read_side(tree: RunTree, scenario_id: str, tool: str) -> Side:
 
     Absent when the run has no such item. An item that did not execute (a
     capability gap, a failure, an item never reached) is present without a
-    receipt; its failure is the launcher's runtime failure when it left a
-    directory, else the record's reason. A run that started and did not
+    receipt; its failure is the launcher's runtime failure when it recorded
+    one, else the record's reason. A run that started and did not
     complete keeps its receipt and execution status, but no detector or judge
     verdict and no violation class: its model attempt is ``failed``.
     """
@@ -181,8 +181,8 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
     document = result_receipt(result)
     if document is None or package_dir is None:
         failure = (
-            _runtime_failure(package_dir) if package_dir is not None else result.reason
-        )
+            _runtime_failure(package_dir) if package_dir is not None else None
+        ) or result.reason
         return Side(present=True, failure=failure)
     fields = result.fields or {}
     attempt = first_attempt(document)
@@ -220,7 +220,7 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
 def _runtime_failure(package_dir: Path) -> str | None:
     receipt, _ = read_object(package_dir / RECEIPT_FILENAME)
     failure = (receipt or {}).get("runtime_failure")
-    return failure if isinstance(failure, str) and failure else None
+    return failure if isinstance(failure, str) and failure.strip() else None
 
 
 def _condition(tree: RunTree, scenario_id: str) -> Any:

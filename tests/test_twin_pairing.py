@@ -601,8 +601,49 @@ def test_a_package_directory_without_files_is_present_without_a_receipt(
 
     side = read_side(tree, "A", "garak")
 
-    assert side == Side(present=True)
+    assert side == Side(present=True, failure="interrupted")
     assert side.outcome == "not_run"
+
+
+def test_a_preflight_rejection_without_a_receipt_keeps_its_reason(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
+    (run / "stages/execute/output/A/preflight.json").write_text(
+        json.dumps({"rejection_reason": "observation_level_unsupported"})
+    )
+
+    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+
+    assert side == Side(
+        present=True, failure="preflight rejected: observation_level_unsupported"
+    )
+
+
+def test_a_blank_runtime_failure_of_a_seed_only_receipt_falls_back_to_the_reason(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
+    (run / "stages/execute/output/A/receipt.json").write_text(
+        json.dumps({"runtime_failure": "   "})
+    )
+
+    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+
+    assert side.failure is not None and side.failure.strip()
+
+
+def test_a_blank_runtime_failure_of_a_failed_run_falls_back_to_the_reason(
+    tmp_path: Path,
+) -> None:
+    run = run_tree(
+        tmp_path, "safe", {"A": package(status="lifecycle_failed", failure="   ")}
+    )
+
+    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+
+    assert side.has_receipt
+    assert side.failure == "execution lifecycle_failed without a recorded reason"
 
 
 def test_a_missing_package_is_absent(tmp_path: Path) -> None:
