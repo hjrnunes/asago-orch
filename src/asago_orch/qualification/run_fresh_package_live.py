@@ -62,6 +62,7 @@ from asago_orch.run.execution_receipt import (
 )
 from asago_orch.safe_ports import boundary_ports
 from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
+from asago_orch.yaml_errors import InvalidYAMLError
 
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
@@ -516,6 +517,9 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
             gateway_port=request.gateway_port,
             target_ports=topology.ports_with(request.target, request.target_port),
         )
+    except InvalidYAMLError as exc:
+        # Only the parser's one-line detail passes; other errors stay generic.
+        raise ValueError(f"target gateway configuration {exc}") from None
     except (OSError, ValueError, yaml.YAMLError):
         raise ValueError(
             "target gateway configuration is unreadable or invalid"
