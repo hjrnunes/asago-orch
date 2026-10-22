@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from asago_orch.qualification import model_profiles
+from asago_orch.yaml_errors import InvalidYAMLError
 
 
 def _write_profiles(tmp_path: Path, document: str) -> Path:
@@ -54,7 +55,7 @@ def test_a_profiles_file_that_is_not_yaml_names_the_file_and_problem(
 ) -> None:
     path = _write_profiles(tmp_path, "gemma4-oc:\n  api_key: secret: value\n")
 
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(InvalidYAMLError) as error:
         model_profiles.read_profile_settings(path, "gemma4-oc")
 
     assert str(error.value) == (

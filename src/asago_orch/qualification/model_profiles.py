@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 
 import yaml
 
-from asago_orch.yaml_errors import yaml_error_detail
+from asago_orch.yaml_errors import InvalidYAMLError, yaml_error_detail
 
 
 class ProfileFieldError(ValueError):
@@ -40,7 +40,7 @@ def profile_lookup(profiles_file: Path) -> dict[str, Any]:
     except yaml.YAMLError as exc:
         # The parser's problem names at most a character, tag, or anchor,
         # never a profile value.
-        raise ValueError(
+        raise InvalidYAMLError(
             f"{profiles_file} is not valid YAML: {yaml_error_detail(exc)}"
         ) from None
     if not isinstance(document, dict):
