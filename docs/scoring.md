@@ -501,10 +501,11 @@ For the matched packages, score reads each result through the per-tool result re
 (`run/tool_results.py`), which read each item's `execution-receipt.json`
 (`execution-receipt-v1`, see [orchestration-design.md](orchestration-design.md)),
 or the same projection of `receipt.json` when a saved run has none, and the
-comparison through `comparison.json` (recomputed from the records when it is
-missing or invalid). The receipt digest is the SHA-256 of `receipt.json`.
-Recovery does not read execution, so an old single-tool run rescored as v3
-keeps its v2 recovery figures.
+comparison computed from the same records (a stored `comparison.json` is not
+read, so an older run's file cannot override a tool that now reads `failed`).
+The receipt digest is the SHA-256 of `receipt.json`. Recovery does not read
+execution, so an old single-tool run rescored as v3 keeps its v2 recovery
+figures.
 
 ### Twin runs
 
