@@ -11,7 +11,9 @@ from asago_orch.qualification import midojo_entry
 from asago_orch.qualification.bundle_entry import (
     TOOL_PYTHON_SLOT,
     AdapterFailed,
+    bundle_commands,
     fill_tool_python,
+    runs_tool_python,
 )
 
 IMPORT_PREFIX = "garak_"
@@ -66,3 +68,46 @@ def test_a_slot_with_no_interpreter_is_the_adapters_failure() -> None:
 
     assert raised.value.step == "instantiate"
     assert str(raised.value).startswith("a instantiate exited 0:")
+
+
+@pytest.mark.parametrize(
+    ("command", "runs"),
+    [
+        ([TOOL_PYTHON_SLOT, "-m", "tool"], True),
+        (["env", TOOL_PYTHON_SLOT], True),
+        (["prefix-" + TOOL_PYTHON_SLOT, "-m", "tool"], False),
+        (["/opt/tool/run.sh"], False),
+    ],
+)
+def test_only_a_whole_part_is_the_slot(command: list[str], runs: bool) -> None:
+    assert runs_tool_python(command) is runs
+    if not runs:
+        assert fill_tool_python(command, None, adapter="a") == command
+
+
+def test_a_bundles_commands_are_its_entrypoint_and_serve_argv() -> None:
+    manifest = {
+        "entrypoint": ["run", "{bundle}"],
+        "serve": {"argv": ["serve", "--host", "127.0.0.1"], "ready_url": "u"},
+        "native_outputs": [TOOL_PYTHON_SLOT],
+        "x-tool": {"argv": [TOOL_PYTHON_SLOT]},
+    }
+
+    assert bundle_commands(manifest) == [
+        ["run", "{bundle}"],
+        ["serve", "--host", "127.0.0.1"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {},
+        {"entrypoint": "run", "serve": ["argv"]},
+        {"entrypoint": ["run", 1], "serve": {"argv": None}},
+    ],
+)
+def test_a_command_that_is_not_a_list_of_strings_is_left_out(
+    manifest: dict,
+) -> None:
+    assert bundle_commands(manifest) == []

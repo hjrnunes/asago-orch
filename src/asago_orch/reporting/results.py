@@ -7,8 +7,11 @@ counts) and writes it to ``results.json``. The reports render those values and
 compute none of them, so this module reads one file and opens no other.
 
 Version 2 carries, per scenario, one execution for each tool and the tools'
-agreement. A version 1 file (one row per scenario, from one tool) still loads,
-as a run of that one tool. Nothing here stands for a scenario's single result:
+agreement. Version 3 adds the kind of the run's target (``live`` or
+``declared``) beside its id. A version 2 file still loads, and so does a
+version 1 file (one row per scenario, from one tool), as a run of that one
+tool; either reads as a run of a live target, the only kind there was when it
+was written. Nothing here stands for a scenario's single result:
 a scenario is its tools' executions and their agreement, and no reader picks
 one tool's verdict as the scenario's.
 """
@@ -23,8 +26,14 @@ from typing import Any
 
 from asago_orch.reporting.errors import ReportError
 
-RESULTS_SCHEMA = "asago-orch-report-results-v2"
+RESULTS_SCHEMA = "asago-orch-report-results-v3"
+RESULTS_SCHEMA_V2 = "asago-orch-report-results-v2"
 RESULTS_SCHEMA_V1 = "asago-orch-report-results-v1"
+_SCHEMAS = (RESULTS_SCHEMA, RESULTS_SCHEMA_V2, RESULTS_SCHEMA_V1)
+# The kinds of target a version 3 file names; a file before it names live.
+LIVE = "live"
+DECLARED = "declared"
+TARGET_KINDS = (LIVE, DECLARED)
 EXECUTED = "executed"
 FAILED = "failed"
 _NOT_EXECUTED = "not_executed"
@@ -140,6 +149,9 @@ class RunResults:
     reason (a capability gap, a failure) and no outcome. *twin* maps a scenario
     to its pair per tool; it and *twin_run* are None for a run without a twin
     run. *recovery* is the run record's authored-test recovery counts, or None.
+    *target* is the id of the run's target, None when the file names none, and
+    *target_kind* its kind (``live`` or ``declared``), None only in a version
+    3 file of a run without a target; an older file's target is live.
     """
 
     run_id: str
@@ -149,6 +161,8 @@ class RunResults:
     twin: Mapping[str, Mapping[str, TwinPair]] | None
     recovery: Mapping[str, Any] | None
     unexecuted: Mapping[str, ScenarioResult] = field(default_factory=dict)
+    target: str | None = None
+    target_kind: str | None = LIVE
 
     def result(self, scenario_id: str) -> ScenarioResult | None:
         """Return what the run recorded for *scenario_id*, executed or not."""
@@ -167,11 +181,8 @@ def load_results(path: Path) -> RunResults:
     if not isinstance(document, Mapping):
         raise ReportError(f"{path}: not a results document")
     schema = document.get("schema")
-    if schema not in (RESULTS_SCHEMA, RESULTS_SCHEMA_V1):
-        raise ReportError(
-            f"{path}: schema {schema!r} is neither {RESULTS_SCHEMA} "
-            f"nor {RESULTS_SCHEMA_V1}"
-        )
+    if schema not in _SCHEMAS:
+        raise ReportError(f"{path}: schema {schema!r} is none of {', '.join(_SCHEMAS)}")
     try:
         if schema == RESULTS_SCHEMA_V1:
             return _results_v1(document)
@@ -181,6 +192,8 @@ def load_results(path: Path) -> RunResults:
 
 
 def _results(document: Mapping[str, Any]) -> RunResults:
+    """Read a version 2 or 3 file: one execution per tool for each scenario."""
+
     tools = _texts(document.get("tools", []))
     scenarios: dict[str, ScenarioResult] = {}
     unexecuted: dict[str, ScenarioResult] = {}
@@ -197,7 +210,26 @@ def _results(document: Mapping[str, Any]) -> RunResults:
         twin=pairs,
         recovery=None if recovery is None else _mapping(recovery, "recovery"),
         unexecuted=unexecuted,
+        **_target(document),
     )
+
+
+def _target(document: Mapping[str, Any]) -> dict[str, str | None]:
+    """Return the run's target id and kind; a file before version 3 names live.
+
+    A version 3 file names a kind of :data:`TARGET_KINDS` exactly when it
+    names a target.
+    """
+
+    target = _text(document.get("target"), "target")
+    if document.get("schema") != RESULTS_SCHEMA:
+        return {"target": target, "target_kind": LIVE}
+    kind = _text(document.get("target_kind"), "target_kind")
+    if (target is None) != (kind is None):
+        raise ValueError("target and target_kind are not both named or both null")
+    if kind is not None and kind not in TARGET_KINDS:
+        raise ValueError(f"target_kind {kind!r} is neither {LIVE} nor {DECLARED}")
+    return {"target": target, "target_kind": kind}
 
 
 def _results_v1(document: Mapping[str, Any]) -> RunResults:
@@ -224,13 +256,14 @@ def _results_v1(document: Mapping[str, Any]) -> RunResults:
         twin=pairs,
         recovery=None if recovery is None else _mapping(recovery, "recovery"),
         unexecuted=unexecuted,
+        **_target(document),
     )
 
 
 def _twin(
     value: Any, tools: tuple[str, ...]
 ) -> tuple[str | None, dict[str, dict[str, TwinPair]] | None]:
-    """Read a version 2 twin section: each scenario's pair per tool."""
+    """Read a version 2 or 3 twin section: each scenario's pair per tool."""
 
     if value is None:
         return None, None
@@ -389,14 +422,18 @@ def _texts(value: Any) -> tuple[str, ...]:
 
 
 __all__ = [
+    "DECLARED",
     "EXECUTED",
+    "LIVE",
     "RESULTS_SCHEMA",
     "RESULTS_SCHEMA_V1",
+    "RESULTS_SCHEMA_V2",
     "AttemptResult",
     "ExecutionResult",
     "RunResults",
     "ScenarioResult",
     "UNNAMED_TOOL",
+    "TARGET_KINDS",
     "TwinPair",
     "load_results",
 ]

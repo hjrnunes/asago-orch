@@ -19,6 +19,7 @@ from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.tool_results import (
     EXECUTED,
+    FAILED,
     ToolResult,
     ToolResults,
     model_attempt,
@@ -163,10 +164,12 @@ def read_side(tree: RunTree, scenario_id: str, tool: str) -> Side:
 
     Absent when the run has no such item. An item that did not execute (a
     capability gap, a failure, an item never reached) is present without a
-    receipt; its failure is the launcher's runtime failure when it recorded
-    one, else the record's reason. A run that started and did not
-    complete keeps its receipt and execution status, but no detector or judge
-    verdict and no violation class: its model attempt is ``failed``.
+    receipt. A failed item's failure is its result's reason, never blank and
+    the one the comparison gives; any other item's is the launcher's runtime
+    failure when it recorded one, else the record's reason. A run that started
+    and did not complete keeps its receipt and execution status, but no
+    detector or judge verdict and no violation class: its model attempt is
+    ``failed``. A completed run's model attempt is its normalized verdict.
     """
 
     return side_of(tree, tree.result(scenario_id, tool))
@@ -180,9 +183,14 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
     package_dir = result.directory
     document = result_receipt(result)
     if document is None or package_dir is None:
-        failure = (
-            _runtime_failure(package_dir) if package_dir is not None else None
-        ) or result.reason
+        if result.status == FAILED:
+            # The result's reason is never blank and follows the per-tool
+            # order, so the pairing and the comparison name the same reason.
+            failure = result.reason
+        else:
+            failure = (
+                _runtime_failure(package_dir) if package_dir is not None else None
+            ) or result.reason
         return Side(present=True, failure=failure)
     fields = result.fields or {}
     attempt = first_attempt(document)
@@ -197,9 +205,9 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
         has_receipt=True,
         execution_status=fields.get("execution_status"),
         failure=(
-            fields.get("incomplete_reason")
-            or _runtime_failure(package_dir)
-            or (None if completed else result.reason)
+            result.reason
+            if result.status == FAILED
+            else fields.get("incomplete_reason") or _runtime_failure(package_dir)
         ),
         package_digest=fields.get("package_digest"),
         claim_level=claim_level if isinstance(claim_level, str) else None,

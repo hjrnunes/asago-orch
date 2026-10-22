@@ -5,6 +5,12 @@ target. It starts at adapt or execute, reuses the earlier stages, and stops at
 execute: score never reads a twin run. A run reuses the execute output or later
 stages of a saved run only when both runs have the same target mode, so a safe
 run never inherits twin receipts and a twin run never inherits safe ones.
+
+A run also reuses a stage that read the target only from a run whose target
+was of the same kind: a declared target's discover profiles its declared
+files and a live target's scans the running agent, so neither output stands in
+for the other, even under one target id. A run reuses nothing of a run whose
+target was of a kind orch does not know.
 """
 
 from __future__ import annotations
@@ -14,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_orch.config import TARGET_FILE_KEYS, ConfigError, Stage
+from asago_orch.config import TARGET_FILE_KEYS, TARGET_KINDS, ConfigError, Stage
 from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
 from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
 from asago_orch.run.record import STAGE_FILENAME, RunRecordError, read_run
@@ -326,6 +332,55 @@ def check_reuse_use_case(
             f"cannot reuse run '{source_id}': its target is '{source_target}' and "
             f"this run's is '{run_target}'; its {copied[0]} output belongs to "
             "its target"
+        )
+
+
+def check_reuse_kind_known(*, source_kind: str | None, source: str) -> None:
+    """Raise when the source record names a target kind orch does not know.
+
+    ``source_kind`` is what :func:`~asago_orch.run.record.recorded_target_kind`
+    reads (None when the record names no target, ``live`` when it names no
+    kind). Any other value but one of :data:`~asago_orch.config.TARGET_KINDS`
+    is refused whatever the run copies. ``source`` names the source run in the
+    message: its run id, or its path when its record names none.
+    """
+
+    if source_kind is None or source_kind in TARGET_KINDS:
+        return
+    raise ConfigError(
+        f"cannot reuse run '{source}': its target kind is {source_kind!r}; "
+        f"known kinds are {', '.join(TARGET_KINDS)}"
+    )
+
+
+def check_reuse_target_kind(
+    *,
+    run_kind: str | None,
+    source_kind: str | None,
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
+) -> None:
+    """Raise when the source's kind is unknown or a copied reader had another.
+
+    ``run_kind`` is ``live`` or ``declared``; ``source_kind`` is what the
+    source record names, refused as :func:`check_reuse_kind_known` refuses it.
+    Otherwise a stage that read the target is copied only from a source of the
+    run's kind. ``reused`` and ``readers`` are as for
+    :func:`check_reuse_use_case`.
+    """
+
+    if source_id is None or source_kind is None:
+        return
+    check_reuse_kind_known(source_kind=source_kind, source=source_id)
+    if run_kind is None:
+        return
+    copied = [stage for stage in reused if stage in readers]
+    if copied and source_kind != run_kind:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': its target was {source_kind} and "
+            f"this run's is {run_kind}; its {copied[0]} output was made from "
+            f"the {source_kind} target"
         )
 
 

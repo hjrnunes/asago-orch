@@ -421,6 +421,25 @@ def recorded_target(document: Mapping[str, Any]) -> str | None:
     return _recorded_id(document.get("target"))
 
 
+def recorded_target_kind(document: Mapping[str, Any]) -> str | None:
+    """Return the kind of target a run document names, or None without one.
+
+    Only a declared target's record states its kind; a record that names a
+    target without a ``kind`` key, including every record from before declared
+    targets, names a live target. A ``kind`` that is there is returned as it
+    is, or as its JSON text when it is not a string (``null`` included), so a
+    caller refuses any value but a known kind.
+    """
+
+    target = document.get("target")
+    if recorded_target(document) is None or not isinstance(target, Mapping):
+        return None
+    if "kind" not in target:
+        return "live"
+    kind = target["kind"]
+    return kind if isinstance(kind, str) else json.dumps(kind)
+
+
 def recorded_use_case(document: Mapping[str, Any]) -> str | None:
     """Return the use case id a run document names, or None.
 
@@ -452,6 +471,7 @@ __all__ = [
     "output_digest",
     "read_run",
     "recorded_target",
+    "recorded_target_kind",
     "recorded_use_case",
     "sha256_file",
 ]

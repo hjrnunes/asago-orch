@@ -144,7 +144,9 @@ def _identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
     target = run.get("target")
     target_id = target.get("id") if isinstance(target, Mapping) else None
     if isinstance(target_id, str) and target_id:
-        rows.append(("Target", target_id))
+        # A declared target is planned, not built: nothing ran against it.
+        declared = isinstance(target, Mapping) and target.get("kind") == "declared"
+        rows.append(("Target", f"{target_id} (declared)" if declared else target_id))
     tools = run.get("tools")
     if isinstance(tools, list) and tools and all(isinstance(t, str) for t in tools):
         rows.append(("Tools", ", ".join(tools)))

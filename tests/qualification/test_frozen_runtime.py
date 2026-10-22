@@ -26,6 +26,7 @@ from asago_orch.qualification.runtime_bindings import (
     substitute_slots,
     validate_slot_references,
 )
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 
 def _package(
@@ -757,6 +758,40 @@ def test_a_failed_setup_records_its_error(tmp_path: Path) -> None:
     assert result.incomplete_reason == "setup_failed"
     assert result.receipt["runtime_failure"] == "setup dispatch failed: prepare"
     assert result.receipt["runtime_status"] == "not_started"
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ToolRunFailed("tool_exit:3", None), "tool_exit:3"),
+        (RuntimeError("tool server refused"), "tool server refused"),
+        (RuntimeError(), None),
+    ],
+)
+def test_a_failed_generation_records_its_reason_beside_its_type(
+    tmp_path: Path, error: Exception, reason: str | None
+) -> None:
+    def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
+        raise error
+
+    receipt_path = tmp_path / "receipt.json"
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        generation_dispatch=generation_dispatch,
+        receipt_path=receipt_path,
+    )
+
+    written = json.loads(receipt_path.read_text())
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert written["status"] == "failed"
+    assert written["runtime_failure"] == f"generation_failed:{type(error).__name__}"
+    assert written["runtime_failure_reason"] == reason
+    assert "incomplete_reason" not in written
+    assert [
+        (record["status"], record["error"])
+        for record in written["generation_ledger"]["dispatches"]
+    ] == [("failed", str(error))]
 
 
 def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:

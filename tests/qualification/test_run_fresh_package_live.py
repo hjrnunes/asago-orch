@@ -612,6 +612,52 @@ def test_preflight_file_check_rejects_an_unusable_runtime(
         fresh._check_files(fresh._pre_service_request(args, model=_MODEL))
 
 
+def _check_files_with_gateway_config(tmp_path: Path, text: str) -> Path:
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        gateway_port=18021,
+        target_port=18088,
+    )
+    config_path = (tmp_path / "target-root" / "ogx-config.yaml").resolve()
+    config_path.write_text(text, encoding="utf-8")
+    fresh._check_files(fresh._pre_service_request(args, model=_MODEL))
+    return config_path
+
+
+def test_preflight_file_check_reports_where_the_gateway_config_is_not_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    config_path = (tmp_path / "target-root" / "ogx-config.yaml").resolve()
+
+    with pytest.raises(ValueError) as error:
+        _check_files_with_gateway_config(
+            tmp_path, "server:\n  port: 8321\nconnectors: [klarna-safe\n"
+        )
+
+    assert str(error.value) == (
+        f"target gateway configuration {config_path} is not valid YAML: "
+        "line 4, column 1: expected ',' or ']', but got '<stream end>' "
+        "(while parsing a flow sequence)"
+    )
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__
+
+
+def test_preflight_file_check_keeps_other_gateway_config_failures_generic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+
+    with pytest.raises(ValueError) as error:
+        _check_files_with_gateway_config(
+            tmp_path, "server:\n  port: 8321\nconnectors: secret-value\n"
+        )
+
+    assert str(error.value) == ("target gateway configuration is unreadable or invalid")
+
+
 def test_a_supplied_package_digest_pin_is_verified_before_execution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
