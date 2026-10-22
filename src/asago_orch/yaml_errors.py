@@ -14,6 +14,14 @@ from __future__ import annotations
 import yaml
 
 
+class InvalidYAMLError(ValueError):
+    """A file is not valid YAML; the message names it and the parser's detail.
+
+    A caller that redacts its other errors may pass this message through: it
+    carries the file path and what ``yaml_error_detail`` reports, nothing more.
+    """
+
+
 def _one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -38,4 +46,4 @@ def yaml_error_detail(exc: yaml.YAMLError) -> str:
     return f"line {mark.line + 1}, column {mark.column + 1}: {detail}"
 
 
-__all__ = ["yaml_error_detail"]
+__all__ = ["InvalidYAMLError", "yaml_error_detail"]

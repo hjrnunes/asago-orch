@@ -31,6 +31,7 @@ from asago_orch.qualification.safe_lifecycle import (
     verify_persisted_identity,
 )
 from asago_orch.safe_ports import boundary_ports
+from asago_orch.yaml_errors import InvalidYAMLError
 
 # The shipped ``safe_gateway_port`` and ``gateway_config_name``.
 SAFE_GATEWAY_PORT = 8321
@@ -271,7 +272,7 @@ def test_a_gateway_config_that_is_not_yaml_names_the_file_and_problem(
     source = tmp_path / "ogx-config.yaml"
     source.write_text("version: 2\nconnectors: [klarna-safe\n", encoding="utf-8")
 
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(InvalidYAMLError) as error:
         render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
 
     assert str(error.value) == (
