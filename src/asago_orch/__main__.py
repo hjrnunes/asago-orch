@@ -837,6 +837,14 @@ def _resolve_reuse_for_mode(
             if not reuses_adapt:
                 _check_twin_tools(config, tools)
         reuse_path, reused_from = _resolve_reuse(args)
+        source = read_run(reuse_path) if reuse_path is not None else None
+        if source is not None:
+            # A source of an unknown kind is refused before any check that
+            # reads it, with a run id or not.
+            check_reuse_kind_known(
+                source_kind=recorded_target_kind(source),
+                source=reused_from or str(reuse_path),
+            )
         if reuses_adapt and not flags:
             recorded = (
                 _reused_adapt_tools(config, reuse_path, reused_from)
@@ -849,8 +857,7 @@ def _resolve_reuse_for_mode(
                 tools, left_out = _select_tools(config, use_case, ())
         if mode == TWIN and reuses_adapt:
             _check_twin_tools(config, tools, reuse_path, reused_from)
-        if reuse_path is not None:
-            source = read_run(reuse_path)
+        if reuse_path is not None and source is not None:
             reused = _reused_stage_ids(stage_ids, args.from_stage)
             source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
             # A stage reads the target if this run's configuration or the
@@ -867,14 +874,9 @@ def _resolve_reuse_for_mode(
                 reused=reused,
                 readers=readers,
             )
-            # Every source of an unknown kind is refused, with a run id or not.
-            source_kind = recorded_target_kind(source)
-            check_reuse_kind_known(
-                source_kind=source_kind, source=reused_from or str(reuse_path)
-            )
             check_reuse_target_kind(
                 run_kind=use_case.target.kind if use_case else None,
-                source_kind=source_kind,
+                source_kind=recorded_target_kind(source),
                 source_id=reused_from,
                 reused=reused,
                 readers=readers,
