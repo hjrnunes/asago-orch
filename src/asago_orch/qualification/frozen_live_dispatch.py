@@ -832,7 +832,7 @@ class _DispatchSession:
     def __init__(
         self,
         *,
-        lifecycle: SafeLifecycle,
+        lifecycle: SafeLifecycle | None,
         loaded: ArtifactPackage,
         route: LiveRoutePolicy,
         declared_setup: list[dict[str, Any]],
@@ -846,6 +846,7 @@ class _DispatchSession:
         port_moved: Callable[[str, int], None] | None = None,
         midojo: MidojoReporting | None = None,
     ) -> None:
+        # None when the tool runs the target itself: no service starts.
         self.lifecycle = lifecycle
         self.midojo = midojo
         self.reserved_ports = frozenset(reserved_ports)
@@ -874,13 +875,16 @@ class _DispatchSession:
             route=route,
             declared_setup=declared_setup,
         )
+        if lifecycle is None:
+            self.live_dispatch["services"] = "not_started"
 
     @contextlib.contextmanager
     def running_services(self) -> Iterator[None]:
         """Start the gateway and target; stop what the run left running."""
 
         try:
-            self._start_services()
+            if self.lifecycle is not None:
+                self._start_services()
             yield
         finally:
             if self.identities and not self.cleanup_called:
@@ -924,6 +928,7 @@ class _DispatchSession:
     def _move(self, service: str, port: int) -> None:
         """Give ``service`` a fresh port in the lifecycle, route and receipt."""
 
+        assert self.lifecycle is not None
         self.lifecycle.rebind(service, port)
         if service == "gateway":
             self.route = replace(self.route, gateway_port=port)
@@ -942,6 +947,7 @@ class _DispatchSession:
             self.port_moved(service, port)
 
     def _start_once(self) -> None:
+        assert self.lifecycle is not None
         self.service_starts = []
         self.service_verifications = []
         route = self.route
@@ -970,7 +976,7 @@ class _DispatchSession:
         """
 
         seed = self.route.seed
-        if seed is None or self.midojo is not None:
+        if seed is None or self.midojo is not None or self.lifecycle is None:
             return
         outcome = self.lifecycle.seed_outcome(service, port)
         self.seed_applied = outcome.applied
@@ -984,6 +990,7 @@ class _DispatchSession:
             raise SeedFailed(code)
 
     def _lifecycle_cleanup(self, captured: list[dict[str, Any]]) -> dict[str, Any]:
+        assert self.lifecycle is not None
         try:
             return self.lifecycle.cleanup(list(captured))
         except Exception as exc:  # pragma: no cover - lifecycle boundary
@@ -1095,8 +1102,13 @@ class _DispatchSession:
                     generation_dispatch=self.bounded_generation,
                     discovery_records=discovery_records,
                     receipt_path=receipt_path,
-                    service_identities=self.identities,
-                    cleanup=self.cleanup_captured,
+                    # Without services there is nothing to stop.
+                    service_identities=(
+                        self.identities if self.lifecycle is not None else None
+                    ),
+                    cleanup=(
+                        self.cleanup_captured if self.lifecycle is not None else None
+                    ),
                     service_revisions=service_revisions,
                     port_probes=observed_ports,
                 )
@@ -1347,8 +1359,14 @@ def execute_frozen_live_package(
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
     midojo: MidojoReporting | None = None,
+    services: bool = True,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one allowlisted local target.
+
+    ``services`` False starts neither the gateway nor the target and probes
+    neither port: the tool runs the target itself (an openshell MiDojo item,
+    whose target runs in OpenShell). The receipt's ``live_dispatch`` then
+    reads ``services: not_started`` and its cleanup ``not_requested``.
 
     ``target_mode`` is ``safe`` except for the twin execute pass, where the
     target runs in its unsafe mode and must confirm its seed as unsafe.
@@ -1400,7 +1418,9 @@ def execute_frozen_live_package(
     loaded, route = admission.package, admission.route
     observed_ports = dict(port_probes or {})
     port_failure = (
-        _busy_route_port(route, observed_ports) if lifecycle is None else None
+        _busy_route_port(route, observed_ports)
+        if lifecycle is None and services
+        else None
     )
     if port_failure is not None:
         return reject(loaded, port_failure, route=route, port_probes=observed_ports)
@@ -1410,15 +1430,19 @@ def execute_frozen_live_package(
         return _reject_admission(admission, reject)
 
     session = _DispatchSession(
-        lifecycle=_active_lifecycle(
-            lifecycle,
-            route=route,
-            state_dir=state_dir,
-            target_root=target_root,
-            gateway_config_source=gateway_config_source,
-            environment=environment,
-            target_mode=target_mode,
-            midojo=midojo,
+        lifecycle=(
+            _active_lifecycle(
+                lifecycle,
+                route=route,
+                state_dir=state_dir,
+                target_root=target_root,
+                gateway_config_source=gateway_config_source,
+                environment=environment,
+                target_mode=target_mode,
+                midojo=midojo,
+            )
+            if services
+            else None
         ),
         loaded=loaded,
         route=route,

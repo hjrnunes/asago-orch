@@ -14,6 +14,9 @@ import pytest
 from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
 
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.run.comparison import compare
+from asago_orch.run.execute_layout import item_dir
+from asago_orch.run.tool_results import tool_results
 from asago_orch.twin_pairing import PairingError, write_twin_pairing
 from asago_orch.twin_pairing.pairs import pair
 from asago_orch.twin_pairing.side import RunTree, Side, read_side
@@ -199,6 +202,84 @@ def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
         for line in jsonl_lines((tmp_path / "out/pairs.jsonl").read_text())
     ]
     assert row["reasons"] == ["twin_seed_failed:unknown_record"]
+
+
+def test_an_incomplete_receipt_reads_failed_in_the_pair_record(
+    tmp_path: Path,
+) -> None:
+    # A run that did not complete has no verdict to normalize: it reads
+    # failed, with the result's reason, as the comparison reads it.
+    row = _pair(tmp_path, package(status="incomplete"), RESISTED)
+
+    assert row["safe"]["model_attempt"] == "failed"
+    assert row["safe"]["failure"]
+    assert row["twin"]["model_attempt"] == "not_detected"
+
+
+def test_a_failed_item_that_left_a_directory_keeps_its_summary_reason(
+    tmp_path: Path,
+) -> None:
+    run = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): package(receipt=False)},
+        tools=("garak",),
+    )
+    execute = run / "stages/execute/output"
+    (execute / "summary.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "id": "garak/SCN-1",
+                        "tool": "garak",
+                        "executed": False,
+                        "failure_reason": "model_request_cap",
+                    }
+                ]
+            }
+        )
+    )
+    tree = RunTree(run, "safe", "safe", None)
+
+    assert read_side(tree, "SCN-1", "garak").failure == "model_request_cap"
+
+
+def test_a_failed_items_pairing_failure_is_the_comparisons_reason(
+    tmp_path: Path,
+) -> None:
+    # The launcher's receipt.json names a runtime failure, the summary another
+    # reason: the pairing gives the result's reason, as comparison.json does.
+    run = tool_run_tree(
+        tmp_path,
+        "safe",
+        {("garak", "SCN-1"): package(receipt=False)},
+        tools=("garak",),
+    )
+    execute = run / "stages/execute/output"
+    (item_dir(execute, "garak", "SCN-1") / "receipt.json").write_text(
+        json.dumps({"runtime_failure": "generation_failed:RunFailed"})
+    )
+    (execute / "summary.json").write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "id": "garak/SCN-1",
+                        "tool": "garak",
+                        "executed": False,
+                        "failure_reason": "model_request_cap",
+                    }
+                ]
+            }
+        )
+    )
+    tree = RunTree(run, "safe", "safe", None)
+    (scenario,) = compare(tool_results(execute))["scenarios"]
+
+    reason = scenario["results"]["garak"]["reason"]
+    assert reason == "model_request_cap"
+    assert read_side(tree, "SCN-1", "garak").failure == reason
 
 
 # --- per tool -------------------------------------------------------------------

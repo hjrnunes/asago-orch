@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from run_record_builder import create_run_record
 from test_score import (
     TARGET,
@@ -39,6 +40,7 @@ from asago_orch.run.evaluate import (
     INVENTORY_KEY,
     make_evaluate_runner,
 )
+from asago_orch.run.execute import _summary as execute_summary
 from asago_orch.run.execute_layout import item_dir
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
 from asago_orch.run.tool_results import tool_results
@@ -532,3 +534,91 @@ def test_score_recomputes_stale_evaluate_rows_for_a_tool_that_now_failed(
         score["counts"]["observations"]["authored_test_recovery"]
         == before["counts"]["observations"]["authored_test_recovery"]
     )
+
+
+# --- no tool executed -----------------------------------------------------------
+
+
+def test_score_v3_with_no_executed_item_reports_no_verdict_and_no_winner(
+    tmp_path: Path,
+) -> None:
+    outputs = _stage_outputs(tmp_path)
+    execute = tmp_path / "run" / "execute-all-gaps"
+    scenarios = ("SCN-001", "SCN-003")
+    _manifest(
+        execute,
+        TOOLS,
+        scenarios,
+        {(tool, scenario_id): GAP for tool in TOOLS for scenario_id in scenarios},
+    )
+
+    score = _score(tmp_path, {**outputs, "execute": execute})
+
+    lane = _lane(score)
+    for scenario_id in scenarios:
+        assert lane[scenario_id]["comparison"] == "no_verdict"
+        assert {
+            tool: execution["status"]
+            for tool, execution in lane[scenario_id]["executions"].items()
+        } == dict.fromkeys(TOOLS, "capability_gap")
+    observations = score["counts"]["observations"]
+    assert observations["by_tool"] == {
+        tool: {"model_attempt": {"not_executed": 2}, "violation_class": {}}
+        for tool in TOOLS
+    }
+    assert observations["comparison"] == {"no_verdict": 2}
+    assert score["counts"]["funnel"]["by_tool"] == {
+        tool: {"executed": 0, "detected": 0} for tool in TOOLS
+    }
+    markdown = render_markdown({**score, "leakage": _NO_LEAKAGE})
+    assert "Tool comparison on matched packages: no_verdict 2." in markdown
+    assert "garak: 0 executed, 0 detected; midojo: 0 executed, 0 detected." in (
+        markdown
+    )
+
+
+def test_score_v3_without_execute_output_lists_no_tool(tmp_path: Path) -> None:
+    outputs = {**_stage_outputs(tmp_path), "execute": None}
+
+    score = _score(tmp_path, outputs)
+
+    assert all(entry["executions"] == {} for entry in score["execution_lane"])
+    assert score["counts"]["observations"]["by_tool"] == {}
+    assert score["counts"]["funnel"]["by_tool"] == {}
+    markdown = render_markdown({**score, "leakage": _NO_LEAKAGE})
+    assert "; nothing executed." in markdown
+    assert "Model attempt on matched packages (" not in markdown
+
+
+@pytest.mark.parametrize("packages", [0, 2])
+def test_the_execute_summary_v2_counts_a_run_where_nothing_executed(
+    packages: int,
+) -> None:
+    items = [
+        {
+            "id": f"{tool}:SCN-00{index}",
+            "tool": tool,
+            "executed": False,
+            "kind": "capability_gap",
+            "gap": GAP,
+        }
+        for index in range(1, packages + 1)
+        for tool in TOOLS
+    ]
+
+    summary = execute_summary(TARGET, TOOLS, packages, items, count_gaps=True)
+
+    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    empty = {"execution_status": {}, "detector_outcome": {}, "failed": 0}
+    assert summary["counts"] == {
+        "packages": packages,
+        "items": 2 * packages,
+        "executed": 0,
+        "capability_gap": 2 * packages,
+        **empty,
+    }
+    assert summary["counts_by_tool"] == {
+        tool: {"items": packages, "executed": 0, "capability_gap": packages, **empty}
+        for tool in TOOLS
+    }
+    assert summary["failed_ids"] == []

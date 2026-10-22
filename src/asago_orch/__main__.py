@@ -10,6 +10,8 @@ from pathlib import Path
 from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import (
+    DECLARED,
+    TOOL_RUNTIMES,
     ConfigError,
     ProjectsConfig,
     TargetBundle,
@@ -21,11 +23,15 @@ from asago_orch.qualification.tool_entry import UnknownTool, safe_target_only
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
-from asago_orch.run.adapt import make_adapt_runner
+from asago_orch.run.adapt import make_adapt_runner, select_run_tools
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
-from asago_orch.run.record import recorded_target, recorded_use_case
+from asago_orch.run.record import (
+    recorded_target,
+    recorded_target_kind,
+    recorded_use_case,
+)
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
 from asago_orch.run.stage_runner import StageRunner
@@ -40,7 +46,9 @@ from asago_orch.run.status import (
     run_exit_code,
 )
 from asago_orch.run.target_mode_policy import (
+    check_reuse_kind_known,
     check_reuse_source,
+    check_reuse_target_kind,
     check_reuse_use_case,
     check_twin_range,
     check_twin_tools,
@@ -128,7 +136,12 @@ def _add_use_case_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
+def _add_tool_flag(parser: argparse.ArgumentParser, *, reuse: bool = False) -> None:
+    fallback = (
+        "the tools of the adapt stage it reuses, else default_tools"
+        if reuse
+        else "default_tools"
+    )
     parser.add_argument(
         "--tool",
         action="append",
@@ -138,7 +151,7 @@ def _add_tool_flag(parser: argparse.ArgumentParser) -> None:
         help=(
             "Run the tool with this id (a tool in projects.yaml that has an "
             "adapter). Repeat the flag for several tools. Without it, the "
-            "run uses default_tools."
+            f"run uses {fallback}."
         ),
     )
 
@@ -154,6 +167,20 @@ def _add_scenario_flag(parser: argparse.ArgumentParser) -> None:
             "Run only the author package with this scenario id in adapt, "
             "execute and score. Repeat the flag for several scenarios. "
             "Without it, every package runs."
+        ),
+    )
+
+
+def _add_midojo_runtime_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--midojo-runtime",
+        choices=TOOL_RUNTIMES,
+        default=None,
+        help=(
+            "Where MiDojo items run the target, overriding tools.midojo.runtime: "
+            "unmanaged (orch starts the target and the gateway) or openshell "
+            "(MiDojo runs the target in the pinned sandbox image under "
+            "OpenShell; execute runs the OpenShell preflight first)."
         ),
     )
 
@@ -213,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_tool_flag(plan)
     _add_scenario_flag(plan)
     _add_profile_override_flag(plan)
+    _add_midojo_runtime_flag(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
@@ -239,9 +267,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Copy and verify stages before --from from an existing run.",
     )
     _add_stage_arg_flag(run)
-    _add_tool_flag(run)
+    _add_tool_flag(run, reuse=True)
     _add_scenario_flag(run)
     _add_profile_override_flag(run)
+    _add_midojo_runtime_flag(run)
     run.add_argument(
         "--target-mode",
         choices=TARGET_MODES,
@@ -419,7 +448,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _load(args: argparse.Namespace) -> ProjectsConfig:
     try:
-        return load_config(args.config, os.environ)
+        config = load_config(args.config, os.environ)
+        runtime = getattr(args, "midojo_runtime", None)
+        if runtime is not None:
+            config = config.with_tool_runtime("midojo", runtime)
+        return config
     except ConfigError as exc:
         raise SystemExit(f"configuration error: {exc}") from exc
 
@@ -456,6 +489,7 @@ def _new_run(
     persist: bool = True,
     tools: Sequence[str] = (),
     target_mode: str = SAFE,
+    notes: Sequence[str] = (),
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -466,7 +500,10 @@ def _new_run(
             stage_ids=[s.id for s in config.stages],
             run_id=args.run_id,
             reused_from=reused_from,
-            notes=["plan only"] if getattr(args, "dry_run", False) else [],
+            notes=[
+                *(["plan only"] if getattr(args, "dry_run", False) else []),
+                *notes,
+            ],
             target=_target_document(use_case),
             use_case=_use_case_document(use_case),
             persist=persist,
@@ -478,12 +515,32 @@ def _new_run(
 
 
 def _selected_tools(
-    args: argparse.Namespace, config: ProjectsConfig
-) -> tuple[str, ...]:
+    args: argparse.Namespace, config: ProjectsConfig, use_case: UseCase | None
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the run's tools and a note for each default tool left out.
+
+    A declared target's run leaves out a default tool it cannot compile for,
+    and refuses one named with ``--tool``.
+    """
+
+    flags = getattr(args, "tools", None) or ()
     try:
-        return config.select_tools(getattr(args, "tools", None) or ())
+        return _select_tools(config, use_case, flags)
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
+
+
+def _select_tools(
+    config: ProjectsConfig, use_case: UseCase | None, flags: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return ``flags``, else the default tools, and the left-out notes.
+
+    Raise :class:`ConfigError` on a refusal; see :func:`_selected_tools`.
+    """
+
+    if not config.has_stage("adapt"):
+        return config.select_tools(flags), ()
+    return select_run_tools(config, use_case, flags)
 
 
 def default_registry(
@@ -548,12 +605,15 @@ def command_plan(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools = _selected_tools(args, config)
+    tools, left_out = _selected_tools(args, config, use_case)
     scenarios = tuple(args.scenarios or ())
-    run = _new_run(config, args, use_case=use_case, persist=False, tools=tools)
+    run = _new_run(
+        config, args, use_case=use_case, persist=False, tools=tools, notes=left_out
+    )
     print(f"run:  {run.run_id}")
     print(f"path: {run.path}")
-    _print_tools(run)
+    _print_target(run)
+    _print_tools(run, left_out)
 
     runner = RunRunner(
         config,
@@ -622,13 +682,18 @@ def command_run(args: argparse.Namespace) -> int:
     config = _load(args)
     use_case = _use_case(config, args.use_case_id)
     extra_argv = _extra_argv(args, config)
-    tools = _selected_tools(args, config)
+    # Only the flags here: without them, the selection waits for --reuse.
+    flags = (
+        _selected_tools(args, config, use_case)[0]
+        if getattr(args, "tools", None)
+        else ()
+    )
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
     mode = args.target_mode
-    reuse_path, reused_from = _resolve_reuse_for_mode(
-        args, config, mode, use_case, extra_argv=extra_argv, tools=tools
+    reuse_path, reused_from, tools, left_out = _resolve_reuse_for_mode(
+        args, config, mode, use_case, extra_argv=extra_argv, flags=flags
     )
     stage_coverage = None
     if args.coverage and not args.dry_run:
@@ -640,6 +705,7 @@ def command_run(args: argparse.Namespace) -> int:
         use_case=use_case,
         tools=tools,
         target_mode=mode,
+        notes=left_out,
     )
     if stage_coverage is not None:
         run.notes.append(
@@ -685,7 +751,7 @@ def command_run(args: argparse.Namespace) -> int:
 
     if not args.dry_run:
         _record_run_report(run)
-    _print_run_result(result)
+    _print_run_result(result, left_out)
     for message in run.warnings:
         print(f"warning: {message}")
     return run_exit_code(result)
@@ -744,13 +810,26 @@ def _resolve_reuse_for_mode(
     use_case: UseCase | None,
     *,
     extra_argv: Mapping[str, Sequence[str]],
-    tools: Sequence[str],
-) -> tuple[Path | None, str | None]:
-    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal."""
+    flags: Sequence[str],
+) -> tuple[Path | None, str | None, tuple[str, ...], tuple[str, ...]]:
+    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal.
+
+    Return the reuse source, its run id, the run's tool selection, and a note
+    for each default tool left out. The selection is the ``--tool`` flags
+    (already checked by :func:`_selected_tools`); without them, the tools the
+    reused adapt record names when the run reuses adapt (no notes: the record
+    is what adapt compiled), else the default selection
+    (:func:`select_run_tools`), which may leave tools out. A run that reuses
+    adapt needs the default selection only when the record names no tools.
+    """
 
     stage_ids = [stage.id for stage in config.stages]
+    left_out: tuple[str, ...] = ()
     try:
         reuses_adapt = "adapt" in _reused_stage_ids(stage_ids, args.from_stage)
+        tools = tuple(flags)
+        if not tools and not reuses_adapt:
+            tools, left_out = _select_tools(config, use_case, ())
         if mode == TWIN:
             args.to_stage = check_twin_range(
                 stage_ids, args.from_stage, args.to_stage, args.reuse
@@ -758,12 +837,34 @@ def _resolve_reuse_for_mode(
             if not reuses_adapt:
                 _check_twin_tools(config, tools)
         reuse_path, reused_from = _resolve_reuse(args)
+        source = read_run(reuse_path) if reuse_path is not None else None
+        if source is not None:
+            # A source of an unknown kind is refused before any check that
+            # reads it, with a run id or not.
+            check_reuse_kind_known(
+                source_kind=recorded_target_kind(source),
+                source=reused_from or str(reuse_path),
+            )
+        if reuses_adapt and not flags:
+            recorded = (
+                _reused_adapt_tools(config, reuse_path, reused_from)
+                if reuse_path is not None
+                else None
+            )
+            if recorded:
+                tools = recorded
+            else:
+                tools, left_out = _select_tools(config, use_case, ())
         if mode == TWIN and reuses_adapt:
             _check_twin_tools(config, tools, reuse_path, reused_from)
-        if reuse_path is not None:
-            source = read_run(reuse_path)
+        if reuse_path is not None and source is not None:
             reused = _reused_stage_ids(stage_ids, args.from_stage)
             source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+            # A stage reads the target if this run's configuration or the
+            # source run's record says so, or the record cannot rule it out.
+            readers = target_readers(
+                config.stages, extra_argv, tools
+            ) | recorded_target_readers(source_root, source, reused)
             check_reuse_use_case(
                 run_use_case=use_case.key if use_case else None,
                 run_target=use_case.target.key if use_case else None,
@@ -771,10 +872,14 @@ def _resolve_reuse_for_mode(
                 source_target=recorded_target(source),
                 source_id=reused_from,
                 reused=reused,
-                # A stage reads the target if this run's configuration or the
-                # source run's record says so, or the record cannot rule it out.
-                readers=target_readers(config.stages, extra_argv, tools)
-                | recorded_target_readers(source_root, source, reused),
+                readers=readers,
+            )
+            check_reuse_target_kind(
+                run_kind=use_case.target.kind if use_case else None,
+                source_kind=recorded_target_kind(source),
+                source_id=reused_from,
+                reused=reused,
+                readers=readers,
             )
             check_reuse_source(
                 stage_ids,
@@ -785,7 +890,30 @@ def _resolve_reuse_for_mode(
             )
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
-    return reuse_path, reused_from
+    return reuse_path, reused_from, tools, left_out
+
+
+def _reused_adapt_tools(
+    config, reuse_path: Path, reused_from: str | None
+) -> tuple[str, ...] | None:
+    """Return the tools a reused adapt record names, in its order, or None.
+
+    Execute runs the tools adapt compiled for, so a run that reuses adapt
+    without ``--tool`` selects them. A record that names no tools, or cannot
+    be read, returns None; one that names a
+    tool without an adapter in this configuration is refused.
+    """
+
+    source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+    recorded = recorded_adapt_tools(source_root)
+    if not recorded:
+        return None
+    try:
+        return config.select_tools(recorded)
+    except ConfigError as exc:
+        raise ConfigError(
+            f"cannot reuse the adapt output of run '{reused_from}': {exc}"
+        ) from exc
 
 
 def _check_twin_tools(
@@ -895,15 +1023,26 @@ def _tool_count_lines(items: Sequence[Mapping[str, object]]) -> list[str]:
     ]
 
 
-def _print_tools(run: RunRecord) -> None:
+def _print_target(run: RunRecord) -> None:
+    """Print the target line of a run whose target is declared."""
+
+    target = run.target or {}
+    if target.get("kind") == DECLARED:
+        print(f"target: {target.get('id')} (declared: never started, nothing executes)")
+
+
+def _print_tools(run: RunRecord, left_out: Sequence[str] = ()) -> None:
     if run.tools:
         print(f"tools: {', '.join(run.tools)}")
+    for note in left_out:
+        print(f"note: {note}")
 
 
-def _print_run_result(result) -> None:
+def _print_run_result(result, left_out: Sequence[str] = ()) -> None:
     print(f"run:  {result.ledger.run_id}")
     print(f"path: {result.ledger.path}")
-    _print_tools(result.ledger)
+    _print_target(result.ledger)
+    _print_tools(result.ledger, left_out)
     document = read_run(result.ledger.path)
     for stage_id, status in document["stages"].items():
         record = result.ledger.stage(stage_id)
@@ -1066,9 +1205,19 @@ def _use_case(config: ProjectsConfig, use_case_id: str | None) -> UseCase | None
 
 
 def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
+    """Return the run's target record.
+
+    A declared target's record also states its kind, and that discover's
+    profile was declared (built from the target's tools list), not scanned
+    from a running agent; a live target's record keeps its earlier shape.
+    """
+
     if use_case is None:
         return None
-    return _input_document(use_case.target.key, use_case.target.root, use_case)
+    document = _input_document(use_case.target.key, use_case.target.root, use_case)
+    if use_case.target.is_declared:
+        document.update(kind=DECLARED, profile=DECLARED)
+    return document
 
 
 def _use_case_document(use_case: UseCase | None) -> dict[str, object] | None:

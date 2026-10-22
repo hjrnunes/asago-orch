@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from asago_orch.config import (
+    DECLARED_TARGET,
     ConfigError,
     ProjectsConfig,
     Stage,
@@ -72,6 +73,8 @@ REUSED_OUTPUT_KIND = "reused_output"
 REUSED_OUTPUT_DIRNAME = "reused-output"
 FINALIZE_LOG = "finalize.log"
 NO_GOLD_SET = "no_gold_set"
+_EXECUTE = "execute"
+_SCORE = "score"
 
 
 def _tail(path: Path, limit: int = 20) -> list[str]:
@@ -437,50 +440,81 @@ class RunRunner:
         from_stage: str | None = None,
         to_stage: str | None = None,
     ) -> tuple[Stage, ...]:
-        """Return the inclusive configured stage range."""
+        """Return the inclusive configured stage range, less unplanned stages.
 
-        if not self._score_lacks_gold_set():
+        A range that names a stage the use case does not support, or that
+        reaches score without a gold set, is refused. The default range ends
+        before an unplanned score, and execute, when unplanned, is left out of
+        any range that spans it.
+        """
+
+        unplanned = self.not_planned_stages()
+        if not unplanned:
             return select_stage_range(
                 self.config, from_stage=from_stage, to_stage=to_stage
             )
 
-        assert self.use_case is not None
-        if from_stage == "score" or to_stage == "score":
-            raise ConfigError(
-                f"use case '{self.use_case.key}' has no gold set; "
-                "the score stage cannot be selected"
-            )
+        for name in (from_stage, to_stage):
+            if name in unplanned:
+                raise ConfigError(self._not_planned_detail(name, unplanned[name]))
 
         selected_to = to_stage
-        if selected_to is None:
+        if selected_to is None and _SCORE in unplanned:
             score_index = next(
                 index
                 for index, stage in enumerate(self.config.stages)
-                if stage.id == "score"
+                if stage.id == _SCORE
             )
             selected_to = self.config.stages[score_index - 1].id
 
         stages = select_stage_range(
             self.config, from_stage=from_stage, to_stage=selected_to
         )
-        if any(stage.id == "score" for stage in stages):
-            raise ConfigError(
+        if _SCORE in unplanned and any(stage.id == _SCORE for stage in stages):
+            raise ConfigError(self._not_planned_detail(_SCORE, unplanned[_SCORE]))
+        return tuple(stage for stage in stages if stage.id not in unplanned)
+
+    def not_planned_stages(self) -> dict[str, str]:
+        """Return each configured stage the use case does not support, and why.
+
+        Score is opt-in: only a gold-set mapping entry for the use case
+        enables it. A declared target is never started, so neither execute
+        nor score runs for it.
+        """
+
+        if self.use_case is None:
+            return {}
+        declared = self.use_case.target.is_declared
+        reasons: dict[str, str] = {}
+        if declared and self.config.has_stage(_EXECUTE):
+            reasons[_EXECUTE] = DECLARED_TARGET
+        if self.config.has_stage(_SCORE):
+            if not self.config.has_gold_set(self.use_case.key):
+                reasons[_SCORE] = NO_GOLD_SET
+            elif declared:
+                reasons[_SCORE] = DECLARED_TARGET
+        return reasons
+
+    def _not_planned_detail(self, stage_id: str, reason: str) -> str:
+        assert self.use_case is not None
+        if reason == NO_GOLD_SET:
+            return (
                 f"use case '{self.use_case.key}' has no gold set; "
-                "the score stage cannot be selected"
+                f"the {stage_id} stage cannot be selected"
             )
-        return stages
+        return (
+            f"use case '{self.use_case.key}' has declared target "
+            f"'{self.use_case.target.key}', which is never started; "
+            f"the {stage_id} stage cannot be selected ({reason})"
+        )
 
-    def _score_lacks_gold_set(self) -> bool:
-        if self.use_case is None or not self.config.has_stage("score"):
-            return False
-        # Score is opt-in: only a mapping entry for this use case enables it.
-        return not self.config.has_gold_set(self.use_case.key)
+    def _record_not_planned(self) -> None:
+        """Keep the unsupported stages and the recovery observation explicit."""
 
-    def _record_score_not_planned(self) -> None:
-        """Keep the unsupported score stage and recovery observation explicit."""
-
-        self.ledger.observations.authored_test_recovery = {"status": NO_GOLD_SET}
-        self.ledger.mark_not_planned("score", NO_GOLD_SET)
+        for stage_id, reason in self.not_planned_stages().items():
+            if stage_id == _SCORE:
+                self.ledger.observations.authored_test_recovery = {"status": reason}
+            self.ledger.mark_not_planned(stage_id, reason)
 
     def plan(
         self,
@@ -491,8 +525,7 @@ class RunRunner:
         """Resolve the selected commands without starting any stage."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
-        if self._score_lacks_gold_set():
-            self._record_score_not_planned()
+        self._record_not_planned()
         input_dirs: dict[str, Path] = {}
         planned: list[StageOutcome] = []
         for stage in stages:
@@ -544,8 +577,7 @@ class RunRunner:
         """Execute the selected inclusive pipeline range."""
 
         stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
-        if self._score_lacks_gold_set():
-            self._record_score_not_planned()
+        self._record_not_planned()
         if (
             not self.dry_run
             and from_stage is not None
@@ -595,10 +627,9 @@ class RunRunner:
             progress.failed or progress.blocked or progress.partial
         ):
             self.ledger.notes.append("dry run: nothing executed")
-        if self._score_lacks_gold_set():
-            # Evaluate replaces the observation set with its gold-free result.
-            # Restore the recovery status owned by the unsupported score stage.
-            self._record_score_not_planned()
+        # Evaluate replaces the observation set with its gold-free result.
+        # Restore the recovery status owned by an unsupported score stage.
+        self._record_not_planned()
         self.ledger.finish(
             run_outcome(
                 failed=bool(progress.failed),
@@ -766,6 +797,10 @@ class RunRunner:
         absent: set[str] = set()
         copied: list[str] = []
         for stage in stages[:boundary]:
+            if self.ledger.stage(stage.id).status == "not_planned":
+                # This run does not plan the stage, so nothing reads its output.
+                absent.add(stage.id)
+                continue
             if stage.id not in source_document.get("stages", {}):
                 self._skip_stage_missing_from_source(
                     stage, source_run, source_document, running_ids
@@ -1343,6 +1378,10 @@ class RunRunner:
         available: dict[str, Path] = {}
         for dependency in stage.reads:
             record = self.ledger.stage(dependency)
+            if record.status == "not_planned":
+                # The use case does not support the stage; the reader runs
+                # without its output.
+                continue
             if record.status not in READABLE_STATUSES:
                 raise RunRecordError(
                     f"stage '{stage.id}' requires successful input '{dependency}'"
@@ -1370,8 +1409,12 @@ class RunRunner:
     ) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         for dependency in stage.reads:
-            # A reused stage never saw a dependency its source run predates.
-            if dependency in absent:
+            # A reused stage never saw a dependency its source run predates,
+            # and no stage reads one this run does not plan.
+            if (
+                dependency in absent
+                or self.ledger.stage(dependency).status == "not_planned"
+            ):
                 continue
             if dependency not in input_dirs:
                 raise RunRecordError(
@@ -1889,7 +1932,9 @@ class RunRunner:
 
 
 __all__ = [
+    "DECLARED_TARGET",
     "DEFAULT_STAGE_TIMEOUT",
+    "NO_GOLD_SET",
     "RunResult",
     "RunRunner",
     "StageOutcome",
