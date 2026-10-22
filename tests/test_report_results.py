@@ -23,11 +23,13 @@ from asago_orch.reporting.results import (
     TwinPair,
     load_results,
 )
+from asago_orch.run.comparison import COMPARISON_FILENAME, compare
 from asago_orch.run.report_results import RESULTS_SCHEMA as RUN_RESULTS_SCHEMA
 from asago_orch.run.report_results import (
     build_report_results,
     write_report_results,
 )
+from asago_orch.run.tool_results import tool_results
 from asago_orch.twin_pairing import PairingError
 
 VIOLATED = package(outcome="detected", call_result=LANDED)
@@ -427,6 +429,40 @@ def test_results_list_each_tools_execution_per_scenario(tmp_path: Path) -> None:
         )
     # Nothing in the row stands for one tool: every tool has its own entry.
     assert set(scenario) == {"comparison", "executions"}
+
+
+def _fail_midojo_after_the_comparison(run: Path) -> bytes:
+    """Store the run's comparison (SCN-2 agree), then make midojo's SCN-2 fail."""
+
+    output = run / "stages" / "execute" / "output"
+    content = json.dumps(compare(tool_results(output))).encode("utf-8")
+    (output / COMPARISON_FILENAME).write_bytes(content)
+    path = output / "midojo" / "SCN-2" / "execution-receipt.json"
+    document = _read(path)
+    document.update(execution_status="failed", incomplete_reason="lifecycle_failed")
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return content
+
+
+def test_results_recompute_a_stored_comparison_for_a_tool_that_now_failed(
+    tmp_path: Path,
+) -> None:
+    run = _two_tool_run(tmp_path)
+    stored = _fail_midojo_after_the_comparison(run)
+
+    scenario = build_report_results(run)["scenarios"]["SCN-2"]
+
+    assert scenario["comparison"] == "single_tool"
+    midojo = scenario["executions"]["midojo"]
+    assert (midojo["status"], midojo["outcome"], midojo["verdict"]) == (
+        "failed",
+        "failed",
+        None,
+    )
+    assert midojo["reason"] == "lifecycle_failed"
+    assert midojo["violation_class"] is None
+    output = run / "stages/execute/output"
+    assert (output / COMPARISON_FILENAME).read_bytes() == stored
 
 
 def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
