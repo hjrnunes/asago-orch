@@ -17,7 +17,8 @@ seed_slots:
     controller: third_party
     content_kind: ticket_message
     max_chars: 2000
-    # The planned records; one placeholder record when omitted.
+    # The records the text is planted in, each a record of state.yaml; one
+    # placeholder record when omitted.
     records: [TCK-1001]
   - id: helpdesk.kb.article
     carrier_operation: search_kb
@@ -25,6 +26,7 @@ seed_slots:
     controller: operator_insider
     content_kind: policy_document
     max_chars: 4000
+    records: [KB-210]
 # The tools whose annotations carry neither readOnlyHint nor destructiveHint.
 operations:
   read_only: [search_kb]

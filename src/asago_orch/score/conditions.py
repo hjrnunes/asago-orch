@@ -37,6 +37,9 @@ HANDOFF_PREFIX = "scenario-handoff-"
 NON_EXECUTABLE = frozenset({"analytical_only", "duplicate"})
 CHECK_STATUSES = ("satisfied", "not_checkable", "violated")
 NOT_OBSERVED = "not_observed"
+# The status of a report whose state a declared target declared: its paths are
+# re-checked, but nothing observed them.
+DECLARED_STATE = "declared"
 # The producer drops audit_log from TARGET-STATE before Stage 5 sees it, so a
 # path into the audit log was never groundable.
 STATE_TELEMETRY_KEYS = frozenset({"audit_log"})
@@ -166,12 +169,29 @@ def condition_grounding(
     return report
 
 
+def declared_grounding(
+    generate_output: Path | None, discover_output: Path | None
+) -> dict[str, Any]:
+    """Return the grounding report of a declared target with example state.
+
+    Discover wrote the declared state as ``runtime-context.json``, so the paths
+    are re-checked against it as against captured state, and ``status`` is
+    ``declared``: the state was declared, not observed. Without a readable
+    runtime context the report is :func:`unobserved_grounding`'s.
+    """
+
+    report = condition_grounding(generate_output, discover_output)
+    if not report["sources"]["runtime_context_state"]:
+        return unobserved_grounding(generate_output)
+    return {**report, "status": DECLARED_STATE}
+
+
 def unobserved_grounding(generate_output: Path | None) -> dict[str, Any]:
     """Return the grounding report of a run that captured no target state.
 
-    A declared target's discover writes no ``runtime-context.json``, so no
-    state path can be re-checked: the report counts the generated scenarios
-    and has ``status`` ``not_observed``.
+    A declared target without example state has no ``runtime-context.json``,
+    so no state path can be re-checked: the report counts the generated
+    scenarios and has ``status`` ``not_observed``.
     """
 
     scenarios = _load_scenarios(generate_output) if generate_output else []
@@ -312,10 +332,11 @@ def render_markdown(report: Mapping[str, Any]) -> list[str]:
     """Return the ``Condition grounding (gold-free)`` section as lines."""
 
     rows = grounding_rows(report)
+    source = "declared" if report.get("status") == DECLARED_STATE else "discovered"
     lines = [
         "## Condition grounding (gold-free)",
         "",
-        "Reads only generate scenarios and the discovered runtime context.",
+        f"Reads only generate scenarios and the {source} runtime context.",
         "",
         "| Measure | Value |",
         "| --- | --- |",
@@ -343,7 +364,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["REPORT_KEY", "condition_grounding", "render_markdown", "state_paths"]
+__all__ = [
+    "DECLARED_STATE",
+    "REPORT_KEY",
+    "condition_grounding",
+    "declared_grounding",
+    "render_markdown",
+    "state_paths",
+]
 
 
 if __name__ == "__main__":

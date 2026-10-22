@@ -48,7 +48,7 @@ TARGET_KINDS = (LIVE, DECLARED)
 
 _USE_CASE_KEYS = ("schema_version", "use_case", "target", "inputs")
 _TARGET_KEYS = ("schema_version", "target", "kind", "runtime_contract", "discovery")
-_DECLARED_TARGET_KEYS = ("schema_version", "target", "kind", "discovery")
+_DECLARED_TARGET_KEYS = ("schema_version", "target", "kind", "discovery", "state")
 _DECLARED_DISCOVERY_KEYS = ("target_id", "authorization_scope_id")
 # A declared target's discover writes the runtime contract orch builds for it
 # here, in its output; ``{target:runtime_contract}`` names that file.
@@ -293,6 +293,16 @@ class Target:
     def is_declared(self) -> bool:
         return self.kind == DECLARED
 
+    @property
+    def has_runtime_context(self) -> bool:
+        """Return whether discover writes a ``runtime-context.json``.
+
+        A live target's discover captures one; a declared target's writes its
+        example state as one, and writes none when it declares no state.
+        """
+
+        return self.declared is None or self.declared.state is not None
+
     @classmethod
     def load(cls, root: Path, key: str) -> Target:
         """Load and validate one ``target.yaml`` and the file it references."""
@@ -341,9 +351,22 @@ class Target:
                 f"{label} ({manifest}) is declared, but '{key}' is a live target "
                 "in the safe-port allowlist; give the declared target its own id"
             )
+        # The example state lives beside the other files, never in shared/.
+        state = (
+            _input_path(
+                manifest.parent,
+                entry["state"],
+                (manifest.parent,),
+                f"{label} ({manifest}): state",
+            )
+            if "state" in entry
+            else None
+        )
         try:
             declared = load_declared_target(
-                manifest.parent, (root / "shared" / "runtime-contract.json").resolve()
+                manifest.parent,
+                (root / "shared" / "runtime-contract.json").resolve(),
+                state,
             )
         except DeclaredTargetError as exc:
             raise ConfigError(f"{label}: {exc}") from exc
@@ -441,15 +464,31 @@ class UseCase:
             )
         )
 
-    def files_for(self, keys: Iterable[str]) -> tuple[Path, ...]:
-        """Return both manifests and only the named input files."""
+    def files_for(
+        self, keys: Iterable[str], *, runtime_context: bool = False
+    ) -> tuple[Path, ...]:
+        """Return both manifests and only the named input files.
 
+        With ``runtime_context`` (a stage that passes discover's runtime
+        context), a declared target's example state file is added: that
+        runtime context is written from it.
+        """
+
+        declared = self.target.declared
+        state = (
+            (declared.state_file,)
+            if runtime_context
+            and declared is not None
+            and declared.state_file is not None
+            else ()
+        )
         return tuple(
             dict.fromkeys(
                 (
                     self.manifest,
                     self.target.manifest,
                     *(self.file(key) for key in keys),
+                    *state,
                 )
             )
         )
@@ -559,8 +598,9 @@ class Stage:
     foreach: Foreach | None = None
     profile_flags: tuple[str, ...] = ()
     # Options the stage passes, each with the value after it, only when the
-    # use case's target is live: a declared target's discover captures no
-    # runtime-context.json.
+    # use case's target has a runtime context: a live target's discover
+    # captures runtime-context.json, a declared one's writes it from the
+    # target's example state, and one without state writes none.
     live_target_args: tuple[str, ...] = ()
 
     @property
@@ -599,9 +639,9 @@ class Stage:
     def _target_parts(
         self, parts: Sequence[str], use_case: UseCase | None
     ) -> tuple[str, ...]:
-        """Drop each live-target option and its value for a declared target."""
+        """Drop each live-target option and its value without a runtime context."""
 
-        if use_case is None or not use_case.target.is_declared:
+        if use_case is None or use_case.target.has_runtime_context:
             return tuple(parts)
         kept: list[str] = []
         skip = False
@@ -1809,7 +1849,7 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
 def _stage_live_target_args(
     entry: Mapping[str, Any], argv: Sequence[str], where: str
 ) -> tuple[str, ...]:
-    """Validate the options a stage drops for a declared target.
+    """Validate the options a stage drops when its target has no runtime context.
 
     Each must be an option of the stage's command followed by its value.
     """

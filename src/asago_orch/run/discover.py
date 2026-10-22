@@ -8,8 +8,10 @@ outputs.
 A declared target is never started. Its discover runs the scanner on the
 target's ``tools-list.json`` (``asago-target-scan file``) with the options a
 live scan gets, publishes the profile the same way, and writes the runtime
-contract orch built from the target's runtime spec; it captures no
-``runtime-context.json``.
+contract orch built from the target's runtime spec. It captures nothing: when
+the target declares example state, discover writes that state as
+``runtime-context.json`` (``runtime-context-v1``, no reads, paired with the
+published profile's digest), and otherwise writes none.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from asago_orch.config import (
     Target,
     UseCase,
 )
+from asago_orch.declared_target import declared_runtime_context
 from asago_orch.qualification import orch_root
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.interrupt import StageInterrupted
@@ -377,7 +380,10 @@ class DiscoverRunner(StageDefaults):
         ledger: RunRecord,
         subprocesses: list[dict[str, Any]],
     ) -> None:
-        """Profile the declared tools list and write the built runtime contract."""
+        """Profile the declared tools list and write the built runtime contract.
+
+        With example state, also write it as the runtime context.
+        """
 
         (command,) = self._commands(stage, ledger)
         self._invoke_checked(
@@ -393,6 +399,31 @@ class DiscoverRunner(StageDefaults):
         contract = self._declared().runtime_contract
         (output_dir / DECLARED_RUNTIME_CONTRACT).write_text(
             json.dumps(contract, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        if self._declared().state is not None:
+            self._write_declared_context(output_dir, subprocesses)
+
+    def _write_declared_context(
+        self, output_dir: Path, subprocesses: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Write the declared state as a runtime context paired with the profile."""
+
+        profile = json.loads(
+            (output_dir / "execution-target-profile.json").read_text(encoding="utf-8")
+        )
+        digest = profile.get("semantic_digest") if isinstance(profile, dict) else None
+        runtime = declared_runtime_context(self._declared().state, digest)
+        violation = runtime_context_violation(runtime)
+        if violation is not None:
+            raise DiscoveryError(
+                "declared_state",
+                f"the runtime context of {self._declared().state_file} violates "
+                f"{_RUNTIME_CONTEXT_VERSION} at {violation}",
+                subprocesses=subprocesses,
+            )
+        (output_dir / "runtime-context.json").write_text(
+            json.dumps(runtime, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
 
