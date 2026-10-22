@@ -594,6 +594,18 @@ def test_results_refuse_a_run_record_of_an_unknown_target_kind(
         build_report_results(run)
 
 
+@pytest.mark.parametrize(("kind", "shown"), [("", "''"), (5, "'5'"), (None, "'null'")])
+def test_results_refuse_a_run_record_of_an_empty_or_non_string_target_kind(
+    tmp_path: Path, kind: Any, shown: str
+) -> None:
+    # Only a record without a kind names a live target.
+    run = run_tree(tmp_path, "run-1", {"SCN-1": RESISTED})
+    _patch_run(run, target={"id": "klarna", "kind": kind})
+
+    with pytest.raises(ReportError, match=f"target kind {shown}"):
+        build_report_results(run)
+
+
 def test_the_results_name_the_target_kinds_the_configuration_knows() -> None:
     assert TARGET_KINDS == CONFIG_TARGET_KINDS
 

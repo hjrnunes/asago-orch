@@ -425,9 +425,11 @@ target of the same kind (`run/target_mode_policy.py`,
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and
 this run's is live`). Whatever stages it copies, `run` refuses a source whose
-record names a target kind other than `live` or `declared` (`cannot reuse run
-'<id>': its target kind is '<kind>'; known kinds are live, declared`); a
-record that names no kind names a live target. Resume never copies a stage this run does not plan. Resume copies every predecessor
+record names a target kind other than `live` or `declared`, an empty or
+non-string `kind` included (`cannot reuse run '<id>': its target kind is
+'<kind>'; known kinds are live, declared`, with the source's path for `<id>`
+when its record names no run id); only a record without a `kind` key names a
+live target. Resume never copies a stage this run does not plan. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind
