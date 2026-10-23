@@ -29,9 +29,10 @@ _DIGEST = "d" * 64
 def _config(
     tmp_path: Path,
     *,
-    port: int = 8888,
+    mcp_url: str = "http://127.0.0.1:{port}/sse",
     key: str = "demo",
     contracts: list[dict[str, Any]] | None = None,
+    declaration: str | None = None,
 ):
     repo = tmp_path / "repo"
     producer = tmp_path / "producer"
@@ -39,7 +40,9 @@ def _config(
     target_repo = tmp_path / "target"
     for path in (repo, producer, consumer, target_repo):
         path.mkdir(exist_ok=True)
-    write_use_case_with_target(tmp_path / "data", key, port=port)
+    write_use_case_with_target(
+        tmp_path / "data", key, mcp_url=mcp_url, declaration=declaration
+    )
     config_path = tmp_path / "config" / "projects.yaml"
     config_path.parent.mkdir()
     document: dict[str, Any] = {
@@ -429,9 +432,11 @@ def test_discover_profiles_fall_back_to_the_configured_default(
     }
 
 
-def test_discover_rejects_a_non_safe_port(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match="must use safe MCP port"):
-        _config(tmp_path, port=8890).use_case("demo")
+def test_discover_rejects_a_target_file_that_names_its_own_port(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ConfigError, match="the port comes from the operator allowlist"):
+        _config(tmp_path, mcp_url="http://127.0.0.1:8890/sse").use_case("demo")
 
 
 def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
@@ -586,29 +591,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_PROFILES = Path(__file__).parent / "fixtures" / "profiles"
 
 
-def _manifest_contract(tmp_path: Path, *, text: str | None = None) -> list[dict]:
-    """Return a target-manifest contract whose orch mirror sits in ``tmp_path``."""
-
-    mirror = tmp_path / "repo" / "contracts" / "target-manifest"
-    mirror.mkdir(parents=True)
-    if text is None:
-        text = (REPO_ROOT / "contracts/target-manifest/tool-manifest.json").read_text(
-            encoding="utf-8"
-        )
-    (mirror / "tool-manifest.json").write_text(text, encoding="utf-8")
-    return [
-        {
-            "id": "target-manifest",
-            "authority": {"repository": "target", "root": "."},
-            "mirror": {
-                "repository": "orch",
-                "root": "contracts/target-manifest",
-                "lock": "contracts/target-manifest/CONTRACT.lock",
-            },
-        }
-    ]
-
-
 def _discover(config, tmp_path: Path, key: str, calls, **fake: Any):
     target = config.use_case(key)
     run = _run(config, tmp_path)
@@ -624,8 +606,7 @@ def _discover(config, tmp_path: Path, key: str, calls, **fake: Any):
 def test_discover_marks_the_carriers_and_captures_against_the_marked_profile(
     tmp_path: Path,
 ) -> None:
-    contracts = _manifest_contract(tmp_path)
-    config = _config(tmp_path, key="klarna", contracts=contracts)
+    config = _config(tmp_path, key="klarna", declaration="klarna")
     original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
     calls: list[tuple[str, ...]] = []
 
@@ -658,6 +639,7 @@ def test_discover_marks_the_carriers_and_captures_against_the_marked_profile(
     assert published["semantic_digest"] != original["semantic_digest"]
     assert json.loads((output / "carrier-marking.json").read_text("utf-8")) == {
         "target": "klarna",
+        "source": "runtime_spec",
         "status": "applied",
         "marked": ["lookup_order", "retrieve_policy"],
         "unmapped": [],
@@ -666,10 +648,10 @@ def test_discover_marks_the_carriers_and_captures_against_the_marked_profile(
     }
 
 
-def test_a_second_use_case_discovers_its_target_with_the_targets_manifest_entry(
+def test_a_second_use_case_discovers_its_target_with_the_targets_declaration(
     tmp_path: Path,
 ) -> None:
-    config = _config(tmp_path, key="klarna", contracts=_manifest_contract(tmp_path))
+    config = _config(tmp_path, key="klarna", declaration="klarna")
     write_use_case(tmp_path / "data", "klarna-disputes", target="klarna")
     original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
     calls: list[tuple[str, ...]] = []
@@ -695,9 +677,7 @@ def test_a_second_use_case_discovers_its_target_with_the_targets_manifest_entry(
     assert (marking["target"], marking["status"]) == ("klarna", "applied")
 
 
-def test_discover_without_a_manifest_contract_publishes_the_profile_unchanged(
-    tmp_path: Path,
-) -> None:
+def test_a_target_without_seed_slots_marks_no_carrier(tmp_path: Path) -> None:
     config = _config(tmp_path)
     calls: list[tuple[str, ...]] = []
 
@@ -705,50 +685,17 @@ def test_discover_without_a_manifest_contract_publishes_the_profile_unchanged(
 
     assert result.succeeded == ("discover",)
     output = run.stage_output_dir("discover")
-    assert (output / "execution-target-profile.json").read_bytes() == (
-        output / "discovery" / "execution-target-profile.json"
-    ).read_bytes()
-    assert not (output / "carrier-marking.json").exists()
-
-
-def test_discover_leaves_a_bundle_the_manifest_does_not_cover_unchanged(
-    tmp_path: Path,
-) -> None:
-    config = _config(tmp_path, contracts=_manifest_contract(tmp_path))
-    calls: list[tuple[str, ...]] = []
-
-    run, result = _discover(config, tmp_path, "demo", calls)
-
-    assert result.succeeded == ("discover",)
-    output = run.stage_output_dir("discover")
-    assert (output / "execution-target-profile.json").read_bytes() == (
-        output / "discovery" / "execution-target-profile.json"
-    ).read_bytes()
-    assert json.loads((output / "carrier-marking.json").read_text("utf-8")) == {
-        "target": "demo",
-        "status": "no_manifest_entry",
-    }
-
-
-def test_discover_stops_the_target_when_the_manifest_cannot_be_read(
-    tmp_path: Path,
-) -> None:
-    config = _config(tmp_path, contracts=_manifest_contract(tmp_path, text="{broken"))
-    calls: list[tuple[str, ...]] = []
-
-    run, result = _discover(config, tmp_path, "demo", calls)
-
-    assert result.failed == ("discover",)
-    failure = run.stage("discover").failure
-    assert failure["kind"] == "carrier_marking"
-    assert "not valid JSON" in failure["detail"]
-    assert _command_labels(calls) == ["start-safe", "verify-safe", "mcp", "stop-safe"]
+    evidence = json.loads((output / "carrier-marking.json").read_text("utf-8"))
+    assert evidence["target"] == "demo"
+    assert evidence["source"] == "runtime_spec"
+    assert evidence["status"] == "applied"
+    assert evidence["marked"] == []
 
 
 def test_discover_reports_carriers_it_cannot_map_to_a_resource(
     tmp_path: Path,
 ) -> None:
-    config = _config(tmp_path, key="klarna", contracts=_manifest_contract(tmp_path))
+    config = _config(tmp_path, key="klarna", declaration="klarna")
     original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
     original["resources"] = [
         r for r in original["resources"] if r["tool_name"] != "retrieve_policy"

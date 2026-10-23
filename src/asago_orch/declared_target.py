@@ -17,9 +17,12 @@ It is never started, has no port, and names no mini-agents domain. Beside its
 Orch reads both when the target loads. A tool with ``readOnlyHint: true`` is
 read-only; any other annotated tool is mutating (MCP's ``readOnlyHint``
 defaults to false, and ``destructiveHint`` only refines a mutating tool). The
-target's ``artifact-runtime-contract-v2`` is built from the spec and the shared
-base, as ``asago_orch.runtime_contract`` builds a live target's from the
-mini-agents manifest, and checked against orch's mirror of its schema.
+target's ``artifact-runtime-contract-v2`` is the shared base with the spec's
+deliveries, limits and seed slots applied, built by the producer's builder
+(``asago_orch.runtime_contract``) and checked against orch's mirror of its
+schema. A live target is described by the same two files, plus an ``endpoint``
+block in its ``target.yaml`` (``asago_orch.config``); its contract is kept in
+a file and checked against the built one by doctor.
 
 A declared target may also carry example state, in a file its ``target.yaml``
 names with ``state:`` (``state.yaml`` beside the other two): the records the
@@ -57,7 +60,8 @@ import yaml
 
 from asago_orch.runtime_contract import (
     PLANTED_ITEM,
-    declared_runtime_contract,
+    ContractBuilder,
+    RuntimeContractBuildError,
     default_mode,
     runtime_contract_violation,
 )
@@ -109,7 +113,7 @@ class DeclaredTargetError(ValueError):
 
 @dataclass(frozen=True)
 class DeclaredTarget:
-    """The planned agent's tools, their classes, and its runtime contract."""
+    """The agent's tools, their classes, its seed slots and its runtime contract."""
 
     tools_list: Path
     runtime_spec: Path
@@ -117,7 +121,14 @@ class DeclaredTarget:
     tools: tuple[str, ...]
     read_only_operations: tuple[str, ...]
     mutating_operations: tuple[str, ...]
-    runtime_contract: Mapping[str, Any]
+    # The spec's seed slots in the contract's form, and its deliveries and
+    # limit overrides (None when it states none).
+    seed_slots: tuple[Mapping[str, Any], ...]
+    delivery: tuple[str, ...] | None = None
+    limits: Mapping[str, int] | None = None
+    # The contract built at load, or None when the target was read without a
+    # builder (a live target keeps its contract in a file).
+    runtime_contract: Mapping[str, Any] | None = None
     # The example state and its file, or None when the target declares none.
     state_file: Path | None = None
     state: Mapping[str, Any] | None = None
@@ -133,22 +144,18 @@ class DeclaredTarget:
     def carrier_operations(self) -> frozenset[str]:
         """Return the tools whose result carries a seed slot's content."""
 
-        return frozenset(
-            slot["carrier_operation"]
-            for slot in self.runtime_contract.get("seed_slots", ())
-        )
-
-    @property
-    def seed_slots(self) -> tuple[Mapping[str, Any], ...]:
-        return tuple(self.runtime_contract.get("seed_slots", ()))
+        return frozenset(slot["carrier_operation"] for slot in self.seed_slots)
 
 
 def load_declared_target(
-    directory: Path, shared_base: Path, state_file: Path | None = None
+    directory: Path,
+    shared_base: Path,
+    state_file: Path | None = None,
 ) -> DeclaredTarget:
-    """Read a declared target's files and build its runtime contract.
+    """Read a target's tools list and runtime spec beside its ``target.yaml``.
 
-    ``state_file`` is the example state ``target.yaml`` names, or None.
+    ``state_file`` is the example state ``target.yaml`` names, or None. The
+    runtime contract is left unbuilt; :func:`build_runtime_contract` builds it.
     """
 
     tools_list = directory / TOOLS_LIST_FILE
@@ -170,19 +177,8 @@ def load_declared_target(
     state = read_state(state_file) if state_file is not None else None
     if state is not None:
         _check_slot_records(raw_slots, slots, state, runtime_spec, state_file)
-    base = _read_base(shared_base)
-    contract = declared_runtime_contract(
-        base,
-        seed_slots=slots,
-        delivery=_delivery(spec.get("delivery"), runtime_spec),
-        limits=_limits(spec.get("limits"), runtime_spec),
-    )
-    violation = runtime_contract_violation(contract)
-    if violation is not None:
-        raise DeclaredTargetError(
-            f"{runtime_spec}: the runtime contract it builds violates "
-            f"artifact-runtime-contract-v2 at {violation}"
-        )
+    delivery = _delivery(spec.get("delivery"), runtime_spec)
+    limits = _limits(spec.get("limits"), runtime_spec)
     return DeclaredTarget(
         tools_list=tools_list,
         runtime_spec=runtime_spec,
@@ -190,10 +186,39 @@ def load_declared_target(
         tools=names,
         read_only_operations=read_only,
         mutating_operations=mutating,
-        runtime_contract=contract,
+        seed_slots=tuple(slots),
+        delivery=None if delivery is None else tuple(delivery),
+        limits=limits,
         state_file=state_file,
         state=state,
     )
+
+
+def build_runtime_contract(
+    declared: DeclaredTarget, build: ContractBuilder
+) -> dict[str, Any]:
+    """Return the target's runtime contract, built from the shared base by ``build``.
+
+    The contract must satisfy orch's mirror of the consumer-owned schema.
+    """
+
+    base = _read_base(declared.shared_base)
+    try:
+        contract = build(
+            base,
+            seed_slots=declared.seed_slots,
+            delivery=declared.delivery,
+            limits=declared.limits,
+        )
+    except RuntimeContractBuildError as exc:
+        raise DeclaredTargetError(f"{declared.runtime_spec}: {exc}") from None
+    violation = runtime_contract_violation(contract)
+    if violation is not None:
+        raise DeclaredTargetError(
+            f"{declared.runtime_spec}: the runtime contract it builds violates "
+            f"artifact-runtime-contract-v2 at {violation}"
+        )
+    return contract
 
 
 def declared_runtime_context(
@@ -528,6 +553,7 @@ __all__ = [
     "STATE_TELEMETRY_KEY",
     "TOOLS_LIST_FILE",
     "USER_DELIVERIES",
+    "build_runtime_contract",
     "classify_operations",
     "declared_runtime_context",
     "load_declared_target",

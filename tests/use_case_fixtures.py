@@ -8,6 +8,8 @@ safe-port allowlist unless the test adds it: ``allowlist_demo_target`` adds
 
 from __future__ import annotations
 
+import json
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,30 @@ USE_CASE_FILES = {
 }
 RUNTIME_CONTRACT_FILE = "runtime-contract.json"
 DEMO_PORT = 8888
+DEMO_MCP_URL = "http://127.0.0.1:{port}/sse"
+DEMO_AGENT_URL = "http://127.0.0.1:8321/v1"
+DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml")
+SHIPPED_TARGETS = Path(__file__).resolve().parents[1] / "data" / "targets"
+# The demo target's tools: the read-only and the mutating one TARGET_DISCOVERY
+# lists. Its tools list classifies them by their annotations.
+DEMO_TOOLS = ("get_item", "set_item")
+DEMO_MUTATING = frozenset({"set_item"})
+
+
+def demo_tools_list(tools: tuple[str, ...] = DEMO_TOOLS) -> dict[str, Any]:
+    """Return a tools list of ``tools``; only ``set_item`` is mutating."""
+
+    return {
+        "tools": [
+            {
+                "name": name,
+                "description": f"The demo target's {name}.",
+                "inputSchema": {"type": "object", "properties": {}},
+                "annotations": {"readOnlyHint": name not in DEMO_MUTATING},
+            }
+            for name in tools
+        ]
+    }
 
 
 @pytest.fixture
@@ -41,13 +67,17 @@ def write_target(
     key: str,
     *,
     discovery: Mapping[str, Any] | None = None,
-    port: int | None = DEMO_PORT,
+    mcp_url: str = DEMO_MCP_URL,
     contract: str | None = None,
     kind: str = "live",
+    declaration: str | None = None,
+    tools: tuple[str, ...] = DEMO_TOOLS,
 ) -> Path:
     """Write ``data/targets/<key>/`` and return its ``target.yaml``.
 
-    ``port`` None leaves the port to the allowlist.
+    The target is a ``mock`` with an endpoint at ``mcp_url``. Its tools list
+    and runtime spec declare ``tools`` and no seed slot, or, with
+    ``declaration``, are copies of that shipped target's files.
     """
 
     directory = data / "targets" / key
@@ -56,10 +86,17 @@ def write_target(
         contract if contract is not None else f"{key} {RUNTIME_CONTRACT_FILE}\n",
         encoding="utf-8",
     )
+    if declaration is not None:
+        for name in DECLARATION_FILES:
+            shutil.copy2(SHIPPED_TARGETS / declaration / name, directory / name)
+    else:
+        (directory / "tools-list.json").write_text(
+            json.dumps(demo_tools_list(tools), indent=2) + "\n", encoding="utf-8"
+        )
+        (directory / "runtime-spec.yaml").write_text(
+            "schema_version: declared-runtime-v1\n", encoding="utf-8"
+        )
     section = dict(discovery if discovery is not None else TARGET_DISCOVERY)
-    section.setdefault("mcp", {"path": "/sse"})
-    if port is not None:
-        section["mcp"] = {**section["mcp"], "port": port}
     section.setdefault("capture", {"query_source": "use_case"})
     manifest = directory / "target.yaml"
     manifest.write_text(
@@ -68,7 +105,9 @@ def write_target(
                 "schema_version": "target-v2",
                 "target": key,
                 "kind": kind,
+                "authorized_as": "mock",
                 "runtime_contract": RUNTIME_CONTRACT_FILE,
+                "endpoint": {"agent_url": DEMO_AGENT_URL, "mcp_url": mcp_url},
                 "discovery": section,
             }
         ),

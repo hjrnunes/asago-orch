@@ -14,11 +14,9 @@ from repository_presence import skip_unless_present
 from asago_orch.config import load_config
 from asago_orch.qualification.target_profile import ExecutionTargetProfile
 from asago_orch.run.carrier_marking import mark_carriers
-from asago_orch.target_manifest import read_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures" / "profiles"
-MANIFEST = read_manifest(REPO_ROOT / "contracts/target-manifest/tool-manifest.json")
 
 # The tool that reads each seed slot, per target. A state-summary tool that
 # returns planted text is exposure, not a carrier, and stays unmarked.
@@ -44,11 +42,11 @@ def _schema() -> Draft202012Validator:
 
 
 @pytest.mark.parametrize("target", sorted(CARRIERS))
-def test_the_manifest_carriers_are_the_tools_the_fixture_profile_marks_indirect(
+def test_the_declared_carriers_are_the_tools_the_fixture_profile_marks_indirect(
     target: str,
 ) -> None:
     profile = _profile(target)
-    entry = MANIFEST.targets[target]
+    entry = load_config(REPO_ROOT / "config/projects.yaml").target(target).declaration
 
     marked, marking = mark_carriers(profile, entry.carrier_operations)
 

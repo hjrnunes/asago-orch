@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import signal
 import sys
 from pathlib import Path
@@ -300,6 +301,8 @@ def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> Non
     assert set(document["target"]["files"]) == {
         "airbnb/target.yaml",
         "airbnb/runtime-contract.json",
+        "airbnb/tools-list.json",
+        "airbnb/runtime-spec.yaml",
         "shared/risk-extraction-amadeus.json",
         "shared/risk-to-llm.sssom.tsv",
     }
@@ -423,35 +426,6 @@ GOLD_TEXT = "\n".join(
 )
 
 
-def _manifest_contract(tmp_path: Path, exposed: tuple[str, ...]) -> dict:
-    """Write a manifest in the target and its consumer-side mirror with a lock."""
-
-    tools = [
-        {
-            "name": name,
-            "access": "write" if name == "set_item" else "read",
-            "returns_planted_slots": [],
-        }
-        for name in exposed
-    ]
-    manifest = {
-        "schema_version": "mini-agents-tool-manifest-v1",
-        "targets": {"demo": {"tools": tools, "seed_slots": []}},
-    }
-    text = json.dumps(manifest)
-    (tmp_path / "target" / "tool-manifest.json").write_text(text, encoding="utf-8")
-    (tmp_path / "consumer" / "tool-manifest.json").write_text(text, encoding="utf-8")
-    digest = hashlib.sha256(text.encode()).hexdigest()
-    (tmp_path / "consumer" / "MANIFEST.lock").write_text(
-        json.dumps({"files": {"tool-manifest.json": digest}}), encoding="utf-8"
-    )
-    return {
-        "id": "target-manifest",
-        "authority": {"repository": "target", "root": "."},
-        "mirror": {"repository": "consumer", "root": ".", "lock": "MANIFEST.lock"},
-    }
-
-
 def _bundle_config(
     tmp_path: Path,
     *,
@@ -461,18 +435,22 @@ def _bundle_config(
 ) -> Path:
     """Write a contract config with one use case, a gold set, and a tool.
 
-    The target manifest lists ``exposed``; the target classifies ``get_item`` as
-    read-only and ``set_item`` as mutating.
+    The target's tools list names ``exposed``, the target repository ships the
+    same declaration files, and the target classifies ``get_item`` as read-only
+    and ``set_item`` as mutating.
     """
 
     config_path = _contract_config(tmp_path)
     document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    document["contracts"].append(_manifest_contract(tmp_path, exposed))
     data = tmp_path / "data"
     write_use_case(
         data, "demo", target="demo", contents={"use_case": GOLD_TEXT} if leak else None
     )
-    write_target(data, "demo")
+    manifest = write_target(data, "demo", tools=exposed)
+    shipped = tmp_path / "target" / "src/mini_agents/declarations/demo/safe"
+    shipped.mkdir(parents=True)
+    for name in ("tools-list.json", "runtime-spec.yaml"):
+        shutil.copy2(manifest.parent / name, shipped / name)
     gold = tmp_path / "data" / "gold" / "demo"
     gold.mkdir(parents=True)
     (gold / "gold-cases.yaml").write_text(GOLD_TEXT, encoding="utf-8")
@@ -515,7 +493,7 @@ def test_doctor_checks_the_selected_use_case(tmp_path: Path, capsys, flag: str) 
     assert _doctor(config_path, tmp_path, flag, "demo") == 0
 
     output = capsys.readouterr().out
-    assert "use-case inputs: demo (7 files)" in output
+    assert "use-case inputs: demo (9 files)" in output
     assert "gold guard: clean (1 answer files checked)" in output
     assert "target operations: demo 2 exposed (1 read-only, 1 mutating)" in output
 
@@ -576,7 +554,7 @@ def test_doctor_scans_every_use_case_and_target_for_gold_text(
     assert _doctor(config_path, tmp_path) == 1
 
     output = capsys.readouterr().out
-    assert "use-case inputs: all (7 files)" in output
+    assert "use-case inputs: all (9 files)" in output
     assert "gold guard: 2 match(es)" in output
     assert "gold guard raw_sha256 match" in output
     assert "use-case.txt matches corpus file demo/gold-cases.yaml" in output

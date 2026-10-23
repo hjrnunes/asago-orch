@@ -127,8 +127,6 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "runtime-context:mirror",
         "runtime-contract:authority",
         "runtime-contract:mirror",
-        "target-manifest:authority",
-        "target-manifest:mirror",
         "policy-coverage:authority",
         "policy-coverage:mirror",
         "attack-flow:authority",
@@ -140,8 +138,6 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "report-kit:mirror:orch",
         "report-kit:mirror:consumer",
     }
-    assert pins.contract_locks["target-manifest:authority"] is None
-    assert pins.contract_locks["target-manifest:mirror"]
     assert "interface_scripts" not in pins.to_document()
 
 

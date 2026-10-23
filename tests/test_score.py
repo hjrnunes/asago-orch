@@ -2158,7 +2158,7 @@ def _config(
     paths = {key: tmp_path / key for key in ("orch", "producer", "consumer", "target")}
     for path in paths.values():
         path.mkdir(exist_ok=True)
-    write_use_case_with_target(tmp_path / "data", TARGET, port=None)
+    write_use_case_with_target(tmp_path / "data", TARGET)
     _write_gold(tmp_path / "data" / "gold")
     stages: list[dict[str, Any]] = [
         {"id": stage_id, "owner": "orch", "mode": "in_process"}

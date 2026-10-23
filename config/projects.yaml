@@ -247,8 +247,9 @@ contracts:
       root: contracts/runtime-context
       lock: contracts/runtime-context/CONTRACT.lock
 
-  # Orch generates each target's runtime-contract.json under data/targets/<id>/,
-  # and the consumer's generate reads it. The consumer owns the schema; orch
+  # Orch writes each live target's runtime-contract.json under
+  # data/targets/<id>/ (scripts/gen_runtime_contracts.py, with the producer's
+  # builder), and the consumer's generate reads it. The consumer owns the schema; orch
   # keeps a copy and its tests check every generated contract against it.
   - id: runtime-contract
     authority:
@@ -259,18 +260,6 @@ contracts:
       repository: orch
       root: contracts/runtime-contract
       lock: contracts/runtime-contract/CONTRACT.lock
-
-  # The target owns its tool manifest and the seed schemas but ships no lock,
-  # so the orch mirror's lock names the files and doctor takes each authority
-  # file's digest from the file itself.
-  - id: target-manifest
-    authority:
-      repository: target
-      root: src/mini_agents
-    mirror:
-      repository: orch
-      root: contracts/target-manifest
-      lock: contracts/target-manifest/CONTRACT.lock
 
   # The producer writes policy-coverage.json beside its generate report. Orch
   # keeps a copy of the schemas (v1 and v2), and its reporting module reads the
@@ -352,13 +341,17 @@ gold_guard:
 # Gold-free, owner-reviewed inputs. A use case (use-case-v1, under
 # use_cases.root) holds the use-case text, risk extraction, SSSOM mapping and
 # qualification facts, and names one target by id. A target (target-v2, under
-# targets.root) holds discovery and the runtime contract. A live target's id is
-# the mini-agents domain and the key of the operator's safe-port allowlist
-# (src/asago_orch/safe_ports.py). A declared target (kind: declared) is an agent
-# not built yet: its tools-list.json and runtime-spec.yaml describe it, and an
-# optional state file (named by `state:`) holds the example records discover
-# writes as its runtime context. It is never started, and its use case plans
-# no execute and no score. `--use-case ID` selects a use case, and `--target
+# targets.root) states `authorized_as` (mock or test_instance; the loader
+# refuses any other value or none), holds discovery, and is described by the
+# tools-list.json and runtime-spec.yaml beside its target.yaml. A live target
+# (kind: live) also names an `endpoint` block and its runtime contract file;
+# its id is the mini-agents domain and the key of the operator's safe-port
+# allowlist (src/asago_orch/safe_ports.py), and its declaration files are
+# byte-identical copies of the mini-agents' own (doctor compares them). A
+# declared target (kind: declared) is an agent not built yet, and an optional
+# state file (named by `state:`) holds the example records discover writes as
+# its runtime context. It is never started, and its use case plans no execute
+# and no score. `--use-case ID` selects a use case, and `--target
 # ID` selects the use case of that id. A stage's `{target:KEY}` placeholders
 # and `target_inputs` name the run's inputs: `runtime_contract` comes from the
 # target, every other key from the use case.

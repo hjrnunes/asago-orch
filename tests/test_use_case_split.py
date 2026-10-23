@@ -1,7 +1,7 @@
 """A second use case on a shipped target plans every stage through execute.
 
 The use case names its target; the safe port, the mini-agents domain, the
-target-manifest entry and the launcher's ``--target`` come from that target,
+seed slots' carriers and the launcher's ``--target`` come from that target,
 so a second use case on klarna plans exactly as klarna does, apart from its own
 inputs. The tests plan offline with the shipped stage list and targets; only
 the use-case root and the repositories are moved into ``tmp_path``.
@@ -177,6 +177,8 @@ def test_a_run_record_names_the_use_case_and_its_target(config: Path, capsys) ->
     assert set(document["target"]["files"]) == {
         "klarna/target.yaml",
         "klarna/runtime-contract.json",
+        "klarna/tools-list.json",
+        "klarna/runtime-spec.yaml",
     }
 
 

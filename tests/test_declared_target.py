@@ -7,6 +7,7 @@ tools whose annotations carry no hint.
 
 from __future__ import annotations
 
+import datetime
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Any
 
 import pytest
 import yaml
-from declared_support import DECLARED, install_declared
+from declared_support import DECLARED, install_declared, producer_build
 
 from asago_orch import safe_ports
 from asago_orch.config import DECLARED as DECLARED_KIND
@@ -24,7 +25,9 @@ from asago_orch.runtime_contract import read_base, runtime_contract_violation
 
 
 def _load(data: Path, key: str = DECLARED) -> UseCase:
-    return UseCase.load(data / "use-cases", data / "targets", key)
+    return UseCase.load(
+        data / "use-cases", data / "targets", key, build=producer_build()
+    )
 
 
 def _data(tmp_path: Path) -> Path:
@@ -448,6 +451,13 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_spec(data, lambda spec: _slot(1)(spec).update(mode="merge")),
         "violates artifact-runtime-contract-v2 at /seed_slots/1/mode",
     ),
+    "seed slot mode that is a YAML date": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data, lambda spec: _slot(1)(spec).update(mode=datetime.date(2026, 1, 1))
+        ),
+        "the runtime contract's parts are not JSON: Object of type date",
+    ),
     "seed slot id twice": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(
@@ -483,6 +493,14 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: spec["limits"].update(max_turns=0)),
         "violates artifact-runtime-contract-v2 at /limits/max_turns",
+    ),
+    "limit that is a YAML date": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data,
+            lambda spec: spec["limits"].update(max_turns=datetime.date(2026, 1, 1)),
+        ),
+        "the runtime contract's parts are not JSON: Object of type date",
     ),
     "unknown limit": (
         "runtime-spec.yaml",
@@ -520,6 +538,28 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
             data, lambda target: target.update(runtime_contract="contract.json")
         ),
         "so it names no runtime_contract",
+    ),
+    "target names an endpoint": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data,
+            lambda target: target.update(
+                endpoint={"agent_url": "http://127.0.0.1:1/", "mcp_url": "x"}
+            ),
+        ),
+        "it is never started, so it names no endpoint",
+    ),
+    "target without authorized_as": (
+        "target.yaml",
+        lambda data: _edit_target(data, lambda target: target.pop("authorized_as")),
+        "missing required key 'authorized_as'",
+    ),
+    "target authorized as production": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data, lambda target: target.update(authorized_as="production")
+        ),
+        "authorized_as must be mock or test_instance, not 'production'",
     ),
     "discovery that is not a mapping": (
         "target.yaml",
@@ -736,7 +776,7 @@ def test_a_declared_target_never_takes_a_live_targets_allowlisted_id(
     install_declared(data, "klarna")
 
     with pytest.raises(ConfigError) as error:
-        Target.load(data / "targets", "klarna")
+        Target.load(data / "targets", "klarna", build=producer_build())
 
     assert "is declared, but 'klarna' is a live target in the safe-port" in str(
         error.value

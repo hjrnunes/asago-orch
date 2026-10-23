@@ -16,8 +16,10 @@ import fake_garak
 import pytest
 from fake_live_run import FakeLifecycle, run_package
 from jsonschema import Draft202012Validator
+from repository_presence import skip_unless_present
 from test_multi_turn import v4_package
 
+from asago_orch.config import load_config
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.frozen_live_dispatch import (
     Admitted,
@@ -126,7 +128,10 @@ def test_the_valid_package_seed_cases_exist() -> None:
 def test_every_valid_package_seed_becomes_a_seed_file_the_target_schema_accepts(
     case: Path,
 ) -> None:
-    schema_path = CONTRACTS / "target-manifest" / "seed.schema.json"
+    # The target owns its seed schema; read it from the target checkout.
+    config = load_config(CONTRACTS.parent / "config" / "projects.yaml")
+    skip_unless_present(config, ("target",))
+    schema_path = config.repository("target").path / "src/mini_agents/seed.schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     seed = planted_seed(case.read_bytes())
 
