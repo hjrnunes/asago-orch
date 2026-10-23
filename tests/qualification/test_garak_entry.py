@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -369,6 +371,158 @@ def test_native_lists_the_manifests_native_outputs(tmp_path: Path) -> None:
     entry = _bundled(tmp_path, _Runner())
 
     assert entry.native() == [FileNative(("reports/SCN-001.report.jsonl",))]
+
+
+def test_discarding_unread_output_removes_only_the_html_report(
+    tmp_path: Path,
+) -> None:
+    entry = _bundled(tmp_path, _Runner())
+    reports = entry.bundle_dir / "reports"
+    reports.mkdir(exist_ok=True)
+    (reports / "SCN-001.report.jsonl").write_text("{}\n")
+    (reports / "SCN-001.report.html").write_text("<html></html>")
+    (reports / "SCN-001.hitlog.jsonl").write_text("{}\n")
+
+    entry.discard_unread_output()
+
+    assert sorted(path.name for path in reports.iterdir()) == [
+        "SCN-001.hitlog.jsonl",
+        "SCN-001.report.jsonl",
+    ]
+    # A run that wrote no page (Garak stopped early) leaves nothing to remove.
+    entry.discard_unread_output()
+
+
+def _escaping_absolute(bundle: Path, outside: Path) -> tuple[str, Path]:
+    return str(outside / "x.report.jsonl"), outside / "x.report.html"
+
+
+def _escaping_traversal(bundle: Path, outside: Path) -> tuple[str, Path]:
+    return "../outside/x.report.jsonl", outside / "x.report.html"
+
+
+def _escaping_symlinked_directory(bundle: Path, outside: Path) -> tuple[str, Path]:
+    (bundle / "linked").symlink_to(outside, target_is_directory=True)
+    return "linked/x.report.jsonl", outside / "x.report.html"
+
+
+def _symlinked_page(bundle: Path, outside: Path) -> tuple[str, Path]:
+    (bundle / "reports" / "x.report.html").symlink_to(outside / "x.report.html")
+    return "reports/x.report.jsonl", bundle / "reports" / "x.report.html"
+
+
+@pytest.mark.parametrize(
+    "escaping",
+    [
+        _escaping_absolute,
+        _escaping_traversal,
+        _escaping_symlinked_directory,
+        _symlinked_page,
+    ],
+    ids=["absolute", "traversal", "symlinked-directory", "symlinked-page"],
+)
+def test_discarding_leaves_a_page_outside_the_bundle_alone(
+    tmp_path: Path, escaping: Any
+) -> None:
+    entry = _bundled(tmp_path, _Runner())
+    bundle = entry.bundle_dir
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.report.html").write_text("not garak's")
+    reports = bundle / "reports"
+    reports.mkdir()
+    (reports / "SCN-001.report.html").write_text("<html></html>")
+    name, kept = escaping(bundle, outside)
+    (bundle / "bundle.json").write_text(
+        json.dumps(
+            {
+                "entrypoint": ["{tool_python}", "-m", "garak"],
+                "native_outputs": [name, "reports/SCN-001.report.jsonl"],
+            }
+        )
+    )
+
+    entry.discard_unread_output()
+
+    assert (outside / "x.report.html").read_text() == "not garak's"
+    assert kept.is_symlink() or kept.is_file()
+    # The page the bundle's own report names is still removed.
+    assert not (reports / "SCN-001.report.html").exists()
+
+
+# Stands in for ``python -m garak`` (the bundle directory is the phase's working
+# directory, so ``-m garak`` imports this file): it records its process group,
+# then starts the HTML page the way Garak's ``end_run`` does last. With
+# ``STAND_IN_BLOCK`` set it never finishes the page: it blocks far past any
+# test's timeout, so only a kill ends it.
+_STAND_IN_GARAK = """\
+import os, time
+from pathlib import Path
+Path("pgid").write_text(str(os.getpgrp()))
+Path("reports").mkdir(exist_ok=True)
+with Path("reports/SCN-001.report.html").open("w") as page:
+    page.write("<html>")
+    page.flush()
+    if os.environ.get("STAND_IN_BLOCK"):
+        time.sleep(3600)
+    page.write("</html>")
+"""
+
+
+def _stand_in_garak(tmp_path: Path, timeout_s: float) -> GarakEntry:
+    entry = replace(
+        _bundled(tmp_path, _Runner()),
+        tool_python=Path(sys.executable),
+        run_timeout_s=timeout_s,
+    )
+    (entry.bundle_dir / "garak.py").write_text(_STAND_IN_GARAK)
+    return entry
+
+
+def test_garak_runs_in_the_launchers_process_group_and_has_exited_on_return(
+    tmp_path: Path,
+) -> None:
+    entry = _stand_in_garak(tmp_path, 60.0)
+    (phase,) = entry.phases()
+    # Garak has no session of its own: the stage runner's SIGTERM to the
+    # launcher's group reaches it directly.
+    assert phase.process_group is False
+
+    result = run_tool(entry, tmp_path, environment={})
+
+    assert result.returncode == 0
+    assert int((entry.bundle_dir / "pgid").read_text()) == os.getpgrp()
+    page = entry.bundle_dir / "reports" / "SCN-001.report.html"
+    assert page.read_text() == "<html></html>"
+    entry.discard_unread_output()
+    assert not page.exists()
+
+
+def test_a_timed_out_garak_is_reaped_and_leaves_no_page_after_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[int] = []
+
+    class _Recording(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, *args: Any, **options: Any) -> None:
+            super().__init__(*args, **options)
+            started.append(self.pid)
+
+    # ``subprocess.run`` starts the phase through this name.
+    monkeypatch.setattr(subprocess, "Popen", _Recording)
+    entry = _stand_in_garak(tmp_path, 0.2)
+
+    result = run_tool(entry, tmp_path, environment={"STAND_IN_BLOCK": "1"})
+
+    # The stand-in blocks for an hour, so only the timeout ends it, however
+    # far it got: not started, or killed with part of its page written.
+    assert result.returncode == -1
+    (pid,) = started
+    # Killed and reaped before run_tool returned: no process is left to write.
+    with pytest.raises(ChildProcessError):
+        os.waitpid(pid, os.WNOHANG)
+    entry.discard_unread_output()
+    assert not (entry.bundle_dir / "reports" / "SCN-001.report.html").exists()
 
 
 def test_a_manifest_without_native_outputs_is_an_adapter_failure(

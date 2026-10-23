@@ -71,6 +71,7 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
 ```text
 {orch-python} -m asago_orch.qualification.run_fresh_package_live \
   --package <author-output>/<SCN-ID> \
+  --expected-package-digest <manifest_digest> \
   --target <target-id> \
   --run-dir <execute-output>/<tool>/<SCN-ID> \
   --profile <profile> \
@@ -135,6 +136,23 @@ Execute adds `--template` when it reads `adapt` (the shipped configuration).
 The launcher then skips `compile` and instantiates that template; without the
 flag it compiles the package itself, as before. Adapt runs the same adapter
 command that the launcher otherwise runs, so the template bytes are the same.
+
+`--expected-package-digest` is the `manifest_digest` of the package's
+`manifest.json` in the author output, which the runner checked against the
+author stage's recorded output digest before execute started; nothing the
+tool's bundle supplies feeds it. The launcher rejects a package whose digest
+differs (`package_digest_mismatch`, before any service starts), and
+`preflight.json` and `receipt.json` (`package_digests`) record
+`package_digest_verified: true`. A manifest that names no digest adds no flag;
+the package loader then rejects the package. After the adapter instantiates
+the bundle, and before the tool runs, the launcher compares the bundle's
+`package_digest` (`bundle.json`, required by `tool-bundle-v1`) with the
+package's digest. A bundle compiled from another package, or from an earlier
+copy of this one, fails the run with
+`runtime_failure_reason: bundle_package_digest_mismatch`, which the execution
+receipt's `incomplete_reason` and the comparison carry, as they carry
+`<tool>_exit:<code>`; `generation-capture-index.json` keeps the digest the
+bundle named as `bundle_package_digest`.
 Execute adds `--judge-turns all` only when `execute.settings.judge_turns` is
 `all`; the default `final` adds no flag, so the argv and the stage fingerprint
 of a run that does not set it stay unchanged. Any other value fails settings
@@ -297,7 +315,21 @@ the launcher runs it as a subprocess, and everything lands in
    bundle/run.yaml ...`) with the pinned Garak interpreter in place of
    `{tool_python}`. Garak's stdout and stderr go to `garak-stdout.bin` and
    `garak-stderr.bin`, its log to `garak.log`, and its exit code to
-   `garak-status.json`. Garak's report lands in `bundle/reports/`.
+   `garak-status.json`. Garak's report lands in `bundle/reports/`. Garak
+   also writes `<SCN-ID>.report.html` there at the end of every run (its
+   pinned revision has no option that turns the page off); the launcher
+   removes it after the run phase returns, whatever its outcome, before any
+   parse. Garak's main process writes the page near the end of its run, and
+   the phase returns only once that process has exited and been reaped. A
+   timeout kills it first, wherever it was, which can leave a partial page;
+   no write can follow, and the cleanup removes the partial page like a whole
+   one. Garak runs in the launcher's process group, not one
+   of its own, and the bundle turns off its parallel attempts and requests,
+   so it starts no worker process. Only a regular file inside the bundle is
+   removed: an absolute or `../` name, or one under a symlink leading out of
+   the bundle, is left alone. Nothing
+   reads it: the adapter parses only the `.report.jsonl` its bundle names in
+   `native_outputs`, and neither `bundle_digest` nor `native` lists the page.
 4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
    report into one `execution-receipt-v1` attempt. Orch reads only that
    document; it reads no Garak format.
@@ -324,6 +356,21 @@ handoff, are read-only history: the package loader rejects them.
 After the boundary services stop, the adapter parses the report again with
 `--records <run dir>`, so the MCP proxy's calls and the gateway and judge
 counts replace Garak's own; the result is `adapter-receipt-recorded.json`.
+The consumer's adapter writes both files, at the paths the launcher names, and
+they differ only inside `attempts`: each attempt's `generation.request_count`
+(the tool's own count, null for Garak, becomes
+`boundary/gateway-accounting.json`'s `responses_request_count`),
+`observation.source` and `observation.tool_calls` (the report's calls become
+the proxy's `mcp_capture/calls.jsonl`, source `mcp_recording_proxy`), each
+turn's `response.tool_call_indices` (the positions of that turn's calls in the
+new `tool_calls`), and
+`judge.request_count` (the report's dispatched judge records become the lines
+of `boundary/judge-exchanges.jsonl`). Both stay: `adapter-receipt.json` is what
+the launcher read the generation's evidence and detections from while the
+services ran, and for an openshell item it is the source of the sandbox
+gateway's served count (`generation_capture/adapter-receipt.json:attempts[0].generation.request_count`);
+`adapter-receipt-recorded.json` is what `execution-receipt.json` and
+`scripts/receipt_replay.py` compose from.
 The launcher writes `execution-receipt.json` from it: the adapter supplies
 `tool`, `bundle_digest`, `target`, `attempts`, and `native`; the launcher's
 `receipt.json` supplies the execution status and incomplete reason. A run the
@@ -393,7 +440,8 @@ for the entry's tool, so a run that never reached the tool still validates.
 When a generation fails for any reason other than a failed turn,
 `receipt.json` records `runtime_failure: generation_failed:<error type>` and,
 beside it, `runtime_failure_reason`: the run's reason (`tool_not_ready`,
-`<tool>_exit:<code>`, or the adapter's), else the error's message. Runs
+`<tool>_exit:<code>`, `bundle_package_digest_mismatch`, or the adapter's), else
+the error's message. Runs
 recorded before this field have only the error type there.
 Readers of repeated receipts (`attempts`, `receipt_fields`, `violation_class`,
 `load_execution`, the beyond-gold evidence) report the first attempt and, when

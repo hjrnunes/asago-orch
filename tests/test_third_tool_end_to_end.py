@@ -282,6 +282,8 @@ class NeighbourAdapter:
             if self.tool == "garak"
             else midojo_bundle_files(manifest["scenario_id"], reply=reply)
         )
+        # The consumer's compilers name the package the bundle was compiled from.
+        files["bundle.json"]["package_digest"] = manifest["manifest_digest"]
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
         for name, document in files.items():

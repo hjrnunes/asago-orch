@@ -69,7 +69,7 @@ from .artifact_package_runtime import ArtifactPackageError, load_artifact_packag
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
-from .bundle_entry import VALUES
+from .bundle_entry import VALUES, read_manifest
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     MCP_PROCESS_TIMEOUT_SECONDS,
@@ -146,6 +146,8 @@ ROOT = orch_root()
 HELPER_SCRIPT = HERE / "live_helpers.py"
 PARSED_RECEIPT = "adapter-receipt.json"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
+# The reason of a run whose concrete bundle names another package's digest.
+BUNDLE_DIGEST_MISMATCH = "bundle_package_digest_mismatch"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
 # The adapter's file beside a parsed openshell receipt: what the receipt has no
@@ -1089,7 +1091,8 @@ class _LiveRunCapture:
         if self.generation_capture:
             raise RuntimeError("fresh generation allowance already consumed")
         self.generation_capture["values"] = str(self.capture_dir / VALUES)
-        self.entry.build(self.package_dir, self._values(request))
+        bundle = self.entry.build(self.package_dir, self._values(request))
+        self._check_bundle_digest(bundle)
         alive: RunGroupAlive | None = None
         try:
             outcome = run_tool(
@@ -1101,6 +1104,13 @@ class _LiveRunCapture:
         finally:
             if self.openshell is not None:
                 self._after_openshell_run(alive)
+        # The run phase has returned, so its process has exited and been
+        # reaped (a process-group run's whole group is gone): an entry may now
+        # remove output nothing reads. Garak's main process writes its HTML
+        # report last, before it exits; see ``discard_unread_output``.
+        discard = getattr(self.entry, "discard_unread_output", None)
+        if discard is not None:
+            discard()
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
@@ -1141,6 +1151,21 @@ class _LiveRunCapture:
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
         self._write_detections(evidence["detections"])
         return evidence
+
+    def _check_bundle_digest(self, bundle: Path) -> None:
+        """Fail the run before the tool starts when the bundle is another package's.
+
+        The concrete bundle's ``package_digest`` (``tool-bundle-v1``) must be
+        the digest of the package the launcher loaded and verified; a template
+        compiled from another package, or from an older copy of this one,
+        fails with ``bundle_package_digest_mismatch``. The capture index keeps
+        the digest the bundle named.
+        """
+
+        named = read_manifest(bundle).get("package_digest")
+        self.generation_capture["bundle_package_digest"] = named
+        if named != self.package.digest:
+            raise self.entry.run_failed(BUNDLE_DIGEST_MISMATCH, None)
 
     def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
         """Scrub the control token from the captures; check no sandbox is left.
