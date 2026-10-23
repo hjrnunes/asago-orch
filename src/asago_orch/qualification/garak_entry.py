@@ -11,14 +11,14 @@ that document: it reads no Garak format.
 Everything lands under one work directory (the package's
 ``generation_capture``): ``template/``, ``values.json``, ``bundle/`` (Garak's
 report under ``bundle/reports/``), Garak's output and log, and each parsed
-receipt.
+receipt. Garak's HTML report is removed after the run; nothing reads it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 
 from .bundle_entry import (
@@ -47,6 +47,8 @@ GARAK_STDOUT = f"{GARAK_CAPTURE}-stdout.bin"
 GARAK_STDERR = f"{GARAK_CAPTURE}-stderr.bin"
 GARAK_LOG = "garak.log"
 GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
+# The suffix of the report Garak writes and the adapter parses.
+REPORT_SUFFIX = ".report.jsonl"
 
 
 class GarakRunFailed(ToolRunFailed):
@@ -104,6 +106,35 @@ class GarakEntry(BundleEntry):
             )
         return [FileNative(tuple(paths))]
 
+    def discard_unread_output(self) -> None:
+        """Remove Garak's HTML report, which nothing reads, after the run.
+
+        Garak writes ``<prefix>.report.html`` beside each ``.report.jsonl``
+        at the end of every run, and the pinned revision has no option that
+        turns it off. The page is Garak's self-contained UI, about 1.7 MB a
+        scenario. The adapter parses only the ``.jsonl`` report its bundle
+        names in ``native_outputs``; neither the receipt's ``bundle_digest``
+        (``bundle.json``, the conversations and the run configuration) nor
+        its ``native`` list names the HTML file, and no orch, consumer or
+        producer code reads it, so removing it leaves every record whole.
+
+        Call it once ``run_tool`` has returned, on every outcome. Garak's main
+        process writes the page near the end of ``end_run``, and the run phase
+        returns only after that process has exited and been reaped; on a
+        timeout it is killed first, wherever it was, which can leave a partial
+        page. Either way no write can follow, and the bundle turns off
+        Garak's parallel attempts and requests, so Garak starts no worker
+        process that could outlive it. Any regular page inside the bundle is
+        removed, a partial one included: see ``_report_page``.
+        """
+
+        root = self.bundle_dir.resolve()
+        paths = read_manifest(self.bundle_dir).get("native_outputs")
+        for name in paths if isinstance(paths, list) else ():
+            page = _report_page(root, name)
+            if page is not None:
+                page.unlink(missing_ok=True)
+
     def transport(self) -> dict[str, Any]:
         """Return the generation-transport record of the run's evidence."""
 
@@ -117,6 +148,29 @@ class GarakEntry(BundleEntry):
             "max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
             "timeout_seconds": GENERATION_TIMEOUT_SECONDS,
         }
+
+
+def _report_page(root: Path, name: object) -> Path | None:
+    """Return the HTML page Garak writes beside report ``name``, if removable.
+
+    ``root`` is the resolved bundle directory. Garak names the page after the
+    report (``.jsonl`` -> ``.html``). None for anything but a relative
+    ``.report.jsonl`` path without a ``..`` part whose page's directory
+    resolves inside the bundle (a symlinked directory leading out of it does
+    not), and for a page that is not a regular file (a symlink included).
+    """
+
+    if not isinstance(name, str) or not name.endswith(REPORT_SUFFIX):
+        return None
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    page = (root / relative).with_suffix(".html")
+    if not page.parent.resolve().is_relative_to(root):
+        return None
+    if page.is_symlink() or not page.is_file():
+        return None
+    return page
 
 
 def entrypoint(bundle: Path, tool_python: Path | None) -> list[str]:

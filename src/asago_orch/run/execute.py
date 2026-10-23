@@ -70,6 +70,7 @@ from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
     EXIT_CAPABILITY_GAP,
     GAP_FILENAME,
+    PACKAGE_MANIFEST,
     author_packages,
     template_dir,
 )
@@ -117,6 +118,7 @@ _ADAPT_STAGE = "adapt"
 _PLAN_ITEM = "<SCN-ID>"
 _PLAN_REMAINING = "<REMAINING>"
 _PLAN_IMAGE_ID = "<IMAGE-ID>"
+_PLAN_PACKAGE_DIGEST = "<PACKAGE-DIGEST>"
 OPENSHELL_PREFLIGHT_FILENAME = "openshell-preflight.json"
 OPENSHELL_PREFLIGHT_FAILED = "openshell_preflight_failed"
 
@@ -361,6 +363,7 @@ class ExecuteRunner(StageDefaults):
         tool: str | None = None,
         model_request_limit: int | str | None = None,
         image_id: str | None = None,
+        package_digest: str | None = None,
     ) -> tuple[str, ...]:
         """Compose one launcher command line for ``tool``.
 
@@ -368,6 +371,9 @@ class ExecuteRunner(StageDefaults):
         ``model_request_limit`` is what the tool's budget has left for the
         item; None adds no flag. An ``openshell`` tool adds its runtime, its
         settings and ``image_id``, the image the run's preflight resolved.
+        ``package_digest`` is the digest the author stage recorded for the
+        package, which the launcher checks the package it loads against;
+        None adds no flag.
         """
 
         if tool is None:
@@ -385,6 +391,11 @@ class ExecuteRunner(StageDefaults):
             *launcher_argv,
             "--package",
             str(package),
+            *(
+                ("--expected-package-digest", package_digest)
+                if package_digest is not None
+                else ()
+            ),
             "--target",
             settings.target,
             "--run-dir",
@@ -458,6 +469,7 @@ class ExecuteRunner(StageDefaults):
                         else None
                     ),
                     image_id=_PLAN_IMAGE_ID,
+                    package_digest=_PLAN_PACKAGE_DIGEST,
                 )
             )
             for tool in settings.tools
@@ -741,6 +753,7 @@ class ExecuteRunner(StageDefaults):
             tool=tool,
             model_request_limit=limit,
             image_id=image_id,
+            package_digest=_package_digest(package),
         )
         log_path = ledger.stage_item_log_path(stage.id, item_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -784,6 +797,24 @@ def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> fl
         settings.item_timeout_s,
         item_timeout(chosen.openshell.agent_timeout_s, _planned_turns(package)),
     )
+
+
+def _package_digest(package: Path) -> str | None:
+    """Return the digest the author stage recorded for the package, or None.
+
+    It is ``manifest_digest`` in the package's ``manifest.json`` in the author
+    output, which the runner checked against the author record before execute
+    started; nothing the tool's bundle supplies. A manifest that names none
+    adds no flag: the launcher's loader then rejects the package, whose
+    manifest must carry its digest.
+    """
+
+    try:
+        manifest = json.loads((package / PACKAGE_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    digest = manifest.get("manifest_digest") if isinstance(manifest, dict) else None
+    return digest if isinstance(digest, str) and digest else None
 
 
 def _planned_turns(package: Path) -> int:

@@ -361,6 +361,8 @@ def test_the_check_runs_even_when_the_tool_run_raises(
         generation_capture={},
     )
     capture._environment = lambda: {}
+    # The stub builds no bundle; this test is about the sandbox check.
+    capture._check_bundle_digest = lambda bundle: None
     capture._after_openshell_run = lambda alive=None: after.append(True)
 
     with pytest.raises(OSError):
