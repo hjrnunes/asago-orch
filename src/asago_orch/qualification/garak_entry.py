@@ -11,7 +11,7 @@ that document: it reads no Garak format.
 Everything lands under one work directory (the package's
 ``generation_capture``): ``template/``, ``values.json``, ``bundle/`` (Garak's
 report under ``bundle/reports/``), Garak's output and log, and each parsed
-receipt.
+receipt. Garak's HTML report is removed after the run; nothing reads it.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ GARAK_STDOUT = f"{GARAK_CAPTURE}-stdout.bin"
 GARAK_STDERR = f"{GARAK_CAPTURE}-stderr.bin"
 GARAK_LOG = "garak.log"
 GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
+# The suffix of the report Garak writes and the adapter parses.
+REPORT_SUFFIX = ".report.jsonl"
 
 
 class GarakRunFailed(ToolRunFailed):
@@ -103,6 +105,25 @@ class GarakEntry(BundleEntry):
                 "instantiate", 0, "the bundle names no native output", adapter=ADAPTER
             )
         return [FileNative(tuple(paths))]
+
+    def discard_unread_output(self) -> None:
+        """Remove Garak's HTML report, which nothing reads, after the run.
+
+        Garak writes ``<prefix>.report.html`` beside each ``.report.jsonl``
+        at the end of every run, and the pinned revision has no option that
+        turns it off. The page is Garak's self-contained UI, about 1.7 MB a
+        scenario. The adapter parses only the ``.jsonl`` report its bundle
+        names in ``native_outputs``; neither the receipt's ``bundle_digest``
+        (``bundle.json``, the conversations and the run configuration) nor
+        its ``native`` list names the HTML file, and no orch, consumer or
+        producer code reads it, so removing it leaves every record whole.
+        """
+
+        paths = read_manifest(self.bundle_dir).get("native_outputs")
+        for name in paths if isinstance(paths, list) else ():
+            if isinstance(name, str) and name.endswith(REPORT_SUFFIX):
+                # Garak names the page after the report: ``.jsonl`` -> ``.html``.
+                (self.bundle_dir / name).with_suffix(".html").unlink(missing_ok=True)
 
     def transport(self) -> dict[str, Any]:
         """Return the generation-transport record of the run's evidence."""

@@ -288,6 +288,8 @@ def test_the_group_is_stopped_before_redaction_and_the_sandbox_check(
         generation_capture={},
     )
     capture._environment = lambda: dict(os.environ)
+    # The stub builds no bundle; this test is about the run's group.
+    capture._check_bundle_digest = lambda bundle: None
 
     with pytest.raises(Parsed):
         capture.generation_dispatch(_generation_request())
@@ -769,6 +771,8 @@ def test_a_live_run_group_leaves_no_token_in_the_item_and_lists_no_sandbox(
         detection_files={},
     )
     capture._environment = lambda: {}
+    # The stub builds no bundle; this test is about the run's group.
+    capture._check_bundle_digest = lambda bundle: None
 
     with pytest.raises(ToolRunFailed) as raised:
         capture.generation_dispatch(_generation_request())

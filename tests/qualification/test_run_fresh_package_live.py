@@ -1617,8 +1617,9 @@ def test_main_unwinds_cleanup_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 class _JudgePackage:
-    def __init__(self, judge: dict[str, Any]) -> None:
+    def __init__(self, judge: dict[str, Any], digest: str | None = None) -> None:
         self.judge = judge
+        self.digest = digest
 
     def json_member(self, name: str, default: Any = None) -> Any:
         assert name == "judge.json"
@@ -1635,14 +1636,16 @@ def _capture(
 ) -> Any:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
+    package = _package(
+        tmp_path / "package",
+        operations=[_operation(name) for name in allowed_tools or ["get_referral"]],
+        claim_level=observation_level,
+        judge=_JUDGE,
+    )
+    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
     args = SimpleNamespace(
         template=template,
-        package=_package(
-            tmp_path / "package",
-            operations=[_operation(name) for name in allowed_tools or ["get_referral"]],
-            claim_level=observation_level,
-            judge=_JUDGE,
-        ),
+        package=package,
         adapter=tmp_path / "asago-bundle-garak",
         adapter_revision="adapter-commit",
         target_python=tmp_path / "target-python",
@@ -1652,7 +1655,7 @@ def _capture(
         tool_python=tmp_path / "garak-python",
     )
     validation = SimpleNamespace(
-        package=_JudgePackage(_JUDGE),
+        package=_JudgePackage(_JUDGE, manifest["manifest_digest"]),
         route=SimpleNamespace(
             observation_level=observation_level,
             max_semantic_judge=max_semantic_judge,
@@ -1844,13 +1847,33 @@ def test_generation_dispatch_runs_the_adapter_and_garak_once(
     assert len(adapter.environments) == 1
 
 
+def test_generation_dispatch_discards_unread_output_after_garak_and_before_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path, observation_level="command_attempt")
+    adapter = _fake_adapter(monkeypatch, ["outside"])
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
+    steps_then: list[list[str]] = []
+    monkeypatch.setattr(
+        garak_entry.GarakEntry,
+        "discard_unread_output",
+        lambda self: steps_then.append([argv[1] for argv in adapter.commands]),
+    )
+
+    capture.generation_dispatch(_request())
+
+    assert steps_then == [["compile", "instantiate", "-m"]]
+
+
 def test_generation_dispatch_with_a_template_skips_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     template = tmp_path / "adapt" / "garak" / "SCN-1"
-    template.mkdir(parents=True)
-    (template / "bundle.json").write_text('{"requires": []}')
     capture = _capture(tmp_path, template=template)
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text(
+        json.dumps({"requires": [], "package_digest": capture.package.digest})
+    )
     adapter = _fake_adapter(monkeypatch, ["outside"])
     adapter.package = capture.args.package
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})

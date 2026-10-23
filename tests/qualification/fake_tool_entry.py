@@ -85,6 +85,15 @@ class FakeEntry:
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         self.bundle.mkdir(parents=True, exist_ok=True)
+        manifest = package / "manifest.json"
+        digest = (
+            json.loads(manifest.read_text(encoding="utf-8")).get("manifest_digest")
+            if manifest.is_file()
+            else None
+        )
+        (self.bundle / "bundle.json").write_text(
+            json.dumps({"package_digest": digest}), encoding="utf-8"
+        )
         return self.bundle
 
     def phases(self) -> Sequence[Phase]:
