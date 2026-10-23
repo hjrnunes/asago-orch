@@ -1865,6 +1865,28 @@ def test_generation_dispatch_discards_unread_output_after_garak_and_before_parse
     assert steps_then == [["compile", "instantiate", "-m"]]
 
 
+def test_generation_dispatch_discards_unread_output_after_a_timed_out_garak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path, observation_level="command_attempt")
+    adapter = _fake_adapter(monkeypatch, ["outside"])
+    # The phase runner reports a run past its timeout as -1.
+    adapter.garak_exit = -1
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
+    steps_then: list[list[str]] = []
+    monkeypatch.setattr(
+        garak_entry.GarakEntry,
+        "discard_unread_output",
+        lambda self: steps_then.append([argv[1] for argv in adapter.commands]),
+    )
+
+    with pytest.raises(garak_entry.GarakRunFailed, match="garak_exit:-1"):
+        capture.generation_dispatch(_request())
+
+    # A partial page a killed Garak left is removed like a whole one.
+    assert steps_then == [["compile", "instantiate", "-m"]]
+
+
 def test_generation_dispatch_with_a_template_skips_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
