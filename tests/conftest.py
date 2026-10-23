@@ -106,4 +106,5 @@ def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # Shared fixtures that a test module requests by name.
+from declared_support import real_contract_builder  # noqa: E402, F401
 from use_case_fixtures import allowlist_demo_target  # noqa: E402, F401

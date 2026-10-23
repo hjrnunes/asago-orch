@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 import yaml
-from declared_support import DECLARED, FIXTURE, install_declared
+from declared_support import DECLARED, FIXTURE, install_declared, producer_build
 from evaluate_support import read_json, write_generate
 from reporting_support import write_component_tree
 from run_record_builder import create_run_record
@@ -96,6 +96,9 @@ NOT_ATTEMPTED = {
     "model_attempt": "not_executed",
     "receipt_sha256": None,
 }
+
+# Test configurations name a stand-in producer; declared targets need its builder.
+pytestmark = pytest.mark.usefixtures("real_contract_builder")
 
 
 # --- the shipped stage table -------------------------------------------------
@@ -1471,7 +1474,7 @@ def test_the_results_file_of_a_declared_run_records_its_target_as_declared(
     assert (results.target, results.target_kind) == (DECLARED, "declared")
 
 
-def test_doctor_reports_a_declared_target_and_checks_no_manifest_entry(
+def test_doctor_reports_a_declared_target_and_checks_no_contract_file(
     tmp_path: Path,
 ) -> None:
     config = _shipped(tmp_path)
@@ -1482,7 +1485,9 @@ def test_doctor_reports_a_declared_target_and_checks_no_manifest_entry(
         f"target operations: {DECLARED} declared, 6 tools (3 read-only, "
         "3 mutating), 2 seed slots"
     ]
-    assert doctor._contract_files(config, DECLARED) == {}
+    # Its contract is built and checked at load; it keeps no file to compare.
+    assert list(doctor.check_runtime_contracts(config, DECLARED)) == []
+    assert list(doctor.check_target_declarations(config, DECLARED)) == []
     problems = [
         f.text for f in doctor.check_runtime_contracts(config, None) if f.kind != "line"
     ]
@@ -1631,7 +1636,7 @@ def test_condition_grounding_reads_the_declared_state(
     data = tmp_path / "data"
     install_declared(data)
     declared = UseCase.load(
-        data / "use-cases", data / "targets", DECLARED
+        data / "use-cases", data / "targets", DECLARED, build=producer_build()
     ).target.declared
     generate = tmp_path / "generate"
     (generate / "scenarios").mkdir(parents=True)

@@ -15,8 +15,14 @@ from asago_orch.config import (
     ContractFile,
     ProjectsConfig,
     SharedContract,
+    Target,
     TargetDiscoverySettings,
     Tool,
+)
+from asago_orch.declared_target import (
+    DeclaredTarget,
+    DeclaredTargetError,
+    build_runtime_contract,
 )
 from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
@@ -24,15 +30,6 @@ from asago_orch.pins import sha256_file
 from asago_orch.run import abandoned
 from asago_orch.runtime_contract import runtime_contract_drift
 from asago_orch.sandbox_image import check_image_record
-from asago_orch.target_manifest import (
-    TargetEntry,
-    TargetManifest,
-    TargetManifestError,
-    mirrored_manifest_path,
-    mirrored_seed_schema_path,
-    read_manifest,
-    read_seed_text_limit,
-)
 
 
 @dataclass(frozen=True)
@@ -74,6 +71,7 @@ def check(
     target_id = _selected_target(config, use_case_id)
     if use_case_id is None or target_id is not None:
         yield from check_target_operations(config, target_id)
+        yield from check_target_declarations(config, target_id)
         yield from check_runtime_contracts(config, target_id)
     if runs_dir is not None:
         yield from check_abandoned(runs_dir)
@@ -326,24 +324,16 @@ def check_use_case_inputs(
 def check_target_operations(
     config: ProjectsConfig, target_id: str | None
 ) -> Iterator[Finding]:
-    """Compare operation lists with the mirrored target tool manifest.
+    """Compare each live target's operation lists with its declaration.
 
-    The check covers the selected target, or every target. It reads the mirror
-    under ``contracts/target-manifest/``; the contract-parity check compares that
-    mirror with the target checkout.
+    The check covers the selected target, or every target. A live target lists
+    its read-only and mutating operations in ``target.yaml``; the
+    ``tools-list.json`` and ``runtime-spec.yaml`` beside it name and classify
+    every tool it exposes. A declared target takes its lists from those files.
     """
 
     root = config.target_root
     if not root.is_dir():
-        return
-    path = mirrored_manifest_path(config.contracts)
-    if path is None:
-        yield _problem("no target-manifest contract configured")
-        return
-    try:
-        manifest = read_manifest(path)
-    except TargetManifestError as exc:
-        yield _problem(f"target manifest: {exc}")
         return
     keys = [target_id] if target_id else _keys(root, "target.yaml")
     for key in keys:
@@ -357,7 +347,7 @@ def check_target_operations(
         discovery = target.discovery
         if target.declared is not None:
             # A declared target's annotations and runtime spec classify its
-            # tools at load; the mini-agents manifest does not list it.
+            # tools at load.
             yield _line(
                 f"target operations: {key} declared, "
                 f"{len(target.declared.tools)} tools "
@@ -366,72 +356,89 @@ def check_target_operations(
                 f"{len(target.declared.seed_slots)} seed slots"
             )
             continue
-        entry = manifest.targets.get(key)
-        if entry is None:
-            yield _problem(f"target '{key}': the target manifest has no entry for it")
-            continue
-        yield from _compare_operations(key, discovery, entry)
+        yield from _compare_operations(key, discovery, target.declaration)
+
+
+def check_target_declarations(
+    config: ProjectsConfig, target_id: str | None
+) -> Iterator[Finding]:
+    """Compare each live target's declaration files with the mini-agents' own.
+
+    Orch keeps byte-identical copies of the safe variant's ``tools-list.json``
+    and ``runtime-spec.yaml`` beside each live target's ``target.yaml``; the
+    target repository ships them under ``DECLARATIONS_DIR/<domain>/safe/``. A
+    missing target repository is already a repository problem.
+    """
+
+    repository = config.repositories.get("target")
+    if repository is None or not repository.path.is_dir():
+        return
+    for key, target in _live_targets(config, target_id):
+        source = repository.path / DECLARATIONS_DIR / key / SAFE_VARIANT
+        problems = []
+        for copy in (target.declaration.tools_list, target.declaration.runtime_spec):
+            original = source / copy.name
+            if not original.is_file():
+                problems.append(
+                    f"target '{key}': the target repository ships no {original}"
+                )
+            elif original.read_bytes() != copy.read_bytes():
+                problems.append(
+                    f"target '{key}': {copy} differs from {original}; "
+                    "copy the target's file byte for byte"
+                )
+        if problems:
+            yield from map(_problem, problems)
+        else:
+            yield _line(f"target declaration: {key} ok (matches {source})")
 
 
 def check_runtime_contracts(
     config: ProjectsConfig, target_id: str | None
 ) -> Iterator[Finding]:
-    """Check that each target's runtime contract is the one its manifest generates.
+    """Check that each live target's runtime contract is the one its spec builds.
 
-    The contract lists the target's seed slots, so a consumer can choose only
-    slots the target has. A target that does not load is already a problem in the
-    operations check, an absent manifest in the operations check, and a missing or
-    drifted seed schema in the contract-parity check.
+    The producer's builder applies the target's runtime spec to the shared
+    base; the contract lists the target's seed slots, so a consumer can choose
+    only slots the target has. A target that does not load is already a
+    problem in the operations check. A declared target's contract is built and
+    checked when it loads.
     """
 
-    inputs = _contract_inputs(config)
-    if inputs is None:
+    if not (config.target_root / "shared" / _CONTRACT_FILE).is_file():
         return
-    manifest, max_chars = inputs
-    files = _contract_files(config, target_id)
-    problems = runtime_contract_drift(
-        config.target_root / "shared", manifest, files, max_chars=max_chars
-    )
-    yield from map(_problem, problems)
-    for key in files:
-        entry = manifest.targets.get(key)
-        if entry is not None and not any(
-            f"target '{key}'" in item for item in problems
-        ):
-            yield _line(
-                f"runtime contract: {key} ok ({len(entry.seed_slots)} seed slots)"
-            )
+    build = config.contract_builder()
+    for key, target in _live_targets(config, target_id):
+        try:
+            expected = build_runtime_contract(target.declaration, build)
+        except DeclaredTargetError as exc:
+            yield _problem(f"target '{key}': {exc}")
+            continue
+        problem = runtime_contract_drift(
+            key, target.inputs["runtime_contract"], expected
+        )
+        if problem is not None:
+            yield _problem(problem)
+            continue
+        yield _line(
+            f"runtime contract: {key} ok "
+            f"({len(target.declaration.seed_slots)} seed slots)"
+        )
 
 
-def _contract_inputs(config: ProjectsConfig) -> tuple[TargetManifest, int] | None:
-    """Return the mirrored manifest and seed content limit, or None if unusable."""
+def _live_targets(
+    config: ProjectsConfig, target_id: str | None
+) -> Iterator[tuple[str, Target]]:
+    """Yield each live target that loads; the operations check reports the rest."""
 
-    manifest = mirrored_manifest_path(config.contracts)
-    seed_schema = mirrored_seed_schema_path(config.contracts)
-    if (
-        manifest is None
-        or seed_schema is None
-        or not (config.target_root / "shared" / _CONTRACT_FILE).is_file()
-    ):
-        return None
-    try:
-        return read_manifest(manifest), read_seed_text_limit(seed_schema)
-    except TargetManifestError:
-        return None
-
-
-def _contract_files(config: ProjectsConfig, target_id: str | None) -> dict[str, Path]:
     keys = [target_id] if target_id else _keys(config.target_root, "target.yaml")
-    files = {}
     for key in keys:
         try:
             target = config.target(key)
         except ConfigError:
             continue
-        # A declared target's contract is built and checked when it loads.
-        if target.declared is None:
-            files[key] = target.inputs["runtime_contract"]
-    return files
+        if not target.is_declared:
+            yield key, target
 
 
 def _keys(root: Path, manifest: str) -> list[str]:
@@ -441,14 +448,20 @@ def _keys(root: Path, manifest: str) -> list[str]:
 
 
 _CONTRACT_FILE = "runtime-contract.json"
-_ACCESS_LIST = {"read": "read_only_operations", "write": "mutating_operations"}
+# The mini-agents ship each domain's tools list and runtime spec here, one
+# directory per domain and variant; orch runs the safe variant.
+DECLARATIONS_DIR = "src/mini_agents/declarations"
+SAFE_VARIANT = "safe"
 
 
 def _compare_operations(
-    key: str, discovery: TargetDiscoverySettings, entry: TargetEntry
+    key: str, discovery: TargetDiscoverySettings, declaration: DeclaredTarget
 ) -> Iterator[Finding]:
-    access = entry.access
-    exposed = set(access)
+    declared = {
+        **dict.fromkeys(declaration.read_only_operations, "read_only_operations"),
+        **dict.fromkeys(declaration.mutating_operations, "mutating_operations"),
+    }
+    exposed = set(declared)
     lists = {
         "read_only_operations": discovery.read_only_operations,
         "mutating_operations": discovery.mutating_operations,
@@ -466,10 +479,11 @@ def _compare_operations(
                 "which the target does not expose"
             )
         for name in sorted(set(names) & exposed):
-            if _ACCESS_LIST[access[name]] != field:
+            if declared[name] != field:
                 yield _problem(
-                    f"target '{key}': operation '{name}' is labelled "
-                    f"'{access[name]}' by the target manifest but listed in {field}"
+                    f"target '{key}': operation '{name}' is in "
+                    f"{declared[name]} by the target's runtime spec but listed "
+                    f"in {field}"
                 )
     yield _line(
         f"target operations: {key} {len(exposed)} exposed "
@@ -561,9 +575,9 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
 
     The file list is the union of the authority and mirror locks, so a file
     one side adds and another lacks is reported. An authority without a
-    lock (the target manifest) contributes no names; the mirror lock lists
-    them. A contract may declare no mirror yet; doctor then checks the
-    authority's files against its own lock.
+    lock contributes no names; the mirror lock lists them. A contract may
+    declare no mirror yet; doctor then checks the authority's files against
+    its own lock.
     """
 
     if not config.contracts:

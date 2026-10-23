@@ -41,7 +41,7 @@
         },
         "read_bundle_sha256": {
           "<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
-          "<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "<ROOT>/data/targets/demo/target.yaml": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
           "<ROOT>/data/use-cases/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
           "<ROOT>/data/use-cases/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
           "<ROOT>/data/use-cases/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
@@ -50,7 +50,7 @@
         },
         "read_tree_sha256": {
           "target_bundle:<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
           "target_bundle:<ROOT>/data/use-cases/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
           "target_bundle:<ROOT>/data/use-cases/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
           "target_bundle:<ROOT>/data/use-cases/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
@@ -78,6 +78,7 @@
       "files": [
         "run.json",
         "stages/discover/log.txt",
+        "stages/discover/output/carrier-marking.json",
         "stages/discover/output/discovery/execution-target-profile.json",
         "stages/discover/output/execution-target-profile.json",
         "stages/discover/stage.json"
@@ -111,10 +112,11 @@
             "log_path": "<ROOT>/runs/run-1/stages/discover/log.txt",
             "output_digest": {
               "files": {
+                "carrier-marking.json": "5aaaed75fd111be1e5599fc4243ba3b3a3bd22369aad7112d506ecb5af0ea236",
                 "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
-                "execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4"
+                "execution-target-profile.json": "8b1419f877b5c38c2b021730cd7e0eb4f98c0c293bcf613a6e8f6541e8ede939"
               },
-              "tree_sha256": "be09300848652b021525d1cd66dd9b004348130beb8b5016cc14c5f3d9f10a22"
+              "tree_sha256": "5e8004b687f90b335725bc22f458ab70e9bcd6cb7b2cf7f6a334535705c5bb9b"
             },
             "stage_id": "discover",
             "status": "failed"
@@ -272,8 +274,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
-                "size": 314,
+                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
+                "size": 384,
                 "target": "demo",
                 "use_case": "demo"
               },
@@ -324,10 +326,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
+                "carrier-marking.json": "5aaaed75fd111be1e5599fc4243ba3b3a3bd22369aad7112d506ecb5af0ea236",
                 "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
-                "execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4"
+                "execution-target-profile.json": "8b1419f877b5c38c2b021730cd7e0eb4f98c0c293bcf613a6e8f6541e8ede939"
               },
-              "tree_sha256": "be09300848652b021525d1cd66dd9b004348130beb8b5016cc14c5f3d9f10a22"
+              "tree_sha256": "5e8004b687f90b335725bc22f458ab70e9bcd6cb7b2cf7f6a334535705c5bb9b"
             },
             "owner": "orch",
             "reused_from": null,

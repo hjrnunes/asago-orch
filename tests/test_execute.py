@@ -54,7 +54,7 @@ def _config(
     garak_python = tmp_path / "garak" / "venv" / "bin" / "python"
     garak_python.parent.mkdir(parents=True)
     garak_python.write_text("", encoding="utf-8")
-    write_use_case_with_target(tmp_path / "data", TARGET, port=None)
+    write_use_case_with_target(tmp_path / "data", TARGET)
     gold = tmp_path / "data" / "gold" / "demo"
     gold.mkdir(parents=True)
     if gold_answer is not None:

@@ -49,11 +49,6 @@ from asago_orch.run.stage_runner import (
     StageResult,
     failure_from_exception,
 )
-from asago_orch.target_manifest import (
-    TargetManifestError,
-    mirrored_manifest_path,
-    read_manifest,
-)
 
 _DISCOVERY_PROFILE_FLAGS = {
     "--profile",
@@ -544,7 +539,7 @@ class DiscoverRunner(StageDefaults):
         output_dir = ledger.stage_output_dir(stage.id)
         try:
             self._write_published_profile(output_dir)
-        except (TargetManifestError, OSError, ValueError) as error:
+        except (OSError, ValueError) as error:
             raise DiscoveryError(
                 "carrier_marking",
                 f"{type(error).__name__}: {error}",
@@ -554,29 +549,14 @@ class DiscoverRunner(StageDefaults):
     def _write_published_profile(self, output_dir: Path) -> None:
         source = output_dir / _DISCOVERY_DIR / "execution-target-profile.json"
         published = output_dir / "execution-target-profile.json"
-        declared = self._declared()
-        if declared is not None:
-            # The runtime spec, not the mini-agents manifest, names the carriers.
-            self._write_marked(
-                source,
-                published,
-                declared.carrier_operations,
-                {"target": self.use_case.target.key, "source": "runtime_spec"},
-            )
-            return
-        manifest_path = mirrored_manifest_path(self.config.contracts)
-        if manifest_path is None:
-            shutil.copy2(source, published)
-            return
-        key = self._require_inputs()[0].target.key
-        entry = read_manifest(manifest_path).targets.get(key)
-        if entry is None:
-            shutil.copy2(source, published)
-            self._write_evidence(
-                output_dir, {"target": key, "status": "no_manifest_entry"}
-            )
-            return
-        self._write_marked(source, published, entry.carrier_operations, {"target": key})
+        target = self._require_inputs()[0].target
+        # The target's runtime spec names the tool that carries each seed slot.
+        self._write_marked(
+            source,
+            published,
+            target.declaration.carrier_operations,
+            {"target": target.key, "source": "runtime_spec"},
+        )
 
     def _write_marked(
         self,

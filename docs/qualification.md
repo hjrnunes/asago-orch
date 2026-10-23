@@ -1037,8 +1037,8 @@ Execute seeds a target in this order:
    `--unsafe`; `assert_safe_service` still refuses it. A package's
    `artifact-seed-v1` seed
    (`contracts/artifact-package/artifact-seed-v1/schema.json`) has the fields
-   of the target's `mini-agents-seed-v1` seed
-   (`contracts/target-manifest/seed.schema.json`), so the file is the same
+   of the target's `mini-agents-seed-v1` seed (`src/mini_agents/seed.schema.json`
+   in the target checkout), so the file is the same
    document under the target's `schema_version`. A seed with any other
    `schema_version` is written unchanged: older packages carry
    `mini-agents-seed-v1` itself, and the target refuses a version it does not
@@ -1099,9 +1099,9 @@ Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and
 producer profile file. It invokes the producer interpreter's
 `asago-target-scan` executable between those orch module calls. After the scan,
-discover reads the mirrored mini-agents tool manifest
-(`contracts/target-manifest/tool-manifest.json`) and marks each resource that a
-seed slot's carrier operation reads as `attacker_influence: indirect`, then
+discover reads the seed slots of the target's `runtime-spec.yaml` and marks
+each resource that a slot's carrier operation reads as
+`attacker_influence: indirect`, then
 re-digests the profile. A resource is marked only when its `tool_name` equals
 the carrier operation, it is the operation's only resource, and its influence
 is `unknown`. A carrier with no such resource is `unmapped`, one with several
@@ -1109,11 +1109,11 @@ is `ambiguous`, and one whose resource already has an influence is `kept`;
 discover leaves all three alone. The scanner's profile stays in `discovery/`
 as evidence. The marked profile is the stage output
 `execution-target-profile.json`, which capture and the handoff read. The stage
-also writes `carrier-marking.json`: `status` (`applied`, or
-`no_manifest_entry` when the manifest has no entry for the target) and the
-carrier operation names under `marked`, `unmapped`, `ambiguous`, and `kept`.
-`asago-orch doctor` reads the same manifest to check each target's
-`read_only_operations` against the manifest's `access` labels. Capture writes
+also writes `carrier-marking.json`: the `target`, `source: runtime_spec`,
+`status: applied`, and the carrier operation names under `marked`,
+`unmapped`, `ambiguous`, and `kept`. `asago-orch doctor` reads the same
+declaration to check each target's `read_only_operations` and
+`mutating_operations` against the classes its runtime spec gives. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected
 text-search operation produces no observations; the diagnostic codes appear in
 the discover failure detail. `runtime-context.json` follows the
@@ -1351,11 +1351,10 @@ mirrors them at `contracts/runtime-context/`, `contracts/execution-receipt/`,
 and `contracts/runtime-contract/`, and doctor checks the three mirrors the same
 way. The producer-owned target-profile contract
 continues to be checked through the configured producer and consumer
-authority/mirror pair. The target-manifest contract is target-authoritative:
-`contracts/target-manifest/` mirrors four files from the mini-agents
-checkout's `src/mini_agents/` byte for byte (the manifest, its schema, and the
-seed and seed-applied schemas). mini-agents keeps no lock, so doctor compares
-the live authority file's digest with the mirror's `CONTRACT.lock`.
+authority/mirror pair. The mini-agents own each live target's declaration:
+`data/targets/<id>/tools-list.json` and `runtime-spec.yaml` are byte-identical
+copies of the target checkout's `src/mini_agents/declarations/<id>/safe/`
+files, and doctor compares each copy with its original.
 
 Each tool keeps its own copy of the `tool-call-condition` vector files, in the
 directory its `tools.<id>.condition_vectors` names (Garak's fork:

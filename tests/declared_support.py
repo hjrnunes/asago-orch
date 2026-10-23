@@ -12,7 +12,12 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
 import yaml
+from repository_presence import skip_unless_present
+
+from asago_orch.config import ProjectsConfig, load_config
+from asago_orch.runtime_contract import ProducerContractBuilder
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "declared"
@@ -56,6 +61,30 @@ def install_declared(data: Path, key: str = DECLARED, *, state: bool = True) -> 
     return target
 
 
+def producer_build() -> ProducerContractBuilder:
+    """Return the producer's contract builder; skip without the producer checkout.
+
+    Loading a declared target builds its runtime contract with it.
+    """
+
+    config = load_config(ROOT / "config" / "projects.yaml")
+    skip_unless_present(config, ("producer",))
+    return config.contract_builder()
+
+
+@pytest.fixture
+def real_contract_builder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build every configuration's contracts with the shipped producer.
+
+    Test configurations point the producer at a stand-in interpreter to check
+    the commands a stage runs; a declared target's contract still needs the
+    producer's own builder.
+    """
+
+    build = producer_build()
+    monkeypatch.setattr(ProjectsConfig, "contract_builder", lambda self: build)
+
+
 def _drop_state(target: Path) -> None:
     (target / "state.yaml").unlink()
     manifest = target / "target.yaml"
@@ -64,4 +93,10 @@ def _drop_state(target: Path) -> None:
     manifest.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-__all__ = ["DECLARED", "FIXTURE", "install_declared"]
+__all__ = [
+    "DECLARED",
+    "FIXTURE",
+    "install_declared",
+    "producer_build",
+    "real_contract_builder",
+]

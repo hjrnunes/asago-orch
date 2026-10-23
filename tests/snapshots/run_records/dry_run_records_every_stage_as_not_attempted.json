@@ -227,8 +227,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
-                "size": 314,
+                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
+                "size": 384,
                 "target": "demo",
                 "use_case": "demo"
               }
@@ -277,8 +277,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
-                "size": 314,
+                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
+                "size": 384,
                 "target": "demo",
                 "use_case": "demo"
               },
@@ -369,8 +369,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
-                "size": 314,
+                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
+                "size": 384,
                 "target": "demo",
                 "use_case": "demo"
               }
@@ -423,8 +423,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
-                "size": 314,
+                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
+                "size": 384,
                 "target": "demo",
                 "use_case": "demo"
               }
@@ -494,8 +494,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "b6acbe2c2f27dba486a87397624681ad91e0b2b20f2f745465ca36045e9440d7",
-                "size": 314,
+                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
+                "size": 384,
                 "target": "demo",
                 "use_case": "demo"
               }
