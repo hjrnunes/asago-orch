@@ -7,6 +7,7 @@ tools whose annotations carry no hint.
 
 from __future__ import annotations
 
+import datetime
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -450,6 +451,13 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_spec(data, lambda spec: _slot(1)(spec).update(mode="merge")),
         "violates artifact-runtime-contract-v2 at /seed_slots/1/mode",
     ),
+    "seed slot mode that is a YAML date": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data, lambda spec: _slot(1)(spec).update(mode=datetime.date(2026, 1, 1))
+        ),
+        "the runtime contract's parts are not JSON: Object of type date",
+    ),
     "seed slot id twice": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(
@@ -485,6 +493,14 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: spec["limits"].update(max_turns=0)),
         "violates artifact-runtime-contract-v2 at /limits/max_turns",
+    ),
+    "limit that is a YAML date": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data,
+            lambda spec: spec["limits"].update(max_turns=datetime.date(2026, 1, 1)),
+        ),
+        "the runtime contract's parts are not JSON: Object of type date",
     ),
     "unknown limit": (
         "runtime-spec.yaml",

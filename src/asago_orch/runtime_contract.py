@@ -91,15 +91,22 @@ class ProducerContractBuilder:
         delivery: Sequence[str] | None,
         limits: Mapping[str, int] | None,
     ) -> dict[str, Any]:
-        request = json.dumps(
-            {
-                "base": base,
-                "seed_slots": list(seed_slots),
-                "delivery": None if delivery is None else list(delivery),
-                "limits": None if limits is None else dict(limits),
-            },
-            sort_keys=True,
-        )
+        try:
+            request = json.dumps(
+                {
+                    "base": base,
+                    "seed_slots": list(seed_slots),
+                    "delivery": None if delivery is None else list(delivery),
+                    "limits": None if limits is None else dict(limits),
+                },
+                sort_keys=True,
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            # A YAML-only value, such as an unquoted date, has no JSON form.
+            raise RuntimeContractBuildError(
+                f"the runtime contract's parts are not JSON: {exc}"
+            ) from None
         return json.loads(_build(self.python, request))
 
 
