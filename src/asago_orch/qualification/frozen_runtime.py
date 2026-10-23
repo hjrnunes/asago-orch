@@ -177,7 +177,6 @@ class _FrozenRun:
 
         receipt = build_receipt(
             self.receipt,
-            self.loaded,
             (
                 self.setup_ledger,
                 self.generation_ledger,
@@ -897,11 +896,13 @@ def _cleanup_record(
 
 def build_receipt(
     receipt: dict[str, Any],
-    package: ArtifactPackage,
     ledgers: tuple[RequestLedger, RequestLedger, RequestLedger, RequestLedger],
     cleanup: dict[str, Any],
 ) -> dict[str, Any]:
     """Return the final receipt: the run's fields, ledgers, totals, and cleanup.
+
+    The package's authoring record stays in its manifest: no reader of the
+    receipt uses it, so the receipt does not copy it.
 
     ``ledgers`` are the setup-capture, generation, server-command, and
     semantic-judge ledgers, in that order. Keys already in ``receipt`` keep
@@ -923,7 +924,6 @@ def build_receipt(
         "generation_ledger": generation,
         "server_command_ledger": commands,
         "judge_ledger": judge,
-        "authoring_totals": package.manifest.authoring,
         "totals": {
             "setup_capture": setup["total"],
             "generation": generation["total"],
