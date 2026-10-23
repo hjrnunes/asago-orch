@@ -18,6 +18,7 @@ from use_case_fixtures import write_use_case_with_target
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.qualification import run_fresh_package_live
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run import RunRecord, RunRunner
 from asago_orch.run.execute import (
@@ -250,6 +251,68 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
     item = ledger.stage("execute").items[0]
     assert item["argv"] == list(calls[0])
     assert Path(item["log_path"]).read_text(encoding="utf-8") == "fake launcher\n"
+
+
+def test_item_argv_passes_the_expected_package_digest_after_the_package(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    runner = make_execute_runner(config, config.use_case(TARGET))
+    settings = runner.settings(config.stage("execute"))
+
+    argv = runner.item_argv(settings, "pkg", "out", package_digest="d" * 64)
+
+    position = argv.index("--package")
+    assert argv[position : position + 4] == (
+        "--package",
+        "pkg",
+        "--expected-package-digest",
+        "d" * 64,
+    )
+    assert "--expected-package-digest" not in runner.item_argv(settings, "pkg", "out")
+    # The launcher reads the flag as the digest it checks the package against.
+    launched = run_fresh_package_live._arguments().parse_args(argv[3:])
+    assert launched.expected_package_digest == "d" * 64
+
+
+def test_execute_passes_the_package_digest_the_author_output_records(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    digest = "a" * 64
+
+    def author(stage, ledger: RunRecord) -> None:
+        output = ledger.stage_output_dir(stage.id)
+        for package, manifest in (
+            ("SCN-001", {"scenario_id": "SCN-001", "manifest_digest": digest}),
+            ("SCN-002", {"scenario_id": "SCN-002"}),
+        ):
+            (output / package).mkdir()
+            (output / package / "manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+
+    bundle = config.use_case(TARGET)
+    RunRunner(
+        config,
+        ledger,
+        use_case=bundle,
+        in_process={
+            "author": FunctionStage(author),
+            "execute": make_execute_runner(
+                config, bundle, command_runner=_launcher(calls, {})
+            ),
+        },
+    ).execute()
+
+    first, second = calls
+    assert first[first.index("--expected-package-digest") + 1] == digest
+    # A manifest that names no digest adds no flag; the launcher's loader
+    # rejects such a package.
+    assert "--expected-package-digest" not in second
+    assert ledger.stage("execute").items[0]["argv"] == list(first)
 
 
 def test_execute_runs_sorted_packages_and_ignores_other_entries(
@@ -554,6 +617,7 @@ def test_execute_plan_resolves_a_template_without_running(tmp_path: Path) -> Non
     assert execute.status == "not_attempted"
     assert "asago_orch.qualification.run_fresh_package_live" in execute.argv[0]
     assert "<SCN-ID>" in execute.argv[0]
+    assert "--expected-package-digest '<PACKAGE-DIGEST>'" in execute.argv[0]
     assert calls == []
     assert not (tmp_path / "runs").exists()
 

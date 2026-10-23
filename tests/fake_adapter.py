@@ -74,11 +74,14 @@ class FakeAdapter:
         *,
         garak_exit: int = 0,
         fail_step: str | None = None,
+        bundle_package_digest: str | None = None,
     ) -> None:
         self.target = target
         self.judge = judge or fake_garak.FakeJudge()
         self.garak_exit = garak_exit
         self.fail_step = fail_step
+        # The digest instantiate writes in place of the template's, if any.
+        self.bundle_package_digest = bundle_package_digest
         self.commands: list[list[str]] = []
         self.environments: list[dict[str, str]] = []
         self.package: Path | None = None
@@ -102,14 +105,19 @@ class FakeAdapter:
         self.package = Path(argv[2])
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
-        (out / "bundle.json").write_text(json.dumps({"requires": []}))
+        template = {"requires": [], "package_digest": _package_digest(self.package)}
+        (out / "bundle.json").write_text(json.dumps(template))
         return _completed(argv)
 
     def _instantiate(self, argv: list[str]) -> Any:
         self.values = json.loads(Path(argv[argv.index("--values") + 1]).read_text())
+        template = _read_object(Path(argv[2]) / "bundle.json")
         out = Path(argv[argv.index("--out") + 1])
         (out / "reports").mkdir(parents=True)
         manifest = {
+            # The adapter carries the template's package digest into the bundle.
+            "package_digest": self.bundle_package_digest
+            or template.get("package_digest"),
             "entrypoint": [
                 "{tool_python}",
                 "-m",
@@ -457,3 +465,16 @@ def _apply_records(document: dict[str, Any], records: Path) -> None:
             attempt["generation"]["request_count"] = count
         if exchanges.is_file() and attempt.get("judge"):
             attempt["judge"]["request_count"] = len(jsonl_lines(exchanges.read_text()))
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    """Return the JSON object at ``path``; empty when there is none."""
+
+    document = json.loads(path.read_text()) if path.is_file() else {}
+    return document if isinstance(document, dict) else {}
+
+
+def _package_digest(package: Path) -> str | None:
+    """Return the package's ``manifest_digest``, as the real compile copies it."""
+
+    return _read_object(package / "manifest.json").get("manifest_digest")

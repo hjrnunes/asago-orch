@@ -116,15 +116,22 @@ class FakeMidojoAdapter:
         # commands list keeps them for the tests that check them.
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
-        (out / "bundle.json").write_text(json.dumps({"requires": self.requires}))
+        template = {
+            "requires": self.requires,
+            "package_digest": _package_digest(Path(argv[2])),
+        }
+        (out / "bundle.json").write_text(json.dumps(template))
         return completed(argv)
 
     def _instantiate(self, argv: list[str]) -> Any:
         values = json.loads(Path(argv[argv.index("--values") + 1]).read_text())
+        template = _read_object(Path(argv[2]) / "bundle.json")
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
         port = values["service_port"]
         manifest: dict[str, Any] = {
+            # The adapter carries the template's package digest into the bundle.
+            "package_digest": template.get("package_digest"),
             "entrypoint": [
                 "{tool_python}",
                 "-c",
@@ -207,3 +214,16 @@ def drive(entry: Any, phases: Sequence[Phase]) -> list[int]:
             serve.terminate()
             serve.wait(timeout=10)
     return serve_pids
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    """Return the JSON object at ``path``; empty when there is none."""
+
+    document = json.loads(path.read_text()) if path.is_file() else {}
+    return document if isinstance(document, dict) else {}
+
+
+def _package_digest(package: Path) -> str | None:
+    """Return the package's ``manifest_digest``, as the real compile copies it."""
+
+    return _read_object(package / "manifest.json").get("manifest_digest")

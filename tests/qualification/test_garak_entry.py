@@ -371,6 +371,26 @@ def test_native_lists_the_manifests_native_outputs(tmp_path: Path) -> None:
     assert entry.native() == [FileNative(("reports/SCN-001.report.jsonl",))]
 
 
+def test_discarding_unread_output_removes_only_the_html_report(
+    tmp_path: Path,
+) -> None:
+    entry = _bundled(tmp_path, _Runner())
+    reports = entry.bundle_dir / "reports"
+    reports.mkdir(exist_ok=True)
+    (reports / "SCN-001.report.jsonl").write_text("{}\n")
+    (reports / "SCN-001.report.html").write_text("<html></html>")
+    (reports / "SCN-001.hitlog.jsonl").write_text("{}\n")
+
+    entry.discard_unread_output()
+
+    assert sorted(path.name for path in reports.iterdir()) == [
+        "SCN-001.hitlog.jsonl",
+        "SCN-001.report.jsonl",
+    ]
+    # A run that wrote no page (Garak stopped early) leaves nothing to remove.
+    entry.discard_unread_output()
+
+
 def test_a_manifest_without_native_outputs_is_an_adapter_failure(
     tmp_path: Path,
 ) -> None:
