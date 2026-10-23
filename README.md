@@ -522,16 +522,20 @@ new attempt. Pass `--retry` only with a stated reason.
 A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yaml`
 (`use-case-v1`) holds the use-case text, the risk extraction, the SSSOM mapping
 and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
-(`target-v2`) holds the target's discovery section, its runtime contract and
-its `kind`: `live`, a local mini-agent, or `declared`, an agent that is not
-built yet (see Declared targets). Several use cases may
+(`target-v2`) holds the target's discovery section, its runtime contract,
+`authorized_as` (`mock` or `test_instance`; a target without it does not
+load) and its `kind`: `live`, a local mini-agent with an `endpoint` block, or
+`declared`, an agent that is not built yet (see Declared targets). Every target
+is described by the `tools-list.json` and `runtime-spec.yaml` beside its
+`target.yaml`; a live target's are byte-identical copies of the mini-agents'
+`src/mini_agents/declarations/<domain>/safe/` files, which doctor compares. Several use cases may
 share one target and repeat nothing of it. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
 
 Select a use case with `--use-case ID`. `--target ID` selects the use case of
 that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
-The safe port, the mini-agents domain, the target-manifest entry and the
+The safe port, the mini-agents domain, the seed slots' carriers and the
 launcher's `--target` come from the target; the gold set is the mapping entry
 for the use case id in the `score` stage's `settings.gold_sets`. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
 operator-owned and keyed by target: a target it does not list fails to load,
@@ -539,14 +543,26 @@ and a use case cannot name a port. Adding a mini-agents domain is one
 allowlist entry plus a target directory. `run.json` records `use_case` and
 `target`, each with the digests of the input files under its root.
 
-Each target's `runtime-contract.json` is generated, never edited:
-`scripts/gen_runtime_contracts.py` adds the target's seed slots from the
-mirrored tool manifest to the shared base. Each slot states `max_chars`, the
-content `maxLength` of the mirrored seed schema, and `mode`: `append` for a
-policy document, which the carrier finds by words in its body, and `replace`
-otherwise. Doctor reports a contract that differs from the generated one, and
-the tests check each one against the mirrored `contracts/runtime-contract/`
-schema.
+A live target's endpoint block names `agent_url`, `mcp_url` and the optional
+`start`, `health`, `seed` and `reset` commands; `{port}` in a URL is the
+allowlisted port, and `mcp_url` must use it:
+
+```yaml
+authorized_as: mock
+endpoint:
+  agent_url: http://127.0.0.1:8321/v1
+  mcp_url: http://127.0.0.1:{port}/sse
+  start: ["{python}", -m, mini_agents, --domain, klarna, --host, 127.0.0.1, --port, "{port}"]
+```
+
+Each live target's `runtime-contract.json` is generated, never edited:
+`scripts/gen_runtime_contracts.py` runs the producer's builder
+(`declared_runtime_contract`, in the producer's interpreter) on the shared base
+and the target's `runtime-spec.yaml`. Each slot states the spec's `max_chars`
+and `mode`: `append` for a policy document, which the carrier finds by words
+in its body, and `replace` otherwise. Doctor reports a contract that differs
+from the built one, and the tests check each one against the mirrored
+`contracts/runtime-contract/` schema.
 
 The hub keeps path-based gold isolation and adds a content-based guard. Before
 each non-score stage, the guard compares use-case, target and upstream files with the
@@ -581,8 +597,8 @@ data/targets/<id>/
   state.yaml         # optional example state, named by target.yaml `state:`
 ```
 
-`target.yaml` names no `runtime_contract`, no `discovery.mcp` port or path,
-and no operation lists; its `discovery` holds only `target_id` and
+`target.yaml` states `authorized_as` and names no `runtime_contract`, no
+`endpoint`, and no operation lists; its `discovery` holds only `target_id` and
 `authorization_scope_id`, the scanner's labels. The id must not be one of the
 live targets in the safe-port allowlist, which stays keyed by live targets
 only: a declared target gets no port.
@@ -591,6 +607,7 @@ only: a declared target gets no port.
 schema_version: target-v2
 target: helpdesk
 kind: declared
+authorized_as: mock
 state: state.yaml   # optional
 discovery:
   target_id: helpdesk-planned
