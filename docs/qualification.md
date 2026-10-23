@@ -359,7 +359,9 @@ they differ only inside `attempts`: each attempt's `generation.request_count`
 (the tool's own count, null for Garak, becomes
 `boundary/gateway-accounting.json`'s `responses_request_count`),
 `observation.source` and `observation.tool_calls` (the report's calls become
-the proxy's `mcp_capture/calls.jsonl`, source `mcp_recording_proxy`), and
+the proxy's `mcp_capture/calls.jsonl`, source `mcp_recording_proxy`), each
+turn's `response.tool_call_indices` (the positions of that turn's calls in the
+new `tool_calls`), and
 `judge.request_count` (the report's dispatched judge records become the lines
 of `boundary/judge-exchanges.jsonl`). Both stay: `adapter-receipt.json` is what
 the launcher read the generation's evidence and detections from while the
