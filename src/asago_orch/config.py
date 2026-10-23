@@ -21,8 +21,10 @@ from asago_orch import gold_policy
 from asago_orch.declared_target import (
     DeclaredTarget,
     DeclaredTargetError,
+    build_runtime_contract,
     load_declared_target,
 )
+from asago_orch.runtime_contract import ContractBuilder, ProducerContractBuilder
 from asago_orch.safe_ports import SAFE_TARGET_PORTS, UNSAFE_PORTS
 from asago_orch.yaml_errors import yaml_error_detail
 
@@ -37,18 +39,40 @@ TARGET_FILE_KEYS = ("runtime_contract",)
 # The keys a ``{target:KEY}`` placeholder or a stage's ``target_inputs`` may
 # name: the run's inputs, from the use case or from the target it references.
 TARGET_INPUT_KEYS = (*USE_CASE_INPUT_KEYS, *TARGET_FILE_KEYS)
-# A ``live`` target runs as a local mini-agent. A ``declared`` target is an
-# agent that is not built yet: its tools list and runtime spec describe it, and
-# it is never started (``asago_orch.declared_target``).
+# Every target is described by the tools-list.json and runtime-spec.yaml
+# beside its target.yaml (``asago_orch.declared_target``). A ``live`` target
+# also names an ``endpoint``: it runs as a local mini-agent. A ``declared``
+# target is an agent that is not built yet, and it is never started.
 LIVE = "live"
 DECLARED = "declared"
 # Why a run against a declared target plans no execute (and no score).
 DECLARED_TARGET = "declared_target"
 TARGET_KINDS = (LIVE, DECLARED)
+# What a target is, as the consumer's adapters read it: a ``mock`` (a stand-in
+# built for testing) or a ``test_instance`` (a test deployment of a real
+# system). Runs make real writes, so a target config that states neither, a
+# production system included, is refused.
+AUTHORIZATION_FIELD = "authorized_as"
+AUTHORIZED_KINDS = ("mock", "test_instance")
 
 _USE_CASE_KEYS = ("schema_version", "use_case", "target", "inputs")
-_TARGET_KEYS = ("schema_version", "target", "kind", "runtime_contract", "discovery")
-_DECLARED_TARGET_KEYS = ("schema_version", "target", "kind", "discovery", "state")
+_TARGET_KEYS = (
+    "schema_version",
+    "target",
+    "kind",
+    AUTHORIZATION_FIELD,
+    "runtime_contract",
+    "endpoint",
+    "discovery",
+)
+_DECLARED_TARGET_KEYS = (
+    "schema_version",
+    "target",
+    "kind",
+    AUTHORIZATION_FIELD,
+    "discovery",
+    "state",
+)
 _DECLARED_DISCOVERY_KEYS = ("target_id", "authorization_scope_id")
 # A declared target's discover writes the runtime contract orch builds for it
 # here, in its output; ``{target:runtime_contract}`` names that file.
@@ -59,7 +83,6 @@ _DISCOVERY_KEYS = (
     "authorization_scope_id",
     "read_only_operations",
     "mutating_operations",
-    "mcp",
     "capture",
 )
 _DISCOVERY_REQUIRED = (
@@ -68,8 +91,17 @@ _DISCOVERY_REQUIRED = (
     "read_only_operations",
     "mutating_operations",
 )
-_MCP_KEYS = ("port", "path")
 _CAPTURE_KEYS = ("query_source",)
+# A live target's endpoint block, the shape the consumer's adapters read: where
+# the running target answers, and the commands that run it. ``{port}`` in a URL
+# is the target's port in the operator's allowlist.
+_ENDPOINT_URLS = ("agent_url", "mcp_url")
+_ENDPOINT_COMMANDS = ("start", "health", "seed", "reset")
+_ENDPOINT_KEYS = (*_ENDPOINT_URLS, *_ENDPOINT_COMMANDS)
+# The MCP URL takes its port from the allowlist, never from the file: a file
+# that supplied it would approve its own port.
+_MCP_URL = re.compile(r"http://127\.0\.0\.1:\{port\}(/[^?#\s]*)")
+_AGENT_URL = re.compile(r"http://127\.0\.0\.1:(?:\{port\}|[0-9]{1,5})(?:/[^?#\s]*)?")
 
 # The Dockerfile, at the image's revision of the target repository, that a
 # tool's sandbox image is built from when its ``image`` block names none.
@@ -270,13 +302,33 @@ class TargetDiscoverySettings:
 
 
 @dataclass(frozen=True)
+class TargetEndpoint:
+    """Where a live target answers, and the commands that run it.
+
+    ``agent_url`` and ``mcp_url`` have ``{port}`` filled with the target's
+    allowlisted port. Each command is an argument list, or None when the
+    target names none; orch's safe lifecycle starts the mini-agents itself.
+    """
+
+    agent_url: str
+    mcp_url: str
+    start: tuple[str, ...] | None = None
+    health: tuple[str, ...] | None = None
+    seed: tuple[str, ...] | None = None
+    reset: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
 class Target:
     """One local target (``target-v2``): how to discover it and its contract.
 
-    A live target's id is the mini-agents domain, the key of the safe-port
-    allowlist and of the target-manifest entry, and the launcher's
-    ``--target``. A declared target has none of these: ``declared`` holds its
-    tools and the runtime contract orch builds for it, and its
+    ``declaration`` holds the tools and seed slots that the target's
+    ``tools-list.json`` and ``runtime-spec.yaml`` state. A live target's id is
+    the mini-agents domain, the key of the safe-port allowlist, and the
+    launcher's ``--target``; its ``endpoint`` says where it answers, and its
+    ``runtime_contract`` input is the contract file built from its runtime
+    spec. A declared target has no endpoint and is never started: ``declared``
+    holds its tools and the runtime contract built for it, and its
     ``runtime_contract`` input is the runtime spec that contract is built
     from. Several use cases may reference one target.
     """
@@ -287,11 +339,19 @@ class Target:
     manifest: Path
     inputs: Mapping[str, Path]
     discovery: TargetDiscoverySettings
-    declared: DeclaredTarget | None = None
+    declaration: DeclaredTarget
+    authorized_as: str
+    endpoint: TargetEndpoint | None = None
 
     @property
     def is_declared(self) -> bool:
         return self.kind == DECLARED
+
+    @property
+    def declared(self) -> DeclaredTarget | None:
+        """Return the declaration of a declared target, or None for a live one."""
+
+        return self.declaration if self.is_declared else None
 
     @property
     def has_runtime_context(self) -> bool:
@@ -304,16 +364,25 @@ class Target:
         return self.declared is None or self.declared.state is not None
 
     @classmethod
-    def load(cls, root: Path, key: str) -> Target:
-        """Load and validate one ``target.yaml`` and the file it references."""
+    def load(
+        cls, root: Path, key: str, *, build: ContractBuilder | None = None
+    ) -> Target:
+        """Load and validate one ``target.yaml`` and the files it references.
+
+        ``build`` builds a declared target's runtime contract; a declared
+        target does not load without it.
+        """
 
         _check_id(key, "target")
         label = f"target '{key}'"
         manifest = (root / key).resolve() / "target.yaml"
         entry = _read_manifest(manifest, label, "target-v2", "target", key)
         kind = _target_kind(entry.get("kind"), label, manifest)
+        authorized_as = _authorized_as(entry, label, manifest)
         if kind == DECLARED:
-            return cls._load_declared(root, key, label, manifest, entry)
+            return cls._load_declared(
+                root, key, label, manifest, entry, authorized_as, build
+            )
         _reject_unknown_keys(entry, _TARGET_KEYS, "top level", label, manifest)
         _require_key(entry, "runtime_contract", "runtime_contract", label, manifest)
         contract = _input_path(
@@ -322,9 +391,25 @@ class Target:
             (root,),
             f"{label}.runtime_contract",
         )
-        discovery = _load_target_discovery(
-            entry.get("discovery"), key=key, label=label, manifest=manifest
+        port = _allowlisted_port(key, label)
+        endpoint = _load_endpoint(
+            entry.get("endpoint"), port=port, label=label, manifest=manifest
         )
+        discovery = _load_target_discovery(
+            entry.get("discovery"),
+            endpoint=endpoint,
+            port=port,
+            label=label,
+            manifest=manifest,
+        )
+        # A live target keeps its contract in the file above; doctor checks it
+        # against the one its runtime spec builds.
+        try:
+            declaration = load_declared_target(
+                manifest.parent, (root / "shared" / "runtime-contract.json").resolve()
+            )
+        except DeclaredTargetError as exc:
+            raise ConfigError(f"{label}: {exc}") from exc
         return cls(
             key=key,
             kind=kind,
@@ -332,16 +417,31 @@ class Target:
             manifest=manifest,
             inputs={"runtime_contract": contract},
             discovery=discovery,
+            declaration=declaration,
+            authorized_as=authorized_as,
+            endpoint=endpoint,
         )
 
     @classmethod
     def _load_declared(
-        cls, root: Path, key: str, label: str, manifest: Path, entry: dict[str, Any]
+        cls,
+        root: Path,
+        key: str,
+        label: str,
+        manifest: Path,
+        entry: dict[str, Any],
+        authorized_as: str,
+        build: ContractBuilder | None,
     ) -> Target:
         if "runtime_contract" in entry:
             raise ConfigError(
                 f"{label} ({manifest}) is declared: orch builds its runtime "
                 "contract from runtime-spec.yaml, so it names no runtime_contract"
+            )
+        if "endpoint" in entry:
+            raise ConfigError(
+                f"{label} ({manifest}) is declared: it is never started, so it "
+                "names no endpoint; a target with an endpoint is kind: live"
             )
         _reject_unknown_keys(entry, _DECLARED_TARGET_KEYS, "top level", label, manifest)
         if key in SAFE_TARGET_PORTS:
@@ -368,6 +468,14 @@ class Target:
                 (root / "shared" / "runtime-contract.json").resolve(),
                 state,
             )
+            if build is None:
+                raise ConfigError(
+                    f"{label} ({manifest}) is declared: loading it builds its "
+                    "runtime contract, which needs the producer's builder"
+                )
+            declared = replace(
+                declared, runtime_contract=build_runtime_contract(declared, build)
+            )
         except DeclaredTargetError as exc:
             raise ConfigError(f"{label}: {exc}") from exc
         discovery = _load_declared_discovery(
@@ -380,14 +488,25 @@ class Target:
             manifest=manifest,
             inputs={"runtime_contract": declared.runtime_spec},
             discovery=discovery,
-            declared=declared,
+            declaration=declared,
+            authorized_as=authorized_as,
         )
 
     def used_files(self) -> tuple[Path, ...]:
-        """Return the manifest and the files it references, in stable order."""
+        """Return the manifest and the files it references, in stable order.
 
-        declared = self.declared.files if self.declared is not None else ()
-        return tuple(dict.fromkeys((self.manifest, *self.inputs.values(), *declared)))
+        A live target's contract is its own file, so the shared base it was
+        built from is not one of them.
+        """
+
+        declaration = (
+            self.declaration.files
+            if self.is_declared
+            else (self.declaration.tools_list, self.declaration.runtime_spec)
+        )
+        return tuple(
+            dict.fromkeys((self.manifest, *self.inputs.values(), *declaration))
+        )
 
 
 @dataclass(frozen=True)
@@ -407,8 +526,18 @@ class UseCase:
     target: Target
 
     @classmethod
-    def load(cls, root: Path, target_root: Path, key: str) -> UseCase:
-        """Load one ``use-case.yaml``, its input files, and its target."""
+    def load(
+        cls,
+        root: Path,
+        target_root: Path,
+        key: str,
+        *,
+        build: ContractBuilder | None = None,
+    ) -> UseCase:
+        """Load one ``use-case.yaml``, its input files, and its target.
+
+        ``build`` is the runtime contract builder a declared target needs.
+        """
 
         _check_id(key, "use case")
         label = f"use case '{key}'"
@@ -433,7 +562,7 @@ class UseCase:
             for input_key in USE_CASE_INPUT_KEYS
         }
         try:
-            target = Target.load(target_root, target_key)
+            target = Target.load(target_root, target_key, build=build)
         except ConfigError as exc:
             raise ConfigError(f"{label}: {exc}") from exc
         return cls(
@@ -902,12 +1031,19 @@ class ProjectsConfig:
     def target(self, key: str) -> Target:
         """Load one configured target."""
 
-        return Target.load(self.target_root, key)
+        return Target.load(self.target_root, key, build=self.contract_builder())
 
     def use_case(self, key: str) -> UseCase:
         """Load one configured use case and the target it references."""
 
-        return UseCase.load(self.use_case_root, self.target_root, key)
+        return UseCase.load(
+            self.use_case_root, self.target_root, key, build=self.contract_builder()
+        )
+
+    def contract_builder(self) -> ProducerContractBuilder:
+        """Return the producer's runtime contract builder, run in its interpreter."""
+
+        return ProducerContractBuilder(self.repository("producer").python)
 
     def tool_for(self, tool_id: str, stage: str) -> Tool:
         """Return a pinned tool with a checkout, or raise.
@@ -1102,30 +1238,32 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
 
 
 def _load_target_discovery(
-    raw: Any, *, key: str, label: str, manifest: Path
+    raw: Any, *, endpoint: TargetEndpoint, port: int, label: str, manifest: Path
 ) -> TargetDiscoverySettings:
-    """Load and validate one target's non-secret discovery settings."""
+    """Load and validate one target's non-secret discovery settings.
+
+    The MCP endpoint is the endpoint block's ``mcp_url``.
+    """
 
     if raw is None:
         raise ConfigError(f"{label} ({manifest}): missing required key 'discovery'")
     entry = _as_mapping(raw, f"{label}.discovery")
+    if "mcp" in entry:
+        raise ConfigError(
+            f"{label} ({manifest}): discovery.mcp is no longer read; "
+            "endpoint.mcp_url names the MCP endpoint"
+        )
     _reject_unknown_keys(entry, _DISCOVERY_KEYS, "discovery", label, manifest)
     for name in _DISCOVERY_REQUIRED:
         _require_key(entry, name, f"discovery.{name}", label, manifest)
-    mcp = _as_mapping(entry.get("mcp", {}), f"{label}.discovery.mcp")
     capture = _as_mapping(entry.get("capture", {}), f"{label}.discovery.capture")
 
-    _reject_unknown_keys(mcp, _MCP_KEYS, "discovery.mcp", label, manifest)
     _reject_unknown_keys(capture, _CAPTURE_KEYS, "discovery.capture", label, manifest)
     target_id = entry["target_id"]
     scope = entry["authorization_scope_id"]
-    expected_port = _allowlisted_port(key, label)
-    port = mcp.get("port", expected_port)
-    path = mcp.get("path", "/sse")
+    path = endpoint.mcp_url.removeprefix(f"http://127.0.0.1:{port}")
     query_source = capture.get("query_source", "use_case")
     _check_discovery_identity(target_id, scope, label)
-    _check_discovery_port(port, expected_port, label)
-    _check_discovery_path(path, label)
     if query_source != "use_case":
         raise ConfigError(f"{label}.discovery.capture.query_source must be 'use_case'")
     read_only, mutating = _check_operation_lists(entry, label)
@@ -1233,24 +1371,67 @@ def _check_operation_names(names: Any, label: str, field: str) -> tuple[str, ...
     return tuple(names)
 
 
-def _check_discovery_port(port: Any, expected_port: int, label: str) -> None:
-    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
-        raise ConfigError(f"{label}.discovery.mcp.port must be an integer in 1..65535")
-    if port != expected_port:
+def _authorized_as(entry: Mapping[str, Any], label: str, manifest: Path) -> str:
+    """Return the target's ``authorized_as``: ``mock`` or ``test_instance``."""
+
+    allowed = " or ".join(AUTHORIZED_KINDS)
+    if AUTHORIZATION_FIELD not in entry:
         raise ConfigError(
-            f"{label} discovery must use safe MCP port {expected_port}, not {port}"
+            f"{label} ({manifest}): missing required key {AUTHORIZATION_FIELD!r}; "
+            f"state that the target is a {allowed}, never a production system"
         )
+    value = entry[AUTHORIZATION_FIELD]
+    if value not in AUTHORIZED_KINDS:
+        raise ConfigError(
+            f"{label} ({manifest}): {AUTHORIZATION_FIELD} must be {allowed}, "
+            f"not {value!r}"
+        )
+    return value  # type: ignore[no-any-return]
 
 
-def _check_discovery_path(path: Any, label: str) -> None:
+def _load_endpoint(
+    raw: Any, *, port: int, label: str, manifest: Path
+) -> TargetEndpoint:
+    """Load a live target's endpoint block; ``{port}`` becomes ``port``."""
+
+    where = f"{label} ({manifest})"
+    if raw is None:
+        raise ConfigError(f"{where}: missing required key 'endpoint'")
+    entry = _as_mapping(raw, f"{where}: endpoint")
+    _reject_unknown_keys(entry, _ENDPOINT_KEYS, "endpoint", label, manifest)
+    for name in _ENDPOINT_URLS:
+        _require_key(entry, name, f"endpoint.{name}", label, manifest)
+    mcp_url, agent_url = entry["mcp_url"], entry["agent_url"]
+    if not isinstance(mcp_url, str) or not _MCP_URL.fullmatch(mcp_url):
+        raise ConfigError(
+            f"{where}: endpoint.mcp_url must read http://127.0.0.1:{{port}}/<path>; "
+            "the port comes from the operator allowlist"
+        )
+    if not isinstance(agent_url, str) or not _AGENT_URL.fullmatch(agent_url):
+        raise ConfigError(
+            f"{where}: endpoint.agent_url must be a local URL, "
+            "http://127.0.0.1:<port or {port}>/<path>"
+        )
+    commands = {
+        name: _endpoint_command(entry[name], f"{where}: endpoint.{name}")
+        for name in _ENDPOINT_COMMANDS
+        if name in entry
+    }
+    return TargetEndpoint(
+        agent_url=agent_url.replace("{port}", str(port)),
+        mcp_url=mcp_url.replace("{port}", str(port)),
+        **commands,
+    )
+
+
+def _endpoint_command(raw: Any, where: str) -> tuple[str, ...]:
     if (
-        not isinstance(path, str)
-        or not path.startswith("/")
-        or "://" in path
-        or "?" in path
-        or "#" in path
+        not isinstance(raw, list)
+        or not raw
+        or not all(isinstance(part, str) and part for part in raw)
     ):
-        raise ConfigError(f"{label}.discovery.mcp.path must be a local URL path")
+        raise ConfigError(f"{where} must be a non-empty list of non-empty strings")
+    return tuple(raw)
 
 
 def _resolve_path(raw: Any, base: Path, where: str) -> Path:

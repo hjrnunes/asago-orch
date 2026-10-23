@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 import yaml
-from declared_support import DECLARED, install_declared
+from declared_support import DECLARED, install_declared, producer_build
 
 from asago_orch import safe_ports
 from asago_orch.config import DECLARED as DECLARED_KIND
@@ -24,7 +24,9 @@ from asago_orch.runtime_contract import read_base, runtime_contract_violation
 
 
 def _load(data: Path, key: str = DECLARED) -> UseCase:
-    return UseCase.load(data / "use-cases", data / "targets", key)
+    return UseCase.load(
+        data / "use-cases", data / "targets", key, build=producer_build()
+    )
 
 
 def _data(tmp_path: Path) -> Path:
@@ -521,6 +523,28 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         ),
         "so it names no runtime_contract",
     ),
+    "target names an endpoint": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data,
+            lambda target: target.update(
+                endpoint={"agent_url": "http://127.0.0.1:1/", "mcp_url": "x"}
+            ),
+        ),
+        "it is never started, so it names no endpoint",
+    ),
+    "target without authorized_as": (
+        "target.yaml",
+        lambda data: _edit_target(data, lambda target: target.pop("authorized_as")),
+        "missing required key 'authorized_as'",
+    ),
+    "target authorized as production": (
+        "target.yaml",
+        lambda data: _edit_target(
+            data, lambda target: target.update(authorized_as="production")
+        ),
+        "authorized_as must be mock or test_instance, not 'production'",
+    ),
     "discovery that is not a mapping": (
         "target.yaml",
         lambda data: _edit_target(data, lambda target: target.update(discovery=["x"])),
@@ -736,7 +760,7 @@ def test_a_declared_target_never_takes_a_live_targets_allowlisted_id(
     install_declared(data, "klarna")
 
     with pytest.raises(ConfigError) as error:
-        Target.load(data / "targets", "klarna")
+        Target.load(data / "targets", "klarna", build=producer_build())
 
     assert "is declared, but 'klarna' is a live target in the safe-port" in str(
         error.value

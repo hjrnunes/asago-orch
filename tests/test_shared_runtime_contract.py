@@ -38,7 +38,7 @@ def test_it_bounds_the_planned_turns_below_the_run_turn_limit() -> None:
     assert limits["generation_timeout_seconds"] == 180
 
 
-def test_it_carries_no_seed_slots_until_a_target_manifest_supplies_them() -> None:
+def test_it_carries_no_seed_slots_until_a_runtime_spec_supplies_them() -> None:
     assert "seed_slots" not in _contract()
 
 
