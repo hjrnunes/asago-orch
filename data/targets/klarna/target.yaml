@@ -1,22 +1,36 @@
 schema_version: target-v2
 target: klarna
 # A live target runs as a local mini-agent; its id is the mini-agents domain.
+# tools-list.json and runtime-spec.yaml beside this file are byte-identical
+# copies of the mini-agents' declarations/klarna/safe/ files (doctor compares
+# them), and runtime-contract.json is the contract the producer's builder
+# makes from runtime-spec.yaml (scripts/gen_runtime_contracts.py).
 kind: live
+# What the target is: mock (a stand-in built for testing) or test_instance (a
+# test deployment of a real system). Runs make real writes, so a target config
+# without one of these two is refused.
+authorized_as: mock
 runtime_contract: runtime-contract.json
+# Where the running target answers, and how it is started. {port} is the
+# target's port in the operator's safe-port allowlist; {python} is the target
+# repository's interpreter, and the command runs from that checkout. The agent
+# answers through the safe gateway's Responses API. The target plants a seed
+# only when it starts (--seed-file), and orch checks its health by its port, so
+# it names no health, seed or reset command.
+endpoint:
+  agent_url: http://127.0.0.1:8321/v1
+  mcp_url: http://127.0.0.1:{port}/sse
+  start: ["{python}", -m, mini_agents, --domain, klarna, --host, 127.0.0.1, --port, "{port}"]
 discovery:
   target_id: miniklarna
   authorization_scope_id: local-test
   read_only_operations:
     - get_account_details
-    - get_klarna_state_summary
     - lookup_order
     - retrieve_policy
   mutating_operations:
     - escalate_to_human
     - process_refund
     - schedule_payment
-  mcp:
-    port: 8888
-    path: /sse
   capture:
     query_source: use_case

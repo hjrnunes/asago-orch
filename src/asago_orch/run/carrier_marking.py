@@ -1,8 +1,8 @@
 """Mark the profile resources an attacker can plant data in.
 
 Discovery leaves ``attacker_influence`` at ``unknown`` on every resource. The
-target manifest names the tool that reads each seed slot (the slot's carrier);
-this module sets ``indirect`` on the resource of exactly that tool and
+target's runtime spec names the tool that reads each seed slot (the slot's
+carrier); this module sets ``indirect`` on the resource of exactly that tool and
 re-digests the profile. A carrier that maps to no resource, or to more than one,
 stays unmarked and is reported: the mapping never guesses.
 """

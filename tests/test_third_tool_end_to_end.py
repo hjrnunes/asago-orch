@@ -518,7 +518,6 @@ def build_config(root: Path):
     write_use_case_with_target(
         root / "data",
         TARGET,
-        port=None,
         discovery={
             "target_id": "mini-klarna",
             "authorization_scope_id": "klarna-safe-local",

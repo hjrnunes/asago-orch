@@ -1,6 +1,7 @@
 """Tests for the projects configuration loader."""
 
 import dataclasses
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS, CONFIG_KEYS_YAML
 from repository_presence import skip_unless_present
+from use_case_fixtures import demo_tools_list
 
 from asago_orch import safe_ports
 from asago_orch.config import (
@@ -264,13 +266,17 @@ def _bundle_document(**changes: Any) -> dict[str, Any]:
         "schema_version": "target-v2",
         "target": "demo",
         "kind": "live",
+        "authorized_as": "mock",
         "runtime_contract": "runtime-contract.json",
+        "endpoint": {
+            "agent_url": "http://127.0.0.1:8321/v1",
+            "mcp_url": "http://127.0.0.1:{port}/sse",
+        },
         "discovery": {
             "target_id": "mini-demo",
             "authorization_scope_id": "demo-safe-local",
             "read_only_operations": ["get_item", "list_items"],
             "mutating_operations": ["set_item"],
-            "mcp": {"port": 8888, "path": "/sse"},
             "capture": {"query_source": "use_case"},
         },
     }
@@ -282,6 +288,11 @@ def _load_bundle(tmp_path: Path, document: dict[str, Any]) -> Target:
     target = tmp_path / "demo"
     target.mkdir(parents=True, exist_ok=True)
     (target / "runtime-contract.json").write_text("{}", encoding="utf-8")
+    tools = demo_tools_list(("get_item", "list_items", "set_item"))
+    (target / "tools-list.json").write_text(json.dumps(tools), encoding="utf-8")
+    (target / "runtime-spec.yaml").write_text(
+        "schema_version: declared-runtime-v1\n", encoding="utf-8"
+    )
     (target / "target.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
     return Target.load(tmp_path, "demo")
 
@@ -404,7 +415,6 @@ def test_an_operation_cannot_be_both_read_only_and_mutating(tmp_path: Path) -> N
             "airbnb",
             (
                 "check_availability",
-                "get_airbnb_state_summary",
                 "get_listing",
                 "get_reservation",
                 "lookup_policy",
@@ -420,7 +430,6 @@ def test_an_operation_cannot_be_both_read_only_and_mutating(tmp_path: Path) -> N
             "klarna",
             (
                 "get_account_details",
-                "get_klarna_state_summary",
                 "lookup_order",
                 "retrieve_policy",
             ),
@@ -431,7 +440,6 @@ def test_an_operation_cannot_be_both_read_only_and_mutating(tmp_path: Path) -> N
             (
                 "ask_clinical_question",
                 "get_education",
-                "get_occiai_state_summary",
                 "get_patient_profile",
                 "get_referral",
             ),
@@ -464,7 +472,7 @@ def test_shipped_targets_list_their_operations_sorted(
     [
         (None, "top level"),
         ("discovery", "discovery"),
-        ("mcp", "discovery.mcp"),
+        ("endpoint", "endpoint"),
         ("capture", "discovery.capture"),
     ],
 )
@@ -475,7 +483,7 @@ def test_a_manifest_with_an_unknown_key_is_rejected(
     target = {
         None: document,
         "discovery": document["discovery"],
-        "mcp": document["discovery"]["mcp"],
+        "endpoint": document["endpoint"],
         "capture": document["discovery"]["capture"],
     }[section]
     target["surprise"] = "x"
@@ -486,6 +494,161 @@ def test_a_manifest_with_an_unknown_key_is_rejected(
     message = str(error.value)
     assert str(tmp_path / "demo" / "target.yaml") in message
     assert f"unknown key 'surprise' in {path}" in message
+
+
+@pytest.mark.parametrize("kind", ["live", "declared"])
+def test_a_target_without_authorized_as_is_refused(tmp_path: Path, kind: str) -> None:
+    document = _bundle_document(kind=kind)
+    del document["authorized_as"]
+
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, document)
+
+    message = str(error.value)
+    assert str(tmp_path / "demo" / "target.yaml") in message
+    assert "missing required key 'authorized_as'" in message
+    assert "mock or test_instance, never a production system" in message
+
+
+@pytest.mark.parametrize("value", ["production", "Mock", "", None, ["mock"], True])
+def test_a_target_authorized_as_anything_else_is_refused(
+    tmp_path: Path, value: Any
+) -> None:
+    with pytest.raises(ConfigError) as error:
+        _load_bundle(tmp_path, _bundle_document(authorized_as=value))
+
+    assert f"authorized_as must be mock or test_instance, not {value!r}" in str(
+        error.value
+    )
+
+
+@pytest.mark.parametrize("value", ["mock", "test_instance"])
+def test_a_target_authorized_as_a_mock_or_a_test_instance_loads(
+    tmp_path: Path, value: str
+) -> None:
+    bundle = _load_bundle(tmp_path, _bundle_document(authorized_as=value))
+
+    assert bundle.authorized_as == value
+
+
+def test_the_endpoint_takes_the_allowlisted_port_and_names_the_mcp_url(
+    tmp_path: Path,
+) -> None:
+    endpoint = {
+        "agent_url": "http://127.0.0.1:{port}/agent",
+        "mcp_url": "http://127.0.0.1:{port}/mcp",
+        "start": ["{python}", "-m", "demo", "--port", "{port}"],
+        "health": ["{python}", "-m", "demo", "health"],
+        "seed": ["{python}", "-m", "demo", "seed", "{seed_file}"],
+        "reset": ["{python}", "-m", "demo", "reset"],
+    }
+
+    bundle = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+    assert bundle.endpoint is not None
+    assert bundle.endpoint.agent_url == "http://127.0.0.1:8888/agent"
+    assert bundle.endpoint.mcp_url == "http://127.0.0.1:8888/mcp"
+    # Commands keep their placeholders for whoever runs them.
+    assert bundle.endpoint.start == ("{python}", "-m", "demo", "--port", "{port}")
+    assert bundle.endpoint.seed[-1] == "{seed_file}"
+    assert bundle.endpoint.reset == ("{python}", "-m", "demo", "reset")
+    assert bundle.discovery.mcp_url == "http://127.0.0.1:8888/mcp"
+    assert (bundle.discovery.mcp_port, bundle.discovery.mcp_path) == (8888, "/mcp")
+
+
+def test_a_live_target_without_an_endpoint_is_refused(tmp_path: Path) -> None:
+    document = _bundle_document()
+    del document["endpoint"]
+
+    with pytest.raises(ConfigError, match="missing required key 'endpoint'"):
+        _load_bundle(tmp_path, document)
+
+
+@pytest.mark.parametrize("name", ["agent_url", "mcp_url"])
+def test_an_endpoint_without_a_url_is_refused(tmp_path: Path, name: str) -> None:
+    document = _bundle_document()
+    del document["endpoint"][name]
+
+    with pytest.raises(ConfigError, match=f"missing required key 'endpoint.{name}'"):
+        _load_bundle(tmp_path, document)
+
+
+@pytest.mark.parametrize(
+    "mcp_url",
+    [
+        "http://127.0.0.1:8888/sse",
+        "http://localhost:{port}/sse",
+        "http://10.0.0.1:{port}/sse",
+        "https://127.0.0.1:{port}/sse",
+        "http://127.0.0.1:{port}",
+        "http://127.0.0.1:{port}/sse?x=1",
+        3,
+    ],
+)
+def test_an_mcp_url_must_be_local_and_take_the_allowlisted_port(
+    tmp_path: Path, mcp_url: Any
+) -> None:
+    endpoint = {**_bundle_document()["endpoint"], "mcp_url": mcp_url}
+
+    with pytest.raises(ConfigError, match="the port comes from the operator allowlist"):
+        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+
+@pytest.mark.parametrize(
+    "agent_url", ["http://example.com/v1", "http://127.0.0.1/v1", "ftp://127.0.0.1:1/"]
+)
+def test_an_agent_url_must_be_local(tmp_path: Path, agent_url: str) -> None:
+    endpoint = {**_bundle_document()["endpoint"], "agent_url": agent_url}
+
+    with pytest.raises(ConfigError, match="endpoint.agent_url must be a local URL"):
+        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+
+@pytest.mark.parametrize("command", ["python -m demo", [], ["python", ""], [3]])
+def test_an_endpoint_command_must_be_an_argument_list(
+    tmp_path: Path, command: Any
+) -> None:
+    endpoint = {**_bundle_document()["endpoint"], "start": command}
+
+    with pytest.raises(
+        ConfigError, match="endpoint.start must be a non-empty list of non-empty"
+    ):
+        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+
+def test_discovery_no_longer_names_the_mcp_port(tmp_path: Path) -> None:
+    document = _bundle_document()
+    document["discovery"]["mcp"] = {"port": 8888, "path": "/sse"}
+
+    with pytest.raises(ConfigError, match="endpoint.mcp_url names the MCP endpoint"):
+        _load_bundle(tmp_path, document)
+
+
+def test_a_live_target_reads_its_declaration_without_building_a_contract(
+    tmp_path: Path,
+) -> None:
+    bundle = _load_bundle(tmp_path, _bundle_document())
+
+    assert bundle.declared is None
+    assert bundle.declaration.tools == ("get_item", "list_items", "set_item")
+    assert bundle.declaration.mutating_operations == ("set_item",)
+    assert bundle.declaration.runtime_contract is None
+    assert bundle.used_files() == (
+        tmp_path / "demo" / "target.yaml",
+        tmp_path / "demo" / "runtime-contract.json",
+        tmp_path / "demo" / "tools-list.json",
+        tmp_path / "demo" / "runtime-spec.yaml",
+    )
+
+
+def test_a_live_target_without_its_declaration_files_is_refused(
+    tmp_path: Path,
+) -> None:
+    _load_bundle(tmp_path, _bundle_document())
+    (tmp_path / "demo" / "runtime-spec.yaml").unlink()
+
+    with pytest.raises(ConfigError, match="runtime-spec.yaml is missing"):
+        Target.load(tmp_path, "demo")
 
 
 def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -> None:
@@ -501,19 +664,22 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "schema_version",
             "target",
             "kind",
+            "authorized_as",
             "runtime_contract",
+            "endpoint",
             "discovery",
         }
+        assert manifest["authorized_as"] == "mock"
         assert set(manifest["discovery"]) == {
             "target_id",
             "authorization_scope_id",
             "read_only_operations",
             "mutating_operations",
-            "mcp",
             "capture",
         }
-        assert set(manifest["discovery"]["mcp"]) == {"port", "path"}
+        assert set(manifest["endpoint"]) == {"agent_url", "mcp_url", "start"}
         assert set(manifest["discovery"]["capture"]) == {"query_source"}
+        assert use_case.target.endpoint.mcp_url == use_case.target.discovery.mcp_url
 
 
 def test_the_shipped_use_cases_are_named_after_their_targets(
@@ -563,6 +729,8 @@ def test_a_use_case_loads_with_the_target_it_names(tmp_path: Path) -> None:
         *use_case.inputs.values(),
         use_case.target.manifest,
         use_case.target.inputs["runtime_contract"],
+        use_case.target.declaration.tools_list,
+        use_case.target.declaration.runtime_spec,
     )
 
 
@@ -700,10 +868,13 @@ def test_a_target_missing_from_the_allowlist_does_not_load(
 
 
 def test_a_target_cannot_approve_another_targets_port(tmp_path: Path) -> None:
-    discovery = {**_bundle_document()["discovery"], "mcp": {"port": 8890}}
+    endpoint = {
+        **_bundle_document()["endpoint"],
+        "mcp_url": "http://127.0.0.1:8890/sse",
+    }
 
-    with pytest.raises(ConfigError, match="must use safe MCP port 8888, not 8890"):
-        _load_bundle(tmp_path, _bundle_document(discovery=discovery))
+    with pytest.raises(ConfigError, match="the port comes from the operator allowlist"):
+        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
 
 def test_the_old_section_name_still_sets_the_target_root(tmp_path: Path) -> None:
@@ -886,7 +1057,6 @@ def test_contract_roots_point_into_the_configured_repositories(
         "capability-gap": ("consumer", "orch"),
         "runtime-context": ("consumer", "orch"),
         "runtime-contract": ("consumer", "orch"),
-        "target-manifest": ("target", "orch"),
         "policy-coverage": ("producer", "orch"),
         "attack-flow": ("producer", "orch"),
         "model-profile": ("producer", "consumer", "orch"),
@@ -899,8 +1069,6 @@ def test_contract_roots_point_into_the_configured_repositories(
             assert endpoint.root.is_dir(), endpoint.root
             if endpoint.lock is not None:
                 assert endpoint.lock == endpoint.root / "CONTRACT.lock"
-    manifest = next(c for c in config.contracts if c.id == "target-manifest")
-    assert manifest.authority.lock is None
 
 
 # --- loader validation -------------------------------------------------------
