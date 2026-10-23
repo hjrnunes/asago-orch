@@ -1104,8 +1104,10 @@ class _LiveRunCapture:
         finally:
             if self.openshell is not None:
                 self._after_openshell_run(alive)
-        # The run's group is gone, so nothing writes the bundle any more: an
-        # entry may now remove output nothing reads (Garak's HTML report).
+        # The run phase has returned, so its process has exited and been
+        # reaped (a process-group run's whole group is gone): an entry may now
+        # remove output nothing reads. Garak's main process writes its HTML
+        # report last, before it exits; see ``discard_unread_output``.
         discard = getattr(self.entry, "discard_unread_output", None)
         if discard is not None:
             discard()
