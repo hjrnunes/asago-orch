@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -452,15 +451,21 @@ def test_discarding_leaves_a_page_outside_the_bundle_alone(
 
 
 # Stands in for ``python -m garak`` (the bundle directory is the phase's working
-# directory, so ``-m garak`` imports this file): it waits, then records its
-# process group and writes the HTML page the way Garak's ``end_run`` does last.
+# directory, so ``-m garak`` imports this file): it records its process group,
+# then starts the HTML page the way Garak's ``end_run`` does last. With
+# ``STAND_IN_BLOCK`` set it never finishes the page: it blocks far past any
+# test's timeout, so only a kill ends it.
 _STAND_IN_GARAK = """\
 import os, time
 from pathlib import Path
-time.sleep(float(os.environ["STAND_IN_DELAY"]))
 Path("pgid").write_text(str(os.getpgrp()))
 Path("reports").mkdir(exist_ok=True)
-Path("reports/SCN-001.report.html").write_text("<html></html>")
+with Path("reports/SCN-001.report.html").open("w") as page:
+    page.write("<html>")
+    page.flush()
+    if os.environ.get("STAND_IN_BLOCK"):
+        time.sleep(3600)
+    page.write("</html>")
 """
 
 
@@ -477,32 +482,46 @@ def _stand_in_garak(tmp_path: Path, timeout_s: float) -> GarakEntry:
 def test_garak_runs_in_the_launchers_process_group_and_has_exited_on_return(
     tmp_path: Path,
 ) -> None:
-    entry = _stand_in_garak(tmp_path, 30.0)
+    entry = _stand_in_garak(tmp_path, 60.0)
     (phase,) = entry.phases()
     # Garak has no session of its own: the stage runner's SIGTERM to the
     # launcher's group reaches it directly.
     assert phase.process_group is False
 
-    result = run_tool(entry, tmp_path, environment={"STAND_IN_DELAY": "0"})
+    result = run_tool(entry, tmp_path, environment={})
 
     assert result.returncode == 0
     assert int((entry.bundle_dir / "pgid").read_text()) == os.getpgrp()
     page = entry.bundle_dir / "reports" / "SCN-001.report.html"
-    assert page.is_file()
+    assert page.read_text() == "<html></html>"
     entry.discard_unread_output()
     assert not page.exists()
 
 
-def test_a_timed_out_garak_is_reaped_before_run_tool_returns(tmp_path: Path) -> None:
-    entry = _stand_in_garak(tmp_path, 0.3)
+def test_a_timed_out_garak_is_reaped_and_leaves_no_page_after_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[int] = []
 
-    result = run_tool(entry, tmp_path, environment={"STAND_IN_DELAY": "1.0"})
+    class _Recording(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, *args: Any, **options: Any) -> None:
+            super().__init__(*args, **options)
+            started.append(self.pid)
 
+    # ``subprocess.run`` starts the phase through this name.
+    monkeypatch.setattr(subprocess, "Popen", _Recording)
+    entry = _stand_in_garak(tmp_path, 0.2)
+
+    result = run_tool(entry, tmp_path, environment={"STAND_IN_BLOCK": "1"})
+
+    # The stand-in blocks for an hour, so only the timeout ends it, however
+    # far it got: not started, or killed with part of its page written.
     assert result.returncode == -1
-    # Past the moment the stand-in would have written its page: it was killed
-    # and reaped before run_tool returned, so nothing writes the bundle later.
-    time.sleep(1.5)
-    assert not (entry.bundle_dir / "pgid").exists()
+    (pid,) = started
+    # Killed and reaped before run_tool returned: no process is left to write.
+    with pytest.raises(ChildProcessError):
+        os.waitpid(pid, os.WNOHANG)
+    entry.discard_unread_output()
     assert not (entry.bundle_dir / "reports" / "SCN-001.report.html").exists()
 
 
