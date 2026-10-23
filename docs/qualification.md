@@ -318,10 +318,12 @@ the launcher runs it as a subprocess, and everything lands in
    `garak-status.json`. Garak's report lands in `bundle/reports/`. Garak
    also writes `<SCN-ID>.report.html` there at the end of every run (its
    pinned revision has no option that turns the page off); the launcher
-   removes it after the run phase returns, before any parse. Garak's main
-   process writes the page as its last step, and the phase returns only once
-   that process has exited and been reaped (on a timeout it is killed first
-   and never writes it). Garak runs in the launcher's process group, not one
+   removes it after the run phase returns, whatever its outcome, before any
+   parse. Garak's main process writes the page near the end of its run, and
+   the phase returns only once that process has exited and been reaped. A
+   timeout kills it first, wherever it was, which can leave a partial page;
+   no write can follow, and the cleanup removes the partial page like a whole
+   one. Garak runs in the launcher's process group, not one
    of its own, and the bundle turns off its parallel attempts and requests,
    so it starts no worker process. Only a regular file inside the bundle is
    removed: an absolute or `../` name, or one under a symlink leading out of

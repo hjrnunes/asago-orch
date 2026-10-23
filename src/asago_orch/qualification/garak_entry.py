@@ -118,13 +118,14 @@ class GarakEntry(BundleEntry):
         its ``native`` list names the HTML file, and no orch, consumer or
         producer code reads it, so removing it leaves every record whole.
 
-        Call it once ``run_tool`` has returned. Garak's main process writes
-        the page in ``end_run``, its last step, and the run phase returns only
-        after that process has exited and been reaped (killed first, on a
-        timeout, so it never reaches ``end_run``). The bundle turns off
+        Call it once ``run_tool`` has returned, on every outcome. Garak's main
+        process writes the page near the end of ``end_run``, and the run phase
+        returns only after that process has exited and been reaped; on a
+        timeout it is killed first, wherever it was, which can leave a partial
+        page. Either way no write can follow, and the bundle turns off
         Garak's parallel attempts and requests, so Garak starts no worker
-        process that could outlive it. Only a regular file inside the bundle
-        is removed: see ``_report_page``.
+        process that could outlive it. Any regular page inside the bundle is
+        removed, a partial one included: see ``_report_page``.
         """
 
         root = self.bundle_dir.resolve()
