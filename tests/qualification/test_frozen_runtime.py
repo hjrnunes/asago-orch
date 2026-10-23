@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 from artifact_package_builder import write_artifact_package
 
-from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.frozen_runtime import (
     FrozenExecutionStatus,
     SetupError,
@@ -812,10 +811,7 @@ def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
     assert json.loads(receipt_path.read_text(encoding="utf-8")) == result.receipt
 
 
-def test_build_receipt_returns_a_new_receipt_and_keeps_key_order(
-    tmp_path: Path,
-) -> None:
-    package = load_artifact_package(_package(tmp_path / "package"))
+def test_build_receipt_returns_a_new_receipt_and_keeps_key_order() -> None:
     receipt = {
         "status": "completed",
         "discovery_ledger": {"category": "discovery", "dispatches": [], "total": 0},
@@ -833,7 +829,7 @@ def test_build_receipt_returns_a_new_receipt_and_keeps_key_order(
     )
     before = json.dumps(receipt)
 
-    built = build_receipt(receipt, package, ledgers, {"status": "captured"})
+    built = build_receipt(receipt, ledgers, {"status": "captured"})
 
     assert json.dumps(receipt) == before
     assert list(built) == [
@@ -842,8 +838,9 @@ def test_build_receipt_returns_a_new_receipt_and_keeps_key_order(
         "generation_ledger",
         "server_command_ledger",
         "judge_ledger",
-        "authoring_totals",
     ]
+    # The package's authoring record stays in its manifest.
+    assert "authoring_totals" not in built
     assert built["totals"] == {
         "setup_capture": 1,
         "generation": 0,

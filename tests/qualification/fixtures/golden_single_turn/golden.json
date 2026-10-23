@@ -99,10 +99,6 @@
       },
       "unresolved_requirements": []
     },
-    "authoring_totals": {
-      "status": "accepted",
-      "terminal_status": "accepted"
-    },
     "bindings": {
       "declared": [],
       "provenance": {},
