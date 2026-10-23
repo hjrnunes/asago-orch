@@ -9,10 +9,10 @@ committed ``runtime-contract.json`` of klarna, airbnb and occiai to its result.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import importlib.util
 import json
 import shutil
-import sys
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,7 @@ import yaml
 from jsonschema import Draft202012Validator
 from repository_presence import skip_unless_present
 
-from asago_orch import doctor
+from asago_orch import doctor, runtime_contract
 from asago_orch.config import ProjectsConfig, load_config
 from asago_orch.declared_target import DeclaredTargetError, build_runtime_contract
 from asago_orch.runtime_contract import (
@@ -232,19 +232,92 @@ def test_a_builder_that_cannot_run_names_the_interpreter(tmp_path: Path) -> None
         build(_shared(), seed_slots=[], delivery=None, limits=None)
 
 
-def test_a_builder_without_the_producer_package_reports_its_exit() -> None:
-    # Orch's own interpreter does not have the producer installed.
-    build = ProducerContractBuilder(sys.executable)
+def _interpreter(tmp_path: Path, body: str) -> Path:
+    """Write a stand-in interpreter: a shell script that ignores its arguments."""
 
-    with pytest.raises(RuntimeContractBuildError, match="exited with code 1"):
-        build(_shared(), seed_slots=[{"id": "x"}], delivery=None, limits=None)
+    path = tmp_path / "python"
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
 
 
-def test_a_failed_build_names_the_runtime_spec(config: ProjectsConfig) -> None:
+def _call(build: ProducerContractBuilder) -> dict:
+    return build(_shared(), seed_slots=[], delivery=None, limits=None)
+
+
+def test_a_builder_that_exits_with_an_error_reports_its_exit_and_stderr(
+    tmp_path: Path,
+) -> None:
+    python = _interpreter(tmp_path, "echo 'no producer here' >&2\nexit 3")
+
+    with pytest.raises(RuntimeContractBuildError) as error:
+        _call(ProducerContractBuilder(python))
+
+    assert str(error.value) == (
+        f"the producer's runtime contract builder ({python}) exited with code 3: "
+        "no producer here"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stdout", "message"),
+    [("not json", "wrote no JSON: "), ("[1, 2]", "wrote no JSON object")],
+)
+def test_a_builder_that_writes_no_contract_is_an_error(
+    tmp_path: Path, stdout: str, message: str
+) -> None:
+    python = _interpreter(tmp_path, f"echo '{stdout}'")
+
+    with pytest.raises(RuntimeContractBuildError, match=message):
+        _call(ProducerContractBuilder(python))
+
+
+def test_a_builder_that_does_not_finish_in_time_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_contract, "BUILD_TIMEOUT_S", 0.2)
+    python = _interpreter(tmp_path, "exec sleep 5")
+
+    with pytest.raises(RuntimeContractBuildError, match="timed out after 0.2 seconds"):
+        _call(ProducerContractBuilder(python))
+
+
+def test_a_built_contract_is_reused_for_the_same_request(tmp_path: Path) -> None:
+    calls = tmp_path / "calls"
+    python = _interpreter(tmp_path, f"echo run >> {calls}\necho '{{\"built\": 1}}'")
+    build = ProducerContractBuilder(python)
+
+    assert _call(build) == {"built": 1}
+    assert _call(ProducerContractBuilder(python)) == {"built": 1}
+    assert calls.read_text(encoding="utf-8") == "run\n"
+    other = build(_shared(), seed_slots=[{"id": "x"}], delivery=None, limits=None)
+    assert other == {"built": 1}
+    assert calls.read_text(encoding="utf-8") == "run\nrun\n"
+
+
+def test_parts_that_are_not_json_are_a_build_error(tmp_path: Path) -> None:
+    python = _interpreter(tmp_path, "exit 9")
+    build = ProducerContractBuilder(python)
+
+    with pytest.raises(RuntimeContractBuildError, match="Object of type date"):
+        build(
+            _shared(),
+            seed_slots=[{"id": "x", "mode": datetime.date(2026, 1, 1)}],
+            delivery=None,
+            limits=None,
+        )
+    with pytest.raises(RuntimeContractBuildError, match="Out of range float"):
+        build(_shared(), seed_slots=[], delivery=None, limits={"x": float("nan")})
+
+
+def test_a_failed_build_names_the_runtime_spec(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
     declaration = config.target("klarna").declaration
+    python = _interpreter(tmp_path, "exit 1")
 
     with pytest.raises(DeclaredTargetError) as error:
-        build_runtime_contract(declaration, ProducerContractBuilder(sys.executable))
+        build_runtime_contract(declaration, ProducerContractBuilder(python))
 
     assert str(error.value).startswith(f"{declaration.runtime_spec}: ")
 
@@ -318,10 +391,11 @@ def test_doctor_checks_only_the_named_target(config: ProjectsConfig) -> None:
     assert [f.text for f in findings] == ["runtime contract: klarna ok (2 seed slots)"]
 
 
-def test_doctor_reports_a_builder_that_cannot_run(config: ProjectsConfig) -> None:
-    producer = dataclasses.replace(
-        config.repository("producer"), interpreter=Path(sys.executable)
-    )
+def test_doctor_reports_a_builder_that_cannot_run(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
+    python = _interpreter(tmp_path, "exit 1")
+    producer = dataclasses.replace(config.repository("producer"), interpreter=python)
     broken = dataclasses.replace(
         config, repositories={**config.repositories, "producer": producer}
     )
@@ -330,6 +404,23 @@ def test_doctor_reports_a_builder_that_cannot_run(config: ProjectsConfig) -> Non
 
     assert [f.kind for f in findings] == ["problem"]
     assert "exited with code 1" in findings[0].text
+
+
+def test_doctor_reports_a_runtime_spec_value_that_is_not_json(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
+    root = _copy_data(tmp_path)
+    spec = root / "klarna" / "runtime-spec.yaml"
+    document = yaml.safe_load(spec.read_text("utf-8"))
+    document["seed_slots"][0]["mode"] = datetime.date(2026, 1, 1)
+    spec.write_text(yaml.safe_dump(document), encoding="utf-8")
+    shifted = dataclasses.replace(config, target_root=root)
+
+    findings = list(doctor.check_runtime_contracts(shifted, "klarna"))
+
+    assert [f.kind for f in findings] == ["problem"]
+    assert findings[0].text.startswith(f"target 'klarna': {spec}: ")
+    assert "the runtime contract's parts are not JSON" in findings[0].text
 
 
 def test_doctor_skips_a_bundle_root_without_the_shared_contract(

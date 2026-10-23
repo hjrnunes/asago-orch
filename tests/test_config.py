@@ -595,13 +595,32 @@ def test_an_mcp_url_must_be_local_and_take_the_allowlisted_port(
 
 
 @pytest.mark.parametrize(
-    "agent_url", ["http://example.com/v1", "http://127.0.0.1/v1", "ftp://127.0.0.1:1/"]
+    "agent_url",
+    [
+        "http://example.com/v1",
+        "http://127.0.0.1/v1",
+        "ftp://127.0.0.1:1/",
+        "http://127.0.0.1:0/v1",
+        "http://127.0.0.1:00000/v1",
+        "http://127.0.0.1:65536/v1",
+        "http://127.0.0.1:99999/v1",
+    ],
 )
 def test_an_agent_url_must_be_local(tmp_path: Path, agent_url: str) -> None:
     endpoint = {**_bundle_document()["endpoint"], "agent_url": agent_url}
 
     with pytest.raises(ConfigError, match="endpoint.agent_url must be a local URL"):
         _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+
+@pytest.mark.parametrize("port", [1, 8321, 65535])
+def test_an_agent_url_takes_any_tcp_port(tmp_path: Path, port: int) -> None:
+    agent_url = f"http://127.0.0.1:{port}/v1"
+    endpoint = {**_bundle_document()["endpoint"], "agent_url": agent_url}
+
+    bundle = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+    assert bundle.endpoint.agent_url == agent_url
 
 
 @pytest.mark.parametrize("command", ["python -m demo", [], ["python", ""], [3]])

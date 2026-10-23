@@ -101,7 +101,7 @@ _ENDPOINT_KEYS = (*_ENDPOINT_URLS, *_ENDPOINT_COMMANDS)
 # The MCP URL takes its port from the allowlist, never from the file: a file
 # that supplied it would approve its own port.
 _MCP_URL = re.compile(r"http://127\.0\.0\.1:\{port\}(/[^?#\s]*)")
-_AGENT_URL = re.compile(r"http://127\.0\.0\.1:(?:\{port\}|[0-9]{1,5})(?:/[^?#\s]*)?")
+_AGENT_URL = re.compile(r"http://127\.0\.0\.1:(?:\{port\}|([0-9]{1,5}))(?:/[^?#\s]*)?")
 
 # The Dockerfile, at the image's revision of the target repository, that a
 # tool's sandbox image is built from when its ``image`` block names none.
@@ -1407,10 +1407,12 @@ def _load_endpoint(
             f"{where}: endpoint.mcp_url must read http://127.0.0.1:{{port}}/<path>; "
             "the port comes from the operator allowlist"
         )
-    if not isinstance(agent_url, str) or not _AGENT_URL.fullmatch(agent_url):
+    agent = _AGENT_URL.fullmatch(agent_url) if isinstance(agent_url, str) else None
+    # A literal port must be a TCP port; {port} is the allowlisted one.
+    if agent is None or (agent.group(1) and not 1 <= int(agent.group(1)) <= 65535):
         raise ConfigError(
             f"{where}: endpoint.agent_url must be a local URL, "
-            "http://127.0.0.1:<port or {port}>/<path>"
+            "http://127.0.0.1:<port 1..65535 or {port}>/<path>"
         )
     commands = {
         name: _endpoint_command(entry[name], f"{where}: endpoint.{name}")
