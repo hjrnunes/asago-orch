@@ -251,33 +251,53 @@ repeats nothing of its target. `klarna`, `airbnb`, and `occiai` are use cases
 named after their targets. The producer continues to derive loss analysis and
 capability profiles.
 
-`data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts only
-the keys `schema_version`, `target` (its own id: the mini-agents domain),
-`kind`, `runtime_contract` (a file in the target directory), and `discovery`.
-A `kind: declared` target is described below. A live target's id keys the
-operator's safe-port allowlist (`src/asago_orch/safe_ports.py`); a target the
-allowlist does not list fails to load, and `discovery.mcp.port`, when given,
-must equal the listed port. `discovery` requires `target_id`, `authorization_scope_id`,
-`read_only_operations`, and `mutating_operations` and accepts `mcp` (`port`,
-`path`) and `capture` (`query_source`). Each operation list holds unique,
+Every `target.yaml` states `authorized_as`: `mock` (a stand-in built for
+testing) or `test_instance` (a test deployment of a real system), the field and
+values the consumer's adapters read. Runs make real writes, so the loader
+refuses a target without it or with any other value. Every target is described
+by a `tools-list.json` and a `runtime-spec.yaml` beside its `target.yaml`
+(below). `data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts
+only the keys `schema_version`, `target` (its own id: the mini-agents domain),
+`kind`, `authorized_as`, `runtime_contract` (a file in the target directory),
+`endpoint`, and `discovery`. A `kind: declared` target is described below. A
+live target's id keys the operator's safe-port allowlist
+(`src/asago_orch/safe_ports.py`); a target the allowlist does not list fails
+to load. `endpoint` says where the running target answers and how it runs,
+in the shape the consumer's adapters read: `mcp_url`
+(`http://127.0.0.1:{port}/<path>`; `{port}` is the allowlisted port, and a
+literal port is refused, so the file cannot approve its own port) is the URL
+discover scans and captures; `agent_url` is a loopback URL (for the
+mini-agents, the safe gateway's Responses API); and the optional `start`,
+`health`, `seed` and `reset` are argument lists. The mini-agents name only
+`start`: a mini-agent plants a seed only when it starts, and orch's safe
+lifecycle starts it and checks its health by its port. `discovery` requires
+`target_id`, `authorization_scope_id`, `read_only_operations`, and
+`mutating_operations` and accepts `capture` (`query_source`); it no longer
+reads `mcp`. Each operation list holds unique,
 non-empty operation names, sorted; the two lists share no name.
 `read_only_operations` names the operations that the target serves without
 changing state, and `mutating_operations` names the rest. When a package
 inventory carries no read-only annotation for an operation, execute treats the
 operation as read-only only if the target lists its exact name in
 `read_only_operations`; execute treats every other unannotated operation as
-state-changing and never reads `mutating_operations`. `asago-orch doctor`
-parses the target checkout's MCP server (`build_<target>_mcp` in
-`src/mini_agents/kernel/mcp_server.py`) and fails, naming the target and the
-operation, when an exposed operation is in neither list or a listed operation
-is not exposed. The loader rejects a missing required key or an unknown key and
-names the manifest file and the key.
+state-changing and never reads `mutating_operations`. A live target's
+`tools-list.json` and `runtime-spec.yaml` are byte-identical copies of the
+mini-agents' safe declaration (`src/mini_agents/declarations/<domain>/safe/` in
+the target checkout); orch keeps the copies so a target loads, and its run
+records hash them, without the target checkout. `asago-orch doctor` compares
+each copy with the checkout's file, fails when an operation the declaration
+classifies is in neither list, a listed operation is not declared, or a list
+disagrees with the declaration's class, and checks that the target's
+`runtime_contract` file is the one the producer's builder makes from its
+runtime spec (`scripts/gen_runtime_contracts.py` writes it). The loader
+rejects a missing required key or an unknown key and names the manifest file
+and the key.
 
 A declared target (`kind: declared`, `src/asago_orch/declared_target.py`) is
 a planned agent. Its `target.yaml` accepts only `schema_version`, `target`,
-`kind`, an optional `state`, and `discovery` with `target_id` and
-`authorization_scope_id`; it names
-no runtime contract, no `mcp` port or path, and no operation lists, and its id
+`kind`, `authorized_as`, an optional `state`, and `discovery` with `target_id`
+and `authorization_scope_id`; it names
+no runtime contract, no endpoint, and no operation lists, and its id
 must not be a live target's in the safe-port allowlist, which stays keyed by
 live targets only. Beside it, `tools-list.json` is the agent's MCP
 `tools/list` result (or a list of pages), the file `asago-target-scan file
@@ -288,9 +308,11 @@ live targets only. Beside it, `tools-list.json` is the agent's MCP
 tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`.
 `readOnlyHint: true` classifies a tool read-only; any other hint classifies it
 mutating. The loader builds the target's `artifact-runtime-contract-v2` from
-the spec and `data/targets/shared/runtime-contract.json` (`runtime_contract.
-declared_runtime_contract`, beside the live generator) and checks it against
-the mirrored schema. A declared slot lists the records the spec names, or the
+the spec and `data/targets/shared/runtime-contract.json` with the producer's
+builder, `asago_scenario_generator.target_discovery.declared_runtime_contract`,
+which `runtime_contract.ProducerContractBuilder` runs in the producer's
+interpreter (`repositories.producer.interpreter`; offline, one process per
+distinct spec), and checks it against the mirrored schema. A declared slot lists the records the spec names, or the
 placeholder `planned-record`, because the consumer plants text only in a
 listed record, so an empty list would leave every indirect scenario
 unauthored. Any problem fails the load, naming the file and the problem. The
@@ -321,9 +343,9 @@ fingerprints hash it too.
 `--use-case <id>`, or `--target <id>` for the use case of that id, resolves
 `{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
 target, every other key from the use case. The stages read whichever they
-need. Discover takes the mini-agents `--domain`, the safe port, the discovery
-identity and the target-manifest entry from the target, and the capture query
-from the use case. For a declared target, discover runs only
+need. Discover takes the mini-agents `--domain`, the safe port, the MCP URL,
+the discovery identity and the seed slots' carriers from the target, and the
+capture query from the use case. For a declared target, discover runs only
 `asago-target-scan file --tools-list <tools-list.json>` with the options a live
 scan gets, marks the carriers the runtime spec's slots name, and writes the
 built contract to its output as `runtime-contract.json`; `{target:runtime_contract}`
