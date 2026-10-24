@@ -283,6 +283,7 @@ def _checks(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["scenario_id"]: item["oracle_check"] for item in document["packages"]}
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_each_package_oracle_runs_on_its_own_examples(tmp_path: Path) -> None:
     config = _evaluate_config(tmp_path, judged=False)
     detect = FakeDetect()
@@ -408,6 +409,7 @@ def test_evaluate_fingerprint_follows_the_evaluator_hashes(
     assert first.stage("evaluate").fingerprint != second.stage("evaluate").fingerprint
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_judged_reply_package_is_checked_and_its_judge_saved(
     tmp_path: Path,
 ) -> None:
@@ -472,6 +474,7 @@ def test_a_judged_reply_package_is_checked_and_its_judge_saved(
     assert runner.reuse_output(stage) == ("probes", "*/judge-*.json")
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_reused_run_reuses_the_saved_judge_replies(tmp_path: Path) -> None:
     config = _evaluate_config(tmp_path, judged=True)
     first_detect = FakeDetect()

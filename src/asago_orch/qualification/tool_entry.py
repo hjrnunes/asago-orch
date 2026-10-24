@@ -1,8 +1,9 @@
 """The protocol a tool's orch-side entry implements.
 
 Execute hands a package to a tool the same way for every tool: the entry
-fills the tool's bundle template with orch's values, lists the processes to
-run, and parses what they leave into an ``execution-receipt-v1`` document.
+has the consumer prepare the package against the target, fills the tool's
+bundle template from that preparation and orch's values, lists the processes
+to run, and parses what they leave into an ``execution-receipt-v1`` document.
 A one-shot tool (Garak) has a single ``run`` phase. A tool that needs a
 server first (MiDojo) has a ``serve`` phase that must answer a readiness URL
 before the ``run`` phase starts. The phase runner stops the ``serve`` process
@@ -11,9 +12,11 @@ on every path.
 Native output is read from files the ``run`` phase writes under the bundle;
 an entry declares them with ``FileNative``. ``parse`` runs offline.
 
-``phases()`` reads the concrete bundle's manifest, so call ``build`` first.
-This module imports nothing from orch at run time (``ToolRunFailed`` is a
-type-checking import), so any layer can import it.
+``phases()`` reads the concrete bundle's manifest, so call ``build`` first
+(or, for an entry whose adapter writes the bundle while it prepares,
+``prepare``).
+This module imports nothing from orch at run time (``ToolRunFailed`` and
+``Preparation`` are type-checking imports), so any layer can import it.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from .preparation import Preparation
     from .tool_evidence import ToolRunFailed
 
 PHASE_SERVE = "serve"
@@ -97,6 +101,25 @@ class ToolEntry(Protocol):
     identity: ToolIdentity
     # What the launcher raises when the tool's run or its evidence fails.
     run_failed: type[ToolRunFailed]
+    # Whether ``prepare`` also writes the concrete bundle, so ``build`` is not
+    # called.
+    prepares_in_instantiate: bool
+
+    def prepare(
+        self,
+        package: Path,
+        *,
+        port: int | None,
+        run: Mapping[str, Any] | None = None,
+        target_call: bool = True,
+    ) -> Preparation:
+        """Have the consumer prepare the package against the target.
+
+        ``port`` fills ``{port}`` in the target config's endpoint URLs, ``run``
+        holds the run settings an adapter that prepares in its instantiate
+        reads, and ``target_call`` False sends no setup call.
+        """
+        ...
 
     def requires(self, package: Path) -> Sequence[str]:
         """Return the value names the package's template requires.
@@ -157,6 +180,11 @@ class EntryContext:
     # The target checkout and the target (its domain) the package runs against.
     target_root: Path | None = None
     target: str | None = None
+    # The target's ``target.yaml``, which the adapter's instantiate reads, and
+    # the consumer's interpreter, which prepares a package for an adapter whose
+    # instantiate does not.
+    target_config: Path | None = None
+    consumer_python: Path | None = None
     # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
     runtime: str = "unmanaged"
     # The item's control-plane token, which reaches the tool through its

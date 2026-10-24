@@ -1,11 +1,15 @@
 """The MiDojo entry: the consumer's MiDojo adapter and MiDojo's two processes.
 
 The consumer's adapter (``asago-bundle-midojo``) compiles a package, against
-the target's MiDojo base file and its domain, into a bundle template and
-fills it with orch's values. The concrete bundle names a ``serve`` process
-(``midojo-serve``, the control plane) with a readiness URL, the
-``entrypoint`` that runs ``midojo-run`` and reads the control plane back, and
-the ``native_outputs`` that run leaves. The adapter parses those files into
+the target's MiDojo base file and its domain, into a bundle template. Its
+``instantiate`` takes the values already resolved, so the entry has the
+consumer prepare the package first (``BundleEntry.prepare``, which runs the
+consumer's ``prepare_package`` in the consumer's interpreter), and its
+``instantiate --target`` then fills the template with orch's values and the
+preparation's rendered messages and judge facts. The concrete bundle names
+a ``serve`` process (``midojo-serve``, the control plane) with a readiness
+URL, the ``entrypoint`` that runs ``midojo-run`` and reads the control plane
+back, and the ``native_outputs`` that run leaves. The adapter parses those files into
 an ``execution-receipt-v1`` document; orch reads no MiDojo format.
 
 MiDojo records only the tool calls some component posts to its control plane.
@@ -372,6 +376,8 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         run_timeout_s=context.run_timeout_s,
         runner=context.runner,
         template=context.template,
+        target_config=context.target_config,
+        consumer_python=context.consumer_python,
         target_root=context.target_root,
         target=context.target,
         runtime=context.runtime,

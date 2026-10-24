@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from consumer_preparation import KLARNA_TARGET
 from test_frozen_live_dispatch import _execute as _dispatch
 from test_frozen_live_dispatch import _package as _dispatch_package
 
@@ -172,6 +173,7 @@ def _entry(tmp_path: Path, **fields: Any) -> MidojoEntry:
         json.dumps({"environment": ["OPENAI_API_KEY"]}), encoding="utf-8"
     )
     return MidojoEntry(
+        target_config=KLARNA_TARGET,
         adapter=tmp_path / "adapter",
         tool_python=tmp_path / "python",
         tool_revision="1" * 40,
@@ -485,6 +487,7 @@ def test_boundary_services_without_a_target_start_no_mcp_proxy(tmp_path: Path) -
 # --- dispatch without host services ----------------------------------------------
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_dispatch_without_services_starts_and_probes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

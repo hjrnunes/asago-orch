@@ -49,6 +49,10 @@ class _Entry:
     files: Sequence[tool_entry.FileNative] = (tool_entry.FileNative(("out.json",)),)
     receipt: Mapping[str, Any] = field(default_factory=lambda: dict(VALID_RECEIPT))
     value_names: Any = field(default_factory=lambda: ["model"])
+    prepares_in_instantiate: bool = False
+
+    def prepare(self, package: Path, *, port: Any, **_options: Any) -> Any:
+        return None
 
     def capture_names(self) -> Sequence[str]:
         return ("run-stdout.bin",)

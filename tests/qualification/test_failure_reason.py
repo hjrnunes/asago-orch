@@ -21,6 +21,9 @@ from asago_orch.qualification import run_fresh_package_live
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.receipts import classify
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 TURNS = ("first", "second", "third")
 
 

@@ -1,11 +1,13 @@
 """Check that the consumer's interpreter can import the probe evaluators.
 
 Score's probe child runs in the consumer's interpreter and checks each probe
-with the consumer's condition evaluator and rubric judge. ``preflight`` imports
-both there before any probe is planned, so a consumer checkout that lacks one
-fails the stage with a configuration error instead of a probe error per
-package. It also returns the sha256 of each module's file: the evaluators are
-what the score depends on, so their hashes go into the stage fingerprint.
+with the consumer's condition evaluator and rubric judge, after it resolves the
+package's bindings with the consumer's binding rules. ``preflight`` imports
+those modules there before any probe is planned, so a consumer checkout that
+lacks one fails the stage with a configuration error instead of a probe error
+per package. It also returns the sha256 of each module's file: the evaluators
+and the binding rules are what the score depends on, so their hashes go into
+the stage fingerprint.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from asago_orch.qualification.child_protocol import child_environment
 EVALUATORS = (
     "asago_artifact_generator.authoring.condition_eval",
     "asago_artifact_generator.authoring.rubric_judge",
+    "asago_artifact_generator.binding_rules",
+    "asago_bundle_core.bindings",
 )
 TIMEOUT_SECONDS = 60.0
 _STDERR_TAIL = 400

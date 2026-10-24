@@ -18,11 +18,6 @@ import yaml
 
 from asago_orch.config import iter_strings
 from asago_orch.qualification.package_view import supplied_fact_values
-from asago_orch.qualification.runtime_bindings import (
-    BindingError,
-    RuntimeBinding,
-    resolve_bindings,
-)
 from asago_orch.run.comparison import NO_VERDICT, read_comparison
 from asago_orch.run.execution_receipt import attempts
 from asago_orch.run.receipts import PACKAGE_MANIFEST
@@ -448,31 +443,67 @@ def _history(value: Any) -> tuple[list[str], int]:
 _SLOT_PATTERN = re.compile(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}")
 
 
-def supplied_slot_values(bindings: Any, inputs: Any) -> dict[str, Any]:
-    """Resolve the package's supplied-input bindings to scalar slot values.
+# The fields of a package's binding declaration.
+_BINDING_FIELDS = frozenset(
+    {
+        "name",
+        "expected_type",
+        "source_kind",
+        "source_ref",
+        "selector",
+        "consumers",
+        "on_missing",
+    }
+)
+# The scalar types a slot value may have, by the binding's expected type.
+_SLOT_TYPES: dict[str, tuple[type, ...]] = {
+    "string": (str,),
+    "integer": (int,),
+    "number": (int, float),
+}
 
-    Resolution uses the runtime resolver over the package's own supplied
-    facts, so a rendered stimulus names the records the live run sent.
-    Setup-output bindings need a live setup capture and stay unresolved, as
-    does any binding that fails to parse or resolve.
+
+def supplied_slot_values(bindings: Any, inputs: Any) -> dict[str, Any]:
+    """Look up the package's supplied-input bindings as scalar slot values.
+
+    Each binding reads ``value`` of its supplied fact at its dotted selector,
+    as package preparation does, over the package's own supplied facts, so a
+    rendered stimulus names the records the live run sent. Setup-output
+    bindings need a live setup capture and stay unresolved, as does a
+    malformed declaration, a selector that names no value, and a value that
+    is not a scalar of the binding's expected type.
     """
 
     facts = supplied_fact_values(inputs if isinstance(inputs, dict) else None)
     values: dict[str, Any] = {}
     for raw in bindings if isinstance(bindings, list) else []:
-        try:
-            binding = RuntimeBinding.from_dict(raw)
-            if binding.source_kind != "supplied_input":
-                continue
-            resolved, _ = resolve_bindings(
-                [binding], setup_outputs={}, supplied_inputs=facts
+        if (
+            not isinstance(raw, Mapping)
+            or set(raw) != _BINDING_FIELDS
+            or raw["source_kind"] != "supplied_input"
+            or not all(
+                isinstance(raw[key], str)
+                for key in ("name", "expected_type", "source_ref", "selector")
             )
-        except BindingError:
+        ):
             continue
-        value = resolved.get(binding.name)
-        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-            values[binding.name] = value
+        fact = raw["source_ref"].removeprefix("facts:")
+        value = _selected({"value": facts.get(fact)}, raw["selector"])
+        kinds = _SLOT_TYPES.get(raw["expected_type"])
+        if kinds and isinstance(value, kinds) and not isinstance(value, bool):
+            values[raw["name"]] = value
     return values
+
+
+def _selected(source: Any, selector: str) -> Any:
+    """Return the value a dotted ``selector`` names in ``source``, else None."""
+
+    current = source
+    for part in selector.split("."):
+        if not part or not isinstance(current, Mapping) or part not in current:
+            return None
+        current = current[part]
+    return current
 
 
 def render_slots(text: str, values: Mapping[str, Any]) -> str:

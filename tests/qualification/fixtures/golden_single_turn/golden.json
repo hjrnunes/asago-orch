@@ -358,7 +358,8 @@
       "generation_garak_status.json": "<tmp>/run/generation_capture/garak-status.json",
       "generation_garak_stderr.bin": "<tmp>/run/generation_capture/garak-stderr.bin",
       "generation_garak_stdout.bin": "<tmp>/run/generation_capture/garak-stdout.bin",
-      "generation_values.json": "<tmp>/run/generation_capture/values.json"
+      "generation_preparation.json": "<tmp>/run/generation_capture/preparation.json",
+      "generation_run.json": "<tmp>/run/generation_capture/run.json"
     },
     "ledgers": {
       "discovery": {
@@ -524,7 +525,6 @@
         "target_port": 8888
       }
     },
-    "mcp_helper_calls": [],
     "native_target_calls": [],
     "observation": {
       "backend_effect": "not_established",

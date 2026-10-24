@@ -65,10 +65,14 @@ tools:
     # client_options, error notes, output_items), and the contract's evaluate
     # vectors (437 to 438, doctor compares them with the producer lock), and
     # probes/injection.SequentialInjection, which sends a sequential
-    # package's user turns one request each. Push the branch to the fork
-    # before pushing orch.
+    # package's user turns one request each. Since 968cc224 it drops the tool
+    # role and the InjectionJudge detector (the injection probes' primary
+    # detector is ToolCallCondition), records each Responses reply's id, model
+    # and token usage in the report, and records the judge prompt and model
+    # with each RubricJudge verdict. Push the branch to the fork before
+    # pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 968cc22418160415f1d712f5c7cb54fbb9592098
+    revision: 3097e41bb83c4960a6b01aaa7582e3e38c99121e
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python

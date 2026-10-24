@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 from artifact_package_builder import V4, write_artifact_package
+from consumer_preparation import KLARNA_TARGET
 from jsonschema import Draft202012Validator
 from stub_sse_mcp import SseClient
 from test_midojo_end_to_end import (
@@ -214,6 +215,7 @@ def _run_item(root: Path) -> Item:
     service_port = select_free_port()
     target_port = select_free_port(excluded={service_port})
     entry = MidojoEntry(
+        target_config=KLARNA_TARGET,
         adapter=ADAPTER,
         tool_python=MIDOJO_PYTHON,
         tool_revision=MIDOJO.revision,

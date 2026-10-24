@@ -96,6 +96,19 @@ def consumer_src(monkeypatch: pytest.MonkeyPatch) -> Path:
     return source
 
 
+@pytest.fixture
+def consumer_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put the consumer and its ``asago-bundle-core`` on ``sys.path``.
+
+    Package preparation and the probes' offline bindings run the consumer's
+    own code (``consumer_preparation``). Skips when the checkout is absent.
+    """
+
+    from consumer_preparation import use_consumer
+
+    use_consumer(monkeypatch)
+
+
 @pytest.fixture(autouse=True)
 def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the judge's retry after a transport error from sleeping in tests."""

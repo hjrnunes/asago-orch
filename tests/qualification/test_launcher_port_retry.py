@@ -19,6 +19,9 @@ from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.safe_lifecycle import FREE_PORT_RANGE, ServiceBindConflict
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 
 class _TakenTargetPort(_ServingLifecycle):
     """The first target start finds its port taken; the next one serves."""

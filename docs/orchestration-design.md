@@ -127,7 +127,12 @@ scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualificati
 
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
-instantiates that template instead of compiling the package itself. Execute
+instantiates that template instead of compiling the package itself. The
+consumer, not orch, prepares the package for the run (its setup against the
+target, bindings, prerequisites and rendered stimulus): the Garak adapter's
+`instantiate` does it, and for any other tool the launcher runs the
+consumer's preparation in the consumer's interpreter (`docs/qualification.md`,
+"Package preparation"). Execute
 runs every tool the adapt record names, one item per (tool, package) (see
 `docs/qualification.md`, "Execute output"). A package whose adapt item is
 a capability gap becomes an `execute` item `{id, tool, kind: capability_gap,

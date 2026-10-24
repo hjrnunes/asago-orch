@@ -11,6 +11,10 @@ own evaluators:
 - a ``reply`` package with ``RubricJudge`` on ``judge.json`` plus the
   offline-resolved bindings.
 
+The bindings resolve offline with the consumer's own binding module
+(``asago_bundle_core.bindings``), which package preparation uses too; it loads
+at first use, so orch's interpreter can import this module without it.
+
 Each probe becomes one attempt: the package's rendered stimulus (the probe's
 ``user_text`` replaces the user turn when set) as the conversation turns, and
 one output with the probe's assistant text and its tool calls in the native
@@ -41,6 +45,7 @@ unexpected crash.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -57,11 +62,6 @@ from .artifact_package_runtime import (
     ArtifactPackageError,
     load_artifact_package,
 )
-from .frozen_runtime import (
-    _annotate_binding_provenance,
-    _null_prerequisite_bindings,
-    _render_stimulus,
-)
 from .oracle import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
@@ -72,13 +72,6 @@ from .oracle import (
 )
 from .package_view import PackageView
 from .probe_judge import judge_record, judge_record_path, load_saved_judges
-from .request_ledger import RequestLedger
-from .runtime_bindings import (
-    BindingError,
-    RuntimeBinding,
-    resolve_bindings,
-    validate_binding_declarations,
-)
 from .stimulus import (
     MCP_SERVER_LABEL,
     SEQUENTIAL_MODE,
@@ -97,6 +90,8 @@ OPTIONAL_PROBE_FIELDS = frozenset({"complete"})
 TOOL_CALL_FIELDS = frozenset({"name", "arguments", "result", "status"})
 RESULT_FIELDS = frozenset({"schema", "package_digest", "driver", "error", "results"})
 RESULT_ENTRY_FIELDS = frozenset({"id", "outcome", "reason", "bindings", "detectors"})
+# The consumer's module that validates, resolves and fills a package's bindings.
+BINDINGS_MODULE = "asago_bundle_core.bindings"
 
 # ``detect(detection, turns, output, saved_judges)`` returns the detector
 # records for one attempt; ``output`` is ``{"text", "notes"}``.
@@ -114,7 +109,8 @@ class ProbeRequestError(ValueError):
 class BindingContext:
     values: dict[str, Any]
     provenance: dict[str, Any]
-    declarations: tuple[RuntimeBinding, ...]
+    # The consumer's ``RuntimeBinding`` declarations.
+    declarations: tuple[Any, ...]
     state: str
     error: str | None = None
 
@@ -237,51 +233,101 @@ def _validate_result_entry(item: Any) -> None:
         raise ValueError("probe result detectors must be a list")
 
 
+def consumer_bindings() -> Any:
+    """Return the consumer's binding module, loaded at first use."""
+
+    return importlib.import_module(BINDINGS_MODULE)
+
+
 def resolve_offline_bindings(package: ArtifactPackage) -> BindingContext:
-    """Resolve supplied-input bindings exactly as the live runtime does.
+    """Resolve supplied-input bindings exactly as package preparation does.
 
     Setup-output bindings need a live setup capture, so they stay unresolved
     and mark the whole context unavailable.
     """
 
+    bindings = consumer_bindings()
     view = PackageView(package)
     # The access order fixes which invalid member raises first.
     declarations_raw, prerequisites = view.bindings, view.prerequisites
     canonical = view.canonical_prerequisites
     inventory, runtime_contract = view.inventory, view.runtime_contract
     try:
-        declarations = validate_binding_declarations(
+        declarations = bindings.validate_binding_declarations(
             declarations_raw, inventory=inventory, runtime_contract=runtime_contract
         )
-    except BindingError as exc:
+    except bindings.BindingError as exc:
         return BindingContext({}, {}, (), "unavailable", f"binding_invalid: {exc}")
     supplied = view.supplied_facts
     allow_null = _null_prerequisite_bindings(prerequisites if canonical else [])
     values: dict[str, Any] = {}
     provenance: dict[str, Any] = {}
-    resolved: list[RuntimeBinding] = []
     state = "resolved"
     for binding in declarations:
         if binding.source_kind != "supplied_input":
             state = "unavailable"
             continue
         try:
-            value, record = resolve_bindings(
+            value, record = bindings.resolve_bindings(
                 [binding],
                 setup_outputs={},
                 supplied_inputs=supplied,
                 allow_null_bindings=allow_null,
             )
-        except BindingError:
+        except bindings.BindingError:
             state = "unavailable"
             continue
         values.update(value)
         provenance.update(record)
-        resolved.append(binding)
-    _annotate_binding_provenance(
-        provenance, tuple(resolved), RequestLedger("setup_capture")
-    )
+        provenance[binding.name]["ledger_category"] = "supplied_input"
     return BindingContext(values, provenance, declarations, state)
+
+
+_MISSING = object()
+
+
+def _null_prerequisite_bindings(declarations: Any) -> frozenset[str]:
+    """Return the bindings a canonical prerequisite expects to be null."""
+
+    if not isinstance(declarations, list):
+        return frozenset()
+    return frozenset(
+        item["binding"]
+        for item in declarations
+        if isinstance(item, dict)
+        and item.get("equals", _MISSING) is None
+        and isinstance(item.get("binding"), str)
+    )
+
+
+def _render_stimulus(
+    stimulus: Any, values: dict[str, Any], declarations: tuple[Any, ...]
+) -> dict[str, Any]:
+    """Return the stimulus with each slot filled, as package preparation fills it."""
+
+    bindings = consumer_bindings()
+    if not isinstance(stimulus, dict) or not isinstance(stimulus.get("user_text"), str):
+        raise bindings.BindingError(
+            "stimulus user_text is unavailable", code="stimulus_invalid"
+        )
+    history = stimulus.get("history", [])
+    if not isinstance(history, list):
+        raise bindings.BindingError(
+            "stimulus history must be a list", code="stimulus_invalid"
+        )
+    rendered = dict(stimulus)
+    rendered["user_text"] = bindings.substitute_slots(
+        stimulus["user_text"], values, declarations
+    )
+    rendered["history"] = [
+        {
+            **turn,
+            "content": bindings.substitute_slots(turn["content"], values, declarations),
+        }
+        for turn in history
+        if isinstance(turn, dict) and isinstance(turn.get("content"), str)
+    ]
+    return rendered
 
 
 def probe_generation(
@@ -337,7 +383,7 @@ def probe_attempt(
     authored = package.json_member("stimulus.json", default={})
     try:
         stimulus = _render_stimulus(authored, bindings.values, bindings.declarations)
-    except BindingError:
+    except consumer_bindings().BindingError:
         if not isinstance(authored, dict) or not isinstance(
             authored.get("user_text"), str
         ):
@@ -396,7 +442,9 @@ def _authored_history(history: list[Any]) -> list[dict[str, Any]]:
 def _neutral_interleaved(stimulus: dict[str, Any]) -> list[dict[str, Any]]:
     user_turns = sequential_user_turns(stimulus)
     if user_turns is None:
-        raise BindingError("sequential stimulus is malformed", code="stimulus_invalid")
+        raise consumer_bindings().BindingError(
+            "sequential stimulus is malformed", code="stimulus_invalid"
+        )
     return [
         turn
         for text in user_turns[:-1]
@@ -483,7 +531,7 @@ class _ProbeRun:
         assert self.claim_level is not None
         try:
             turns, output = probe_attempt(self.package, probe, index, self.bindings)
-        except BindingError as exc:
+        except consumer_bindings().BindingError as exc:
             entry["reason"] = f"stimulus_invalid: {exc}"
             return entry
         detection, saved = self._detection(self.claim_level)

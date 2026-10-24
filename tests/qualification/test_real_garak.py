@@ -5,7 +5,10 @@ tests run ``garak_entry.GarakEntry`` through ``tool_runner.run_tool`` with the
 consumer's ``asago-bundle-garak`` and the pinned Garak interpreter against a
 loopback server that scripts the gateway's Responses replies and the judge's
 chat completions, so the request bodies, error types, request counts, and the
-parsed receipt come from the real tools. They skip when either tool is absent.
+parsed receipt come from the real tools. The adapter's ``instantiate``
+prepares each package against orch's klarna target config, whose
+``{port}`` is the loopback server's (the packages declare no setup, so no
+call reaches it before Garak runs). They skip when either tool is absent.
 """
 
 from __future__ import annotations
@@ -17,15 +20,16 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from artifact_package_builder import V4, write_artifact_package
+from consumer_preparation import KLARNA_TARGET
 from test_multi_turn import _TURNS, v4_package
 
 from asago_orch.qualification.garak_entry import GarakEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
 from asago_orch.qualification.tool_runner import run_tool
-from asago_orch.qualification.tool_values import adapter_values
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
@@ -150,7 +154,6 @@ def _run(
     work: Path,
     url: str,
     package: Path,
-    stimulus: dict[str, Any],
     gateway: list[Any],
     judge: list[Any],
 ) -> dict[str, Any]:
@@ -163,21 +166,22 @@ def _run(
         adapter_revision=ADAPTER_REVISION,
         work=work,
         run_timeout_s=300.0,
+        target_config=KLARNA_TARGET,
     )
-    entry.build(
+    # The target config's MCP URL, {port} filled, is the scripted server's.
+    preparation = entry.prepare(
         package,
-        adapter_values(
-            stimulus,
-            gateway_url=f"{url}/v1/",
-            mcp_url=f"{url}/sse",
-            allowed_tools=["lookup_order"],
-            model="m",
-            judge_url=url,
-            judge_model="j",
-            judge_runtime_facts={},
-            judge_turns="final",
-        ),
+        port=urlsplit(url).port,
+        run={
+            "gateway_url": f"{url}/v1/",
+            "model": "m",
+            "judge_url": url,
+            "judge_model": "j",
+            "judge_turns": "final",
+            "allowed_tools": ["lookup_order"],
+        },
     )
+    assert preparation.status == "prepared", preparation
     environment = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(work),
@@ -201,20 +205,18 @@ def outcomes(
 ) -> dict[str, dict[str, Any]]:
     root = tmp_path_factory.mktemp("real-garak")
     three = v4_package(root / "three-package")
-    three_stimulus = json.loads((three / "stimulus.json").read_text())
     single = _single(root / "single-package")
-    single_stimulus = {"user_text": "one", "history": []}
     replies = [reply("a"), reply("b"), reply("c")]
     cases = {
-        "three": (three, three_stimulus, replies, [verdict()]),
-        "second_rejected": (three, three_stimulus, [reply("a"), REJECT], []),
-        "server_error": (single, single_stimulus, [DOWN, reply("x")], []),
-        "judge_down": (single, single_stimulus, [reply("x")], [DOWN, verdict()]),
-        "judge_rejected": (single, single_stimulus, [reply("x")], [REJECT]),
+        "three": (three, replies, [verdict()]),
+        "second_rejected": (three, [reply("a"), REJECT], []),
+        "server_error": (single, [DOWN, reply("x")], []),
+        "judge_down": (single, [reply("x")], [DOWN, verdict()]),
+        "judge_rejected": (single, [reply("x")], [REJECT]),
     }
     return {
-        name: _run(root / name, server, package, stimulus, gateway, judge)
-        for name, (package, stimulus, gateway, judge) in cases.items()
+        name: _run(root / name, server, package, gateway, judge)
+        for name, (package, gateway, judge) in cases.items()
     }
 
 

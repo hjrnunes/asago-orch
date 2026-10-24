@@ -38,6 +38,9 @@ from asago_orch.qualification.safe_lifecycle import (
     start_safe_service,
 )
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 
 class _RecordingLifecycle(_ServingLifecycle):
     environments: list[dict[str, str]] = []
