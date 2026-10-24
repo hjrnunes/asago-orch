@@ -134,6 +134,19 @@ def test_target_topology_builds_the_safe_target_command_from_its_root(
     assert topology.target_service("klarna", port=8888).start[0] == str(python)
 
 
+def test_target_topology_lists_the_state_summary_only_on_request(
+    tmp_path: Path,
+) -> None:
+    topology = TargetTopology(tmp_path, GATEWAY_CONFIG_NAME)
+
+    plain = topology.target_service("klarna", port=8888)
+    listed = topology.target_service("klarna", port=8888, state_summary=True)
+
+    assert "--state-summary" not in plain.start
+    assert listed.start == (*plain.start, "--state-summary")
+    assert_safe_service(listed)
+
+
 def test_target_topology_builds_the_safe_gateway_command_from_its_root(
     tmp_path: Path,
 ) -> None:
@@ -434,6 +447,39 @@ def test_start_safe_service_persists_captured_identity_without_environment(
     assert persisted["identity"]["owner"] == "tester"
     assert "test-value-not-persisted" not in json.dumps(persisted)
     assert calls[0]["env"]["OPENAI_API_KEY"] == "test-value-not-persisted"
+
+
+def test_start_safe_service_drops_an_inherited_state_summary_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeProcess:
+        pid = 4321
+
+    environments: list[dict[str, str]] = []
+
+    def fake_popen(_command, **kwargs):
+        environments.append(kwargs["env"])
+        return FakeProcess()
+
+    monkeypatch.setenv("MINI_AGENTS_STATE_SUMMARY", "1")
+    for index, environment in enumerate((None, {"MINI_AGENTS_STATE_SUMMARY": "1"})):
+        start_safe_service(
+            SafeService(
+                name="klarna",
+                port=8888,
+                start=("python", "-m", "mini_agents", "--port", "8888"),
+                stop=("identity",),
+            ),
+            popen=fake_popen,
+            identity=lambda pid: {"pid": pid, "command": "python", "owner": "t"},
+            state_dir=tmp_path / str(index),
+            environment=environment,
+            port_probe=lambda _port: True,
+        )
+
+    assert "MINI_AGENTS_STATE_SUMMARY" not in environments[0]
+    assert environments[0]["PATH"] == os.environ["PATH"]
+    assert environments[1]["MINI_AGENTS_STATE_SUMMARY"] == "1"
 
 
 def test_start_safe_service_rejects_a_busy_port_before_popen(tmp_path: Path) -> None:

@@ -148,6 +148,7 @@ class _SafeHarness:
             "timeout": 3.0,
             "safe_gateway_port": 8321,
             "gateway_config_name": "ogx-config.yaml",
+            "state_summary": False,
         }
         values.update(changes)
         self.gateway_port = values["safe_gateway_port"]
@@ -216,6 +217,36 @@ def test_start_safe_target_starts_waits_and_reports_identity(
         f"started safe klarna on port 8888; identity: {harness.state_dir}"
         "/identity.json\n"
     )
+
+
+@pytest.mark.parametrize("state_summary", [False, True])
+def test_start_safe_target_lists_the_state_summary_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state_summary: bool
+) -> None:
+    harness = _SafeHarness(monkeypatch, tmp_path)
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        run_recipe,
+        "start_safe_service",
+        lambda service, **kwargs: started.append(service.start) or {},
+    )
+
+    run_recipe._command_start_safe(harness.args(state_summary=state_summary))
+
+    assert ("--state-summary" in started[0]) is state_summary
+
+
+def test_every_safe_lifecycle_command_accepts_the_state_summary_flag() -> None:
+    parser = run_recipe.build_parser()
+    common = (
+        "--component target --domain klarna --port 8888 --state-dir s "
+        "--safe-gateway-port 8321 --gateway-config-name ogx-config.yaml"
+    ).split()
+
+    for command in ("start-safe", "verify-safe", "stop-safe"):
+        assert parser.parse_args([command, *common]).state_summary is False
+        listed = parser.parse_args([command, *common, "--state-summary"])
+        assert listed.state_summary is True
 
 
 def test_start_safe_gateway_builds_config_and_passes_profile_environment(

@@ -121,7 +121,9 @@ def _safe_component_service(args: argparse.Namespace) -> SafeService:
         )
     if args.domain is None:
         raise ValueError("target safe lifecycle requires --domain")
-    return topology.target_service(args.domain, port=args.port)
+    return topology.target_service(
+        args.domain, port=args.port, state_summary=args.state_summary
+    )
 
 
 def _safe_service_identity_env(
@@ -308,6 +310,14 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--profiles-file", type=Path, default=DEFAULT_PROFILES_FILE)
         sub.add_argument("--mini-agents-root", type=Path, default=None)
         sub.add_argument("--timeout", type=float, default=90.0)
+        sub.add_argument(
+            "--state-summary",
+            action="store_true",
+            help=(
+                "List the target's state-summary observer in tools/list "
+                "(discovery only)."
+            ),
+        )
 
     start_safe = subparsers.add_parser(
         "start-safe",
