@@ -2,7 +2,9 @@
 
 The consumer writes the cases; orch mirrors them byte-identically. Each invalid
 case names a stable code, and ``_MESSAGES`` maps the code to this loader's
-error wording.
+error wording. The wording does not depend on the version: this loader checks a
+member path's form before it checks the name, so a v5 case gives the same
+``member_path_*`` wording as its v4 counterpart.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 
 _ROOT = Path(__file__).resolve().parents[2] / "contracts" / "artifact-package"
-_VERSIONS = ("artifact-package-v4",)
+_VERSIONS = ("artifact-package-v4", "artifact-package-v5")
 _MESSAGES = {
     "manifest_not_object": r"^package manifest must be an object$",
     "manifest_fields_invalid": r"^package manifest fields invalid ",
@@ -44,6 +46,8 @@ _MESSAGES = {
     "member_duplicate": r"^duplicate package member: ",
     "member_set_mismatch": r"^package member set does not match manifest$",
     "member_digest_mismatch": r"^digest mismatch for package member: ",
+    "authoring_field_unexpected": r"^unexpected manifest authoring fields: ",
+    "creation_model_not_empty": r"^manifest creation_model must be empty$",
 }
 
 

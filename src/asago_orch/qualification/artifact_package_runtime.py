@@ -10,13 +10,18 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import orch_root
 
-PACKAGE_SCHEMA_VERSION = "artifact-package-v4"
+PACKAGE_SCHEMA_VERSION = "artifact-package-v5"
+# The version written before the authoring request copies were retired. Orch
+# still admits it, retired members included.
+V4_SCHEMA_VERSION = "artifact-package-v4"
+SCHEMA_VERSIONS = frozenset({PACKAGE_SCHEMA_VERSION, V4_SCHEMA_VERSION})
 TOOL_CALL_CONDITION_MEMBER = "tool_call_condition.json"
 JUDGE_MEMBER = "judge.json"
 SEED_MEMBER = "seed.json"
@@ -30,7 +35,6 @@ ALLOWED_MEMBER_NAMES = frozenset(
         "prerequisites.json",
         "checks.json",
         "inputs.json",
-        "source-hashes.json",
         "observations.json",
         JUDGE_MEMBER,
         TOOL_CALL_CONDITION_MEMBER,
@@ -39,6 +43,25 @@ ALLOWED_MEMBER_NAMES = frozenset(
         SEED_MEMBER,
     }
 )
+# What a v4 package may hold beside the members above: the source digests (the
+# manifest pins them) and each authoring request's copies. A v5 package
+# refuses them.
+RETIRED_MEMBER_NAMES = frozenset(
+    {
+        "source-hashes.json",
+        "authoring/ledger.json",
+        "authoring/reviews.json",
+        "authoring/transformations.json",
+    }
+)
+# The writer numbered requests from 1 as ``{index:02d}``: 01 to 99, then 100 up.
+_RETIRED_REQUEST_MEMBER = re.compile(
+    r"authoring/(0[1-9]|[1-9][0-9]+)-(call1|call2|correction|plan_review|artifact_review)"
+    r"\.(json|prompt|raw)"
+)
+# A v5 manifest records only the authoring outcome.
+_V5_AUTHORING_FIELDS = frozenset({"status", "terminal_status", "review_status"})
+_V5_REVIEW_STATUS_FIELDS = frozenset({"artifact"})
 _SECRET_KEY_MARKERS = (
     "api_key",
     "apikey",
@@ -173,7 +196,12 @@ def validate_artifact_package_contract() -> None:
 
 
 def load_artifact_package(path: str | Path) -> ArtifactPackage:
-    """Verify the manifest and every member before returning package content."""
+    """Verify the manifest and every member before returning package content.
+
+    An ``artifact-package-v5`` package holds only the current members. An
+    ``artifact-package-v4`` package may also hold the retired members, which
+    are verified and returned like the others.
+    """
 
     validate_artifact_package_contract()
     root = Path(path).expanduser().resolve()
@@ -184,22 +212,25 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ArtifactPackageError(f"invalid package manifest: {exc}") from exc
     _validate_manifest(manifest_data)
+    allow_retired = manifest_data["schema_version"] == V4_SCHEMA_VERSION
     expected: dict[str, bytes] = {}
     for record in manifest_data["members"]:
-        relative, content = _load_member(root, record, expected)
+        relative, content = _load_member(
+            root, record, expected, allow_retired=allow_retired
+        )
         expected[relative] = content
     _check_member_set(root, expected)
     return ArtifactPackage(root, ArtifactPackageManifest(manifest_data), expected)
 
 
 def _load_member(
-    root: Path, record: Any, loaded: dict[str, bytes]
+    root: Path, record: Any, loaded: dict[str, bytes], *, allow_retired: bool
 ) -> tuple[str, bytes]:
     """Read one manifest member and verify its path, digest, length, and type."""
 
     if not isinstance(record, dict):
         raise ArtifactPackageError("package member record must be an object")
-    relative = _validate_member_path(record.get("path"))
+    relative = _validate_member_path(record.get("path"), allow_retired=allow_retired)
     if relative in loaded:
         raise ArtifactPackageError(f"duplicate package member: {relative}")
     member = _contained_path(root, relative)
@@ -249,7 +280,7 @@ _MANIFEST_FIELDS = frozenset(
 def _validate_manifest(value: Any) -> None:
     if not isinstance(value, dict):
         raise ArtifactPackageError("package manifest must be an object")
-    if "schema_version" in value and value["schema_version"] != PACKAGE_SCHEMA_VERSION:
+    if "schema_version" in value and value["schema_version"] not in SCHEMA_VERSIONS:
         raise ArtifactPackageError("unknown artifact package schema version")
     _check_manifest_fields(value)
     _check_manifest_identity(value)
@@ -260,6 +291,8 @@ def _validate_manifest(value: Any) -> None:
         raise ArtifactPackageError("manifest members must be a non-empty list")
     for name in ("authoring", "runtime_capabilities", "creation_model"):
         _check_manifest_metadata(value, name)
+    if value["schema_version"] == PACKAGE_SCHEMA_VERSION:
+        _check_v5_metadata(value)
 
 
 def _check_manifest_fields(value: dict[str, Any]) -> None:
@@ -313,7 +346,35 @@ def _check_manifest_metadata(value: dict[str, Any], name: str) -> None:
         raise ArtifactPackageError(f"manifest {name} contains secret-bearing metadata")
 
 
-def _validate_member_path(value: Any) -> str:
+def _check_v5_metadata(value: dict[str, Any]) -> None:
+    """Hold a v5 manifest to its closed ``authoring`` and empty ``creation_model``."""
+
+    authoring = value["authoring"]
+    review = authoring.get("review_status")
+    unexpected = sorted(set(authoring) - _V5_AUTHORING_FIELDS)
+    if isinstance(review, dict):
+        unexpected += [
+            f"review_status.{key}"
+            for key in sorted(set(review) - _V5_REVIEW_STATUS_FIELDS)
+        ]
+    if unexpected:
+        raise ArtifactPackageError(
+            f"unexpected manifest authoring fields: {unexpected}"
+        )
+    outcomes = [
+        authoring[name] for name in ("status", "terminal_status") if name in authoring
+    ]
+    if "review_status" in authoring:
+        outcomes.append(review.get("artifact") if isinstance(review, dict) else None)
+    if not all(isinstance(outcome, str) and outcome for outcome in outcomes):
+        raise ArtifactPackageError(
+            "manifest authoring outcomes must be nonblank strings"
+        )
+    if value["creation_model"]:
+        raise ArtifactPackageError("manifest creation_model must be empty")
+
+
+def _validate_member_path(value: Any, *, allow_retired: bool = False) -> str:
     if not isinstance(value, str) or not value or "\\" in value:
         raise ArtifactPackageError(f"invalid package member path: {value!r}")
     path = PurePosixPath(value)
@@ -322,9 +383,17 @@ def _validate_member_path(value: Any) -> str:
     normalized = path.as_posix()
     if normalized != value:
         raise ArtifactPackageError(f"non-canonical package member path: {value!r}")
-    if normalized in ALLOWED_MEMBER_NAMES or normalized.startswith("authoring/"):
+    if normalized in ALLOWED_MEMBER_NAMES or (
+        allow_retired and _is_retired_member(normalized)
+    ):
         return normalized
     raise ArtifactPackageError(f"unexpected package member path: {normalized}")
+
+
+def _is_retired_member(relative: str) -> bool:
+    return relative in RETIRED_MEMBER_NAMES or bool(
+        _RETIRED_REQUEST_MEMBER.fullmatch(relative)
+    )
 
 
 def _contained_path(root: Path, relative: str) -> Path:
@@ -493,8 +562,11 @@ __all__ = [
     "JUDGE_MEMBER",
     "INPUT_KINDS",
     "PACKAGE_SCHEMA_VERSION",
+    "RETIRED_MEMBER_NAMES",
+    "SCHEMA_VERSIONS",
     "SEED_MEMBER",
     "TOOL_CALL_CONDITION_MEMBER",
+    "V4_SCHEMA_VERSION",
     "ArtifactPackage",
     "ArtifactPackageError",
     "ArtifactPackageManifest",
