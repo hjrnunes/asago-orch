@@ -431,7 +431,11 @@ record per setup call with its arguments, status and result;
 `resolved` values and their `provenance`; `prerequisites` the `declared` list
 with the `results`; `stimulus.rendered_user_text` and
 `stimulus.rendered_history` the rendered stimulus; and `native_target_calls`
-the setup calls the consumer sent. An incomplete preparation ends the item
+the setup calls the consumer sent the target, each with its `status` and
+decoded `result`. Its `native_result` is null: the consumer's printed
+preparation keeps the decoded result object, not the MCP response it came
+from. A preparation that sends no call (an openshell item) lists none, though
+its setup ledger keeps the step that failed. An incomplete preparation ends the item
 `incomplete` with the consumer's reason (`setup_failed`, `binding_invalid`,
 `binding_missing`, `binding_mistyped`, or a `prerequisite_*` reason), the
 setup error in `runtime_failure`, and no generation; a step it did not reach
@@ -523,9 +527,12 @@ and it stops them after the safe lifecycle has cleaned up:
   makes a mini-agents server leave its state-observer tool out of `tools/list`
   (a call by name still succeeds). The
   generation request's MCP tool block names the proxy's `server_url`, so the
-  gateway reaches the target through the proxy. Seeding operations, discovery,
-  capture, and the `request.target_url` field still name the target directly
-  and send no such header.
+  gateway reaches the target through the proxy. A Garak item's setup calls
+  pass the proxy too (see [Package preparation](#package-preparation)), and
+  the launcher drops what it recorded of them before Garak starts; another
+  tool's setup calls, seeding operations, discovery, capture, and the
+  `request.target_url` field still name the target directly and send no such
+  header.
 - The judge proxy serves OpenAI-compatible chat completions. Garak's judge
   client receives the proxy's URL and the placeholder key
   `asago-judge-proxy-placeholder` (`OPENAICOMPATIBLE_API_KEY`); the proxy

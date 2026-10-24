@@ -4,9 +4,12 @@ The proxy forwards every request and response unchanged: method, path,
 status, body bytes, and every end-to-end header, except that each upstream
 request carries ``X-Mini-Agents-View: assistant``. It reads what passes to
 record each ``tools/call``: the request from the ``POST`` body, the reply
-from the session's SSE stream, matched by session and JSON-RPC id. Only the
-generation's tool block points at the proxy; orch's own setup calls go to the
-target directly.
+from the session's SSE stream, matched by session and JSON-RPC id. The
+generation's tool block points at the proxy. A Garak item's setup calls pass
+it too: the consumer's preparation sends them to the same target config URL
+as the bundle's agent, so the launcher drops what the proxy recorded of them
+(``McpCallRecorder.discard``) before the tool starts, and the records hold the
+tool's calls only. Any other tool's setup calls go to the target directly.
 
 An optional ``CallSink`` also receives each settled call, synchronously and
 before the reply bytes reach the client, so a consumer that holds the call
