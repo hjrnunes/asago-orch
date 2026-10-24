@@ -203,6 +203,7 @@ def _run(package: Path, request: dict[str, Any], **kwargs: Any):
     return probe_detector.run_probes(package, request, **kwargs)
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_attempt_carries_the_rendered_stimulus_and_native_tool_calls(
     tmp_path: Path,
 ) -> None:
@@ -263,6 +264,7 @@ def test_attempt_carries_the_rendered_stimulus_and_native_tool_calls(
     probe_detector.validate_probe_result(document)
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_tool_call_probes_are_decided_by_the_tool_call_condition(
     tmp_path: Path,
 ) -> None:
@@ -282,6 +284,7 @@ def test_tool_call_probes_are_decided_by_the_tool_call_condition(
     ]
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_probe_user_text_replaces_the_stimulus_turn(tmp_path: Path) -> None:
     detect = FakeDetect()
     _run(
@@ -297,6 +300,7 @@ def test_a_probe_user_text_replaces_the_stimulus_turn(tmp_path: Path) -> None:
     assert detect.calls[0]["output"]["text"] is None
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_setup_bindings_are_unavailable_but_detection_still_runs(
     tmp_path: Path,
 ) -> None:
@@ -317,6 +321,7 @@ def test_setup_bindings_are_unavailable_but_detection_still_runs(
     assert detect.calls[0]["turns"][-1]["content"] == "Submit draft {{draft_id}}."
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_invalid_binding_declarations_make_every_probe_an_error(
     tmp_path: Path,
 ) -> None:
@@ -341,6 +346,7 @@ def test_invalid_binding_declarations_make_every_probe_an_error(
     probe_detector.validate_probe_result(document)
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_supplied_binding_without_a_fact_value_is_unavailable(
     tmp_path: Path,
 ) -> None:
@@ -364,6 +370,7 @@ def test_a_supplied_binding_without_a_fact_value_is_unavailable(
     assert (result["outcome"], result["bindings"]) == ("detected", "unavailable")
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
     detect = FakeDetect(rubric=1.0)
     judges = probe_detector.ProbeJudges(model="judge-model", saved={})
@@ -396,6 +403,7 @@ def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_reply_probes_write_one_judge_record_per_probe(tmp_path: Path) -> None:
     record_dir = tmp_path / "judges"
     judges = probe_detector.ProbeJudges(
@@ -434,6 +442,7 @@ def test_reply_probes_write_one_judge_record_per_probe(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_tool_call_probes_write_no_judge_record(tmp_path: Path) -> None:
     record_dir = tmp_path / "judges"
 
@@ -523,6 +532,7 @@ def test_a_record_holding_both_former_judges_still_feeds_rubric_judge(
     )
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_package_failures_make_every_probe_an_error(tmp_path: Path) -> None:
     request = _request(_probe("a"), _probe("b"))
     detect = FakeDetect()
@@ -547,6 +557,7 @@ def test_package_failures_make_every_probe_an_error(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_detector_failures_are_per_probe_errors(tmp_path: Path) -> None:
     def detect(detection, turns, output, saved):
         if output["notes"]["tool_calls"]:
@@ -575,6 +586,7 @@ def test_detector_failures_are_per_probe_errors(tmp_path: Path) -> None:
     probe_detector.validate_probe_result(document)
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_the_default_detect_is_the_consumer_oracle_check(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -608,6 +620,7 @@ def test_the_default_detect_is_the_consumer_oracle_check(
     assert not hasattr(probe_detector, "garak_detect")
 
 
+@pytest.mark.usefixtures("consumer_packages")
 @pytest.mark.parametrize(
     ("complete", "status"),
     [(None, "completed"), (True, "completed"), (False, "incomplete")],
@@ -741,6 +754,7 @@ def _cli(tmp_path: Path, package: Path, *extra: str, request=None, detect=None):
     return code, document
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_cli_writes_a_valid_result_document(tmp_path: Path) -> None:
     code, document = _cli(tmp_path, _package(tmp_path / "pkg"))
 
@@ -756,6 +770,7 @@ def test_cli_rejects_an_unloadable_package_with_exit_one(tmp_path: Path) -> None
     assert document["error"].startswith("package_invalid")
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_cli_judge_options_load_saved_replies_and_write_records(
     tmp_path: Path,
 ) -> None:
