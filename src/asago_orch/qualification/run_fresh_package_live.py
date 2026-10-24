@@ -1229,9 +1229,11 @@ class _LiveRunCapture:
 
         Only calls dispatched to the target count: a preparation that could
         send none (an openshell item) records none, though its ledger keeps
-        the failed step. ``native_result`` is None: the consumer's printed
-        preparation keeps the tool's decoded result object (``result``), not
-        the MCP response it decoded it from.
+        the failed step. Each call keeps the consumer's ledger record of it:
+        the tool's decoded object (``result``) and the MCP ``tools/call``
+        result as received (``native_result``), which the consumer leaves
+        null when no answer arrived. A consumer checkout from before it kept
+        the MCP result prints no ``native_result``; the call records null.
         """
 
         if self.preparation is None or not self.setup_target_called:
@@ -1241,7 +1243,7 @@ class _LiveRunCapture:
                 "category": record.get("category"),
                 "operation": record.get("operation"),
                 "arguments": record.get("arguments"),
-                "native_result": None,
+                "native_result": record.get("native_result"),
                 "status": record.get("status"),
                 "result": record.get("result"),
             }

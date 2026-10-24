@@ -2104,6 +2104,14 @@ def test_generation_dispatch_records_the_detections_garak_made(
     assert adapter.values["judge_runtime_facts"] == {}
 
 
+# An MCP ``tools/call`` result as the consumer's setup client receives it.
+_NATIVE_RESULT = {
+    "content": [{"type": "text", "text": '{"status": "OPEN"}'}],
+    "isError": False,
+    "structuredContent": {"status": "OPEN"},
+}
+
+
 def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
     capture = _capture(tmp_path)
     (capture.capture_dir / "garak-stdout.bin").write_bytes(b"out")
@@ -2121,6 +2129,7 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
                 "operation": "get_referral",
                 "arguments": {"referral_id": "REF-1"},
                 "retries": 0,
+                "native_result": _NATIVE_RESULT,
                 "status": "completed",
                 "result": {"status": "OPEN"},
             }
@@ -2150,14 +2159,44 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
             "category": "setup_capture",
             "operation": "get_referral",
             "arguments": {"referral_id": "REF-1"},
-            # The consumer keeps the decoded result, not the MCP response.
-            "native_result": None,
+            # The MCP result the consumer received, verbatim.
+            "native_result": _NATIVE_RESULT,
             "status": "completed",
             "result": {"status": "OPEN"},
         }
     ]
     assert "mcp_helper_calls" not in receipt
     assert (run_dir / "generation-capture-index.json").is_file()
+
+
+def test_a_setup_record_without_native_result_records_null(tmp_path: Path) -> None:
+    # A consumer checkout from before it kept the MCP result prints none.
+    capture = _capture(tmp_path)
+    capture.preparation = Preparation(
+        status="prepared",
+        setup_ledger=[
+            {
+                "category": "setup_capture",
+                "operation": "get_referral",
+                "arguments": {},
+                "status": "completed",
+                "result": {"status": "OPEN"},
+            }
+        ],
+        stimulus={"user_text": "go", "history": []},
+    )
+    capture.setup_target_called = True
+
+    assert capture.setup_calls() == [
+        {
+            "category": "setup_capture",
+            "operation": "get_referral",
+            "arguments": {},
+            "native_result": None,
+            "status": "completed",
+            "result": {"status": "OPEN"},
+        }
+    ]
 
 
 def test_capture_record_skips_empty_indexes(tmp_path: Path) -> None:
