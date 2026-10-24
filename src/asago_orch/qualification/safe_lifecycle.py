@@ -44,6 +44,12 @@ IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
 LOOPBACK_HOST = "127.0.0.1"
+# mini-agents lists its state-summary observer in tools/list under this
+# variable or ``--state-summary``. A service never inherits the variable, so
+# only an explicit request lists it: the flag, or the variable in the
+# ``environment`` a caller passes to ``start_safe_service``.
+STATE_SUMMARY_ENV = "MINI_AGENTS_STATE_SUMMARY"
+STATE_SUMMARY_FLAG = "--state-summary"
 # macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
 FREE_PORT_RANGE = (20000, 32767)
 
@@ -94,12 +100,16 @@ class TargetTopology:
         port: int | None = None,
         seed_file: Path | None = None,
         midojo: MidojoReporting | None = None,
+        state_summary: bool = False,
     ) -> SafeService:
         """Build the direct safe MCP entry point for one target domain.
 
         With ``seed_file``, the target plants that seed before it serves. With
         ``midojo``, it runs in MiDojo mode and reports there; the two exclude
-        each other, because the control plane provisions the seed.
+        each other, because the control plane provisions the seed. With
+        ``state_summary``, ``tools/list`` includes the state-summary observer
+        that discovery's capture reads; the target an agent reaches leaves
+        it out.
         """
 
         if seed_file is not None and midojo is not None:
@@ -122,6 +132,7 @@ class TargetTopology:
             str(selected_port),
             *(("--seed-file", str(seed_file)) if seed_file is not None else ()),
             *(_midojo_options(midojo) if midojo is not None else ()),
+            *((STATE_SUMMARY_FLAG,) if state_summary else ()),
         )
         return SafeService(
             name=domain,
@@ -728,7 +739,10 @@ def start_safe_service(
     guard(service)
     if not port_probe(service.port):
         raise PortInUseError(service.name, service.port)
-    child_environment = {**os.environ, **(dict(environment) if environment else {})}
+    inherited = {
+        key: value for key, value in os.environ.items() if key != STATE_SUMMARY_ENV
+    }
+    child_environment = {**inherited, **(dict(environment) if environment else {})}
     log_handle = _open_service_log(log_path)
     try:
         process = popen(

@@ -785,6 +785,9 @@ class DiscoverRunner(StageDefaults):
             str(profile),
             "--profiles-file",
             str(profiles_file),
+            # Capture reads the state through the observer the target lists
+            # only on request; execute starts the target without it.
+            "--state-summary",
         )
 
 
