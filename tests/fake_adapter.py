@@ -3,12 +3,15 @@
 ``FakeAdapter`` is one runner for every command a Garak run starts:
 ``asago-bundle-garak compile``, ``instantiate``, and ``parse``, and the
 bundle's ``python -m garak`` entrypoint (``install`` routes both
-``bundle_entry.run_command`` and ``tool_runner.run_process`` to it). It keeps
-the adapter's file layout (``bundle.json`` with an ``entrypoint``,
-``values.json``, ``reports/``) and writes the ``execution-receipt-v1``
-document the real ``parse`` writes, so
-orch's side of the exchange runs unchanged. The conversation runs against
-``fake_garak``'s ``ScriptedTarget`` and ``FakeJudge``:
+``bundle_entry.run_command`` and ``tool_runner.run_process`` to it). Its
+``instantiate`` takes ``--package``, ``--target``, ``--port`` and ``--run``,
+prepares the package with the consumer's own ``prepare_package``
+(``consumer_preparation``; ``setup_call`` answers the setup calls), prints the
+preparation and exits 4 when it is incomplete, as the real adapter does. It
+keeps the adapter's file layout (``bundle.json`` with an ``entrypoint``,
+``reports/``) and writes the ``execution-receipt-v1`` document the real
+``parse`` writes, so orch's side of the exchange runs unchanged. The
+conversation runs against ``fake_garak``'s ``ScriptedTarget`` and ``FakeJudge``:
 
 - a single-turn package sends one Responses request with every message; a
   sequential package sends one per user turn and stops at a failed turn;
@@ -30,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import fake_garak
+from consumer_preparation import SetupCall, garak_instantiate
 
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification import bundle_entry, tool_runner
@@ -75,6 +79,7 @@ class FakeAdapter:
         garak_exit: int = 0,
         fail_step: str | None = None,
         bundle_package_digest: str | None = None,
+        setup_call: SetupCall | None = None,
     ) -> None:
         self.target = target
         self.judge = judge or fake_garak.FakeJudge()
@@ -82,6 +87,8 @@ class FakeAdapter:
         self.fail_step = fail_step
         # The digest instantiate writes in place of the template's, if any.
         self.bundle_package_digest = bundle_package_digest
+        self.setup_call = setup_call
+        self.setup_calls: list[tuple[str, dict[str, Any]]] = []
         self.commands: list[list[str]] = []
         self.environments: list[dict[str, str]] = []
         self.package: Path | None = None
@@ -109,8 +116,18 @@ class FakeAdapter:
         (out / "bundle.json").write_text(json.dumps(template))
         return _completed(argv)
 
+    def _setup(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        self.setup_calls.append((operation, arguments))
+        if self.setup_call is None:
+            raise RuntimeError(f"no target answers setup: {operation}")
+        return self.setup_call(operation, arguments)
+
     def _instantiate(self, argv: list[str]) -> Any:
-        self.values = json.loads(Path(argv[argv.index("--values") + 1]).read_text())
+        self.package = Path(argv[argv.index("--package") + 1])
+        completed, values = garak_instantiate(argv, setup_call=self._setup)
+        if values is None:
+            return completed
+        self.values = values
         template = _read_object(Path(argv[2]) / "bundle.json")
         out = Path(argv[argv.index("--out") + 1])
         (out / "reports").mkdir(parents=True)
@@ -128,7 +145,7 @@ class FakeAdapter:
             "native_outputs": ["reports/fake.report.json"],
         }
         (out / "bundle.json").write_text(json.dumps(manifest))
-        return _completed(argv)
+        return completed
 
     def _parse(self, argv: list[str]) -> Any:
         bundle = Path(argv[2])

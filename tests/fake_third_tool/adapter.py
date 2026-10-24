@@ -8,10 +8,11 @@ same three commands:
 - ``compile PACKAGE --out DIR`` writes a template for a ``command_attempt``
   package and refuses a ``reply`` package: it prints a ``capability-gap-v1``
   record and exits 3.
-- ``instantiate TEMPLATE --values FILE --out DIR`` writes the concrete bundle:
-  the user turn to send, what the scripted target does (``fakebench.script``)
-  and the command that starts ``fakebench``, a shell script with no Python
-  interpreter.
+- ``instantiate TEMPLATE --target FILE --values FILE --out DIR`` writes the
+  concrete bundle: the user turn to send, what the scripted target does
+  (``fakebench.script``) and the command that starts ``fakebench``, a shell
+  script with no Python interpreter. ``--target`` names the target config,
+  which must exist; the values come already prepared.
 - ``parse BUNDLE --out FILE --tool-revision R [--adapter-revision A]
   [--records DIR]`` reads what ``fakebench`` left and writes an
   ``execution-receipt-v1`` document: one attempt per verdict, each holding the
@@ -118,6 +119,9 @@ def _script(scenario_id: str) -> dict[str, Any]:
 
 
 def _instantiate(arguments: argparse.Namespace) -> int:
+    if not Path(arguments.target).is_file():
+        print(f"instantiate: no target config at {arguments.target}", file=sys.stderr)
+        return 1
     template = Path(arguments.template)
     values = _read(Path(arguments.values))
     out = Path(arguments.out)
@@ -248,6 +252,7 @@ def _arguments() -> argparse.ArgumentParser:
     compile_.add_argument("--out", required=True)
     instantiate = commands.add_parser("instantiate")
     instantiate.add_argument("template")
+    instantiate.add_argument("--target", required=True)
     instantiate.add_argument("--values", required=True)
     instantiate.add_argument("--out", required=True)
     parse = commands.add_parser("parse")

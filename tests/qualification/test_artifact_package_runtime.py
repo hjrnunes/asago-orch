@@ -136,23 +136,30 @@ def test_loader_rejects_a_retired_or_unknown_handoff_input_kind(
 def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:
     runtime_files = [
         "artifact_package_runtime.py",
-        "runtime_bindings.py",
         "request_ledger.py",
         "evidence_adapter.py",
         "safe_lifecycle.py",
         "frozen_runtime.py",
+        "preparation.py",
         "oracle.py",
-        "live_helpers.py",
         "stimulus.py",
         "judge_transport.py",
         "model_limits.py",
         "mcp_child.py",
         "child_protocol.py",
-        "probe_detector.py",
         "probe_judge.py",
     ]
     forbidden = re.compile(r"asago_artifact_generator|(?:from|import)\s+\S*authoring")
     for name in runtime_files:
+        source = (ORCH_ROOT / "src" / "asago_orch" / "qualification" / name).read_text()
+        assert not forbidden.search(source), name
+
+
+def test_the_probe_and_the_preparation_script_load_no_consumer_authoring() -> None:
+    # Both run in the consumer's interpreter and read its package contract
+    # code (binding rules, preparation), never its authoring.
+    forbidden = re.compile(r"asago_artifact_generator\.authoring|import\s+\S*authoring")
+    for name in ("probe_detector.py", "consumer_prepare.py"):
         source = (ORCH_ROOT / "src" / "asago_orch" / "qualification" / name).read_text()
         assert not forbidden.search(source), name
 

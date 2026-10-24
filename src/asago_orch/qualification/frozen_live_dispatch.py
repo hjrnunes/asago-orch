@@ -2,8 +2,10 @@
 
 This module owns the downstream boundary only. Package verification, frozen
 execution, evidence adaptation, receipt writing, and identity-checked cleanup
-remain in their existing modules. The injected generation callable is the sole
-transport edge; it also runs the Garak detectors on the attempt it generates.
+remain in their existing modules. The injected callables are the transport
+edges: the preparation one has the consumer prepare the package against the
+running target, and the generation one runs the tool, whose detectors grade
+the attempt it generates.
 """
 
 from __future__ import annotations
@@ -32,9 +34,7 @@ from .artifact_package_runtime import (
 )
 from .frozen_runtime import (
     FrozenExecutionStatus,
-    SetupError,
     _base_receipt,
-    _validate_setup,
     _write_receipt,
     execute_frozen_package,
     judge_request_total,
@@ -42,7 +42,7 @@ from .frozen_runtime import (
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .oracle import INCONCLUSIVE, VERDICTS
 from .package_view import PackageView
-from .runtime_bindings import BindingError, select_value
+from .preparation import Preparation
 from .safe_lifecycle import (
     SAFE_TARGET_PORTS as DEFAULT_SAFE_TARGET_PORTS,
 )
@@ -179,6 +179,28 @@ class GenerationRequest:
     target_url: str
     model_url: str
     model: str | None
+
+
+@dataclass(frozen=True)
+class PreparationRequest:
+    """Where the running target and gateway answer when the package is prepared.
+
+    The ports are final: a service that moved after a bind conflict has its
+    new port here.
+    """
+
+    target_domain: str
+    target_port: int
+    gateway_port: int
+    target_url: str
+    model_url: str
+    model: str | None
+
+
+class PreparationTransport(Protocol):
+    """Have the consumer prepare the package against the running target."""
+
+    def __call__(self, request: PreparationRequest) -> Preparation: ...
 
 
 class GenerationTransport(Protocol):
@@ -836,7 +858,7 @@ class _DispatchSession:
         loaded: ArtifactPackage,
         route: LiveRoutePolicy,
         declared_setup: list[dict[str, Any]],
-        setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
+        prepare: PreparationTransport | None,
         generation_dispatch: GenerationTransport | None,
         target_url: str | None,
         model_url: str | None,
@@ -857,7 +879,7 @@ class _DispatchSession:
         self.loaded = loaded
         self.route = route
         self.declared_setup = declared_setup
-        self.setup_dispatch = setup_dispatch
+        self.prepare = prepare
         self.generation_dispatch = generation_dispatch
         self.target_url = target_url
         self.model_url = model_url
@@ -1005,16 +1027,24 @@ class _DispatchSession:
         self.cleanup_result = self._lifecycle_cleanup(captured)
         return self.cleanup_result
 
-    def bounded_setup(
-        self, operation: str, arguments: dict[str, Any]
-    ) -> dict[str, Any]:
-        self.budget.charge("setup_capture")
-        if self.setup_dispatch is None:
-            raise RuntimeError("setup dispatch unavailable")
-        result = self.setup_dispatch(operation, arguments)
-        if isinstance(result, dict):
-            self.setup_results[operation] = result
-        return result
+    def bounded_prepare(self) -> Preparation:
+        """Have the consumer prepare the package; count its setup calls.
+
+        The consumer makes the setup calls, so each is counted after the
+        fact; admission already held the declared setup to the route's limit.
+        """
+
+        if self.prepare is None:
+            raise RuntimeError("preparation unavailable")
+        preparation = self.prepare(self._preparation_request())
+        for _record in preparation.setup_ledger:
+            self.budget.charge("setup_capture")
+        self.setup_results = {
+            operation: result
+            for operation, result in preparation.setup_outputs.items()
+            if isinstance(result, dict)
+        }
+        return preparation
 
     def bounded_generation(self, **kwargs: Any) -> dict[str, Any]:
         mismatch = _pre_generation_mismatch(
@@ -1040,6 +1070,19 @@ class _DispatchSession:
         if isinstance(raw, dict):
             return raw
         raise TypeError("generation dispatch must return a native evidence object")
+
+    def _preparation_request(self) -> PreparationRequest:
+        route = self.route
+        return PreparationRequest(
+            target_domain=route.target_domain,
+            target_port=route.target_port,
+            gateway_port=route.gateway_port,
+            target_url=self.target_url
+            or safe_lifecycle.loopback_target_url(route.target_port),
+            model_url=self.model_url
+            or safe_lifecycle.loopback_model_url(route.gateway_port),
+            model=self.model,
+        )
 
     def _generation_request(self, kwargs: dict[str, Any]) -> GenerationRequest:
         route = self.route
@@ -1098,7 +1141,7 @@ class _DispatchSession:
             with self.running_services():
                 execution = execute_frozen_package(
                     self.loaded,
-                    setup_dispatch=self.bounded_setup,
+                    prepare=self.bounded_prepare,
                     generation_dispatch=self.bounded_generation,
                     discovery_records=discovery_records,
                     receipt_path=receipt_path,
@@ -1340,7 +1383,7 @@ def execute_frozen_live_package(
     safe_gateway_port: int,
     read_only_operations: Collection[str],
     lifecycle: SafeLifecycle | None = None,
-    setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    prepare: PreparationTransport | None = None,
     generation_dispatch: GenerationTransport | None = None,
     receipt_path: str | Path | None = None,
     state_dir: str | Path | None = None,
@@ -1387,9 +1430,11 @@ def execute_frozen_live_package(
     ``read_only_operations`` is the target's read-only list for that
     admission; an ``Admitted`` value already carries its own. Every
     package and target check completes before the lifecycle is constructed
-    or started. The same lifecycle environment stays alive from setup
-    through generation; the adapter never restarts or resets it between
-    setup captures and the generation dispatch.
+    or started. ``prepare`` has the consumer prepare the package once the
+    services run (its setup calls reach the running target), and the receipt
+    records that preparation. The same lifecycle environment stays alive from
+    preparation through generation; the adapter never restarts or resets it
+    between the setup calls and the generation dispatch.
     """
 
     require_target_mode(target_mode)
@@ -1447,7 +1492,7 @@ def execute_frozen_live_package(
         loaded=loaded,
         route=route,
         declared_setup=admission.setup,
-        setup_dispatch=setup_dispatch,
+        prepare=prepare,
         generation_dispatch=generation_dispatch,
         target_url=target_url,
         model_url=model_url,
@@ -1556,8 +1601,8 @@ def admit_setup(
     """Admit declared setup steps before any service starts.
 
     Runs the route policy over every step, then the permission rule that the
-    frozen runtime applies again before dispatching setup. Returns the
-    declared steps and the first rejection reason, or ``None``.
+    consumer's preparation applies again before it calls the target. Returns
+    the declared steps and the first rejection reason, or ``None``.
     """
 
     declared, failure = _validate_setup_permissions(package, route=route)
@@ -1567,16 +1612,39 @@ def admit_setup(
 
 
 def _setup_permission_failure(package: ArtifactPackage) -> str | None:
+    """Return why the declared setup breaks the permission rule, or None.
+
+    Every step names an operation of the package inventory that the runtime
+    contract's ``setup_permissions`` list permits, with object arguments:
+    ``setup_permission_undeclared`` for an operation the list omits,
+    ``setup_permissions_invalid`` for a list that is not one, and
+    ``setup_invalid`` for any other malformed declaration.
+    """
+
     view = PackageView(package)
-    inventory = view.inventory
-    if not isinstance(inventory, dict):
+    inventory, setup = view.inventory, view.setup
+    if not isinstance(inventory, dict) or not isinstance(setup, list):
+        return "setup_invalid"
+    allowed = view.runtime_contract.get("setup_permissions", [])
+    if not isinstance(allowed, list):
+        return "setup_permissions_invalid"
+    listed = inventory.get("operations", [])
+    if not isinstance(listed, list):
         return "setup_invalid"
     try:
-        _validate_setup(view.setup, inventory, view.runtime_contract)
-    except SetupError as exc:
-        return exc.code
+        operations = {item.get("name") for item in listed if isinstance(item, dict)}
     except TypeError:
+        # An operation name the rule cannot compare (a list, an object).
         return "setup_invalid"
+    for step in setup:
+        if not isinstance(step, dict) or not isinstance(step.get("operation"), str):
+            return "setup_invalid"
+        if step["operation"] not in operations:
+            return "setup_invalid"
+        if step["operation"] not in allowed:
+            return "setup_permission_undeclared"
+        if not isinstance(step.get("arguments", {}), dict):
+            return "setup_invalid"
     return None
 
 
@@ -1754,15 +1822,29 @@ def _setup_binding_mismatch(
     captured = setup_results.get(operation)
     if not isinstance(captured, dict):
         return f"setup_result_missing:{operation}"
-    try:
-        selected = select_value(
-            {"result": captured}, str(declaration.get("selector", ""))
-        )
-    except BindingError:
+    selected = _selected({"result": captured}, str(declaration.get("selector", "")))
+    if selected is _UNSELECTED:
         return f"binding_setup_missing:{name}"
     if values.get(name) != selected:
         return f"binding_setup_mismatch:{name}"
     return None
+
+
+_UNSELECTED = object()
+
+
+def _selected(source: Any, selector: str) -> Any:
+    """Return the value a dotted ``selector`` names in ``source``.
+
+    ``_UNSELECTED`` when a part is empty or names no key of an object.
+    """
+
+    current = source
+    for part in selector.split("."):
+        if not part or not isinstance(current, dict) or part not in current:
+            return _UNSELECTED
+        current = current[part]
+    return current
 
 
 def _is_read_only(operation: dict[str, Any], read_only: Collection[str]) -> bool:
@@ -2088,6 +2170,8 @@ __all__ = [
     "MAX_READ_ONLY_PREREQUISITES",
     "MAX_SEMANTIC_JUDGE",
     "PreGenerationMismatch",
+    "PreparationRequest",
+    "PreparationTransport",
     "Rejection",
     "RouteDerivationError",
     "SAFE_AIRBNB_PORT",

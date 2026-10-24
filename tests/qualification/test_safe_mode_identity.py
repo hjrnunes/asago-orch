@@ -34,6 +34,9 @@ from asago_orch.run.execute import (
 )
 from asago_orch.run.record import StageRecord
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 GOLDEN = Path(__file__).parent / "fixtures" / "safe_identity"
 _TIME_KEYS = {"created_at", "started_at", "ended_at"}
 _PORT_KEYS = {"target_port", "gateway_port"}

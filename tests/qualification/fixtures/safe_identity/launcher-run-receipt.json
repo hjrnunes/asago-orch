@@ -62,7 +62,6 @@
     "started_at": "<time>",
     "target": "klarna"
   },
-  "mcp_helper_calls": [],
   "native_target_calls": [],
   "package_digests": {
     "expected_package_digest": null,
