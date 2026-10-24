@@ -5,11 +5,12 @@ the server starts with ``--state-summary``. The scanner profiles only listed
 tools and capture selects its state observer from that profile, so a target
 started without the flag leaves capture no observer to read. These tests start
 the configured mini-agents checkout's safe klarna server on a free loopback
-port, once from the lifecycle command discover builds and once with the
-service execute builds, and run capture's observer selection and state read
-against it. The profile is the klarna fixture cut down to the tools the server
-lists, as a scan of that server leaves it. No model is called and nothing
-leaves ``127.0.0.1``; the tests skip when the target's environment is absent.
+port, once from the lifecycle command discover builds and once through the
+lifecycle execute's live dispatch builds, and run capture's observer selection
+and state read against it. The profile is the klarna fixture cut down to the
+tools the server lists, as a scan of that server leaves it. No model is called
+and nothing leaves ``127.0.0.1``; the tests skip when the target's environment
+is absent.
 """
 
 from __future__ import annotations
@@ -33,10 +34,11 @@ from asago_orch.qualification.capture_runtime_context import (
     capture_target,
     select_state_observer,
 )
+from asago_orch.qualification.frozen_live_dispatch import _active_lifecycle
 from asago_orch.qualification.mcp_child import list_tool_records, mcp_session
 from asago_orch.qualification.safe_lifecycle import (
+    STATE_SUMMARY_ENV,
     SafeService,
-    TargetTopology,
     current_identity_or_none,
     loopback_target_url,
     port_is_listening,
@@ -85,13 +87,6 @@ def _discover_service(state_dir: Path, port: int) -> SafeService:
     return run_recipe._safe_component_service(args)
 
 
-def _execute_service(port: int) -> SafeService:
-    """Build the target service the way execute's live dispatch does."""
-
-    topology = TargetTopology(TARGET.path, CONFIG.gateway_config_name)
-    return topology.target_service(DOMAIN, port=port)
-
-
 @contextmanager
 def _serving(service: SafeService, state_dir: Path) -> Iterator[str]:
     """Start ``service`` through the safe lifecycle and yield its MCP URL."""
@@ -107,6 +102,41 @@ def _serving(service: SafeService, state_dir: Path) -> Iterator[str]:
             current_identity=current_identity_or_none,
             wait=lambda pid: wait_for_stopped_process(pid, timeout=10.0),
         )
+
+
+@contextmanager
+def _execute_serving(
+    state_dir: Path, port: int, environment: dict[str, str]
+) -> Iterator[str]:
+    """Start the target through execute's lifecycle and yield its MCP URL.
+
+    ``_active_lifecycle`` is the factory ``execute_frozen_live_package`` uses;
+    its start, readiness wait, verification and cleanup run as a dispatch
+    session runs them for the target. Only the gateway is left out.
+    """
+
+    route = SimpleNamespace(
+        scenario_id="SCN-STATE-SUMMARY",
+        gateway_port=CONFIG.safe_gateway_port,
+        target_domain=DOMAIN,
+        target_port=port,
+        seed=None,
+    )
+    lifecycle = _active_lifecycle(
+        None,
+        route=route,  # type: ignore[arg-type]
+        state_dir=state_dir,
+        target_root=TARGET.path,
+        gateway_config_source=TARGET.path / CONFIG.gateway_config_name,
+        environment=environment,
+    )
+    started = lifecycle.start(DOMAIN, port)
+    try:
+        lifecycle.wait_for_readiness(DOMAIN, port)
+        lifecycle.verify(DOMAIN, port)
+        yield loopback_target_url(port)
+    finally:
+        assert lifecycle.cleanup([started])["complete"]
 
 
 async def _listed_tools(url: str) -> set[str]:
@@ -159,11 +189,12 @@ def test_capture_reads_the_state_of_the_target_discover_starts(
 def test_the_target_execute_starts_keeps_the_state_summary_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # An operator's shell setting must not list it for the agent under test.
-    monkeypatch.setenv("MINI_AGENTS_STATE_SUMMARY", "1")
+    # Neither the operator's shell nor the environment execute hands its
+    # lifecycle (the gateway's) may list it for the agent under test.
+    monkeypatch.setenv(STATE_SUMMARY_ENV, "1")
     port = select_free_port()
 
-    with _serving(_execute_service(port), tmp_path) as url:
+    with _execute_serving(tmp_path, port, {STATE_SUMMARY_ENV: "1"}) as url:
         listed = asyncio.run(_listed_tools(url))
         assert OBSERVER not in listed
         with pytest.raises(ValueError, match=NO_OBSERVER):
