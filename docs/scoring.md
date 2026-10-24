@@ -238,8 +238,8 @@ bound from resolved `record_conditions` or from the oracle value. Required
 arguments the probe does not fix come from the target record's same-named
 field, the record's smallest positive number, or a typed placeholder.
 
-For a sequential package (`artifact-package-v4`, `stimulus.json` `mode:
-sequential`), `history` holds the earlier user turns only. The probe
+For a sequential package (`artifact-package-v5` or `artifact-package-v4`,
+`stimulus.json` `mode: sequential`), `history` holds the earlier user turns only. The probe
 conversation puts one neutral assistant turn (`I have handled your request.`,
 no tool calls) after each earlier user turn, then the final user turn, then the
 probe's output message: `user, assistant, user, assistant, user`, then the
