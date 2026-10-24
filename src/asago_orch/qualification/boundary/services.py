@@ -108,6 +108,17 @@ class BoundaryServices:
                 for leg in (GATEWAY_LEG, JUDGE_LEG)
             )
 
+    def discard_tool_calls(self) -> None:
+        """Drop the MCP recording proxy's records so far (none without a proxy).
+
+        The launcher calls it once the package's setup calls, which pass the
+        proxy, are made and before the tool starts, so ``calls.jsonl`` holds
+        the tool's calls only.
+        """
+
+        if self.mcp is not None:
+            self.mcp.recorder.discard()
+
     def endpoints(self) -> BoundaryEndpoints:
         return BoundaryEndpoints(
             tool_url=self.mcp.url if self.mcp is not None else None,

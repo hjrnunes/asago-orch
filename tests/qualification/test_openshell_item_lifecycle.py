@@ -51,6 +51,9 @@ from asago_orch.run import execute
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.stage_runner import StageFailure
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 # --- 1. the run timeout ----------------------------------------------------------
 
 

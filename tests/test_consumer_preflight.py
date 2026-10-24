@@ -22,12 +22,12 @@ def _interpreter(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_the_evaluators_are_the_consumers_condition_evaluator_and_rubric_judge() -> (
-    None
-):
+def test_the_evaluators_are_the_consumers_evaluators_and_binding_rules() -> None:
     assert EVALUATORS == (
         "asago_artifact_generator.authoring.condition_eval",
         "asago_artifact_generator.authoring.rubric_judge",
+        "asago_artifact_generator.binding_rules",
+        "asago_bundle_core.bindings",
     )
 
 

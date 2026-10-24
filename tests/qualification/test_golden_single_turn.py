@@ -20,6 +20,9 @@ import pytest
 from artifact_package_builder import V4, write_artifact_package
 from fake_live_run import normalized, run_package
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 FIXTURE = Path(__file__).parent / "fixtures" / "golden_single_turn"
 GOLDEN = FIXTURE / "golden.json"
 

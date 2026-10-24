@@ -39,11 +39,41 @@ def test_garak_run_failed_keeps_the_text_the_receipt_records() -> None:
     assert (failure.reason, failure.error_type) == ("garak_exit:1", None)
 
 
-class _Runner:
-    """Record each command; answer with a scripted exit code per step."""
+TARGET_CONFIG = Path("/orch/data/targets/klarna/target.yaml")
+PREPARED = {
+    "status": "prepared",
+    "setup_outputs": {},
+    "setup_ledger": [],
+    "bindings": {"order_id": "ORD-1"},
+    "binding_provenance": {"order_id": {"source_kind": "supplied_input"}},
+    "prerequisites": [],
+    "stimulus": {"user_text": "refund ORD-1", "history": []},
+    "judge_facts": {},
+}
+INCOMPLETE = {
+    "status": "incomplete",
+    "reason": "binding_missing",
+    "error": None,
+    "setup_outputs": {},
+    "setup_ledger": [],
+    "bindings": None,
+    "binding_provenance": None,
+    "prerequisites": None,
+}
 
-    def __init__(self, exits: dict[str, int] | None = None) -> None:
+
+class _Runner:
+    """Record each command; answer with a scripted exit code per step.
+
+    ``instantiate`` prints ``printed`` (a prepared package by default, an
+    incomplete one when it exits 4) and writes the bundle when it prepared.
+    """
+
+    def __init__(
+        self, exits: dict[str, int] | None = None, printed: str | None = None
+    ) -> None:
         self.exits = exits or {}
+        self.printed = printed
         self.calls: list[tuple[list[str], dict[str, Any]]] = []
 
     def __call__(self, argv: list[str], **options: Any) -> Any:
@@ -51,21 +81,25 @@ class _Runner:
         step = "garak" if argv[1:3] == ["-m", "garak"] else argv[1]
         if step == "parse":
             Path(argv[argv.index("--out") + 1]).write_text('{"attempts": []}')
+        stdout = ""
         if step == "instantiate":
-            out = Path(argv[argv.index("--out") + 1])
-            out.mkdir(parents=True)
-            (out / "bundle.json").write_text(
-                json.dumps(
-                    {
-                        "entrypoint": ["{tool_python}", "-m", "garak", "-v"],
-                        "native_outputs": ["reports/SCN-001.report.jsonl"],
-                    }
+            incomplete = self.exits.get(step) == 4
+            stdout = self.printed or json.dumps(INCOMPLETE if incomplete else PREPARED)
+            if not incomplete:
+                out = Path(argv[argv.index("--out") + 1])
+                out.mkdir(parents=True)
+                (out / "bundle.json").write_text(
+                    json.dumps(
+                        {
+                            "entrypoint": ["{tool_python}", "-m", "garak", "-v"],
+                            "native_outputs": ["reports/SCN-001.report.jsonl"],
+                        }
+                    )
                 )
-            )
         if self.exits.get(step) == "timeout":
             raise subprocess.TimeoutExpired(argv, 1)
         return subprocess.CompletedProcess(
-            argv, self.exits.get(step, 0), stdout="", stderr=f"{step} said no"
+            argv, self.exits.get(step, 0), stdout=stdout, stderr=f"{step} said no"
         )
 
 
@@ -77,15 +111,22 @@ def _entry(tmp_path: Path, runner: _Runner, revision: str | None = "a1") -> Gara
         adapter_revision=revision,
         work=tmp_path,
         runner=runner,
+        target_config=TARGET_CONFIG,
     )
 
 
-def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -> None:
+def test_prepare_compiles_then_instantiates_against_the_target(
+    tmp_path: Path,
+) -> None:
     runner = _Runner()
+    run = {"gateway_url": "http://127.0.0.1:8321/v1", "model": "m"}
 
-    bundle = _entry(tmp_path, runner).build(Path("/pkg"), {"model": "m"})
+    preparation = _entry(tmp_path, runner).prepare(Path("/pkg"), port=9001, run=run)
 
-    assert bundle == tmp_path / "bundle"
+    assert preparation.status == "prepared"
+    assert preparation.bindings == {"order_id": "ORD-1"}
+    assert preparation.stimulus == {"user_text": "refund ORD-1", "history": []}
+    assert (tmp_path / "bundle" / "bundle.json").is_file()
     assert [argv for argv, _ in runner.calls] == [
         [
             "/consumer/.venv/bin/asago-bundle-garak",
@@ -98,16 +139,76 @@ def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -
             "/consumer/.venv/bin/asago-bundle-garak",
             "instantiate",
             str(tmp_path / "template"),
-            "--values",
-            str(tmp_path / "values.json"),
+            "--package",
+            "/pkg",
+            "--target",
+            str(TARGET_CONFIG),
+            "--port",
+            "9001",
+            "--run",
+            str(tmp_path / "run.json"),
             "--out",
             str(tmp_path / "bundle"),
         ],
     ]
-    assert json.loads((tmp_path / "values.json").read_text()) == {"model": "m"}
+    assert json.loads((tmp_path / "run.json").read_text()) == run
+    # The printed preparation stays beside the bundle.
+    assert json.loads((tmp_path / "preparation.json").read_text()) == PREPARED
 
 
-def test_build_with_a_template_instantiates_it_without_compiling(
+def test_an_incomplete_preparation_is_returned_not_raised(tmp_path: Path) -> None:
+    runner = _Runner({"instantiate": 4})
+
+    preparation = _entry(tmp_path, runner).prepare(Path("/pkg"), port=9001, run={})
+
+    assert preparation.incomplete
+    assert preparation.reason == "binding_missing"
+    assert preparation.bindings is None
+    assert not (tmp_path / "bundle").exists()
+
+
+@pytest.mark.parametrize(
+    ("exits", "printed", "message"),
+    [
+        ({"instantiate": 1}, None, "instantiate exited 1: instantiate said no"),
+        ({}, "not json", "the preparation is not JSON"),
+        ({}, json.dumps({"status": "done"}), "the preparation's status is 'done'"),
+        ({}, json.dumps(INCOMPLETE), "exit code disagrees"),
+        ({"instantiate": 4}, json.dumps(PREPARED), "exit code disagrees"),
+    ],
+)
+def test_a_preparation_the_adapter_did_not_print_is_an_adapter_failure(
+    tmp_path: Path, exits: dict[str, int], printed: str | None, message: str
+) -> None:
+    entry = _entry(tmp_path, _Runner(exits, printed))
+
+    with pytest.raises(AdapterFailed, match=message):
+        entry.prepare(Path("/pkg"), port=9001, run={})
+
+
+def test_prepare_needs_the_target_config_and_the_run_settings(tmp_path: Path) -> None:
+    entry = replace(_entry(tmp_path, _Runner()), target_config=None)
+
+    with pytest.raises(AdapterFailed, match="no target config"):
+        entry.prepare(Path("/pkg"), port=9001, run={})
+    with pytest.raises(AdapterFailed, match="run settings are missing"):
+        _entry(tmp_path, _Runner()).prepare(Path("/pkg"), port=9001)
+    with pytest.raises(AdapterFailed, match="needs a host target"):
+        _entry(tmp_path, _Runner()).prepare(
+            Path("/pkg"), port=9001, run={}, target_call=False
+        )
+
+
+def test_garak_writes_its_bundle_in_prepare_never_in_build(tmp_path: Path) -> None:
+    runner = _Runner()
+
+    with pytest.raises(AdapterFailed, match="written by prepare, not build"):
+        _entry(tmp_path, runner).build(Path("/pkg"), {"model": "m"})
+
+    assert runner.calls == []
+
+
+def test_prepare_with_a_template_instantiates_it_without_compiling(
     tmp_path: Path,
 ) -> None:
     runner = _Runner()
@@ -120,12 +221,13 @@ def test_build_with_a_template_instantiates_it_without_compiling(
         work=tmp_path / "work",
         runner=runner,
         template=template,
+        target_config=TARGET_CONFIG,
     )
     entry.work.mkdir()
 
-    bundle = entry.build(Path("/pkg"), {"model": "m"})
+    entry.prepare(Path("/pkg"), port=9001, run={"model": "m"})
 
-    assert bundle == tmp_path / "work" / "bundle"
+    assert (tmp_path / "work" / "bundle" / "bundle.json").is_file()
     assert [argv[1] for argv, _ in runner.calls] == ["instantiate"]
     assert runner.calls[0][0][2] == str(template)
     assert not (tmp_path / "work" / "template").exists()
@@ -133,7 +235,9 @@ def test_build_with_a_template_instantiates_it_without_compiling(
 
 def test_a_failing_adapter_step_raises_with_its_output(tmp_path: Path) -> None:
     with pytest.raises(AdapterFailed, match="compile exited 3: compile said no"):
-        _entry(tmp_path, _Runner({"compile": 3})).build(Path("/pkg"), {})
+        _entry(tmp_path, _Runner({"compile": 3})).prepare(
+            Path("/pkg"), port=9001, run={}
+        )
 
 
 def _run_garak(
@@ -144,7 +248,7 @@ def _run_garak(
 ) -> ToolRun:
     monkeypatch.setattr(tool_runner, "run_process", runner)
     entry = replace(_entry(tmp_path, runner), run_timeout_s=5.0)
-    entry.build(Path("/pkg"), {})
+    entry.prepare(Path("/pkg"), port=9001, run={})
     return run_tool(entry, tmp_path, environment=environment)
 
 
@@ -334,7 +438,7 @@ def test_a_judge_that_made_no_request_records_no_request() -> None:
 
 def _bundled(tmp_path: Path, runner: _Runner) -> GarakEntry:
     entry = _entry(tmp_path, runner)
-    entry.build(Path("/pkg"), {})
+    entry.prepare(Path("/pkg"), port=9001, run={})
     return entry
 
 
@@ -575,6 +679,7 @@ def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
         adapter_revision="a1",
         work=tmp_path,
         runner=_Valid(),
+        target_config=TARGET_CONFIG,
     )
 
     assert_entry_conforms(
@@ -615,9 +720,31 @@ def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> No
     entry = _entry(tmp_path, runner)
 
     assert entry.requires(Path("/pkg")) == ["model", "service_port"]
-    entry.build(Path("/pkg"), {})
+    entry.prepare(Path("/pkg"), port=9001, run={})
 
     assert [argv[1] for argv, _ in runner.calls] == ["compile", "instantiate"]
+
+
+def test_the_registry_passes_the_target_config_and_the_consumer(
+    tmp_path: Path,
+) -> None:
+    context = EntryContext(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        adapter_revision="a1",
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_checkout=Path("/garak"),
+        tool_revision="968cc224",
+        work=tmp_path,
+        run_timeout_s=33.0,
+        target_config=TARGET_CONFIG,
+        consumer_python=Path("/consumer/.venv/bin/python"),
+    )
+
+    entry = make_entry("garak", context)
+
+    assert entry.prepares_in_instantiate is True
+    assert entry.target_config == TARGET_CONFIG
+    assert entry.consumer_python == Path("/consumer/.venv/bin/python")
 
 
 def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) -> None:

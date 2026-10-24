@@ -78,13 +78,20 @@ def assert_entry_conforms(
     """Assert ``entry`` honors the protocol and return its parsed receipt.
 
     The helper asks ``requires(package)`` first, as the launcher does, then
-    builds. ``produce`` runs the phases (or writes what they would write)
+    builds. An entry whose adapter writes the bundle while it prepares
+    (``prepares_in_instantiate``) prepares instead, with ``values`` as its run
+    settings. ``produce`` runs the phases (or writes what they would write)
     between ``phases()`` and ``parse``; without it, ``parse`` follows ``build``.
     """
 
     assert isinstance(entry, ToolEntry), "the object is not a ToolEntry"
-    _check_requires(entry.requires(package))
-    entry.build(package, values)
+    assert isinstance(entry.prepares_in_instantiate, bool)
+    if entry.prepares_in_instantiate:
+        preparation = entry.prepare(package, port=None, run=values)
+        assert not preparation.incomplete, "the conformance package is prepared"
+    else:
+        _check_requires(entry.requires(package))
+        entry.build(package, values)
     phases = list(entry.phases())
     _check_phases(phases)
     _check_native(list(entry.native()))

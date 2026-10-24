@@ -34,6 +34,9 @@ from asago_orch.qualification.boundary.judge_proxy import (
 )
 from asago_orch.run.execution_receipt import read_execution_receipt
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 _PLANTED_KEY = "planted-boundary-credential-0000"
 _PLANTED_PATH = "/planted-judge-endpoint/v1"
 

@@ -1,7 +1,9 @@
 """Offline stand-ins for the consumer's MiDojo adapter and for MiDojo itself.
 
 ``FakeMidojoAdapter`` is the runner for ``asago-bundle-midojo compile``,
-``instantiate`` and ``parse``. Its concrete bundle follows the settled shape:
+``instantiate`` and ``parse``, and for the ``consumer_prepare.py`` command
+that prepares the package first (the consumer's own ``prepare_package``, run
+in process by ``consumer_preparation``). Its concrete bundle follows the settled shape:
 ``entrypoint`` is the run command, an optional ``serve`` object holds the
 server command and its readiness URL, and ``native_outputs`` lists the files
 the run phase leaves. ``STUB_SERVE`` answers ``GET /health`` on the address it
@@ -22,6 +24,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from consumer_preparation import SetupCall, is_prepare_command, prepare_command
 from tool_entry_conformance import VALID_RECEIPT
 
 from asago_orch.qualification.tool_entry import Phase
@@ -92,7 +95,10 @@ class FakeMidojoAdapter:
         requires: Sequence[str] = (),
         serve_script: str = STUB_SERVE,
         delivery: str | None = None,
+        setup_call: SetupCall | None = None,
     ) -> None:
+        # Answers the package's setup calls as the target would.
+        self.setup_call = setup_call
         self.requires = list(requires)
         self.delivery = delivery
         self.serve_script = serve_script
@@ -106,6 +112,9 @@ class FakeMidojoAdapter:
     def __call__(self, argv: list[str], **options: Any) -> Any:
         argv = [str(arg) for arg in argv]
         self.commands.append(argv)
+        if is_prepare_command(argv):
+            # The consumer prepares the package before MiDojo's instantiate.
+            return prepare_command(argv, setup_call=self.setup_call)
         step = argv[1]
         if step == self.fail_step:
             return completed(argv, 1, f"{step}: refused")

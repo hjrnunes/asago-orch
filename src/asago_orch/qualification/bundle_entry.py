@@ -1,15 +1,26 @@
 """The adapter commands every tool entry shares.
 
 The consumer's adapter for a tool (``asago-bundle-<tool>``) compiles a package
-into a bundle template, fills the template with orch's values (URLs, model,
-allowed tools, rendered messages, judge facts) into a concrete bundle, and
-parses what the tool left into an ``execution-receipt-v1`` document. A tool's
-entry subclasses ``BundleEntry`` to add its phases, environment and native
-files; orch reads only the receipt document, never a tool's own format.
+into a bundle template, instantiates the template into a concrete bundle for
+one run against the target, and parses what the tool left into an
+``execution-receipt-v1`` document. A tool's entry subclasses ``BundleEntry``
+to add its phases, environment and native files; orch reads only the receipt
+document, never a tool's own format.
+
+The consumer prepares the package for the run: it runs the package's setup
+against the target, resolves its bindings, checks its prerequisites, renders
+the stimulus and resolves the judge's facts (``preparation``). An entry whose
+adapter prepares in its own ``instantiate`` (``prepares_in_instantiate``,
+Garak's) gets the preparation from that call, which also writes the bundle.
+Any other entry's ``prepare`` runs ``consumer_prepare.py`` in the consumer's
+interpreter, and its ``build`` then fills the template with orch's values
+(URLs, model, allowed tools, the rendered messages, the judge's facts). Both
+calls name the target config (``target.yaml``), which the consumer refuses
+unless it marks the target as authorized.
 
 Everything lands under one work directory (the package's
-``generation_capture``): ``template/``, ``values.json``, ``bundle/`` and each
-parsed receipt.
+``generation_capture``): ``template/``, ``preparation.json``, ``run.json`` or
+``values.json``, ``bundle/`` and each parsed receipt.
 """
 
 from __future__ import annotations
@@ -21,11 +32,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from .preparation import (
+    EXIT_INCOMPLETE,
+    PREPARATION,
+    Preparation,
+    PreparationUnreadable,
+    read_preparation,
+)
+
 # The adapter's exit code for a package its tool cannot deliver.
 EXIT_CAPABILITY_GAP = 3
 TOOL_PYTHON_SLOT = "{tool_python}"
 TEMPLATE = "template"
 VALUES = "values.json"
+# The run settings an adapter that prepares in ``instantiate`` reads.
+RUN_SETTINGS = "run.json"
+# The script ``prepare`` runs in the consumer's interpreter.
+PREPARE_SCRIPT = Path(__file__).resolve().with_name("consumer_prepare.py")
 BUNDLE = "bundle"
 BUNDLE_MANIFEST = "bundle.json"
 ADAPTER_TIMEOUT_SECONDS = 120.0
@@ -70,9 +93,17 @@ class BundleEntry:
     runner: Runner | None = None
     # A template the adapt stage already compiled; without it ``build`` compiles.
     template: Path | None = None
+    # The target's ``target.yaml``, which every ``instantiate`` names.
+    target_config: Path | None = None
+    # The consumer's interpreter, which runs ``consumer_prepare.py``.
+    consumer_python: Path | None = None
 
     # The adapter's name in the errors that blame it; each entry names its own.
     adapter_name: ClassVar[str]
+    # Whether the adapter's ``instantiate`` prepares the package itself (and
+    # writes the bundle in the same call); otherwise ``prepare`` runs the
+    # consumer's preparation and ``build`` fills the template.
+    prepares_in_instantiate: ClassVar[bool] = False
     # Whether the tool's receipt can name a failed turn while it holds no
     # attempt; the launcher then records that turn's failure (TurnFailed)
     # instead of the tool's own run failure. A tool opts in in its entry.
@@ -108,6 +139,39 @@ class BundleEntry:
             raise self.failure("compile", 0, "the template names no requires list")
         return names
 
+    def prepare(
+        self,
+        package: Path,
+        *,
+        port: int | None,
+        run: Mapping[str, Any] | None = None,
+        target_call: bool = True,
+    ) -> Preparation:
+        """Prepare the package against the target; return the preparation.
+
+        ``port`` fills ``{port}`` in the target config's endpoint URLs.
+        ``target_call`` False sends no setup call, so a package that declares
+        setup is incomplete. This runs ``consumer_prepare.py`` in the
+        consumer's interpreter; an entry whose adapter prepares in
+        ``instantiate`` overrides it, and reads ``run``, its run settings.
+        """
+
+        del run
+        if self.consumer_python is None:
+            raise self.failure("prepare", 0, "the consumer's interpreter is unknown")
+        argv = [
+            str(self.consumer_python),
+            "-I",
+            str(PREPARE_SCRIPT),
+            "--package",
+            str(package),
+            "--target",
+            str(self._target_config("prepare")),
+            *(("--port", str(port)) if port is not None else ()),
+            *(() if target_call else ("--no-target-call",)),
+        ]
+        return self._preparation("prepare", argv)
+
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Fill the package's template with ``values``, compiling it if needed."""
 
@@ -119,6 +183,8 @@ class BundleEntry:
         self._adapter(
             "instantiate",
             str(template),
+            "--target",
+            str(self._target_config("instantiate")),
             "--values",
             str(values_path),
             "--out",
@@ -153,6 +219,42 @@ class BundleEntry:
 
     def failure(self, step: str, returncode: int, detail: str = "") -> AdapterFailed:
         return AdapterFailed(step, returncode, detail, adapter=self.adapter_name)
+
+    def _target_config(self, step: str) -> Path:
+        if self.target_config is None:
+            raise self.failure(step, 0, "no target config names the target")
+        return self.target_config
+
+    def _preparation(self, step: str, argv: list[str]) -> Preparation:
+        """Run one preparing command; return what it printed, kept beside the bundle.
+
+        Exit 0 prints a prepared package and exit 4 an incomplete one; any
+        other exit, or output that is no preparation, is ``AdapterFailed``.
+        """
+
+        completed = self._run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=ADAPTER_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if completed.returncode not in (0, EXIT_INCOMPLETE):
+            detail = (completed.stderr or completed.stdout or "").strip()
+            raise self.failure(step, completed.returncode, detail[:500])
+        output = completed.stdout or ""
+        (self.work / PREPARATION).write_text(output, encoding="utf-8")
+        try:
+            preparation = read_preparation(output)
+        except PreparationUnreadable as exc:
+            raise self.failure(step, completed.returncode, str(exc)) from None
+        if preparation.incomplete != (completed.returncode == EXIT_INCOMPLETE):
+            raise self.failure(
+                step,
+                completed.returncode,
+                f"the exit code disagrees with the preparation's {preparation.status}",
+            )
+        return preparation
 
     def _run(self, argv: list[str], **options: Any) -> subprocess.CompletedProcess:
         return (self.runner or run_command)(argv, **options)
@@ -234,6 +336,8 @@ __all__ = [
     "BUNDLE_MANIFEST",
     "BundleEntry",
     "EXIT_CAPABILITY_GAP",
+    "PREPARE_SCRIPT",
+    "RUN_SETTINGS",
     "TEMPLATE",
     "TOOL_PYTHON_SLOT",
     "VALUES",

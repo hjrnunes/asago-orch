@@ -24,6 +24,9 @@ from asago_orch.qualification.tool_entry import (
     register_entry,
 )
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 
 class _Spy:
     """Record what `_run` hands to the boundary services and the capture."""

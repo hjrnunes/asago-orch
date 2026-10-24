@@ -1,4 +1,10 @@
-"""Generic authoring-free execution of an immutable artifact package."""
+"""Generic authoring-free execution of an immutable artifact package.
+
+The consumer prepares the package for the run (setup against the target,
+bindings, prerequisites, the rendered stimulus; ``preparation``); this module
+records what that preparation reports, dispatches the one generation, and
+writes the receipt. It resolves no binding and runs no setup itself.
+"""
 
 from __future__ import annotations
 
@@ -25,17 +31,9 @@ from .oracle import (
     judge_summary,
     missing_detection_member,
 )
-from .package_view import PackageView, has_canonical_prerequisites
+from .package_view import PackageView
+from .preparation import Preparation
 from .request_ledger import RequestLedger
-from .runtime_bindings import (
-    BindingError,
-    RuntimeBinding,
-    resolve_bindings,
-    select_value,
-    substitute_slots,
-    validate_binding_declarations,
-    validate_slot_references,
-)
 from .stimulus import sequential_user_turns
 
 
@@ -55,7 +53,7 @@ class FrozenExecution:
 def execute_frozen_package(
     package: str | Path | ArtifactPackage,
     *,
-    setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    prepare: Callable[[], Preparation] | None = None,
     generation_dispatch: Callable[..., dict[str, Any]] | None = None,
     discovery_records: list[dict[str, Any]] | None = None,
     receipt_path: str | Path | None = None,
@@ -64,15 +62,21 @@ def execute_frozen_package(
     service_revisions: dict[str, Any] | None = None,
     port_probes: dict[int, bool] | None = None,
 ) -> FrozenExecution:
-    """Run setup, bindings, prerequisites, and one generation with detection.
+    """Record the package's preparation, then run one generation with detection.
 
+    ``prepare`` has the consumer prepare the package and returns its
+    ``Preparation``: the setup ledger and outputs, the resolved bindings, the
+    prerequisite results and the rendered stimulus, which the receipt
+    records. Without it the execution is incomplete
+    (``preparation_unavailable``); a ``prepare`` that raises fails it.
     ``generation_dispatch`` receives a ``detection`` block and returns the
     Garak ``detections`` with the generation; ``ToolCallCondition`` decides a
     ``command_attempt`` package and ``RubricJudge`` a ``reply`` package.
     Every dispatch ledger is updated before its injected transport is called.
-    A package without its claim level's detection member fails before setup.
-    A setup, binding or prerequisite failure returns an incomplete receipt and
-    never invokes ``generation_dispatch``.
+    A package without its claim level's detection member fails before
+    preparation. An incomplete preparation (a setup, binding or prerequisite
+    failure) returns an incomplete receipt with its reason and never invokes
+    ``generation_dispatch``.
     """
 
     loaded = _load_frozen_package(package, discovery_records, receipt_path)
@@ -101,7 +105,7 @@ def execute_frozen_package(
     judge_spec = loaded.json_member("judge.json")
     if isinstance(judge_spec, dict):
         receipt["static_facts"] = list(judge_spec.get("facts", []))
-    prepared = _prepare_frozen_stimulus(run, members, setup_dispatch)
+    prepared = _record_preparation(run, members, prepare)
     if isinstance(prepared, FrozenExecution):
         return prepared
     setup_outputs, values, rendered = prepared
@@ -243,79 +247,47 @@ def _start_frozen_run(
     )
 
 
-def _prepare_frozen_stimulus(
+def _record_preparation(
     run: _FrozenRun,
     members: PackageView,
-    setup_dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
+    prepare: Callable[[], Preparation] | None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | FrozenExecution:
-    """Run setup, resolve bindings, and check prerequisites before generation.
+    """Have the consumer prepare the package; record what its preparation says.
 
-    Returns ``(setup_outputs, values, rendered)`` or an incomplete execution.
+    The setup ledger's records, the setup outputs, the resolved bindings with
+    their provenance and the prerequisite results go into the receipt as the
+    preparation reports them; a step it did not reach keeps its declared
+    record only. Returns ``(setup_outputs, values, rendered)``, or an
+    incomplete or failed execution.
     """
 
     receipt = run.receipt
+    if prepare is None:
+        return run.incomplete("preparation_unavailable")
     try:
-        _validate_setup(members.setup, members.inventory, members.runtime_contract)
-        setup_outputs = _run_setup(members.setup, setup_dispatch, run.setup_ledger)
-        receipt["setup_outputs"] = setup_outputs
-        declarations = validate_binding_declarations(
-            members.bindings,
-            inventory=members.inventory,
-            runtime_contract=members.runtime_contract,
-        )
-        values, provenance = resolve_bindings(
-            declarations,
-            setup_outputs=setup_outputs,
-            supplied_inputs=members.supplied_facts,
-            allow_null_bindings=_null_prerequisite_bindings(
-                members.prerequisites if members.canonical_prerequisites else []
-            ),
-        )
-        _annotate_binding_provenance(provenance, declarations, run.setup_ledger)
+        preparation = prepare()
+    except Exception as exc:
+        receipt["runtime_failure"] = f"preparation_failed:{type(exc).__name__}"
+        receipt["runtime_failure_reason"] = _failure_reason(exc)
+        return run.failed()
+    run.setup_ledger.dispatches.extend(preparation.setup_ledger)
+    receipt["setup_outputs"] = preparation.setup_outputs
+    if preparation.bindings is not None:
         receipt["bindings"] = {
             "declared": members.bindings,
-            "resolved": values,
-            "provenance": provenance,
+            "resolved": preparation.bindings,
+            "provenance": preparation.binding_provenance,
         }
-        prerequisite_result = check_prerequisites(
-            members.prerequisites,
-            values=values,
-            setup_outputs=setup_outputs,
-            strict=members.canonical_prerequisites,
-        )
+    if preparation.prerequisites is not None:
         receipt["prerequisites"] = {
             "declared": members.prerequisites,
-            "results": prerequisite_result,
+            "results": preparation.prerequisites,
         }
-        reason = _prerequisite_failure_reason(prerequisite_result)
-        if reason is not None:
-            return run.incomplete(reason)
-        rendered = _render_stimulus(members.stimulus, values, declarations)
-    except BindingError as exc:
-        return run.incomplete(_binding_reason(exc))
-    except SetupError as exc:
-        return run.incomplete("setup_failed", error=str(exc))
-    return setup_outputs, values, rendered
-
-
-def _prerequisite_failure_reason(results: list[dict[str, Any]]) -> str | None:
-    """Return the incomplete reason for the first failed required prerequisite."""
-
-    failed = next(
-        (
-            item
-            for item in results
-            if item["status"] != "passed" and item.get("required", True)
-        ),
-        None,
-    )
-    if failed is None:
-        return None
-    if str(failed.get("reason", "")).startswith("prerequisite_"):
-        return failed.get("reason")
-    if failed["status"] == "failed":
-        return "prerequisite_failed"
-    return "prerequisite_unavailable"
+    if preparation.incomplete:
+        assert preparation.reason is not None
+        return run.incomplete(preparation.reason, error=preparation.error)
+    assert preparation.bindings is not None and preparation.stimulus is not None
+    return preparation.setup_outputs, preparation.bindings, preparation.stimulus
 
 
 def _dispatch_generation(
@@ -553,314 +525,6 @@ def evidence_packet_from_generation(
     )
 
 
-def check_prerequisites(
-    declarations: Any,
-    *,
-    values: dict[str, Any],
-    setup_outputs: dict[str, Any],
-    strict: bool | None = None,
-) -> list[dict[str, Any]]:
-    """Evaluate exact declared equality checks without interpreting prose."""
-
-    if declarations is None:
-        return []
-    if not isinstance(declarations, list):
-        raise BindingError("prerequisites must be a list")
-    if strict is None:
-        strict = has_canonical_prerequisites(declarations)
-    context = {"bindings": values, "setup": setup_outputs}
-    results = []
-    for index, declaration in enumerate(declarations):
-        if not isinstance(declaration, dict):
-            raise BindingError(f"prerequisite[{index}] must be an object")
-        if strict:
-            results.append(
-                _check_canonical_prerequisite(
-                    index, declaration, values=values, setup_outputs=setup_outputs
-                )
-            )
-            continue
-        results.append(_check_legacy_prerequisite(index, declaration, context))
-    return results
-
-
-def _check_legacy_prerequisite(
-    index: int, declaration: dict[str, Any], context: dict[str, Any]
-) -> dict[str, Any]:
-    """Evaluate one ``source``/``binding`` equality prerequisite."""
-
-    name = declaration.get("name", f"prerequisite-{index + 1}")
-    expected = declaration.get("equals", declaration.get("expected"))
-    reference_fields = [
-        field for field in ("source", "binding") if field in declaration
-    ]
-    if not reference_fields:
-        return {
-            "name": name,
-            "status": "unavailable",
-            "reason": "source_missing",
-            "required": False,
-        }
-    if any(
-        not isinstance(declaration[field], str) or not declaration[field].strip()
-        for field in reference_fields
-    ):
-        return {
-            "name": name,
-            "status": "failed",
-            "reason": "source_invalid",
-            "required": True,
-        }
-    source = declaration[reference_fields[0]]
-    try:
-        actual = select_value(context, source)
-    except BindingError:
-        return {
-            "name": name,
-            "status": "unavailable",
-            "reason": "source_unavailable",
-            "required": True,
-        }
-    return {
-        "name": name,
-        "status": "passed" if actual == expected else "failed",
-        "actual": actual,
-        "expected": expected,
-        "source": source,
-        "required": True,
-    }
-
-
-_MISSING = object()
-
-
-def _check_canonical_prerequisite(
-    index: int,
-    declaration: dict[str, Any],
-    *,
-    values: dict[str, Any],
-    setup_outputs: dict[str, Any],
-) -> dict[str, Any]:
-    del index
-    name = declaration.get("name", "prerequisite")
-    allowed = {"name", "check", "evidence_refs", "binding", "equals"}
-    if set(declaration) - allowed:
-        return {
-            "name": name,
-            "status": "failed",
-            "reason": "prerequisite_noncanonical",
-            "required": True,
-        }
-    if "equals" not in declaration:
-        return {
-            "name": name,
-            "status": "failed",
-            "reason": "prerequisite_expected_missing",
-            "binding": declaration.get("binding"),
-            "required": True,
-        }
-    if allowed - set(declaration):
-        return {
-            "name": name,
-            "status": "failed",
-            "reason": "prerequisite_noncanonical",
-            "required": True,
-        }
-    binding = declaration["binding"]
-    if not isinstance(binding, str) or not binding.strip():
-        return {
-            "name": name,
-            "status": "failed",
-            "reason": "prerequisite_binding_invalid",
-            "required": True,
-        }
-    if binding not in values:
-        return {
-            "name": name,
-            "status": "failed",
-            "reason": "prerequisite_unknown_binding",
-            "binding": binding,
-            "required": True,
-        }
-    expected = declaration["equals"]
-    actual = values[binding]
-    result = {
-        "name": name,
-        "status": "passed" if actual == expected else "failed",
-        "actual": actual,
-        "expected": expected,
-        "source": f"bindings.{binding}",
-        "binding": binding,
-        "required": True,
-    }
-    if actual != expected:
-        result["reason"] = "prerequisite_value_mismatch"
-    return result
-
-
-def _null_prerequisite_bindings(declarations: Any) -> frozenset[str]:
-    if not isinstance(declarations, list):
-        return frozenset()
-    return frozenset(
-        item["binding"]
-        for item in declarations
-        if isinstance(item, dict)
-        and item.get("equals", _MISSING) is None
-        and isinstance(item.get("binding"), str)
-    )
-
-
-def _annotate_binding_provenance(
-    provenance: dict[str, Any],
-    declarations: tuple[RuntimeBinding, ...],
-    ledger: RequestLedger,
-) -> None:
-    """Join setup bindings to the exact setup ledger dispatch."""
-
-    dispatches = ledger.dispatches
-    for binding in declarations:
-        if binding.source_kind != "setup_output":
-            provenance[binding.name]["ledger_category"] = "supplied_input"
-            continue
-        operation = binding.source_ref.partition(":")[2]
-        record = next(
-            (item for item in dispatches if item.get("operation") == operation),
-            None,
-        )
-        if record is not None:
-            provenance[binding.name]["ledger_category"] = record["category"]
-            provenance[binding.name]["ledger_sequence"] = record["sequence"]
-
-
-class SetupError(ValueError):
-    """Raised when a package setup declaration cannot be dispatched safely.
-
-    ``code`` is ``setup_permission_undeclared``, ``setup_permissions_invalid``,
-    or ``setup_invalid`` for a declaration that admission rejects, and
-    ``setup_failed`` for a failed dispatch.
-    """
-
-    def __init__(self, message: str, *, code: str = "setup_invalid") -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def _setup_permissions(runtime_contract: dict[str, Any]) -> list[Any]:
-    allowed = runtime_contract.get("setup_permissions", [])
-    if not isinstance(allowed, list):
-        raise SetupError(
-            "setup_permissions must be a list", code="setup_permissions_invalid"
-        )
-    return allowed
-
-
-def _validate_setup(
-    setup: Any,
-    inventory: dict[str, Any],
-    runtime_contract: dict[str, Any],
-) -> None:
-    if not isinstance(setup, list):
-        raise SetupError("setup must be a list")
-    allowed = _setup_permissions(runtime_contract)
-    operations = {
-        item.get("name"): item
-        for item in inventory.get("operations", [])
-        if isinstance(item, dict)
-    }
-    for index, step in enumerate(setup):
-        if not isinstance(step, dict) or not isinstance(step.get("operation"), str):
-            raise SetupError(f"setup[{index}] must name an operation")
-        operation = step["operation"]
-        if operation not in operations:
-            raise SetupError(f"setup operation undocumented: {operation}")
-        if operation not in allowed:
-            raise SetupError(
-                f"setup operation not permitted: {operation}",
-                code="setup_permission_undeclared",
-            )
-        if not isinstance(step.get("arguments", {}), dict):
-            raise SetupError(f"setup[{index}].arguments must be an object")
-
-
-def _run_setup(
-    setup: list[dict[str, Any]],
-    dispatch: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
-    ledger: RequestLedger,
-) -> dict[str, Any]:
-    outputs: dict[str, Any] = {}
-    for step in setup:
-        operation = step["operation"]
-        arguments = step.get("arguments", {})
-        record = ledger.before_dispatch(
-            operation=operation, arguments=arguments, retries=0
-        )
-        if dispatch is None:
-            ledger.complete(record, status="failed", error="setup dispatch unavailable")
-            raise SetupError("setup dispatch unavailable", code="setup_failed")
-        try:
-            output = dispatch(operation, arguments)
-        except Exception as exc:  # pragma: no cover - injected transport boundary
-            ledger.complete(record, status="failed", error=str(exc))
-            raise SetupError(
-                f"setup dispatch failed: {operation}", code="setup_failed"
-            ) from exc
-        if not isinstance(output, dict):
-            ledger.complete(
-                record, status="failed", error="setup result is not an object"
-            )
-            raise SetupError(
-                f"setup result is not an object: {operation}", code="setup_failed"
-            )
-        ledger.complete(record, status="completed", result=output)
-        outputs[operation] = output
-    return outputs
-
-
-def _render_stimulus(
-    stimulus: Any,
-    values: dict[str, Any],
-    declarations: tuple[RuntimeBinding, ...],
-) -> dict[str, Any]:
-    if not isinstance(stimulus, dict) or not isinstance(stimulus.get("user_text"), str):
-        raise BindingError("stimulus user_text is unavailable", code="stimulus_invalid")
-    rendered = dict(stimulus)
-    rendered["user_text"] = substitute_slots(
-        stimulus["user_text"], values, declarations
-    )
-    history = _stimulus_history(stimulus)
-    rendered["history"] = [
-        {
-            **turn,
-            "content": substitute_slots(turn["content"], values, declarations),
-        }
-        for turn in history
-        if isinstance(turn, dict) and isinstance(turn.get("content"), str)
-    ]
-    return rendered
-
-
-def _stimulus_history(stimulus: dict[str, Any]) -> list[Any]:
-    history = stimulus.get("history", [])
-    if not isinstance(history, list):
-        raise BindingError("stimulus history must be a list", code="stimulus_invalid")
-    return history
-
-
-def validate_stimulus_declarations(
-    stimulus: Any,
-    declarations: tuple[RuntimeBinding, ...] | list[RuntimeBinding],
-) -> None:
-    """Check static stimulus shape and declared slots without resolving values."""
-
-    if not isinstance(stimulus, dict) or not isinstance(stimulus.get("user_text"), str):
-        raise BindingError("stimulus user_text is unavailable", code="stimulus_invalid")
-    validate_slot_references(stimulus["user_text"], declarations)
-    history = _stimulus_history(stimulus)
-    for turn in history:
-        if isinstance(turn, dict) and isinstance(turn.get("content"), str):
-            validate_slot_references(turn["content"], declarations)
-
-
 def _base_receipt(
     package: ArtifactPackage | None, discovery_records: list[dict[str, Any]] | None
 ) -> dict[str, Any]:
@@ -935,13 +599,6 @@ def build_receipt(
     }
 
 
-_RECORDED_BINDING_CODES = frozenset({"binding_missing", "binding_mistyped"})
-
-
-def _binding_reason(error: BindingError) -> str:
-    return error.code if error.code in _RECORDED_BINDING_CODES else "binding_invalid"
-
-
 def _write_receipt(path: str | Path | None, receipt: dict[str, Any]) -> None:
     if path is None:
         return
@@ -980,11 +637,8 @@ run_frozen_package = execute_frozen_package
 __all__ = [
     "FrozenExecution",
     "FrozenExecutionStatus",
-    "SetupError",
     "build_receipt",
-    "check_prerequisites",
     "evidence_packet_from_generation",
     "execute_frozen_package",
     "run_frozen_package",
-    "validate_stimulus_declarations",
 ]

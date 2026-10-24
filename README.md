@@ -71,9 +71,14 @@ without `adapt` runs exactly one selected tool.
 once per (tool, author package) item against the selected target: package by
 package in name order, each package's tools in selection order. It runs every
 tool the adapt record names, each at its pinned revision (`tools.<id>`). The
-launcher starts and stops the gateway and target itself, instantiates the
-tool's adapt template (without `adapt`, compiles the package), runs the tool,
-and parses its output. Before the first item, execute writes
+launcher starts and stops the gateway and target itself, has the consumer
+prepare the package against the target (setup, bindings, prerequisites, the
+rendered stimulus; the Garak adapter's `instantiate` does it, and for any
+other tool the launcher runs the consumer's preparation in the consumer's
+interpreter), instantiates the tool's adapt template for the target's
+`target.yaml` (without `adapt`, compiles the package first), runs the tool,
+and parses its output. A package the consumer cannot prepare ends its item
+`incomplete` with the consumer's reason. Before the first item, execute writes
 `stages/execute/output/manifest.json`, which lists every (tool, scenario) item
 with its plan (`run`, `capability_gap` with the adapter's reason, or
 `no_template`). Each item that runs writes

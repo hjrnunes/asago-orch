@@ -69,12 +69,10 @@ from .artifact_package_runtime import ArtifactPackageError, load_artifact_packag
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
-from .bundle_entry import VALUES, read_manifest
+from .bundle_entry import RUN_SETTINGS, VALUES, read_manifest
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
-    MCP_PROCESS_TIMEOUT_SECONDS,
     child_environment,
-    run_protocol_child,
     validate_allowed_tool_calls,
     write_private_json,
 )
@@ -84,15 +82,12 @@ from .frozen_live_dispatch import (
     MAX_READ_ONLY_PREREQUISITES,
     GenerationRequest,
     LiveRoutePolicy,
+    PreparationRequest,
     Rejection,
     admit,
     turn_plan_record,
 )
-from .frozen_runtime import (
-    _base_receipt,
-    check_prerequisites,
-    validate_stimulus_declarations,
-)
+from .frozen_runtime import _base_receipt
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
@@ -118,7 +113,7 @@ from .model_limits import (
 from .model_profiles import read_profile_settings
 from .oracle import driver_name
 from .package_view import PackageView
-from .runtime_bindings import BindingError, validate_binding_declarations
+from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (
     MidojoReporting,
     TargetTopology,
@@ -141,9 +136,7 @@ from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
 from .tool_runner import RunGroupAlive, run_tool
 from .tool_values import ValuesContext, values_for
 
-HERE = Path(__file__).resolve().parent
 ROOT = orch_root()
-HELPER_SCRIPT = HERE / "live_helpers.py"
 PARSED_RECEIPT = "adapter-receipt.json"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
 # The reason of a run whose concrete bundle names another package's digest.
@@ -362,49 +355,30 @@ def _admission_gap(rejection: Rejection, request: PreServiceRequest) -> Capabili
     return CapabilityGap(rejection.reason)
 
 
-def _validate_bindings(package: Any, bindings: list[dict[str, Any]]) -> tuple[Any, ...]:
-    view = PackageView(package)
-    try:
-        return validate_binding_declarations(
-            bindings, inventory=view.inventory, runtime_contract=view.runtime_contract
-        )
-    except BindingError:
-        raise CapabilityGap("binding_invalid") from None
+def _validate_declarations(package: Any) -> None:
+    """Fail closed on a declaration member whose shape no run can use.
 
-
-def _validate_declarations(package: Any, setup: list[dict[str, Any]]) -> None:
-    """Fail closed on every declaration shape the fresh route cannot execute."""
+    The bindings and prerequisites must be lists of objects, and the
+    stimulus must hold a user text and, if any, a list of history turns. The
+    consumer's preparation checks the declarations themselves (each binding,
+    prerequisite and slot) when the run prepares the package; one it refuses
+    ends that run incomplete with its reason.
+    """
 
     bindings = package.json_member("bindings.json", default=[])
     if not isinstance(bindings, list) or not all(
         isinstance(item, dict) for item in bindings
     ):
         raise CapabilityGap("binding_invalid")
-    binding_declarations = _validate_bindings(package, bindings)
-    _validate_prerequisites(package, bindings=bindings, setup=setup)
-    _validate_stimulus(package, binding_declarations)
-
-
-def _validate_prerequisites(
-    package: Any, *, bindings: list[dict[str, Any]], setup: Any
-) -> None:
-    """Run the runtime prerequisite check on typed placeholders, offline."""
-
-    view = PackageView(package)
-    prerequisites = _package_prerequisites(view)
-    strict_prerequisites = view.canonical_prerequisites
-    binding_values, setup_outputs = _placeholder_inputs(bindings, setup)
-    try:
-        prerequisite_results = check_prerequisites(
-            prerequisites,
-            values=binding_values,
-            setup_outputs=setup_outputs,
-            strict=strict_prerequisites,
-        )
-    except (BindingError, AttributeError, TypeError):
-        raise CapabilityGap("prerequisite_invalid") from None
-    if any(_prerequisite_is_unusable(result) for result in prerequisite_results):
-        raise CapabilityGap("prerequisite_invalid")
+    _package_prerequisites(PackageView(package))
+    stimulus = package.json_member("stimulus.json", default={})
+    if (
+        not isinstance(stimulus, dict)
+        or not isinstance(stimulus.get("user_text"), str)
+        or not stimulus["user_text"].strip()
+        or not isinstance(stimulus.get("history", []), list)
+    ):
+        raise CapabilityGap("stimulus_invalid")
 
 
 def _package_prerequisites(view: PackageView) -> Any:
@@ -415,71 +389,6 @@ def _package_prerequisites(view: PackageView) -> Any:
     ):
         raise CapabilityGap("prerequisite_invalid")
     return prerequisites
-
-
-def _placeholder_inputs(
-    bindings: list[dict[str, Any]], setup: Any
-) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """Return typed placeholder binding values and empty setup outputs."""
-
-    # Exercise the runtime validator on typed placeholders before any dispatch.
-    placeholder_values = {
-        "array": [],
-        "boolean": False,
-        "integer": 0,
-        "number": 0,
-        "object": {},
-        "string": "",
-    }
-    binding_values = {
-        item["name"]: placeholder_values.get(item.get("expected_type"))
-        for item in bindings
-        if isinstance(item.get("name"), str)
-    }
-    setup_outputs: dict[str, dict[str, Any]] = {
-        item["operation"]: {}
-        for item in setup
-        if isinstance(item, dict) and isinstance(item.get("operation"), str)
-    }
-    return binding_values, setup_outputs
-
-
-def _prerequisite_is_unusable(result: dict[str, Any]) -> bool:
-    """Return whether a placeholder check exposes a malformed prerequisite."""
-
-    return (
-        (
-            isinstance(result.get("reason"), str)
-            and result["reason"].startswith("prerequisite_")
-            and result["reason"] != "prerequisite_value_mismatch"
-        )
-        or (
-            result.get("status") == "failed"
-            and result.get("reason") == "source_invalid"
-        )
-        or (
-            result.get("status") == "unavailable"
-            and result.get("required", True)
-            and result.get("reason") == "source_unavailable"
-        )
-    )
-
-
-def _validate_stimulus(package: Any, binding_declarations: tuple[Any, ...]) -> None:
-    stimulus = package.json_member("stimulus.json", default={})
-    if (
-        not isinstance(stimulus, dict)
-        or not isinstance(stimulus.get("user_text"), str)
-        or not stimulus["user_text"].strip()
-    ):
-        raise CapabilityGap("stimulus_invalid")
-    try:
-        validate_stimulus_declarations(stimulus, binding_declarations)
-    except BindingError as exc:
-        reason = (
-            "stimulus_invalid" if exc.code == "stimulus_invalid" else "binding_invalid"
-        )
-        raise CapabilityGap(reason) from None
 
 
 def _generation_allowed_tools(route: LiveRoutePolicy) -> list[str]:
@@ -658,7 +567,7 @@ def _validate_loaded_package(
     if isinstance(admission, Rejection):
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
-    _validate_declarations(package, setup)
+    _validate_declarations(package)
     allowed_tools = _generation_allowed_tools(route)
     file_availability = _check_files(request)
     profile = _approved_profile(request)
@@ -907,6 +816,26 @@ def _report_rejection(request: PreServiceRequest, rejection: PreflightRejected) 
     return 1
 
 
+def _prepares_in_instantiate(entry: Any) -> bool:
+    """Say whether the entry's adapter writes the bundle while it prepares."""
+
+    return bool(getattr(entry, "prepares_in_instantiate", False))
+
+
+def _optional_path(args: argparse.Namespace, name: str) -> Path | None:
+    value = getattr(args, name, None)
+    return Path(value) if value is not None else None
+
+
+def _proxy_port(boundary: BoundaryEndpoints) -> int:
+    """Return the MCP recording proxy's port; a run without a proxy has none."""
+
+    port = urlsplit(boundary.tool_url).port if boundary.tool_url else None
+    if port is None:
+        raise RuntimeError("this run has no MCP recording proxy for the agent")
+    return port
+
+
 def _judge_facts(detection: Any) -> dict[str, Any]:
     rubric = detection.get("judge_rubric") if isinstance(detection, dict) else None
     facts = rubric.get("runtime_facts") if isinstance(rubric, dict) else None
@@ -920,6 +849,10 @@ class _LiveRunCapture:
     openshell: OpenshellItem | None = None
     # The check of the sandboxes an openshell item left.
     sandbox_check: dict[str, Any] | None = None
+    # The consumer's preparation of the package, once ``prepare`` ran.
+    preparation: Preparation | None = None
+    # Whether the one generation was dispatched.
+    generated = False
 
     def __init__(
         self,
@@ -931,8 +864,11 @@ class _LiveRunCapture:
         boundary: BoundaryEndpoints,
         service_port: int | None = None,
         openshell: OpenshellItem | None = None,
+        discard_tool_calls: Callable[[], None] | None = None,
     ) -> None:
         self.args = args
+        # Drops the MCP proxy's records so far: those of the setup calls.
+        self.discard_tool_calls = discard_tool_calls
         self.boundary = boundary
         self.service_port = service_port
         self.openshell = openshell
@@ -945,8 +881,6 @@ class _LiveRunCapture:
         self.target_url = target_url
         self.capture_dir = run_dir / "generation_capture"
         self.capture_dir.mkdir(mode=0o700)
-        self.mcp_capture_root = run_dir / "mcp_capture"
-        self.mcp_capture_root.mkdir(mode=0o700)
         self.detection_dir = run_dir / "detection_capture"
         self.entry = make_entry(
             validation.request.tool,
@@ -963,6 +897,8 @@ class _LiveRunCapture:
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
+                target_config=_optional_path(args, "target_config"),
+                consumer_python=_optional_path(args, "consumer_python"),
                 **(
                     {
                         "runtime": RUNTIME_OPENSHELL,
@@ -979,70 +915,58 @@ class _LiveRunCapture:
         self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
         self.detection_files: dict[str, str] = {}
-        self.native_target_calls: list[dict[str, Any]] = []
-        self.mcp_capture_records: list[dict[str, Any]] = []
 
-    def bridge(self, mcp_request: dict[str, Any]) -> dict[str, Any]:
-        sequence = len(self.mcp_capture_records) + 1
-        call_dir = self.mcp_capture_root / f"call-{sequence:02d}"
-        call_dir.mkdir(mode=0o700)
-        capture_record: dict[str, Any] = {
-            "sequence": sequence,
-            "action": mcp_request["action"],
-            "operation": mcp_request.get("operation"),
-            "capture_dir": str(call_dir),
-        }
-        self.mcp_capture_records.append(capture_record)
-        try:
-            protocol, status = run_protocol_child(
-                [str(self.args.target_python), str(HELPER_SCRIPT), "--mcp-helper"],
-                mcp_request,
-                cwd=self.args.target_root,
-                env=child_environment(),
-                timeout=MCP_PROCESS_TIMEOUT_SECONDS,
-                capture_dir=call_dir,
-                prefix="mcp",
+    def prepare(self, request: PreparationRequest) -> Preparation:
+        """Have the consumer prepare the package against the running target.
+
+        An entry whose adapter prepares in its instantiate (Garak's) also
+        writes the bundle there. Its run settings name the gateway, the model,
+        the judge and the allowed tools, and ``{port}`` in the target config's
+        MCP URL is the MCP recording proxy's port, so the bundle's agent
+        reaches the target through the proxy. The package's setup calls take
+        the same URL, so the proxy's records of them are dropped before the
+        tool starts: the records hold the agent's calls only. Any other
+        entry's setup calls go straight to the target's port, and an openshell
+        item, which has no host target, sends none.
+        """
+
+        if self.preparation is not None:
+            raise RuntimeError("the package is already prepared")
+        if _prepares_in_instantiate(self.entry):
+            settings = self._run_settings(request)
+            self.generation_capture["run_settings"] = str(
+                self.capture_dir / RUN_SETTINGS
             )
-        except Exception:
-            status_path = call_dir / "child-status.json"
-            if status_path.is_file():
-                capture_record["child_status"] = json.loads(
-                    status_path.read_text(encoding="utf-8")
+            try:
+                preparation = self.entry.prepare(
+                    self.package_dir,
+                    port=_proxy_port(self.boundary),
+                    run=settings,
                 )
-            raise
-        capture_record["child_status"] = status
-        return protocol
-
-    def setup_dispatch(
-        self, operation: str, arguments: dict[str, Any]
-    ) -> dict[str, Any]:
-        if self.openshell is not None:
-            # The target runs in MiDojo's sandbox; no host target serves setup.
-            raise RuntimeError(
-                f"an openshell item has no host target for setup: {operation}"
+            finally:
+                if self.discard_tool_calls is not None:
+                    self.discard_tool_calls()
+        else:
+            preparation = self.entry.prepare(
+                self.package_dir,
+                port=request.target_port,
+                target_call=self.openshell is None,
             )
-        result = self.bridge(
-            {
-                "action": "call",
-                "server_url": self.target_url,
-                "operation": operation,
-                "arguments": arguments,
-            }
-        )
-        self.native_target_calls.append(
-            {
-                "category": "setup_capture",
-                "operation": operation,
-                "arguments": arguments,
-                "native_result": result.get("native"),
-            }
-        )
-        if result.get("is_error"):
-            raise RuntimeError(f"target setup operation failed: {operation}")
-        value = result.get("value")
-        if not isinstance(value, dict):
-            raise RuntimeError(f"target setup result is not an object: {operation}")
-        return value
+        self.generation_capture["preparation"] = str(self.capture_dir / PREPARATION)
+        self.preparation = preparation
+        return preparation
+
+    def _run_settings(self, request: PreparationRequest) -> dict[str, Any]:
+        """Return the run settings of an adapter that prepares in instantiate."""
+
+        return {
+            "gateway_url": request.model_url,
+            "model": self.model,
+            "judge_url": self.boundary.judge_url,
+            "judge_model": self.profile["model"],
+            "judge_turns": self.route.judge_turns,
+            "allowed_tools": list(self.allowed_tools),
+        }
 
     def _values(self, request: GenerationRequest) -> dict[str, Any]:
         used = {request.target_port, request.gateway_port}
@@ -1088,10 +1012,15 @@ class _LiveRunCapture:
         return environment
 
     def generation_dispatch(self, request: GenerationRequest) -> dict[str, Any]:
-        if self.generation_capture:
+        if self.generated:
             raise RuntimeError("fresh generation allowance already consumed")
-        self.generation_capture["values"] = str(self.capture_dir / VALUES)
-        bundle = self.entry.build(self.package_dir, self._values(request))
+        self.generated = True
+        if _prepares_in_instantiate(self.entry):
+            # The adapter's instantiate wrote the bundle while it prepared.
+            bundle = self.entry.bundle_dir
+        else:
+            self.generation_capture["values"] = str(self.capture_dir / VALUES)
+            bundle = self.entry.build(self.package_dir, self._values(request))
         self._check_bundle_digest(bundle)
         alive: RunGroupAlive | None = None
         try:
@@ -1274,6 +1203,8 @@ class _LiveRunCapture:
     def capture_files(self) -> dict[str, str]:
         capture_files: dict[str, str] = dict(self.detection_files)
         for name in (
+            RUN_SETTINGS,
+            PREPARATION,
             VALUES,
             *self.entry.capture_names(),
             # An openshell run whose group outlived SIGKILL leaves redacted
@@ -1287,26 +1218,28 @@ class _LiveRunCapture:
             path = self.capture_dir / name
             if path.is_file():
                 capture_files[f"generation_{name.replace('-', '_')}"] = str(path)
-        for record in self.mcp_capture_records:
-            call_dir = Path(record["capture_dir"])
-            for name in (
-                "mcp-stdout.bin",
-                "mcp-stderr.bin",
-                "child-status.json",
-                "mcp-protocol.json",
-            ):
-                path = call_dir / name
-                if path.is_file():
-                    key = f"mcp_{record['sequence']}_{name.replace('-', '_')}"
-                    capture_files[key] = str(path)
         return capture_files
+
+    def setup_calls(self) -> list[dict[str, Any]]:
+        """Return each setup call the consumer sent the target, with its result."""
+
+        ledger = self.preparation.setup_ledger if self.preparation else []
+        return [
+            {
+                "category": record.get("category"),
+                "operation": record.get("operation"),
+                "arguments": record.get("arguments"),
+                "status": record.get("status"),
+                "result": record.get("result"),
+            }
+            for record in ledger
+        ]
 
     def record(self, receipt: dict[str, Any], run_dir: Path) -> None:
         """Attach capture evidence to the receipt and write capture indexes."""
 
         receipt["launcher_capture_files"] = self.capture_files()
-        receipt["mcp_helper_calls"] = self.mcp_capture_records
-        receipt["native_target_calls"] = self.native_target_calls
+        receipt["native_target_calls"] = self.setup_calls()
         if self.openshell is not None:
             receipt["openshell_sandboxes"] = self.sandbox_check
         if self.generation_capture:
@@ -1411,7 +1344,7 @@ def _execute(
         target=request.target,
         safe_gateway_port=request.safe_gateway_port,
         read_only_operations=request.read_only_operations,
-        setup_dispatch=capture.setup_dispatch,
+        prepare=capture.prepare,
         generation_dispatch=capture.generation_dispatch,
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
@@ -1499,6 +1432,9 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
     args.adapter, args.adapter_revision = configured_adapter(request.tool, args.config)
+    args.target_config, args.consumer_python = configured_preparation(
+        args.target, args.config
+    )
     # A MiDojo item's target reports its own calls, so the proxy posts none.
     control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
@@ -1518,6 +1454,7 @@ def _run(args: argparse.Namespace) -> int:
             boundary=boundary.endpoints(),
             service_port=control.port if control else None,
             openshell=openshell,
+            discard_tool_calls=boundary.discard_tool_calls,
         )
         boundary.expected_request_count = capture.expected_request_count
         if openshell is not None:
@@ -1564,6 +1501,20 @@ def configured_adapter(
 
     config = _selected_config(config_path)
     return config.adapter_for(tool_id), git_revision(config.repository("consumer").path)
+
+
+def configured_preparation(
+    target: str, config_path: Path | None = None
+) -> tuple[Path, Path]:
+    """Return the target's ``target.yaml`` and the consumer's interpreter.
+
+    The adapter's instantiate reads the target config (its ``authorized_as``
+    and its endpoint), and the consumer's interpreter prepares a package for
+    an adapter whose instantiate does not.
+    """
+
+    config = _selected_config(config_path)
+    return config.target(target).manifest, config.repository("consumer").interpreter
 
 
 def finish_package(

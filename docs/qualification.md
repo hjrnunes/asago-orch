@@ -306,11 +306,20 @@ the launcher runs it as a subprocess, and everything lands in
    starts at step 2. A package the adapter cannot express exits 3 with a
    capability-gap record on stdout; adapt keeps it as `capability-gap.json`,
    and `execute` runs nothing for the package.
-2. The launcher writes `values.json` (the gateway URL, the MCP proxy URL, the
-   allowed tools, the model, the rendered messages and `user_turn_<n>`, the
-   judge proxy URL, judge model, runtime facts, and `judge_turns`), then
-   `asago-bundle-garak instantiate template/ --values values.json --out
-   bundle/` fills the template.
+2. Once the gateway and target run, the launcher writes `run.json` (the
+   gateway URL, the model, the judge proxy URL and judge model,
+   `judge_turns`, and the allowed tools), then `asago-bundle-garak
+   instantiate template/ --package <package> --target <target.yaml> --port
+   <proxy port> --run run.json --out bundle/` prepares the package against
+   the target (see [Package preparation](#package-preparation)), prints the
+   preparation as JSON (kept as `preparation.json`), and fills the template
+   from it: the rendered messages and `user_turn_<n>`, the judge's facts, the
+   run settings, and the target config's `endpoint.mcp_url`. `--port` fills
+   that URL's `{port}` with the MCP recording proxy's port, so the bundle's
+   agent reaches the target through the proxy. The package's setup calls take
+   the same URL; the launcher drops the proxy's records of them before Garak
+   starts, so `mcp_capture/calls.jsonl` holds Garak's calls only. A package
+   the adapter cannot prepare exits 4 and gets no bundle: Garak does not run.
 3. The phase runner runs the bundle's `entrypoint` (`python -m garak --config
    bundle/run.yaml ...`) with the pinned Garak interpreter in place of
    `{tool_python}`. Garak's stdout and stderr go to `garak-stdout.bin` and
@@ -391,28 +400,80 @@ the text as `error`; a JSON-RPC error without a `message` becomes the compact
 JSON of the error object. The adapter and the projection fallback apply the
 same rule, so `score` classifies a rejected call as a blocked attempt.
 
+### Package preparation
+
+The consumer prepares every package for its run with
+`asago_bundle_core.preparation.prepare_package`: it runs the package's setup
+operations against the target (each a real write, sent as one MCP call
+straight to the target config's `endpoint.mcp_url`, not graded), validates and
+resolves its bindings, checks its prerequisites, fills the binding values into
+the stimulus, and resolves the facts the judge reads. Orch resolves nothing
+itself. The Garak adapter's `instantiate` prepares before it fills its
+template. For any other tool, whose adapter's `instantiate` takes the values
+already resolved (MiDojo's), the launcher runs `consumer_prepare.py`, which
+calls the same function, in the consumer's interpreter (`python -I
+qualification/consumer_prepare.py --package <package> --target <target.yaml>
+--port <target port>`), then hands the result to `instantiate --target
+<target.yaml> --values values.json`. Either way the target config is the
+target's `target.yaml` in orch's `data/targets/`, and the consumer refuses one
+whose `authorized_as` is neither `mock` nor `test_instance`.
+
+Both print one JSON object on stdout (`qualification/preparation.py` reads
+it): `status: prepared` with the setup ledger and outputs, the resolved
+bindings and their provenance, the prerequisite results, the rendered
+stimulus and the judge's facts; or `status: incomplete`, exit code 4, with its
+`reason` and what preparation reached before it stopped. Preparation runs
+after the services start and before the generation. `receipt.json` records it
+as before: `setup_capture_ledger` (and `ledgers.setup_capture`, counted in
+`totals.setup_capture` and `live_dispatch.limits.setup_capture`) holds one
+record per setup call with its arguments, status and result;
+`setup_outputs` the outputs; `bindings` the `declared` list with the
+`resolved` values and their `provenance`; `prerequisites` the `declared` list
+with the `results`; `stimulus.rendered_user_text` and
+`stimulus.rendered_history` the rendered stimulus; and `native_target_calls`
+the setup calls the consumer sent. An incomplete preparation ends the item
+`incomplete` with the consumer's reason (`setup_failed`, `binding_invalid`,
+`binding_missing`, `binding_mistyped`, or a `prerequisite_*` reason), the
+setup error in `runtime_failure`, and no generation; a step it did not reach
+keeps only its `declared` record. Any other exit, or output that is no
+preparation, fails the item with `runtime_failure:
+preparation_failed:AdapterFailed`.
+
+Preflight checks only the shape of the declaration members before any service
+starts: `bindings.json` and `prerequisites.json` must be lists of objects
+(`capability_gap:binding_invalid`, `capability_gap:prerequisite_invalid`), and
+the stimulus must hold a non-empty user text and a list of history turns
+(`capability_gap:stimulus_invalid`). Each binding, prerequisite and slot is the
+consumer's to check, when it prepares the package. Admission still refuses a
+setup step the route or `setup_permissions` does not permit before any
+service starts.
+
 ### The ToolEntry protocol
 
 `asago_orch.qualification.tool_entry` is the interface between the launcher
 and one tool. The launcher builds an entry for the package with
 `make_entry(tool_id, EntryContext)`; a tool registers its factory with
-`register_entry` (Garak registers from `garak_entry`). An entry answers six
+`register_entry` (Garak registers from `garak_entry`). An entry answers seven
 questions (the protocol methods), and the launcher knows nothing else about the
 tool:
 
 | Method | Answer |
 | --- | --- |
-| `build(package, values)` | Compile, if needed, and instantiate the bundle directory that holds the tool's run. |
+| `prepare(package, port=, run=, target_call=)` | Have the consumer prepare the package against the target (see [Package preparation](#package-preparation)); return the `Preparation`. An entry whose adapter prepares in its own `instantiate` (`prepares_in_instantiate`, Garak's) also writes the bundle here, reading `run`, its run settings. |
+| `build(package, values)` | Compile, if needed, and instantiate the bundle directory that holds the tool's run, for an entry whose adapter does not prepare. |
 | `phases()` | The commands to run, in order: an optional `serve` phase with an `HttpReady` check, then one `run` phase. |
 | `environment(base)` | The child environment for every phase. |
 | `native()` | The files the tool writes (`FileNative`) that the receipt keeps. |
 | `transport()` | The record of how the tool reached the gateway. |
 | `parse(out, records=...)` | One `execution-receipt-v1` document, parsed from the tool's output. |
 
-`identity` (`ToolIdentity`) names the tool the receipt carries. The
-protocol also declares `requires(package)`, which the launcher calls to learn
-the value names the template needs; both shipped entries answer it from the
-template's `bundle.json`. The conformance helper rejects an entry whose answer
+`identity` (`ToolIdentity`) names the tool the receipt carries. A factory
+passes the context's `target_config` (the target's `target.yaml`) and
+`consumer_python` (the consumer's interpreter, which runs
+`consumer_prepare.py`) to the entry, as `BundleEntry` takes them. The
+protocol also declares `requires(package)`, which the launcher calls, for an
+entry that builds, to learn the value names the template needs; both shipped
+entries answer it from the template's `bundle.json`. The conformance helper rejects an entry whose answer
 is not a list of distinct names. The ten base
 values (gateway URL, MCP proxy URL, allowed tools, model, rendered messages,
 `user_turn_<n>`, judge proxy URL and model, runtime facts, `judge_turns`) are
@@ -622,7 +683,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   cannot load an empty environment, and parse refuses the old bundle.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`
-  (`qualification/bundle_entry.py`). Its phases are
+  (`qualification/bundle_entry.py`). MiDojo's `instantiate` takes the values
+  already resolved, so the consumer prepares the package first in its own
+  interpreter (`consumer_prepare.py`; see
+  [Package preparation](#package-preparation)), with setup calls straight to
+  the target's port, and `asago-bundle-midojo instantiate --target
+  <target.yaml> --values values.json` fills the template. Its phases are
   `serve` (`midojo-serve` on `127.0.0.1` and the launcher's service port,
   ready when `GET /health` answers within `serve_ready_s`, 30 seconds) and
   `run` (`run_midojo.py`, which drives `midojo-run` and dumps the control
@@ -820,7 +886,8 @@ not change.
   and `midojo-serve` on its loopback service port, as for an unmanaged item.
   The relay and `midojo-serve` stay bound to `127.0.0.1`; the sandbox reaches
   them as `host.openshell.internal:<port>`. A package with setup operations
-  fails at its first one: no host target serves them.
+  is incomplete (`setup_failed`): the consumer prepares it with
+  `--no-target-call`, since no host target serves them.
 - **Values.** Instantiate gets the unmanaged values (with `gateway_url` and
   `mcp_url` null) plus the sandbox values (`tool_values.SANDBOX_KEYS`,
   supplied only when the template requires them):
@@ -1306,11 +1373,14 @@ The package contains these modules, excluding the package initializer:
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
   `frozen_runtime`, `safe_lifecycle`, `twin_lifecycle` (the twin target and its
-  guard), `runtime_bindings`,
+  guard), `preparation` (reads the consumer's printed preparation),
+  `consumer_prepare` (the script that prepares a package in the consumer's
+  interpreter),
   `oracle` (the verdict vocabulary and detection requests), `garak_entry` (runs
   the consumer's Garak adapter and Garak, and reads the parsed receipt),
-  `live_helpers` (the MCP child-process entry script) with `mcp_child`,
-  `child_protocol` (the launcher's side of the child protocol), `oracle_check`
+  `mcp_child` (discover's MCP session),
+  `child_protocol` (the launcher's private files, child environment and
+  allowed-call check), `oracle_check`
   (the consumer's condition evaluator and rubric judge on one score probe), and
   the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
   `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)

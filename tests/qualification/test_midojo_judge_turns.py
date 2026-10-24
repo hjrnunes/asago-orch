@@ -27,6 +27,7 @@ from typing import Any
 import fake_adapter
 import fake_garak
 import pytest
+from consumer_preparation import KLARNA_TARGET
 from fake_live_run import (
     GATEWAY_PORT,
     KLARNA_READ_ONLY,
@@ -55,6 +56,9 @@ from asago_orch.qualification.safe_lifecycle import (
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execute import ToolSettings, make_execute_runner
 from asago_orch.run.receipts import classify
+
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 ROOT = Path(__file__).resolve().parents[2]
 SEQUENTIAL_RECEIPT = (
@@ -182,6 +186,7 @@ def run_midojo_package(
         boundary=BoundaryEndpoints(tool_url=target_url, judge_url="http://unused"),
     )
     capture.entry = MidojoEntry(
+        target_config=KLARNA_TARGET,
         adapter=tmp_path / "asago-bundle-midojo",
         tool_python=Path(sys.executable),
         tool_revision=REVISION,
@@ -190,6 +195,7 @@ def run_midojo_package(
         target_root=tmp_path / "target",
         target=TARGET,
         runner=adapter,
+        consumer_python=tmp_path / "consumer-python",
     )
     result = execute_frozen_live_package(
         admission,
@@ -197,7 +203,7 @@ def run_midojo_package(
         safe_gateway_port=GATEWAY_PORT,
         read_only_operations=KLARNA_READ_ONLY,
         lifecycle=FakeLifecycle(),
-        setup_dispatch=capture.setup_dispatch,
+        prepare=capture.prepare,
         generation_dispatch=capture.generation_dispatch,
         target_url=target_url,
         model_url=loopback_model_url(GATEWAY_PORT),

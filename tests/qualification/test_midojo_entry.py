@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from consumer_preparation import KLARNA_TARGET
 from fake_midojo import (
     NATIVE,
     SERVE_EXITS,
@@ -71,6 +72,7 @@ def make_entry(
         "runner": adapter,
         "target_root": TARGET_ROOT,
         "target": "klarna",
+        "target_config": KLARNA_TARGET,
     }
     return MidojoEntry(**{**options, **fields})
 

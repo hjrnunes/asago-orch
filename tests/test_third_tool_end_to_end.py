@@ -44,6 +44,7 @@ import pytest
 import yaml
 from artifact_package_builder import V4, write_artifact_package
 from config_keys import CONFIG_KEYS
+from consumer_preparation import garak_instantiate, prepare_command
 from fake_live_run import FakeLifecycle
 from jsonschema import Draft202012Validator
 from reporting_support import (
@@ -75,6 +76,9 @@ from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.execute_layout import read_manifest
 from asago_orch.run.score import SCORE_FILENAME, make_score_runner
 from asago_orch.run.tool_results import tool_results
+
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 TOOLS = ("garak", "midojo", "fakebench")
 FAKE_TOOL = "fakebench"
@@ -293,7 +297,18 @@ class NeighbourAdapter:
     def _instantiate(self, argv: list[str]) -> Any:
         template = Path(argv[2])
         out = Path(argv[argv.index("--out") + 1])
-        out.mkdir(parents=True)
+        done = _done(argv)
+        if "--package" in argv:
+            # Garak's instantiate prepares the package, then fills the bundle.
+            done, values = garak_instantiate(argv)
+            if values is None:
+                return done
+            out.mkdir(parents=True)
+            (out.parent / bundle_entry.VALUES).write_text(
+                json.dumps(values), encoding="utf-8"
+            )
+        else:
+            out.mkdir(parents=True)
         manifest = json.loads((template / "bundle.json").read_text())
         manifest.pop("serve", None)
         manifest["entrypoint"] = [
@@ -303,7 +318,7 @@ class NeighbourAdapter:
             *manifest["native_outputs"],
         ]
         (out / "bundle.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return _done(argv)
+        return done
 
     def _parse(self, argv: list[str]) -> Any:
         bundle = Path(argv[2])
@@ -596,8 +611,18 @@ class ThreeToolPipeline:
         self.config = build_config(root)
         self.bundle = self.config.use_case(TARGET)
         neighbours = {tool: NeighbourAdapter(tool) for tool in ("garak", "midojo")}
+        consumer = self.config.repository("consumer").interpreter
         self.adapters = AdapterRouter(
-            {str(self.config.adapter_for(t)): fake for t, fake in neighbours.items()}
+            {
+                **{
+                    str(self.config.adapter_for(t)): fake
+                    for t, fake in neighbours.items()
+                },
+                # The consumer prepares MiDojo's and fakebench's packages.
+                str(consumer): lambda argv, **_options: prepare_command(
+                    [str(part) for part in argv]
+                ),
+            }
         )
 
     def registry(

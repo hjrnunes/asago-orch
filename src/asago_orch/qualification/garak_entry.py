@@ -2,26 +2,34 @@
 
 Execute hands Garak a package the way it would hand any tool one. The
 consumer's adapter (``asago-bundle-garak``) compiles the package into a
-bundle template, then fills the template with orch's values (URLs, model,
-allowed tools, rendered messages, judge facts) into a concrete bundle. Garak
-runs the bundle's entrypoint (``python -m garak``), and the adapter parses
-Garak's report into an ``execution-receipt-v1`` document. Orch reads only
-that document: it reads no Garak format.
+bundle template. Its ``instantiate`` (``--package``, ``--target``,
+``--port``, ``--run``) then prepares the package against the target (setup,
+bindings, prerequisites, the rendered stimulus and the judge's facts), prints
+that preparation as JSON, and fills the template from it and from orch's run
+settings (gateway, model, judge, allowed tools) into a concrete bundle; it
+exits 4, writing no bundle, for a package it cannot prepare. The bundle's
+agent uses the target config's ``endpoint.mcp_url`` with ``{port}`` filled.
+Garak runs the bundle's entrypoint (``python -m garak``), and the adapter
+parses Garak's report into an ``execution-receipt-v1`` document. Orch reads
+only the preparation and that document: it reads no Garak format.
 
 Everything lands under one work directory (the package's
-``generation_capture``): ``template/``, ``values.json``, ``bundle/`` (Garak's
-report under ``bundle/reports/``), Garak's output and log, and each parsed
-receipt. Garak's HTML report is removed after the run; nothing reads it.
+``generation_capture``): ``template/``, ``run.json``, ``preparation.json``,
+``bundle/`` (Garak's report under ``bundle/reports/``), Garak's output and
+log, and each parsed receipt. Garak's HTML report is removed after the run;
+nothing reads it.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 
 from .bundle_entry import (
+    RUN_SETTINGS,
     AdapterFailed,
     BundleEntry,
     fill_tool_python,
@@ -29,6 +37,7 @@ from .bundle_entry import (
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
+from .preparation import Preparation
 from .tool_entry import (
     EntryContext,
     FileNative,
@@ -67,6 +76,60 @@ class GarakEntry(BundleEntry):
     identity = ToolIdentity("garak")
     adapter_name: ClassVar[str] = ADAPTER
     run_failed: ClassVar[type[ToolRunFailed]] = GarakRunFailed
+    prepares_in_instantiate: ClassVar[bool] = True
+
+    def prepare(
+        self,
+        package: Path,
+        *,
+        port: int | None,
+        run: Mapping[str, Any] | None = None,
+        target_call: bool = True,
+    ) -> Preparation:
+        """Prepare the package and write its bundle with the adapter's instantiate.
+
+        ``run`` holds the run settings (``gateway_url``, ``model``,
+        ``judge_url``, ``judge_model``, ``judge_turns``, ``allowed_tools``),
+        written to ``run.json``; ``port`` fills ``{port}`` in the target
+        config's endpoint URLs, so it is the port the bundle's agent reaches
+        the target's MCP server on. Every Garak run has a host target, so
+        ``target_call`` must be True. A prepared package leaves the concrete
+        bundle in ``bundle_dir``; an incomplete one leaves none.
+        """
+
+        if not target_call:
+            raise self.failure("instantiate", 0, "a Garak run needs a host target")
+        if run is None:
+            raise self.failure("instantiate", 0, "the run settings are missing")
+        template = self.compiled_template(package)
+        settings = self.work / RUN_SETTINGS
+        settings.write_text(
+            json.dumps(dict(run), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        argv = [
+            str(self.adapter),
+            "instantiate",
+            str(template),
+            "--package",
+            str(package),
+            "--target",
+            str(self._target_config("instantiate")),
+            *(("--port", str(port)) if port is not None else ()),
+            "--run",
+            str(settings),
+            "--out",
+            str(self.bundle_dir),
+        ]
+        return self._preparation("instantiate", argv)
+
+    def build(self, package: Path, values: Mapping[str, Any]) -> Path:
+        """Refuse: Garak's instantiate writes the bundle in ``prepare``."""
+
+        del package, values
+        raise self.failure(
+            "instantiate", 0, "Garak's bundle is written by prepare, not build"
+        )
 
     def capture_names(self) -> tuple[str, ...]:
         """Return the files Garak's run capture leaves beside the bundle."""
@@ -193,6 +256,8 @@ def _garak_entry(context: EntryContext) -> GarakEntry:
         work=context.work,
         runner=context.runner,
         template=context.template,
+        target_config=context.target_config,
+        consumer_python=context.consumer_python,
         run_timeout_s=context.run_timeout_s,
     )
 
