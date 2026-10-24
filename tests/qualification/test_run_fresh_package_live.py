@@ -1731,15 +1731,50 @@ def test_an_incomplete_garak_preparation_writes_no_bundle(
     assert not (capture.entry.bundle_dir / "bundle.json").exists()
     # The proxy's records are dropped on this path too.
     assert discarded == ["discarded"]
+    # The call reached the target, which failed it, so it is recorded.
     assert capture.setup_calls() == [
         {
             "category": "setup_capture",
             "operation": "get_referral",
             "arguments": {},
+            "native_result": None,
             "status": "failed",
             "result": None,
         }
     ]
+
+
+def test_an_openshell_item_sends_no_setup_call_and_records_none(
+    tmp_path: Path,
+) -> None:
+    capture = _capture(tmp_path, setup=[{"operation": "get_referral", "arguments": {}}])
+    adapter = FakeMidojoAdapter(serve=False)
+    capture.entry = MidojoEntry(
+        target_config=KLARNA_TARGET,
+        consumer_python=tmp_path / "consumer-python",
+        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
+        tool_python=Path(sys.executable),
+        tool_revision="m" * 40,
+        adapter_revision="a1",
+        work=capture.capture_dir,
+        runner=adapter,
+    )
+    # The target runs in MiDojo's sandbox: no host target serves setup.
+    capture.openshell = SimpleNamespace(control_token="token")
+
+    preparation = capture.prepare(_preparation_request())
+
+    (command,) = adapter.commands
+    assert command[-1] == "--no-target-call"
+    assert preparation.incomplete
+    assert preparation.reason == "setup_failed"
+    assert preparation.error == "setup dispatch unavailable"
+    # The ledger keeps the step that could not be sent; no call reached the
+    # target, so the receipt lists none.
+    assert [record["status"] for record in preparation.setup_ledger] == ["failed"]
+    receipt: dict[str, Any] = {}
+    capture.record(receipt, tmp_path / "run")
+    assert receipt["native_target_calls"] == []
 
 
 def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
@@ -2095,6 +2130,7 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
         prerequisites=[],
         stimulus={"user_text": "go", "history": []},
     )
+    capture.setup_target_called = True
     capture.generation_capture["messages"] = []
     receipt: dict[str, Any] = {}
     run_dir = tmp_path / "run"
@@ -2114,6 +2150,8 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
             "category": "setup_capture",
             "operation": "get_referral",
             "arguments": {"referral_id": "REF-1"},
+            # The consumer keeps the decoded result, not the MCP response.
+            "native_result": None,
             "status": "completed",
             "result": {"status": "OPEN"},
         }
