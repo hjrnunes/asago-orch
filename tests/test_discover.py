@@ -236,6 +236,8 @@ def test_discover_success_writes_profile_and_context_and_stops(
     ]
     assert len(lifecycle) == 3
     for argv in lifecycle:
+        # Capture's observer is listed for discovery; execute keeps it hidden.
+        assert "--state-summary" in argv
         assert str(_argument(argv, "--safe-gateway-port")) == str(
             config.safe_gateway_port
         )
