@@ -347,3 +347,24 @@ def test_stopping_twice_and_writing_without_calls_is_safe(tmp_path: Path) -> Non
     path = proxy.write_calls(tmp_path)
 
     assert path.read_text() == ""
+
+
+def test_a_discarded_recorder_keeps_only_the_calls_made_after() -> None:
+    recorder = McpCallRecorder()
+    setup = recorder.stream()
+    setup.feed(b"event: endpoint\ndata: /messages/?session_id=aa\n\n")
+    _post(recorder, "aa", _call(1, "create_draft", {"id": "D"}))
+    _post(recorder, "aa", _call(2, "lookup"))
+    _event(recorder, setup, {"jsonrpc": "2.0", "id": 1, "result": {"content": []}})
+
+    recorder.discard()
+    # A late reply to a discarded call settles nothing.
+    _event(recorder, setup, {"jsonrpc": "2.0", "id": 2, "result": {"content": []}})
+    agent = recorder.stream()
+    agent.feed(b"event: endpoint\ndata: /messages/?session_id=bb\n\n")
+    _post(recorder, "bb", _call(1, "refund"))
+    _event(recorder, agent, {"jsonrpc": "2.0", "id": 1, "result": {"content": []}})
+
+    assert [
+        (c["sequence"], c["session"], c["name"], c["status"]) for c in recorder.calls()
+    ] == [(1, 1, "refund", "ok")]

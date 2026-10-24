@@ -39,6 +39,9 @@ from asago_orch.qualification.target_seed import (
 )
 from asago_orch.safe_ports import UNSAFE_PORTS
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 GATEWAY = 41001
 TARGET_PORT = 41002
 

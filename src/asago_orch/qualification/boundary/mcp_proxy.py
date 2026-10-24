@@ -271,6 +271,20 @@ class McpCallRecorder:
         with self._lock:
             return copy.deepcopy(self._calls)
 
+    def discard(self) -> None:
+        """Forget every call and session so far; the next call is sequence 1.
+
+        For calls made before the run being recorded starts, such as a
+        package's setup calls, which take the agent's MCP URL.
+        """
+
+        with self._lock:
+            self._calls.clear()
+            self._pending.clear()
+            self._sessions.clear()
+            self._session_tokens.clear()
+            self._call_tokens.clear()
+
 
 def _settle(record: dict[str, Any], message: dict[str, Any]) -> None:
     if "error" in message:

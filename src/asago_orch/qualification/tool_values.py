@@ -1,10 +1,14 @@
-"""The values orch supplies to fill any tool's bundle template.
+"""The values orch supplies to fill a tool's bundle template.
 
-A template names the values it needs in its manifest ``requires`` list. The
-catalog holds the keys orch can supply. Ten names are always written, as
-they were when only Garak ran: ``gateway_url``, ``mcp_url``, ``allowed_tools``,
-``model``, ``messages``, ``user_turn_<n>``, ``judge_url``, ``judge_model``,
-``judge_runtime_facts``, and ``judge_turns``. A key beyond them is supplied
+A tool whose adapter's ``instantiate`` takes the values already resolved
+(MiDojo's, for one) gets them here, with the rendered messages and judge facts
+of the consumer's preparation; Garak's adapter prepares the package and fills
+its template itself from orch's run settings. A template names the values it
+needs in its manifest ``requires`` list. The catalog holds the keys orch can
+supply. Ten names are always written, as they were when only Garak ran:
+``gateway_url``, ``mcp_url``, ``allowed_tools``, ``model``, ``messages``,
+``user_turn_<n>``, ``judge_url``, ``judge_model``, ``judge_runtime_facts``,
+and ``judge_turns``. A key beyond them is supplied
 only when ``requires`` names it, and orch refuses a ``requires`` key outside
 the catalog before the tool starts. Such keys are ``service_port``, a free
 loopback port outside the ports the run already uses, and the sandbox keys of

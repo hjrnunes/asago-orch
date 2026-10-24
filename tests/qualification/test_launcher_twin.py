@@ -18,6 +18,9 @@ from test_run_fresh_package_live import (
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.safe_ports import UNSAFE_PORTS, boundary_ports
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 
 def _arguments(tmp_path: Path, *extra: str, **kwargs: Any):
     return fresh._arguments().parse_args([*_argv(tmp_path, **kwargs), *extra])

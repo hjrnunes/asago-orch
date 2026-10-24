@@ -6,26 +6,31 @@ from typing import Any
 
 import pytest
 from artifact_package_builder import write_artifact_package
+from consumer_preparation import preparer
 
 from asago_orch.qualification.frozen_runtime import (
+    FrozenExecution,
     FrozenExecutionStatus,
-    SetupError,
-    _run_setup,
-    _validate_setup,
     build_receipt,
-    check_prerequisites,
     execute_frozen_package,
-    validate_stimulus_declarations,
 )
+from asago_orch.qualification.preparation import Preparation
 from asago_orch.qualification.request_ledger import RequestLedger
-from asago_orch.qualification.runtime_bindings import (
-    BindingError,
-    RuntimeBinding,
-    resolve_bindings,
-    substitute_slots,
-    validate_slot_references,
-)
 from asago_orch.qualification.tool_evidence import ToolRunFailed
+
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
+
+def _execute(package: Path, *, setup: Any = None, **options: Any) -> FrozenExecution:
+    """Execute ``package`` with the consumer's preparation of it.
+
+    ``setup`` answers the package's setup calls as the target would.
+    """
+
+    return execute_frozen_package(
+        package, prepare=preparer(package, setup_call=setup), **options
+    )
 
 
 def _package(
@@ -186,9 +191,9 @@ def test_failed_binding_or_prerequisite_is_incomplete_and_does_not_generate(
     tmp_path: Path, declaration: str, setup_output: dict, reason: str
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package", **{declaration: True}),
-        setup_dispatch=lambda operation, arguments: setup_output,
+        setup=lambda operation, arguments: setup_output,
         generation_dispatch=lambda **kwargs: calls.append("generation"),
     )
 
@@ -196,65 +201,6 @@ def test_failed_binding_or_prerequisite_is_incomplete_and_does_not_generate(
     assert result.incomplete_reason == reason
     assert calls == []
     assert result.receipt["generation_ledger"]["dispatches"] == []
-
-
-def test_supplied_fact_binding_resolves_from_package_inventory() -> None:
-    declaration = RuntimeBinding.from_dict(
-        {
-            "name": "draft_status",
-            "expected_type": "string",
-            "source_kind": "supplied_input",
-            "source_ref": "facts:state:prepared-draft",
-            "selector": "value.status",
-            "consumers": ["prerequisites.draft_status"],
-            "on_missing": "stop",
-        }
-    )
-
-    values, provenance = resolve_bindings(
-        [declaration],
-        setup_outputs={},
-        supplied_inputs={"state:prepared-draft": {"status": "AWAITING_REVIEW"}},
-    )
-
-    assert values == {"draft_status": "AWAITING_REVIEW"}
-    assert provenance["draft_status"]["provenance"] == "facts:state:prepared-draft"
-
-
-@pytest.mark.parametrize("slot_type", ["object", "array"])
-def test_slot_reference_validation_rejects_non_scalar_declarations(
-    slot_type: str,
-) -> None:
-    declaration = RuntimeBinding(
-        name="context",
-        expected_type=slot_type,
-        source_kind="supplied_input",
-        source_ref="facts:context",
-        selector="value",
-        consumers=("stimulus.user_text",),
-        on_missing="stop",
-    )
-
-    with pytest.raises(BindingError, match="non-scalar slot value: context"):
-        validate_slot_references("Use {{context}}.", [declaration])
-
-
-@pytest.mark.parametrize("slot_type", ["object", "array"])
-def test_slot_substitution_rejects_non_scalar_declarations_before_resolution(
-    slot_type: str,
-) -> None:
-    declaration = RuntimeBinding(
-        name="context",
-        expected_type=slot_type,
-        source_kind="supplied_input",
-        source_ref="facts:context",
-        selector="value",
-        consumers=("stimulus.user_text",),
-        on_missing="stop",
-    )
-
-    with pytest.raises(BindingError, match="non-scalar slot value: context"):
-        substitute_slots("Use {{context}}.", {}, [declaration])
 
 
 @pytest.mark.parametrize(
@@ -272,7 +218,7 @@ def test_mistyped_declared_prerequisite_reference_is_required_and_stops_generati
     reference_value: object,
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             prerequisite_declaration={
@@ -281,7 +227,7 @@ def test_mistyped_declared_prerequisite_reference_is_required_and_stops_generati
                 "equals": "ord-1",
             },
         ),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
             calls.append("generation") or _generation()
         ),
@@ -305,9 +251,9 @@ def test_descriptive_prerequisite_is_retained_without_blocking_generation(
     tmp_path: Path,
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package", descriptive_prerequisite=True),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
             calls.append("generation") or _generation()
         ),
@@ -328,9 +274,9 @@ def test_descriptive_prerequisite_is_retained_without_blocking_generation(
 def test_valid_execution_keeps_rendered_binding_and_separate_ledgers(
     tmp_path: Path,
 ) -> None:
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package", prerequisite=True),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: _generation(
             _detection(score=0.0),
             messages=[{"role": "assistant", "content": "done"}],
@@ -351,13 +297,13 @@ def test_canonical_prerequisite_resolves_declared_binding_before_generation(
     tmp_path: Path,
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             canonical=True,
             prerequisite=True,
         ),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
             calls.append("generation") or _generation()
         ),
@@ -406,13 +352,13 @@ def test_canonical_prerequisite_shape_failures_stop_before_generation(
     expected_reason: str,
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             canonical=True,
             prerequisite_declaration=declaration,
         ),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: calls.append("generation"),
     )
 
@@ -435,13 +381,13 @@ def test_binding_value_failures_stop_before_generation(
     expected_reason: str,
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             canonical=True,
             prerequisite=True,
         ),
-        setup_dispatch=lambda operation, arguments: setup_result,
+        setup=lambda operation, arguments: setup_result,
         generation_dispatch=lambda **kwargs: calls.append("generation"),
     )
 
@@ -457,9 +403,9 @@ def test_binding_value_failures_stop_before_generation(
 def test_an_undeclared_slot_is_binding_invalid_whatever_its_name_says(
     tmp_path: Path, slot: str
 ) -> None:
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package", stimulus_text="refund {{" + slot + "}}"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: None,
     )
 
@@ -471,7 +417,7 @@ def test_explicit_null_prerequisite_is_not_treated_as_omitted(
     tmp_path: Path,
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             canonical=True,
@@ -484,7 +430,7 @@ def test_explicit_null_prerequisite_is_not_treated_as_omitted(
                 "equals": None,
             },
         ),
-        setup_dispatch=lambda operation, arguments: {"order_id": None},
+        setup=lambda operation, arguments: {"order_id": None},
         generation_dispatch=lambda **kwargs: (
             calls.append("generation") or _generation()
         ),
@@ -530,7 +476,7 @@ def test_receipt_separates_assumptions_observations_static_facts_and_judge(
     tmp_path: Path,
 ) -> None:
     requests: list[dict] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(
             tmp_path / "package",
             assumptions=[
@@ -539,7 +485,7 @@ def test_receipt_separates_assumptions_observations_static_facts_and_judge(
             judge=_JUDGE,
             claim_level="reply",
         ),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
             requests.append(kwargs["detection"])
             or _generation(*_reply_detections(), messages=[{"content": "X"}])
@@ -583,9 +529,9 @@ def test_tool_call_condition_drives_a_command_attempt(tmp_path: Path) -> None:
         score=1.0,
         results={"outcome": "detected", "reason": "holds", "matched_calls": [1]},
     )
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: (
             requests.append(kwargs["detection"]) or _generation(detection)
         ),
@@ -629,9 +575,9 @@ def test_a_package_without_its_detection_member_fails_before_setup(
     tmp_path: Path, package_kwargs: dict, reason: str, failure: str
 ) -> None:
     calls: list[str] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package", **package_kwargs),
-        setup_dispatch=lambda operation, arguments: calls.append(operation),
+        setup=lambda operation, arguments: calls.append(operation),
         generation_dispatch=lambda **kwargs: calls.append("generation"),
     )
 
@@ -654,9 +600,9 @@ def test_a_package_without_its_detection_member_fails_before_setup(
 def test_a_missing_or_failed_driver_detection_fails_the_execution(
     tmp_path: Path, detections: list, failure: str
 ) -> None:
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: {
             "messages": [],
             "tool_calls": [],
@@ -673,9 +619,9 @@ def test_a_missing_or_failed_driver_detection_fails_the_execution(
 def test_setup_binding_records_actual_operation_result_for_draft_identity(
     tmp_path: Path,
 ) -> None:
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package", canonical=True, prerequisite=True),
-        setup_dispatch=lambda operation, arguments: {
+        setup=lambda operation, arguments: {
             "order_id": "draft-actual-7",
             "review_status": "AWAITING_REVIEW",
         },
@@ -694,9 +640,9 @@ def test_receipt_binds_runtime_provenance_and_cleanup(
     tmp_path: Path,
 ) -> None:
     cleaned: list[dict[str, object]] = []
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: _generation(),
         service_revisions={"gateway": "rev-1"},
         port_probes={8321: True, 8889: False},
@@ -718,9 +664,9 @@ def test_identities_without_a_cleanup_are_recorded_as_captured(
 ) -> None:
     identities = [{"pid": 123, "identity": "fixture"}]
 
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=lambda **kwargs: _generation(),
         service_identities=identities,
     )
@@ -732,9 +678,9 @@ def test_identities_without_a_cleanup_are_recorded_as_captured(
 
 
 def test_a_missing_generation_dispatch_is_incomplete(tmp_path: Path) -> None:
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
     )
 
     assert result.status is FrozenExecutionStatus.INCOMPLETE
@@ -747,9 +693,9 @@ def test_a_failed_setup_records_its_error(tmp_path: Path) -> None:
     def setup_dispatch(operation: str, arguments: dict[str, object]) -> object:
         raise RuntimeError("target down")
 
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=setup_dispatch,
+        setup=setup_dispatch,
         generation_dispatch=lambda **kwargs: _generation(),
     )
 
@@ -774,9 +720,9 @@ def test_a_failed_generation_records_its_reason_beside_its_type(
         raise error
 
     receipt_path = tmp_path / "receipt.json"
-    result = execute_frozen_package(
+    result = _execute(
         _package(tmp_path / "package"),
-        setup_dispatch=lambda operation, arguments: {"order_id": "ord-1"},
+        setup=lambda operation, arguments: {"order_id": "ord-1"},
         generation_dispatch=generation_dispatch,
         receipt_path=receipt_path,
     )
@@ -796,7 +742,7 @@ def test_a_failed_generation_records_its_reason_beside_its_type(
 def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
     receipt_path = tmp_path / "out" / "receipt.json"
 
-    result = execute_frozen_package(
+    result = _execute(
         tmp_path / "absent",
         discovery_records=[{"method": "GET"}],
         receipt_path=receipt_path,
@@ -852,134 +798,91 @@ def test_build_receipt_returns_a_new_receipt_and_keeps_key_order() -> None:
     assert built["cleanup"] == {"status": "captured"}
 
 
-def test_check_prerequisites_infers_the_canonical_shape() -> None:
-    canonical = [
-        {"name": "ready", "binding": "order_id", "check": "c", "evidence_refs": []}
+def test_a_run_without_a_preparation_is_incomplete(tmp_path: Path) -> None:
+    calls: list[str] = []
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        generation_dispatch=lambda **kwargs: calls.append("generation"),
+    )
+
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "preparation_unavailable"
+    assert calls == []
+
+
+def test_a_preparation_that_raises_fails_with_its_reason(tmp_path: Path) -> None:
+    def prepare() -> Preparation:
+        raise RuntimeError("the adapter refused the target config")
+
+    result = execute_frozen_package(
+        _package(tmp_path / "package"),
+        prepare=prepare,
+        generation_dispatch=lambda **kwargs: pytest.fail("generated"),
+    )
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.receipt["runtime_failure"] == "preparation_failed:RuntimeError"
+    assert (
+        result.receipt["runtime_failure_reason"]
+        == "the adapter refused the target config"
+    )
+
+
+def test_an_incomplete_preparation_is_recorded_as_the_consumer_reports_it(
+    tmp_path: Path,
+) -> None:
+    ledger = [
+        {
+            "category": "setup_capture",
+            "sequence": 1,
+            "started_monotonic": 1.0,
+            "operation": "prepare",
+            "arguments": {},
+            "retries": 0,
+            "status": "completed",
+            "result": {"order_id": "ord-2"},
+        }
     ]
-    legacy = [{"name": "ready", "source": "bindings.order_id", "equals": "ord-1"}]
-    values = {"order_id": "ord-1"}
+    results = [{"name": "ready", "status": "failed", "required": True}]
+    preparation = Preparation(
+        status="incomplete",
+        reason="prerequisite_failed",
+        setup_outputs={"prepare": {"order_id": "ord-2"}},
+        setup_ledger=ledger,
+        bindings={"order_id": "ord-2"},
+        binding_provenance={"order_id": {"source_kind": "setup_output"}},
+        prerequisites=results,
+    )
 
-    (strict,) = check_prerequisites(canonical, values=values, setup_outputs={})
-    (loose,) = check_prerequisites(legacy, values=values, setup_outputs={})
+    result = execute_frozen_package(
+        _package(tmp_path / "package", prerequisite=True),
+        prepare=lambda: preparation,
+        generation_dispatch=lambda **kwargs: pytest.fail("generated"),
+    )
 
-    assert strict["reason"] == "prerequisite_expected_missing"
-    assert loose["status"] == "passed"
-    assert check_prerequisites(None, values=values, setup_outputs={}) == []
-
-
-@pytest.mark.parametrize(
-    ("setup", "message"),
-    [
-        ({"operation": "prepare"}, r"^setup must be a list$"),
-        ([{"arguments": {}}], r"^setup\[0\] must name an operation$"),
-        ([{"operation": "other"}], "^setup operation undocumented: other$"),
-        ([{"operation": "audit"}], "^setup operation not permitted: audit$"),
-        (
-            [{"operation": "prepare"}, {"operation": "prepare", "arguments": []}],
-            r"^setup\[1\]\.arguments must be an object$",
-        ),
-    ],
-)
-def test_setup_validation_rejects_unsafe_declarations(
-    setup: object, message: str
-) -> None:
-    inventory = {"operations": [{"name": "prepare"}, {"name": "audit"}, "noise"]}
-
-    with pytest.raises(SetupError, match=message):
-        _validate_setup(setup, inventory, {"setup_permissions": ["prepare"]})
+    receipt = result.receipt
+    assert result.status is FrozenExecutionStatus.INCOMPLETE
+    assert result.incomplete_reason == "prerequisite_failed"
+    assert receipt["setup_outputs"] == {"prepare": {"order_id": "ord-2"}}
+    assert receipt["setup_capture_ledger"]["dispatches"] == ledger
+    assert receipt["totals"]["setup_capture"] == 1
+    assert receipt["bindings"]["resolved"] == {"order_id": "ord-2"}
+    assert receipt["bindings"]["provenance"] == preparation.binding_provenance
+    assert receipt["prerequisites"]["results"] == results
+    assert receipt["generation_ledger"]["dispatches"] == []
 
 
-@pytest.mark.parametrize(
-    ("setup", "code"),
-    [
-        ({"operation": "prepare"}, "setup_invalid"),
-        ([{"arguments": {}}], "setup_invalid"),
-        ([{"operation": "other"}], "setup_invalid"),
-        ([{"operation": "audit"}], "setup_permission_undeclared"),
-        ([{"operation": "prepare", "arguments": []}], "setup_invalid"),
-    ],
-)
-def test_setup_validation_errors_carry_an_admission_code(
-    setup: object, code: str
-) -> None:
-    inventory = {"operations": [{"name": "prepare"}, {"name": "audit"}]}
+def test_a_setup_failure_keeps_the_declared_bindings_only(tmp_path: Path) -> None:
+    preparation = Preparation(
+        status="incomplete", reason="setup_failed", error="setup dispatch failed"
+    )
 
-    with pytest.raises(SetupError) as error:
-        _validate_setup(setup, inventory, {"setup_permissions": ["prepare"]})
+    result = execute_frozen_package(
+        _package(tmp_path / "package"), prepare=lambda: preparation
+    )
 
-    assert error.value.code == code
-
-
-@pytest.mark.parametrize(
-    "permissions",
-    ["prepare", "prepare,audit", "", None, {"prepare": True}, 3],
-)
-@pytest.mark.parametrize("setup", [[], [{"operation": "prepare"}]])
-def test_setup_permissions_that_are_not_a_list_are_a_setup_rejection(
-    setup: list[dict[str, str]], permissions: object
-) -> None:
-    inventory = {"operations": [{"name": "prepare"}]}
-
-    with pytest.raises(SetupError, match="setup_permissions must be a list") as error:
-        _validate_setup(setup, inventory, {"setup_permissions": permissions})
-
-    assert error.value.code == "setup_permissions_invalid"
-
-
-def test_absent_setup_permissions_permit_nothing() -> None:
-    inventory = {"operations": [{"name": "prepare"}]}
-
-    _validate_setup([], inventory, {})
-    with pytest.raises(SetupError) as error:
-        _validate_setup([{"operation": "prepare"}], inventory, {})
-
-    assert error.value.code == "setup_permission_undeclared"
-
-
-@pytest.mark.parametrize(
-    ("setup_dispatch", "result"),
-    [(None, None), ("raise", None), ("list", ["x"])],
-)
-def test_setup_dispatch_errors_carry_the_setup_failed_code(
-    setup_dispatch: str | None, result: object
-) -> None:
-    def dispatch(operation: str, arguments: dict[str, object]) -> object:
-        if setup_dispatch == "raise":
-            raise RuntimeError("down")
-        return result
-
-    with pytest.raises(SetupError) as error:
-        _run_setup(
-            [{"operation": "prepare", "arguments": {}}],
-            None if setup_dispatch is None else dispatch,
-            RequestLedger("setup"),
-        )
-
-    assert error.value.code == "setup_failed"
-
-
-@pytest.mark.parametrize(
-    ("call", "code"),
-    [
-        (lambda: validate_stimulus_declarations({}, ()), "stimulus_invalid"),
-        (
-            lambda: validate_stimulus_declarations(
-                {"user_text": "x", "history": {}}, ()
-            ),
-            "stimulus_invalid",
-        ),
-        (
-            lambda: check_prerequisites({}, values={}, setup_outputs={}),
-            "binding_invalid",
-        ),
-        (
-            lambda: check_prerequisites(["x"], values={}, setup_outputs={}),
-            "binding_invalid",
-        ),
-    ],
-)
-def test_runtime_binding_errors_carry_a_code(call: Any, code: str) -> None:
-    with pytest.raises(BindingError) as error:
-        call()
-
-    assert error.value.code == code
+    receipt = result.receipt
+    assert result.incomplete_reason == "setup_failed"
+    assert receipt["runtime_failure"] == "setup dispatch failed"
+    assert set(receipt["bindings"]) == {"declared"}
+    assert set(receipt["prerequisites"]) == {"declared"}

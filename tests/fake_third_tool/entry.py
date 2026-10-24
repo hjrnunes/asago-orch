@@ -107,6 +107,8 @@ def entry_factory(context: EntryContext) -> FakebenchEntry:
         work=context.work,
         runner=context.runner,
         template=context.template,
+        target_config=context.target_config,
+        consumer_python=context.consumer_python,
         run_timeout_s=context.run_timeout_s,
     )
 

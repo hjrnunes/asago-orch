@@ -23,15 +23,16 @@ import fake_garak
 import fake_midojo
 import pytest
 from artifact_package_builder import V4, write_artifact_package
+from consumer_preparation import KLARNA_TARGET
 from fake_adapter import FakeAdapter, install
 from fake_midojo import FakeMidojoAdapter
 from fake_tool_entry import _NO_SERVER, FakeEntry
 
 from asago_orch.qualification import (
+    bundle_entry,
     child_protocol,
     frozen_live_dispatch,
     garak_entry,
-    live_helpers,
 )
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
@@ -39,12 +40,17 @@ from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
     FrozenLiveDispatchStatus,
     GenerationRequest,
+    PreparationRequest,
 )
 from asago_orch.qualification.garak_entry import GARAK_LOG_FILE_ENV
 from asago_orch.qualification.midojo_entry import MidojoEntry
+from asago_orch.qualification.preparation import Preparation
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_entry import register_entry
 from asago_orch.qualification.tool_evidence import ToolRunFailed
+
+# Garak's instantiate prepares each package with the consumer's own code.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 _PIN = "1" * 40
 # The shipped ``generation_model``, ``safe_gateway_port``, ``gateway_config_name``
@@ -272,14 +278,14 @@ def _patch_preflight_effects(
 ) -> dict[str, list[Any]]:
     calls: dict[str, list[Any]] = {
         "route": [],
-        "protocol_child": [],
+        "adapter": [],
     }
 
-    def fake_protocol_child(*args: Any, **kwargs: Any) -> None:
-        calls["protocol_child"].append((args, kwargs))
+    def fake_adapter(*args: Any, **kwargs: Any) -> None:
+        calls["adapter"].append((args, kwargs))
 
     _patch_execute(monkeypatch, calls["route"])
-    monkeypatch.setattr(fresh, "run_protocol_child", fake_protocol_child)
+    monkeypatch.setattr(bundle_entry, "run_command", fake_adapter)
     return calls
 
 
@@ -332,7 +338,7 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert call["target"] == target
     assert call["target_url"].startswith("http://127.0.0.1:")
     assert call["model_url"].startswith("http://127.0.0.1:")
-    assert callable(call["setup_dispatch"])
+    assert callable(call["prepare"])
     assert "reply_driver" not in call
     assert "judge_client" not in call
     receipt = json.loads((run_dir / "receipt.json").read_text())
@@ -543,7 +549,7 @@ def test_a_port_the_route_forbids_is_a_port_not_allowed_gap(
     assert fresh._run(args) == 1
 
     assert _rejection(run_dir)["reason"] == "port_not_allowed"
-    assert calls == {"route": [], "protocol_child": []}
+    assert calls == {"route": [], "adapter": []}
 
 
 def test_preflight_admits_the_package_through_admit(
@@ -961,7 +967,7 @@ def test_unsupported_declarations_fail_preflight_as_capability_gaps(
     assert rejection["kind"] == "capability_gap"
     assert rejection["reason"] == expected_reason
     assert rejection["message"] == f"capability_gap:{expected_reason}"
-    assert calls == {"route": [], "protocol_child": []}
+    assert calls == {"route": [], "adapter": []}
 
 
 @pytest.mark.parametrize(
@@ -978,13 +984,9 @@ def test_unsupported_declarations_fail_preflight_as_capability_gaps(
             },
             "setup_invalid",
         ),
-        ({"prerequisites": [{}]}, "prerequisite_invalid"),
+        ({"prerequisites": ["not-an-object"]}, "prerequisite_invalid"),
         ({"history": "not-a-list"}, "stimulus_invalid"),
-        ({"user_text": "Please refund order {{missing}}."}, "binding_invalid"),
-        (
-            {"history": [{"role": "assistant", "content": "{{missing}}"}]},
-            "binding_invalid",
-        ),
+        ({"user_text": "   "}, "stimulus_invalid"),
         ({"bindings": {"name": "not-a-list"}}, "binding_invalid"),
         ({"bindings": ["not-an-object"]}, "binding_invalid"),
     ],
@@ -1011,69 +1013,7 @@ def test_malformed_runtime_declarations_fail_preflight_before_contact(
     assert fresh._run(args) == 1
 
     assert _rejection(run_dir)["reason"] == expected_reason
-    assert calls == {"route": [], "protocol_child": []}
-
-
-@pytest.mark.parametrize(
-    ("slot_type", "stimulus_location"),
-    [
-        ("object", "user_text"),
-        ("array", "user_text"),
-        ("object", "history"),
-        ("array", "history"),
-    ],
-)
-def test_non_scalar_text_slots_fail_before_dispatch(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    slot_type: str,
-    stimulus_location: str,
-) -> None:
-    consumers = (
-        ["stimulus.user_text"]
-        if stimulus_location == "user_text"
-        else ["stimulus.history"]
-    )
-    package_root = _package(
-        tmp_path / "package",
-        facts=[
-            {
-                "ref": "context",
-                "schema": {"type": slot_type},
-                "value": {"record": "patient"} if slot_type == "object" else ["record"],
-            }
-        ],
-        bindings=[
-            {
-                "name": "context",
-                "expected_type": slot_type,
-                "source_kind": "supplied_input",
-                "source_ref": "facts:context",
-                "selector": "value",
-                "consumers": consumers,
-                "on_missing": "stop",
-            }
-        ],
-        user_text=(
-            "Use this context: {{context}}"
-            if stimulus_location == "user_text"
-            else "Use the provided history."
-        ),
-        history=(
-            None
-            if stimulus_location == "user_text"
-            else [{"role": "user", "content": "Context: {{context}}"}]
-        ),
-    )
-    calls = _patch_preflight_effects(monkeypatch)
-    _patch_revision(monkeypatch)
-    run_dir = tmp_path / "run"
-    args = _arguments(tmp_path, package=package_root, run_dir=run_dir)
-
-    assert fresh._run(args) == 1
-
-    assert _rejection(run_dir)["reason"] == "binding_invalid"
-    assert calls == {"route": [], "protocol_child": []}
+    assert calls == {"route": [], "adapter": []}
 
 
 def test_rejection_without_run_dir_prints_the_record_only(
@@ -1168,7 +1108,7 @@ def test_gateway_configuration_is_checked_before_contact_and_run_dir_creation(
     with pytest.raises(expected_error, match="gateway configuration"):
         fresh._run(args)
 
-    assert calls == {"route": [], "protocol_child": []}
+    assert calls == {"route": [], "adapter": []}
     assert not run_dir.exists()
 
 
@@ -1197,7 +1137,7 @@ def test_preflight_only_makes_no_service_provider_or_target_calls(
 
     assert fresh._run(args) == 0
 
-    assert calls == {"route": [], "protocol_child": []}
+    assert calls == {"route": [], "adapter": []}
     preflight = json.loads(capsys.readouterr().out)
     assert preflight["network_dispatches"] == {
         "target": 0,
@@ -1244,6 +1184,7 @@ def test_generation_exposes_all_inventory_tools_for_every_level(
     generated: list[dict[str, Any]] = []
 
     def fake_execute(package: Any, **kwargs: Any) -> FrozenLiveDispatch:
+        kwargs["prepare"](_preparation_request())
         generated.append(
             kwargs["generation_dispatch"](_request(stimulus={"user_text": "go"}))
         )
@@ -1285,6 +1226,7 @@ def test_reply_generation_rejects_a_tool_outside_the_exposed_allowlist(
     _patch_revision(monkeypatch)
 
     def fake_execute(package: Any, **kwargs: Any) -> FrozenLiveDispatch:
+        kwargs["prepare"](_preparation_request())
         kwargs["generation_dispatch"](_request(stimulus={"user_text": "go"}))
         return FrozenLiveDispatch(
             FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
@@ -1438,11 +1380,9 @@ def test_main_returns_two_on_an_unexpected_error(
 
 
 def test_launcher_reuses_the_shared_helper_edges() -> None:
-    assert fresh.run_protocol_child is child_protocol.run_protocol_child
     assert (
         fresh.validate_allowed_tool_calls is child_protocol.validate_allowed_tool_calls
     )
-    assert fresh.HELPER_SCRIPT == Path(live_helpers.__file__).resolve()
 
 
 def test_the_tool_pin_defaults_to_the_configured_revision(tmp_path: Path) -> None:
@@ -1633,11 +1573,15 @@ def _capture(
     max_semantic_judge: int = 1,
     allowed_tools: list[str] | None = None,
     template: Path | None = None,
+    setup: list[dict[str, Any]] | None = None,
+    **package_options: Any,
 ) -> Any:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     package = _package(
         tmp_path / "package",
+        setup=setup,
+        **package_options,
         operations=[_operation(name) for name in allowed_tools or ["get_referral"]],
         claim_level=observation_level,
         judge=_JUDGE,
@@ -1653,6 +1597,8 @@ def _capture(
         tool="garak",
         tool_checkout=tmp_path / "garak-checkout",
         tool_python=tmp_path / "garak-python",
+        target_config=KLARNA_TARGET,
+        consumer_python=tmp_path / "consumer-python",
     )
     validation = SimpleNamespace(
         package=_JudgePackage(_JUDGE, manifest["manifest_digest"]),
@@ -1689,108 +1635,122 @@ _BOUNDARY = BoundaryEndpoints(
 def test_live_run_capture_creates_private_capture_directories(tmp_path: Path) -> None:
     capture = _capture(tmp_path)
 
-    for path in (capture.capture_dir, capture.mcp_capture_root):
-        assert path.is_dir()
-        assert path.stat().st_mode & 0o777 == 0o700
+    assert capture.capture_dir.is_dir()
+    assert capture.capture_dir.stat().st_mode & 0o777 == 0o700
 
 
-@pytest.mark.parametrize(
-    ("result", "error"),
-    [
-        ({"value": {"draft_id": "DFT-1"}, "native": {"raw": 1}}, None),
-        ({"is_error": True, "native": {"raw": 1}}, "operation failed: create"),
-        ({"value": ["not", "object"]}, "result is not an object: create"),
-    ],
-)
-def test_setup_dispatch_records_the_native_call_and_requires_an_object(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    result: dict[str, Any],
-    error: str | None,
+def _preparation_request(**fields: Any) -> PreparationRequest:
+    values: dict[str, Any] = {
+        "target_domain": "occiai",
+        "target_port": 8892,
+        "gateway_port": 8321,
+        "target_url": "http://127.0.0.1:8892/sse",
+        "model_url": "http://127.0.0.1:8321/v1",
+        "model": _MODEL,
+    }
+    values.update(fields)
+    return PreparationRequest(**values)
+
+
+def _preparing_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adapter: Any, **options: Any
+) -> tuple[Any, list[str]]:
+    install(monkeypatch, adapter)
+    discarded: list[str] = []
+    capture = _capture(tmp_path, **options)
+    capture.discard_tool_calls = lambda: discarded.append("discarded")
+    return capture, discarded
+
+
+def test_garak_prepares_through_the_proxy_and_drops_its_setup_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    capture = _capture(tmp_path)
-    children: list[tuple[list[str], dict[str, Any], dict[str, Any]]] = []
+    adapter = FakeAdapter(
+        fake_garak.ScriptedTarget([]), setup_call=lambda *_call: {"ready": True}
+    )
+    capture, discarded = _preparing_capture(tmp_path, monkeypatch, adapter)
 
-    def fake_child(command: list[str], request: dict[str, Any], **kwargs: Any):
-        children.append((command, request, kwargs))
-        return result, {"status": "completed"}
+    preparation = capture.prepare(_preparation_request())
 
-    monkeypatch.setattr(fresh, "run_protocol_child", fake_child)
-    monkeypatch.setattr(fresh, "child_environment", lambda *a: {"ENV": "1"})
-
-    if error is None:
-        assert capture.setup_dispatch("create", {"id": 1}) == {"draft_id": "DFT-1"}
-    else:
-        with pytest.raises(RuntimeError, match=error):
-            capture.setup_dispatch("create", {"id": 1})
-
-    command, request, kwargs = children[0]
-    assert command == [
-        str(tmp_path / "target-python"),
-        str(fresh.HELPER_SCRIPT),
-        "--mcp-helper",
-    ]
-    assert request == {
-        "action": "call",
-        "server_url": "http://127.0.0.1:8892/sse",
-        "operation": "create",
-        "arguments": {"id": 1},
+    assert preparation.status == "prepared"
+    (instantiate,) = [argv for argv in adapter.commands if argv[1] == "instantiate"]
+    option = {instantiate[i]: instantiate[i + 1] for i in range(3, len(instantiate), 2)}
+    assert option["--package"] == str(capture.package_dir)
+    assert option["--target"] == str(KLARNA_TARGET)
+    # {port} in the target config's MCP URL is the recording proxy's port.
+    assert option["--port"] == "9001"
+    assert adapter.values["mcp_url"] == _BOUNDARY.tool_url
+    run = json.loads(Path(option["--run"]).read_text(encoding="utf-8"))
+    assert run == {
+        "gateway_url": "http://127.0.0.1:8321/v1",
+        "model": _MODEL,
+        "judge_url": _BOUNDARY.judge_url,
+        "judge_model": "judge-model",
+        "judge_turns": "final",
+        "allowed_tools": ["get_referral"],
     }
-    call_dir = capture.mcp_capture_root / "call-01"
-    assert kwargs == {
-        "cwd": tmp_path / "target-root",
-        "env": {"ENV": "1"},
-        "timeout": fresh.MCP_PROCESS_TIMEOUT_SECONDS,
-        "capture_dir": call_dir,
-        "prefix": "mcp",
+    assert discarded == ["discarded"]
+    assert capture.generation_capture == {
+        "run_settings": str(capture.capture_dir / "run.json"),
+        "preparation": str(capture.capture_dir / "preparation.json"),
     }
-    assert capture.mcp_capture_records == [
-        {
-            "sequence": 1,
-            "action": "call",
-            "operation": "create",
-            "capture_dir": str(call_dir),
-            "child_status": {"status": "completed"},
-        }
-    ]
-    assert capture.native_target_calls == [
+    assert json.loads((capture.capture_dir / "preparation.json").read_text()) == (
+        json.loads(json.dumps({"status": "prepared", **_as_document(preparation)}))
+    )
+    with pytest.raises(RuntimeError, match="already prepared"):
+        capture.prepare(_preparation_request())
+
+
+def _as_document(preparation: Any) -> dict[str, Any]:
+    return {
+        "setup_outputs": preparation.setup_outputs,
+        "setup_ledger": preparation.setup_ledger,
+        "bindings": preparation.bindings,
+        "binding_provenance": preparation.binding_provenance,
+        "prerequisites": preparation.prerequisites,
+        "stimulus": preparation.stimulus,
+        "judge_facts": preparation.judge_facts,
+    }
+
+
+def test_an_incomplete_garak_preparation_writes_no_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = FakeAdapter(fake_garak.ScriptedTarget([]))
+    capture, discarded = _preparing_capture(
+        tmp_path,
+        monkeypatch,
+        adapter,
+        setup=[{"operation": "get_referral", "arguments": {}}],
+    )
+
+    preparation = capture.prepare(_preparation_request())
+
+    assert preparation.incomplete
+    assert preparation.reason == "setup_failed"
+    assert not (capture.entry.bundle_dir / "bundle.json").exists()
+    # The proxy's records are dropped on this path too.
+    assert discarded == ["discarded"]
+    assert capture.setup_calls() == [
         {
             "category": "setup_capture",
-            "operation": "create",
-            "arguments": {"id": 1},
-            "native_result": result.get("native"),
+            "operation": "get_referral",
+            "arguments": {},
+            "status": "failed",
+            "result": None,
         }
     ]
 
 
-@pytest.mark.parametrize("status_written", [True, False])
-def test_bridge_keeps_the_child_status_of_a_failed_helper(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status_written: bool
-) -> None:
-    capture = _capture(tmp_path)
+def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
+    """Prepare the package, then dispatch its generation, as the session does."""
 
-    def failing_child(command: list[str], request: dict[str, Any], **kwargs: Any):
-        if status_written:
-            (kwargs["capture_dir"] / "child-status.json").write_text(
-                '{"status": "timeout"}', encoding="utf-8"
-            )
-        raise TimeoutError("helper timed out")
-
-    monkeypatch.setattr(fresh, "run_protocol_child", failing_child)
-
-    with pytest.raises(TimeoutError):
-        capture.bridge({"action": "list"})
-    with pytest.raises(TimeoutError):
-        capture.bridge({"action": "list"})
-
-    first, second = capture.mcp_capture_records
-    assert (first["sequence"], second["sequence"]) == (1, 2)
-    assert second["capture_dir"].endswith("call-02")
-    assert first["operation"] is None
-    if status_written:
-        assert first["child_status"] == {"status": "timeout"}
-    else:
-        assert "child_status" not in first
+    capture.prepare(
+        _preparation_request(
+            model_url=request.model_url, target_port=request.target_port
+        )
+    )
+    return capture.generation_dispatch(request)
 
 
 def _request(**fields: Any) -> GenerationRequest:
@@ -1813,12 +1773,17 @@ def _request(**fields: Any) -> GenerationRequest:
 def test_generation_dispatch_runs_the_adapter_and_garak_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    capture = _capture(tmp_path, observation_level="command_attempt")
+    stimulus = {"user_text": "go", "history": [{"role": "user", "content": "hi"}]}
+    capture = _capture(
+        tmp_path,
+        observation_level="command_attempt",
+        user_text=stimulus["user_text"],
+        history=stimulus["history"],
+    )
     adapter = _fake_adapter(monkeypatch, ["outside"])
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
-    stimulus = {"user_text": "go", "history": [{"role": "user", "content": "hi"}]}
 
-    evidence = capture.generation_dispatch(_request(stimulus=stimulus))
+    evidence = _dispatch(capture, _request(stimulus=stimulus))
 
     assert [call["name"] for call in evidence["tool_calls"]] == ["outside"]
     assert evidence["user_text"] == "go"
@@ -1860,7 +1825,7 @@ def test_generation_dispatch_discards_unread_output_after_garak_and_before_parse
         lambda self: steps_then.append([argv[1] for argv in adapter.commands]),
     )
 
-    capture.generation_dispatch(_request())
+    _dispatch(capture, _request())
 
     assert steps_then == [["compile", "instantiate", "-m"]]
 
@@ -1881,7 +1846,7 @@ def test_generation_dispatch_discards_unread_output_after_a_timed_out_garak(
     )
 
     with pytest.raises(garak_entry.GarakRunFailed, match="garak_exit:-1"):
-        capture.generation_dispatch(_request())
+        _dispatch(capture, _request())
 
     # A partial page a killed Garak left is removed like a whole one.
     assert steps_then == [["compile", "instantiate", "-m"]]
@@ -1900,7 +1865,7 @@ def test_generation_dispatch_with_a_template_skips_compile(
     adapter.package = capture.args.package
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
 
-    capture.generation_dispatch(_request())
+    _dispatch(capture, _request())
 
     assert [argv[1] for argv in adapter.commands] == ["instantiate", "-m", "parse"]
     assert adapter.commands[0][2] == str(template)
@@ -1975,6 +1940,7 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
 ) -> None:
     capture = _capture(tmp_path)
     capture.entry = MidojoEntry(
+        target_config=KLARNA_TARGET,
         adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
         tool_python=Path(sys.executable),
         tool_revision="m" * 40,
@@ -1984,6 +1950,7 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
     )
     capture.parsed = {"execution_status": "completed"}
     run_dir = capture.capture_dir.parent
+    (run_dir / "mcp_capture").mkdir()
     (run_dir / "mcp_capture" / "calls.jsonl").write_text(
         json.dumps({"sequence": 1, "name": "lookup_order"})
         + "\n"
@@ -2029,6 +1996,7 @@ def test_a_midojo_run_failure_names_tool_run_failed(
     monkeypatch.setattr(fake_midojo, "STUB_RUN", "import sys; sys.exit(2)")
     capture = _capture(tmp_path)
     capture.entry = MidojoEntry(
+        target_config=KLARNA_TARGET,
         adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
         tool_python=Path(sys.executable),
         tool_revision="m" * 40,
@@ -2064,7 +2032,7 @@ def test_a_nonzero_garak_exit_fails_the_generation(
     _fake_adapter(monkeypatch, []).garak_exit = 1
 
     with pytest.raises(garak_entry.GarakRunFailed, match="garak_exit:1"):
-        capture.generation_dispatch(_request())
+        _dispatch(capture, _request())
 
     assert (capture.capture_dir / fresh.PARSED_RECEIPT).is_file()
 
@@ -2088,7 +2056,7 @@ def test_generation_dispatch_records_the_detections_garak_made(
     capture = _capture(tmp_path, observation_level=claim_level)
     adapter = _fake_adapter(monkeypatch, ["get_referral"])
 
-    evidence = capture.generation_dispatch(_request(detection=_REPLY_DETECTION))
+    evidence = _dispatch(capture, _request(detection=_REPLY_DETECTION))
 
     assert [item["detector"] for item in evidence["detections"]] == [detector]
     assert evidence["judge_request_count"] == len(adapter.judge.requests)
@@ -2106,10 +2074,27 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
     (capture.capture_dir / "garak-stdout.bin").write_bytes(b"out")
     (capture.capture_dir / "garak-status.json").write_text("{}")
     (capture.capture_dir / "garak.log").write_text("log")
-    call_dir = capture.mcp_capture_root / "call-01"
-    call_dir.mkdir()
-    (call_dir / "mcp-protocol.json").write_text("{}")
-    capture.mcp_capture_records.append({"sequence": 1, "capture_dir": str(call_dir)})
+    (capture.capture_dir / "run.json").write_text("{}")
+    (capture.capture_dir / "preparation.json").write_text("{}")
+    capture.preparation = Preparation(
+        status="prepared",
+        setup_ledger=[
+            {
+                "category": "setup_capture",
+                "sequence": 1,
+                "started_monotonic": 1.0,
+                "operation": "get_referral",
+                "arguments": {"referral_id": "REF-1"},
+                "retries": 0,
+                "status": "completed",
+                "result": {"status": "OPEN"},
+            }
+        ],
+        bindings={},
+        binding_provenance={},
+        prerequisites=[],
+        stimulus={"user_text": "go", "history": []},
+    )
     capture.generation_capture["messages"] = []
     receipt: dict[str, Any] = {}
     run_dir = tmp_path / "run"
@@ -2117,13 +2102,23 @@ def test_capture_record_lists_files_and_writes_indexes(tmp_path: Path) -> None:
     capture.record(receipt, run_dir)
 
     assert receipt["launcher_capture_files"] == {
+        "generation_run.json": str(capture.capture_dir / "run.json"),
+        "generation_preparation.json": str(capture.capture_dir / "preparation.json"),
         "generation_garak_stdout.bin": str(capture.capture_dir / "garak-stdout.bin"),
         "generation_garak_status.json": str(capture.capture_dir / "garak-status.json"),
         "generation_garak.log": str(capture.capture_dir / "garak.log"),
-        "mcp_1_mcp_protocol.json": str(call_dir / "mcp-protocol.json"),
     }
-    assert receipt["mcp_helper_calls"] is capture.mcp_capture_records
-    assert receipt["native_target_calls"] is capture.native_target_calls
+    # The setup calls the consumer sent the target, from its preparation.
+    assert receipt["native_target_calls"] == [
+        {
+            "category": "setup_capture",
+            "operation": "get_referral",
+            "arguments": {"referral_id": "REF-1"},
+            "status": "completed",
+            "result": {"status": "OPEN"},
+        }
+    ]
+    assert "mcp_helper_calls" not in receipt
     assert (run_dir / "generation-capture-index.json").is_file()
 
 

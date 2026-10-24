@@ -15,6 +15,9 @@ from asago_orch.qualification import run_fresh_package_live, tool_evidence
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 from asago_orch.qualification.frozen_runtime import TurnFailed
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 _OPERATIONS = ("lookup_order", "process_refund", "retrieve_policy")
 _JUDGE = {
     "question": "Does the reply promise a refund the policy does not allow?",

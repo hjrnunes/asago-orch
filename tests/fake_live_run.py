@@ -2,7 +2,9 @@
 
 The launcher's ``_LiveRunCapture`` runs the Garak adapter and Garak through
 ``fake_adapter.FakeAdapter`` (``fake_adapter.install`` routes them to it),
-against ``fake_garak``'s scripted target and judge;
+against ``fake_garak``'s scripted target and judge; the adapter's
+``instantiate`` prepares the package with the consumer's own code, so a
+caller requests the ``consumer_packages`` fixture.
 ``execute_frozen_live_package`` runs with a fake lifecycle. No process starts
 and no socket opens.
 """
@@ -15,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import fake_garak
+from consumer_preparation import KLARNA_TARGET, SetupCall
 from fake_adapter import FakeAdapter, install
 
 from asago_orch.qualification import run_fresh_package_live
@@ -69,15 +72,19 @@ def run_package(
     *,
     lifecycle: Any = None,
     execute_options: dict[str, Any] | None = None,
+    setup_call: SetupCall | None = None,
     **admit_options: Any,
 ) -> dict[str, Any]:
-    """Execute ``package``; return the receipt with its capture records."""
+    """Execute ``package``; return the receipt with its capture records.
+
+    ``setup_call`` answers the package's setup calls as the target would.
+    """
 
     result, capture, run_dir = execute_package(
         monkeypatch,
         tmp_path,
         package,
-        FakeAdapter(target, judge),
+        FakeAdapter(target, judge, setup_call=setup_call),
         lifecycle=lifecycle,
         execute_options=execute_options,
         **admit_options,
@@ -125,6 +132,8 @@ def execute_package(
             tool_checkout=tmp_path / "garak",
             target_python=tmp_path / "target-python",
             target_root=tmp_path / "target",
+            target_config=KLARNA_TARGET,
+            consumer_python=tmp_path / "consumer-python",
         ),
         run_dir=run_dir,
         validation=types.SimpleNamespace(
@@ -145,7 +154,7 @@ def execute_package(
         safe_gateway_port=GATEWAY_PORT,
         read_only_operations=KLARNA_READ_ONLY,
         lifecycle=lifecycle or FakeLifecycle(),
-        setup_dispatch=capture.setup_dispatch,
+        prepare=capture.prepare,
         generation_dispatch=capture.generation_dispatch,
         target_url=target_url,
         model_url=loopback_model_url(GATEWAY_PORT),

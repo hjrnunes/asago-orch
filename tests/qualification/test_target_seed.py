@@ -47,6 +47,9 @@ from asago_orch.qualification.target_seed import (
     write_seed_file,
 )
 
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 REASONS = (
     "seed_file_unreadable",
     "schema_mismatch",

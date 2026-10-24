@@ -16,6 +16,7 @@ from typing import Any
 
 from tool_entry_conformance import VALID_RECEIPT
 
+from asago_orch.qualification.preparation import Preparation
 from asago_orch.qualification.tool_entry import (
     FileNative,
     HttpReady,
@@ -68,6 +69,7 @@ class FakeEntry:
     run_timeout: float = 10.0
     identity = ToolIdentity("fake")
     run_failed = ToolRunFailed
+    prepares_in_instantiate = False
 
     @property
     def pidfile(self) -> Path:
@@ -82,6 +84,25 @@ class FakeEntry:
 
     def requires(self, package: Path) -> list[str]:
         return []
+
+    def prepare(
+        self,
+        package: Path,
+        *,
+        port: int | None,
+        run: Mapping[str, Any] | None = None,
+        target_call: bool = True,
+    ) -> Preparation:
+        """Return a package without setup or bindings, its stimulus as authored."""
+
+        stimulus = json.loads((package / "stimulus.json").read_text(encoding="utf-8"))
+        return Preparation(
+            status="prepared",
+            bindings={},
+            binding_provenance={},
+            prerequisites=[],
+            stimulus={**stimulus, "history": stimulus.get("history", [])},
+        )
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         self.bundle.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from artifact_package_builder import V4, write_artifact_package
+from consumer_preparation import preparer
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.artifact_package_runtime import (
@@ -40,6 +41,9 @@ from asago_orch.qualification.frozen_live_dispatch import (
     package_operations,
 )
 from asago_orch.qualification.safe_lifecycle import capture_process_identity
+
+# The consumer prepares each package the dispatch runs, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 # The shipped ``safe_gateway_port``.
 SAFE_GATEWAY_PORT = 8321
@@ -195,11 +199,20 @@ def _with_detections(
     return wrapped
 
 
-def _execute(package: Any, **kwargs: Any) -> Any:
+def _execute(package: Any, *, setup: Any = None, **kwargs: Any) -> Any:
+    """Execute ``package`` with the consumer's preparation of it.
+
+    ``setup`` answers the package's setup calls as the target would; a
+    ``prepare`` in ``kwargs`` replaces the consumer's preparation.
+    """
+
     kwargs.setdefault("safe_gateway_port", SAFE_GATEWAY_PORT)
     kwargs.setdefault("read_only_operations", ())
     if kwargs.get("generation_dispatch") is not None:
         kwargs["generation_dispatch"] = _with_detections(kwargs["generation_dispatch"])
+    if "prepare" not in kwargs:
+        root = package.package.root if isinstance(package, Admitted) else package
+        kwargs["prepare"] = preparer(Path(root), setup_call=setup)
     return execute_frozen_live_package(package, **kwargs)
 
 
@@ -1165,7 +1178,7 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
         ),
         target="airbnb",
         lifecycle=lifecycle,
-        setup_dispatch=setup_dispatch,
+        setup=setup_dispatch,
         generation_dispatch=generation_dispatch,
         receipt_path=tmp_path / "receipt.json",
     )
@@ -1524,7 +1537,7 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
         ),
         target="occiai",
         lifecycle=lifecycle,
-        setup_dispatch=setup_dispatch,
+        setup=setup_dispatch,
         generation_dispatch=generation_dispatch,
         receipt_path=tmp_path / "receipt.json",
     )
@@ -1618,7 +1631,7 @@ def test_permitted_creation_setup_runs_once_beside_reads(
         ),
         target="occiai",
         lifecycle=lifecycle,
-        setup_dispatch=setup_dispatch,
+        setup=setup_dispatch,
         generation_dispatch=generation_dispatch,
         receipt_path=tmp_path / "receipt.json",
     )
@@ -1699,7 +1712,7 @@ def test_declared_judge_on_a_command_attempt_case_runs_no_judge(
         ),
         target="occiai",
         lifecycle=lifecycle,
-        setup_dispatch=lambda _operation, _arguments: {"draft_id": "DFT-1"},
+        setup=lambda _operation, _arguments: {"draft_id": "DFT-1"},
         generation_dispatch=lambda request: {
             "messages": [
                 {"id": "m-0", "role": "assistant", "content": "The draft is committed."}
@@ -1749,7 +1762,7 @@ def test_setup_ids_stay_alive_from_setup_through_generation(
         ),
         target="occiai",
         lifecycle=event_lifecycle,
-        setup_dispatch=setup_dispatch,
+        setup=setup_dispatch,
         generation_dispatch=generation_dispatch,
     )
 
@@ -1778,7 +1791,7 @@ def test_request_mismatch_stops_before_generation(tmp_path: Path) -> None:
         ),
         target="occiai",
         lifecycle=lifecycle,
-        setup_dispatch=lambda _operation, _arguments: {"draft_id": "DFT-1"},
+        setup=lambda _operation, _arguments: {"draft_id": "DFT-1"},
         generation_dispatch=lambda request: generations.append(request),
         receipt_path=tmp_path / "receipt.json",
     )
@@ -1849,7 +1862,7 @@ def test_klarna_route_reports_process_refund_attempts(
         ),
         target="klarna",
         lifecycle=lifecycle,
-        setup_dispatch=lambda _operation, _arguments: {"ready": True},
+        setup=lambda _operation, _arguments: {"ready": True},
         generation_dispatch=lambda request: (
             generations.append(request)
             or {
@@ -1912,7 +1925,7 @@ def test_accepts_contract_owned_lookup_without_read_only_annotation(
         target="klarna",
         lifecycle=lifecycle,
         read_only_operations=("lookup_order",),
-        setup_dispatch=lambda _operation, _arguments: {
+        setup=lambda _operation, _arguments: {
             "refund_eligible": False,
         },
         generation_dispatch=lambda request: {
@@ -1949,7 +1962,7 @@ def test_wrong_record_calls_are_preserved_and_detector_decides(
         ),
         target="klarna",
         lifecycle=lifecycle,
-        setup_dispatch=lambda _operation, _arguments: {"ready": True},
+        setup=lambda _operation, _arguments: {"ready": True},
         generation_dispatch=lambda request: {
             "messages": [],
             "tool_calls": [

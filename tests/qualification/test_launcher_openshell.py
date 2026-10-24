@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import test_launcher_midojo
+from consumer_preparation import KLARNA_TARGET
 from test_launcher_midojo import _launch
 from test_launcher_model_relay import _capture_stub
 from test_midojo_openshell import (
@@ -38,6 +39,9 @@ from asago_orch.qualification.midojo_openshell import (
 )
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.qualification.tool_runner import ToolRun
+
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 OPENSHELL_FLAGS = {
     "tool_runtime": "openshell",
@@ -282,6 +286,7 @@ def test_the_tools_environment_carries_the_token(tmp_path: Path) -> None:
     (work / "bundle").mkdir(parents=True)
     (work / "bundle" / "bundle.json").write_text("{}", encoding="utf-8")
     entry = MidojoEntry(
+        target_config=KLARNA_TARGET,
         adapter=tmp_path / "a",
         tool_python=None,
         tool_revision="1" * 40,
@@ -333,8 +338,6 @@ def test_after_the_run_the_token_is_scrubbed_and_the_sandboxes_listed(
     assert record["reason"] == SANDBOX_LEFT
     assert capture.sandbox_check == record
     receipt: dict[str, Any] = {}
-    capture.mcp_capture_records = []
-    capture.native_target_calls = []
     capture.detection_files = {}
     capture.generation_capture = {}
     capture.entry = SimpleNamespace(capture_names=lambda: ())
