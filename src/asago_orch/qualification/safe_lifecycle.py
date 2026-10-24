@@ -45,7 +45,9 @@ IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
 LOOPBACK_HOST = "127.0.0.1"
 # mini-agents lists its state-summary observer in tools/list under this
-# variable or ``--state-summary``; only the flag a caller passes may list it.
+# variable or ``--state-summary``. A service never inherits the variable, so
+# only an explicit request lists it: the flag, or the variable in the
+# ``environment`` a caller passes to ``start_safe_service``.
 STATE_SUMMARY_ENV = "MINI_AGENTS_STATE_SUMMARY"
 STATE_SUMMARY_FLAG = "--state-summary"
 # macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
