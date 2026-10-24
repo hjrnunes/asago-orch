@@ -851,6 +851,9 @@ class _LiveRunCapture:
     sandbox_check: dict[str, Any] | None = None
     # The consumer's preparation of the package, once ``prepare`` ran.
     preparation: Preparation | None = None
+    # Whether the preparation's setup steps could reach the target; an
+    # openshell item's could not, so it sent none.
+    setup_target_called = False
     # Whether the one generation was dispatched.
     generated = False
 
@@ -932,6 +935,7 @@ class _LiveRunCapture:
 
         if self.preparation is not None:
             raise RuntimeError("the package is already prepared")
+        self.setup_target_called = self.openshell is None
         if _prepares_in_instantiate(self.entry):
             settings = self._run_settings(request)
             self.generation_capture["run_settings"] = str(
@@ -950,7 +954,7 @@ class _LiveRunCapture:
             preparation = self.entry.prepare(
                 self.package_dir,
                 port=request.target_port,
-                target_call=self.openshell is None,
+                target_call=self.setup_target_called,
             )
         self.generation_capture["preparation"] = str(self.capture_dir / PREPARATION)
         self.preparation = preparation
@@ -1221,18 +1225,27 @@ class _LiveRunCapture:
         return capture_files
 
     def setup_calls(self) -> list[dict[str, Any]]:
-        """Return each setup call the consumer sent the target, with its result."""
+        """Return each setup call the consumer sent the target, with its result.
 
-        ledger = self.preparation.setup_ledger if self.preparation else []
+        Only calls dispatched to the target count: a preparation that could
+        send none (an openshell item) records none, though its ledger keeps
+        the failed step. ``native_result`` is None: the consumer's printed
+        preparation keeps the tool's decoded result object (``result``), not
+        the MCP response it decoded it from.
+        """
+
+        if self.preparation is None or not self.setup_target_called:
+            return []
         return [
             {
                 "category": record.get("category"),
                 "operation": record.get("operation"),
                 "arguments": record.get("arguments"),
+                "native_result": None,
                 "status": record.get("status"),
                 "result": record.get("result"),
             }
-            for record in ledger
+            for record in self.preparation.setup_ledger
         ]
 
     def record(self, receipt: dict[str, Any], run_dir: Path) -> None:
