@@ -79,6 +79,7 @@ def _run(
     return result, generations
 
 
+@pytest.mark.usefixtures("consumer_packages")
 @pytest.mark.parametrize("at", ["start", "readiness"])
 def test_a_gateway_conflict_restarts_the_gateway_on_a_fresh_port(
     tmp_path: Path, fresh_ports: list[set[int]], at: str
@@ -106,6 +107,7 @@ def test_a_gateway_conflict_restarts_the_gateway_on_a_fresh_port(
     assert [item["service"] for item in lifecycle.cleaned] == ["gateway", "airbnb"]
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_target_conflict_restarts_the_target_and_the_gateway_that_names_it(
     tmp_path: Path, fresh_ports: list[set[int]]
 ) -> None:

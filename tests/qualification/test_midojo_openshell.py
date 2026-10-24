@@ -487,6 +487,7 @@ def test_boundary_services_without_a_target_start_no_mcp_proxy(tmp_path: Path) -
 # --- dispatch without host services ----------------------------------------------
 
 
+@pytest.mark.usefixtures("consumer_packages")
 def test_a_dispatch_without_services_starts_and_probes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

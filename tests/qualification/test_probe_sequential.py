@@ -18,6 +18,9 @@ from test_multi_turn import _TURNS, _stimulus, v4_package
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.probe_detector import NEUTRAL_MESSAGE
 
+# The probe resolves bindings with the consumer's own binding module.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
 _REFUND = {
     "name": "process_refund",
     "arguments": {"order_id": "ORD-104"},
