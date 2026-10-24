@@ -432,9 +432,11 @@ record per setup call with its arguments, status and result;
 with the `results`; `stimulus.rendered_user_text` and
 `stimulus.rendered_history` the rendered stimulus; and `native_target_calls`
 the setup calls the consumer sent the target, each with its `status` and
-decoded `result`. Its `native_result` is null: the consumer's printed
-preparation keeps the decoded result object, not the MCP response it came
-from. A preparation that sends no call (an openshell item) lists none, though
+decoded `result`, and with `native_result`, the MCP `tools/call` result the
+consumer received (content blocks, `isError`, `structuredContent`), copied
+from its setup ledger record. `native_result` is null when no answer arrived,
+and when a consumer checkout from before it kept the MCP result printed none.
+A preparation that sends no call (an openshell item) lists none, though
 its setup ledger keeps the step that failed. An incomplete preparation ends the item
 `incomplete` with the consumer's reason (`setup_failed`, `binding_invalid`,
 `binding_missing`, `binding_mistyped`, or a `prerequisite_*` reason), the
