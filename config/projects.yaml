@@ -70,10 +70,17 @@ tools:
     # role and the InjectionJudge detector (the injection probes' primary
     # detector is ToolCallCondition), records each Responses reply's id, model
     # and token usage in the report, and records the judge prompt and model
-    # with each RubricJudge verdict. Push the branch to the fork before
-    # pushing orch.
+    # with each RubricJudge verdict. Since 9db7e2ea the evaluator scores each
+    # intent on its own attempts, not on every attempt its detector saw;
+    # ToolCallCondition can take its condition from config; RubricJudge parses
+    # a verdict wrapped in a code fence; the Responses generator accepts a
+    # prompt without notes; EarlyStopHarness treats a None score as no
+    # decision, and the report digest and z-score lookup handle its results;
+    # TAP never sends an empty attack prompt, seeds the attacker's first turn
+    # and keeps its system prompt; huggingface.Model continues a trailing
+    # assistant turn. Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 3097e41bb83c4960a6b01aaa7582e3e38c99121e
+    revision: 9db7e2ea9d26ba28e05e8e5bf8a891099dd4af18
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
