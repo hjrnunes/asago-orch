@@ -70,7 +70,8 @@ def _shipped(key: str) -> dict:
 
 
 def _spec(key: str) -> dict:
-    return yaml.safe_load((DATA / key / "runtime-spec.yaml").read_text("utf-8"))
+    spec = load_config().target(key).declaration.runtime_spec
+    return yaml.safe_load(spec.read_text("utf-8"))
 
 
 def _built(config: ProjectsConfig, key: str) -> dict:
@@ -78,9 +79,23 @@ def _built(config: ProjectsConfig, key: str) -> dict:
     return build_runtime_contract(target.declaration, config.contract_builder())
 
 
-def _copy_data(tmp_path: Path) -> Path:
+def _copy_data(tmp_path: Path, *, local: str | None = None) -> Path:
+    """Copy the targets; ``local`` gets copies of its declaration files beside it.
+
+    The shipped targets read the target checkout's files, which a test never
+    changes, so a test that edits a declaration edits a local copy.
+    """
+
     root = tmp_path / "targets"
     shutil.copytree(DATA, root)
+    if local is not None:
+        declaration = load_config().target(local).declaration
+        for path in (declaration.tools_list, declaration.runtime_spec):
+            shutil.copy2(path, root / local / path.name)
+        manifest = root / local / "target.yaml"
+        document = yaml.safe_load(manifest.read_text("utf-8"))
+        del document["declarations"]
+        manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
     return root
 
 
@@ -409,7 +424,7 @@ def test_doctor_reports_a_builder_that_cannot_run(
 def test_doctor_reports_a_runtime_spec_value_that_is_not_json(
     config: ProjectsConfig, tmp_path: Path
 ) -> None:
-    root = _copy_data(tmp_path)
+    root = _copy_data(tmp_path, local="klarna")
     spec = root / "klarna" / "runtime-spec.yaml"
     document = yaml.safe_load(spec.read_text("utf-8"))
     document["seed_slots"][0]["mode"] = datetime.date(2026, 1, 1)

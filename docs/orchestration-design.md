@@ -300,11 +300,15 @@ inventory carries no read-only annotation for an operation, execute treats the
 operation as read-only only if the target lists its exact name in
 `read_only_operations`; execute treats every other unannotated operation as
 state-changing and never reads `mutating_operations`. A live target's
-`tools-list.json` and `runtime-spec.yaml` are byte-identical copies of the
-mini-agents' safe declaration (`src/mini_agents/declarations/<domain>/safe/` in
-the target checkout); orch keeps the copies so a target loads, and its run
-records hash them, without the target checkout. `asago-orch doctor` compares
-each copy with the checkout's file, fails when an operation the declaration
+`tools-list.json` and `runtime-spec.yaml` lie beside its `target.yaml`, or in
+the directory its optional `declarations` block (`repository`, a configured
+repository key, and `path`, a relative directory inside that checkout) names;
+the loader refuses an unknown repository, a path that leaves the checkout, and
+a missing directory, naming the repository's `path_env`. The mini-agents
+targets name `repository: target` and
+`src/mini_agents/declarations/<domain>/safe`, so the files are the target
+checkout's own and orch keeps no copy. `asago-orch doctor` fails when an
+operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
 `runtime_contract` file is the one the producer's builder makes from its

@@ -1442,7 +1442,6 @@ def test_doctor_reports_a_declared_target_and_checks_no_contract_file(
     ]
     # Its contract is built and checked at load; it keeps no file to compare.
     assert list(doctor.check_runtime_contracts(config, DECLARED)) == []
-    assert list(doctor.check_target_declarations(config, DECLARED)) == []
     problems = [
         f.text for f in doctor.check_runtime_contracts(config, None) if f.kind != "line"
     ]

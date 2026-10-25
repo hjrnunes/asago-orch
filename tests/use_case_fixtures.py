@@ -27,7 +27,20 @@ DEMO_PORT = 8888
 DEMO_MCP_URL = "http://127.0.0.1:{port}/sse"
 DEMO_AGENT_URL = "http://127.0.0.1:8321/v1"
 DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml")
-SHIPPED_TARGETS = Path(__file__).resolve().parents[1] / "data" / "targets"
+
+
+def shipped_declarations(key: str) -> Path:
+    """Return the directory of a shipped target's declaration files.
+
+    The shipped targets read the target checkout's own files, so this follows
+    the configured target repository (``ASAGO_ORCH_TARGET``).
+    """
+
+    from asago_orch.config import load_config
+
+    return load_config().target(key).declaration.tools_list.parent
+
+
 # The demo target's tools: the read-only and the mutating one TARGET_DISCOVERY
 # lists. Its tools list classifies them by their annotations.
 DEMO_TOOLS = ("get_item", "set_item")
@@ -76,7 +89,7 @@ def write_target(
     )
     if declaration is not None:
         for name in DECLARATION_FILES:
-            shutil.copy2(SHIPPED_TARGETS / declaration / name, directory / name)
+            shutil.copy2(shipped_declarations(declaration) / name, directory / name)
     else:
         (directory / "tools-list.json").write_text(
             json.dumps(demo_tools_list(tools), indent=2) + "\n", encoding="utf-8"

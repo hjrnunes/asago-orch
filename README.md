@@ -535,9 +535,19 @@ load, so a run against it stops before any stage, and discover's lifecycle and
 the execute launcher read it from the file again before they start the target)
 and its `kind`: `live`, a local mini-agent with an `endpoint` block, or
 `declared`, an agent that is not built yet (see Declared targets). Every target
-is described by the `tools-list.json` and `runtime-spec.yaml` beside its
-`target.yaml`; a live target's are byte-identical copies of the mini-agents'
-`src/mini_agents/declarations/<domain>/safe/` files, which doctor compares. Several use cases may
+is described by a `tools-list.json` and a `runtime-spec.yaml`, beside its
+`target.yaml` or, for a live target, in the directory its `declarations` block
+names inside a configured repository. The mini-agents targets read the target
+checkout's own files (`repositories.target`, `ASAGO_ORCH_TARGET`) and orch
+keeps no copy:
+
+```yaml
+declarations:
+  repository: target
+  path: src/mini_agents/declarations/klarna/safe
+```
+
+Several use cases may
 share one target and repeat nothing of it. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.

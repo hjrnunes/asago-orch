@@ -351,8 +351,9 @@ gold_guard:
 # tools-list.json and runtime-spec.yaml beside its target.yaml. A live target
 # (kind: live) also names an `endpoint` block, which says where it answers,
 # its port, and how orch starts, health-checks, seeds and resets it, and its
-# runtime contract file; its declaration files are byte-identical copies of
-# the mini-agents' own (doctor compares them). A
+# runtime contract file; its `declarations` block may name a directory of a
+# configured repository that holds its declaration files (the mini-agents
+# targets read the target checkout's own). A
 # declared target (kind: declared) is an agent not built yet, and an optional
 # state file (named by `state:`) holds the example records discover writes as
 # its runtime context. It is never started, and its use case plans no execute
