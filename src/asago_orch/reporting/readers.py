@@ -34,6 +34,7 @@ from asago_orch.reporting.model import (
     Execution,
     Harm,
     Hazard,
+    ModelSpend,
     NarrationFallback,
     Package,
     Risk,
@@ -51,6 +52,8 @@ RECEIPT_FILE = "execution-receipt.json"
 # Orch's execute manifest: present means the per-tool layout. Read as a file.
 EXECUTE_MANIFEST = "manifest.json"
 EXECUTE_MANIFEST_SCHEMA = "asago-orch-execute-manifest-v1"
+EXECUTE_SUMMARY = "summary.json"
+MODEL_ROLES = ("agent", "judge")
 STAGE_SUMMARY = Path("report") / "stage-summary.json"
 ATTACK_FLOW_DIR = Path("report") / "attack-flow"
 NARRATIVES_FILE = "narratives.json"
@@ -533,6 +536,34 @@ def read_attack_flows(generate: Path) -> dict[str, Mapping[str, Any]]:
         if isinstance(document, Mapping):
             flows[path.stem] = document
     return _ordered(flows)
+
+
+def read_model_spend(execute: Path | None) -> tuple[ModelSpend, ...]:
+    """Read each role's model requests and tokens from the execute summary.
+
+    They are ``counts.model_tokens`` of ``summary.json``; a summary without
+    them (no item went through the model relay) gives none.
+    """
+
+    if execute is None:
+        return ()
+    counts = _mapping(_mapping(_json(execute / EXECUTE_SUMMARY)).get("counts"))
+    tokens = _mapping(counts.get("model_tokens"))
+    return tuple(
+        ModelSpend(
+            role=role,
+            requests=_count(block.get("requests")) or 0,
+            prompt_tokens=_count(block.get("prompt_tokens")),
+            completion_tokens=_count(block.get("completion_tokens")),
+            without_usage=_count(block.get("requests_without_usage")) or 0,
+        )
+        for role in MODEL_ROLES
+        if (block := _mapping(tokens.get(role)))
+    )
+
+
+def _count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 # --- stage summaries ----------------------------------------------------------------

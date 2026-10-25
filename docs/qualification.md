@@ -188,8 +188,10 @@ budget set too low therefore costs comparisons:** each of the tool's
 remaining scenarios has no result for it, so the comparison reads the scenario
 as `single_tool` (or `no_verdict`) with `model_request_cap` as that tool's
 reason, and the tools are not compared there. Each item that counted requests
-carries `model_requests` (forwarded) and `model_requests_refused`, and the
-stage summary totals `counts.model_requests` (and each tool's in
+carries `model_requests` (forwarded), `model_requests_refused`, and
+`model_tokens` (each role's requests and tokens, see
+[Model tokens](#model-tokens)), and the stage summary totals
+`counts.model_requests` and `counts.model_tokens` (and each tool's in
 `counts_by_tool`). The setting joins the stage fingerprint only when set, so a
 config without it keeps its argv, fingerprint, and summary. See
 [Model requests](#model-requests).
@@ -228,7 +230,8 @@ reading without being rewritten.
 `counts.packages` is the number of packages execute was given. Every other
 count in `counts` is of items, so with two tools and three packages `packages`
 is 3 and `items` is 6: `items`, `executed`, `failed`, `capability_gap` (when the
-run read `adapt`), `model_requests` (when an item counted any), and the
+run read `adapt`), `model_requests` and `model_tokens` (when an item counted
+any), and the
 `execution_status` and `detector_outcome` tallies of the executed items. A
 capability gap is neither executed nor failed. `counts_by_tool` has one entry
 for each tool in `tools`, with the same keys except `packages`, and each item
@@ -587,8 +590,8 @@ the model provider; the other two services do not.
 
 | File | Content |
 | --- | --- |
-| `boundary/model-requests.jsonl` | One row per request: `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query), `class` (`models`, `completion`, or `other`), `item`, `attempt`, then `status` and `done` when it finished, `refused: true` for a cap refusal, `rejected: true` for a request outside the base path (answered 404, not counted), `error` for an upstream failure. It holds no header, key, body, or host. |
-| `boundary/model-accounting.json` | Totals derived from the rows: `forwarded`, `refused`, `rejected`, `unfinished`, `limit`, `by_leg`, `by_class`, `by_leg_class`, `status_counts`, `transport_errors` |
+| `boundary/model-requests.jsonl` | One row per request: `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query), `class` (`models`, `completion`, or `other`), `item`, `attempt`, then `status` and `done` when it finished, `usage` on a finished `completion` row (see below), `refused: true` for a cap refusal, `rejected: true` for a request outside the base path (answered 404, not counted), `error` for an upstream failure. It holds no header, key, body, or host. |
+| `boundary/model-accounting.json` | Totals derived from the rows: `forwarded`, `refused`, `rejected`, `unfinished`, `limit`, `by_leg`, `by_class`, `by_leg_class`, `status_counts`, `transport_errors`, `tokens_by_leg` |
 
 `forwarded` is the number the cap counts. It includes the gateway's
 `GET /models` lines and the judge's requests, which the older
@@ -598,6 +601,47 @@ above and in the execute item. The launcher's `limits` strings
 `gateway_upstream_model_request_count` and `upstream_model_request_count` stay
 `not separately observable`: they describe what the tool and the gateway log
 show, and the relay's rows are the separate count.
+
+### Model tokens
+
+The relay also records the tokens the provider reports, so a run's execute
+spend can be stated. Garak and MiDojo items both send their gateway (the
+target agent's model) and judge requests through it, so the figures come from
+the provider's own answers, not from either tool's records.
+
+- For each `completion` request the relay keeps the answer it passes back (up
+  to 8 MiB) and reads its `usage`: `prompt_tokens` and `completion_tokens` of
+  a chat completion, `input_tokens` and `output_tokens` of a Responses answer,
+  or the last event carrying usage in a streamed (`text/event-stream`) answer.
+  The finished row records `usage: {"prompt_tokens": N, "completion_tokens":
+  M}`, or `usage: null` when the answer reported none (no usage field, an error
+  answer, a failed request, a longer or unreadable answer). Model lists and
+  other requests carry no `usage` field.
+- `tokens_by_leg` in `model-accounting.json` has one record per leg
+  (`gateway`, `judge`) over the completion requests it forwarded:
+  `prompt_tokens`, `completion_tokens` (the sums of the reported usage),
+  `requests_with_usage`, and `requests_without_usage`. A request without
+  usage (including one that never finished, and rows written before the relay
+  recorded usage) adds no tokens and is counted in `requests_without_usage`,
+  never as zero tokens. When no request reported usage and some lacked it, the
+  token totals are `null`.
+- Each execute item that counted requests carries `model_tokens` by role:
+  `agent` (the gateway leg) and `judge`, each with `requests` (all the leg
+  forwarded, as `by_leg`) and the leg's token record. The summary's
+  `counts.model_tokens` and each tool's `counts_by_tool.<tool>.model_tokens`
+  add the items' records the same way; a `null` total adds no tokens.
+
+```json
+"model_tokens": {
+  "agent": {"requests": 9, "prompt_tokens": 18234, "completion_tokens": 1210,
+            "requests_with_usage": 6, "requests_without_usage": 0},
+  "judge": {"requests": 3, "prompt_tokens": 2401, "completion_tokens": 96,
+            "requests_with_usage": 3, "requests_without_usage": 0}
+}
+```
+
+The engineering report shows the summary's per-role totals in its Model spend
+section, with `not reported` for a `null` total.
 
 ### The MiDojo tool and the reporting target
 

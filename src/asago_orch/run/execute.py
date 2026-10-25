@@ -51,7 +51,11 @@ from asago_orch.openshell_preflight import run_command as preflight_command
 from asago_orch.openshell_preflight import run_preflight
 from asago_orch.qualification import orch_root
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
-from asago_orch.qualification.boundary.model_accounting import read_model_accounting
+from asago_orch.qualification.boundary.model_accounting import (
+    add_token_blocks,
+    read_model_accounting,
+)
+from asago_orch.qualification.boundary.model_relay import GATEWAY_LEG, JUDGE_LEG
 from asago_orch.qualification.bundle_entry import (
     TOOL_PYTHON_SLOT,
     bundle_commands,
@@ -113,6 +117,8 @@ JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
 # The failure reason of an item that never started because its tool's
 # model-request budget was spent.
 MODEL_CAP_REASON = "model_request_cap"
+# Each role's model relay leg: the target agent's gateway, and the judge.
+_ROLE_LEGS = {"agent": GATEWAY_LEG, "judge": JUDGE_LEG}
 _INPUT_STAGE = "author"
 _ADAPT_STAGE = "adapt"
 _PLAN_ITEM = "<SCN-ID>"
@@ -967,8 +973,12 @@ def _remaining(settings: ExecuteSettings, tool: str, used: int) -> int | None:
     return settings.max_model_requests[tool] - used
 
 
-def _model_figures(run_dir: Path) -> dict[str, int]:
-    """Return the item's forwarded and refused model requests, if it counted any."""
+def _model_figures(run_dir: Path) -> dict[str, Any]:
+    """Return the item's model requests and tokens, if it counted any.
+
+    ``model_tokens`` holds one record per role: the target agent's requests
+    went through the relay's gateway leg, the judge's through its judge leg.
+    """
 
     accounting = read_model_accounting(run_dir)
     if not accounting:
@@ -976,6 +986,13 @@ def _model_figures(run_dir: Path) -> dict[str, int]:
     return {
         "model_requests": accounting["forwarded"],
         "model_requests_refused": accounting["refused"],
+        "model_tokens": {
+            role: {
+                "requests": accounting["by_leg"][leg],
+                **accounting["tokens_by_leg"][leg],
+            }
+            for role, leg in _ROLE_LEGS.items()
+        },
     }
 
 
@@ -1160,11 +1177,26 @@ def _tally(items: Sequence[Mapping[str, Any]], key: str) -> dict[str, int]:
     return dict(sorted(Counter(item[key] or "unknown" for item in items).items()))
 
 
-def _model_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
-    """Return the stage's model-request total, present only when an item counted."""
+def _model_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the stage's model-request and token totals.
 
+    Each is present only when an item counted it.
+    """
+
+    counts: dict[str, Any] = {}
     metered = [item["model_requests"] for item in items if "model_requests" in item]
-    return {"model_requests": sum(metered)} if metered else {}
+    if metered:
+        counts["model_requests"] = sum(metered)
+    tokens = [item["model_tokens"] for item in items if "model_tokens" in item]
+    if tokens:
+        counts["model_tokens"] = {
+            role: {
+                "requests": sum(block[role]["requests"] for block in tokens),
+                **add_token_blocks(block[role] for block in tokens),
+            }
+            for role in _ROLE_LEGS
+        }
+    return counts
 
 
 def _counts(items: Sequence[Mapping[str, Any]], *, count_gaps: bool) -> dict[str, Any]:

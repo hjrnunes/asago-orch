@@ -16,6 +16,7 @@ from asago_orch.reporting.readers import (
     read_coverage,
     read_executions,
     read_gaps,
+    read_model_spend,
     read_packages,
     read_scenarios,
     read_stage_summaries,
@@ -113,6 +114,7 @@ def _join(inputs: ReportInputs) -> Backbone:
         gaps=read_gaps(inputs.adapt),
         authoring=read_authoring(inputs.author),
         executions=read_executions(inputs.execute),
+        model_spend=read_model_spend(inputs.execute),
         attack_flows=read_attack_flows(inputs.generate),
         stage_summaries=read_stage_summaries(
             {

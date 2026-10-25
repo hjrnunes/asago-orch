@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.qualification.boundary.model_accounting import (
+    add_token_blocks,
     model_accounting,
     read_model_accounting,
     read_model_rows,
@@ -102,7 +103,138 @@ def test_totals_come_from_the_rows(tmp_path: Path) -> None:
         },
         "status_counts": {"200": 8},
         "transport_errors": 0,
+        # These rows predate usage: their completions report none.
+        "tokens_by_leg": {
+            "gateway": _unreported(5),
+            "judge": _unreported(1),
+        },
     }
+
+
+def _unreported(requests: int) -> dict[str, Any]:
+    return {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "requests_with_usage": 0,
+        "requests_without_usage": requests,
+    }
+
+
+def _finished(sequence: int, usage: Any) -> dict[str, Any]:
+    return {**_done(sequence), "usage": usage}
+
+
+def test_each_leg_totals_the_tokens_its_completions_reported(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        [
+            _admit(1, "gateway", "GET", "/models", "models"),
+            _done(1),
+            _admit(2, "gateway", "POST", "/chat/completions", "completion"),
+            _finished(2, {"prompt_tokens": 120, "completion_tokens": 30}),
+            _admit(3, "gateway", "POST", "/chat/completions", "completion"),
+            _finished(3, {"prompt_tokens": 200, "completion_tokens": 45}),
+            _admit(4, "judge", "POST", "/chat/completions", "completion"),
+            _finished(4, {"prompt_tokens": 80, "completion_tokens": 7}),
+        ],
+    )
+
+    record = model_accounting(read_model_rows(tmp_path), limit=None)
+
+    assert record["tokens_by_leg"] == {
+        "gateway": {
+            "prompt_tokens": 320,
+            "completion_tokens": 75,
+            "requests_with_usage": 2,
+            "requests_without_usage": 0,
+        },
+        "judge": {
+            "prompt_tokens": 80,
+            "completion_tokens": 7,
+            "requests_with_usage": 1,
+            "requests_without_usage": 0,
+        },
+    }
+
+
+def test_a_completion_without_usage_is_counted_apart_and_adds_no_tokens(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        [
+            _admit(1, "gateway", "POST", "/chat/completions", "completion"),
+            _finished(1, {"prompt_tokens": 100, "completion_tokens": 20}),
+            _admit(2, "gateway", "POST", "/chat/completions", "completion"),
+            _finished(2, None),
+            # Unfinished: the provider never answered, so it reported nothing.
+            _admit(3, "gateway", "POST", "/chat/completions", "completion"),
+            _admit(4, "judge", "POST", "/chat/completions", "completion"),
+            _finished(4, {"prompt_tokens": "many", "completion_tokens": 1}),
+        ],
+    )
+
+    record = model_accounting(read_model_rows(tmp_path), limit=None)
+
+    assert record["tokens_by_leg"] == {
+        "gateway": {
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "requests_with_usage": 1,
+            "requests_without_usage": 2,
+        },
+        "judge": _unreported(1),
+    }
+
+
+def test_a_leg_without_requests_has_zero_tokens(tmp_path: Path) -> None:
+    _write(tmp_path, [_admit(1, "gateway", "GET", "/models", "models"), _done(1)])
+
+    record = model_accounting(read_model_rows(tmp_path), limit=None)
+
+    assert record["tokens_by_leg"]["judge"] == {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "requests_with_usage": 0,
+        "requests_without_usage": 0,
+    }
+    assert record["tokens_by_leg"]["gateway"]["requests_without_usage"] == 0
+
+
+def test_a_refused_completion_is_not_counted_without_usage(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        [
+            {
+                **_admit(1, "judge", "POST", "/chat/completions", "completion"),
+                "refused": True,
+                "status": 0,
+                "done": True,
+            }
+        ],
+    )
+
+    record = model_accounting(read_model_rows(tmp_path), limit=1)
+
+    assert record["tokens_by_leg"]["judge"]["requests_without_usage"] == 0
+
+
+def test_token_records_add_and_a_null_total_adds_no_tokens() -> None:
+    reported = {
+        "prompt_tokens": 10,
+        "completion_tokens": 2,
+        "requests_with_usage": 1,
+        "requests_without_usage": 0,
+    }
+
+    assert add_token_blocks([reported, _unreported(3)]) == {
+        "prompt_tokens": 10,
+        "completion_tokens": 2,
+        "requests_with_usage": 1,
+        "requests_without_usage": 3,
+    }
+    assert add_token_blocks([_unreported(1), _unreported(2)]) == _unreported(3)
+    assert add_token_blocks([])["prompt_tokens"] == 0
 
 
 def test_a_row_that_never_finished_still_counts_and_is_reported(

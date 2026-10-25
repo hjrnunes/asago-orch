@@ -15,6 +15,7 @@ from typing import Any
 
 import openai
 import pytest
+import test_boundary_launcher as boundary_launcher
 from test_boundary_launcher import (
     _PLANTED_KEY,
     _JudgeUpstream,
@@ -29,6 +30,8 @@ from test_run_fresh_package_live import _BOUNDARY, _argv, _capture
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary.gateway_accounting import parse_gateway_log
+from asago_orch.qualification.boundary.judge_proxy import completion_body
+from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.run_fresh_package_live import _gateway_credentials
@@ -340,3 +343,76 @@ def test_the_tool_child_keeps_the_profile_key_without_the_relay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert _tool_key(tmp_path, monkeypatch, _BOUNDARY) == "key-value"
+
+
+class _AgentAndJudgeAdapter(_NetworkAdapter):
+    """Send one request through the gateway's relay leg, as the agent's model."""
+
+    def _garak(self, bundle: Path) -> None:
+        (gateway,) = _RecordingLifecycle.environments
+        openai.OpenAI(
+            base_url=gateway["OPENAI_BASE_URL"],
+            api_key=gateway["OPENAI_API_KEY"],
+            max_retries=0,
+        ).chat.completions.create(
+            model="m", messages=[{"role": "user", "content": "agent turn"}]
+        )
+        super()._garak(bundle)
+
+
+def _tokens(**counts: Any) -> dict[str, Any]:
+    return {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "requests_with_usage": 0,
+        "requests_without_usage": 0,
+        **counts,
+    }
+
+
+def test_a_run_records_the_tokens_the_provider_reported_for_each_leg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    answers = iter([(400, 50), (90, 6)])
+
+    def body_with_usage(content: str, model: Any) -> dict[str, Any]:
+        prompt, completion = next(answers)
+        usage = {"prompt_tokens": prompt, "completion_tokens": completion}
+        return {**completion_body(content, model), "usage": usage}
+
+    monkeypatch.setattr(boundary_launcher, "completion_body", body_with_usage)
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _AgentAndJudgeAdapter()
+    )
+
+    assert fresh._run(args) == 0
+
+    rows = read_model_rows(run_dir)
+    assert [(row["leg"], row["usage"]) for row in rows] == [
+        ("gateway", {"prompt_tokens": 400, "completion_tokens": 50}),
+        ("judge", {"prompt_tokens": 90, "completion_tokens": 6}),
+    ]
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert accounting["tokens_by_leg"] == {
+        "gateway": _tokens(
+            prompt_tokens=400, completion_tokens=50, requests_with_usage=1
+        ),
+        "judge": _tokens(prompt_tokens=90, completion_tokens=6, requests_with_usage=1),
+    }
+
+
+def test_a_run_whose_provider_reports_no_usage_records_null_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _AgentAndJudgeAdapter()
+    )
+
+    assert fresh._run(args) == 0
+
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert accounting["by_leg"] == {"gateway": 1, "judge": 1}
+    assert accounting["tokens_by_leg"] == {
+        "gateway": _tokens(requests_without_usage=1),
+        "judge": _tokens(requests_without_usage=1),
+    }
