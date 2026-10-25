@@ -71,8 +71,19 @@ def test_the_plan_builds_a_python_312_environment_and_installs_openai_alone(
     assert f"uv venv --python 3.12 {venv}" in commands
     [install] = [c for c in commands if c.startswith("uv pip install ")]
     assert f"--python {venv}/bin/python" in install
-    assert str(tmp_path / "midojo" / "checkout") in install
+    checkout = tmp_path / "midojo" / "checkout"
+    assert f" {checkout} {checkout}/interception/python-sdk openai" in install
     assert install.endswith(" openai")
+
+
+def test_the_plan_rebuilds_both_midojo_packages_from_the_checkout(
+    tmp_path: Path,
+) -> None:
+    commands = planned(tmp_path / "midojo")
+
+    [install] = [c for c in commands if c.startswith("uv pip install ")]
+    assert "--reinstall-package midojo " in install
+    assert "--reinstall-package midojo-sdk " in install
 
 
 def test_the_plan_names_no_floating_revision_and_no_extra(tmp_path: Path) -> None:
@@ -88,7 +99,10 @@ def test_the_plan_imports_the_modules_and_asks_serve_for_help(tmp_path: Path) ->
     commands = planned(tmp_path / "midojo")
 
     venv = tmp_path / "midojo" / "venv"
-    assert f'{venv}/bin/python -c "import midojo, openshell, openai"' in commands
+    assert (
+        f'{venv}/bin/python -c "import midojo.episode, midojo_sdk.injection, '
+        'openshell, openai"' in commands
+    )
     assert f"{venv}/bin/midojo-serve --help" in commands
 
 

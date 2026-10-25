@@ -13,7 +13,7 @@ from asago_orch.config import ConfigError, ToolImage
 from asago_orch.doctor import Finding, check_tool, check_tool_image
 from asago_orch.sandbox_image import check_image_record, write_image_record
 
-REVISION = "b0fb4576983be510ecf06fec3f7e3659e33dc329"
+REVISION = "ad391c2958646053843e43b542f281a6fe04179c"
 
 MIDOJO = f"""tools:
   garak:
@@ -97,11 +97,10 @@ def test_the_committed_config_names_midojo_as_a_default_tool_after_garak() -> No
     assert midojo.revision == REVISION
 
 
-# The ranges the consumer's MiDojo bundles declare: a single package, then a
-# sequential one (its reply judge reads the conversation verifiers get from
-# bddb79b). Orch shows a
-# bundle's range and evaluates none; the pin must contain each lower bound.
-BUNDLE_RANGES = (">=5efb3de8", ">=bddb79bc")
+# The range the consumer's MiDojo episodes declare (episode.json's
+# tool_revision_range): the episode context merge, b6e0f8f. Orch shows an
+# episode's range and evaluates none; the pin must contain each lower bound.
+BUNDLE_RANGES = (">=b6e0f8fb",)
 
 
 @pytest.mark.parametrize("declared", BUNDLE_RANGES)
