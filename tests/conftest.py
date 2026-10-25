@@ -43,8 +43,8 @@ def no_openshell_commands(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Keep a fake entry module's registration, and its import, out of other tests.
 
-    Isolates the tool registries (``_FACTORIES``, ``_ADAPT``,
-    ``_SAFE_TARGET_ONLY`` and ``_NEEDS_INTERPRETER``), makes
+    Isolates the tool registries (``_FACTORIES``, ``_ADAPT`` and
+    ``_NEEDS_INTERPRETER``), makes
     ``tests/qualification/fake_entry_module`` importable, and drops it from
     ``sys.modules`` before and after the test. Another test module registers
     its own ``"fake"`` for the whole session, so it is not carried in.
@@ -61,9 +61,6 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     kept = {k: v for k, v in tool_entry._FACTORIES.items() if k != "fake"}
     monkeypatch.setattr(tool_entry, "_FACTORIES", kept)
     monkeypatch.setattr(tool_entry, "_ADAPT", dict(tool_entry._ADAPT))
-    monkeypatch.setattr(
-        tool_entry, "_SAFE_TARGET_ONLY", set(tool_entry._SAFE_TARGET_ONLY) - {"fake"}
-    )
     monkeypatch.setattr(
         tool_entry, "_NEEDS_INTERPRETER", set(tool_entry._NEEDS_INTERPRETER) - {"fake"}
     )
