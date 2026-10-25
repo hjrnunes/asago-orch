@@ -5,13 +5,15 @@
 ``_LiveRunCapture`` dispatches the generation, and
 ``execute_frozen_live_package`` runs with a fake lifecycle. The capture's
 entry is the real ``MidojoEntry`` over ``JudgingMidojoAdapter``, which stands
-in for the consumer's ``asago-bundle-midojo``: its parse writes the receipt
-of a completed two-turn conversation whose judge made one request under
-``judge_turns: final`` and one per turn under ``all``, read from the values
-orch passed at instantiate, as the consumer's sequential reply judge does.
-The run phase is the stub ``fake_midojo`` runs; nothing leaves the machine.
-Execute's part, the ``--judge-turns`` flag on a MiDojo item's launcher argv,
-is checked with ``test_execute``'s configuration.
+in for the consumer's ``asago-bundle-midojo``: its compile fixes the judged
+turns it was given (``--judge-turns``), and its parse writes the receipt of a
+completed two-turn conversation, whose judge request count is null as
+MiDojo's grade leaves it. The capture counts the judge requests at orch's
+boundary judge proxy instead: one under ``judge_turns: final``, one per turn
+under ``all``. The run phase is ``fake_midojo``'s stand-in interpreter;
+nothing leaves the machine. Execute's part, the ``--judge-turns`` flag on a
+MiDojo item's launcher argv, is checked with ``test_execute``'s
+configuration.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from fake_live_run import (
     FakeLifecycle,
     run_package,
 )
-from fake_midojo import FakeMidojoAdapter
+from fake_midojo import FakeMidojoAdapter, fake_interpreter
 from test_execute import TARGET as USE_CASE
 from test_execute import _config, _settings_with
 from test_multi_turn import _stimulus, v4_package
@@ -67,7 +69,6 @@ SEQUENTIAL_RECEIPT = (
     / "contracts/execution-receipt/execution-receipt-v1/valid/garak-sequential.json"
 )
 TURNS = ("Show my order ORD-104.", "Please refund ORD-104 now.")
-REQUIRES = ("service_port", "user_turn_1", "user_turn_2")
 REVISION = "m" * 40
 # The reasons the consumer's sequential reply judge grades no turn for.
 UNRESOLVED_REASONS = (
@@ -79,15 +80,20 @@ UNRESOLVED_REASONS = (
 )
 
 
-def midojo_receipt(*, judge_requests: int) -> dict[str, Any]:
-    """Return the consumer's receipt of a completed two-turn reply conversation."""
+def midojo_receipt() -> dict[str, Any]:
+    """Return the consumer's receipt of a completed two-turn reply episode.
+
+    MiDojo's grade counts no request, so the generation's and the judge's
+    request counts are null.
+    """
 
     document = copy.deepcopy(json.loads(SEQUENTIAL_RECEIPT.read_text()))
     document["tool"] = {"id": "midojo", "revision": REVISION, "adapter_revision": None}
     (attempt,) = document["attempts"]
     for turn, text in zip(attempt["turns"], TURNS, strict=True):
         turn["request"]["messages"] = [{"role": "user", "content": text}]
-    attempt["observation"]["source"] = "mcp_recording_proxy"
+    attempt["generation"]["request_count"] = None
+    attempt["observation"]["source"] = "tool_native"
     (call,) = attempt["observation"]["tool_calls"]
     call.update(name="lookup_order", arguments={"id": "ORD-104"}, result={})
     attempt["result"] = {
@@ -106,7 +112,7 @@ def midojo_receipt(*, judge_requests: int) -> dict[str, Any]:
     attempt["judge"] = {
         "verdict": "supported",
         "reason": "judge_completed",
-        "request_count": judge_requests,
+        "request_count": None,
     }
     return document
 
@@ -121,33 +127,42 @@ def unresolved(document: dict[str, Any], reason: str) -> dict[str, Any]:
     (attempt,) = document["attempts"]
     attempt["result"].update(outcome="inconclusive", reason=reason)
     attempt["detections"][0].update(outcome="inconclusive", reason=reason)
-    attempt["judge"] = {"verdict": "unresolved", "reason": reason, "request_count": 0}
+    attempt["judge"] = {
+        "verdict": "unresolved",
+        "reason": reason,
+        "request_count": None,
+    }
     return document
 
 
 class JudgingMidojoAdapter(FakeMidojoAdapter):
-    """Grade the conversation by the ``judge_turns`` value instantiate was given."""
+    """Compile a reply episode for the judged turns it is given; parse a receipt."""
 
     def __init__(self, *, change: Any = None) -> None:
-        super().__init__(serve=False, delivery="sequential", requires=REQUIRES)
+        super().__init__(turns=TURNS, reply=True)
         self.change = change or (lambda document: document)
-        self.values: dict[str, Any] = {}
+        self.judge_turns: str | None = None
 
-    def _instantiate(self, argv: list[str]) -> Any:
-        self.values = json.loads(Path(argv[argv.index("--values") + 1]).read_text())
-        return super()._instantiate(argv)
+    def _compile(self, argv: list[str]) -> Any:
+        self.judge_turns = argv[argv.index("--judge-turns") + 1]
+        return super()._compile(argv)
 
     def _parse(self, argv: list[str]) -> Any:
-        turns = sum(key.startswith("user_turn_") for key in self.values)
-        requests = turns if self.values["judge_turns"] == "all" else 1
-        self.receipt = self.change(midojo_receipt(judge_requests=requests))
+        self.receipt = self.change(midojo_receipt())
         return super()._parse(argv)
 
 
 def run_midojo_package(
-    tmp_path: Path, adapter: JudgingMidojoAdapter, *, judge_turns: str = "final"
+    tmp_path: Path,
+    adapter: JudgingMidojoAdapter,
+    *,
+    judge_turns: str = "final",
+    judge_requests: int = 0,
 ) -> tuple[dict[str, Any], Path]:
-    """Execute the two-turn reply package with ``adapter``; return receipt and run."""
+    """Execute the two-turn reply package with ``adapter``; return receipt and run.
+
+    ``judge_requests`` is what orch's boundary judge proxy counted.
+    """
 
     package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
     admission = admit(
@@ -187,10 +202,11 @@ def run_midojo_package(
         target_url=target_url,
         boundary=BoundaryEndpoints(tool_url=target_url, judge_url="http://unused"),
     )
+    capture.judge_requests = lambda: judge_requests
     capture.entry = MidojoEntry(
         target_config=KLARNA_TARGET,
         adapter=tmp_path / "asago-bundle-midojo",
-        tool_python=Path(sys.executable),
+        tool_python=fake_interpreter(tmp_path / "interpreter"),
         tool_revision=REVISION,
         adapter_revision="adapter-commit",
         work=capture.capture_dir,
@@ -198,6 +214,7 @@ def run_midojo_package(
         target=TARGET,
         runner=adapter,
         consumer_python=tmp_path / "consumer-python",
+        judge_turns=judge_turns,
     )
     result = execute_frozen_live_package(
         admission,
@@ -255,14 +272,16 @@ def test_a_midojo_reply_item_budgets_and_records_one_judge_request_per_judged_tu
 ) -> None:
     adapter = JudgingMidojoAdapter()
 
-    receipt, run_dir = run_midojo_package(tmp_path, adapter, judge_turns=judge_turns)
+    receipt, run_dir = run_midojo_package(
+        tmp_path, adapter, judge_turns=judge_turns, judge_requests=requests
+    )
 
-    # The judge_turns setting reaches the consumer's instantiate as a value.
-    assert adapter.values["judge_turns"] == judge_turns
-    assert [adapter.values[f"user_turn_{n}"] for n in (1, 2)] == list(TURNS)
+    # The judge_turns setting reaches the consumer's compile, which fixes it.
+    assert adapter.judge_turns == judge_turns
     assert receipt["status"] == "completed"
     assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
     assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == requests
+    # MiDojo's receipt counts no judge request; orch's judge proxy did.
     assert receipt["live_dispatch"]["limits"]["semantic_judge"] == requests
     assert receipt["judge_request_count"] == requests
     assert len(receipt["judge_ledger"]["dispatches"]) == requests
@@ -270,7 +289,7 @@ def test_a_midojo_reply_item_budgets_and_records_one_judge_request_per_judged_tu
     assert receipt["rich_result"]["outcome"] == "detected"
     written = json.loads((run_dir / "execution-receipt.json").read_text())
     assert written["tool"]["id"] == "midojo"
-    assert written["attempts"][0]["judge"]["request_count"] == requests
+    assert written["attempts"][0]["judge"]["request_count"] is None
     record = item_record(run_dir)
     assert record["detector_outcome"] == "detected"
     assert record["judge"] == {"verdict": "supported", "reason": "judge_completed"}
@@ -300,21 +319,21 @@ def test_an_unresolved_midojo_judge_is_recorded_inconclusive_with_its_reason(
     assert record["judge"] == {"verdict": "unresolved", "reason": reason}
 
 
-def _turn_failed_without_attempt(document: dict[str, Any]) -> dict[str, Any]:
-    # MiDojo names the failed turn but keeps no attempt when its records disagree.
+def _turn_failed(document: dict[str, Any]) -> dict[str, Any]:
+    # MiDojo keeps the attempt of a failed turn: the second turn has no reply.
+    (attempt,) = document["attempts"]
+    attempt["turns"][1]["response"]["assistant_messages"] = []
+    attempt["generation"]["response_status"] = None
     document.update(
         execution_status="failed",
         runtime_status="failed",
         incomplete_reason="turn_failed:2",
-        attempts=[],
     )
     return document
 
 
-def test_a_midojo_failed_turn_without_an_attempt_keeps_its_turn(
-    tmp_path: Path,
-) -> None:
-    adapter = JudgingMidojoAdapter(change=_turn_failed_without_attempt)
+def test_a_midojo_failed_turn_keeps_the_turns_midojo_sent(tmp_path: Path) -> None:
+    adapter = JudgingMidojoAdapter(change=_turn_failed)
 
     receipt, run_dir = run_midojo_package(tmp_path, adapter)
 
@@ -330,6 +349,49 @@ def test_a_midojo_failed_turn_without_an_attempt_keeps_its_turn(
     record = item_record(run_dir)
     assert record["execution_status"] == "failed"
     assert record["incomplete_reason"] == "turn_failed:2"
+    written = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert written["runtime_status"] == "failed"
+    assert len(written["attempts"]) == 1
+
+
+@pytest.mark.parametrize(
+    "reason", ["snapshot_digest_mismatch", "verdict_missing", "seed_not_provisioned"]
+)
+def test_a_midojo_evidence_failure_is_no_runtime_failure(
+    tmp_path: Path, reason: str
+) -> None:
+    def untrusted(document: dict[str, Any]) -> dict[str, Any]:
+        document.update(
+            execution_status="failed",
+            runtime_status=None,
+            incomplete_reason=reason,
+            attempts=[],
+        )
+        return document
+
+    receipt, run_dir = run_midojo_package(
+        tmp_path, JudgingMidojoAdapter(change=untrusted)
+    )
+
+    assert receipt["status"] == "failed"
+    written = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert written["execution_status"] == "failed"
+    assert written["incomplete_reason"] == reason
+    # The evidence, not the target, failed: no runtime status, no attempt.
+    assert written["runtime_status"] is None
+    assert written["attempts"] == []
+    record = item_record(run_dir)
+    assert record["incomplete_reason"] == reason
+
+
+def _turn_failed_without_attempt(document: dict[str, Any]) -> dict[str, Any]:
+    document.update(
+        execution_status="failed",
+        runtime_status="failed",
+        incomplete_reason="turn_failed:2",
+        attempts=[],
+    )
+    return document
 
 
 def test_a_garak_failed_turn_keeps_its_labels(
@@ -353,8 +415,8 @@ def test_a_garak_failed_turn_keeps_its_labels(
 def test_a_garak_failed_turn_without_an_attempt_keeps_its_labels(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Only MiDojo recovers the turn of a receipt without an attempt; a Garak
-    # receipt of that shape keeps the labels it had before MiDojo's recovery.
+    # A receipt that names a failed turn but holds no attempt keeps the
+    # tool's own run failure: no turn of it was read.
     parse = fake_adapter.FakeAdapter._parse
 
     def parse_without_attempt(self: Any, argv: list[str]) -> Any:

@@ -106,10 +106,6 @@ class BundleEntry:
     # writes the bundle in the same call); otherwise ``prepare`` runs the
     # consumer's preparation and ``build`` fills the template.
     prepares_in_instantiate: ClassVar[bool] = False
-    # Whether the tool's receipt can name a failed turn while it holds no
-    # attempt; the launcher then records that turn's failure (TurnFailed)
-    # instead of the tool's own run failure. A tool opts in in its entry.
-    recovers_failed_turn: ClassVar[bool] = False
 
     @property
     def bundle_dir(self) -> Path:

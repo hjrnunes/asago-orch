@@ -876,6 +876,9 @@ class _LiveRunCapture:
     setup_target_called = False
     # Whether the one generation was dispatched.
     generated = False
+    # Counts the judge requests orch's boundary judge proxy has seen; None
+    # leaves the tool's own count.
+    judge_requests: Callable[[], int] | None = None
 
     def __init__(
         self,
@@ -888,10 +891,12 @@ class _LiveRunCapture:
         service_port: int | None = None,
         openshell: OpenshellItem | None = None,
         discard_tool_calls: Callable[[], None] | None = None,
+        judge_requests: Callable[[], int] | None = None,
     ) -> None:
         self.args = args
         # Drops the MCP proxy's records so far: those of the setup calls.
         self.discard_tool_calls = discard_tool_calls
+        self.judge_requests = judge_requests
         self.boundary = boundary
         self.service_port = service_port
         self.openshell = openshell
@@ -1086,12 +1091,6 @@ class _LiveRunCapture:
                     request.stimulus,
                     transport=transport,
                     planned=self.route.max_generations,
-                    # Only an entry that opts in (MiDojo's) reads a failed turn
-                    # from a receipt without an attempt; every other tool keeps
-                    # its own failure.
-                    recover_failed_turn=getattr(
-                        self.entry, "recovers_failed_turn", False
-                    ),
                 )
                 if self.route.stimulus_mode == SEQUENTIAL_MODE
                 else generation_evidence(
@@ -1103,8 +1102,27 @@ class _LiveRunCapture:
             raise self.entry.run_failed(exc.reason, exc.error_type) from None
         if self.route.observation_level == "reply":
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
+        self._count_judge_requests(evidence, document)
         self._write_detections(evidence["detections"])
         return evidence
+
+    def _count_judge_requests(
+        self, evidence: dict[str, Any], document: dict[str, Any]
+    ) -> None:
+        """Count at orch's judge proxy the judge requests the receipt leaves null.
+
+        MiDojo's grade carries no judge request count, so a reply receipt's
+        ``judge.request_count`` is null; the requests that reached the
+        boundary judge proxy are the run's.
+        """
+
+        if self.judge_requests is None:
+            return
+        attempts = document.get("attempts")
+        first = attempts[0] if isinstance(attempts, list) and attempts else None
+        judge = first.get("judge") if isinstance(first, dict) else None
+        if isinstance(judge, dict) and judge.get("request_count") is None:
+            evidence["judge_request_count"] = self.judge_requests()
 
     def _check_bundle_digest(self, bundle: Path) -> None:
         """Fail the run before the tool starts when the bundle is another package's.
@@ -1498,6 +1516,8 @@ def _run(args: argparse.Namespace) -> int:
             service_port=control.port if control else None,
             openshell=openshell,
             discard_tool_calls=boundary.discard_tool_calls,
+            # The relays may replace the judge proxy, so it is read when called.
+            judge_requests=lambda: boundary.judge.request_count(),
         )
         boundary.expected_request_count = capture.expected_request_count
         if openshell is not None:

@@ -132,6 +132,8 @@ def test_an_upstream_server_error_is_retried_once_and_both_exchanges_recorded() 
     assert (second["attempt"], second["status"]) == (2, 200)
     assert first["key"] == second["key"] == judge_request_key(_MESSAGES, _MODEL)
     assert proxy.upstream_calls() == 2
+    # The tool made one judge request; the proxy's retry is not another.
+    assert proxy.request_count() == 1
 
 
 def test_an_upstream_transport_error_is_retried_once() -> None:

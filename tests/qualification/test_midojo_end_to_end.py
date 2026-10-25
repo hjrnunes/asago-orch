@@ -151,6 +151,7 @@ def test_the_receipt_completes_with_the_condition_verdict(reported: Item) -> Non
         parsed_dir=reported.run_dir / "generation_capture",
     )
     assert list(Draft202012Validator(schema).iter_errors(composed)) == []
+    assert composed["episode"] == episode
     assert len(attempts(composed)) == 1
     assert first_attempt(composed)["result"]["outcome"] == "detected"
 
