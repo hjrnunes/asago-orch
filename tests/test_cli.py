@@ -298,10 +298,12 @@ def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> Non
     assert set(document["target"]["files"]) == {
         "airbnb/target.yaml",
         "airbnb/runtime-contract.json",
-        "airbnb/tools-list.json",
-        "airbnb/runtime-spec.yaml",
         "shared/risk-extraction-amadeus.json",
         "shared/risk-to-llm.sssom.tsv",
+    }
+    assert set(document["target"]["declarations"]["files"]) == {
+        "tools-list.json",
+        "runtime-spec.yaml",
     }
 
 

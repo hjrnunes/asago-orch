@@ -911,30 +911,34 @@ def test_a_twin_run_without_an_execute_output_cannot_be_paired(tmp_path: Path) -
         build_report_results(safe, twin_run=twin)
 
 
-def test_a_twin_run_that_is_not_a_twin_run_is_refused(tmp_path: Path) -> None:
+def test_two_runs_of_the_same_reference_target_are_refused(tmp_path: Path) -> None:
     safe = run_tree(tmp_path, "safe", {"SCN-1": RESISTED})
     other = run_tree(tmp_path, "other", {"SCN-1": VIOLATED})
 
-    with pytest.raises(PairingError, match="other: --twin-run names a run that is not"):
+    with pytest.raises(PairingError, match="different targets; both name klarna"):
         build_report_results(safe, twin_run=other)
 
 
-def test_a_run_that_is_itself_a_twin_run_is_refused_as_the_safe_run(
+def test_two_runs_of_the_same_comparison_target_are_refused(
     tmp_path: Path,
 ) -> None:
     twin_1 = run_tree(tmp_path, "twin-1", {"SCN-1": RESISTED}, twin=True)
     twin_2 = run_tree(tmp_path, "twin-2", {"SCN-1": VIOLATED}, twin=True)
 
-    with pytest.raises(PairingError, match="twin-1: --safe-run names a twin run"):
+    with pytest.raises(
+        PairingError, match="different targets; both name klarna-unsafe"
+    ):
         build_report_results(twin_1, twin_run=twin_2)
 
 
-def test_runs_of_different_targets_are_not_paired(tmp_path: Path) -> None:
+def test_runs_of_different_targets_are_paired(tmp_path: Path) -> None:
     safe = run_tree(tmp_path, "safe", {"SCN-1": RESISTED}, target="airbnb")
     twin = run_tree(tmp_path, "twin", {"SCN-1": VIOLATED}, twin=True, target="klarna")
 
-    with pytest.raises(PairingError, match="different targets: airbnb and klarna"):
-        build_report_results(safe, twin_run=twin)
+    document = build_report_results(safe, twin_run=twin)
+
+    assert document["twin"]["safe_target"] == "airbnb"
+    assert document["twin"]["twin_target"] == "klarna"
 
 
 def test_a_run_is_not_paired_with_itself(tmp_path: Path) -> None:
