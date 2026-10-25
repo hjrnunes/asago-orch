@@ -857,7 +857,10 @@ def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) ->
     names = {field.name for field in dataclasses.fields(ExecuteSettings)}
     names |= {field.name for field in dataclasses.fields(ToolSettings)}
     assert not [name for name in names if "garak" in name]
-    assert not [token for token in argv if "garak" in token.lower()]
+    # The interpreters lie wherever the checkout does, which may name Garak.
+    interpreters = {str(settings.orch_python), str(settings.target_python)}
+    arguments = [token for token in argv if token not in interpreters]
+    assert not [token for token in arguments if "garak" in token.lower()]
     assert argv[argv.index("--tool") + 1] == "midojo"
 
 
