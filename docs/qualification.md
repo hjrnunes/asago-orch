@@ -850,10 +850,13 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `call_turn_out_of_range` and `seed_not_provisioned`
   (`execution_receipt.EVIDENCE_INTEGRITY_REASONS`). Such a receipt is failed
   with the adapter's reason, no runtime status and no attempt: the evidence,
-  not the target, failed, and nothing reads it as a runtime failure (unless
-  the runner itself exited non-zero, which stays `midojo_exit:<code>`). Orch
-  reads `turn_failed:<n>` as the failed turn and carries any other reason as
-  the run's failure.
+  not the target, failed, and nothing reads it as a runtime failure. That
+  holds when the runner itself exited non-zero too: its `midojo_exit:<code>`
+  stays in the launcher's `receipt.json` (`runtime_failure_reason`) and the
+  runner's exit code in `generation-capture-index.json` (`tool_returncode`),
+  for diagnosis only; the execution receipt, execute's item record and the
+  tool result all name the evidence reason. Orch reads `turn_failed:<n>` as
+  the failed turn and carries any other reason as the run's failure.
 - **Target selection.** MiDojo runs against any authorised target, the
   `*-unsafe` known-vulnerable ones included: targets have no orch run mode,
   and their endpoint commands are opaque configuration. See Twin targets. The

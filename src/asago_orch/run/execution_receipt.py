@@ -466,21 +466,18 @@ def is_evidence_integrity_failure(reason: Any) -> bool:
     return reason in EVIDENCE_INTEGRITY_REASONS
 
 
-def _take_evidence_failure(
-    document: dict[str, Any], parsed: Mapping[str, Any], frozen: Mapping[str, Any]
-) -> bool:
+def _take_evidence_failure(document: dict[str, Any], parsed: Mapping[str, Any]) -> bool:
     """Take the adapter's evidence-integrity failure; return whether it was one.
 
     The receipt is failed with the adapter's reason and has no runtime
-    status: the evidence, not the target, failed. A tool process that exited
-    non-zero (the launcher's ``<tool>_exit:<code>``) failed the run itself,
-    so its missing evidence stays the launcher's runtime failure.
+    status: the evidence, not the target, failed. That holds whatever the
+    launcher recorded, a tool process that exited non-zero included: its
+    ``<tool>_exit:<code>`` stays in ``receipt.json`` (``runtime_failure_reason``)
+    for diagnosis and never makes the item a runtime failure.
     """
 
     reason = _text(parsed.get("incomplete_reason"))
-    tool = _text(_mapping(parsed.get("tool")).get("id"))
-    exited = _text(frozen.get("runtime_failure_reason")) or ""
-    if not is_evidence_integrity_failure(reason) or exited.startswith(f"{tool}_exit:"):
+    if not is_evidence_integrity_failure(reason):
         return False
     document.update(
         execution_status="failed", runtime_status=None, incomplete_reason=reason
@@ -540,13 +537,14 @@ def compose(
     the launcher's runtime failure. A tool that ran an episode adds its
     ``episode`` block as parsed. A reason the adapter names for evidence it
     cannot trust (``EVIDENCE_INTEGRITY_REASONS``) fails the receipt with no
-    runtime status and no attempt, unless the tool process exited non-zero.
+    runtime status and no attempt, whatever the launcher recorded, a tool
+    process that exited non-zero included.
     """
 
     document = _project(
         frozen, package_dir, package_id=None, tool=ToolIdentity(parsed["tool"]["id"])
     )
-    evidence_failed = _take_evidence_failure(document, parsed, frozen)
+    evidence_failed = _take_evidence_failure(document, parsed)
     _take_failed_turn(document, parsed)
     _take_adapter_failure(document, parsed)
     _take_adapter_reason(document, parsed)

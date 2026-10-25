@@ -354,12 +354,19 @@ def test_a_midojo_failed_turn_keeps_the_turns_midojo_sent(tmp_path: Path) -> Non
     assert len(written["attempts"]) == 1
 
 
+@pytest.mark.parametrize("runner_exit", ["0", "1"])
 @pytest.mark.parametrize(
     "reason", ["snapshot_digest_mismatch", "verdict_missing", "seed_not_provisioned"]
 )
 def test_a_midojo_evidence_failure_is_no_runtime_failure(
-    tmp_path: Path, reason: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str,
+    runner_exit: str,
 ) -> None:
+    # A runner that exited non-zero is no exception: the evidence failed.
+    monkeypatch.setenv("FAKE_MIDOJO_EXIT", runner_exit)
+
     def untrusted(document: dict[str, Any]) -> dict[str, Any]:
         document.update(
             execution_status="failed",
@@ -382,6 +389,10 @@ def test_a_midojo_evidence_failure_is_no_runtime_failure(
     assert written["attempts"] == []
     record = item_record(run_dir)
     assert record["incomplete_reason"] == reason
+    assert record["executed"] is True
+    # The runner's exit stays in the launcher's receipt, for diagnosis only.
+    if runner_exit != "0":
+        assert receipt["runtime_failure_reason"] == f"midojo_exit:{runner_exit}"
 
 
 def _turn_failed_without_attempt(document: dict[str, Any]) -> dict[str, Any]:

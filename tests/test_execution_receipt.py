@@ -1059,9 +1059,12 @@ def test_an_evidence_failure_has_no_runtime_status_and_no_attempt(
     assert _errors(document) == []
 
 
-def test_a_runner_that_exited_keeps_the_launchers_runtime_failure(
-    tmp_path: Path,
+@pytest.mark.parametrize("reason", sorted(EVIDENCE_INTEGRITY_REASONS))
+def test_a_runner_that_exited_is_still_an_evidence_failure(
+    tmp_path: Path, reason: str
 ) -> None:
+    # The runner exited non-zero and left no usable evidence: the receipt is
+    # the evidence's failure; the exit stays in the launcher's receipt.
     frozen = _frozen(
         status="failed",
         runtime_status="failed",
@@ -1071,14 +1074,17 @@ def test_a_runner_that_exited_keeps_the_launchers_runtime_failure(
     parsed = _episode_parsed(
         execution_status="failed",
         runtime_status=None,
-        incomplete_reason="snapshot_missing",
-        attempts=[],
+        incomplete_reason=reason,
+        attempts=[_parsed()["attempts"][0]],
     )
 
     document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
 
-    assert document["runtime_status"] == "failed"
-    assert document["incomplete_reason"] == "snapshot_missing"
+    assert document["execution_status"] == "failed"
+    assert document["runtime_status"] is None
+    assert document["incomplete_reason"] == reason
+    assert document["attempts"] == []
+    assert _errors(document) == []
 
 
 def test_a_failed_turn_keeps_its_attempt_and_a_failed_runtime(tmp_path: Path) -> None:
