@@ -65,7 +65,11 @@ consumer's adapter (`tools.<id>.adapter`, a bare name resolved beside the
 consumer interpreter) as `<adapter> compile <package> --out
 stages/adapt/output/<tool>/<SCN-ID>`, in directory-name order, with a per-item
 timeout (`item_timeout_s`, default 120 s). Exit 0 must leave `bundle.json`
-and the template files it names. Exit 3 is a
+and the template files it names, or, for MiDojo, `episode.json`
+(`midojo-episode-v1`) with the verifier modules it names. MiDojo's compile
+also takes execute's `judge_turns` (`--judge-turns`), and a tool runtime the
+tool cannot run yet (MiDojo's `openshell`) makes every package a capability
+gap without a compile. Exit 3 is a
 capability gap: the tool cannot express the package. The adapter prints the
 gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
 directory and records a `capability_gap` item. Any other exit, a missing
@@ -126,7 +130,9 @@ scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualificati
 
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
-instantiates that template instead of compiling the package itself. The
+builds the item's run from that template (Garak's adapter instantiates it;
+MiDojo's episode is copied as compiled) instead of compiling the package
+itself. The
 consumer, not orch, prepares the package for the run (its setup against the
 target, bindings, prerequisites and rendered stimulus): the Garak adapter's
 `instantiate` does it, and for any other tool the launcher runs the
