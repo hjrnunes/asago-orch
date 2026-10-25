@@ -1,9 +1,9 @@
-"""The live targets are described by copies of the mini-agents' declarations.
+"""The live targets are described by the mini-agents' own declaration files.
 
-Each of klarna, airbnb and occiai keeps byte-identical copies of the safe
-variant's ``tools-list.json`` and ``runtime-spec.yaml`` beside its
-``target.yaml``. Doctor compares each copy with the target checkout's file and
-each operation list with the classes the declaration gives.
+Every shipped safe and unsafe target names, in ``declarations``, the directory of
+its variant's ``tools-list.json`` and ``runtime-spec.yaml`` in the configured
+target checkout; orch keeps no copy. Doctor compares each operation list with
+the classes the declaration gives.
 """
 
 from __future__ import annotations
@@ -17,11 +17,18 @@ import yaml
 from repository_presence import skip_unless_present
 
 from asago_orch import doctor
-from asago_orch.config import ProjectsConfig, load_config
+from asago_orch.config import ConfigError, ProjectsConfig, load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA = REPO_ROOT / "data" / "targets"
-TARGETS = ("airbnb", "klarna", "occiai")
+TARGETS = (
+    ("airbnb", "airbnb", "safe"),
+    ("airbnb-unsafe", "airbnb", "unsafe"),
+    ("klarna", "klarna", "safe"),
+    ("klarna-unsafe", "klarna", "unsafe"),
+    ("occiai", "occiai", "safe"),
+    ("occiai-unsafe", "occiai", "unsafe"),
+)
 
 
 @pytest.fixture
@@ -35,80 +42,131 @@ def _shifted(config: ProjectsConfig, tmp_path: Path) -> ProjectsConfig:
     return dataclasses.replace(config, target_root=root)
 
 
-def test_the_shipped_copies_match_the_target_checkout(config: ProjectsConfig) -> None:
-    skip_unless_present(config, ("target",))
-
-    findings = list(doctor.check_target_declarations(config, None))
-
-    assert [f.kind for f in findings] == ["line"] * 3
-    declarations = config.repository("target").path / doctor.DECLARATIONS_DIR
-    assert [f.text for f in findings] == [
-        f"target declaration: {key} ok (matches {declarations / key / 'safe'})"
-        for key in TARGETS
-    ]
-
-
-def test_a_changed_copy_is_a_problem_naming_both_files(
-    config: ProjectsConfig, tmp_path: Path
+@pytest.mark.parametrize(("key", "domain", "variant"), TARGETS)
+def test_a_shipped_target_reads_the_target_checkout_s_own_files(
+    config: ProjectsConfig, key: str, domain: str, variant: str
 ) -> None:
     skip_unless_present(config, ("target",))
-    shifted = _shifted(config, tmp_path)
-    spec = shifted.target_root / "klarna" / "runtime-spec.yaml"
-    spec.write_bytes(spec.read_bytes() + b"\n")
-
-    findings = list(doctor.check_target_declarations(shifted, "klarna"))
-
-    original = (
+    target = config.target(key)
+    directory = (
         config.repository("target").path
-        / doctor.DECLARATIONS_DIR
-        / "klarna/safe/runtime-spec.yaml"
+        / "src"
+        / "mini_agents"
+        / "declarations"
+        / domain
+        / variant
+    ).resolve()
+
+    assert target.declarations_repository == "target"
+    assert target.declaration_files == (
+        directory / "tools-list.json",
+        directory / "runtime-spec.yaml",
     )
-    assert [(f.kind, f.text) for f in findings] == [
+    assert not (DATA / key / "tools-list.json").exists()
+    assert not (DATA / key / "runtime-spec.yaml").exists()
+
+
+def test_declarations_follow_the_target_checkout_override(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
+    skip_unless_present(config, ("target",))
+    checkout = tmp_path / "other-checkout"
+    shutil.copytree(
+        config.repository("target").path / "src" / "mini_agents" / "declarations",
+        checkout / "src" / "mini_agents" / "declarations",
+    )
+    moved = dataclasses.replace(
+        config,
+        repositories={
+            **config.repositories,
+            "target": dataclasses.replace(config.repository("target"), path=checkout),
+        },
+    )
+
+    target = moved.target("klarna")
+
+    assert target.declaration.tools_list.is_relative_to(checkout)
+
+
+def _declarations_document(tmp_path: Path, declarations: object) -> Path:
+    root = tmp_path / "targets"
+    shutil.copytree(DATA, root)
+    manifest = root / "klarna" / "target.yaml"
+    document = yaml.safe_load(manifest.read_text("utf-8"))
+    document["declarations"] = declarations
+    manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize(
+    ("declarations", "message"),
+    [
+        ({"repository": "target"}, "missing required key 'declarations.path'"),
+        ({"path": "x"}, "missing required key 'declarations.repository'"),
+        ({"repository": "nowhere", "path": "x"}, "'nowhere' is not a configured"),
+        ({"repository": "target", "path": "/abs"}, "must be a relative path"),
+        ({"repository": "target", "path": "../up"}, "must be a relative path"),
         (
-            "problem",
-            f"target 'klarna': {spec} differs from {original}; "
-            "copy the target's file byte for byte",
+            {"repository": "target", "path": "src/missing"},
+            "declarations directory is missing",
+        ),
+        ({"repository": "target", "path": "x", "copy": True}, "unknown key 'copy'"),
+    ],
+)
+def test_unusable_declarations_are_refused(
+    config: ProjectsConfig, tmp_path: Path, declarations: object, message: str
+) -> None:
+    root = _declarations_document(tmp_path, declarations)
+
+    with pytest.raises(ConfigError, match=message):
+        dataclasses.replace(config, target_root=root).target("klarna")
+
+
+def test_a_declarations_symlink_cannot_leave_the_repository(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (checkout / "escape").symlink_to(outside, target_is_directory=True)
+    repositories = {
+        **config.repositories,
+        "target": dataclasses.replace(config.repository("target"), path=checkout),
+    }
+    root = _declarations_document(
+        tmp_path / "manifest", {"repository": "target", "path": "escape"}
+    )
+
+    with pytest.raises(ConfigError, match="must resolve inside the target repository"):
+        dataclasses.replace(config, target_root=root, repositories=repositories).target(
+            "klarna"
         )
-    ]
 
 
-def test_a_target_checkout_without_the_declaration_is_a_problem(
-    config: ProjectsConfig, tmp_path: Path
+@pytest.mark.parametrize(("key", "domain", "_variant"), TARGETS)
+def test_no_shipped_target_lists_a_state_summary_tool(
+    key: str, domain: str, _variant: str
 ) -> None:
-    target = dataclasses.replace(config.repository("target"), path=tmp_path)
-    shifted = dataclasses.replace(
-        config, repositories={**config.repositories, "target": target}
-    )
-
-    findings = list(doctor.check_target_declarations(shifted, "occiai"))
-
-    assert [f.kind for f in findings] == ["problem", "problem"]
-    assert findings[0].text == (
-        "target 'occiai': the target repository ships no "
-        f"{tmp_path / doctor.DECLARATIONS_DIR / 'occiai/safe/tools-list.json'}"
-    )
-
-
-def test_an_absent_target_checkout_is_left_to_the_repository_check(
-    config: ProjectsConfig, tmp_path: Path
-) -> None:
-    target = dataclasses.replace(config.repository("target"), path=tmp_path / "no")
-    shifted = dataclasses.replace(
-        config, repositories={**config.repositories, "target": target}
-    )
-
-    assert list(doctor.check_target_declarations(shifted, None)) == []
-
-
-@pytest.mark.parametrize("key", TARGETS)
-def test_no_shipped_target_lists_a_state_summary_tool(key: str) -> None:
     document = yaml.safe_load((DATA / key / "target.yaml").read_text("utf-8"))
     listed = [
         *document["discovery"]["read_only_operations"],
         *document["discovery"]["mutating_operations"],
     ]
 
-    assert f"get_{key}_state_summary" not in listed
+    assert f"get_{domain}_state_summary" not in listed
+
+
+@pytest.mark.parametrize(("key", "_domain", "variant"), TARGETS)
+def test_each_variant_is_started_only_by_its_endpoint(
+    config: ProjectsConfig, key: str, _domain: str, variant: str
+) -> None:
+    target = config.target(key)
+    assert target.endpoint is not None
+
+    assert ("--unsafe" in target.endpoint.start) is (variant == "unsafe")
+    assert target.endpoint.start_stage == {"discover": ("--state-summary",)}
+    assert target.endpoint.unset_env == ("MINI_AGENTS_STATE_SUMMARY",)
 
 
 def test_the_shipped_operation_lists_are_the_declared_classes(
@@ -116,8 +174,8 @@ def test_the_shipped_operation_lists_are_the_declared_classes(
 ) -> None:
     findings = list(doctor.check_target_operations(config, None))
 
-    assert [f.kind for f in findings] == ["line"] * 3
-    for key in TARGETS:
+    assert [f.kind for f in findings] == ["line"] * len(TARGETS)
+    for key, _domain, _variant in TARGETS:
         target = config.target(key)
         assert sorted(target.discovery.read_only_operations) == sorted(
             target.declaration.read_only_operations

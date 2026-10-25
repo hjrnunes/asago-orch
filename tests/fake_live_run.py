@@ -34,6 +34,8 @@ from asago_orch.qualification.safe_lifecycle import (
 
 GATEWAY_PORT = 8321
 TARGET = "klarna"
+# The port the klarna target's endpoint block names.
+TARGET_PORT = 8888
 MODEL = "generation-model"
 KLARNA_READ_ONLY = (
     "get_account_details",
@@ -57,6 +59,9 @@ class FakeLifecycle:
         return {"status": "verified", "service": name, "port": port}
 
     def wait_for_readiness(self, name: str, port: int) -> None:
+        return None
+
+    def ready_target(self, name: str, port: int) -> str | None:
         return None
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
@@ -111,6 +116,7 @@ def execute_package(
     """
 
     install(monkeypatch, adapter)
+    admit_options.setdefault("target_port", TARGET_PORT)
     admission = admit(
         package,
         target=TARGET,
@@ -159,7 +165,7 @@ def execute_package(
         target_url=target_url,
         model_url=loopback_model_url(GATEWAY_PORT),
         model=MODEL,
-        service_revisions={"downstream": "orch", "mini_agents": "target"},
+        service_revisions={"downstream": "orch", "target": "target"},
         **(execute_options or {}),
     )
     return result, capture, run_dir

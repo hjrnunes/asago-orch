@@ -41,7 +41,6 @@ class RunTree:
 
     path: Path
     run_id: str
-    target_mode: str
     target: str | None
 
     @property
@@ -101,7 +100,6 @@ def read_run_tree(path: Path) -> RunTree:
     return RunTree(
         path=path,
         run_id=str(document.get("run_id") or path.name),
-        target_mode=str(document.get("target_mode") or "safe"),
         target=target.get("id") if isinstance(target, Mapping) else None,
     )
 

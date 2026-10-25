@@ -276,25 +276,6 @@ def test_a_null_cap_means_no_cap(tmp_path: Path) -> None:
     assert runner.settings(config.stage("execute")).max_model_requests is None
 
 
-def test_a_twin_item_gets_the_cap_flag_and_the_record(tmp_path: Path) -> None:
-    calls: list[tuple[str, ...]] = []
-    runner, stage, ledger = _runner(
-        tmp_path,
-        ("SCN-001", "SCN-002"),
-        _counting_launcher(calls, {"SCN-001": 8, "SCN-002": 5}),
-        max_model_requests=20,
-    )
-    runner.target_mode = "twin"
-
-    result = runner.run(stage, ledger)
-
-    assert [call[-4:] for call in calls] == [
-        ("--target-mode", "twin", "--max-model-requests", "20"),
-        ("--target-mode", "twin", "--max-model-requests", "12"),
-    ]
-    assert [item["model_requests"] for item in result.items] == [8, 5]
-
-
 def test_each_tool_spends_only_its_own_budget(tmp_path: Path) -> None:
     calls: list[tuple[str, ...]] = []
     packages = ("SCN-001", "SCN-002", "SCN-003")

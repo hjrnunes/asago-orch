@@ -12,7 +12,6 @@ from config_keys import CONFIG_KEYS, CONFIG_KEYS_YAML
 from repository_presence import skip_unless_present
 from use_case_fixtures import demo_tools_list
 
-from asago_orch import safe_ports
 from asago_orch.config import (
     STAGE_MODES,
     TARGET_FILE_KEYS,
@@ -26,9 +25,6 @@ from asago_orch.config import (
     default_config_path,
     load_config,
 )
-
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -271,6 +267,7 @@ def _bundle_document(**changes: Any) -> dict[str, Any]:
         "endpoint": {
             "agent_url": "http://127.0.0.1:8321/v1",
             "mcp_url": "http://127.0.0.1:{port}/sse",
+            "port": 8888,
         },
         "discovery": {
             "target_id": "mini-demo",
@@ -531,29 +528,108 @@ def test_a_target_authorized_as_a_mock_or_a_test_instance_loads(
     assert bundle.authorized_as == value
 
 
-def test_the_endpoint_takes_the_allowlisted_port_and_names_the_mcp_url(
-    tmp_path: Path,
-) -> None:
+def test_the_endpoint_names_its_port_urls_and_commands(tmp_path: Path) -> None:
     endpoint = {
         "agent_url": "http://127.0.0.1:{port}/agent",
         "mcp_url": "http://127.0.0.1:{port}/mcp",
+        "port": 18888,
         "start": ["{python}", "-m", "demo", "--port", "{port}"],
-        "health": ["{python}", "-m", "demo", "health"],
+        "health": ["{python}", "-m", "demo", "health", "{mcp_url}"],
         "seed": ["{python}", "-m", "demo", "seed", "{seed_file}"],
         "reset": ["{python}", "-m", "demo", "reset"],
+        "start_stage": {"discover": ["--observer"]},
+        "unset_env": ["DEMO_OBSERVER"],
     }
 
     bundle = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
     assert bundle.endpoint is not None
-    assert bundle.endpoint.agent_url == "http://127.0.0.1:8888/agent"
-    assert bundle.endpoint.mcp_url == "http://127.0.0.1:8888/mcp"
+    # The URLs keep {port}: a stage may run the target on another port.
+    assert bundle.endpoint.mcp_url == "http://127.0.0.1:{port}/mcp"
+    assert bundle.endpoint.mcp_url_at() == "http://127.0.0.1:18888/mcp"
+    assert bundle.endpoint.agent_url_at(20001) == "http://127.0.0.1:20001/agent"
     # Commands keep their placeholders for whoever runs them.
     assert bundle.endpoint.start == ("{python}", "-m", "demo", "--port", "{port}")
     assert bundle.endpoint.seed[-1] == "{seed_file}"
     assert bundle.endpoint.reset == ("{python}", "-m", "demo", "reset")
-    assert bundle.discovery.mcp_url == "http://127.0.0.1:8888/mcp"
-    assert (bundle.discovery.mcp_port, bundle.discovery.mcp_path) == (8888, "/mcp")
+    assert bundle.endpoint.start_stage == {"discover": ("--observer",)}
+    assert bundle.endpoint.unset_env == ("DEMO_OBSERVER",)
+    assert bundle.discovery.mcp_url == "http://127.0.0.1:18888/mcp"
+    assert (bundle.discovery.mcp_port, bundle.discovery.mcp_path) == (18888, "/mcp")
+
+
+def test_the_endpoint_fills_its_commands_for_a_stage_and_a_port(
+    tmp_path: Path,
+) -> None:
+    endpoint = {
+        **_bundle_document()["endpoint"],
+        "start": ["{python}", "-m", "demo", "--port", "{port}"],
+        "start_seed": ["--seed-file", "{seed_file}"],
+        "start_stage": {"discover": ["--observer"]},
+        "health": ["{python}", "-m", "demo", "ping", "{mcp_url}"],
+    }
+    loaded = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint)).endpoint
+    assert loaded is not None
+    seed = tmp_path / "seed.json"
+
+    discover = loaded.start_command(python="py", port=8888, stage="discover")
+    execute = loaded.start_command(
+        python="py", port=20001, stage="execute", seed_file=seed
+    )
+    health = loaded.command("health", python="py", port=20001)
+
+    assert discover == ("py", "-m", "demo", "--port", "8888", "--observer")
+    assert execute == (
+        "py",
+        "-m",
+        "demo",
+        "--port",
+        "20001",
+        "--seed-file",
+        str(seed),
+    )
+    assert health == ("py", "-m", "demo", "ping", "http://127.0.0.1:20001/sse")
+    assert loaded.command("reset", python="py", port=20001) is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"port": None}, "missing required key 'endpoint.port'"),
+        ({"port": 0}, "endpoint.port must be an integer in 1..65535"),
+        ({"port": "8888"}, "endpoint.port must be an integer in 1..65535"),
+        ({"start": ["{shell}"]}, r"unknown placeholder \{shell\}"),
+        ({"start": ["{python}", "{seed_file}"]}, r"unknown placeholder \{seed_file\}"),
+        ({"seed": ["{python}", "seed"]}, r"must name the seed file as \{seed_file\}"),
+        ({"start_seed": ["--seed-file", "{seed_file}"]}, "which the target does not"),
+        ({"start_stage": {"discover": ["--x"]}}, "which the target does not name"),
+        (
+            {
+                "start": ["run"],
+                "start_seed": ["{seed_file}"],
+                "seed": ["{seed_file}"],
+            },
+            "names both seed and start_seed",
+        ),
+        (
+            {"start": ["run"], "start_seed": ["{seed_file}"], "reset": ["reset"]},
+            "would clear the seed planted at start",
+        ),
+        ({"start": ["run"], "start_stage": ["discover"]}, "start_stage must be a"),
+        ({"start": ["run"], "start_stage": {"discover": []}}, "start_stage.discover"),
+        ({"unset_env": ["NOT A NAME"]}, "unset_env must be a list of environment"),
+        ({"unset_env": "DEMO"}, "unset_env must be a list of environment"),
+        ({"unknown": 1}, "unknown key 'unknown' in endpoint"),
+    ],
+)
+def test_an_endpoint_that_cannot_run_the_target_is_refused(
+    tmp_path: Path, changes: dict[str, Any], message: str
+) -> None:
+    endpoint = {**_bundle_document()["endpoint"], **changes}
+    endpoint = {key: value for key, value in endpoint.items() if value is not None}
+
+    with pytest.raises(ConfigError, match=message):
+        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
 
 def test_a_live_target_without_an_endpoint_is_refused(tmp_path: Path) -> None:
@@ -585,12 +661,12 @@ def test_an_endpoint_without_a_url_is_refused(tmp_path: Path, name: str) -> None
         3,
     ],
 )
-def test_an_mcp_url_must_be_local_and_take_the_allowlisted_port(
+def test_an_mcp_url_must_be_local_and_take_the_target_s_port(
     tmp_path: Path, mcp_url: Any
 ) -> None:
     endpoint = {**_bundle_document()["endpoint"], "mcp_url": mcp_url}
 
-    with pytest.raises(ConfigError, match="the port comes from the operator allowlist"):
+    with pytest.raises(ConfigError, match="is the port the target runs on"):
         _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
 
@@ -620,7 +696,7 @@ def test_an_agent_url_takes_any_tcp_port(tmp_path: Path, port: int) -> None:
 
     bundle = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
-    assert bundle.endpoint.agent_url == agent_url
+    assert bundle.endpoint.agent_url_at() == agent_url
 
 
 @pytest.mark.parametrize("command", ["python -m demo", [], ["python", ""], [3]])
@@ -671,7 +747,14 @@ def test_a_live_target_without_its_declaration_files_is_refused(
 
 
 def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -> None:
-    for key in ("klarna", "airbnb", "occiai"):
+    for key in (
+        "klarna",
+        "klarna-unsafe",
+        "airbnb",
+        "airbnb-unsafe",
+        "occiai",
+        "occiai-unsafe",
+    ):
         use_case = config.use_case(key)
         manifest = yaml.safe_load(use_case.target.manifest.read_text())
         own = yaml.safe_load(use_case.manifest.read_text())
@@ -684,6 +767,7 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "target",
             "kind",
             "authorized_as",
+            "declarations",
             "runtime_contract",
             "endpoint",
             "discovery",
@@ -696,15 +780,31 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "mutating_operations",
             "capture",
         }
-        assert set(manifest["endpoint"]) == {"agent_url", "mcp_url", "start"}
+        assert set(manifest["endpoint"]) == {
+            "agent_url",
+            "mcp_url",
+            "port",
+            "start",
+            "start_seed",
+            "start_stage",
+            "unset_env",
+        }
         assert set(manifest["discovery"]["capture"]) == {"query_source"}
-        assert use_case.target.endpoint.mcp_url == use_case.target.discovery.mcp_url
+        endpoint = use_case.target.endpoint
+        assert endpoint.mcp_url_at() == use_case.target.discovery.mcp_url
 
 
 def test_the_shipped_use_cases_are_named_after_their_targets(
     config: ProjectsConfig,
 ) -> None:
-    for key in ("klarna", "airbnb", "occiai"):
+    for key in (
+        "klarna",
+        "klarna-unsafe",
+        "airbnb",
+        "airbnb-unsafe",
+        "occiai",
+        "occiai-unsafe",
+    ):
         use_case = config.use_case(key)
 
         assert use_case.key == key
@@ -874,26 +974,12 @@ def test_a_target_must_be_live_or_declared(
         _load_bundle(tmp_path, document)
 
 
-def test_a_target_missing_from_the_allowlist_does_not_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delitem(safe_ports.SAFE_TARGET_PORTS, "demo")
+def test_a_target_names_its_own_port(tmp_path: Path) -> None:
+    endpoint = {**_bundle_document()["endpoint"], "port": 8890}
 
-    # Before use cases, an unlisted target fell back to klarna's port 8888.
-    with pytest.raises(
-        ConfigError, match="target 'demo' has no safe MCP port in the operator"
-    ):
-        _load_bundle(tmp_path, _bundle_document())
+    bundle = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
-
-def test_a_target_cannot_approve_another_targets_port(tmp_path: Path) -> None:
-    endpoint = {
-        **_bundle_document()["endpoint"],
-        "mcp_url": "http://127.0.0.1:8890/sse",
-    }
-
-    with pytest.raises(ConfigError, match="the port comes from the operator allowlist"):
-        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+    assert bundle.discovery.mcp_url == "http://127.0.0.1:8890/sse"
 
 
 def test_the_old_section_name_still_sets_the_target_root(tmp_path: Path) -> None:
@@ -1156,8 +1242,6 @@ def test_rejects_a_document_without_a_qualification_key(
         ("safe_gateway_port", "true", "an integer in 1..65535"),
         ("safe_gateway_port", "0", "an integer in 1..65535"),
         ("safe_gateway_port", "70000", "an integer in 1..65535"),
-        ("safe_gateway_port", "8889", "an unsafe target port"),
-        ("safe_gateway_port", "8888", "a safe target port"),
     ],
 )
 def test_rejects_a_malformed_qualification_key(
@@ -1166,6 +1250,20 @@ def test_rejects_a_malformed_qualification_key(
     body = MINIMAL.replace(f"{key}: {CONFIG_KEYS[key]}\n", f"{key}: {value}\n")
     with pytest.raises(ConfigError, match=f"^{key} must be .*{message}"):
         load_config(_write(tmp_path, body))
+
+
+def test_a_target_on_the_safe_gateway_port_is_refused(
+    config: ProjectsConfig, tmp_path: Path
+) -> None:
+    target = config.target("klarna")
+    clashing = dataclasses.replace(
+        target,
+        endpoint=dataclasses.replace(target.endpoint, port=config.safe_gateway_port),
+    )
+
+    assert config._check_target_port(target) is target
+    with pytest.raises(ConfigError, match="endpoint.port 8321 is safe_gateway_port"):
+        config._check_target_port(clashing)
 
 
 def test_rejects_an_unsupported_version(tmp_path: Path) -> None:

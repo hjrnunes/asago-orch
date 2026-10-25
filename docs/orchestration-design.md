@@ -78,10 +78,9 @@ tool is chosen on the run's behalf, and a configuration with an `adapt` stage
 and none of the three is a configuration error (`no tool selected: pass --tool
 or set default_tools`). The shipped `default_tools` is `[garak, midojo]`, so a run
 without `--tool` adapts and executes every package on both tools; `--tool
-garak` runs Garak alone. A twin run (`--target-mode twin`) refuses a tool whose
-entry registers `safe_target_only` (MiDojo), so it passes `--tool garak` and,
-after a safe run of both tools, starts at `adapt` (see
-[Qualification](qualification.md#twin-mode)). The selection lands in
+garak` runs Garak alone. Known-vulnerable variants are ordinary second target
+ids; their endpoint commands and declaration paths live entirely in target
+configuration (see [Qualification](qualification.md#twin-targets)). The selection lands in
 `run.json` `tools`. Each tool's
 `tools.<id>.entry` names the module that registers orch's entry for it, and
 `tools.<id>.condition_vectors` names its copy of the tool-call-condition
@@ -200,9 +199,9 @@ with Garak installed editable under `config/garak-constraints.txt`. The Garak
 child process imports only `garak` and `openai`; the orch qualification package
 uses the orch environment's locked `openai` dependency for model calls.
 
-The `qualification` package starts and stops the safe targets through
-`safe_lifecycle` and `run_recipe`. The `execute` stage launcher manages its own
-services.
+The `qualification` package starts and stops a live target only as its target
+config's `endpoint` block says, through `target_launch`, `safe_lifecycle` and
+`run_recipe`. The `execute` stage launcher manages its own services.
 
 The qualification package under `src/asago_orch/qualification/` owns the
 runtime implementation used by these stages. It includes safe lifecycle and
@@ -259,23 +258,37 @@ capability profiles.
 Every `target.yaml` states `authorized_as`: `mock` (a stand-in built for
 testing) or `test_instance` (a test deployment of a real system), the field and
 values the consumer's adapters read. Runs make real writes, so the loader
-refuses a target without it or with any other value. Every target is described
+refuses a target without it or with any other value, and `asago-orch run`
+exits before any stage. `config.require_authorized` reads the field from the
+file again where a process starts the target: `run_recipe start` (and every
+`TargetLaunch.from_config`) and the execute launcher refuse the target with
+`refusing to run the target: ...` before anything runs. Every target is described
 by a `tools-list.json` and a `runtime-spec.yaml` beside its `target.yaml`
 (below). `data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts
-only the keys `schema_version`, `target` (its own id: the mini-agents domain),
+only the keys `schema_version`, `target` (its own id),
 `kind`, `authorized_as`, `runtime_contract` (a file in the target directory),
-`endpoint`, and `discovery`. A `kind: declared` target is described below. A
-live target's id keys the operator's safe-port allowlist
-(`src/asago_orch/safe_ports.py`); a target the allowlist does not list fails
-to load. `endpoint` says where the running target answers and how it runs,
-in the shape the consumer's adapters read: `mcp_url`
-(`http://127.0.0.1:{port}/<path>`; `{port}` is the allowlisted port, and a
-literal port is refused, so the file cannot approve its own port) is the URL
-discover scans and captures; `agent_url` is a loopback URL (for the
-mini-agents, the safe gateway's Responses API); and the optional `start`,
-`health`, `seed` and `reset` are argument lists. The mini-agents name only
-`start`: a mini-agent plants a seed only when it starts, and orch's safe
-lifecycle starts it and checks its health by its port. `discovery` requires
+`endpoint`, and `discovery`. A `kind: declared` target is described below.
+`endpoint` says where the running target answers and how it runs, in the
+shape the consumer's adapters read, and it is all orch knows about running
+the target (`asago_orch.config.TargetEndpoint`,
+`asago_orch.qualification.target_launch`). `mcp_url`
+(`http://127.0.0.1:{port}/<path>`) is the URL discover scans and captures;
+`agent_url` is a loopback URL (for the mini-agents, the safe gateway's
+Responses API); `port` is the port discover runs the target on, and execute
+fills `{port}` with a free loopback port for each item (a port equal to
+`safe_gateway_port` is refused). The optional `start`, `health`, `seed` and
+`reset` are argument lists, as are `start_seed` (the arguments `start` takes
+when the run plants a package's seed) and each entry of `start_stage` (the
+arguments `start` takes in one stage, by stage id); `unset_env` names the
+variables the target never inherits from orch's environment. The commands'
+placeholders are `{python}` (the target repository's interpreter), `{port}`,
+`{mcp_url}` and, in `seed` and `start_seed`, `{seed_file}`. Without `health`
+the target serves once its port accepts a connection; without `reset` a fresh
+start is its reset. The mini-agents name `start`, `start_seed` (they plant a
+seed only when they start), `start_stage.discover: [--state-summary]` (discover's
+capture reads the state-summary observer, which they list only on request)
+and `unset_env: [MINI_AGENTS_STATE_SUMMARY]`, so execute's target keeps the
+observer hidden. `discovery` requires
 `target_id`, `authorization_scope_id`, `read_only_operations`, and
 `mutating_operations` and accepts `capture` (`query_source`); it no longer
 reads `mcp`. Each operation list holds unique,
@@ -286,11 +299,20 @@ inventory carries no read-only annotation for an operation, execute treats the
 operation as read-only only if the target lists its exact name in
 `read_only_operations`; execute treats every other unannotated operation as
 state-changing and never reads `mutating_operations`. A live target's
-`tools-list.json` and `runtime-spec.yaml` are byte-identical copies of the
-mini-agents' safe declaration (`src/mini_agents/declarations/<domain>/safe/` in
-the target checkout); orch keeps the copies so a target loads, and its run
-records hash them, without the target checkout. `asago-orch doctor` compares
-each copy with the checkout's file, fails when an operation the declaration
+`tools-list.json` and `runtime-spec.yaml` lie beside its `target.yaml`, or in
+the directory its optional `declarations` block (`repository`, a configured
+repository key, and `path`, a relative directory inside that checkout) names;
+the loader refuses an unknown repository, a path that leaves the checkout, and
+a missing directory, naming the repository's `path_env`. The mini-agents
+targets name `repository: target` and
+`src/mini_agents/declarations/<domain>/safe`, so the files are the target
+checkout's own and orch keeps no copy. Discover's fingerprint inputs carry
+`declarations` (each file's sha256 by name), `run.json`'s target record
+carries `declarations` (`repository` and `files`, each with `sha256` and
+`size`), and `run` refuses to reuse a stage that read the target from a source
+whose recorded declaration files differ (`check_reuse_declarations`; a record
+from before the key is read from the copies its `target.files` lists).
+`asago-orch doctor` fails when an operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
 `runtime_contract` file is the one the producer's builder makes from its
@@ -302,9 +324,7 @@ A declared target (`kind: declared`, `src/asago_orch/declared_target.py`) is
 a planned agent. Its `target.yaml` accepts only `schema_version`, `target`,
 `kind`, `authorized_as`, an optional `state`, and `discovery` with `target_id`
 and `authorization_scope_id`; it names
-no runtime contract, no endpoint, and no operation lists, and its id
-must not be a live target's in the safe-port allowlist, which stays keyed by
-live targets only. Beside it, `tools-list.json` is the agent's MCP
+no runtime contract, no endpoint, and no operation lists. Beside it, `tools-list.json` is the agent's MCP
 `tools/list` result (or a list of pages), the file `asago-target-scan file
 --tools-list` reads, and `runtime-spec.yaml` (`declared-runtime-v1`) holds
 `seed_slots` (`id`, `carrier_operation`, `field`, `controller`,
@@ -348,7 +368,7 @@ fingerprints hash it too.
 `--use-case <id>`, or `--target <id>` for the use case of that id, resolves
 `{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
 target, every other key from the use case. The stages read whichever they
-need. Discover takes the mini-agents `--domain`, the safe port, the MCP URL,
+need. Discover takes the target config, its port, the MCP URL,
 the discovery identity and the seed slots' carriers from the target, and the
 capture query from the use case. For a declared target, discover runs only
 `asago-target-scan file --tools-list <tools-list.json>` with the options a live
@@ -486,7 +506,7 @@ run's is '<b>'`); the check applies from every boundary, so a digest-intact
 `author` output of one use case never enters a run labelled with another. When
 a copied stage read the target (`discover` or `execute`), `run` also requires
 the same target, because a use case's file may since name another one, and a
-target of the same kind (`run/target_mode_policy.py`,
+target of the same kind (`run/reuse_policy.py`,
 `check_reuse_target_kind`): a declared discover profiles the declared files and
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and

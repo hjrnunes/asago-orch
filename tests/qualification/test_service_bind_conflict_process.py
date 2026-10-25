@@ -3,13 +3,29 @@
 from __future__ import annotations
 
 import functools
+import sys
 from pathlib import Path
 
 import pytest
 
+from asago_orch.config import TargetEndpoint
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.frozen_live_dispatch import SafeOnlyLifecycle
 from asago_orch.qualification.safe_lifecycle import ServiceBindConflict
+from asago_orch.qualification.target_launch import TargetLaunch
+
+
+def _klarna(root: Path) -> TargetLaunch:
+    """Return the klarna target as ``python -m mini_agents --port {port}``."""
+
+    endpoint = TargetEndpoint(
+        agent_url="http://127.0.0.1:8321/v1",
+        mcp_url="http://127.0.0.1:{port}/sse",
+        port=8888,
+        start=("{python}", "-m", "mini_agents", "--port", "{port}"),
+    )
+    return TargetLaunch("klarna", endpoint, root, Path(sys.executable))
+
 
 DYING_TARGET = """\
 import sys
@@ -34,7 +50,8 @@ def test_a_target_that_exits_on_a_taken_port_fails_readiness_as_a_conflict(
     )
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=root,
+        target=_klarna(root),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=8321,
     )

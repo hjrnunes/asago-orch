@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from asago_orch.qualification import run_recipe
+from asago_orch.qualification.target_launch import TargetLaunch
 
 
 class _FakeClock:
@@ -92,77 +94,85 @@ def test_wait_for_exit_times_out_when_the_process_survives(
         run_recipe._wait_for_exit(4321, timeout=3.0)
 
 
-class _SafeHarness:
-    """Record every lifecycle call the safe commands make."""
+def _write_target(directory: Path, **endpoint: Any) -> Path:
+    """Write a ``target.yaml`` whose endpoint starts ``python -m demo``."""
+
+    directory.mkdir(parents=True)
+    manifest = directory / "target.yaml"
+    block = {
+        "agent_url": "http://127.0.0.1:8321/v1",
+        "mcp_url": "http://127.0.0.1:{port}/sse",
+        "port": 8888,
+        "start": ["{python}", "-m", "demo", "--port", "{port}"],
+        "start_stage": {"discover": ["--observer"]},
+        "unset_env": ["DEMO_OBSERVER"],
+        **endpoint,
+    }
+    manifest.write_text(
+        yaml.safe_dump({"target": "demo", "authorized_as": "mock", "endpoint": block}),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+class _Harness:
+    """Record every lifecycle call the target commands make."""
 
     def __init__(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         *,
-        listening: dict[int, bool] | None = None,
-        listening_after: dict[int, bool] | None = None,
+        listening: bool = False,
         start_error: Exception | None = None,
         wait_error: Exception | None = None,
         stop_error: Exception | None = None,
         stop_complete: bool = True,
     ) -> None:
         self.events: list[tuple[Any, ...]] = []
-        self.snapshots = 0
-        self.listening = listening or {}
-        self.listening_after = listening_after or self.listening
+        self.listening = listening
         self.start_error = start_error
         self.wait_error = wait_error
         self.stop_error = stop_error
         self.stop_complete = stop_complete
-        self.gateway_port = 8321
-        self.root = tmp_path / "mini-agents"
+        self.root = tmp_path / "checkout"
         self.root.mkdir()
+        self.manifest = _write_target(tmp_path / "targets" / "demo")
         self.state_dir = tmp_path / "state"
-        profiles = tmp_path / "profiles.yaml"
-        profiles.write_text(
-            "local:\n  base_url: http://model/v1\n  model: m\n", encoding="utf-8"
-        )
-        self.profiles = profiles
-        monkeypatch.setattr(run_recipe, "_safe_boundary_snapshot", self.snapshot)
+        monkeypatch.setattr(run_recipe, "port_is_listening", self.probe)
         monkeypatch.setattr(run_recipe, "start_safe_service", self.start)
         monkeypatch.setattr(run_recipe, "stop_safe_service", self.stop)
-        monkeypatch.setattr(run_recipe, "wait_for_ports", self.wait_open)
+        monkeypatch.setattr(
+            TargetLaunch,
+            "wait_until_serving",
+            lambda launch, port, **options: self.wait_open(launch, port, **options),
+        )
         monkeypatch.setattr(run_recipe, "wait_for_ports_closed", self.wait_closed)
-        monkeypatch.setattr(run_recipe, "build_safe_gateway_config", self.build)
         monkeypatch.setattr(
             run_recipe,
             "_wait_for_exit",
             lambda pid, timeout: self.events.append(("wait_exit", pid, timeout)),
         )
 
-    def args(self, component: str = "target", **changes: Any) -> argparse.Namespace:
+    def args(self, **changes: Any) -> argparse.Namespace:
         values: dict[str, Any] = {
-            "component": component,
-            "domain": "klarna" if component == "target" else None,
-            "port": 8888 if component == "target" else 8321,
+            "target_config": self.manifest,
+            "stage": "discover",
+            "port": 8888,
             "state_dir": self.state_dir,
-            "profile": "local",
-            "profiles_file": self.profiles,
-            "mini_agents_root": self.root,
+            "target_root": self.root,
+            "target_python": self.root / "python",
             "timeout": 3.0,
-            "safe_gateway_port": 8321,
-            "gateway_config_name": "ogx-config.yaml",
-            "state_summary": False,
         }
         values.update(changes)
-        self.gateway_port = values["safe_gateway_port"]
         return argparse.Namespace(**values)
 
-    def snapshot(
-        self, gateway_port: int, extra_ports: tuple[int, ...] = ()
-    ) -> dict[int, bool]:
-        self.snapshots += 1
-        self.events.append(("snapshot", gateway_port, tuple(extra_ports)))
-        return dict(self.listening if self.snapshots == 1 else self.listening_after)
+    def probe(self, port: int) -> bool:
+        self.events.append(("probe", port))
+        return self.listening
 
     def start(self, service: Any, **kwargs: Any) -> dict[str, Any]:
-        self.events.append(("start", service.name, service.port, kwargs))
+        self.events.append(("start", service, kwargs))
         if self.start_error is not None:
             raise self.start_error
         return {"identity_path": f"{kwargs['state_dir']}/identity.json"}
@@ -178,146 +188,108 @@ class _SafeHarness:
             "identity_path": f"{kwargs['state_dir']}/identity.json",
         }
 
-    def wait_open(self, ports: tuple[int, ...], **kwargs: Any) -> None:
-        self.events.append(("wait_open", ports, kwargs["timeout"]))
-        _assert_safe_probe(kwargs["probe"], self.gateway_port)
+    def wait_open(self, launch: TargetLaunch, port: int, **kwargs: Any) -> None:
+        self.events.append(("wait_open", port, kwargs["timeout"]))
         if self.wait_error is not None:
             raise self.wait_error
 
     def wait_closed(self, ports: tuple[int, ...], **kwargs: Any) -> None:
         self.events.append(("wait_closed", ports, kwargs["timeout"]))
-        _assert_safe_probe(kwargs["probe"], self.gateway_port)
-
-    def build(self, source: Path, destination: Path, **kwargs: Any) -> None:
-        self.events.append(("build", source, destination, kwargs))
 
 
-def _assert_safe_probe(probe: Any, gateway_port: int = 8321) -> None:
-    assert probe.func is run_recipe._safe_port_probe
-    assert probe.keywords == {"gateway_port": gateway_port}
-
-
-def _event_names(harness: _SafeHarness) -> list[Any]:
+def _event_names(harness: _Harness) -> list[Any]:
     return [event[0] for event in harness.events]
 
 
-def test_start_safe_target_starts_waits_and_reports_identity(
+def test_start_starts_the_endpoint_s_command_waits_and_reports_identity(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path)
+    harness = _Harness(monkeypatch, tmp_path)
 
-    assert run_recipe._command_start_safe(harness.args()) == 0
+    assert run_recipe._command_start(harness.args()) == 0
 
-    assert _event_names(harness) == ["snapshot", "start", "wait_open", "snapshot"]
-    assert harness.events[1][3]["environment"] == {}
+    assert _event_names(harness) == ["probe", "start", "wait_open"]
+    service = harness.events[1][1]
+    assert service.name == "demo"
+    assert service.start == (
+        str(harness.root / "python"),
+        "-m",
+        "demo",
+        "--port",
+        "8888",
+        "--observer",
+    )
+    assert service.cwd == str(harness.root)
+    assert service.unset_env == ("DEMO_OBSERVER",)
+    assert "environment" not in harness.events[1][2]
+    assert harness.events[2] == ("wait_open", 8888, 3.0)
     assert harness.state_dir.is_dir()
     assert capsys.readouterr().out == (
-        f"started safe klarna on port 8888; identity: {harness.state_dir}"
-        "/identity.json\n"
+        f"started demo on port 8888; identity: {harness.state_dir}/identity.json\n"
     )
 
 
-@pytest.mark.parametrize("state_summary", [False, True])
-def test_start_safe_target_lists_the_state_summary_only_when_asked(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state_summary: bool
+@pytest.mark.parametrize(("stage", "listed"), [("discover", True), ("execute", False)])
+def test_start_adds_only_the_arguments_the_endpoint_names_for_the_stage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stage: str, listed: bool
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path)
-    started: list[tuple[str, ...]] = []
-    monkeypatch.setattr(
-        run_recipe,
-        "start_safe_service",
-        lambda service, **kwargs: started.append(service.start) or {},
-    )
+    harness = _Harness(monkeypatch, tmp_path)
 
-    run_recipe._command_start_safe(harness.args(state_summary=state_summary))
+    run_recipe._command_start(harness.args(stage=stage, port=18101))
 
-    assert ("--state-summary" in started[0]) is state_summary
+    service = harness.events[1][1]
+    assert service.port == 18101
+    assert ("--observer" in service.start) is listed
 
 
-def test_every_safe_lifecycle_command_accepts_the_state_summary_flag() -> None:
-    parser = run_recipe.build_parser()
-    common = (
-        "--component target --domain klarna --port 8888 --state-dir s "
-        "--safe-gateway-port 8321 --gateway-config-name ogx-config.yaml"
-    ).split()
-
-    for command in ("start-safe", "verify-safe", "stop-safe"):
-        assert parser.parse_args([command, *common]).state_summary is False
-        listed = parser.parse_args([command, *common, "--state-summary"])
-        assert listed.state_summary is True
-
-
-def test_start_safe_gateway_builds_config_and_passes_profile_environment(
+def test_every_command_builds_the_same_service(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path)
-
-    assert run_recipe._command_start_safe(harness.args("gateway")) == 0
-
-    assert _event_names(harness) == [
-        "snapshot",
-        "build",
-        "start",
-        "wait_open",
-        "snapshot",
+    harness = _Harness(monkeypatch, tmp_path)
+    parser = run_recipe.build_parser()
+    common = [
+        "--target-config",
+        str(harness.manifest),
+        "--stage",
+        "discover",
+        "--port",
+        "8888",
+        "--state-dir",
+        str(harness.state_dir),
+        "--target-root",
+        str(harness.root),
+        "--target-python",
+        str(harness.root / "python"),
     ]
-    assert harness.events[1][1:] == (
-        harness.root / "ogx-config.yaml",
-        harness.state_dir / "gateway-safe.yaml",
-        {"gateway_port": 8321},
-    )
-    assert harness.events[2][3]["environment"] == {
-        "OPENAI_BASE_URL": "http://model/v1",
-        "OPENAI_API_KEY": "unused",
-        "MODEL_ID": "m",
+
+    services = {
+        command: run_recipe._target_service(parser.parse_args([command, *common]))
+        for command in ("start", "verify", "stop")
     }
 
+    assert len(set(services.values())) == 1
 
-def test_start_safe_gateway_requires_a_profile(
+
+def test_start_refuses_a_port_that_is_already_listening(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path)
+    harness = _Harness(monkeypatch, tmp_path, listening=True)
 
-    with pytest.raises(ValueError, match="profile is required for the gateway"):
-        run_recipe._command_start_safe(harness.args("gateway", profile=None))
+    with pytest.raises(RuntimeError, match="^target port is already listening: 8888$"):
+        run_recipe._command_start(harness.args())
 
-
-def test_start_safe_moves_the_boundary_with_the_configured_gateway_port(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path)
-
-    run_recipe._command_start_safe(
-        harness.args("gateway", port=18321, safe_gateway_port=18321)
-    )
-
-    snapshots = [event for event in harness.events if event[0] == "snapshot"]
-    assert snapshots == [("snapshot", 18321, (18321,))] * 2
-    assert harness.events[1][3] == {"gateway_port": 18321}
-
-
-def test_start_safe_refuses_a_port_that_is_already_listening(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path, listening={8888: True})
-
-    with pytest.raises(
-        RuntimeError, match="^safe service port is already listening: 8888$"
-    ):
-        run_recipe._command_start_safe(harness.args())
-
-    assert _event_names(harness) == ["snapshot"]
+    assert _event_names(harness) == ["probe"]
 
 
 @pytest.mark.parametrize(
     "stop_error", [None, RuntimeError("refused"), TimeoutError("slow")]
 )
-def test_start_safe_stops_the_service_when_readiness_fails(
+def test_start_stops_the_target_when_it_never_serves(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stop_error: Exception | None
 ) -> None:
-    harness = _SafeHarness(
+    harness = _Harness(
         monkeypatch,
         tmp_path,
         wait_error=TimeoutError("ports did not open"),
@@ -325,61 +297,36 @@ def test_start_safe_stops_the_service_when_readiness_fails(
     )
 
     with pytest.raises(TimeoutError, match="^ports did not open$"):
-        run_recipe._command_start_safe(harness.args())
+        run_recipe._command_start(harness.args())
 
-    assert _event_names(harness) == [
-        "snapshot",
-        "start",
-        "wait_open",
-        "stop",
-        "wait_exit",
-    ]
+    assert _event_names(harness) == ["probe", "start", "wait_open", "stop", "wait_exit"]
     assert harness.events[-1] == ("wait_exit", 4321, 3.0)
 
 
-def test_start_safe_stops_the_service_when_a_forbidden_port_opens(
+def test_a_target_config_without_a_usable_endpoint_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    harness = _SafeHarness(
-        monkeypatch, tmp_path, listening={}, listening_after={8888: True, 8889: True}
-    )
+    harness = _Harness(monkeypatch, tmp_path)
+    manifest = _write_target(tmp_path / "targets" / "broken", start=["{shell}"])
 
-    with pytest.raises(
-        RuntimeError, match="^forbidden port opened during safe service startup$"
-    ):
-        run_recipe._command_start_safe(harness.args())
+    with pytest.raises(ValueError, match="unknown placeholder"):
+        run_recipe._command_start(harness.args(target_config=manifest))
 
-    assert _event_names(harness)[-2:] == ["stop", "wait_exit"]
+    assert _event_names(harness) == []
 
 
-def test_start_safe_target_requires_a_domain(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path)
-
-    with pytest.raises(ValueError, match="target safe lifecycle requires --domain"):
-        run_recipe._command_start_safe(harness.args(domain=None))
-
-
-def test_stop_safe_waits_for_closed_ports_and_reports_stopped(
+def test_stop_waits_for_the_closed_port_and_reports_stopped(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path, listening={8888: False})
+    harness = _Harness(monkeypatch, tmp_path)
 
-    assert run_recipe._command_stop_safe(harness.args()) == 0
+    assert run_recipe._command_stop(harness.args()) == 0
 
-    assert _event_names(harness) == [
-        "snapshot",
-        "stop",
-        "wait_exit",
-        "wait_closed",
-        "snapshot",
-    ]
+    assert _event_names(harness) == ["stop", "wait_exit", "wait_closed", "probe"]
     assert json.loads(capsys.readouterr().out) == {
-        "component": "target",
-        "domain": "klarna",
+        "target": "demo",
         "port": 8888,
         "status": "stopped",
         "identity_path": f"{harness.state_dir}/identity.json",
@@ -387,79 +334,63 @@ def test_stop_safe_waits_for_closed_ports_and_reports_stopped(
     }
 
 
-def test_stop_safe_reports_a_refused_stop_without_waiting(
+def test_stop_reports_a_refused_stop_without_waiting(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path, stop_complete=False)
+    harness = _Harness(monkeypatch, tmp_path, stop_complete=False)
 
-    assert run_recipe._command_stop_safe(harness.args()) == 1
+    assert run_recipe._command_stop(harness.args()) == 1
 
     assert "wait_closed" not in _event_names(harness)
     assert json.loads(capsys.readouterr().out)["status"] == "refused"
 
 
-def test_stop_safe_fails_when_a_forbidden_port_is_open(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path, listening={8891: True})
-
-    with pytest.raises(
-        RuntimeError, match="^forbidden port opened during safe service stop$"
-    ):
-        run_recipe._command_stop_safe(harness.args())
-
-
 def test_main_reports_handler_errors_with_exit_two(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.delenv("MINI_AGENTS_ROOT", raising=False)
-
     status = run_recipe.main(
         [
-            "start-safe",
-            "--component",
-            "target",
-            "--domain",
-            "klarna",
+            "start",
+            "--target-config",
+            str(tmp_path / "missing" / "target.yaml"),
+            "--stage",
+            "discover",
             "--port",
             "8888",
             "--state-dir",
             str(tmp_path),
-            "--safe-gateway-port",
-            "8321",
-            "--gateway-config-name",
-            "ogx-config.yaml",
+            "--target-root",
+            str(tmp_path),
+            "--target-python",
+            "python",
         ]
     )
 
     assert status == 2
     assert capsys.readouterr().err == (
-        "error: mini-agents root is required; pass --mini-agents-root or set "
-        "MINI_AGENTS_ROOT\n"
+        f"error: target config is missing: {tmp_path / 'missing' / 'target.yaml'}\n"
     )
 
 
 @pytest.mark.parametrize(
     ("listening", "identity_status", "status"),
     [
-        ({8888: True}, "verified", "verified"),
-        ({8888: True}, "mismatch", "failed"),
-        ({}, "verified", "failed"),
+        (True, "verified", "verified"),
+        (True, "mismatch", "failed"),
+        (False, "verified", "failed"),
     ],
 )
-def test_verify_safe_requires_listening_port_and_verified_identity(
+def test_verify_requires_a_listening_port_and_a_verified_identity(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    listening: dict[int, bool],
+    listening: bool,
     identity_status: str,
     status: str,
 ) -> None:
-    harness = _SafeHarness(monkeypatch, tmp_path, listening=listening)
+    harness = _Harness(monkeypatch, tmp_path, listening=listening)
     verified: list[Any] = []
 
     def fake_verify(service: Any, **kwargs: Any) -> dict[str, str]:
@@ -470,7 +401,7 @@ def test_verify_safe_requires_listening_port_and_verified_identity(
         run_recipe._SAFE_LIFECYCLE, "verify_persisted_identity", fake_verify
     )
 
-    exit_code = run_recipe._command_verify_safe(harness.args())
+    exit_code = run_recipe._command_verify(harness.args())
 
     assert exit_code == (0 if status == "verified" else 1)
     assert verified == [
@@ -483,20 +414,19 @@ def test_verify_safe_requires_listening_port_and_verified_identity(
         )
     ]
     assert json.loads(capsys.readouterr().out) == {
-        "component": "target",
-        "domain": "klarna",
+        "target": "demo",
         "port": 8888,
-        "listening": listening.get(8888) is True,
+        "listening": listening,
         "identity_status": identity_status,
         "status": status,
-        "observed_ports": {str(port): up for port, up in listening.items()},
+        "observed_ports": {"8888": listening},
     }
 
 
 @pytest.mark.parametrize(
-    "command", ["start", "reset", "verify", "dirty", "status", "stop"]
+    "command", ["start-safe", "verify-safe", "stop-safe", "reset", "dirty", "status"]
 )
-def test_the_legacy_stack_commands_are_rejected(
+def test_the_retired_commands_are_rejected(
     command: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
@@ -506,7 +436,7 @@ def test_the_legacy_stack_commands_are_rejected(
     assert f"invalid choice: '{command}'" in capsys.readouterr().err
 
 
-def test_help_lists_only_the_safe_lifecycle_commands(
+def test_help_lists_only_the_target_lifecycle_commands(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
@@ -515,7 +445,7 @@ def test_help_lists_only_the_safe_lifecycle_commands(
     assert exit_info.value.code == 0
     commands = re.search(r"\{([^}]*)\}", capsys.readouterr().out)
     assert commands is not None
-    assert commands.group(1).split(",") == ["start-safe", "verify-safe", "stop-safe"]
+    assert commands.group(1).split(",") == ["start", "verify", "stop"]
 
 
 def test_the_legacy_stack_modules_and_names_are_gone() -> None:
@@ -525,6 +455,9 @@ def test_the_legacy_stack_modules_and_names_are_gone() -> None:
         "STATE_TOOL",
         "KLARNA_SEED",
         "DEFAULT_DIRTY",
+        "SAFE_TARGET_PORTS",
+        "UNSAFE_PORTS",
+        "TargetTopology",
         "start_stack",
         "stop_stack",
         "run_stack_cleanup",

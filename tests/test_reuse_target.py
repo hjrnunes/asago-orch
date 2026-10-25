@@ -14,27 +14,23 @@ from typing import Any
 
 import pytest
 import yaml
+from run_pipeline_support import PACKAGES, Pipeline
 from stage_doubles import FunctionStage
-from test_cli_target_mode import PACKAGES, Pipeline
 from test_execute import TARGET
 from test_execute_adapt import _author, _score
 
 import asago_orch.__main__ as cli
 from asago_orch.config import Foreach, Stage, load_config
-from asago_orch.run.target_mode_policy import recorded_target_readers, target_readers
-
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
+from asago_orch.run.reuse_policy import recorded_target_readers, target_readers
 
 OTHER = "airbnb"
 # A second use case on the source run's target.
 SIBLING = f"{TARGET}-disputes"
 STAGES = ("author", "adapt", "execute", "score")
-TWIN = ("--target-mode", "twin", "--from", "adapt", "--reuse", "src")
 
 
 class ScoredPipeline(Pipeline):
-    """The target-mode pipeline with a score stage and two more use cases.
+    """The run pipeline with a score stage and two more use cases.
 
     ``OTHER`` is a use case of its own target; ``SIBLING`` shares ``TARGET``.
     Author takes the target's runtime contract, as the shipped author does, so
@@ -294,22 +290,6 @@ def test_a_record_from_before_use_cases_reads_its_target_as_the_use_case(
         "src",
         use_case=SIBLING,
     )
-
-
-def test_a_twin_run_refuses_a_saved_run_of_another_use_case(
-    scored: ScoredPipeline,
-) -> None:
-    _refuse(
-        scored,
-        f"its use case is '{TARGET}' and this run's is '{OTHER}'",
-        *TWIN,
-    )
-
-
-def test_a_twin_run_reuses_a_saved_run_of_its_use_case(scored: ScoredPipeline) -> None:
-    assert scored.run_for(TARGET, "twin-1", *TWIN) == 0
-
-    assert scored.document("twin-1")["target_mode"] == "twin"
 
 
 def test_a_source_that_records_no_use_case_is_refused(scored: ScoredPipeline) -> None:
@@ -573,7 +553,7 @@ def _check(
     reused: tuple[str, ...] = ("discover",),
     readers: frozenset[str] = frozenset({"discover", "author", "execute"}),
 ) -> None:
-    from asago_orch.run.target_mode_policy import check_reuse_use_case
+    from asago_orch.run.reuse_policy import check_reuse_use_case
 
     check_reuse_use_case(
         run_use_case=run_use_case,

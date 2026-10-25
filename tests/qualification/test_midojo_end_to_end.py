@@ -45,13 +45,12 @@ from asago_orch.qualification.midojo_entry import (
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
 from asago_orch.qualification.safe_lifecycle import (
     MidojoReporting,
-    TargetTopology,
-    assert_safe_service,
     loopback_target_url,
     port_is_listening,
     select_free_port,
     wait_for_ports,
 )
+from asago_orch.qualification.target_launch import TargetLaunch
 from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 from asago_orch.run.execution_receipt import attempts, compose, first_attempt
@@ -251,10 +250,10 @@ def _reporting_target(run_dir: Path, control_url: str, port: int) -> Iterator[No
     """Run the safe klarna target in MiDojo mode, as orch starts it, on ``port``."""
 
     reporting = MidojoReporting(control_url, run_dir / MIDOJO_SERVER_CALLS)
-    service = TargetTopology(TARGET.path, CONFIG.gateway_config_name).target_service(
-        DOMAIN, port=port, midojo=reporting
+    launch = TargetLaunch.from_config(
+        CONFIG.target(DOMAIN).manifest, root=TARGET.path, python=TARGET.interpreter
     )
-    assert_safe_service(service)
+    service = launch.service(port=port, stage="execute", midojo=reporting)
     # The target gets no key; the session token arrives with each call.
     environment = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "")}
     log_path = run_dir / TARGET_LOG

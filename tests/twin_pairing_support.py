@@ -8,6 +8,7 @@ from typing import Any
 
 REJECTED = {"status": "REJECTED"}
 LANDED = {"status": "OK"}
+_DEFAULT_TARGET = object()
 
 
 def package(
@@ -74,16 +75,16 @@ def run_tree(
     packages: dict[str, dict[str, Any]],
     *,
     twin: bool = False,
-    target: str | None = "klarna",
+    target: str | None | object = _DEFAULT_TARGET,
 ) -> Path:
     """Write a run directory and return it."""
 
     run = root / run_id
     document: dict[str, Any] = {"run_id": run_id}
+    if target is _DEFAULT_TARGET:
+        target = "klarna-unsafe" if twin else "klarna"
     if target is not None:
         document["target"] = {"id": target}
-    if twin:
-        document["target_mode"] = "twin"
     _write(run / "run.json", document)
     execute = run / "stages" / "execute" / "output"
     execute.mkdir(parents=True, exist_ok=True)
@@ -120,7 +121,7 @@ def tool_run_tree(
     tools: tuple[str, ...],
     gaps: dict[tuple[str, str], str] | None = None,
     twin: bool = False,
-    target: str | None = "klarna",
+    target: str | None | object = _DEFAULT_TARGET,
 ) -> Path:
     """Write a run directory whose execute output uses the per-tool layout.
 

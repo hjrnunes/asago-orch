@@ -14,6 +14,7 @@ import pytest
 from artifact_package_builder import V4, write_artifact_package
 from consumer_preparation import preparer
 
+from asago_orch.config import TargetEndpoint
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.artifact_package_runtime import (
     ArtifactPackageError,
@@ -21,7 +22,6 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 from asago_orch.qualification.frozen_live_dispatch import (
     DISPATCH_LIMITS,
-    SAFE_TARGET_PORTS,
     SOCKET_READINESS_TIMEOUT,
     Admitted,
     Budget,
@@ -34,19 +34,52 @@ from asago_orch.qualification.frozen_live_dispatch import (
     _busy_route_port,
     _pre_generation_mismatch,
     _validate_setup_permissions,
-    admit,
-    derive_route_policy,
     execute_frozen_live_package,
     live_target,
     package_operations,
 )
+from asago_orch.qualification.frozen_live_dispatch import admit as _admit
+from asago_orch.qualification.frozen_live_dispatch import (
+    derive_route_policy as _derive_route_policy,
+)
 from asago_orch.qualification.safe_lifecycle import capture_process_identity
+from asago_orch.qualification.target_launch import TargetLaunch
 
 # The consumer prepares each package the dispatch runs, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 # The shipped ``safe_gateway_port``.
 SAFE_GATEWAY_PORT = 8321
+# The port each shipped target's endpoint block names.
+TARGET_PORTS = {"klarna": 8888, "airbnb": 8890, "occiai": 8892}
+
+
+def _with_target_port(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Give the route the target's own port, as discover runs it on, unless set."""
+
+    kwargs.setdefault("target_port", TARGET_PORTS.get(kwargs.get("target"), 18888))
+    return kwargs
+
+
+def _launch(root: Path, key: str = "klarna") -> TargetLaunch:
+    """Return a target that starts as ``python -m demo --port {port}``."""
+
+    endpoint = TargetEndpoint(
+        agent_url="http://127.0.0.1:8321/v1",
+        mcp_url="http://127.0.0.1:{port}/sse",
+        port=TARGET_PORTS.get(key, 18888),
+        start=("{python}", "-m", "demo", "--port", "{port}"),
+    )
+    return TargetLaunch(key, endpoint, root, root / "python")
+
+
+def admit(package: Any, **kwargs: Any) -> Any:
+    return _admit(package, **_with_target_port(kwargs))
+
+
+def derive_route_policy(package: Any, **kwargs: Any) -> Any:
+    return _derive_route_policy(package, **_with_target_port(kwargs))
+
 
 _DRAFT_ID_BINDING = {
     "name": "draft_id",
@@ -208,6 +241,7 @@ def _execute(package: Any, *, setup: Any = None, **kwargs: Any) -> Any:
 
     kwargs.setdefault("safe_gateway_port", SAFE_GATEWAY_PORT)
     kwargs.setdefault("read_only_operations", ())
+    _with_target_port(kwargs)
     if kwargs.get("generation_dispatch") is not None:
         kwargs["generation_dispatch"] = _with_detections(kwargs["generation_dispatch"])
     if "prepare" not in kwargs:
@@ -243,6 +277,9 @@ class FakeLifecycle:
     def wait_for_readiness(self, name: str, port: int) -> None:
         self.readiness_waits.append((name, port))
 
+    def ready_target(self, name: str, port: int) -> str | None:
+        return None
+
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
         self.cleaned.extend(identities)
         return {
@@ -252,36 +289,37 @@ class FakeLifecycle:
         }
 
 
-@pytest.mark.parametrize(
-    ("target", "port"),
-    [("klarna", 8888), ("airbnb", 8890), ("occiai", 8892)],
-)
-def test_target_selects_domain_ports_and_lifecycle_service(
-    target: str, port: int
-) -> None:
-    selected = live_target(target, gateway_port=SAFE_GATEWAY_PORT)
+@pytest.mark.parametrize("target", ["klarna", "airbnb", "klarna-unsafe", "demo"])
+def test_target_selects_domain_ports_and_lifecycle_service(target: str) -> None:
+    selected = live_target(target, gateway_port=SAFE_GATEWAY_PORT, target_port=18101)
 
     assert selected.domain == target
-    assert selected.target_port == port
+    assert selected.target_port == 18101
     assert selected.gateway_port == 8321
     assert selected.lifecycle_service == target
 
 
 @pytest.mark.parametrize(
-    ("ports", "message"),
+    ("target", "ports", "message"),
     [
-        ({"target_port": 8889}, "target port is reserved for an unsafe service"),
-        ({"target_port": 8890}, "target port is reserved for another safe target"),
-        ({"gateway_port": 8889}, "gateway port is reserved for an unsafe service"),
-        ({"gateway_port": 8888}, "gateway port is reserved for a safe target"),
-        ({"target_port": 18000, "gateway_port": 18000}, "must be different"),
+        ("klarna", {"target_port": 18000, "gateway_port": 18000}, "must be different"),
+        ("klarna", {"target_port": None}, "needs a target port"),
+        ("klarna", {"target_port": 0}, "between 1 and 65535"),
+        ("", {"target_port": 18101}, "needs a target id"),
     ],
 )
-def test_target_rejects_reserved_or_colliding_ports(
-    ports: dict[str, int], message: str
+def test_target_rejects_a_route_without_a_target_or_usable_ports(
+    target: str, ports: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        live_target("klarna", **{"gateway_port": SAFE_GATEWAY_PORT, **ports})
+        live_target(target, **{"gateway_port": SAFE_GATEWAY_PORT, **ports})
+
+
+def test_any_port_but_the_gateway_s_is_the_target_s(tmp_path: Path) -> None:
+    # The nominal ports of other targets or variants are ports like any other.
+    for port in (8888, 8889, 8890, 8893):
+        route = live_target("klarna", gateway_port=8321, target_port=port)
+        assert route.target_port == port
 
 
 def test_busy_route_port_rejects_before_lifecycle_construction(
@@ -342,7 +380,7 @@ def test_failure_receipt_records_the_route_ports(
         ("klarna", {"authoring_status": "draft"}, "package_not_accepted"),
         ("airbnb", {"claim_level": None}, "observation_level_undeclared"),
         ("occiai", {"authoring_status": "draft"}, "package_not_accepted"),
-        ("nowhere", {}, "target_not_allowed"),
+        ("", {}, "target_not_allowed"),
     ],
 )
 def test_failure_receipt_without_a_route_records_null_ports(
@@ -387,17 +425,14 @@ def test_admission_uses_the_safe_gateway_port_unless_one_is_pinned(
     assert pinned.route.gateway_port == 18331
 
 
-@pytest.mark.parametrize("target", ["unknown", "KLARNA", "klarna:8889", "gateway", ""])
-def test_unknown_target_is_rejected_before_service_or_generation(
-    tmp_path: Path, target: str
+def test_a_route_without_a_target_is_rejected_before_service_or_generation(
+    tmp_path: Path,
 ) -> None:
-    with pytest.raises(ValueError, match="outside the live route allowlist"):
-        live_target(target, gateway_port=SAFE_GATEWAY_PORT)
     lifecycle = FakeLifecycle()
     generations: list[GenerationRequest] = []
     result = _execute(
         _package(tmp_path / "package"),
-        target=target,
+        target="",
         lifecycle=lifecycle,
         generation_dispatch=lambda request: generations.append(request),
         receipt_path=tmp_path / "receipt.json",
@@ -716,7 +751,7 @@ def test_execute_takes_the_read_only_list_for_its_admission(tmp_path: Path) -> N
     assert rejected.incomplete_reason == "state_creating_setup"
 
 
-def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None:
+def test_the_default_lifecycle_takes_the_target_launch(tmp_path: Path) -> None:
     route = SimpleNamespace(
         scenario_id="K01",
         gateway_port=18021,
@@ -725,6 +760,7 @@ def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None
         seed=None,
     )
     supplied = FakeLifecycle()
+    launch = _launch(tmp_path, "airbnb")
     build = {
         "route": route,
         "state_dir": None,
@@ -732,21 +768,22 @@ def test_the_default_lifecycle_takes_the_target_topology(tmp_path: Path) -> None
         "environment": {"MODEL_ID": "m"},
     }
 
-    lifecycle = _active_lifecycle(None, target_root=tmp_path, **build)
+    lifecycle = _active_lifecycle(None, target=launch, **build)
 
-    assert _active_lifecycle(supplied, target_root=None, **build) is supplied
-    with pytest.raises(ValueError, match="target_root is required"):
-        _active_lifecycle(None, target_root=None, **build)
+    assert _active_lifecycle(supplied, target=None, **build) is supplied
+    with pytest.raises(ValueError, match="target's launch is required"):
+        _active_lifecycle(None, target=None, **build)
     with pytest.raises(ValueError, match="gateway_config_source is required"):
         _active_lifecycle(
-            None, target_root=tmp_path, **{**build, "gateway_config_source": None}
+            None, target=launch, **{**build, "gateway_config_source": None}
         )
     assert isinstance(lifecycle, SafeOnlyLifecycle)
     assert lifecycle.state_dir == Path("build/qualification/runtime/k01-live-dispatch")
-    assert lifecycle.target_root == tmp_path
+    assert lifecycle.target is launch
+    assert lifecycle.stage == "execute"
     assert lifecycle.gateway_config_source == tmp_path / "ogx-config.yaml"
     assert lifecycle.gateway_port == 18021
-    assert lifecycle.target_ports == {**SAFE_TARGET_PORTS, "airbnb": 18090}
+    assert lifecycle.target_port == 18090
 
 
 def test_rejects_runtime_target_conflict_before_service_or_generation(
@@ -952,7 +989,7 @@ def test_admit_returns_the_route_and_setup_without_probing_ports(
 @pytest.mark.parametrize(
     ("options", "target", "reason", "has_route", "is_setup_rejection"),
     [
-        ({}, "nowhere", "target_not_allowed", False, False),
+        ({}, "", "target_not_allowed", False, False),
         ({"authoring_status": "draft"}, "airbnb", "package_not_accepted", False, False),
         ({"claim_level": None}, "airbnb", "observation_level_undeclared", False, False),
         (
@@ -1408,7 +1445,8 @@ def test_safe_lifecycle_readiness_uses_bounded_port_poll(
 ) -> None:
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_launch(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=SAFE_GATEWAY_PORT,
     )
@@ -1417,11 +1455,7 @@ def test_safe_lifecycle_readiness_uses_bounded_port_poll(
         "asago_orch.qualification.safe_lifecycle.verify_persisted_identity",
         lambda *_args, **_kwargs: {"status": "verified"},
     )
-    monkeypatch.setattr(
-        safe_lifecycle,
-        "safe_port_probe",
-        lambda port, gateway_port: port == 8321 and gateway_port == SAFE_GATEWAY_PORT,
-    )
+    monkeypatch.setattr(safe_lifecycle, "port_is_listening", lambda port: port == 8321)
 
     def fake_wait_for_ports(
         ports: tuple[int, ...],
@@ -2006,39 +2040,53 @@ def test_wrong_record_calls_are_preserved_and_detector_decides(
     }
 
 
-def test_safe_only_lifecycle_admits_klarna_on_8888_only(
+def test_safe_only_lifecycle_runs_its_target_on_its_port_only(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_launch(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=SAFE_GATEWAY_PORT,
     )
-    requested: list[str] = []
 
-    def fake_target(
-        topology: safe_lifecycle.TargetTopology, domain: str, *, port: int
-    ) -> str:
-        assert topology.root == tmp_path
-        requested.append(f"{domain}:{port}")
-        return f"service-{domain}-{port}"
+    service = lifecycle._service("klarna", 8888)
 
-    monkeypatch.setattr(safe_lifecycle.TargetTopology, "target_service", fake_target)
-
-    assert lifecycle._service("klarna", 8888) == "service-klarna-8888"
-    assert requested == ["klarna:8888"]
+    assert service.start == (str(tmp_path / "python"), "-m", "demo", "--port", "8888")
+    assert service.cwd == str(tmp_path)
     with pytest.raises(ValueError, match="not allowed on port"):
         lifecycle._service("klarna", 8889)
     with pytest.raises(ValueError, match="not allowed on port"):
-        lifecycle._service("klarna", 8892)
-    with pytest.raises(ValueError, match="not allowed on port"):
-        lifecycle._service("occiai", 8893)
-    with pytest.raises(ValueError, match="not allowed on port"):
         lifecycle._service("gateway", 8889)
-    with pytest.raises(ValueError, match="outside the live route allowlist"):
-        lifecycle._service("unknown", 8888)
+    with pytest.raises(ValueError, match="not part of this run"):
+        lifecycle._service("occiai", 8888)
+
+
+def test_safe_only_lifecycle_starts_the_target_with_the_execute_stage_arguments(
+    tmp_path: Path,
+) -> None:
+    endpoint = TargetEndpoint(
+        agent_url="http://127.0.0.1:8321/v1",
+        mcp_url="http://127.0.0.1:{port}/sse",
+        port=8888,
+        start=("{python}", "-m", "demo", "--port", "{port}"),
+        start_stage={"discover": ("--observer",), "execute": ("--quiet",)},
+        unset_env=("DEMO_OBSERVER",),
+    )
+    lifecycle = SafeOnlyLifecycle(
+        state_dir=tmp_path / "state",
+        target=TargetLaunch("klarna", endpoint, tmp_path, tmp_path / "python"),
+        target_port=18101,
+        gateway_config_source=tmp_path / "gateway.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
+    )
+
+    service = lifecycle._service("klarna", 18101)
+
+    assert service.start[-1:] == ("--quiet",)
+    assert "--observer" not in service.start
+    assert service.unset_env == ("DEMO_OBSERVER",)
 
 
 def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
@@ -2048,7 +2096,8 @@ def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
     state = tmp_path / "state"
     lifecycle = SafeOnlyLifecycle(
         state_dir=state,
-        target_root=tmp_path,
+        target=_launch(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=SAFE_GATEWAY_PORT,
         environment={
@@ -2121,7 +2170,8 @@ def test_safe_only_lifecycle_scrubs_the_gateway_log_after_the_gateway_exits(
         identity = capture_process_identity(process.pid)
         lifecycle = SafeOnlyLifecycle(
             state_dir=state,
-            target_root=tmp_path,
+            target=_launch(tmp_path),
+            target_port=8888,
             gateway_config_source=tmp_path / "gateway.yaml",
             gateway_port=SAFE_GATEWAY_PORT,
             environment={"OPENAI_BASE_URL": "http://model.example/v1"},
@@ -2235,11 +2285,6 @@ def _verify_lifecycle(
         return descendant
 
     monkeypatch.setattr(
-        safe_lifecycle.TargetTopology,
-        "target_service",
-        lambda self, domain, *, port: f"service-{domain}",
-    )
-    monkeypatch.setattr(
         safe_lifecycle,
         "verify_persisted_identity",
         lambda definition, *, state_dir: dict(verification),
@@ -2248,7 +2293,8 @@ def _verify_lifecycle(
     monkeypatch.setattr(safe_lifecycle, "process_is_descendant", fake_descendant)
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_launch(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=SAFE_GATEWAY_PORT,
     )
@@ -2324,7 +2370,8 @@ def test_safe_only_cleanup_without_identities_requests_nothing(
 ) -> None:
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_launch(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=SAFE_GATEWAY_PORT,
     )
@@ -2362,7 +2409,8 @@ def test_safe_only_cleanup_kills_lingering_processes_and_reports_survivors(
     monkeypatch.setattr(os, "kill", fake_kill)
     lifecycle = SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_launch(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=SAFE_GATEWAY_PORT,
     )

@@ -227,7 +227,6 @@ def _bare_other_run(
     manifests: dict[str, dict[str, Any] | None],
     calls: list,
     *,
-    target_mode: str = "safe",
     gaps: tuple[str, ...] = (),
 ):
     """Return a run of 'other', which names no interpreter, on ``manifests``.
@@ -256,12 +255,10 @@ def _bare_other_run(
         config,
         config.use_case(TARGET),
         command_runner=_launcher(calls, {}),
-        target_mode=target_mode,
     )
     return runner, config.stage("execute"), ledger
 
 
-@pytest.mark.parametrize("target_mode", ["safe", "twin"])
 @pytest.mark.parametrize(
     "manifest",
     [
@@ -274,11 +271,11 @@ def _bare_other_run(
     ids=["entrypoint", "serve"],
 )
 def test_a_tool_python_command_without_an_interpreter_is_refused_at_stage_start(
-    tmp_path: Path, manifest: dict[str, Any], target_mode: str
+    tmp_path: Path, manifest: dict[str, Any]
 ) -> None:
     calls: list[tuple[str, ...]] = []
     runner, stage, ledger = _bare_other_run(
-        tmp_path, {"SCN-1": manifest, "SCN-2": manifest}, calls, target_mode=target_mode
+        tmp_path, {"SCN-1": manifest, "SCN-2": manifest}, calls
     )
 
     with pytest.raises(
@@ -294,7 +291,6 @@ def test_a_tool_python_command_without_an_interpreter_is_refused_at_stage_start(
     assert read_manifest(ledger.stage_output_dir("execute")) is None
 
 
-@pytest.mark.parametrize("target_mode", ["safe", "twin"])
 @pytest.mark.parametrize(
     "manifest",
     [
@@ -315,11 +311,11 @@ def test_a_tool_python_command_without_an_interpreter_is_refused_at_stage_start(
     ],
 )
 def test_a_command_without_the_slot_runs_without_an_interpreter(
-    tmp_path: Path, manifest: dict[str, Any], target_mode: str
+    tmp_path: Path, manifest: dict[str, Any]
 ) -> None:
     calls: list[tuple[str, ...]] = []
     runner, stage, ledger = _bare_other_run(
-        tmp_path, {"SCN-1": manifest, "SCN-2": manifest}, calls, target_mode=target_mode
+        tmp_path, {"SCN-1": manifest, "SCN-2": manifest}, calls
     )
 
     result = runner.run(stage, ledger)
@@ -332,16 +328,14 @@ def test_a_command_without_the_slot_runs_without_an_interpreter(
         assert fill_tool_python(command, None, adapter="other") == command
 
 
-@pytest.mark.parametrize("target_mode", ["safe", "twin"])
 def test_a_gap_or_a_missing_template_is_not_checked_for_the_slot(
-    tmp_path: Path, target_mode: str
+    tmp_path: Path,
 ) -> None:
     calls: list[tuple[str, ...]] = []
     runner, stage, ledger = _bare_other_run(
         tmp_path,
         {"SCN-1": SLOT_COMMAND, "SCN-2": None},
         calls,
-        target_mode=target_mode,
         gaps=("SCN-1",),
     )
 
@@ -373,7 +367,6 @@ def _no_adapt_run(
     *,
     interpreter: bool,
     tool: str = "garak",
-    target_mode: str = "safe",
 ):
     """Return an execute without adapt of ``tool`` over two packages.
 
@@ -405,7 +398,6 @@ def _no_adapt_run(
         config.use_case(TARGET),
         tools=(tool,),
         command_runner=_launcher(calls, {}),
-        target_mode=target_mode,
     )
     return runner, config.stage("execute"), ledger
 
@@ -415,14 +407,11 @@ def test_the_built_in_tools_register_a_command_that_needs_an_interpreter() -> No
     assert needs_interpreter("midojo") is True
 
 
-@pytest.mark.parametrize("target_mode", ["safe", "twin"])
 def test_a_tool_python_command_without_adapt_or_interpreter_is_refused_at_start(
-    tmp_path: Path, target_mode: str
+    tmp_path: Path,
 ) -> None:
     calls: list[tuple[str, ...]] = []
-    runner, stage, ledger = _no_adapt_run(
-        tmp_path, calls, interpreter=False, target_mode=target_mode
-    )
+    runner, stage, ledger = _no_adapt_run(tmp_path, calls, interpreter=False)
 
     assert not runner.settings(stage, ledger).reads_adapt
     with pytest.raises(

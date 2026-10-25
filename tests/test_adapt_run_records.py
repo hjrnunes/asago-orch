@@ -32,9 +32,6 @@ from asago_orch.pins import sha256_file
 from asago_orch.run import RunRecord
 from asago_orch.run.adapt import make_adapt_runner
 
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
-
 SNAPSHOT_DIRECTORY = Path(__file__).parent / "snapshots" / "adapt_run_records"
 
 Case = Callable[["AdaptPipeline"], dict[str, Any]]

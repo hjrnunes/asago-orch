@@ -18,7 +18,8 @@ python_floor: ">=3.11"
 # Model profile that every stage and command falls back to when a setting or
 # flag names none.
 default_profile: gemma4-oc
-# Loopback port of the safe gateway. It must differ from every target port.
+# Loopback port of the safe gateway. A target whose endpoint.port is this
+# port does not load.
 safe_gateway_port: 8321
 # Name of the gateway configuration file in the target checkout.
 gateway_config_name: ogx-config.yaml
@@ -348,10 +349,11 @@ gold_guard:
 # targets.root) states `authorized_as` (mock or test_instance; the loader
 # refuses any other value or none), holds discovery, and is described by the
 # tools-list.json and runtime-spec.yaml beside its target.yaml. A live target
-# (kind: live) also names an `endpoint` block and its runtime contract file;
-# its id is the mini-agents domain and the key of the operator's safe-port
-# allowlist (src/asago_orch/safe_ports.py), and its declaration files are
-# byte-identical copies of the mini-agents' own (doctor compares them). A
+# (kind: live) also names an `endpoint` block, which says where it answers,
+# its port, and how orch starts, health-checks, seeds and resets it, and its
+# runtime contract file; its `declarations` block may name a directory of a
+# configured repository that holds its declaration files (the mini-agents
+# targets read the target checkout's own). A
 # declared target (kind: declared) is an agent not built yet, and an optional
 # state file (named by `state:`) holds the example records discover writes as
 # its runtime context. It is never started, and its use case plans no execute

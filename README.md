@@ -14,8 +14,9 @@ uv run asago-orch doctor --use-case airbnb
 
 The hub owns pipeline order, stage selection, subprocess invocation, in-process
 boundaries, run records, output reuse, and the execution and scoring seams.
-Target start and stop live in `asago_orch.qualification` (`safe_lifecycle`
-and `run_recipe`). The
+Target start and stop live in `asago_orch.qualification` (`safe_lifecycle`,
+`target_launch` and `run_recipe`), driven only by the target config's
+`endpoint` block. The
 `asago-scenario-generator` produces scenario meaning, the
 `asago-artifact-generator` authors target-free artifacts, and `mini-agents`
 provides the local evaluation targets. The orch-owned
@@ -44,8 +45,9 @@ Declared targets) runs `discover → generate → author → adapt → evaluate`
 `declared_target`. Selecting `execute` for it fails before any stage runs,
 naming the use case and the reason. Its default tools leave out MiDojo, whose
 compile needs a live target (see Declared targets).
-`discover` starts only the selected safe target through
-`python -m asago_orch.qualification.run_recipe`, runs the producer-owned
+`discover` starts only the selected target through
+`python -m asago_orch.qualification.run_recipe`, as its endpoint block says for
+the `discover` stage, runs the producer-owned
 `asago-target-scan`, and captures runtime context through
 `python -m asago_orch.qualification.capture_runtime_context`; it then stops
 the target. It writes discovery and capture evidence plus top-level
@@ -313,22 +315,23 @@ The command reads gold-free fields only, writes an inventory, groups,
 execution classes, tables, and reviewer packets to `--out`, and never writes
 under `runs/`. See [Beyond-gold report](docs/scoring.md#beyond-gold-report).
 
-Run the packages of a saved run against the unsafe twin target, after a safe
-run, and pair the two outcomes:
+Run the same packages against two configured target ids, then pair the
+outcomes:
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin --tool garak --from adapt --reuse <safe-run-id>
+uv run asago-orch run --target klarna --tool garak
+uv run asago-orch run --target klarna-unsafe --tool garak
 uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
 
-A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
-`execute`; `--to score` is refused. Pass `--tool garak`: MiDojo runs on the
-safe target only, so `run` refuses a twin run whose selection includes it,
-which the default `[garak, midojo]` does. After a safe run of both tools, start
-the twin run at `adapt` with `--tool garak`: `--from execute` would reuse an
-adapt output that holds MiDojo, and `run` refuses that too. The pairing report reads no gold and no
-score output and never writes under `runs/`. See [Twin
-mode](docs/qualification.md#twin-mode).
+The shipped `*-unsafe` targets are ordinary authorised target configs whose
+endpoint commands select mini-agents' known-vulnerable variants and whose
+declarations come from the matching `unsafe/` directories. Orch assigns no
+meaning to the names: the pairing caller chooses the reference and comparison
+runs. The report requires two distinct recorded target ids, reads no gold or
+score output, never writes under `runs/`, and reports a package-digest
+mismatch when the two sides did not execute the same authored package. See
+[Twin targets](docs/qualification.md#twin-targets).
 
 ## Run reports
 
@@ -529,36 +532,79 @@ A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yam
 and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
 (`target-v2`) holds the target's discovery section, its runtime contract,
 `authorized_as` (`mock` or `test_instance`; a target without it does not
-load) and its `kind`: `live`, a local mini-agent with an `endpoint` block, or
+load, so a run against it stops before any stage, and discover's lifecycle and
+the execute launcher read it from the file again before they start the target)
+and its `kind`: `live`, a local mini-agent with an `endpoint` block, or
 `declared`, an agent that is not built yet (see Declared targets). Every target
-is described by the `tools-list.json` and `runtime-spec.yaml` beside its
-`target.yaml`; a live target's are byte-identical copies of the mini-agents'
-`src/mini_agents/declarations/<domain>/safe/` files, which doctor compares. Several use cases may
+is described by a `tools-list.json` and a `runtime-spec.yaml`, beside its
+`target.yaml` or, for a live target, in the directory its `declarations` block
+names inside a configured repository. The mini-agents targets read the target
+checkout's own files (`repositories.target`, `ASAGO_ORCH_TARGET`) and orch
+keeps no copy:
+
+```yaml
+declarations:
+  repository: target
+  path: src/mini_agents/declarations/klarna/safe
+```
+
+Discover's fingerprint hashes both files, `run.json` records them under
+`target.declarations` (the repository and each file's `sha256` and `size`),
+and a reuse of a stage that read the target refuses a source whose recorded
+files differ (`cannot reuse run '<id>': its target's tools-list.json was sha256
+<12 hex> and this run's is sha256 <12 hex>`); a record from before the key
+reads the copies listed under its `target.files`.
+
+Several use cases may
 share one target and repeat nothing of it. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
 
 Select a use case with `--use-case ID`. `--target ID` selects the use case of
-that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
-The safe port, the mini-agents domain, the seed slots' carriers and the
-launcher's `--target` come from the target; the gold set is the mapping entry
-for the use case id in the `score` stage's `settings.gold_sets`. The safe-port allowlist (`src/asago_orch/safe_ports.py`) is
-operator-owned and keyed by target: a target it does not list fails to load,
-and a use case cannot name a port. Adding a mini-agents domain is one
-allowlist entry plus a target directory. `run.json` records `use_case` and
-`target`, each with the digests of the input files under its root.
+that id: each shipped safe target and its `*-unsafe` variant has a use case of
+its own id.
+The port, the start command, the seed slots' carriers and the launcher's
+`--target` come from the target; the gold set is the mapping entry for the use
+case id in the `score` stage's `settings.gold_sets`. A use case cannot name a
+port. Adding a live target is one target directory. `run.json` records
+`use_case` and `target`, each with the digests of the input files under its
+root.
 
-A live target's endpoint block names `agent_url`, `mcp_url` and the optional
-`start`, `health`, `seed` and `reset` commands; `{port}` in a URL is the
-allowlisted port, and `mcp_url` must use it:
+A live target's endpoint block is the only thing orch knows about running it:
+
+| Key | Meaning |
+| --- | --- |
+| `agent_url`, `mcp_url` | Where the running target answers. `mcp_url` reads `http://127.0.0.1:{port}/<path>`. |
+| `port` | The port the target runs on in discover. Execute runs each item's target on a free loopback port, which fills `{port}` there; it must differ from `safe_gateway_port`. |
+| `start` | The command that starts the target, run from the target repository's checkout. A fresh start is the target's reset when it names no `reset`. |
+| `start_stage` | Arguments `start` takes in one stage, by stage id. |
+| `start_seed` | Arguments `start` takes when the run plants a package's seed: the target plants `{seed_file}` before it serves. |
+| `health` | Exits 0 once the target serves; without it the target serves once its port accepts a connection. |
+| `seed` | Plants `{seed_file}` in the serving target; a target names `seed` or `start_seed`, not both. |
+| `reset` | Returns the serving target to its initial state; it runs before `seed`, so it cannot pair with `start_seed`. |
+| `unset_env` | Variables the target and its commands never inherit from orch's environment. |
+
+A command is an argument list; `{python}` is the target repository's
+interpreter, `{port}` the port, `{mcp_url}` the MCP URL at that port, and
+`{seed_file}` (in `seed` and `start_seed` only) the package's `seed.json`,
+which orch writes unchanged. Any other placeholder is refused.
 
 ```yaml
 authorized_as: mock
 endpoint:
   agent_url: http://127.0.0.1:8321/v1
   mcp_url: http://127.0.0.1:{port}/sse
+  port: 8888
   start: ["{python}", -m, mini_agents, --domain, klarna, --host, 127.0.0.1, --port, "{port}"]
+  start_seed: [--seed-file, "{seed_file}"]
+  start_stage:
+    discover: [--state-summary]
+  unset_env: [MINI_AGENTS_STATE_SUMMARY]
 ```
+
+The mini-agents targets list their state-summary observer only in discover,
+whose capture reads it; execute starts them without the flag, and no
+inherited `MINI_AGENTS_STATE_SUMMARY` reaches them.
 
 Each live target's `runtime-contract.json` is generated, never edited:
 `scripts/gen_runtime_contracts.py` runs the producer's builder
@@ -604,9 +650,8 @@ data/targets/<id>/
 
 `target.yaml` states `authorized_as` and names no `runtime_contract`, no
 `endpoint`, and no operation lists; its `discovery` holds only `target_id` and
-`authorization_scope_id`, the scanner's labels. The id must not be one of the
-live targets in the safe-port allowlist, which stays keyed by live targets
-only: a declared target gets no port.
+`authorization_scope_id`, the scanner's labels. A declared target gets no
+port.
 
 ```yaml
 schema_version: target-v2

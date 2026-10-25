@@ -569,7 +569,7 @@
     },
     "service_revisions": {
       "downstream": "orch",
-      "mini_agents": "target"
+      "target": "target"
     },
     "setup_capture_ledger": {
       "category": "setup_capture",
