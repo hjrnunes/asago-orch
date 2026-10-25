@@ -1,7 +1,7 @@
 """A second use case on a shipped target plans every stage through execute.
 
-The use case names its target; the safe port, the mini-agents domain, the
-seed slots' carriers and the launcher's ``--target`` come from that target,
+The use case names its target; the target config, its port, the seed slots'
+carriers and the launcher's ``--target`` come from that target,
 so a second use case on klarna plans exactly as klarna does, apart from its own
 inputs. The tests plan offline with the shipped stage list and targets; only
 the use-case root and the repositories are moved into ``tmp_path``.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 from pathlib import Path
 
 import pytest
@@ -42,9 +43,12 @@ def _config(tmp_path: Path) -> Path:
     document["targets"] = {"root": str(REPO_ROOT / "data" / "targets")}
     document["use_cases"] = {"root": "data/use-cases"}
     data = tmp_path / "data"
-    shipped = load_config(SHIPPED, overrides={})
+    shipped = load_config(SHIPPED)
     for key in ("klarna", "airbnb"):
         use_case = shipped.use_case(key)
+        declarations = use_case.target.declaration.tools_list.parent
+        relative = declarations.relative_to(shipped.repository("target").path.resolve())
+        shutil.copytree(declarations, tmp_path / "repositories" / "target" / relative)
         contents = {
             name: path.read_text("utf-8") for name, path in use_case.inputs.items()
         }
@@ -103,7 +107,9 @@ def test_a_second_use_case_plans_through_execute_against_its_target(
     commands = _plan(config, use_case, capsys)
 
     discover = commands["discover"]
-    assert _value(discover, "--domain") == target
+    assert _value(discover, "--target-config") == str(
+        REPO_ROOT / "data" / "targets" / target / "target.yaml"
+    )
     assert _value(discover, "--port") == port
     assert _value(discover, "--server-url") == f"http://127.0.0.1:{port}/sse"
     assert _value(discover, "--query-text-file") == str(
@@ -177,8 +183,10 @@ def test_a_run_record_names_the_use_case_and_its_target(config: Path, capsys) ->
     assert set(document["target"]["files"]) == {
         "klarna/target.yaml",
         "klarna/runtime-contract.json",
-        "klarna/tools-list.json",
-        "klarna/runtime-spec.yaml",
+    }
+    assert set(document["target"]["declarations"]["files"]) == {
+        "tools-list.json",
+        "runtime-spec.yaml",
     }
 
 

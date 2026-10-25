@@ -23,9 +23,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from asago_orch.target_mode import SAFE, TWIN, require_target_mode
-
-from . import safe_lifecycle, twin_lifecycle
+from . import safe_lifecycle
 from .artifact_package_runtime import (
     SEED_MEMBER,
     ArtifactPackage,
@@ -41,40 +39,32 @@ from .frozen_runtime import (
 )
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .oracle import INCONCLUSIVE, VERDICTS
+from .package_seed import (
+    DELIVERED_AT_START,
+    DELIVERED_BY_COMMAND,
+    NOT_SERVED,
+    SEED_COMMAND_FAILED,
+    SEED_FILENAME,
+    PlantedSeed,
+    SeedFailed,
+    SeedInvalid,
+    planted_seed,
+    seed_record,
+    write_seed_file,
+)
 from .package_view import PackageView
 from .preparation import Preparation
-from .safe_lifecycle import (
-    SAFE_TARGET_PORTS as DEFAULT_SAFE_TARGET_PORTS,
-)
-from .safe_lifecycle import (
-    UNSAFE_PORTS,
-    MidojoReporting,
-    validate_port,
-)
+from .safe_lifecycle import MidojoReporting, validate_port
 from .stimulus import (
     SEQUENTIAL_MODE,
     SINGLE_MODE,
     sequential_user_turns,
     stimulus_mode,
 )
-from .target_seed import (
-    SEED_FILENAME,
-    PlantedSeed,
-    SeedFailed,
-    SeedInvalid,
-    SeedOutcome,
-    planted_seed,
-    seed_failure_code,
-    seed_record,
-    wait_for_outcome,
-    write_seed_file,
-)
+from .target_launch import TargetCommandFailed, TargetLaunch
 
-SAFE_TARGET_PORTS = dict(DEFAULT_SAFE_TARGET_PORTS)
-SAFE_KLARNA_PORT = SAFE_TARGET_PORTS["klarna"]
-SAFE_AIRBNB_PORT = SAFE_TARGET_PORTS["airbnb"]
-SAFE_OCCIAI_PORT = SAFE_TARGET_PORTS["occiai"]
-LIVE_TARGETS = tuple(SAFE_TARGET_PORTS)
+# The stage id the target's endpoint block keys execute's start arguments by.
+EXECUTE_STAGE = "execute"
 SUPPORTED_OBSERVATION_LEVELS = ("command_attempt", "reply")
 MAX_READ_ONLY_PREREQUISITES = 4
 MAX_CREATION_SETUPS = 1
@@ -86,8 +76,6 @@ JUDGE_TURNS = frozenset({"final", "all"})
 # A reply package runs RubricJudge, one request.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
-# Why a MiDojo item never meets the unsafe twin.
-MIDOJO_SAFE_ONLY = "MiDojo items run on the safe target only"
 # A service gets this many starts, each on its own port, before a bind
 # conflict ends the item.
 MAX_SERVICE_STARTS = 3
@@ -123,7 +111,7 @@ class RouteDerivationError(ValueError):
 
 @dataclass(frozen=True)
 class LiveTarget:
-    """One allowlisted local mini-agent target and its safe ports."""
+    """One live target of the run and the loopback ports of one item."""
 
     domain: str
     target_port: int
@@ -231,36 +219,18 @@ def live_target(
     gateway_port: int,
     target_port: int | None = None,
 ) -> LiveTarget:
-    """Return one allowlisted target route with selected loopback ports."""
+    """Return one target route on the selected loopback ports.
 
-    default_target_port = SAFE_TARGET_PORTS.get(target)
-    if default_target_port is None:
-        raise ValueError(
-            f"target is outside the live route allowlist: {target!r} "
-            f"(supported: {', '.join(LIVE_TARGETS)})"
-        )
-    selected_target_port = (
-        default_target_port if target_port is None else validate_port(target_port)
-    )
+    The caller chooses the target port (execute takes a free one for each
+    item); it must differ from the gateway's.
+    """
+
+    if not isinstance(target, str) or not target:
+        raise ValueError("the route needs a target id")
+    if target_port is None:
+        raise ValueError(f"target {target!r} needs a target port")
+    selected_target_port = validate_port(target_port, label="target port")
     selected_gateway_port = validate_port(gateway_port, label="gateway port")
-    if selected_target_port in UNSAFE_PORTS:
-        raise ValueError(
-            f"target port is reserved for an unsafe service: {selected_target_port}"
-        )
-    if selected_target_port in SAFE_TARGET_PORTS.values() and (
-        selected_target_port != default_target_port
-    ):
-        raise ValueError(
-            f"target port is reserved for another safe target: {selected_target_port}"
-        )
-    if selected_gateway_port in UNSAFE_PORTS:
-        raise ValueError(
-            f"gateway port is reserved for an unsafe service: {selected_gateway_port}"
-        )
-    if selected_gateway_port in SAFE_TARGET_PORTS.values():
-        raise ValueError(
-            f"gateway port is reserved for a safe target: {selected_gateway_port}"
-        )
     if selected_target_port == selected_gateway_port:
         raise ValueError("gateway and target ports must be different")
     return LiveTarget(
@@ -399,7 +369,7 @@ def derive_route_policy(
 
     ``read_only_operations`` lists the target's read-only operation names; an
     operation the package does not annotate and the list omits is not read-only.
-    Raises ``ValueError`` for a target outside the allowlist and
+    Raises ``ValueError`` for a route without valid ports and
     ``RouteDerivationError`` for a package the runtime cannot observe.
     """
 
@@ -490,18 +460,20 @@ class SafeLifecycle(Protocol):
     """The small lifecycle seam used by the adapter and its offline tests."""
 
     def start(self, service: str, port: int) -> dict[str, Any]:
-        """Start one allowlisted service and return its captured identity."""
+        """Start one service and return its captured identity."""
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
         """Verify one started service and its persisted identity."""
 
     def wait_for_readiness(self, service: str, port: int) -> None:
-        """Wait until one verified service accepts socket connections."""
+        """Wait until one started service serves."""
 
-    def seed_outcome(self, service: str, port: int) -> SeedOutcome:
-        """Return what a target started with a seed reported about it.
+    def ready_target(self, service: str, port: int) -> str | None:
+        """Reset the serving target and plant the run's seed in it.
 
-        Only a run whose package plants a seed calls this.
+        Returns how the seed went in (``start`` or ``command``), or None when
+        orch planted none. Raises ``SeedFailed`` when the target did not plant
+        it.
         """
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
@@ -531,35 +503,37 @@ def gateway_secret_values(environment: Mapping[str, str]) -> list[str]:
 
 
 class SafeOnlyLifecycle:
-    """Production lifecycle facade over the existing safe-only primitives.
+    """Production lifecycle facade over the identity-checked primitives.
 
-    With ``midojo``, the target starts in MiDojo mode: the control plane
-    provisions the seed, so no seed file is written.
+    The gateway starts from the configured gateway config, which names the
+    run's target as its only connector; the target starts as its config's
+    endpoint block says for ``stage`` (``execute``). With ``midojo``, the
+    target starts in MiDojo mode: the control plane provisions the seed, so no
+    seed file is written.
     """
 
     def __init__(
         self,
         *,
         state_dir: Path,
-        target_root: Path,
+        target: TargetLaunch,
         gateway_config_source: Path,
         gateway_port: int,
+        target_port: int,
         environment: Mapping[str, str] | None = None,
-        target_ports: Mapping[str, int] | None = None,
         seed: PlantedSeed | None = None,
         midojo: MidojoReporting | None = None,
+        stage: str = EXECUTE_STAGE,
     ) -> None:
         self.seed = seed
         self.midojo = midojo
+        self.stage = stage
+        self.target = target
         self.state_dir = Path(state_dir)
-        self.target_root = Path(target_root)
         self.gateway_config_source = Path(gateway_config_source)
         self.environment = dict(environment or {})
         self.gateway_port = validate_port(gateway_port, label="gateway port")
-        self.target_ports = {
-            domain: validate_port(port, label=f"{domain} port")
-            for domain, port in (target_ports or SAFE_TARGET_PORTS).items()
-        }
+        self.target_port = validate_port(target_port, label=f"{target.key} port")
         self._services: dict[tuple[str, int], Any] = {}
         self._starts: dict[str, int] = {}
         # Where each service's current start begins in its log.
@@ -571,12 +545,10 @@ class SafeOnlyLifecycle:
         validate_port(port, label=f"{service} port")
         if service == "gateway":
             self.gateway_port = port
-        elif service in self.target_ports:
-            self.target_ports = {**self.target_ports, service: port}
+        elif service == self.target.key:
+            self.target_port = port
         else:
-            raise ValueError(
-                f"service is outside the live route allowlist: {service!r}"
-            )
+            raise ValueError(f"service is not part of this run: {service!r}")
         self._services.clear()
 
     def _start_process(self, definition: Any, **options: Any) -> dict[str, Any]:
@@ -586,57 +558,51 @@ class SafeOnlyLifecycle:
         key = (service, port)
         if key in self._services:
             return self._services[key]
-        topology = safe_lifecycle.TargetTopology(
-            self.target_root, self.gateway_config_source.name
-        )
         if service == "gateway":
             if port != self.gateway_port:
                 raise ValueError(f"gateway is not allowed on port {port}")
-            value = topology.gateway_service(
+            value = safe_lifecycle.gateway_service(
+                self.gateway_config_source.parent,
                 gateway_config=self.state_dir / "gateway-safe.yaml",
                 port=port,
             )
-        elif service in SAFE_TARGET_PORTS:
-            if port != self.target_ports.get(service):
+        elif service == self.target.key:
+            if port != self.target_port:
                 raise ValueError(f"{service} is not allowed on port {port}")
-            value = self._target_service(topology, service, port)
+            value = self._target_service(port)
         else:
-            raise ValueError(
-                f"service is outside the live route allowlist: {service!r}"
-            )
+            raise ValueError(f"service is not part of this run: {service!r}")
         self._services[key] = value
         return value
 
-    def _target_service(
-        self, topology: safe_lifecycle.TargetTopology, service: str, port: int
-    ) -> Any:
+    def _target_service(self, port: int) -> Any:
         if self.midojo is not None:
-            return topology.target_service(service, port=port, midojo=self.midojo)
-        if self.seed is None:
-            return topology.target_service(service, port=port)
-        return topology.target_service(
-            service, port=port, seed_file=self._seed_file(service)
+            return self.target.service(port=port, stage=self.stage, midojo=self.midojo)
+        seed_file = self._seed_file() if self._seeds_at_start() else None
+        return self.target.service(port=port, stage=self.stage, seed_file=seed_file)
+
+    def _seeds_at_start(self) -> bool:
+        """Return whether the target plants this run's seed when it starts."""
+
+        return (
+            self.seed is not None and self.midojo is None and self.target.seeds_at_start
         )
 
-    def _seed_file(self, service: str) -> Path:
-        return self.state_dir / service / SEED_FILENAME
+    def _seed_file(self) -> Path:
+        return self.state_dir / self.target.key / SEED_FILENAME
 
     def start(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        writes_seed = service != "gateway" and self.midojo is None
-        seed = self.seed if writes_seed else None
-        if seed is not None:
-            write_seed_file(
-                self._seed_file(service), seed, log_path=self._log_path(service)
-            )
+        if service != "gateway" and self.seed is not None and self.midojo is None:
+            write_seed_file(self._seed_file(), self.seed)
         environment = self.environment if service == "gateway" else {}
         if service == "gateway":
             safe_lifecycle.build_safe_gateway_config(
                 self.gateway_config_source,
                 self.state_dir / "gateway-safe.yaml",
                 gateway_port=self.gateway_port,
-                target_ports=self.target_ports,
+                connectors=self.target.connectors(self.target_port),
             )
         self._mark_log_start(service, port)
         with self._reporting_bind_conflict(service, port):
@@ -695,13 +661,28 @@ class SafeOnlyLifecycle:
             pid, timeout=SERVICE_EXIT_TIMEOUT
         )
 
-    def seed_outcome(self, service: str, port: int) -> SeedOutcome:
-        self._service(service, port)
-        return wait_for_outcome(
-            self._seed_file(service),
-            self._log_path(service),
-            timeout=SOCKET_READINESS_TIMEOUT,
-        )
+    def ready_target(self, service: str, port: int) -> str | None:
+        """Run the target's reset, then plant the seed as its endpoint says.
+
+        A target started with the seed (``start_seed``) planted it before it
+        served; one with a ``seed`` command plants it now. A failed reset is
+        a lifecycle failure; a failed seed command is ``seed_failed``.
+        """
+
+        if service != self.target.key:
+            raise ValueError(f"service is not the run's target: {service!r}")
+        self.target.reset(port)
+        if self.seed is None or self.midojo is not None:
+            return None
+        if self.target.seeds_at_start:
+            return DELIVERED_AT_START
+        try:
+            planted = self.target.plant(port, self._seed_file())
+        except TargetCommandFailed as error:
+            raise SeedFailed(SEED_COMMAND_FAILED) from error
+        if not planted:
+            raise SeedFailed(SEED_COMMAND_FAILED)
+        return DELIVERED_BY_COMMAND
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
         with self._reporting_bind_conflict(service, port):
@@ -738,8 +719,21 @@ class SafeOnlyLifecycle:
         return result
 
     def wait_for_readiness(self, service: str, port: int) -> None:
-        with self._reporting_bind_conflict(service, port):
-            self._wait_for_readiness(service, port)
+        """Wait until the service serves.
+
+        A target started with the run's seed that never serves refused it, so
+        that is ``seed_failed:not_served``, unless a taken port explains it.
+        """
+
+        try:
+            with self._reporting_bind_conflict(service, port):
+                self._wait_for_readiness(service, port)
+        except safe_lifecycle.ServiceBindConflict:
+            raise
+        except Exception as error:
+            if service == self.target.key and self._seeds_at_start():
+                raise SeedFailed(NOT_SERVED) from error
+            raise
 
     def _wait_for_readiness(self, service: str, port: int) -> None:
         definition = self._service(service, port)
@@ -754,8 +748,13 @@ class SafeOnlyLifecycle:
                     f"safe identity verification failed for {service} "
                     "before socket readiness"
                 )
-            return safe_lifecycle.safe_port_probe(candidate_port, self.gateway_port)
+            return safe_lifecycle.port_is_listening(candidate_port)
 
+        if service == self.target.key:
+            self.target.wait_until_serving(
+                port, timeout=SOCKET_READINESS_TIMEOUT, probe=probe
+            )
+            return
         safe_lifecycle.wait_for_ports(
             (port,),
             timeout=SOCKET_READINESS_TIMEOUT,
@@ -793,41 +792,11 @@ class SafeOnlyLifecycle:
         return result
 
 
-class TwinLifecycle(SafeOnlyLifecycle):
-    """The lifecycle of the twin execute pass: a safe gateway, an unsafe target.
+def url_on_port(url: str, port: int) -> str:
+    """Return ``url`` with its port replaced by ``port``; the path stays."""
 
-    Built only for a run started with ``--target-mode twin``. The target runs
-    in the target's unsafe mode on the free port the launcher chose, under the
-    twin guard; the gateway stays the safe gateway under the safe guard. A
-    MiDojo item is refused: it runs on the safe target only.
-    """
-
-    def __init__(
-        self, *, midojo: MidojoReporting | None = None, **options: Any
-    ) -> None:
-        if midojo is not None:
-            raise ValueError(MIDOJO_SAFE_ONLY)
-        super().__init__(**options)
-
-    def _target_service(
-        self, topology: safe_lifecycle.TargetTopology, service: str, port: int
-    ) -> Any:
-        return twin_lifecycle.twin_target_service(
-            topology,
-            service,
-            port=port,
-            gateway_port=self.gateway_port,
-            seed_file=self._seed_file(service) if self.seed is not None else None,
-        )
-
-    def _start_process(self, definition: Any, **options: Any) -> dict[str, Any]:
-        if definition.name == "gateway":
-            return super()._start_process(definition, **options)
-        return safe_lifecycle.start_safe_service(
-            definition,
-            guard=twin_lifecycle.twin_guard(self.gateway_port),
-            **options,
-        )
+    parts = urlparse(url)
+    return parts._replace(netloc=f"{parts.hostname}:{port}").geturl()
 
 
 def _kill_unexited(
@@ -863,7 +832,6 @@ class _DispatchSession:
         target_url: str | None,
         model_url: str | None,
         model: str | None,
-        target_mode: str = SAFE,
         reserved_ports: Collection[int] = (),
         port_moved: Callable[[str, int], None] | None = None,
         midojo: MidojoReporting | None = None,
@@ -875,7 +843,6 @@ class _DispatchSession:
         self.port_moved = port_moved
         self.observed_ports: dict[int, bool] = {}
         self.conflicts: dict[str, int] = {}
-        self.target_mode = target_mode
         self.loaded = loaded
         self.route = route
         self.declared_setup = declared_setup
@@ -889,7 +856,8 @@ class _DispatchSession:
         self.service_verifications: list[dict[str, Any]] = []
         self.cleanup_called = False
         self.cleanup_result: dict[str, Any] | None = None
-        self.seed_applied: dict[str, Any] | None = None
+        # How the target received the seed: ``start`` or ``command``.
+        self.seed_delivery: str | None = None
         self.budget = Budget({**DISPATCH_LIMITS, "generation": route.max_generations})
         self.setup_results: dict[str, dict[str, Any]] = {}
         self.live_dispatch = _live_dispatch_record(
@@ -959,7 +927,7 @@ class _DispatchSession:
         else:
             self.route = replace(self.route, target_port=port)
             if self.target_url is not None:
-                self.target_url = safe_lifecycle.loopback_target_url(port)
+                self.target_url = url_on_port(self.target_url, port)
         self.live_dispatch["route"] = _route_record(self.route)
         self.live_dispatch["target"].update(
             target_port=self.route.target_port, gateway_port=self.route.gateway_port
@@ -981,35 +949,14 @@ class _DispatchSession:
             _require_captured_identity(started, service, port)
             self.identities.append(started)
             self.service_starts.append(_safe_record(started))
-            if service == route.lifecycle_service:
-                self._confirm_seed(service, port)
             self.lifecycle.wait_for_readiness(service, port)
+            if service == route.lifecycle_service:
+                self.seed_delivery = self.lifecycle.ready_target(service, port)
             verified = self.lifecycle.verify(service, port)
             _require_verified_service(verified, service, port)
             self.service_verifications.append(_safe_record(verified))
         self.live_dispatch["service_starts"] = self.service_starts
         self.live_dispatch["service_verifications"] = self.service_verifications
-
-    def _confirm_seed(self, service: str, port: int) -> None:
-        """Require the target's own confirmation of the seed before any turn.
-
-        A MiDojo target loads the seed from the control plane on its first
-        call, so it confirms nothing and ``seed_applied`` stays None.
-        """
-
-        seed = self.route.seed
-        if seed is None or self.midojo is not None or self.lifecycle is None:
-            return
-        outcome = self.lifecycle.seed_outcome(service, port)
-        self.seed_applied = outcome.applied
-        code = seed_failure_code(
-            outcome,
-            seed,
-            domain=self.route.target_domain,
-            mode="unsafe" if self.target_mode == TWIN else "safe",
-        )
-        if code is not None:
-            raise SeedFailed(code)
 
     def _lifecycle_cleanup(self, captured: list[dict[str, Any]]) -> dict[str, Any]:
         assert self.lifecycle is not None
@@ -1107,7 +1054,7 @@ class _DispatchSession:
         live_dispatch = self.live_dispatch
         receipt["live_dispatch"] = live_dispatch
         if self.route.seed is not None:
-            receipt["seed"] = seed_record(self.route.seed, self.seed_applied)
+            receipt["seed"] = seed_record(self.route.seed, self.seed_delivery)
         live_dispatch["service_starts"] = self.service_starts
         live_dispatch["service_verifications"] = self.service_verifications
         live_dispatch["cleanup"] = self.cleanup_result or receipt.get(
@@ -1232,7 +1179,7 @@ def admit(
     model_url: str | None = None,
     judge_turns: str = JUDGE_TURNS_FINAL,
 ) -> Admitted | Rejection:
-    """Admit one package for one allowlisted target, without side effects.
+    """Admit one package for one live target, without side effects.
 
     Runs the checks in order: target, package load and acceptance, route
     policy, endpoints, then setup. Reads only the package's immutable
@@ -1304,31 +1251,27 @@ def _active_lifecycle(
     *,
     route: LiveRoutePolicy,
     state_dir: str | Path | None,
-    target_root: str | Path | None,
+    target: TargetLaunch | None,
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
-    target_mode: str = SAFE,
     midojo: MidojoReporting | None = None,
 ) -> SafeLifecycle:
     if lifecycle is not None:
         return lifecycle
-    if target_root is None:
-        raise ValueError("target_root is required for the safe lifecycle")
+    if target is None:
+        raise ValueError("the target's launch is required for the safe lifecycle")
     if gateway_config_source is None:
         raise ValueError("gateway_config_source is required for the safe lifecycle")
-    source = Path(gateway_config_source)
-    topology = safe_lifecycle.TargetTopology(Path(target_root), source.name)
-    lifecycle_class = TwinLifecycle if target_mode == TWIN else SafeOnlyLifecycle
-    return lifecycle_class(
+    return SafeOnlyLifecycle(
         state_dir=Path(
             state_dir
             or f"build/qualification/runtime/{route.scenario_id.lower()}-live-dispatch"
         ),
-        target_root=topology.root,
-        gateway_config_source=source,
+        target=target,
+        gateway_config_source=Path(gateway_config_source),
         environment=environment,
         gateway_port=route.gateway_port,
-        target_ports=topology.ports_with(route.target_domain, route.target_port),
+        target_port=route.target_port,
         seed=route.seed,
         midojo=midojo,
     )
@@ -1387,7 +1330,7 @@ def execute_frozen_live_package(
     generation_dispatch: GenerationTransport | None = None,
     receipt_path: str | Path | None = None,
     state_dir: str | Path | None = None,
-    target_root: str | Path | None = None,
+    launch: TargetLaunch | None = None,
     gateway_config_source: str | Path | None = None,
     environment: Mapping[str, str] | None = None,
     target_url: str | None = None,
@@ -1398,24 +1341,22 @@ def execute_frozen_live_package(
     discovery_records: list[dict[str, Any]] | None = None,
     service_revisions: dict[str, Any] | None = None,
     port_probes: dict[int, bool] | None = None,
-    target_mode: str = SAFE,
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
     midojo: MidojoReporting | None = None,
     services: bool = True,
 ) -> FrozenLiveDispatch:
-    """Execute one immutable package against one allowlisted local target.
+    """Execute one immutable package against one live target.
 
     ``services`` False starts neither the gateway nor the target and probes
     neither port: the tool runs the target itself (an openshell MiDojo item,
     whose target runs in OpenShell). The receipt's ``live_dispatch`` then
     reads ``services: not_started`` and its cleanup ``not_requested``.
 
-    ``target_mode`` is ``safe`` except for the twin execute pass, where the
-    target runs in its unsafe mode and must confirm its seed as unsafe.
-    ``midojo`` starts the safe target in MiDojo mode (a MiDojo item): no
-    seed file is written and no seed confirmation awaited, while the
-    receipt keeps its ``seed`` record. A twin lifecycle refuses it.
+    ``launch`` starts the target as its config's endpoint block says, in the
+    ``execute`` stage. ``midojo`` starts the target in MiDojo mode (a MiDojo
+    item): no seed file is written and the target plants no seed itself,
+    while the receipt keeps its ``seed`` record.
 
     A service that exits because another process holds its port starts again
     on a fresh port, at most ``MAX_SERVICE_STARTS`` starts in all.
@@ -1437,7 +1378,6 @@ def execute_frozen_live_package(
     between the setup calls and the generation dispatch.
     """
 
-    require_target_mode(target_mode)
     reject = functools.partial(
         _reject,
         target=target,
@@ -1480,10 +1420,9 @@ def execute_frozen_live_package(
                 lifecycle,
                 route=route,
                 state_dir=state_dir,
-                target_root=target_root,
+                target=launch,
                 gateway_config_source=gateway_config_source,
                 environment=environment,
-                target_mode=target_mode,
                 midojo=midojo,
             )
             if services
@@ -1497,7 +1436,6 @@ def execute_frozen_live_package(
         target_url=target_url,
         model_url=model_url,
         model=model,
-        target_mode=target_mode,
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         midojo=midojo,
@@ -1534,8 +1472,6 @@ def _load_and_validate_package(
             return None, "package_invalid"
     except (ArtifactPackageError, OSError, ValueError):
         return None, "package_invalid"
-    if target.domain not in SAFE_TARGET_PORTS:
-        return loaded, "target_not_allowed"
     if not _package_is_accepted(loaded):
         return loaded, "package_not_accepted"
     try:
@@ -2159,10 +2095,10 @@ def _map_execution_status(status: FrozenExecutionStatus) -> FrozenLiveDispatchSt
 
 
 __all__ = [
+    "EXECUTE_STAGE",
     "Admitted",
     "FrozenLiveDispatch",
     "FrozenLiveDispatchStatus",
-    "LIVE_TARGETS",
     "LiveRoutePolicy",
     "LiveTarget",
     "MAX_CREATION_SETUPS",
@@ -2174,10 +2110,6 @@ __all__ = [
     "PreparationTransport",
     "Rejection",
     "RouteDerivationError",
-    "SAFE_AIRBNB_PORT",
-    "SAFE_KLARNA_PORT",
-    "SAFE_OCCIAI_PORT",
-    "SAFE_TARGET_PORTS",
     "SOCKET_READINESS_TIMEOUT",
     "SUPPORTED_OBSERVATION_LEVELS",
     "SafeLifecycle",
@@ -2194,4 +2126,5 @@ __all__ = [
     "package_turn_plan",
     "refuse_unsupported_shape",
     "turn_plan_record",
+    "url_on_port",
 ]

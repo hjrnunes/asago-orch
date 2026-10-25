@@ -19,9 +19,6 @@ from run_record_harness import SNAPSHOT_DIRECTORY, Pipeline, dump
 
 from asago_orch.run.interrupt import StageInterrupted
 
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
-
 Case = Callable[[Pipeline], dict[str, Any]]
 
 CASES: dict[str, Case] = {}

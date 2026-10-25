@@ -24,8 +24,7 @@ from test_boundary_launcher import (
     _ServingLifecycle,
     judge_upstream,
 )
-from test_launcher_twin import _run as _run_twin_helper
-from test_run_fresh_package_live import _BOUNDARY, _argv, _capture
+from test_run_fresh_package_live import _BOUNDARY, _argv, _capture, _run_launcher
 
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
@@ -307,12 +306,11 @@ def test_without_a_relay_the_gateway_keeps_the_profile_endpoint_and_key() -> Non
     ) == {"OPENAI_BASE_URL": "https://real.example/v1", "OPENAI_API_KEY": "real-key"}
 
 
-@pytest.mark.parametrize("mode", [(), ("--target-mode", "twin")])
-def test_a_launcher_run_in_either_mode_routes_the_gateway_through_the_relay(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: tuple[str, ...]
+def test_a_launcher_run_routes_the_gateway_through_the_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run_dir, captured = _run_twin_helper(
-        tmp_path, monkeypatch, *mode, "--max-model-requests", "9"
+    run_dir, captured = _run_launcher(
+        tmp_path, monkeypatch, "--max-model-requests", "9"
     )
 
     environment = captured[0]["environment"]

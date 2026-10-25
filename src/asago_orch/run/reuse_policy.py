@@ -1,22 +1,17 @@
-"""Which runs may use the twin target mode, and which saved runs they may reuse.
+"""Which saved runs a run may reuse.
 
-A twin run re-executes the packages of a saved run against the unsafe twin
-target. It starts at adapt or execute, reuses the earlier stages, and stops at
-execute: score never reads a twin run. A run reuses the execute output or later
-stages of a saved run only when both runs have the same target mode, so a safe
-run never inherits twin receipts and a twin run never inherits safe ones.
-
-A run also reuses a stage that read the target only from a run whose target
-was of the same kind: a declared target's discover profiles its declared
-files and a live target's scans the running agent, so neither output stands in
-for the other, even under one target id. A run reuses nothing of a run whose
-target was of a kind orch does not know.
+A run reuses a stage that read the target only from a run of the same use
+case and target, and only from a run whose target was of the same kind: a
+declared target's discover profiles its declared files and a live target's
+scans the running agent, so neither output stands in for the other, even
+under one target id. A run reuses nothing of a run whose target was of a
+kind orch does not know.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +30,6 @@ from asago_orch.run.record import (
     RunRecordError,
     read_run,
 )
-from asago_orch.target_mode import TWIN
 
 _ADAPT = "adapt"
 _EXECUTE = "execute"
@@ -44,104 +38,6 @@ _EXECUTE = "execute"
 # target's files (the use case's ``used_files()`` include them).
 TARGET_STAGES = frozenset({"discover", _EXECUTE, "score"})
 _MANIFEST = "target.yaml"
-
-
-def _starts(first: str) -> str:
-    return first + (f" or {_EXECUTE}" if first != _EXECUTE else "")
-
-
-def _check_start(stage_ids: Sequence[str], from_stage: str | None, first: str) -> None:
-    if from_stage is None:
-        raise ConfigError(
-            f"--target-mode {TWIN} requires --from {first}"
-            + (f" or --from {_EXECUTE}" if first != _EXECUTE else "")
-            + " with --reuse"
-        )
-    if from_stage not in stage_ids or not (
-        stage_ids.index(first)
-        <= stage_ids.index(from_stage)
-        <= stage_ids.index(_EXECUTE)
-    ):
-        raise ConfigError(
-            f"--target-mode {TWIN} cannot start at '{from_stage}'; "
-            f"start at {_starts(first)}"
-        )
-
-
-def _check_end(stage_ids: Sequence[str], to_stage: str | None) -> str:
-    if to_stage is None:
-        return _EXECUTE
-    if to_stage in stage_ids and stage_ids.index(to_stage) > stage_ids.index(_EXECUTE):
-        raise ConfigError(
-            f"--target-mode {TWIN} stops at {_EXECUTE}; --to {to_stage} is refused"
-        )
-    return to_stage
-
-
-def check_twin_range(
-    stage_ids: Sequence[str],
-    from_stage: str | None,
-    to_stage: str | None,
-    reuse: str | None,
-) -> str:
-    """Return the last stage of a twin run, or raise when the range is refused."""
-
-    if _EXECUTE not in stage_ids:
-        raise ConfigError("--target-mode twin needs the execute stage")
-    _check_start(stage_ids, from_stage, _ADAPT if _ADAPT in stage_ids else _EXECUTE)
-    if not reuse:
-        raise ConfigError(
-            f"--target-mode {TWIN} requires --reuse: "
-            "it runs the packages of a saved run"
-        )
-    return _check_end(stage_ids, to_stage)
-
-
-def _named(tools: Sequence[str]) -> str:
-    return ", ".join(tools) + (" runs" if len(tools) == 1 else " run")
-
-
-def _flags(tools: Sequence[str]) -> str:
-    if not tools:
-        return "no configured tool runs on the twin target"
-    return " ".join(f"--tool {tool}" for tool in tools)
-
-
-def check_twin_tools(
-    selected: Sequence[str],
-    *,
-    safe_target_only: Callable[[str], bool],
-    twin_tools: Sequence[str],
-    reused_adapt_tools: Sequence[str] | None = None,
-    source_id: str | None = None,
-) -> None:
-    """Raise when a twin run would execute a tool that runs on the safe target only.
-
-    ``safe_target_only`` reads the trait each tool's entry registers;
-    ``twin_tools`` are the configured tools that can run on the twin target.
-    ``reused_adapt_tools`` are the tools the reused adapt record names, None
-    when the run does not reuse adapt or the record is unreadable. Execute
-    runs every tool that record names and refuses a narrower selection, so a
-    record naming a safe-target-only tool is refused first: the twin run has to
-    redo adapt for the narrower selection.
-    """
-
-    if reused_adapt_tools is not None:
-        blocked = [tool for tool in reused_adapt_tools if safe_target_only(tool)]
-        if blocked:
-            raise ConfigError(
-                f"--target-mode {TWIN} cannot reuse the adapt output of run "
-                f"'{source_id}': it compiled for {', '.join(blocked)}, which "
-                f"{'runs' if len(blocked) == 1 else 'run'} on the safe target "
-                f"only; start at {_ADAPT} with {_flags(twin_tools)}"
-            )
-    blocked = [tool for tool in selected if safe_target_only(tool)]
-    if blocked:
-        raise ConfigError(
-            f"--target-mode {TWIN} cannot run {', '.join(blocked)}: "
-            f"{'it runs' if len(blocked) == 1 else 'they run'} on the safe target "
-            f"only; pass {_flags(twin_tools)}"
-        )
 
 
 def recorded_adapt_tools(source_root: Path) -> tuple[str, ...] | None:
@@ -436,6 +332,42 @@ def check_reuse_declared_state(
     )
 
 
+def check_reuse_declarations(
+    *,
+    run_digests: Mapping[str, str] | None,
+    source_digests: Mapping[str, str] | None,
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
+) -> None:
+    """Raise when a copied reader was made from other declaration files.
+
+    A target's ``tools-list.json`` and ``runtime-spec.yaml`` say what discover
+    scans and which tools carry seed slots, so a stage that read the target is
+    reused only when each file the source recorded has this run's digest. A
+    source that recorded none is not checked. ``reused`` and ``readers`` are
+    as for :func:`check_reuse_use_case`.
+    """
+
+    if source_id is None or run_digests is None or source_digests is None:
+        return
+    copied = [stage for stage in reused if stage in readers]
+    if not copied:
+        return
+    for name in sorted(source_digests.keys() | run_digests.keys()):
+        then, now = source_digests.get(name), run_digests.get(name)
+        if then != now:
+            raise ConfigError(
+                f"cannot reuse run '{source_id}': its target's {name} was "
+                f"{_digest(then)} and this run's is {_digest(now)}; its {copied[0]} "
+                "output was made from the other declaration"
+            )
+
+
+def _digest(value: str | None) -> str:
+    return "missing" if value is None else f"sha256 {value[:12]}"
+
+
 def _presence(state: str | None) -> str:
     return "no state" if state is None else "state"
 
@@ -446,24 +378,33 @@ def _state(digest: str) -> str:
     return f"sha256 {digest[:12]}"
 
 
-def check_reuse_source(
+# Runs recorded before a twin run became a run on its own target id carry this
+# key, and their target id names the safe variant they did not run against.
+_LEGACY_MODE = "target_mode"
+
+
+def check_reuse_twin_record(
     stage_ids: Sequence[str],
     *,
-    run_mode: str,
-    source_mode: str,
+    source: Mapping[str, Any],
     source_id: str | None,
     from_stage: str | None,
 ) -> None:
-    """Raise when the run would reuse execute output of another target mode."""
+    """Raise when the run would reuse execute output of an old twin-mode run.
 
-    if source_id is None or from_stage is None or source_mode == run_mode:
+    Such a run's record names the safe target, but its execute ran the
+    packages against the unsafe variant, so its receipts belong to no target
+    this run can name.
+    """
+
+    mode = source.get(_LEGACY_MODE)
+    if source_id is None or from_stage is None or mode in (None, "safe"):
         return
     if _EXECUTE not in stage_ids or from_stage not in stage_ids:
         return
     if stage_ids.index(from_stage) <= stage_ids.index(_EXECUTE):
         return
     raise ConfigError(
-        f"cannot reuse run '{source_id}': its target mode is '{source_mode}' and "
-        f"this run's is '{run_mode}'; its {_EXECUTE} output is not input to a "
-        f"{run_mode} run"
+        f"cannot reuse run '{source_id}': it is a {mode}-mode run, whose "
+        f"{_EXECUTE} output ran against another target than its record names"
     )

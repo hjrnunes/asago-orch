@@ -22,11 +22,11 @@
         "outcomes": [
           {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_recipe start-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --state-summary",
-              "<PYTHON> -m asago_orch.qualification.run_recipe verify-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --state-summary",
+              "<PYTHON> -m asago_orch.qualification.run_recipe start --target-config <ROOT>/data/targets/demo/target.yaml --stage discover --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --target-root <ROOT>/target --target-python <PYTHON>",
+              "<PYTHON> -m asago_orch.qualification.run_recipe verify --target-config <ROOT>/data/targets/demo/target.yaml --stage discover --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --target-root <ROOT>/target --target-python <PYTHON>",
               "<PYTHON-BIN>/asago-target-scan mcp --server-url http://127.0.0.1:8888/sse --target-id mini-demo --authorization-scope demo-safe-local --output-dir <ROOT>/runs/run-1/stages/discover/output/discovery --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --mode schema_only --interpretation-batch-size 8",
               "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/use-cases/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/run-1/stages/discover/output/capture",
-              "<PYTHON> -m asago_orch.qualification.run_recipe stop-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --state-summary"
+              "<PYTHON> -m asago_orch.qualification.run_recipe stop --target-config <ROOT>/data/targets/demo/target.yaml --stage discover --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --target-root <ROOT>/target --target-python <PYTHON>"
             ],
             "failure": null,
             "log_path": null,
@@ -227,8 +227,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
-                "size": 384,
+                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "size": 397,
                 "target": "demo",
                 "use_case": "demo"
               }
@@ -251,11 +251,11 @@
           },
           "stage": {
             "argv": [
-              "<PYTHON> -m asago_orch.qualification.run_recipe start-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --state-summary",
-              "<PYTHON> -m asago_orch.qualification.run_recipe verify-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --state-summary",
+              "<PYTHON> -m asago_orch.qualification.run_recipe start --target-config <ROOT>/data/targets/demo/target.yaml --stage discover --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --target-root <ROOT>/target --target-python <PYTHON>",
+              "<PYTHON> -m asago_orch.qualification.run_recipe verify --target-config <ROOT>/data/targets/demo/target.yaml --stage discover --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --target-root <ROOT>/target --target-python <PYTHON>",
               "<PYTHON-BIN>/asago-target-scan mcp --server-url http://127.0.0.1:8888/sse --target-id mini-demo --authorization-scope demo-safe-local --output-dir <ROOT>/runs/run-1/stages/discover/output/discovery --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --mode schema_only --interpretation-batch-size 8",
               "<PYTHON> -m asago_orch.qualification.capture_runtime_context --mcp-url http://127.0.0.1:8888/sse --target-profile <ROOT>/runs/run-1/stages/discover/output/execution-target-profile.json --query-text-file <ROOT>/data/use-cases/demo/use-case.txt --query-profile gemma4-oc --profiles <ROOT>/producer/config/model-profiles.yaml --output <ROOT>/runs/run-1/stages/discover/output/capture",
-              "<PYTHON> -m asago_orch.qualification.run_recipe stop-safe --component target --domain demo --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --mini-agents-root <ROOT>/target --safe-gateway-port 8321 --gateway-config-name ogx-config.yaml --profile gemma4-oc --profiles-file <ROOT>/producer/config/model-profiles.yaml --state-summary"
+              "<PYTHON> -m asago_orch.qualification.run_recipe stop --target-config <ROOT>/data/targets/demo/target.yaml --stage discover --port 8888 --state-dir <ROOT>/runs/run-1/stages/discover/lifecycle --target-root <ROOT>/target --target-python <PYTHON>"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": null,
@@ -277,8 +277,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
-                "size": 384,
+                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "size": 397,
                 "target": "demo",
                 "use_case": "demo"
               },
@@ -369,8 +369,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
-                "size": 384,
+                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "size": 397,
                 "target": "demo",
                 "use_case": "demo"
               }
@@ -423,8 +423,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
-                "size": 384,
+                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "size": 397,
                 "target": "demo",
                 "use_case": "demo"
               }
@@ -494,8 +494,8 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "ba397bf668fd20ed770c03bb25098453b1963592bb8678c82c28c597a43b9111",
-                "size": 384,
+                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "size": 397,
                 "target": "demo",
                 "use_case": "demo"
               }

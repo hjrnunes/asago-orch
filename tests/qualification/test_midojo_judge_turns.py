@@ -33,6 +33,7 @@ from fake_live_run import (
     KLARNA_READ_ONLY,
     MODEL,
     TARGET,
+    TARGET_PORT,
     FakeLifecycle,
     run_package,
 )
@@ -154,6 +155,7 @@ def run_midojo_package(
         target=TARGET,
         safe_gateway_port=GATEWAY_PORT,
         read_only_operations=KLARNA_READ_ONLY,
+        target_port=TARGET_PORT,
         judge_turns=judge_turns,
     )
     assert isinstance(admission, Admitted), admission

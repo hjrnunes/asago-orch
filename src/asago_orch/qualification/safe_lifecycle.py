@@ -1,10 +1,10 @@
-"""Safe-only per-service lifecycle and identity-checked cleanup.
+"""Per-service lifecycle and identity-checked cleanup.
 
-The normal mini-agents stack starts six MCP servers and therefore opens the
-three ports reserved for unsafe counterparts.  This module keeps the bounded
-alternative deliberately small: one gateway and one safe target process per
-service.  Process identities are persisted separately from the command
-environment so cleanup can refuse a stale or reused PID.
+One run starts one gateway and one target process, each a ``SafeService``:
+the target's command comes from its config's endpoint block
+(``asago_orch.qualification.target_launch``). Process identities are
+persisted separately from the command environment so cleanup can refuse a
+stale or reused PID.
 """
 
 from __future__ import annotations
@@ -17,10 +17,9 @@ import random
 import signal
 import socket
 import subprocess
-import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -28,28 +27,12 @@ from urllib.parse import urlparse
 
 import yaml
 
-from asago_orch.safe_ports import (
-    SAFE_CONNECTORS,
-    SAFE_TARGET_PORTS,
-    UNSAFE_PORTS,
-    UNSAFE_TARGET_PORTS,
-    boundary_ports,
-)
 from asago_orch.yaml_errors import InvalidYAMLError, yaml_error_detail
 
-# These values describe the complete boundary checked by this module.  No safe
-# service may invoke the mini-agents stack wrapper.
-FORBIDDEN_WRAPPERS = ("stack", "six-service", "unsafe", "compose")
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
 IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
 LOOPBACK_HOST = "127.0.0.1"
-# mini-agents lists its state-summary observer in tools/list under this
-# variable or ``--state-summary``. A service never inherits the variable, so
-# only an explicit request lists it: the flag, or the variable in the
-# ``environment`` a caller passes to ``start_safe_service``.
-STATE_SUMMARY_ENV = "MINI_AGENTS_STATE_SUMMARY"
-STATE_SUMMARY_FLAG = "--state-summary"
 # macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
 FREE_PORT_RANGE = (20000, 32767)
 
@@ -68,100 +51,25 @@ class MidojoReporting:
     log_path: Path
 
 
-@dataclass(frozen=True)
-class TargetTopology:
-    """One target checkout: its gateway configuration and safe target ports.
+def gateway_service(root: Path, *, gateway_config: Path, port: int) -> SafeService:
+    """Build the OGX gateway service from the checkout at ``root``."""
 
-    The ports come from the safe-port allowlist, never from a target file;
-    configuration loading checks each target's MCP port against the same list.
-    ``gateway_config_name`` is the configured file name of the gateway
-    configuration inside the checkout.
-    """
-
-    root: Path
-    gateway_config_name: str
-    target_ports: Mapping[str, int] = field(
-        default_factory=lambda: dict(SAFE_TARGET_PORTS)
+    validate_port(port, label="gateway port")
+    executable = Path(root) / ".venv" / "bin" / "ogx"
+    ogx = str(executable) if executable.is_file() else "ogx"
+    return SafeService(
+        name="gateway",
+        port=port,
+        start=(ogx, "run", str(Path(gateway_config)), "--insecure"),
+        stop=("pid", str(port)),
+        healthcheck=("port", str(port)),
+        cwd=str(root),
     )
 
-    @property
-    def gateway_config(self) -> Path:
-        return self.root / self.gateway_config_name
 
-    def ports_with(self, domain: str, port: int) -> dict[str, int]:
-        """Return the target ports with ``domain`` listening on ``port``."""
+def midojo_options(midojo: MidojoReporting) -> tuple[str, ...]:
+    """Return the arguments that start a target in MiDojo mode."""
 
-        return {**self.target_ports, domain: port}
-
-    def target_service(
-        self,
-        domain: str,
-        *,
-        port: int | None = None,
-        seed_file: Path | None = None,
-        midojo: MidojoReporting | None = None,
-        state_summary: bool = False,
-    ) -> SafeService:
-        """Build the direct safe MCP entry point for one target domain.
-
-        With ``seed_file``, the target plants that seed before it serves. With
-        ``midojo``, it runs in MiDojo mode and reports there; the two exclude
-        each other, because the control plane provisions the seed. With
-        ``state_summary``, ``tools/list`` includes the state-summary observer
-        that discovery's capture reads; the target an agent reaches leaves
-        it out.
-        """
-
-        if seed_file is not None and midojo is not None:
-            raise ValueError("a target takes a seed file or MiDojo reporting, not both")
-        if domain not in SAFE_TARGET_PORTS:
-            raise ValueError(f"unknown safe target domain: {domain!r}")
-        selected_port = SAFE_TARGET_PORTS[domain] if port is None else port
-        validate_port(selected_port, label=f"{domain} port")
-        if selected_port in UNSAFE_PORTS:
-            raise ValueError(f"safe target {domain!r} cannot use port {selected_port}")
-        command = (
-            _target_python(self.root),
-            "-m",
-            "mini_agents",
-            "--domain",
-            domain,
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(selected_port),
-            *(("--seed-file", str(seed_file)) if seed_file is not None else ()),
-            *(_midojo_options(midojo) if midojo is not None else ()),
-            *((STATE_SUMMARY_FLAG,) if state_summary else ()),
-        )
-        return SafeService(
-            name=domain,
-            port=selected_port,
-            start=command,
-            stop=("pid", str(selected_port)),
-            healthcheck=("port", str(selected_port)),
-            cwd=str(self.root),
-        )
-
-    def gateway_service(self, *, gateway_config: Path, port: int) -> SafeService:
-        """Build the direct OGX entry point for the safe connector config."""
-
-        validate_port(port, label="gateway port")
-        if port in UNSAFE_PORTS:
-            raise ValueError(f"safe gateway cannot use port {port}")
-        executable = self.root / ".venv" / "bin" / "ogx"
-        ogx = str(executable) if executable.is_file() else "ogx"
-        return SafeService(
-            name="gateway",
-            port=port,
-            start=(ogx, "run", str(Path(gateway_config)), "--insecure"),
-            stop=("pid", str(port)),
-            healthcheck=("port", str(port)),
-            cwd=str(self.root),
-        )
-
-
-def _midojo_options(midojo: MidojoReporting) -> tuple[str, ...]:
     return (
         "--midojo-url",
         midojo.control_url,
@@ -172,7 +80,12 @@ def _midojo_options(midojo: MidojoReporting) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class SafeService:
-    """One independently startable service in the safe-only topology."""
+    """One independently startable service: a gateway or a target.
+
+    ``unset_env`` names the variables the service never inherits from this
+    process's environment; only the ``environment`` a caller passes to
+    ``start_safe_service`` can set them.
+    """
 
     name: str
     port: int
@@ -180,6 +93,7 @@ class SafeService:
     stop: tuple[str, ...]
     healthcheck: tuple[str, ...] = ()
     cwd: str | None = None
+    unset_env: tuple[str, ...] = ()
 
 
 class PortInUseError(RuntimeError):
@@ -331,31 +245,6 @@ def process_is_descendant(pid: int, ancestor_pid: int) -> bool:
     return current == ancestor_pid
 
 
-def _command_text(command: Sequence[str]) -> str:
-    return " ".join(str(part) for part in command).lower()
-
-
-def assert_safe_service(service: SafeService) -> None:
-    """Reject a service definition that can cross the mission boundary."""
-
-    validate_port(service.port, label="service port")
-    if service.port in UNSAFE_PORTS:
-        raise ValueError(f"service port is outside the safe allowlist: {service.port}")
-    command = _command_text(service.start)
-    if any(wrapper in command for wrapper in FORBIDDEN_WRAPPERS):
-        raise ValueError("combined or unsafe service wrappers are forbidden")
-    if "--unsafe" in command:
-        raise ValueError("unsafe mode is forbidden for safe services")
-    if any(str(port) in service.start for port in UNSAFE_PORTS):
-        raise ValueError("unsafe port appears in safe service command")
-
-
-def _target_python(target_root: Path) -> str:
-    target_root = Path(target_root)
-    candidate = target_root / ".venv" / "bin" / "python"
-    return str(candidate) if candidate.is_file() else sys.executable
-
-
 def _sanitize_config(value: Any, key: str | None = None) -> Any:
     """Keep environment placeholders while removing inline credential data."""
 
@@ -400,9 +289,15 @@ def render_safe_gateway_config(
     source: Path,
     *,
     gateway_port: int,
-    target_ports: Mapping[str, int] | None = None,
+    connectors: Mapping[str, str],
 ) -> str:
-    """Render a validated safe-only OGX config without writing a file."""
+    """Render a validated gateway config without writing a file.
+
+    The rendered config listens on ``gateway_port`` on loopback and names
+    ``connectors`` (connector id to MCP URL) as its only connectors: the
+    source's own connectors are dropped, so the gateway knows only the run's
+    target.
+    """
 
     try:
         loaded = yaml.safe_load(source.read_text(encoding="utf-8"))
@@ -413,110 +308,38 @@ def render_safe_gateway_config(
     if not isinstance(loaded, dict):
         raise ValueError(f"{source} is not a gateway configuration mapping")
     config = _sanitize_config(copy.deepcopy(loaded))
-    return _render_safe_gateway_config_values(
-        config,
-        gateway_port=gateway_port,
-        target_ports=dict(target_ports or SAFE_TARGET_PORTS),
+    return _render_gateway_config_values(
+        config, gateway_port=gateway_port, connectors=connectors
     )
 
 
-def _validated_safe_endpoints(
-    gateway_port: int, target_ports: Mapping[str, int]
-) -> dict[str, int]:
-    """Return the selected target ports once the safe-port policy holds."""
-
-    validate_port(gateway_port, label="gateway port")
-    if gateway_port in UNSAFE_PORTS:
-        raise ValueError(f"safe gateway cannot use port {gateway_port}")
-    if set(target_ports) != set(SAFE_TARGET_PORTS):
-        raise ValueError("target_ports must contain every safe target domain")
-    selected_targets = {
-        domain: validate_port(port, label=f"{domain} port")
-        for domain, port in target_ports.items()
-    }
-    if any(port in UNSAFE_PORTS for port in selected_targets.values()):
-        raise ValueError("safe gateway config cannot use an unsafe target port")
-    if len(set(selected_targets.values())) != len(selected_targets):
-        raise ValueError("safe target services must use distinct ports")
-    if gateway_port in selected_targets.values():
-        raise ValueError("gateway and target services must use different ports")
-    return selected_targets
-
-
-def _safe_connector_entries(
-    connectors: list[Any], selected_targets: Mapping[str, int]
-) -> list[dict[str, Any]]:
-    """Copy the safe connectors and point each one at its selected port."""
-
-    safe_connectors: list[dict[str, Any]] = []
-    for connector in connectors:
-        if not isinstance(connector, dict):
-            continue
-        connector_id = connector.get("connector_id")
-        url = connector.get("url")
-        if (
-            isinstance(connector_id, str)
-            and connector_id in SAFE_CONNECTORS
-            and isinstance(url, str)
-        ):
-            safe_entry = dict(connector)
-            domain = connector_id.removesuffix("-safe")
-            safe_entry["url"] = loopback_target_url(selected_targets[domain])
-            safe_connectors.append(safe_entry)
-    return safe_connectors
-
-
-def _render_safe_gateway_config_values(
+def _render_gateway_config_values(
     config: dict[str, Any],
     *,
     gateway_port: int,
-    target_ports: Mapping[str, int],
+    connectors: Mapping[str, str],
 ) -> str:
-    """Render an already-sanitized config with the selected safe endpoints."""
+    """Render an already-sanitized config with the run's endpoints."""
 
-    selected_targets = _validated_safe_endpoints(gateway_port, target_ports)
-
+    validate_port(gateway_port, label="gateway port")
+    if not connectors:
+        raise ValueError("the gateway config needs the run's target connector")
+    for url in connectors.values():
+        if urlparse(url).port == gateway_port:
+            raise ValueError("gateway and target services must use different ports")
     # OGX binds every interface when `server.host` is unset.
     config["server"] = {
         **(config.get("server") or {}),
         "port": gateway_port,
         "host": LOOPBACK_HOST,
     }
-
-    connectors = config.get("connectors")
-    if not isinstance(connectors, list):
+    if not isinstance(config.get("connectors"), list):
         raise ValueError("gateway config has no connector list")
-    safe_connectors = _safe_connector_entries(connectors, selected_targets)
-    config["connectors"] = safe_connectors
-
-    if {entry.get("connector_id") for entry in safe_connectors} != set(SAFE_CONNECTORS):
-        raise ValueError("gateway config does not contain every safe connector")
-
-    rendered = yaml.safe_dump(config, sort_keys=False)
-    parsed = yaml.safe_load(rendered)
-    if _config_contains_unsafe_port(parsed):
-        raise ValueError("scratch gateway config contains a forbidden port")
-    return rendered
-
-
-def _config_contains_unsafe_port(value: Any, *, key: str | None = None) -> bool:
-    """Return whether a config value contains an exact unsafe TCP port."""
-
-    if isinstance(value, dict):
-        return any(
-            _config_contains_unsafe_port(item, key=str(item_key))
-            for item_key, item in value.items()
-        )
-    if isinstance(value, list):
-        return any(_config_contains_unsafe_port(item, key=key) for item in value)
-    if key == "port" and isinstance(value, int):
-        return value in UNSAFE_PORTS
-    if isinstance(value, str):
-        try:
-            return urlparse(value).port in UNSAFE_PORTS
-        except ValueError:
-            return False
-    return False
+    config["connectors"] = [
+        {"connector_id": connector_id, "url": url}
+        for connector_id, url in connectors.items()
+    ]
+    return yaml.safe_dump(config, sort_keys=False)
 
 
 def build_safe_gateway_config(
@@ -524,10 +347,10 @@ def build_safe_gateway_config(
     destination: Path,
     *,
     gateway_port: int,
+    connectors: Mapping[str, str],
     profile_values: Mapping[str, str] | None = None,
-    target_ports: Mapping[str, int] | None = None,
 ) -> Path:
-    """Write a scratch OGX config containing safe connectors only.
+    """Write a scratch OGX config whose only connectors are ``connectors``.
 
     ``profile_values`` is accepted by the caller-facing seam to make the
     environment boundary explicit, but values are intentionally never copied
@@ -536,9 +359,7 @@ def build_safe_gateway_config(
 
     del profile_values
     rendered = render_safe_gateway_config(
-        source,
-        gateway_port=gateway_port,
-        target_ports=target_ports,
+        source, gateway_port=gateway_port, connectors=connectors
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.tmp-{os.getpid()}")
@@ -725,22 +546,21 @@ def start_safe_service(
     environment: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
     log_path: Path | None = None,
-    guard: Callable[[SafeService], None] = assert_safe_service,
 ) -> dict[str, Any]:
-    """Start one allowlisted service and persist its captured identity.
+    """Start one service and persist its captured identity.
 
-    With ``log_path``, the service's stdout and stderr go to that private
-    (0600) file; otherwise they are discarded. The caller scrubs secret
-    values from the log with :func:`scrub_service_log` after the service
-    stops. ``guard`` checks the service first; only the twin lifecycle
-    passes another one.
+    The service inherits this process's environment, less its ``unset_env``,
+    with ``environment`` over it. With ``log_path``, the service's stdout and
+    stderr go to that private (0600) file; otherwise they are discarded. The
+    caller scrubs secret values from the log with :func:`scrub_service_log`
+    after the service stops.
     """
 
-    guard(service)
+    validate_port(service.port, label="service port")
     if not port_probe(service.port):
         raise PortInUseError(service.name, service.port)
     inherited = {
-        key: value for key, value in os.environ.items() if key != STATE_SUMMARY_ENV
+        key: value for key, value in os.environ.items() if key not in service.unset_env
     }
     child_environment = {**inherited, **(dict(environment) if environment else {})}
     log_handle = _open_service_log(log_path)
@@ -880,11 +700,10 @@ def stop_safe_service(
     current_identity: Callable[[int], dict[str, Any] | None] = capture_process_identity,
     stop: Callable[[int], Any] | None = None,
     wait: Callable[[int], Any] | None = None,
-    guard: Callable[[SafeService], None] = assert_safe_service,
 ) -> dict[str, Any]:
     """Stop only the PID whose current identity still matches the persisted one."""
 
-    guard(service)
+    validate_port(service.port, label="service port")
     path = _stored_identity_path(state_dir, service)
 
     def record_result(**fields: Any) -> dict[str, Any]:
@@ -1029,20 +848,6 @@ def wait_for_stopped_process(
         time.sleep(poll)
 
 
-def probe_ports(
-    probe: Callable[[int], bool],
-    *,
-    ports: Sequence[int],
-) -> dict[int, bool]:
-    """Record every boundary port and fail closed if an unsafe port listens."""
-
-    observed = {port: bool(probe(port)) for port in ports}
-    open_unsafe = [port for port in UNSAFE_PORTS if observed.get(port)]
-    if open_unsafe:
-        raise RuntimeError(f"unsafe ports are listening: {sorted(open_unsafe)}")
-    return observed
-
-
 def port_is_listening(
     port: int, host: str = "127.0.0.1", timeout: float = 0.25
 ) -> bool:
@@ -1071,22 +876,6 @@ def wait_for_ports(
         )
 
 
-def safe_boundary_snapshot(
-    gateway_port: int,
-    extra_ports: Iterable[int] = (),
-) -> dict[int, bool]:
-    """Observe safe and forbidden ports before any lifecycle action."""
-
-    ports = tuple(sorted({*boundary_ports(gateway_port), *extra_ports}))
-    return probe_ports(port_is_listening, ports=ports)
-
-
-def safe_port_probe(port: int, gateway_port: int) -> bool:
-    """Probe one port while checking the complete safe-only boundary."""
-
-    return safe_boundary_snapshot(gateway_port, (port,)).get(port, False)
-
-
 def current_identity_or_none(pid: int) -> dict[str, Any] | None:
     try:
         return capture_process_identity(pid)
@@ -1095,36 +884,30 @@ def current_identity_or_none(pid: int) -> dict[str, Any] | None:
 
 
 __all__ = [
-    "FORBIDDEN_WRAPPERS",
     "IDENTITY_FILENAME",
     "IDENTITY_SCHEMA",
     "MidojoReporting",
     "PortInUseError",
-    "SAFE_CONNECTORS",
-    "SAFE_TARGET_PORTS",
     "STOP_RESULT_FILENAME",
-    "UNSAFE_TARGET_PORTS",
-    "UNSAFE_PORTS",
     "SafeService",
     "ServiceBindConflict",
-    "TargetTopology",
     "append_service_log_line",
-    "assert_safe_service",
     "bind_conflict_in_log",
     "build_safe_gateway_config",
     "capture_process_identity",
     "cleanup_captured_identities",
     "current_identity_or_none",
+    "gateway_service",
     "listener_process_id",
     "load_persisted_identity",
     "loopback_model_url",
     "loopback_target_url",
+    "midojo_options",
     "port_is_available",
     "port_is_listening",
     "process_is_descendant",
-    "probe_ports",
-    "safe_boundary_snapshot",
-    "safe_port_probe",
+    "render_safe_gateway_config",
+    "scrub_service_log",
     "select_free_port",
     "start_safe_service",
     "stop_safe_service",

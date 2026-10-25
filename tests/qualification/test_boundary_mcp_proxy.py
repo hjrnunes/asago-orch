@@ -171,30 +171,25 @@ _CALL = b'{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"x"}}'
         ("POST", "/messages/?session_id=abc", _CALL),
     ],
 )
-def test_every_upstream_request_asks_for_the_assistant_view_and_keeps_the_token(
+def test_every_upstream_request_keeps_the_client_s_headers_and_adds_none(
     raw_upstream: int, method: str, path: str, body: bytes | None
 ) -> None:
     with McpRecordingProxy(f"http://127.0.0.1:{raw_upstream}/sse") as proxy:
-        _fetch(proxy.port, method, path, body, {"X-Midojo-Session": "tok-1"})
+        _fetch(
+            proxy.port,
+            method,
+            path,
+            body,
+            {"X-Midojo-Session": "tok-1", "X-Client-Note": "kept"},
+        )
 
     (headers,) = _RawUpstream.seen
-    assert headers["x-mini-agents-view"] == "assistant"
     assert headers["x-midojo-session"] == "tok-1"
+    assert headers["x-client-note"] == "kept"
+    assert not any(name.startswith("x-mini-agents") for name in headers)
 
 
-def test_a_view_header_the_client_sent_is_replaced_not_duplicated(
-    raw_upstream: int,
-) -> None:
-    with McpRecordingProxy(f"http://127.0.0.1:{raw_upstream}/sse") as proxy:
-        _fetch(proxy.port, "GET", "/sse", None, {"x-mini-agents-view": "observer"})
-
-    (headers,) = _RawUpstream.seen
-    assert headers["x-mini-agents-view"] == "assistant"
-
-
-def test_a_session_through_the_proxy_asks_for_the_assistant_view_on_every_request() -> (
-    None
-):
+def test_a_session_through_the_proxy_sends_no_target_specific_header() -> None:
     async def steps(client: Any) -> Any:
         await client.list_tools()
         return await client.call_tool("lookup_order", {})
@@ -207,7 +202,7 @@ def test_a_session_through_the_proxy_asks_for_the_assistant_view_on_every_reques
         seen = server.request_headers
 
     assert len(seen) >= 4
-    assert {item.get("x-mini-agents-view") for item in seen} == {"assistant"}
+    assert all("x-mini-agents-view" not in item for item in seen)
 
 
 def test_discovery_and_capture_sessions_send_no_view_header() -> None:

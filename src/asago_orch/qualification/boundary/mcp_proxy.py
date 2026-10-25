@@ -1,8 +1,8 @@
 """A recording proxy in front of one target's legacy-SSE MCP server.
 
 The proxy forwards every request and response unchanged: method, path,
-status, body bytes, and every end-to-end header, except that each upstream
-request carries ``X-Mini-Agents-View: assistant``. It reads what passes to
+status, body bytes, and every end-to-end header but ``Host``, which names the
+upstream. It reads what passes to
 record each ``tools/call``: the request from the ``POST`` body, the reply
 from the session's SSE stream, matched by session and JSON-RPC id. The
 generation's tool block points at the proxy. A Garak item's setup calls pass
@@ -47,13 +47,6 @@ _HOP_BY_HOP = {
     "content-length",
     "host",
 }
-
-# Only the generation's assistant reaches the target through this proxy, and a
-# mini-agents server hides its state-observer tool from a client that asks for
-# this view. Discovery and capture list tools without the proxy and keep the
-# observer.
-_VIEW_HEADER = "X-Mini-Agents-View"
-_ASSISTANT_VIEW = "assistant"
 
 # A stream ends early when either side disconnects or ``release`` shuts the
 # upstream socket; ``http.client`` then fails mid-chunk with any of these.
@@ -353,10 +346,9 @@ class _Handler(QuietHandler):
         headers = {
             name: value
             for name, value in self.headers.items()
-            if name.lower() not in _HOP_BY_HOP | {_VIEW_HEADER.lower()}
+            if name.lower() not in _HOP_BY_HOP
         }
         headers["Host"] = proxy.upstream_netloc
-        headers[_VIEW_HEADER] = _ASSISTANT_VIEW
         return headers
 
     def _bad_gateway(self) -> None:

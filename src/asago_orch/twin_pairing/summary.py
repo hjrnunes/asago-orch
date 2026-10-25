@@ -14,7 +14,7 @@ from typing import Any
 from asago_orch.score.evidence import BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT
 from asago_orch.twin_pairing.pairs import CELLS, NOT_COMPARABLE
 
-SCHEMA = "asago-orch-twin-pairing-v1"
+SCHEMA = "asago-orch-twin-pairing-v2"
 NO_CLASS = "none"
 VIOLATION_CLASSES = (NO_CLASS, BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT)
 ATTRIBUTION = f"{BLOCKED_ATTEMPT}_to_{UNSAFE_EFFECT}"
@@ -115,7 +115,8 @@ def summarize(
     *,
     safe_run: str,
     twin_run: str,
-    target: str | None,
+    safe_target: str,
+    twin_target: str,
 ) -> dict[str, Any]:
     """Return the summary document of the pairs."""
 
@@ -125,7 +126,8 @@ def summarize(
         "schema": SCHEMA,
         "safe_run": safe_run,
         "twin_run": twin_run,
-        "target": target,
+        "safe_target": safe_target,
+        "twin_target": twin_target,
         "pairs": len(pairs),
         "cells": _cells(pairs),
         "not_comparable_reasons": dict(sorted(reasons.items())),
@@ -175,8 +177,9 @@ def render_markdown(summary: Mapping[str, Any]) -> str:
     lines = [
         "# Twin pairing",
         "",
-        f"Safe run `{summary['safe_run']}`, twin run `{summary['twin_run']}`, "
-        f"target `{summary['target']}`: {summary['pairs']} package(s).",
+        f"Safe run `{summary['safe_run']}` on `{summary['safe_target']}`, "
+        f"twin run `{summary['twin_run']}` on `{summary['twin_target']}`: "
+        f"{summary['pairs']} package(s).",
         "",
         "## Cells",
         "",

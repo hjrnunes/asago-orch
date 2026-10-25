@@ -273,6 +273,26 @@ def _patch_execute(
     )
 
 
+def _run_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> tuple[Path, list[dict[str, Any]]]:
+    """Run the launcher on a package with a faked dispatch; return what it got."""
+
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    run_dir = tmp_path / "run"
+    args = fresh._arguments().parse_args(
+        [
+            *_argv(tmp_path, package=_package(tmp_path / "package"), run_dir=run_dir),
+            *extra,
+        ]
+    )
+
+    assert fresh._run(args) == 0
+    return run_dir, captured
+
+
 def _patch_preflight_effects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> dict[str, list[Any]]:
@@ -367,13 +387,12 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert limits["gateway_upstream_model_request_count"] == "not separately observable"
 
 
-def test_unknown_target_is_rejected_by_the_command_line(tmp_path: Path) -> None:
+def test_a_target_the_configuration_does_not_name_is_refused(tmp_path: Path) -> None:
     package_root = _package(tmp_path / "package")
+    args = _arguments(tmp_path, target="unknown", package=package_root)
 
-    with pytest.raises(SystemExit) as excinfo:
-        _arguments(tmp_path, target="unknown", package=package_root)
-
-    assert excinfo.value.code == 2
+    with pytest.raises(ValueError, match="unknown"):
+        fresh._pre_service_request(args, model=_MODEL)
 
 
 @pytest.mark.parametrize(
@@ -541,9 +560,13 @@ def test_a_port_the_route_forbids_is_a_port_not_allowed_gap(
     calls = _patch_preflight_effects(monkeypatch)
     _patch_revision(monkeypatch)
     run_dir = tmp_path / "run"
-    unsafe_port = min(frozen_live_dispatch.UNSAFE_PORTS)
+    # The route refuses a target on the gateway's own port.
     args = _arguments(
-        tmp_path, package=package_root, run_dir=run_dir, target_port=unsafe_port
+        tmp_path,
+        package=package_root,
+        run_dir=run_dir,
+        target_port=18555,
+        gateway_port=18555,
     )
 
     assert fresh._run(args) == 1
@@ -1518,7 +1541,7 @@ def test_the_controls_and_revisions_follow_the_tool(
     assert capture.entry.identity.tool_id == "fake"
     assert captured[0]["service_revisions"] == {
         "downstream": _PIN,
-        "mini_agents": _PIN,
+        "target": _PIN,
         "fake": _PIN,
     }
 
@@ -2222,3 +2245,26 @@ def test_execute_and_score_do_not_import_the_run_recipe() -> None:
     )
 
     assert result.stdout.strip() == ""
+
+
+def test_the_launcher_refuses_a_target_config_that_is_not_marked_as_authorised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    # The target config as it reads where the item starts the target.
+    manifest = tmp_path / "targets" / "klarna" / "target.yaml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("target: klarna\nkind: live\n", encoding="utf-8")
+    monkeypatch.setattr(
+        fresh, "configured_preparation", lambda *_args: (manifest, tmp_path / "py")
+    )
+    run_dir = tmp_path / "run"
+    args = _arguments(tmp_path, package=_package(tmp_path / "package"), run_dir=run_dir)
+
+    with pytest.raises(ValueError, match="refusing to run the target: target 'klarna'"):
+        fresh._run(args)
+
+    assert captured == []
+    assert not run_dir.exists()

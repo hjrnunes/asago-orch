@@ -2,8 +2,9 @@
 
 The hub owns the boundary around target discovery. Qualification code in
 ``asago_orch.qualification`` owns lifecycle and runtime-context capture; this
-module starts one safe target, invokes the scanner, and publishes paired
-outputs.
+module starts one live target as its config's endpoint block says (in the
+``discover`` stage, so with the arguments ``endpoint.start_stage.discover``
+names), invokes the scanner, and publishes paired outputs.
 
 A declared target is never started. Its discover runs the scanner on the
 target's ``tools-list.json`` (``asago-target-scan file``) with the options a
@@ -65,6 +66,8 @@ _CAPTURE_PROFILE_FLAGS = {
 # Both producer tools refuse an existing output directory, so each writes its
 # own subdirectory; the subdirectories stay as discovery evidence.
 _DISCOVERY_DIR = "discovery"
+# The stage id the target's endpoint block keys discover's start arguments by.
+_DISCOVER_STAGE = "discover"
 _CAPTURE_DIR = "capture"
 
 
@@ -184,6 +187,11 @@ class DiscoverRunner(StageDefaults):
             inputs["declared_files"] = {
                 str(file): sha256_file(file) for file in declared.files
             }
+        elif self.use_case is not None:
+            # A live target's declaration files describe what discover scans
+            # and name the carriers it marks; they may live in the target
+            # checkout, outside every recorded input.
+            inputs["declarations"] = self.use_case.target.declaration_digests()
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -249,12 +257,8 @@ class DiscoverRunner(StageDefaults):
                 orch_python=self.config.repository("orch").interpreter,
                 target_repository=target_repository,
                 lifecycle_dir=lifecycle_dir,
-                safe_gateway_port=self.config.safe_gateway_port,
-                gateway_config_name=self.config.gateway_config_name,
-                profile=options["gateway_profile"],
-                profiles_file=profile_path,
             )
-            for command in ("start-safe", "verify-safe", "stop-safe")
+            for command in ("start", "verify", "stop")
         )
         discover = (
             str(scanner),
@@ -348,7 +352,7 @@ class DiscoverRunner(StageDefaults):
                 commands[0],
                 ledger,
                 subprocesses,
-                "safe target start",
+                "target start",
             )
             started = True
             self._invoke_checked(
@@ -356,7 +360,7 @@ class DiscoverRunner(StageDefaults):
                 commands[1],
                 ledger,
                 subprocesses,
-                "safe target health verification",
+                "target health verification",
             )
             self._discover_and_capture(stage, ledger, commands, subprocesses)
         except DiscoveryError as error:
@@ -480,7 +484,7 @@ class DiscoverRunner(StageDefaults):
             if stop_code != 0 and primary_error is None:
                 return DiscoveryError(
                     "target_stop",
-                    f"safe target stop exited with code {stop_code}",
+                    f"target stop exited with code {stop_code}",
                     subprocesses=subprocesses,
                 )
         except Exception as error:  # pragma: no cover - defensive boundary
@@ -757,37 +761,32 @@ class DiscoverRunner(StageDefaults):
         orch_python: Path,
         target_repository: Any,
         lifecycle_dir: Path,
-        safe_gateway_port: int,
-        gateway_config_name: str,
-        profile: Any,
-        profiles_file: Path,
     ) -> tuple[str, ...]:
+        """Return one ``run_recipe`` command for the target's discover start.
+
+        ``run_recipe`` reads the start command from the target config's
+        endpoint block, with the arguments it names for this stage: capture
+        reads the state through an observer the target may list only on
+        request, and execute starts the target without them.
+        """
+
         return (
             str(orch_python),
             "-m",
             "asago_orch.qualification.run_recipe",
             command,
-            "--component",
-            "target",
-            "--domain",
-            target.key,
+            "--target-config",
+            str(target.manifest),
+            "--stage",
+            _DISCOVER_STAGE,
             "--port",
             str(target.discovery.mcp_port),
             "--state-dir",
             str(lifecycle_dir.resolve()),
-            "--mini-agents-root",
+            "--target-root",
             str(target_repository.path),
-            "--safe-gateway-port",
-            str(safe_gateway_port),
-            "--gateway-config-name",
-            gateway_config_name,
-            "--profile",
-            str(profile),
-            "--profiles-file",
-            str(profiles_file),
-            # Capture reads the state through the observer the target lists
-            # only on request; execute starts the target without it.
-            "--state-summary",
+            "--target-python",
+            str(target_repository.interpreter),
         )
 
 

@@ -1,9 +1,7 @@
 """Write ``use-case-v1`` and ``target-v2`` files for test configurations.
 
 A test's data directory holds ``targets/<target>/`` and ``use-cases/<id>/``,
-the layout of the shipped ``data/``. A test target is not in the operator's
-safe-port allowlist unless the test adds it: ``allowlist_demo_target`` adds
-``demo`` on klarna's port.
+the layout of the shipped ``data/``. A test target runs on ``DEMO_PORT``.
 """
 
 from __future__ import annotations
@@ -14,11 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 from config_keys import TARGET_DISCOVERY
-
-from asago_orch import safe_ports
 
 # The use-case input files, by input key.
 USE_CASE_FILES = {
@@ -32,7 +27,20 @@ DEMO_PORT = 8888
 DEMO_MCP_URL = "http://127.0.0.1:{port}/sse"
 DEMO_AGENT_URL = "http://127.0.0.1:8321/v1"
 DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml")
-SHIPPED_TARGETS = Path(__file__).resolve().parents[1] / "data" / "targets"
+
+
+def shipped_declarations(key: str) -> Path:
+    """Return the directory of a shipped target's declaration files.
+
+    The shipped targets read the target checkout's own files, so this follows
+    the configured target repository (``ASAGO_ORCH_TARGET``).
+    """
+
+    from asago_orch.config import load_config
+
+    return load_config().target(key).declaration.tools_list.parent
+
+
 # The demo target's tools: the read-only and the mutating one TARGET_DISCOVERY
 # lists. Its tools list classifies them by their annotations.
 DEMO_TOOLS = ("get_item", "set_item")
@@ -53,13 +61,6 @@ def demo_tools_list(tools: tuple[str, ...] = DEMO_TOOLS) -> dict[str, Any]:
             for name in tools
         ]
     }
-
-
-@pytest.fixture
-def allowlist_demo_target(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Add the ``demo`` test target to the safe-port allowlist."""
-
-    monkeypatch.setitem(safe_ports.SAFE_TARGET_PORTS, "demo", DEMO_PORT)
 
 
 def write_target(
@@ -88,7 +89,7 @@ def write_target(
     )
     if declaration is not None:
         for name in DECLARATION_FILES:
-            shutil.copy2(SHIPPED_TARGETS / declaration / name, directory / name)
+            shutil.copy2(shipped_declarations(declaration) / name, directory / name)
     else:
         (directory / "tools-list.json").write_text(
             json.dumps(demo_tools_list(tools), indent=2) + "\n", encoding="utf-8"
@@ -107,7 +108,11 @@ def write_target(
                 "kind": kind,
                 "authorized_as": "mock",
                 "runtime_contract": RUNTIME_CONTRACT_FILE,
-                "endpoint": {"agent_url": DEMO_AGENT_URL, "mcp_url": mcp_url},
+                "endpoint": {
+                    "agent_url": DEMO_AGENT_URL,
+                    "mcp_url": mcp_url,
+                    "port": DEMO_PORT,
+                },
                 "discovery": section,
             }
         ),

@@ -36,9 +36,6 @@ from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.runner import RunRunner, StageOutcome
 from asago_orch.run.stage_runner import StageRunner
 
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -301,10 +298,12 @@ def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> Non
     assert set(document["target"]["files"]) == {
         "airbnb/target.yaml",
         "airbnb/runtime-contract.json",
-        "airbnb/tools-list.json",
-        "airbnb/runtime-spec.yaml",
         "shared/risk-extraction-amadeus.json",
         "shared/risk-to-llm.sssom.tsv",
+    }
+    assert set(document["target"]["declarations"]["files"]) == {
+        "tools-list.json",
+        "runtime-spec.yaml",
     }
 
 

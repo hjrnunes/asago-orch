@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run one accepted artifact package against one local mini-agent target.
+"""Run one accepted artifact package against one live target.
 
-The caller chooses the target (``klarna``, ``airbnb``, or ``occiai``); the
-target fixes the domain, the safe target port, the lifecycle service, and the
-safe gateway port. The package supplies everything scenario-specific: the
-scenario ID, the observation level, the judge allowance, and any permitted
-state-creating setup. See ``frozen_live_dispatch.derive_route_policy``.
+The caller chooses the target by its id in the projects configuration; its
+config's endpoint block says how the target starts, serves and takes a seed,
+and the launcher runs it on a free loopback port beside the safe gateway. The
+package supplies everything scenario-specific: the scenario ID, the
+observation level, the judge allowance, and any permitted state-creating
+setup. See ``frozen_live_dispatch.derive_route_policy``.
 
 A MiDojo item whose runtime is ``openshell`` (``--tool-runtime openshell``,
 with the OpenShell gateway, the agent timeout and the image ID the run's
@@ -52,7 +53,9 @@ from asago_orch.config import (
     RUNTIME_UNMANAGED,
     TOOL_RUNTIMES,
     ProjectsConfig,
+    TargetEndpoint,
     load_config,
+    require_authorized,
 )
 from asago_orch.pins import git_revision
 from asago_orch.run.execution_receipt import (
@@ -60,8 +63,6 @@ from asago_orch.run.execution_receipt import (
     compose,
     write_execution_receipt,
 )
-from asago_orch.safe_ports import boundary_ports
-from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
 from asago_orch.yaml_errors import InvalidYAMLError
 
 from . import frozen_live_dispatch, orch_root
@@ -77,7 +78,6 @@ from .child_protocol import (
     write_private_json,
 )
 from .frozen_live_dispatch import (
-    LIVE_TARGETS,
     MAX_CREATION_SETUPS,
     MAX_READ_ONLY_PREREQUISITES,
     GenerationRequest,
@@ -86,6 +86,7 @@ from .frozen_live_dispatch import (
     Rejection,
     admit,
     turn_plan_record,
+    url_on_port,
 )
 from .frozen_runtime import _base_receipt
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
@@ -116,21 +117,19 @@ from .package_view import PackageView
 from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (
     MidojoReporting,
-    TargetTopology,
     loopback_model_url,
-    loopback_target_url,
     port_is_available,
     render_safe_gateway_config,
     select_free_port,
     validate_port,
 )
 from .stimulus import SEQUENTIAL_MODE
+from .target_launch import TargetLaunch
 from .tool_entry import (
     EntryContext,
     UnknownTool,
     adapt_hooks,
     make_entry,
-    safe_target_only,
 )
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
 from .tool_runner import RunGroupAlive, run_tool
@@ -277,10 +276,10 @@ class PreServiceRequest:
     gateway_config_name: str
     # The target's read-only operation names from its bundle.
     read_only_operations: frozenset[str]
+    # The target config's endpoint block: how the target runs.
+    target_endpoint: TargetEndpoint
     # The turns of a sequential stimulus the judge grades: ``final`` or ``all``.
     judge_turns: str = JUDGE_TURNS_FINAL
-    # ``twin`` runs the package against the unsafe twin target.
-    target_mode: str = SAFE
     # ``tools.<tool>.entry`` from the configuration; None for the built-in one.
     entry_module: str | None = None
     # Where the tool runs the target: an ``openshell`` item starts neither the
@@ -288,10 +287,21 @@ class PreServiceRequest:
     tool_runtime: str = RUNTIME_UNMANAGED
 
 
-def _mode_marker(request: PreServiceRequest) -> dict[str, str]:
-    """Return the record key a twin run adds; a safe run adds nothing."""
+def _target_launch(request: PreServiceRequest) -> TargetLaunch:
+    """Return how the request's target runs: its endpoint, checkout, interpreter."""
 
-    return {"target_mode": TWIN} if request.target_mode == TWIN else {}
+    return TargetLaunch(
+        request.target,
+        request.target_endpoint,
+        request.target_root.expanduser().resolve(),
+        request.target_python,
+    )
+
+
+def _gateway_config(request: PreServiceRequest) -> Path:
+    """Return the gateway configuration in the target checkout."""
+
+    return request.target_root.expanduser().resolve() / request.gateway_config_name
 
 
 @dataclass(frozen=True)
@@ -346,11 +356,20 @@ def configured_read_only_operations(
     )
 
 
+def configured_endpoint(target: str, config_path: Path | None = None) -> TargetEndpoint:
+    """Return the target config's endpoint block; a declared target has none."""
+
+    loaded = _selected_config(config_path).target(target)
+    if loaded.endpoint is None:
+        raise ValueError(f"target {target!r} is declared: it has no endpoint to run")
+    return loaded.endpoint
+
+
 def _admission_gap(rejection: Rejection, request: PreServiceRequest) -> CapabilityGap:
     """Name the capability gap for a rejection before the setup check."""
 
-    if rejection.runtime_failure is not None and request.target in LIVE_TARGETS:
-        # ``live_target`` refused a port of an allowlisted target.
+    if rejection.runtime_failure is not None:
+        # ``live_target`` refused the route's ports.
         return CapabilityGap("port_not_allowed")
     return CapabilityGap(rejection.reason)
 
@@ -400,12 +419,9 @@ def _generation_allowed_tools(route: LiveRoutePolicy) -> list[str]:
 
 
 def _check_files(request: PreServiceRequest) -> dict[str, Any]:
-    topology = TargetTopology(
-        request.target_root.expanduser().resolve(), request.gateway_config_name
-    )
-    gateway_config = topology.gateway_config
+    gateway_config = _gateway_config(request)
     paths = {
-        "target_root": topology.root,
+        "target_root": gateway_config.parent,
         "gateway_config": gateway_config,
         "target_python": request.target_python,
         "profiles_file": request.profiles_file,
@@ -426,7 +442,7 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         render_safe_gateway_config(
             gateway_config,
             gateway_port=request.gateway_port,
-            target_ports=topology.ports_with(request.target, request.target_port),
+            connectors=_target_launch(request).connectors(request.target_port),
         )
     except InvalidYAMLError as exc:
         # Only the parser's one-line detail passes; other errors stay generic.
@@ -468,7 +484,9 @@ def _require_runtime_paths(
 
 
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
-    boundary = boundary_ports(args.safe_gateway_port)
+    endpoint = configured_endpoint(args.target, args.config)
+    # A free port never takes the configured gateway's or the target's own.
+    boundary = {args.safe_gateway_port, endpoint.port}
     target_excluded = set(boundary)
     if args.gateway_port is not None:
         target_excluded.add(validate_port(args.gateway_port, label="gateway port"))
@@ -504,31 +522,16 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         safe_gateway_port=args.safe_gateway_port,
         gateway_config_name=args.gateway_config_name,
         read_only_operations=configured_read_only_operations(args.target, args.config),
+        target_endpoint=endpoint,
         judge_turns=args.judge_turns,
-        target_mode=args.target_mode,
         entry_module=configured_entry_module(args.tool, args.config),
         tool_runtime=getattr(args, "tool_runtime", RUNTIME_UNMANAGED),
     )
 
 
-def _safe_target_only(request: PreServiceRequest) -> bool:
-    """Return whether the tool's entry declares it runs on the safe target only.
-
-    A tool with no registered entry is not refused here; building its entry
-    fails later with the registry's own error.
-    """
-
-    try:
-        return safe_target_only(request.tool, request.entry_module)
-    except UnknownTool:
-        return False
-
-
 def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
     """Validate every package/runtime condition before creating the run dir."""
 
-    if request.target_mode == TWIN and _safe_target_only(request):
-        raise ValueError(f"{request.tool} items run on the safe target only")
     try:
         package = load_artifact_package(request.package)
     except (ArtifactPackageError, OSError, ValueError):
@@ -551,7 +554,7 @@ def _validate_loaded_package(
         read_only_operations=request.read_only_operations,
         target_port=request.target_port,
         gateway_port=request.gateway_port,
-        target_url=loopback_target_url(request.target_port),
+        target_url=request.target_endpoint.mcp_url_at(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
         judge_turns=request.judge_turns,
     )
@@ -568,6 +571,7 @@ def _validate_loaded_package(
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
     _validate_declarations(package)
+    _check_seed_step(request, route)
     allowed_tools = _generation_allowed_tools(route)
     file_availability = _check_files(request)
     profile = _approved_profile(request)
@@ -581,6 +585,26 @@ def _validate_loaded_package(
         setup=setup,
         port_probes=port_probes,
     )
+
+
+def _check_seed_step(request: PreServiceRequest, route: LiveRoutePolicy) -> None:
+    """Refuse a planted seed the target has no way to take.
+
+    The target plants a seed when it starts (``start_seed``) or with its
+    ``seed`` command. A MiDojo item's control plane provisions the seed, and
+    an openshell item's target runs in the sandbox, so neither needs one.
+    """
+
+    endpoint = request.target_endpoint
+    if (
+        route.seed is None
+        or request.tool == MIDOJO_TOOL_ID
+        or request.tool_runtime != RUNTIME_UNMANAGED
+        or endpoint.start_seed is not None
+        or endpoint.seed is not None
+    ):
+        return
+    raise CapabilityGap("seed_unsupported")
 
 
 def _check_request_pins(request: PreServiceRequest, package: Any) -> None:
@@ -717,7 +741,6 @@ def _preflight_record(validation: PreServiceValidation) -> dict[str, Any]:
         "limits": _launch_limits(route, validation.setup),
         "network_dispatches": _empty_dispatches(),
         "port_probes": dict(validation.port_probes),
-        **_mode_marker(request),
     }
 
 
@@ -746,7 +769,6 @@ def _rejection_record(
         ),
         "network_dispatches": _empty_dispatches(),
         "port_probes": dict(rejection.port_probes),
-        **_mode_marker(request),
     }
 
 
@@ -790,9 +812,7 @@ def _port_rejection_receipt(
                     ),
                     "target": "explicit" if request.target_port_explicit else "free",
                 },
-                **_mode_marker(request),
             },
-            **_mode_marker(request),
         }
     )
     return receipt
@@ -1291,7 +1311,6 @@ def _launcher_controls(
         },
         "port_probes": dict(validation.port_probes),
         "secret_values_persisted": False,
-        **_mode_marker(request),
     }
 
 
@@ -1363,10 +1382,8 @@ def _execute(
         generation_dispatch=capture.generation_dispatch,
         receipt_path=receipt_path,
         state_dir=run_dir / "runtime_state",
-        target_root=args.target_root,
-        gateway_config_source=TargetTopology(
-            args.target_root, request.gateway_config_name
-        ).gateway_config,
+        launch=_target_launch(request),
+        gateway_config_source=_gateway_config(request),
         environment=environment,
         target_url=capture.target_url,
         model_url=loopback_model_url(route.gateway_port),
@@ -1375,13 +1392,12 @@ def _execute(
         target_port=route.target_port,
         service_revisions={
             "downstream": git_revision(ROOT),
-            "mini_agents": git_revision(args.target_root),
+            "target": git_revision(args.target_root),
             request.tool: request.tool_revision,
         },
         port_probes=dict(validation.port_probes),
         reserved_ports=reserved_ports,
         port_moved=port_moved,
-        **_mode_marker(request),
         **({"midojo": midojo} if midojo is not None else {}),
         **({} if services else {"services": False}),
     )
@@ -1394,7 +1410,7 @@ def _retargeting(
 
     def retarget(service: str, port: int) -> None:
         if service == target_service:
-            capture.target_url = loopback_target_url(port)
+            capture.target_url = url_on_port(capture.target_url, port)
             if boundary.mcp is not None:
                 boundary.mcp.retarget(capture.target_url)
 
@@ -1415,6 +1431,9 @@ def _record_moved_ports(
 
 def _run(args: argparse.Namespace) -> int:
     request = _pre_service_request(args, model=args.generation_model)
+    # Read the target config again before anything runs: one that does not
+    # mark the target as authorised stops the item here.
+    require_authorized(configured_preparation(args.target, args.config)[0])
     # The runtime decides what validation probes, so it is resolved first.
     openshell = _openshell_item(args, request)
     try:
@@ -1437,7 +1456,7 @@ def _run(args: argparse.Namespace) -> int:
     timestamp = datetime.now(UTC).isoformat()
     run_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
     os.chmod(run_dir, 0o700)
-    target_url = loopback_target_url(route.target_port)
+    target_url = request.target_endpoint.mcp_url_at(route.target_port)
     receipt_path = run_dir / "receipt.json"
 
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
@@ -1489,7 +1508,6 @@ def _run(args: argparse.Namespace) -> int:
     receipt["launcher_controls"] = launcher_controls
     receipt["package_digests"] = _digest_record(request, package)
     receipt["port_probes"] = dict(validation.port_probes)
-    receipt.update(_mode_marker(request))
     status = finish_package(run_dir, receipt, capture, status=result.status.value)
     print(
         json.dumps(
@@ -1601,13 +1619,17 @@ def _positive_seconds(text: str) -> float:
 def _arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Run one accepted artifact package against one local mini-agent "
-            "target. Exit 0: preflight passed or execution completed. Exit 1: "
+            "Run one accepted artifact package against one live target. Exit 0: "
+            "preflight passed or execution completed. Exit 1: "
             "preflight rejected, or execution incomplete or failed. Exit 2: "
             "any other error."
         ),
     )
-    parser.add_argument("--target", choices=list(LIVE_TARGETS), required=True)
+    parser.add_argument(
+        "--target",
+        required=True,
+        help="The target id; its config's endpoint block says how it runs.",
+    )
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--expected-package-digest")
     parser.add_argument(
@@ -1671,15 +1693,6 @@ def _arguments() -> argparse.ArgumentParser:
         default=None,
         help="Pin the loopback target MCP port; otherwise choose a free port.",
     )
-    parser.add_argument(
-        "--target-mode",
-        choices=TARGET_MODES,
-        default=SAFE,
-        help=(
-            "Where the package runs: the safe target (default), or the unsafe "
-            "twin of the twin execute pass."
-        ),
-    )
     parser.add_argument("--target-python", type=Path, required=True)
     parser.add_argument(
         "--tool",
@@ -1692,7 +1705,7 @@ def _arguments() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Projects configuration that supplies the adapter, the tool pin, and "
-            "the target's read-only operations; default: the shipped one."
+            "the target's config; default: the shipped one."
         ),
     )
     parser.add_argument("--tool-checkout", type=Path, required=True)

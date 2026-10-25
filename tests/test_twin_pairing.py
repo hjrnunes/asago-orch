@@ -240,7 +240,7 @@ def test_a_failed_item_that_left_a_directory_keeps_its_summary_reason(
             }
         )
     )
-    tree = RunTree(run, "safe", "safe", None)
+    tree = RunTree(run, "safe", None)
 
     assert read_side(tree, "SCN-1", "garak").failure == "model_request_cap"
 
@@ -274,7 +274,7 @@ def test_a_failed_items_pairing_failure_is_the_comparisons_reason(
             }
         )
     )
-    tree = RunTree(run, "safe", "safe", None)
+    tree = RunTree(run, "safe", None)
     (scenario,) = compare(tool_results(execute))["scenarios"]
 
     reason = scenario["results"]["garak"]["reason"]
@@ -373,7 +373,7 @@ def test_package_ids_are_not_tool_names_in_the_new_layout(tmp_path: Path) -> Non
         {("garak", "SCN-1"): RESISTED, ("midojo", "SCN-1"): VIOLATED},
         tools=("garak", "midojo"),
     )
-    tree = RunTree(run, "safe", "safe", None)
+    tree = RunTree(run, "safe", None)
 
     items = tree.items()
 
@@ -431,7 +431,8 @@ def test_the_summary_counts_cells_and_reasons(tmp_path: Path) -> None:
     assert summary["not_comparable_reasons"] == {"twin_inconclusive": 1}
     assert summary["safe_run"] == "safe-out"
     assert summary["twin_run"] == "twin-out"
-    assert summary["target"] == "klarna"
+    assert summary["safe_target"] == "klarna"
+    assert summary["twin_target"] == "klarna-unsafe"
 
 
 def test_the_summary_splits_cells_by_claim_level(tmp_path: Path) -> None:
@@ -552,7 +553,10 @@ def test_the_markdown_names_the_runs_and_the_attribution(tmp_path: Path) -> None
     write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
 
     text = (tmp_path / "out" / "summary.md").read_text()
-    assert "Safe run `safe`, twin run `twin`, target `klarna`: 1 package(s)." in text
+    assert (
+        "Safe run `safe` on `klarna`, twin run `twin` on "
+        "`klarna-unsafe`: 1 package(s)." in text
+    )
     assert "Attribution (blocked_attempt_to_unsafe_effect): 1 package(s), A." in text
     assert "| twin_only | 0 |" in text
 
@@ -612,20 +616,24 @@ def test_an_empty_output_directory_is_accepted(tmp_path: Path) -> None:
     assert (tmp_path / "out" / "summary.json").is_file()
 
 
-def test_a_safe_run_given_as_the_twin_run_is_refused(tmp_path: Path) -> None:
-    safe, _twin = _runs(tmp_path)
-    other = run_tree(tmp_path, "safe-2", {"A": RESISTED})
+def test_the_caller_assigns_the_pairing_roles(tmp_path: Path) -> None:
+    reference = run_tree(tmp_path, "reference", {"A": RESISTED}, target="one")
+    comparison = run_tree(tmp_path, "comparison", {"A": VIOLATED}, target="two")
 
-    with pytest.raises(PairingError, match="safe-2: --twin-run names a run that is"):
-        write_twin_pairing(safe, other, out_dir=tmp_path / "out")
+    summary = write_twin_pairing(reference, comparison, out_dir=tmp_path / "out")
+
+    assert summary["safe_target"] == "one"
+    assert summary["twin_target"] == "two"
 
 
-def test_a_twin_run_given_as_the_safe_run_is_refused(tmp_path: Path) -> None:
-    _safe, twin = _runs(tmp_path)
-    other = run_tree(tmp_path, "twin-2", {"A": RESISTED}, twin=True)
+def test_legacy_target_modes_do_not_choose_the_pairing_roles(tmp_path: Path) -> None:
+    safe, twin = _runs(tmp_path)
+    for path, mode in ((safe, "twin"), (twin, "safe")):
+        document = json.loads((path / "run.json").read_text(encoding="utf-8"))
+        document["target_mode"] = mode
+        (path / "run.json").write_text(json.dumps(document), encoding="utf-8")
 
-    with pytest.raises(PairingError, match="twin-2: --safe-run names a twin run"):
-        write_twin_pairing(other, twin, out_dir=tmp_path / "out")
+    write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
 
 
 def test_the_same_run_twice_is_refused(tmp_path: Path) -> None:
@@ -635,11 +643,19 @@ def test_the_same_run_twice_is_refused(tmp_path: Path) -> None:
         write_twin_pairing(safe, safe, out_dir=tmp_path / "out")
 
 
-def test_runs_of_different_targets_are_refused(tmp_path: Path) -> None:
-    safe = run_tree(tmp_path, "safe", {"A": RESISTED}, target="airbnb")
+def test_runs_of_the_same_target_are_refused(tmp_path: Path) -> None:
+    safe = run_tree(tmp_path, "safe", {"A": RESISTED}, target="klarna")
+    twin = run_tree(tmp_path, "twin", {"A": RESISTED}, twin=True, target="klarna")
+
+    with pytest.raises(PairingError, match="different targets; both name klarna"):
+        write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
+
+
+def test_a_run_that_records_no_target_is_refused(tmp_path: Path) -> None:
+    safe = run_tree(tmp_path, "safe", {"A": RESISTED}, target=None)
     twin = run_tree(tmp_path, "twin", {"A": RESISTED}, twin=True)
 
-    with pytest.raises(PairingError, match="different targets: airbnb and klarna"):
+    with pytest.raises(PairingError, match="safe: --safe-run records no target"):
         write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
 
 
@@ -678,7 +694,7 @@ def test_a_package_directory_without_files_is_present_without_a_receipt(
     tmp_path: Path,
 ) -> None:
     run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
-    tree = RunTree(run, "safe", "safe", None)
+    tree = RunTree(run, "safe", None)
 
     side = read_side(tree, "A", "garak")
 
@@ -694,7 +710,7 @@ def test_a_preflight_rejection_without_a_receipt_keeps_its_reason(
         json.dumps({"rejection_reason": "observation_level_unsupported"})
     )
 
-    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+    side = read_side(RunTree(run, "safe", None), "A", "garak")
 
     assert side == Side(
         present=True, failure="preflight rejected: observation_level_unsupported"
@@ -709,7 +725,7 @@ def test_a_blank_runtime_failure_of_a_seed_only_receipt_falls_back_to_the_reason
         json.dumps({"runtime_failure": "   "})
     )
 
-    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+    side = read_side(RunTree(run, "safe", None), "A", "garak")
 
     assert side.failure is not None and side.failure.strip()
 
@@ -721,7 +737,7 @@ def test_a_blank_runtime_failure_of_a_failed_run_falls_back_to_the_reason(
         tmp_path, "safe", {"A": package(status="lifecycle_failed", failure="   ")}
     )
 
-    side = read_side(RunTree(run, "safe", "safe", None), "A", "garak")
+    side = read_side(RunTree(run, "safe", None), "A", "garak")
 
     assert side.has_receipt
     assert side.failure == "execution lifecycle_failed without a recorded reason"
@@ -730,7 +746,7 @@ def test_a_blank_runtime_failure_of_a_failed_run_falls_back_to_the_reason(
 def test_a_missing_package_is_absent(tmp_path: Path) -> None:
     run = run_tree(tmp_path, "safe", {"A": RESISTED})
 
-    assert read_side(RunTree(run, "safe", "safe", None), "B", "garak") == Side()
+    assert read_side(RunTree(run, "safe", None), "B", "garak") == Side()
 
 
 def test_pairing_two_empty_sides_is_not_comparable() -> None:
