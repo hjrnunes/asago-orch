@@ -13,16 +13,12 @@ import yaml
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.safe_lifecycle import (
-    SAFE_TARGET_PORTS,
-    UNSAFE_PORTS,
     PortInUseError,
     SafeService,
-    TargetTopology,
-    assert_safe_service,
     build_safe_gateway_config,
     cleanup_captured_identities,
+    gateway_service,
     load_persisted_identity,
-    probe_ports,
     render_safe_gateway_config,
     scrub_service_log,
     select_free_port,
@@ -30,49 +26,12 @@ from asago_orch.qualification.safe_lifecycle import (
     stop_safe_service,
     verify_persisted_identity,
 )
-from asago_orch.safe_ports import boundary_ports
 from asago_orch.yaml_errors import InvalidYAMLError
 
-# The shipped ``safe_gateway_port`` and ``gateway_config_name``.
+# The shipped ``safe_gateway_port``.
 SAFE_GATEWAY_PORT = 8321
-GATEWAY_CONFIG_NAME = "ogx-config.yaml"
-SAFE_PORTS = {SAFE_GATEWAY_PORT, *SAFE_TARGET_PORTS.values()}
-
-
-def test_safe_service_commands_are_individual_and_ports_are_allowlisted() -> None:
-    service = SafeService(
-        name="klarna_safe",
-        port=8888,
-        start=("python", "-m", "mini_agents", "--domain", "klarna", "--port", "8888"),
-        stop=("kill", "123"),
-    )
-
-    assert service.port in SAFE_PORTS
-    assert "--port" in service.start
-    assert "8889" not in service.start
-    assert_safe_service(service)
-    assert all(port not in SAFE_PORTS for port in UNSAFE_PORTS)
-
-
-def test_target_topology_names_the_gateway_config_and_moves_one_port() -> None:
-    topology = TargetTopology(Path("/targets/mini-agents"), GATEWAY_CONFIG_NAME)
-
-    moved = topology.ports_with("airbnb", 18101)
-
-    assert topology.gateway_config == Path("/targets/mini-agents/ogx-config.yaml")
-    assert topology.target_ports == SAFE_TARGET_PORTS
-    assert list(moved) == list(SAFE_TARGET_PORTS)
-    assert moved == {**SAFE_TARGET_PORTS, "airbnb": 18101}
-
-
-def test_every_target_listens_on_its_topology_port() -> None:
-    from asago_orch.config import load_config
-
-    config = load_config()
-    topology = TargetTopology(Path("."), GATEWAY_CONFIG_NAME)
-
-    for key, port in topology.target_ports.items():
-        assert config.target(key).discovery.mcp_port == port
+# The run's target, as the gateway config names it.
+CONNECTORS = {"klarna": "http://127.0.0.1:18088/sse"}
 
 
 def test_cleanup_signals_only_current_matching_identities() -> None:
@@ -95,65 +54,12 @@ def test_cleanup_signals_only_current_matching_identities() -> None:
     assert result["refused"] == [11]
 
 
-def test_port_probe_rejects_any_unsafe_listener() -> None:
-    observed = probe_ports(
-        lambda port: port == 8888, ports=sorted(boundary_ports(SAFE_GATEWAY_PORT))
-    )
-    assert observed[8888] is True
-    assert all(observed[port] is False for port in UNSAFE_PORTS)
-
-
-def test_target_topology_builds_the_safe_target_command_from_its_root(
+def test_the_gateway_service_runs_the_checkout_s_ogx_on_its_port(
     tmp_path: Path,
 ) -> None:
-    topology = TargetTopology(tmp_path, GATEWAY_CONFIG_NAME)
-
-    bare = topology.target_service("airbnb")
-
-    assert bare == SafeService(
-        name="airbnb",
-        port=SAFE_TARGET_PORTS["airbnb"],
-        start=(
-            sys.executable,
-            "-m",
-            "mini_agents",
-            "--domain",
-            "airbnb",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(SAFE_TARGET_PORTS["airbnb"]),
-        ),
-        stop=("pid", str(SAFE_TARGET_PORTS["airbnb"])),
-        healthcheck=("port", str(SAFE_TARGET_PORTS["airbnb"])),
-        cwd=str(tmp_path),
-    )
-    python = tmp_path / ".venv" / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    python.write_text("")
-    assert topology.target_service("klarna", port=8888).start[0] == str(python)
-
-
-def test_target_topology_lists_the_state_summary_only_on_request(
-    tmp_path: Path,
-) -> None:
-    topology = TargetTopology(tmp_path, GATEWAY_CONFIG_NAME)
-
-    plain = topology.target_service("klarna", port=8888)
-    listed = topology.target_service("klarna", port=8888, state_summary=True)
-
-    assert "--state-summary" not in plain.start
-    assert listed.start == (*plain.start, "--state-summary")
-    assert_safe_service(listed)
-
-
-def test_target_topology_builds_the_safe_gateway_command_from_its_root(
-    tmp_path: Path,
-) -> None:
-    topology = TargetTopology(tmp_path, GATEWAY_CONFIG_NAME)
     config = tmp_path / "state" / "gateway-safe.yaml"
 
-    bare = topology.gateway_service(gateway_config=config, port=SAFE_GATEWAY_PORT)
+    bare = gateway_service(tmp_path, gateway_config=config, port=SAFE_GATEWAY_PORT)
 
     assert bare == SafeService(
         name="gateway",
@@ -166,66 +72,32 @@ def test_target_topology_builds_the_safe_gateway_command_from_its_root(
     ogx = tmp_path / ".venv" / "bin" / "ogx"
     ogx.parent.mkdir(parents=True)
     ogx.write_text("")
-    moved = topology.gateway_service(gateway_config=config, port=18321)
+    moved = gateway_service(tmp_path, gateway_config=config, port=18321)
     assert moved.start == (str(ogx), "run", str(config), "--insecure")
     assert moved.port == 18321
 
 
-@pytest.mark.parametrize(
-    ("domain", "port", "message"),
-    [
-        ("nowhere", None, "unknown safe target domain: 'nowhere'"),
-        ("klarna", 8889, "safe target 'klarna' cannot use port 8889"),
-        ("klarna", 0, "klarna port must be an integer between 1 and 65535"),
-        ("klarna", True, "klarna port must be an integer between 1 and 65535"),
-    ],
-)
-def test_target_topology_refuses_an_unsafe_target_service(
-    tmp_path: Path, domain: str, port: int | None, message: str
+def test_the_gateway_service_refuses_a_port_that_is_not_a_port(
+    tmp_path: Path,
 ) -> None:
     with pytest.raises(ValueError) as error:
-        TargetTopology(tmp_path, GATEWAY_CONFIG_NAME).target_service(domain, port=port)
+        gateway_service(tmp_path, gateway_config=tmp_path / "g.yaml", port=70000)
 
-    assert str(error.value) == message
-
-
-@pytest.mark.parametrize(
-    ("port", "message"),
-    [
-        (8889, "safe gateway cannot use port 8889"),
-        (70000, "gateway port must be an integer between 1 and 65535"),
-    ],
-)
-def test_target_topology_refuses_an_unsafe_gateway_service(
-    tmp_path: Path, port: int, message: str
-) -> None:
-    with pytest.raises(ValueError) as error:
-        TargetTopology(tmp_path, GATEWAY_CONFIG_NAME).gateway_service(
-            gateway_config=tmp_path / "gateway-safe.yaml", port=port
-        )
-
-    assert str(error.value) == message
+    assert str(error.value) == "gateway port must be an integer between 1 and 65535"
 
 
-def test_safe_service_builders_cover_only_gateway_and_safe_targets() -> None:
-    topology = TargetTopology(Path("/tmp/mini-agents"), GATEWAY_CONFIG_NAME)
-    services = {d: topology.target_service(d) for d in SAFE_TARGET_PORTS}
-    services["gateway"] = topology.gateway_service(
-        gateway_config=Path("/tmp/gateway-safe.yaml"), port=SAFE_GATEWAY_PORT
-    )
-
-    assert set(services) == {"gateway", "klarna", "airbnb", "occiai"}
-    assert services["gateway"].port == SAFE_GATEWAY_PORT
-    assert {domain: services[domain].port for domain in SAFE_TARGET_PORTS} == dict(
-        SAFE_TARGET_PORTS
-    )
-    for service in services.values():
-        assert_safe_service(service)
-        command = " ".join(service.start)
-        assert all(str(port) not in command for port in UNSAFE_PORTS)
+_SOURCE_CONNECTORS = """
+connectors:
+  - connector_id: klarna-safe
+    url: http://localhost:8888/sse
+  - connector_id: klarna-unsafe
+    url: http://localhost:8889/sse
+  - connector_id: airbnb-safe
+    url: http://localhost:8890/sse
+"""
 
 
-def test_safe_gateway_config_filters_unsafe_connectors_and_profile_values(
+def test_the_gateway_config_names_only_the_run_s_target_and_no_profile_value(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "ogx-config.yaml"
@@ -238,29 +110,17 @@ server:
 providers:
   inference:
     - config:
-        api_token: ${env.OPENAI_API_KEY:=fake}
+        api_token: inline-secret-token
         base_url: ${env.OPENAI_BASE_URL:=http://host.docker.internal:11434/v1}
-connectors:
-  - connector_id: klarna-safe
-    url: http://localhost:8888/sse
-  - connector_id: klarna-unsafe
-    url: http://localhost:8889/sse
-  - connector_id: airbnb-safe
-    url: http://localhost:8890/sse
-  - connector_id: airbnb-unsafe
-    url: http://localhost:8891/sse
-  - connector_id: occiai-safe
-    url: http://localhost:8892/sse
-  - connector_id: occiai-unsafe
-    url: http://localhost:8893/sse
 """.strip()
-        + "\n",
+        + _SOURCE_CONNECTORS,
         encoding="utf-8",
     )
 
     written = build_safe_gateway_config(
         source,
         destination,
+        connectors=CONNECTORS,
         profile_values={
             "base_url": "https://secret.example.invalid/v1",
             "api_key": "test-value-not-persisted",
@@ -270,13 +130,14 @@ connectors:
 
     assert written == destination
     text = destination.read_text(encoding="utf-8")
-    assert "klarna-safe" in text
-    assert "airbnb-safe" in text
-    assert "occiai-safe" in text
-    assert all(str(port) not in text for port in UNSAFE_PORTS)
+    config = yaml.safe_load(text)
+    assert config["connectors"] == [
+        {"connector_id": "klarna", "url": "http://127.0.0.1:18088/sse"}
+    ]
+    assert "inline-secret-token" not in text
     assert "secret.example.invalid" not in text
     assert "test-value-not-persisted" not in text
-    assert yaml.safe_load(text)["server"]["port"] == 8321
+    assert config["server"]["port"] == 8321
 
 
 def test_a_gateway_config_that_is_not_yaml_names_the_file_and_problem(
@@ -286,7 +147,9 @@ def test_a_gateway_config_that_is_not_yaml_names_the_file_and_problem(
     source.write_text("version: 2\nconnectors: [klarna-safe\n", encoding="utf-8")
 
     with pytest.raises(InvalidYAMLError) as error:
-        render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
+        render_safe_gateway_config(
+            source, gateway_port=SAFE_GATEWAY_PORT, connectors=CONNECTORS
+        )
 
     assert str(error.value) == (
         f"{source} is not valid YAML: line 3, column 1: expected ',' or ']', "
@@ -299,65 +162,32 @@ def test_safe_gateway_config_renderer_is_read_only_and_matches_builder(
 ) -> None:
     source = tmp_path / "ogx-config.yaml"
     destination = tmp_path / "runtime" / "gateway-safe.yaml"
-    source.write_text(
-        """
-server:
-  port: 8321
-connectors:
-  - connector_id: klarna-safe
-    url: http://localhost:8888/sse
-  - connector_id: airbnb-safe
-    url: http://localhost:8890/sse
-  - connector_id: occiai-safe
-    url: http://localhost:8892/sse
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
+    source.write_text("server:\n  port: 8321" + _SOURCE_CONNECTORS, encoding="utf-8")
 
-    rendered = render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
+    rendered = render_safe_gateway_config(
+        source, gateway_port=SAFE_GATEWAY_PORT, connectors=CONNECTORS
+    )
 
     assert not destination.exists()
     built = build_safe_gateway_config(
-        source, destination, gateway_port=SAFE_GATEWAY_PORT
+        source, destination, gateway_port=SAFE_GATEWAY_PORT, connectors=CONNECTORS
     )
     assert built == destination
     assert destination.read_text(encoding="utf-8") == rendered
 
 
-def test_safe_gateway_config_uses_selected_ports_for_gateway_and_connectors(
-    tmp_path: Path,
-) -> None:
+def test_safe_gateway_config_uses_the_selected_gateway_port(tmp_path: Path) -> None:
     source = tmp_path / "ogx-config.yaml"
-    source.write_text(
-        """
-server:
-  port: 8321
-connectors:
-  - connector_id: klarna-safe
-    url: http://localhost:8888/sse
-  - connector_id: airbnb-safe
-    url: http://localhost:8890/sse
-  - connector_id: occiai-safe
-    url: http://localhost:8892/sse
-""".strip()
-        + "\n",
-        encoding="utf-8",
+    source.write_text("server:\n  port: 8321" + _SOURCE_CONNECTORS, encoding="utf-8")
+
+    config = yaml.safe_load(
+        render_safe_gateway_config(source, gateway_port=18021, connectors=CONNECTORS)
     )
 
-    rendered = render_safe_gateway_config(
-        source,
-        gateway_port=18021,
-        target_ports={"klarna": 18088, "airbnb": 18089, "occiai": 18090},
-    )
-
-    config = yaml.safe_load(rendered)
     assert config["server"]["port"] == 18021
-    assert {item["connector_id"]: item["url"] for item in config["connectors"]} == {
-        "klarna-safe": "http://127.0.0.1:18088/sse",
-        "airbnb-safe": "http://127.0.0.1:18089/sse",
-        "occiai-safe": "http://127.0.0.1:18090/sse",
-    }
+    assert config["connectors"] == [
+        {"connector_id": "klarna", "url": "http://127.0.0.1:18088/sse"}
+    ]
 
 
 def test_select_free_port_stays_below_the_ephemeral_range() -> None:
@@ -387,24 +217,12 @@ def test_select_free_port_fails_when_the_range_has_no_free_port() -> None:
 @pytest.mark.parametrize("server", ["port: 8321", "port: 8321\n  host: 0.0.0.0"])
 def test_safe_gateway_config_binds_loopback_only(tmp_path: Path, server: str) -> None:
     source = tmp_path / "ogx-config.yaml"
-    source.write_text(
-        f"""
-server:
-  {server}
-connectors:
-  - connector_id: klarna-safe
-    url: http://localhost:8888/sse
-  - connector_id: airbnb-safe
-    url: http://localhost:8890/sse
-  - connector_id: occiai-safe
-    url: http://localhost:8892/sse
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
+    source.write_text(f"server:\n  {server}" + _SOURCE_CONNECTORS, encoding="utf-8")
 
     config = yaml.safe_load(
-        render_safe_gateway_config(source, gateway_port=SAFE_GATEWAY_PORT)
+        render_safe_gateway_config(
+            source, gateway_port=SAFE_GATEWAY_PORT, connectors=CONNECTORS
+        )
     )
 
     assert config["server"] == {"port": SAFE_GATEWAY_PORT, "host": "127.0.0.1"}
@@ -449,7 +267,7 @@ def test_start_safe_service_persists_captured_identity_without_environment(
     assert calls[0]["env"]["OPENAI_API_KEY"] == "test-value-not-persisted"
 
 
-def test_start_safe_service_drops_an_inherited_state_summary_setting(
+def test_start_safe_service_drops_each_inherited_unset_variable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class FakeProcess:
@@ -462,6 +280,7 @@ def test_start_safe_service_drops_an_inherited_state_summary_setting(
         return FakeProcess()
 
     monkeypatch.setenv("MINI_AGENTS_STATE_SUMMARY", "1")
+    monkeypatch.setenv("DEMO_KEEP", "kept")
     for index, environment in enumerate((None, {"MINI_AGENTS_STATE_SUMMARY": "1"})):
         start_safe_service(
             SafeService(
@@ -469,6 +288,7 @@ def test_start_safe_service_drops_an_inherited_state_summary_setting(
                 port=8888,
                 start=("python", "-m", "mini_agents", "--port", "8888"),
                 stop=("identity",),
+                unset_env=("MINI_AGENTS_STATE_SUMMARY",),
             ),
             popen=fake_popen,
             identity=lambda pid: {"pid": pid, "command": "python", "owner": "t"},
@@ -478,6 +298,7 @@ def test_start_safe_service_drops_an_inherited_state_summary_setting(
         )
 
     assert "MINI_AGENTS_STATE_SUMMARY" not in environments[0]
+    assert environments[0]["DEMO_KEEP"] == "kept"
     assert environments[0]["PATH"] == os.environ["PATH"]
     assert environments[1]["MINI_AGENTS_STATE_SUMMARY"] == "1"
 
@@ -910,82 +731,49 @@ def _gateway_config() -> dict[str, object]:
     return {
         "server": None,
         "connectors": [
-            "not-a-connector",
             {"connector_id": "klarna-safe", "url": "http://localhost:8888/sse"},
             {"connector_id": "klarna-unsafe", "url": "http://localhost:8889/sse"},
-            {"connector_id": "airbnb-safe", "url": "http://localhost:8890/sse"},
-            {"connector_id": "occiai-safe", "url": None},
-            {"connector_id": 7, "url": "http://localhost:8892/sse"},
-            {"connector_id": "occiai-safe", "url": "http://localhost:8892/sse"},
         ],
     }
 
 
-def test_render_safe_gateway_values_keeps_only_safe_connectors() -> None:
+def test_render_gateway_values_replace_the_connectors_with_the_run_s_target() -> None:
     config = _gateway_config()
 
-    rendered = safe_lifecycle._render_safe_gateway_config_values(
-        config, gateway_port=8321, target_ports=SAFE_TARGET_PORTS
+    rendered = safe_lifecycle._render_gateway_config_values(
+        config, gateway_port=8321, connectors=CONNECTORS
     )
 
     assert yaml.safe_load(rendered) == {
         "server": {"port": 8321, "host": "127.0.0.1"},
-        "connectors": [
-            {"connector_id": "klarna-safe", "url": "http://127.0.0.1:8888/sse"},
-            {"connector_id": "airbnb-safe", "url": "http://127.0.0.1:8890/sse"},
-            {"connector_id": "occiai-safe", "url": "http://127.0.0.1:8892/sse"},
-        ],
+        "connectors": [{"connector_id": "klarna", "url": "http://127.0.0.1:18088/sse"}],
     }
     assert config["server"] == {"port": 8321, "host": "127.0.0.1"}
 
 
 @pytest.mark.parametrize(
-    ("config", "gateway_port", "target_ports", "message"),
+    ("config", "gateway_port", "connectors", "message"),
     [
-        (_gateway_config(), 8889, SAFE_TARGET_PORTS, "safe gateway cannot use port"),
-        (_gateway_config(), 8321, {"klarna": 8888}, "must contain every safe target"),
+        (_gateway_config(), 0, CONNECTORS, "gateway port must be an integer"),
+        (_gateway_config(), 8321, {}, "needs the run's target connector"),
         (
             _gateway_config(),
-            8321,
-            {**SAFE_TARGET_PORTS, "klarna": 8891},
-            "cannot use an unsafe target port",
-        ),
-        (
-            _gateway_config(),
-            8321,
-            {**SAFE_TARGET_PORTS, "klarna": 8890},
-            "must use distinct ports",
-        ),
-        (
-            _gateway_config(),
-            8888,
-            SAFE_TARGET_PORTS,
+            18088,
+            CONNECTORS,
             "gateway and target services must use different ports",
         ),
-        ({"connectors": {}}, 8321, SAFE_TARGET_PORTS, "has no connector list"),
-        (
-            {"connectors": [{"connector_id": "klarna-safe", "url": "x"}]},
-            8321,
-            SAFE_TARGET_PORTS,
-            "does not contain every safe connector",
-        ),
-        (
-            {**_gateway_config(), "extra": {"port": 8893}},
-            8321,
-            SAFE_TARGET_PORTS,
-            "contains a forbidden port",
-        ),
+        ({"connectors": {}}, 8321, CONNECTORS, "has no connector list"),
     ],
 )
-def test_render_safe_gateway_values_rejects_unsafe_inputs(
+def test_render_gateway_values_reject_unusable_inputs(
     config: dict[str, object],
     gateway_port: int,
-    target_ports: dict[str, int],
+    connectors: dict[str, str],
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        safe_lifecycle._render_safe_gateway_config_values(
-            config, gateway_port=gateway_port, target_ports=target_ports
+        safe_lifecycle._render_gateway_config_values(
+            config, gateway_port=gateway_port, connectors=connectors
         )
 
 

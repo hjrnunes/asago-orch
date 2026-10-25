@@ -36,7 +36,7 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
 )
 
 import asago_orch.__main__ as cli
-from asago_orch import doctor, safe_ports
+from asago_orch import doctor
 from asago_orch.beyond_gold.execution import scenario_class, tool_classes
 from asago_orch.beyond_gold.inventory import _executions as _beyond_gold_executions
 from asago_orch.beyond_gold.inventory import read_scored_run
@@ -71,7 +71,7 @@ from asago_orch.run.record import (
     recorded_target_kind,
 )
 from asago_orch.run.report_results import build_report_results, write_report_results
-from asago_orch.run.target_mode_policy import (
+from asago_orch.run.reuse_policy import (
     check_reuse_declared_state,
     check_reuse_kind_known,
     check_reuse_target_kind,
@@ -279,7 +279,8 @@ def test_the_shipped_plan_for_a_live_use_case_is_unchanged(tmp_path: Path) -> No
     )
     assert ledger.not_planned == {}
     start, verify, scan, capture, stop = map(shlex.split, planned["discover"].argv)
-    assert (start[3], verify[3], stop[3]) == ("start-safe", "verify-safe", "stop-safe")
+    assert (start[3], verify[3], stop[3]) == ("start", "verify", "stop")
+    assert start[start.index("--stage") + 1] == "discover"
     assert scan[1:3] == ["mcp", "--server-url"]
     assert capture[2] == "asago_orch.qualification.capture_runtime_context"
     discover_output = (ledger.stage_dir("discover") / "output").resolve()
@@ -657,6 +658,8 @@ def test_a_declared_run_without_state_records_no_runtime_context(
     assert not (ledger.stage_output_dir("discover") / "runtime-context.json").exists()
 
 
+# The oracle probes resolve their bindings with the consumer's own code.
+@pytest.mark.usefixtures("consumer_packages")
 def test_evaluate_reports_execution_not_attempted_and_grounding_not_observed(
     tmp_path: Path,
 ) -> None:
@@ -890,46 +893,6 @@ def test_the_cli_refuses_execute_for_a_declared_use_case(tmp_path: Path) -> None
         cli.command_run(args)
 
     assert not (tmp_path / "runs" / "cli-refused" / "stages").exists()
-
-
-def test_a_twin_run_of_a_declared_use_case_is_refused_before_any_stage_runs(
-    tmp_path: Path,
-) -> None:
-    config = _declared_config(tmp_path)
-    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
-    document["tools"] = {
-        "garak": {"repository": "r", "revision": "0" * 40, "adapter": "adapter"}
-    }
-    document["default_tools"] = ["garak"]
-    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
-    source, _, _ = _runner(config, tmp_path, "declared-source")
-    source.execute()
-    args = cli.build_parser().parse_args(
-        [
-            "run",
-            "--config",
-            str(config.source),
-            "--runs-dir",
-            str(tmp_path / "runs"),
-            "--use-case",
-            DECLARED,
-            "--target-mode",
-            "twin",
-            "--from",
-            "adapt",
-            "--reuse",
-            "declared-source",
-            "--run-id",
-            "twin-refused",
-        ]
-    )
-
-    # The twin checks pass (garak runs on either target); the declared
-    # target's plan then refuses the execute stage a twin run ends at.
-    with pytest.raises(SystemExit, match=REFUSAL.format(stage="execute")):
-        cli.command_run(args)
-
-    assert not (tmp_path / "runs" / "twin-refused" / "stages").exists()
 
 
 # --- tools whose adapt needs a live target --------------------------------------
@@ -1250,7 +1213,6 @@ def test_a_source_without_a_run_id_is_refused_by_its_path() -> None:
         check_reuse_kind_known(source_kind=known, source="runs/old")
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 def test_a_live_run_cannot_reuse_a_declared_runs_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1269,7 +1231,6 @@ def test_a_live_run_cannot_reuse_a_declared_runs_output(
     assert not (scored.runs / "resumed").exists()
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 @pytest.mark.parametrize("from_stage", ["author", "adapt"])
 def test_a_run_cannot_reuse_a_source_of_an_unknown_target_kind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_stage: str
@@ -1291,7 +1252,6 @@ def test_a_run_cannot_reuse_a_source_of_an_unknown_target_kind(
     assert scored.calls == []
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 def test_a_run_cannot_reuse_a_source_without_a_run_id_of_an_unknown_kind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1333,7 +1293,6 @@ def _refused_first_for_its_kind(
     assert scored.calls == []
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 def test_an_unknown_source_kind_is_refused_before_a_use_case_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1350,7 +1309,6 @@ def test_an_unknown_source_kind_is_refused_before_a_use_case_mismatch(
     )
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 def test_an_unknown_source_kind_is_refused_before_its_adapt_tools_are_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1370,7 +1328,6 @@ def test_an_unknown_source_kind_is_refused_before_its_adapt_tools_are_read(
     )
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 def test_a_run_reuses_a_source_whose_record_names_no_target_kind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1385,12 +1342,11 @@ def test_a_run_reuses_a_source_whose_record_names_no_target_kind(
     )
 
 
-@pytest.mark.usefixtures("allowlist_demo_target")
 def test_a_declared_run_cannot_reuse_a_live_runs_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scored = _saved(ScoredPipeline(tmp_path), monkeypatch)
-    # The same target id is now a planned agent, declared and off the allowlist.
+    # The same target id is now a planned agent, declared.
     targets = scored.config.target_root
     (targets / REUSE_TARGET).rename(targets / f"{REUSE_TARGET}-live")
     install_declared(tmp_path / "declared-data", REUSE_TARGET)
@@ -1401,7 +1357,6 @@ def test_a_declared_run_cannot_reuse_a_live_runs_output(
     shared.mkdir(exist_ok=True)
     for path in (tmp_path / "declared-data" / "targets" / "shared").iterdir():
         (shared / path.name).write_bytes(path.read_bytes())
-    monkeypatch.delitem(safe_ports.SAFE_TARGET_PORTS, REUSE_TARGET)
 
     with pytest.raises(
         SystemExit,

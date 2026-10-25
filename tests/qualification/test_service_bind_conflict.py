@@ -2,17 +2,33 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from asago_orch.config import TargetEndpoint
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.frozen_live_dispatch import SafeOnlyLifecycle
 from asago_orch.qualification.safe_lifecycle import (
     PortInUseError,
     ServiceBindConflict,
 )
+from asago_orch.qualification.target_launch import TargetLaunch
+
+
+def _klarna(root: Path) -> TargetLaunch:
+    """Return the klarna target as ``python -m mini_agents --port {port}``."""
+
+    endpoint = TargetEndpoint(
+        agent_url="http://127.0.0.1:8321/v1",
+        mcp_url="http://127.0.0.1:{port}/sse",
+        port=8888,
+        start=("{python}", "-m", "mini_agents", "--port", "{port}"),
+    )
+    return TargetLaunch("klarna", endpoint, root, Path(sys.executable))
+
 
 TAKEN = "ERROR [Errno 48] error while attempting to bind: address already in use\n"
 
@@ -20,7 +36,8 @@ TAKEN = "ERROR [Errno 48] error while attempting to bind: address already in use
 def _lifecycle(tmp_path: Path) -> SafeOnlyLifecycle:
     return SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_klarna(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=8321,
     )
@@ -47,7 +64,8 @@ class _Dying(SafeOnlyLifecycle):
 def _dying(tmp_path: Path, **fields: Any) -> _Dying:
     lifecycle = _Dying(
         state_dir=tmp_path / "state",
-        target_root=tmp_path,
+        target=_klarna(tmp_path),
+        target_port=8888,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=8321,
     )
@@ -175,4 +193,4 @@ def test_rebind_moves_the_gateway_port(tmp_path: Path) -> None:
     lifecycle.rebind("gateway", 24002)
 
     assert lifecycle.gateway_port == 24002
-    assert lifecycle.target_ports["klarna"] == 8888
+    assert lifecycle.target_port == 8888

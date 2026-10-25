@@ -17,9 +17,8 @@ import pytest
 import yaml
 from declared_support import DECLARED, install_declared, producer_build
 
-from asago_orch import safe_ports
 from asago_orch.config import DECLARED as DECLARED_KIND
-from asago_orch.config import ConfigError, Target, UseCase
+from asago_orch.config import ConfigError, UseCase
 from asago_orch.declared_target import PLANNED_RECORD
 from asago_orch.runtime_contract import read_base, runtime_contract_violation
 
@@ -43,7 +42,6 @@ def test_the_example_declared_target_loads_without_a_port(tmp_path: Path) -> Non
 
     assert target.kind == DECLARED_KIND
     assert target.is_declared
-    assert DECLARED not in safe_ports.SAFE_TARGET_PORTS
     assert target.discovery.mcp_port is None
     assert target.discovery.target_id == "helpdesk-planned"
     assert target.discovery.authorization_scope_id == "helpdesk-declared"
@@ -767,22 +765,6 @@ def test_an_unreadable_shared_base_fails_at_load_naming_it(
 
     assert str(base.resolve()) in str(error.value)
     assert problem in str(error.value)
-
-
-def test_a_declared_target_never_takes_a_live_targets_allowlisted_id(
-    tmp_path: Path,
-) -> None:
-    data = tmp_path / "data"
-    install_declared(data, "klarna")
-
-    with pytest.raises(ConfigError) as error:
-        Target.load(data / "targets", "klarna", build=producer_build())
-
-    assert "is declared, but 'klarna' is a live target in the safe-port" in str(
-        error.value
-    )
-    # The allowlist is keyed by live targets only.
-    assert set(safe_ports.SAFE_TARGET_PORTS) == {"klarna", "airbnb", "occiai"}
 
 
 # --- example state ------------------------------------------------------------

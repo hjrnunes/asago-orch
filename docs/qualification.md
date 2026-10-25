@@ -289,7 +289,7 @@ versions kept in code. Config loading fails when one is missing or malformed.
 | Key | Shipped value | Use |
 | --- | --- | --- |
 | `default_profile` | `gemma4-oc` | Execute profile when its settings name none |
-| `safe_gateway_port` | `8321` | Safe gateway port; must differ from every unsafe target port and safe target port |
+| `safe_gateway_port` | `8321` | Safe gateway port; a target whose `endpoint.port` is this port does not load |
 | `gateway_config_name` | `ogx-config.yaml` | Gateway configuration file in the target checkout |
 | `generation_model` | `gemma-4-26b-a4b-it` | Approved generation model; the selected profile must resolve to it |
 
@@ -524,10 +524,10 @@ service, the model relay, is described under [Model requests](#model-requests)),
 and it stops them after the safe lifecycle has cleaned up:
 
 - The MCP recording proxy forwards the legacy SSE transport (the `GET /sse`
-  stream and the `POST /messages/` calls) to the target unchanged, except
-  that every upstream request carries `X-Mini-Agents-View: assistant`, which
-  makes a mini-agents server leave its state-observer tool out of `tools/list`
-  (a call by name still succeeds). The
+  stream and the `POST /messages/` calls) to the target unchanged; it adds
+  no header of its own. A target that keeps an observer tool out of the
+  agent's `tools/list` does so as its endpoint block starts it (the
+  mini-agents list their state summary only in discover). The
   generation request's MCP tool block names the proxy's `server_url`, so the
   gateway reaches the target through the proxy. A Garak item's setup calls
   pass the proxy too (see [Package preparation](#package-preparation)), and
@@ -1107,43 +1107,33 @@ Execute seeds a target in this order:
    not an object, has no `items` list, or has an item without a `slot` string
    is refused with `seed_invalid` before any service starts. Orch does not
    check slots, records, or lengths; the target does.
-2. The lifecycle writes the target's seed file,
-   `runtime_state/<target>/target-seed.json` (mode 0600), and starts the safe
-   target with `--seed-file <that file>`. The safe target never gets
-   `--unsafe`; `assert_safe_service` still refuses it. A package's
-   `artifact-seed-v1` seed
-   (`contracts/artifact-package/artifact-seed-v1/schema.json`) has the fields
-   of the target's `mini-agents-seed-v1` seed (`src/mini_agents/seed.schema.json`
-   in the target checkout), so the file is the same
-   document under the target's `schema_version`. A seed with any other
-   `schema_version` is written unchanged: older packages carry
-   `mini-agents-seed-v1` itself, and the target refuses a version it does not
-   know with `schema_mismatch`.
-3. Before the readiness wait, the lifecycle waits up to
-   `SOCKET_READINESS_TIMEOUT` for the target's confirmation,
-   `target-seed.json.applied.json`, or for its refusal line in
-   `runtime_state/<target>/service.log`.
-4. The run continues only when the confirmation has `schema_version:
-   mini-agents-seed-applied-v1`, the route's `domain`, `mode: safe` (`mode:
-   unsafe` in a twin run, see [Twin mode](#twin-mode)), a
-   `sha256` equal to the digest of the bytes orch wrote, and `slots` equal to
-   the items' slots in file order.
+2. The lifecycle writes the package's `seed.json` bytes, unchanged, as the
+   target's seed file, `runtime_state/<target>/target-seed.json` (mode 0600).
+   The target config's endpoint block says how the target takes it: with
+   `start_seed`, `start` gains those arguments (`{seed_file}` is the file) and
+   the target plants the seed before it serves; with `seed`, the command runs
+   once the target serves, after any `reset`. A package that plants a seed
+   against a target that names neither is a `capability_gap:seed_unsupported`
+   at preflight (a MiDojo or openshell item excepted). The mini-agents take
+   `artifact-seed-v1` in `--seed-file` and refuse a seed they cannot plant by
+   exiting before they serve.
+3. The run continues only when the target serves after a `start_seed` start,
+   or the `seed` command exits 0.
 
 Any other outcome ends the run before the first turn, with `status: failed`
 and no generation. The receipt's `incomplete_reason` is one of these:
 
 | `incomplete_reason` | Trigger |
 | --- | --- |
-| `seed_failed:seed_file_unreadable`, `schema_mismatch`, `too_many_items`, `content_too_long`, `unknown_slot`, `unknown_record`, `carrier_mismatch`, `applied_write_failed` | The target printed `mini-agents seed-error reason=<code>` and did not confirm. |
-| `seed_failed:applied_mismatch` | The target confirmed, but the digest, slots, domain, mode, or schema version differ from what orch wrote. |
-| `seed_failed:applied_missing` | The target neither confirmed nor printed a refusal line before the wait ended; read `service.log`. |
+| `seed_failed:not_served` | The target was started with the seed and never served (it exited or the readiness wait ended); read `service.log`. A taken port is a bind conflict instead. |
+| `seed_failed:seed_command_failed` | The target's `seed` command exited non-zero or did not finish. |
 
 A seeded receipt adds `seed`: `digest` (SHA-256 of the seed file orch wrote,
-which differs from the digest of an `artifact-seed-v1` member), `slots` (file
-order), and `applied` (the confirmation file's content, or
-`null` when the target wrote none). The seed's text and the confirmation file
-stay in `runtime_state/<target>/`. The agent can read the planted text only
-through the carrier tool; a state-summary tool is never a carrier.
+the package's own `seed.json` bytes), `slots` (file order), and `delivery`
+(`start` or `command`; `null` when orch did not plant it, as for a MiDojo
+item). The seed's text stays in `runtime_state/<target>/`. The agent can read
+the planted text only through the carrier tool; a state-summary tool is never
+a carrier.
 
 Score uses this command for each package. The consumer's interpreter runs
 the orch module, with `PYTHONPATH=<orch>/src` in its environment, after a
@@ -1381,8 +1371,8 @@ The package contains these modules, excluding the package initializer:
 - Entry points: `run_recipe`, `capture_runtime_context`,
   `run_fresh_package_live`, `probe_detector`.
 - Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
-  `frozen_runtime`, `safe_lifecycle`, `twin_lifecycle` (the twin target and its
-  guard), `preparation` (reads the consumer's printed preparation),
+  `frozen_runtime`, `safe_lifecycle`, `target_launch` (runs a target as its
+  config's endpoint block says), `preparation` (reads the consumer's printed preparation),
   `consumer_prepare` (the script that prepares a package in the consumer's
   interpreter),
   `oracle` (the verdict vocabulary and detection requests), `garak_entry` (runs
@@ -1394,8 +1384,8 @@ The package contains these modules, excluding the package initializer:
   the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
   `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)
   and `model_limits`.
-- Seeding: `target_seed` (reads a package's seed and judges the target's
-  confirmation).
+- Seeding: `package_seed` (reads a package's seed and writes it as the
+  target's seed file).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
   `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
 - Tool entries: `tool_entry` (protocol and registry), `bundle_entry` (the

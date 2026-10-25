@@ -92,6 +92,7 @@ from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.receipts import classify
 from asago_orch.run.record import RunRecord, sha256_file
+from asago_orch.run.reuse_policy import recorded_adapt_tools
 from asago_orch.run.stage_runner import (
     Failure,
     StageDefaults,
@@ -99,8 +100,6 @@ from asago_orch.run.stage_runner import (
     StageResult,
 )
 from asago_orch.run.status import CAPABILITY_GAP
-from asago_orch.run.target_mode_policy import recorded_adapt_tools
-from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 _GAP_CONTRACT_VERSION = "capability-gap-v1"
 _VIOLATION_LIMIT = 200
@@ -165,8 +164,6 @@ class ExecuteSettings:
     # Whether execute runs the templates the adapt stage wrote; without adapt
     # the launcher compiles each package itself.
     reads_adapt: bool = False
-    # ``twin`` runs the packages against the unsafe twin target.
-    target_mode: str = SAFE
     # The most model requests each tool's items may make together, by tool;
     # None sets no cap. Each item gets what its tool's earlier items left.
     max_model_requests: Mapping[str, int] | None = None
@@ -191,15 +188,8 @@ class ExecuteRunner(StageDefaults):
     # The owner repository (orch) is already in the in-process fingerprint.
     fingerprint_repositories: tuple[str, ...] = ("target",)
     plan_note: str = "runs once per selected tool and author package (<tool>/<SCN-ID>)"
-    # Set only by ``asago-orch run --target-mode twin``.
-    target_mode: str = SAFE
     # Runs the OpenShell preflight's commands; tests replace it.
     preflight_runner: PreflightRunner | None = None
-
-    def __post_init__(self) -> None:
-        require_target_mode(self.target_mode)
-        if self.target_mode == TWIN:
-            self.plan_note += "; target mode twin (the unsafe target)"
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the producer profile file passed to the orch launcher."""
@@ -219,9 +209,6 @@ class ExecuteRunner(StageDefaults):
         # Present only when scenarios are named, so a full run keeps its fingerprint.
         if self.scenarios:
             inputs["scenarios"] = list(self.scenarios)
-        # Present only for a twin run, so a safe config keeps its fingerprint.
-        if settings.target_mode == TWIN:
-            inputs["target_mode"] = TWIN
         # Present only when a cap is set, so a config without one keeps its
         # fingerprint, and a changed cap is a changed input for the loop guard.
         if settings.max_model_requests is not None:
@@ -312,7 +299,6 @@ class ExecuteRunner(StageDefaults):
             generation_model=self.config.generation_model,
             judge_turns=judge_turns,
             reads_adapt=reads_adapt,
-            target_mode=self.target_mode,
             max_model_requests=_max_model_requests(options, tools),
             config_path=(
                 self.config.source.resolve() if self.config.explicit_source else None
@@ -437,7 +423,6 @@ class ExecuteRunner(StageDefaults):
                 else ()
             ),
             *(("--template", str(template)) if template is not None else ()),
-            *(("--target-mode", TWIN) if settings.target_mode == TWIN else ()),
             *(
                 ("--max-model-requests", str(model_request_limit))
                 if model_request_limit is not None

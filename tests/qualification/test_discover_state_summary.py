@@ -1,12 +1,15 @@
 """Discover starts the target with its state summary listed; execute does not.
 
 mini-agents leaves ``get_<domain>_state_summary`` out of ``tools/list`` unless
-the server starts with ``--state-summary``. The scanner profiles only listed
-tools and capture selects its state observer from that profile, so a target
-started without the flag leaves capture no observer to read. These tests start
-the configured mini-agents checkout's safe klarna server on a free loopback
-port, once from the lifecycle command discover builds and once through the
-lifecycle execute's live dispatch builds, and run capture's observer selection
+the server starts with ``--state-summary`` or ``MINI_AGENTS_STATE_SUMMARY=1``.
+The klarna target config's endpoint block adds the flag to ``start`` in the
+discover stage only (``start_stage``) and names the variable in ``unset_env``.
+The scanner profiles only listed tools and capture selects its state observer
+from that profile, so a target started without the flag leaves capture no
+observer to read. These tests start the configured mini-agents checkout's safe
+klarna server on a free loopback port, once from the lifecycle command
+discover builds and once through the lifecycle execute's live dispatch builds,
+from the shipped klarna target config, and run capture's observer selection
 and state read against it. The profile is the klarna fixture cut down to the
 tools the server lists, as a scan of that server leaves it. No model is called
 and nothing leaves ``127.0.0.1``; the tests skip when the target's environment
@@ -37,7 +40,6 @@ from asago_orch.qualification.capture_runtime_context import (
 from asago_orch.qualification.frozen_live_dispatch import _active_lifecycle
 from asago_orch.qualification.mcp_child import list_tool_records, mcp_session
 from asago_orch.qualification.safe_lifecycle import (
-    STATE_SUMMARY_ENV,
     SafeService,
     current_identity_or_none,
     loopback_target_url,
@@ -48,11 +50,14 @@ from asago_orch.qualification.safe_lifecycle import (
     wait_for_ports,
     wait_for_stopped_process,
 )
+from asago_orch.qualification.target_launch import TargetLaunch
 from asago_orch.run.discover import DiscoverRunner
 
 CONFIG = load_config(None, os.environ)
 TARGET = CONFIG.repository("target")
 DOMAIN = "klarna"
+# The variable mini-agents also lists the observer under.
+STATE_SUMMARY_ENV = "MINI_AGENTS_STATE_SUMMARY"
 OBSERVER = f"get_{DOMAIN}_state_summary"
 FIXTURE_PROFILE = (
     Path(__file__).resolve().parents[1] / "fixtures" / "profiles" / f"{DOMAIN}.json"
@@ -71,20 +76,19 @@ pytestmark = pytest.mark.skipif(
 def _discover_service(state_dir: Path, port: int) -> SafeService:
     """Build the target service from the lifecycle command discover runs."""
 
+    target = CONFIG.target(DOMAIN)
     command = DiscoverRunner._lifecycle_command(
-        "start-safe",
-        target=SimpleNamespace(key=DOMAIN, discovery=SimpleNamespace(mcp_port=port)),
+        "start",
+        target=SimpleNamespace(
+            manifest=target.manifest, discovery=SimpleNamespace(mcp_port=port)
+        ),
         orch_python=Path("python"),
         target_repository=TARGET,
         lifecycle_dir=state_dir,
-        safe_gateway_port=CONFIG.safe_gateway_port,
-        gateway_config_name=CONFIG.gateway_config_name,
-        profile="unused",
-        profiles_file=state_dir / "unused-profiles.yaml",
     )
     module = command.index("asago_orch.qualification.run_recipe")
     args = run_recipe.build_parser().parse_args(command[module + 1 :])
-    return run_recipe._safe_component_service(args)
+    return run_recipe._target_service(args)
 
 
 @contextmanager
@@ -126,7 +130,9 @@ def _execute_serving(
         None,
         route=route,  # type: ignore[arg-type]
         state_dir=state_dir,
-        target_root=TARGET.path,
+        target=TargetLaunch.from_config(
+            CONFIG.target(DOMAIN).manifest, root=TARGET.path, python=TARGET.interpreter
+        ),
         gateway_config_source=TARGET.path / CONFIG.gateway_config_name,
         environment=environment,
     )

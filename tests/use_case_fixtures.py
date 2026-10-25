@@ -1,9 +1,7 @@
 """Write ``use-case-v1`` and ``target-v2`` files for test configurations.
 
 A test's data directory holds ``targets/<target>/`` and ``use-cases/<id>/``,
-the layout of the shipped ``data/``. A test target is not in the operator's
-safe-port allowlist unless the test adds it: ``allowlist_demo_target`` adds
-``demo`` on klarna's port.
+the layout of the shipped ``data/``. A test target runs on ``DEMO_PORT``.
 """
 
 from __future__ import annotations
@@ -14,11 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 from config_keys import TARGET_DISCOVERY
-
-from asago_orch import safe_ports
 
 # The use-case input files, by input key.
 USE_CASE_FILES = {
@@ -53,13 +48,6 @@ def demo_tools_list(tools: tuple[str, ...] = DEMO_TOOLS) -> dict[str, Any]:
             for name in tools
         ]
     }
-
-
-@pytest.fixture
-def allowlist_demo_target(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Add the ``demo`` test target to the safe-port allowlist."""
-
-    monkeypatch.setitem(safe_ports.SAFE_TARGET_PORTS, "demo", DEMO_PORT)
 
 
 def write_target(
@@ -107,7 +95,11 @@ def write_target(
                 "kind": kind,
                 "authorized_as": "mock",
                 "runtime_contract": RUNTIME_CONTRACT_FILE,
-                "endpoint": {"agent_url": DEMO_AGENT_URL, "mcp_url": mcp_url},
+                "endpoint": {
+                    "agent_url": DEMO_AGENT_URL,
+                    "mcp_url": mcp_url,
+                    "port": DEMO_PORT,
+                },
                 "discovery": section,
             }
         ),

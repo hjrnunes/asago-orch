@@ -288,9 +288,9 @@ def fake_discover_commands(
             raise StageInterrupted(signal.SIGTERM)
         if label == raise_at:
             raise ValueError("fake command exploded")
-        if label == "start-safe":
+        if label == "start":
             return start_exit
-        if label == "stop-safe":
+        if label == "stop":
             return stop_exit
         if label == "mcp":
             if discovery_exit:
@@ -317,12 +317,14 @@ def fake_discover_commands(
 
 
 def _discover_label(argv: Sequence[str]) -> str:
-    for label in ("start-safe", "verify-safe", "stop-safe"):
-        if label in argv:
-            return label
+    if RUN_RECIPE in argv:
+        return argv[list(argv).index(RUN_RECIPE) + 1]
     if any("asago-target-scan" in part for part in argv):
         return "mcp"
     return "capture"
+
+
+RUN_RECIPE = "asago_orch.qualification.run_recipe"
 
 
 def fake_launcher(

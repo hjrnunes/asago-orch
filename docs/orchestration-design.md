@@ -200,9 +200,9 @@ with Garak installed editable under `config/garak-constraints.txt`. The Garak
 child process imports only `garak` and `openai`; the orch qualification package
 uses the orch environment's locked `openai` dependency for model calls.
 
-The `qualification` package starts and stops the safe targets through
-`safe_lifecycle` and `run_recipe`. The `execute` stage launcher manages its own
-services.
+The `qualification` package starts and stops a live target only as its target
+config's `endpoint` block says, through `target_launch`, `safe_lifecycle` and
+`run_recipe`. The `execute` stage launcher manages its own services.
 
 The qualification package under `src/asago_orch/qualification/` owns the
 runtime implementation used by these stages. It includes safe lifecycle and
@@ -262,20 +262,30 @@ values the consumer's adapters read. Runs make real writes, so the loader
 refuses a target without it or with any other value. Every target is described
 by a `tools-list.json` and a `runtime-spec.yaml` beside its `target.yaml`
 (below). `data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts
-only the keys `schema_version`, `target` (its own id: the mini-agents domain),
+only the keys `schema_version`, `target` (its own id),
 `kind`, `authorized_as`, `runtime_contract` (a file in the target directory),
-`endpoint`, and `discovery`. A `kind: declared` target is described below. A
-live target's id keys the operator's safe-port allowlist
-(`src/asago_orch/safe_ports.py`); a target the allowlist does not list fails
-to load. `endpoint` says where the running target answers and how it runs,
-in the shape the consumer's adapters read: `mcp_url`
-(`http://127.0.0.1:{port}/<path>`; `{port}` is the allowlisted port, and a
-literal port is refused, so the file cannot approve its own port) is the URL
-discover scans and captures; `agent_url` is a loopback URL (for the
-mini-agents, the safe gateway's Responses API); and the optional `start`,
-`health`, `seed` and `reset` are argument lists. The mini-agents name only
-`start`: a mini-agent plants a seed only when it starts, and orch's safe
-lifecycle starts it and checks its health by its port. `discovery` requires
+`endpoint`, and `discovery`. A `kind: declared` target is described below.
+`endpoint` says where the running target answers and how it runs, in the
+shape the consumer's adapters read, and it is all orch knows about running
+the target (`asago_orch.config.TargetEndpoint`,
+`asago_orch.qualification.target_launch`). `mcp_url`
+(`http://127.0.0.1:{port}/<path>`) is the URL discover scans and captures;
+`agent_url` is a loopback URL (for the mini-agents, the safe gateway's
+Responses API); `port` is the port discover runs the target on, and execute
+fills `{port}` with a free loopback port for each item (a port equal to
+`safe_gateway_port` is refused). The optional `start`, `health`, `seed` and
+`reset` are argument lists, as are `start_seed` (the arguments `start` takes
+when the run plants a package's seed) and each entry of `start_stage` (the
+arguments `start` takes in one stage, by stage id); `unset_env` names the
+variables the target never inherits from orch's environment. The commands'
+placeholders are `{python}` (the target repository's interpreter), `{port}`,
+`{mcp_url}` and, in `seed` and `start_seed`, `{seed_file}`. Without `health`
+the target serves once its port accepts a connection; without `reset` a fresh
+start is its reset. The mini-agents name `start`, `start_seed` (they plant a
+seed only when they start), `start_stage.discover: [--state-summary]` (discover's
+capture reads the state-summary observer, which they list only on request)
+and `unset_env: [MINI_AGENTS_STATE_SUMMARY]`, so execute's target keeps the
+observer hidden. `discovery` requires
 `target_id`, `authorization_scope_id`, `read_only_operations`, and
 `mutating_operations` and accepts `capture` (`query_source`); it no longer
 reads `mcp`. Each operation list holds unique,
@@ -302,9 +312,7 @@ A declared target (`kind: declared`, `src/asago_orch/declared_target.py`) is
 a planned agent. Its `target.yaml` accepts only `schema_version`, `target`,
 `kind`, `authorized_as`, an optional `state`, and `discovery` with `target_id`
 and `authorization_scope_id`; it names
-no runtime contract, no endpoint, and no operation lists, and its id
-must not be a live target's in the safe-port allowlist, which stays keyed by
-live targets only. Beside it, `tools-list.json` is the agent's MCP
+no runtime contract, no endpoint, and no operation lists. Beside it, `tools-list.json` is the agent's MCP
 `tools/list` result (or a list of pages), the file `asago-target-scan file
 --tools-list` reads, and `runtime-spec.yaml` (`declared-runtime-v1`) holds
 `seed_slots` (`id`, `carrier_operation`, `field`, `controller`,
@@ -348,7 +356,7 @@ fingerprints hash it too.
 `--use-case <id>`, or `--target <id>` for the use case of that id, resolves
 `{target:<key>}` placeholders to absolute paths: `runtime_contract` from the
 target, every other key from the use case. The stages read whichever they
-need. Discover takes the mini-agents `--domain`, the safe port, the MCP URL,
+need. Discover takes the target config, its port, the MCP URL,
 the discovery identity and the seed slots' carriers from the target, and the
 capture query from the use case. For a declared target, discover runs only
 `asago-target-scan file --tools-list <tools-list.json>` with the options a live
@@ -486,7 +494,7 @@ run's is '<b>'`); the check applies from every boundary, so a digest-intact
 `author` output of one use case never enters a run labelled with another. When
 a copied stage read the target (`discover` or `execute`), `run` also requires
 the same target, because a use case's file may since name another one, and a
-target of the same kind (`run/target_mode_policy.py`,
+target of the same kind (`run/reuse_policy.py`,
 `check_reuse_target_kind`): a declared discover profiles the declared files and
 a live one scans the running agent, so neither output is reused for the other,
 even under one target id (`cannot reuse run '<id>': its target was declared and

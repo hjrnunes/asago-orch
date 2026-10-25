@@ -20,9 +20,6 @@ from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
-
 _DIGEST = "d" * 64
 
 
@@ -122,11 +119,10 @@ def _fake_commands(
         calls.append(argv)
         with log_path.open("a", encoding="utf-8") as log:
             log.write("fake: " + " ".join(argv) + "\n")
-        if "start-safe" in argv:
+        label = _recipe_command(argv)
+        if label == "start":
             return start_exit
-        if "verify-safe" in argv:
-            return 0
-        if "stop-safe" in argv:
+        if label in ("verify", "stop"):
             return 0
         if any("asago-target-scan" in part for part in argv):
             if discovery_exit:
@@ -177,15 +173,19 @@ def _fake_commands(
     return invoke
 
 
+def _recipe_command(argv: tuple[str, ...]) -> str | None:
+    """Return the ``run_recipe`` command ``argv`` runs, or None for another tool."""
+
+    module = "asago_orch.qualification.run_recipe"
+    return argv[argv.index(module) + 1] if module in argv else None
+
+
 def _command_labels(calls: list[tuple[str, ...]]) -> list[str]:
     labels = []
     for command in calls:
-        if "start-safe" in command:
-            labels.append("start-safe")
-        elif "verify-safe" in command:
-            labels.append("verify-safe")
-        elif "stop-safe" in command:
-            labels.append("stop-safe")
+        recipe = _recipe_command(command)
+        if recipe is not None:
+            labels.append(recipe)
         elif any("asago-target-scan" in part for part in command):
             labels.append("mcp")
         elif any("capture_runtime_context" in part for part in command):
@@ -223,27 +223,25 @@ def test_discover_success_writes_profile_and_context_and_stops(
     assert (output / "discovery" / "execution-target-profile.json").is_file()
     assert (output / "capture" / "runtime-context.json").is_file()
     assert _command_labels(calls) == [
-        "start-safe",
-        "verify-safe",
+        "start",
+        "verify",
         "mcp",
         "capture_runtime_context",
-        "stop-safe",
+        "stop",
     ]
     assert run.stage("discover").subprocesses[-1]["exit_code"] == 0
     assert "fake:" in run.stage_log_path("discover").read_text(encoding="utf-8")
-    lifecycle = [
-        argv for argv in calls if {"start-safe", "verify-safe", "stop-safe"} & set(argv)
-    ]
+    lifecycle = [argv for argv in calls if _recipe_command(argv) is not None]
     assert len(lifecycle) == 3
     for argv in lifecycle:
-        # Capture's observer is listed for discovery; execute keeps it hidden.
-        assert "--state-summary" in argv
-        assert str(_argument(argv, "--safe-gateway-port")) == str(
-            config.safe_gateway_port
-        )
-        assert str(_argument(argv, "--gateway-config-name")) == (
-            config.gateway_config_name
-        )
+        # The endpoint block decides what discover's start adds; run_recipe
+        # reads it from the target config for the discover stage.
+        assert _argument(argv, "--target-config") == target.target.manifest
+        assert str(_argument(argv, "--stage")) == "discover"
+        assert str(_argument(argv, "--port")) == "8888"
+        assert _argument(argv, "--target-root") == config.repository("target").path
+        assert "--domain" not in argv
+        assert "--state-summary" not in argv
 
 
 @pytest.mark.parametrize(
@@ -252,17 +250,17 @@ def test_discover_success_writes_profile_and_context_and_stops(
         (
             "discovery",
             "discovery",
-            ["start-safe", "verify-safe", "mcp", "stop-safe"],
+            ["start", "verify", "mcp", "stop"],
         ),
         (
             "capture",
             "capture",
             [
-                "start-safe",
-                "verify-safe",
+                "start",
+                "verify",
                 "mcp",
                 "capture_runtime_context",
-                "stop-safe",
+                "stop",
             ],
         ),
     ],
@@ -360,9 +358,9 @@ def test_discover_start_failure_does_not_attempt_stop(tmp_path: Path) -> None:
 
     assert result.failed == ("discover",)
     assert run.stage("discover").failure["kind"] == "target_start"
-    assert _command_labels(calls) == ["start-safe"]
+    assert _command_labels(calls) == ["start"]
     recorded = [tuple(item["argv"]) for item in run.stage("discover").subprocesses]
-    assert _command_labels(recorded) == ["start-safe"]
+    assert _command_labels(recorded) == ["start"]
 
 
 def test_discover_plan_only_does_not_invoke_commands(tmp_path: Path) -> None:
@@ -398,10 +396,8 @@ def test_discover_separates_planner_and_gateway_profiles(tmp_path: Path) -> None
 
     commands = make_discover_runner(config, target).plan_commands(stage, run)
 
-    lifecycle_profiles = [
-        command[command.index("--profile") + 1]
-        for command in commands
-        if any("run_recipe" in part for part in command)
+    lifecycle = [
+        command for command in commands if any("run_recipe" in part for part in command)
     ]
     scanner = next(command for command in commands if "asago-target-scan" in command[0])
     capture = next(
@@ -409,7 +405,11 @@ def test_discover_separates_planner_and_gateway_profiles(tmp_path: Path) -> None
         for command in commands
         if any("capture_runtime_context" in part for part in command)
     )
-    assert lifecycle_profiles == ["gemma4-oc", "gemma4-oc", "gemma4-oc"]
+    # The target's lifecycle takes no model profile.
+    assert len(lifecycle) == 3
+    assert not any("--profile" in command for command in lifecycle)
+    profiles = make_discover_runner(config, target).fingerprint_profiles(stage)
+    assert profiles["gateway_profile"][0] == "gemma4-oc"
     assert scanner[scanner.index("--profile") + 1] == "luna"
     assert capture[capture.index("--query-profile") + 1] == "luna"
 
@@ -434,10 +434,10 @@ def test_discover_profiles_fall_back_to_the_configured_default(
     }
 
 
-def test_discover_rejects_a_target_file_that_names_its_own_port(
+def test_discover_rejects_an_mcp_url_without_the_port_placeholder(
     tmp_path: Path,
 ) -> None:
-    with pytest.raises(ConfigError, match="the port comes from the operator allowlist"):
+    with pytest.raises(ConfigError, match="is the port the target runs on"):
         _config(tmp_path, mcp_url="http://127.0.0.1:8890/sse").use_case("demo")
 
 
@@ -470,11 +470,11 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
     assert result.reused == ("discover",)
     assert result.succeeded == ("generate",)
     assert _command_labels(calls) == [
-        "start-safe",
-        "verify-safe",
+        "start",
+        "verify",
         "mcp",
         "capture_runtime_context",
-        "stop-safe",
+        "stop",
     ]
     assert len(resumed.stage("discover").subprocesses) == 5
 
@@ -517,8 +517,10 @@ def _scanner_and_capture(
         for command in commands
         if any("capture_runtime_context" in part for part in command)
     )
+    # The target takes no model profile; the gateway profile is the resolved
+    # option the stage fingerprint names.
     lifecycle = [
-        command[command.index("--profile") + 1]
+        str(runner.fingerprint_profiles(config.stage("discover"))["gateway_profile"][0])
         for command in commands
         if any("run_recipe" in part for part in command)
     ]
@@ -663,8 +665,8 @@ def test_a_second_use_case_discovers_its_target_with_the_targets_declaration(
     )
 
     assert result.succeeded == ("discover",)
-    start = next(c for c in calls if "start-safe" in c)
-    assert start[start.index("--domain") + 1] == "klarna"
+    start = next(c for c in calls if _recipe_command(c) == "start")
+    assert _argument(start, "--target-config") == config.target("klarna").manifest
     assert start[start.index("--port") + 1] == "8888"
     capture = next(c for c in calls if any("capture_runtime_context" in p for p in c))
     assert (
@@ -736,7 +738,7 @@ def test_discover_refuses_a_runtime_context_that_does_not_bind_the_published_pro
     failure = run.stage("discover").failure
     assert failure["kind"] == "capture"
     assert detail in failure["detail"]
-    assert _command_labels(calls)[-1] == "stop-safe"
+    assert _command_labels(calls)[-1] == "stop"
 
 
 @pytest.mark.parametrize(
@@ -782,7 +784,7 @@ def test_discover_refuses_a_runtime_context_that_breaks_the_contract(
     assert "runtime-context.json violates runtime-context-v1" in failure["detail"]
     assert violation in failure["detail"]
     assert not (run.stage_output_dir("discover") / "runtime-context.json").exists()
-    assert _command_labels(calls)[-1] == "stop-safe"
+    assert _command_labels(calls)[-1] == "stop"
 
 
 def _discover_directly(tmp_path: Path, **options: Any):
@@ -835,7 +837,7 @@ def test_discover_fails_with_the_subprocesses_run_including_the_stop(
     assert _command_labels([tuple(item["argv"]) for item in result.subprocesses]) == (
         _command_labels(calls)
     )
-    assert _command_labels(calls)[-1] == "stop-safe"
+    assert _command_labels(calls)[-1] == "stop"
 
 
 def test_discover_fails_a_start_without_a_stop(tmp_path: Path) -> None:
@@ -872,7 +874,7 @@ def test_discover_keeps_the_subprocesses_when_a_command_crashes(
         "exception",
         "RuntimeError: capture crashed",
     )
-    assert _command_labels(calls)[-1] == "stop-safe"
+    assert _command_labels(calls)[-1] == "stop"
     assert len(caught.value.result.subprocesses) == len(calls)
 
 
@@ -896,7 +898,7 @@ def test_discover_keeps_the_subprocesses_when_a_signal_interrupts_it(
 
     assert caught.value.interrupted is not None
     assert caught.value.result.failure is None
-    assert _command_labels(calls)[-1] == "stop-safe"
+    assert _command_labels(calls)[-1] == "stop"
     assert len(caught.value.result.subprocesses) == len(calls)
 
 

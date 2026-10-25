@@ -9,7 +9,13 @@ from typing import Any
 import fake_garak
 import pytest
 from artifact_package_builder import V4, write_artifact_package
-from fake_live_run import GATEWAY_PORT, KLARNA_READ_ONLY, TARGET, run_package
+from fake_live_run import (
+    GATEWAY_PORT,
+    KLARNA_READ_ONLY,
+    TARGET,
+    TARGET_PORT,
+    run_package,
+)
 
 from asago_orch.qualification import run_fresh_package_live, tool_evidence
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
@@ -96,6 +102,7 @@ def _admit(package: Path, **options: Any) -> Any:
         target=TARGET,
         safe_gateway_port=GATEWAY_PORT,
         read_only_operations=KLARNA_READ_ONLY,
+        target_port=TARGET_PORT,
         **options,
     )
 

@@ -1,7 +1,7 @@
 """A second use case on a shipped target plans every stage through execute.
 
-The use case names its target; the safe port, the mini-agents domain, the
-seed slots' carriers and the launcher's ``--target`` come from that target,
+The use case names its target; the target config, its port, the seed slots'
+carriers and the launcher's ``--target`` come from that target,
 so a second use case on klarna plans exactly as klarna does, apart from its own
 inputs. The tests plan offline with the shipped stage list and targets; only
 the use-case root and the repositories are moved into ``tmp_path``.
@@ -103,7 +103,9 @@ def test_a_second_use_case_plans_through_execute_against_its_target(
     commands = _plan(config, use_case, capsys)
 
     discover = commands["discover"]
-    assert _value(discover, "--domain") == target
+    assert _value(discover, "--target-config") == str(
+        REPO_ROOT / "data" / "targets" / target / "target.yaml"
+    )
     assert _value(discover, "--port") == port
     assert _value(discover, "--server-url") == f"http://127.0.0.1:{port}/sse"
     assert _value(discover, "--query-text-file") == str(
