@@ -35,6 +35,29 @@ FROZEN_RECEIPT_FILENAME = "receipt.json"
 NATIVE_DIRS = ("generation_capture",)
 PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
+# The reasons a tool's parse fails a run whose sealed evidence cannot be
+# trusted (MiDojo's episode: a snapshot or verdict that is missing, malformed
+# or disagrees with itself or the episode). The target did not fail: the
+# receipt has no runtime status and no attempt, and nothing reads the run as a
+# runtime failure. A failed turn (``turn_failed:<n>``) is not one of them.
+TURN_FAILED = "turn_failed:"
+EVIDENCE_INTEGRITY_REASONS = frozenset(
+    {
+        "call_turn_missing",
+        "call_turn_out_of_range",
+        "evaluation_mismatch",
+        "evidence_status_mismatch",
+        "seed_not_provisioned",
+        "snapshot_digest_mismatch",
+        "snapshot_malformed",
+        "snapshot_mismatch",
+        "snapshot_missing",
+        "turn_input_mismatch",
+        "turns_malformed",
+        "verdict_malformed",
+        "verdict_missing",
+    }
+)
 _RUNTIME_LISTS = (
     "processes",
     "network_calls_allowed",
@@ -437,6 +460,46 @@ def _take_adapter_reason(document: dict[str, Any], parsed: Mapping[str, Any]) ->
         document["incomplete_reason"] = reason
 
 
+def is_evidence_integrity_failure(reason: Any) -> bool:
+    """Say whether ``reason`` names untrustworthy evidence, not a failed run."""
+
+    return reason in EVIDENCE_INTEGRITY_REASONS
+
+
+def _take_evidence_failure(
+    document: dict[str, Any], parsed: Mapping[str, Any], frozen: Mapping[str, Any]
+) -> bool:
+    """Take the adapter's evidence-integrity failure; return whether it was one.
+
+    The receipt is failed with the adapter's reason and has no runtime
+    status: the evidence, not the target, failed. A tool process that exited
+    non-zero (the launcher's ``<tool>_exit:<code>``) failed the run itself,
+    so its missing evidence stays the launcher's runtime failure.
+    """
+
+    reason = _text(parsed.get("incomplete_reason"))
+    tool = _text(_mapping(parsed.get("tool")).get("id"))
+    exited = _text(frozen.get("runtime_failure_reason")) or ""
+    if not is_evidence_integrity_failure(reason) or exited.startswith(f"{tool}_exit:"):
+        return False
+    document.update(
+        execution_status="failed", runtime_status=None, incomplete_reason=reason
+    )
+    return True
+
+
+def _take_failed_turn(document: dict[str, Any], parsed: Mapping[str, Any]) -> None:
+    """Take the tool's failed run status for a turn the adapter names as failed.
+
+    The target failed that turn (``turn_failed:<n>``), so the run failed,
+    whatever the launcher's detector reached.
+    """
+
+    reason = _text(parsed.get("incomplete_reason")) or ""
+    if reason.startswith(TURN_FAILED) and parsed.get("runtime_status") == "failed":
+        document["runtime_status"] = "failed"
+
+
 def _take_launcher_reason(document: dict[str, Any], frozen: Mapping[str, Any]) -> None:
     """Take the launcher's failure reason for a run that still names none.
 
@@ -474,18 +537,25 @@ def compose(
     the launcher failed without naming a reason. A failed run that still names
     no reason takes the launcher's ``runtime_failure_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
-    the launcher's runtime failure.
+    the launcher's runtime failure. A tool that ran an episode adds its
+    ``episode`` block as parsed. A reason the adapter names for evidence it
+    cannot trust (``EVIDENCE_INTEGRITY_REASONS``) fails the receipt with no
+    runtime status and no attempt, unless the tool process exited non-zero.
     """
 
     document = _project(
         frozen, package_dir, package_id=None, tool=ToolIdentity(parsed["tool"]["id"])
     )
+    evidence_failed = _take_evidence_failure(document, parsed, frozen)
+    _take_failed_turn(document, parsed)
     _take_adapter_failure(document, parsed)
     _take_adapter_reason(document, parsed)
     _take_launcher_reason(document, frozen)
     attempts = [
         dict(attempt) for attempt in _list(parsed.get("attempts")) if _mapping(attempt)
     ]
+    if evidence_failed:
+        attempts = []
     failed = document["execution_status"] != "completed"
     for attempt in attempts:
         generation = dict(_mapping(attempt.get("generation")))
@@ -505,6 +575,8 @@ def compose(
             if isinstance(item, Mapping)
         ],
     )
+    if "episode" in parsed:
+        document["episode"] = parsed["episode"]
     return document
 
 
@@ -591,12 +663,14 @@ def write_execution_receipt(package_dir: Path, *, tool: ToolIdentity) -> Path | 
 
 
 __all__ = [
+    "EVIDENCE_INTEGRITY_REASONS",
     "EXECUTION_RECEIPT_FILENAME",
     "FROZEN_RECEIPT_FILENAME",
     "SCHEMA_VERSION",
     "attempts",
     "compose",
     "first_attempt",
+    "is_evidence_integrity_failure",
     "load_execution_receipt",
     "project",
     "read_execution_receipt",

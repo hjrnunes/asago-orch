@@ -225,6 +225,11 @@ class JudgeProxy(LoopbackService):
         with self._lock:
             return copy.deepcopy(self._exchanges)
 
+    def request_count(self) -> int:
+        """Return the judge requests the tool made: each first attempt."""
+
+        return sum(1 for item in self.exchanges() if item["attempt"] == 1)
+
     def upstream_calls(self) -> int:
         return sum(1 for item in self.exchanges() if item["source"] == "upstream")
 

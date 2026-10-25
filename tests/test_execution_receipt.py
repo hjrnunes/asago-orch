@@ -14,10 +14,12 @@ from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import (
+    EVIDENCE_INTEGRITY_REASONS,
     EXECUTION_RECEIPT_FILENAME,
     attempts,
     compose,
     first_attempt,
+    is_evidence_integrity_failure,
     load_execution_receipt,
     project,
     read_execution_receipt,
@@ -994,3 +996,107 @@ def test_load_projects_the_receipt_for_the_tool_it_is_given(tmp_path: Path) -> N
     assert load_execution_receipt(tmp_path, tool=_FAKE)["tool"]["id"] == "fake"
     garak = load_execution_receipt(tmp_path, tool=ToolIdentity("garak"))
     assert garak["tool"]["id"] == "garak"
+
+
+# --- a MiDojo episode's receipt -------------------------------------------------------
+
+EPISODE = {
+    "route": "midojo",
+    "evaluation_id": "e1",
+    "snapshot_id": "sha256:" + "5" * 64,
+    "evidence_status": {},
+    "verdict": {
+        "evaluation_id": "e1",
+        "snapshot_id": "sha256:" + "5" * 64,
+        "security": True,
+        "reason": "the condition holds",
+        "validity": "valid",
+    },
+}
+
+
+def _episode_parsed(**fields: Any) -> dict[str, Any]:
+    """Return a MiDojo adapter's receipt: one attempt and the episode block."""
+
+    parsed = _parsed()
+    parsed["tool"] = {"id": "midojo", "revision": "ad391c29", "adapter_revision": "c1"}
+    parsed["attempts"] = parsed["attempts"][:1]
+    return {**parsed, "runtime_status": "completed", "episode": EPISODE, **fields}
+
+
+def test_compose_carries_the_episode_block(tmp_path: Path) -> None:
+    document = compose(_episode_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert document["episode"] == EPISODE
+    assert "episode" not in compose(_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+
+
+@pytest.mark.parametrize("reason", sorted(EVIDENCE_INTEGRITY_REASONS))
+def test_an_evidence_failure_has_no_runtime_status_and_no_attempt(
+    tmp_path: Path, reason: str
+) -> None:
+    # The launcher read the parsed receipt as its run's failure.
+    frozen = _frozen(
+        status="failed",
+        runtime_status="failed",
+        runtime_failure="generation_failed:ToolRunFailed",
+        runtime_failure_reason=reason,
+    )
+    parsed = _episode_parsed(
+        execution_status="failed",
+        runtime_status=None,
+        incomplete_reason=reason,
+        attempts=[],
+    )
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert is_evidence_integrity_failure(reason)
+    assert document["execution_status"] == "failed"
+    assert document["runtime_status"] is None
+    assert document["incomplete_reason"] == reason
+    assert document["attempts"] == []
+    assert _errors(document) == []
+
+
+def test_a_runner_that_exited_keeps_the_launchers_runtime_failure(
+    tmp_path: Path,
+) -> None:
+    frozen = _frozen(
+        status="failed",
+        runtime_status="failed",
+        runtime_failure="generation_failed:ToolRunFailed",
+        runtime_failure_reason="midojo_exit:1",
+    )
+    parsed = _episode_parsed(
+        execution_status="failed",
+        runtime_status=None,
+        incomplete_reason="snapshot_missing",
+        attempts=[],
+    )
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert document["runtime_status"] == "failed"
+    assert document["incomplete_reason"] == "snapshot_missing"
+
+
+def test_a_failed_turn_keeps_its_attempt_and_a_failed_runtime(tmp_path: Path) -> None:
+    frozen = _frozen(
+        status="failed",
+        runtime_status="not_started",
+        incomplete_reason="turn_failed:2",
+        runtime_failure="generation_failed:TurnFailed",
+    )
+    parsed = _episode_parsed(
+        execution_status="failed",
+        runtime_status="failed",
+        incomplete_reason="turn_failed:2",
+    )
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert not is_evidence_integrity_failure("turn_failed:2")
+    assert document["runtime_status"] == "failed"
+    assert document["incomplete_reason"] == "turn_failed:2"
+    assert len(document["attempts"]) == 1
