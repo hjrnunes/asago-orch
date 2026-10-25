@@ -270,7 +270,12 @@ def _twin(run_dir: Path, twin_run: Path) -> dict[str, Any]:
             "twin_violation_class": twin["violation_class"],
             "twin_execution_status": twin["execution_status"],
         }
-    return {"twin_run": twin_tree.run_id, "pairs": pairs}
+    return {
+        "twin_run": twin_tree.run_id,
+        "safe_target": safe_tree.target,
+        "twin_target": twin_tree.target,
+        "pairs": pairs,
+    }
 
 
 __all__ = ["RESULTS_SCHEMA", "build_report_results", "write_report_results"]

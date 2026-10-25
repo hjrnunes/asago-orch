@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 from pathlib import Path
 
 import pytest
@@ -42,9 +43,12 @@ def _config(tmp_path: Path) -> Path:
     document["targets"] = {"root": str(REPO_ROOT / "data" / "targets")}
     document["use_cases"] = {"root": "data/use-cases"}
     data = tmp_path / "data"
-    shipped = load_config(SHIPPED, overrides={})
+    shipped = load_config(SHIPPED)
     for key in ("klarna", "airbnb"):
         use_case = shipped.use_case(key)
+        declarations = use_case.target.declaration.tools_list.parent
+        relative = declarations.relative_to(shipped.repository("target").path.resolve())
+        shutil.copytree(declarations, tmp_path / "repositories" / "target" / relative)
         contents = {
             name: path.read_text("utf-8") for name, path in use_case.inputs.items()
         }
@@ -179,8 +183,10 @@ def test_a_run_record_names_the_use_case_and_its_target(config: Path, capsys) ->
     assert set(document["target"]["files"]) == {
         "klarna/target.yaml",
         "klarna/runtime-contract.json",
-        "klarna/tools-list.json",
-        "klarna/runtime-spec.yaml",
+    }
+    assert set(document["target"]["declarations"]["files"]) == {
+        "tools-list.json",
+        "runtime-spec.yaml",
     }
 
 
