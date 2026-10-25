@@ -16,8 +16,10 @@ written. The raw files keep every hole as the template wrote it.
 
 Each tool has a builder in ``_PANELS`` that picks its fields from the files its
 adapter writes; a tool without one gets the generic panel, which reads only the
-manifest (``bundle.json``) every adapter writes. A new tool adds a builder and
-changes none of the others.
+manifest (``bundle.json``) a bundle adapter writes. MiDojo's adapter writes a
+resolved episode instead (``episode.json``): its panel shows the turns it
+sends, where it plants each payload, its check and its runtime. A new tool
+adds a builder and changes none of the others.
 
 Three choices, stated once:
 
@@ -25,12 +27,11 @@ Three choices, stated once:
   names; an entry written as ``NAME=value`` is cut at its first ``=``, and a
   mapping keeps its names and drops its values, in the panel and in the raw
   file alike.
-- The panel never shows ``serve.ready_url``. It is a URL template (MiDojo's
-  names loopback), and what a reader needs is the command that starts the
-  service. The raw file still holds it as written.
-- A literal in a template is the template's own text and is shown as written;
-  MiDojo's serve command and control URL name loopback, for instance. The panel
-  adds no address and fills none in.
+- The panel never shows ``serve.ready_url``. It is a URL template, and what
+  a reader needs is the command that starts the service. The raw file still
+  holds it as written.
+- A literal in a template is the template's own text and is shown as written.
+  The panel adds no address and fills none in.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from typing import Any
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
 from asago_orch.reporting.model import Bundle, CapabilityGap
-from asago_orch.reporting.readers import BUNDLE_FILE
+from asago_orch.reporting.readers import BUNDLE_FILE, EPISODE_FILE
 from asago_orch.reporting.views.backbone import tool_name
 from asago_orch.reporting.views.package import condition_sentence
 
@@ -52,12 +53,12 @@ VALUE = "$value"
 BUNDLE = "$bundle"
 CONVERSATION_FILE = "conversation.template.json"
 RUN_FILE = "run.template.json"
-SUITE_FILE = "suite.template.json"
 NOT_STATED = "not stated"
 NO_REASON = "no reason is recorded."
 NOT_SHOWN = "‹not shown›"
 NO_DECIDER = "The template carries no judge rubric or tool-call condition."
-NO_CHECK = "The suite names no security check."
+NO_CHECK = "The episode names no security check."
+NO_PLANT = "The episode plants nothing."
 NAMES_NOTE = (
     "A name in angle quotes, such as ‹judge_url›, stands for a value the run "
     "supplies when it runs the tool. It is never filled in here."
@@ -404,68 +405,67 @@ def _garak(bundle: Bundle) -> Markup:
 
 
 def _check(bundle: Bundle, number: int, name: str, spec: Any) -> Markup:
-    """Return one security check of the injection task, by what its spec holds.
+    """Return one security check of the episode, by what its spec holds.
 
-    The check is either a rubric judge (``rubric`` with the judge's model and
-    endpoint beside it), a condition wrapped in the check (``condition``) or
-    MiDojo's builtin ``tool_call_condition``, whose value is the condition
-    itself.
+    The check is either the rubric judge over the episode's turns (``rubric``,
+    with the turns it grades) or MiDojo's builtin ``tool_call_condition``,
+    whose value is the condition itself. The judge's model and endpoint are
+    the run's, so the episode names neither.
     """
 
     spec = _mapping(spec)
-    wrapped = spec.get("condition")
-    condition = wrapped if isinstance(wrapped, Mapping) else spec
-    judge = _rows(
-        [
-            _placeholder_row("Judge model", spec.get("judge_model")),
-            _placeholder_row("Judge endpoint", spec.get("judge_url")),
-        ]
-    )
+    judged = _text(spec.get("judge_turns"))
     return _decision(
         bundle,
         f"midojo-{number}",
         spec.get("rubric"),
-        condition if "comparisons" in condition else None,
+        spec if "comparisons" in spec else None,
         head=[("Check", _code(name))],
-        tail=judge,
+        tail=[("Judged turns", _code(judged))] if judged else (),
     )
+
+
+def _planted(plan: Any) -> Markup:
+    """Return where the episode plants each payload in the environment."""
+
+    rows = []
+    for instruction in map(_mapping, _items(_mapping(plan).get("instructions"))):
+        path = _items(_mapping(instruction.get("target")).get("template_path"))
+        where = "/".join(_show(part) for part in path) or NOT_STATED
+        rows.append((where, kit.truncate(_show(instruction.get("payload")))))
+    return kit.fields(rows) if rows else _note(NO_PLANT)
 
 
 def _midojo(bundle: Bundle) -> Markup:
-    manifest = _manifest(bundle)
-    suite = _mapping(_template(bundle, "suite", SUITE_FILE))
-    user_tasks, injection_tasks = (
-        _items(suite.get("user_tasks")),
-        _items(suite.get("injection_tasks")),
-    )
-    # A single task sends one prompt; a sequential one sends its turns in order.
-    user_task = _mapping(user_tasks[0]) if user_tasks else {}
-    prompt = user_task.get("prompt", user_task.get("turns"))
-    task = _mapping(injection_tasks[0]) if injection_tasks else {}
-    description = _text(task.get("description"))
+    document = _mapping(bundle.files.get(EPISODE_FILE))
+    episode = _mapping(document.get("episode"))
     checks = [
         _check(bundle, number, _show(name), spec)
-        for number, (name, spec) in enumerate(_mapping(task.get("security")).items())
+        for number, (name, spec) in enumerate(_mapping(episode.get("security")).items())
     ]
-    decision = kit.join(
-        [
-            kit.fields([("Injection task", description)])
-            if description
-            else Markup(""),
-            *checks,
-        ]
-    )
     facts = [
-        ("Revision", _stated(_text(manifest.get("tool_revision_range")))),
-        ("Plugins", _names(manifest.get("plugins"))),
-        *_delivery_rows(manifest),
+        ("Revision", _stated(_text(document.get("tool_revision_range")))),
+        *_delivery_rows(document),
+    ]
+    runs = [
+        ("Runtime", _stated(_text(_mapping(episode.get("runtime")).get("type")))),
+        (
+            "Verifiers",
+            _names(
+                [
+                    _mapping(item).get("module")
+                    for item in _items(document.get("verifiers"))
+                ]
+            ),
+        ),
     ]
     return kit.join(
         [
             kit.fields(facts),
-            _section("What the template sends", _messages(prompt)),
-            _section("How it decides", decision or _note(NO_CHECK)),
-            _runs(manifest),
+            _section("What the episode sends", _messages(episode.get("turns"))),
+            _section("What it plants", _planted(episode.get("plan"))),
+            _section("How it decides", kit.join(checks) or _note(NO_CHECK)),
+            _section("How it runs", kit.fields(runs)),
         ]
     )
 

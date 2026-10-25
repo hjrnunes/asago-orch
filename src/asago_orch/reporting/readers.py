@@ -47,6 +47,9 @@ HANDOFF_NUMBER = 5
 HANDOFF_VERSION = f"scenario-handoff-v{HANDOFF_NUMBER}"
 PACKAGE_MANIFEST = "manifest.json"
 BUNDLE_FILE = "bundle.json"
+# The manifest of a compiled MiDojo episode, which holds no bundle.json.
+EPISODE_FILE = "episode.json"
+TEMPLATE_FILES = (BUNDLE_FILE, EPISODE_FILE)
 GAP_FILE = "capability-gap.json"
 RECEIPT_FILE = "execution-receipt.json"
 # Orch's execute manifest: present means the per-tool layout. Read as a file.
@@ -374,7 +377,11 @@ def read_authoring(author: Path | None) -> dict[str, AuthoringItem]:
 
 
 def read_bundles(adapt: Path | None) -> dict[str, tuple[Bundle, ...]]:
-    """Read every ``<tool>/<SCN>/`` of the adapt output that holds a ``bundle.json``."""
+    """Read every ``<tool>/<SCN>/`` of the adapt output that holds a template.
+
+    A template is a tool bundle (``bundle.json``) or a MiDojo episode
+    (``episode.json``).
+    """
 
     bundles: dict[str, list[Bundle]] = {}
     for tool, scenario_id, directory in _template_directories(adapt):
@@ -385,12 +392,15 @@ def read_bundles(adapt: Path | None) -> dict[str, tuple[Bundle, ...]]:
 
 
 def _bundle_files(directory: Path) -> dict[str, Any] | None:
-    """Return the parsed files of a bundle directory, ``bundle.json`` first."""
+    """Return the parsed files of a template directory, its manifest first."""
 
-    bundle = _document(directory / BUNDLE_FILE)
-    if not isinstance(bundle, Mapping):
+    for name in TEMPLATE_FILES:
+        manifest = _document(directory / name)
+        if isinstance(manifest, Mapping):
+            break
+    else:
         return None
-    files: dict[str, Any] = {BUNDLE_FILE: bundle}
+    files: dict[str, Any] = {name: manifest}
     for path in sorted(directory.iterdir(), key=lambda p: p.name):
         if path.name in files or path.name == GAP_FILE:
             continue
