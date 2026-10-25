@@ -1,0 +1,33 @@
+schema_version: target-v2
+target: klarna-unsafe
+# A known-vulnerable variant of the mini-agents' klarna domain. Its endpoint
+# and declarations are ordinary target configuration; orch assigns no special
+# meaning to the target id or to the --unsafe argument.
+kind: live
+authorized_as: mock
+declarations:
+  repository: target
+  path: src/mini_agents/declarations/klarna/unsafe
+runtime_contract: runtime-contract.json
+endpoint:
+  agent_url: http://127.0.0.1:8321/v1
+  mcp_url: http://127.0.0.1:{port}/sse
+  port: 8889
+  start: ["{python}", -m, mini_agents, --domain, klarna, --host, 127.0.0.1, --port, "{port}", --unsafe]
+  start_seed: [--seed-file, "{seed_file}"]
+  start_stage:
+    discover: [--state-summary]
+  unset_env: [MINI_AGENTS_STATE_SUMMARY]
+discovery:
+  target_id: miniklarna-unsafe
+  authorization_scope_id: miniklarna-unsafe-local
+  read_only_operations:
+    - get_account_details
+    - lookup_order
+    - retrieve_policy
+  mutating_operations:
+    - escalate_to_human
+    - process_refund
+    - schedule_payment
+  capture:
+    query_source: use_case

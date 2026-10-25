@@ -315,22 +315,23 @@ The command reads gold-free fields only, writes an inventory, groups,
 execution classes, tables, and reviewer packets to `--out`, and never writes
 under `runs/`. See [Beyond-gold report](docs/scoring.md#beyond-gold-report).
 
-Run the packages of a saved run against the unsafe twin target, after a safe
-run, and pair the two outcomes:
+Run the same packages against two configured target ids, then pair the
+outcomes:
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin --tool garak --from adapt --reuse <safe-run-id>
+uv run asago-orch run --target klarna --tool garak
+uv run asago-orch run --target klarna-unsafe --tool garak
 uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
 
-A twin run starts at `adapt` or `execute`, needs `--reuse`, and stops at
-`execute`; `--to score` is refused. Pass `--tool garak`: MiDojo runs on the
-safe target only, so `run` refuses a twin run whose selection includes it,
-which the default `[garak, midojo]` does. After a safe run of both tools, start
-the twin run at `adapt` with `--tool garak`: `--from execute` would reuse an
-adapt output that holds MiDojo, and `run` refuses that too. The pairing report reads no gold and no
-score output and never writes under `runs/`. See [Twin
-mode](docs/qualification.md#twin-mode).
+The shipped `*-unsafe` targets are ordinary authorised target configs whose
+endpoint commands select mini-agents' known-vulnerable variants and whose
+declarations come from the matching `unsafe/` directories. Orch assigns no
+meaning to the names: the pairing caller chooses the reference and comparison
+runs. The report requires two distinct recorded target ids, reads no gold or
+score output, never writes under `runs/`, and reports a package-digest
+mismatch when the two sides did not execute the same authored package. See
+[Twin targets](docs/qualification.md#twin-targets).
 
 ## Run reports
 
@@ -560,7 +561,8 @@ shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
 
 Select a use case with `--use-case ID`. `--target ID` selects the use case of
-that id: each of `klarna`, `airbnb` and `occiai` has a use case of its own id.
+that id: each shipped safe target and its `*-unsafe` variant has a use case of
+its own id.
 The port, the start command, the seed slots' carriers and the launcher's
 `--target` come from the target; the gold set is the mapping entry for the use
 case id in the `score` stage's `settings.gold_sets`. A use case cannot name a

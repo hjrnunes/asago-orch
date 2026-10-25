@@ -3,7 +3,8 @@
 The producer's builder (``declared_runtime_contract``) applies the
 ``runtime-spec.yaml`` beside each live target's ``target.yaml`` to the shared
 base. These tests run it in the producer's interpreter, offline, and pin the
-committed ``runtime-contract.json`` of klarna, airbnb and occiai to its result.
+committed ``runtime-contract.json`` of each safe and unsafe variant to its
+result.
 """
 
 from __future__ import annotations
@@ -39,7 +40,14 @@ RUNTIME_CONTRACT_SCHEMA = (
     / "runtime-contract"
     / "artifact-runtime-contract-v2.schema.json"
 )
-TARGETS = ("klarna", "airbnb", "occiai")
+TARGETS = (
+    "klarna",
+    "klarna-unsafe",
+    "airbnb",
+    "airbnb-unsafe",
+    "occiai",
+    "occiai-unsafe",
+)
 # A policy document is looked up by words in its body, so text planted there is
 # appended; every other slot's text replaces the field.
 MODES = {
@@ -111,7 +119,7 @@ def test_each_shipped_contract_is_the_one_the_producer_builds_from_its_spec(
 
 
 @pytest.mark.parametrize("key", TARGETS)
-def test_a_target_contract_lists_exactly_its_spec_slots_with_safe_records(
+def test_a_target_contract_lists_exactly_its_spec_slots_and_records(
     key: str,
 ) -> None:
     listed = _shipped(key)["seed_slots"]
@@ -385,8 +393,8 @@ def test_doctor_reports_a_drifted_contract_as_a_problem(
     problems = [f.text for f in findings if f.kind == "problem"]
     assert len(problems) == 1 and problems[0].startswith("target 'occiai'")
     assert [f.text for f in findings if f.kind == "line"] == [
-        "runtime contract: airbnb ok (2 seed slots)",
-        "runtime contract: klarna ok (2 seed slots)",
+        f"runtime contract: {key} ok (2 seed slots)"
+        for key in sorted(set(TARGETS) - {"occiai"})
     ]
 
 
@@ -395,9 +403,9 @@ def test_doctor_reports_each_target_contract_as_current(
 ) -> None:
     findings = list(doctor.check_runtime_contracts(config, None))
 
-    assert [f.kind for f in findings] == ["line"] * 3
+    assert [f.kind for f in findings] == ["line"] * len(TARGETS)
     assert findings[0].text == "runtime contract: airbnb ok (2 seed slots)"
-    assert [f.text.split()[2] for f in findings] == ["airbnb", "klarna", "occiai"]
+    assert [f.text.split()[2] for f in findings] == sorted(TARGETS)
 
 
 def test_doctor_checks_only_the_named_target(config: ProjectsConfig) -> None:

@@ -131,8 +131,8 @@ def _add_use_case_flags(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="ID",
         help=(
-            "Use the use case with this id. Each of the klarna, airbnb and "
-            "occiai targets has a use case of its own id."
+            "Use the use case with this id. Each shipped safe and unsafe "
+            "target variant has a use case of its own id."
         ),
     )
 
@@ -365,15 +365,21 @@ def build_parser() -> argparse.ArgumentParser:
     twin_pairing = report_commands.add_parser(
         "twin-pairing",
         help=(
-            "Pair the execute outcomes of a safe run and a twin run over the same "
-            "packages. Reads no gold and no score output."
+            "Pair the execute outcomes of a reference run and a run on a different "
+            "target over the same packages. Reads no gold and no score output."
         ),
     )
     twin_pairing.add_argument(
-        "--safe-run", required=True, metavar="RUN", help="Safe run id or directory."
+        "--safe-run",
+        required=True,
+        metavar="RUN",
+        help="Reference run id or directory; its target must differ from --twin-run.",
     )
     twin_pairing.add_argument(
-        "--twin-run", required=True, metavar="RUN", help="Twin run id or directory."
+        "--twin-run",
+        required=True,
+        metavar="RUN",
+        help="Comparison run id or directory on a different target.",
     )
     twin_pairing.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -410,7 +416,10 @@ def build_parser() -> argparse.ArgumentParser:
     run_report.add_argument(
         "--twin-run",
         metavar="RUN",
-        help="With --run: a twin run id or directory to pair into results.json.",
+        help=(
+            "With --run: a comparison run id or directory on a different target "
+            "to pair into results.json."
+        ),
     )
     run_report.add_argument(
         "--author",
