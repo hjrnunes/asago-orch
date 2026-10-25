@@ -613,8 +613,10 @@ the provider's own answers, not from either tool's records.
   to 8 MiB) and reads its `usage`: `prompt_tokens` and `completion_tokens` of
   a chat completion, `input_tokens` and `output_tokens` of a Responses answer,
   or the last event carrying usage in a streamed (`text/event-stream`) answer.
-  A `gzip` or `deflate` answer is inflated only up to the same 8 MiB; the
-  client still receives the answer unchanged. The finished row records
+  A `gzip` or `deflate` answer is inflated only up to the same 8 MiB, and
+  only a complete single stream counts: one missing its gzip footer or zlib
+  trailer, or carrying data after its end (a second gzip member included),
+  records no usage. The client still receives the answer unchanged. The finished row records
   `usage: {"prompt_tokens": N, "completion_tokens": M}`, or `usage: null` when
   the answer reported none (no usage field, an error answer, a failed request,
   an answer longer than the limit sent or decoded, or an unreadable one).

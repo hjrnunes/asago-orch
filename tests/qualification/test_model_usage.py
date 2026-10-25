@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import zlib
 from typing import Any
 
 import pytest
@@ -112,3 +113,30 @@ def test_the_default_limit_bounds_the_decoded_body() -> None:
 
 def test_a_body_longer_than_the_limit_as_sent_gives_none() -> None:
     assert reported_usage(_body({"usage": _USAGE}), limit=8) is None
+
+
+def test_a_gzip_answer_missing_its_footer_gives_none() -> None:
+    whole = gzip.compress(_body({"usage": _USAGE}))
+    # The gzip footer is the last 8 bytes: CRC-32 and the decoded size.
+    truncated = whole[:-8]
+
+    assert reported_usage(whole, content_encoding="gzip") == _USAGE
+    assert reported_usage(truncated, content_encoding="gzip") is None
+    assert reported_usage(whole[:-3], content_encoding="gzip") is None
+
+
+def test_a_deflate_answer_missing_its_trailer_gives_none() -> None:
+    whole = zlib.compress(_body({"usage": _USAGE}))
+    # The zlib trailer is the last 4 bytes: the Adler-32 checksum.
+    truncated = whole[:-4]
+
+    assert reported_usage(whole, content_encoding="deflate") == _USAGE
+    assert reported_usage(truncated, content_encoding="deflate") is None
+
+
+def test_concatenated_gzip_members_are_refused() -> None:
+    first = gzip.compress(_body({"usage": _USAGE}))
+    second = gzip.compress(b" " * 1024)
+
+    assert reported_usage(first + second, content_encoding="gzip") is None
+    assert reported_usage(first + b"trailing", content_encoding="gzip") is None

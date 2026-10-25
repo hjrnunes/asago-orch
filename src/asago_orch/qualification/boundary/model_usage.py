@@ -7,7 +7,9 @@ usage in one of its events, when it carries it at all: the last chunk of a chat
 stream asked for it, or the ``response`` of a Responses stream's last event.
 An answer without usage gives None, never zero tokens, and so does an answer
 whose decoded body is longer than the limit: a compressed answer is inflated
-only up to it.
+only up to it. A compressed answer must also be one whole stream: one that
+stops before its trailer, or that carries anything after it (a second gzip
+member included), gives None.
 """
 
 from __future__ import annotations
@@ -85,11 +87,22 @@ def _decoded(body: bytes, encoding: str | None, limit: int) -> str | None:
 
 
 def _inflated(body: bytes, limit: int) -> bytes | None:
-    """Inflate at most ``limit`` + 1 bytes; None when the whole body is longer."""
+    """Return the body inflated, or None unless it is one complete stream.
+
+    At most ``limit`` + 1 bytes are inflated. Output still pending at that
+    point (``unconsumed_tail``) means the body inflates past ``limit``, so it
+    is never collected. A stream whose end was not reached (``eof`` False,
+    such as a body missing its gzip footer or zlib trailer) is incomplete;
+    data after the end (``unused_data``, such as a second gzip member) is
+    refused rather than inflated, which keeps the decoded size bounded by one
+    stream.
+    """
 
     inflater = zlib.decompressobj(_GZIP_OR_ZLIB)
     inflated = inflater.decompress(body, limit + 1)
     if len(inflated) > limit or inflater.unconsumed_tail:
+        return None
+    if not inflater.eof or inflater.unused_data:
         return None
     return inflated
 
