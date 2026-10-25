@@ -9,7 +9,10 @@ from typing import Any
 
 import pytest
 
+from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifest
+from asago_orch.run.execution_receipt import compose
+from asago_orch.run.receipts import classify
 from asago_orch.run.tool_results import (
     SUMMARY_FAILED_REASON,
     ToolResult,
@@ -863,3 +866,46 @@ def test_tools_follow_the_manifest_and_results_filter_by_scenario(
     ]
     assert [r.tool for r in results_for(results, "SCN-002")] == ["garak", "midojo"]
     assert results_for(results, "SCN-009") == ()
+
+
+@pytest.mark.parametrize("reason", ["snapshot_missing", "snapshot_digest_mismatch"])
+def test_a_midojo_runner_that_exited_reads_its_evidence_failure(
+    tmp_path: Path, reason: str
+) -> None:
+    """The runner exited 1 and left no usable evidence: nothing reads a runtime
+    failure, the runner's exit included."""
+
+    _manifest(tmp_path, ("midojo",), ("SCN-001",))
+    directory = item_dir(tmp_path, "midojo", "SCN-001")
+    frozen = {
+        "status": "failed",
+        "runtime_status": "failed",
+        "runtime_failure": "generation_failed:ToolRunFailed",
+        "runtime_failure_reason": "midojo_exit:1",
+        "package_digest": "p" * 64,
+    }
+    _write_frozen(directory, **frozen)
+    parsed = {
+        **_receipt("midojo", "SCN-001", status="failed", incomplete_reason=reason),
+        "runtime_status": None,
+        "attempts": [],
+    }
+    (directory / "generation_capture").mkdir()
+    _write_receipt(
+        directory,
+        compose(parsed, frozen, directory, parsed_dir=directory / "generation_capture"),
+    )
+    _write_summary(tmp_path, [{"id": "midojo/SCN-001", "executed": True}])
+
+    (result,) = tool_results(tmp_path)
+    recorded = classify(directory, 1, tool=ToolIdentity("midojo"))
+
+    assert (result.status, result.verdict, result.reason) == ("failed", None, reason)
+    assert result.attempt_count == 0
+    assert recorded["incomplete_reason"] == reason
+    assert recorded["failure_reason"] is None
+    written = json.loads((directory / "execution-receipt.json").read_text())
+    assert (written["runtime_status"], written["attempts"]) == (None, [])
+    # The runner's exit stays in the launcher's own receipt, for diagnosis.
+    launcher = json.loads((directory / "receipt.json").read_text())
+    assert launcher["runtime_failure_reason"] == "midojo_exit:1"
