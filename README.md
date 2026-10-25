@@ -547,6 +547,13 @@ declarations:
   path: src/mini_agents/declarations/klarna/safe
 ```
 
+Discover's fingerprint hashes both files, `run.json` records them under
+`target.declarations` (the repository and each file's `sha256` and `size`),
+and a reuse of a stage that read the target refuses a source whose recorded
+files differ (`cannot reuse run '<id>': its target's tools-list.json was sha256
+<12 hex> and this run's is sha256 <12 hex>`); a record from before the key
+reads the copies listed under its `target.files`.
+
 Several use cases may
 share one target and repeat nothing of it. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss

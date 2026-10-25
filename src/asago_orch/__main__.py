@@ -14,6 +14,7 @@ from asago_orch.config import (
     TOOL_RUNTIMES,
     ConfigError,
     ProjectsConfig,
+    Target,
     TargetBundle,
     UseCase,
     load_config,
@@ -27,6 +28,7 @@ from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
 from asago_orch.run.interrupt import StageInterrupted, interrupt_signals
 from asago_orch.run.record import (
+    recorded_declarations,
     recorded_declared_state,
     recorded_target,
     recorded_target_kind,
@@ -34,6 +36,7 @@ from asago_orch.run.record import (
 )
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.reuse_policy import (
+    check_reuse_declarations,
     check_reuse_declared_state,
     check_reuse_kind_known,
     check_reuse_target_kind,
@@ -864,6 +867,13 @@ def _resolve_reuse_for_run(
                 reused=reused,
                 readers=readers,
             )
+            check_reuse_declarations(
+                run_digests=use_case.target.declaration_digests() if use_case else None,
+                source_digests=recorded_declarations(source),
+                source_id=reused_from,
+                reused=reused,
+                readers=readers,
+            )
             check_reuse_twin_record(
                 stage_ids,
                 source=source,
@@ -1165,6 +1175,7 @@ def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
         return None
     target = use_case.target
     document = _input_document(target.key, target.root, use_case)
+    document["declarations"] = _declarations_document(target)
     if target.is_declared:
         document.update(
             kind=DECLARED,
@@ -1173,6 +1184,22 @@ def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
             state_sha256=_declared_state_digest(use_case),
         )
     return document
+
+
+def _declarations_document(target: Target) -> dict[str, object]:
+    """Return where the target's declaration files lie and their digests.
+
+    ``repository`` names the configured repository whose checkout holds them,
+    or is null when they lie beside the target's ``target.yaml``.
+    """
+
+    return {
+        "repository": target.declarations_repository,
+        "files": {
+            path.name: {"sha256": sha256_file(path), "size": path.stat().st_size}
+            for path in target.declaration_files
+        },
+    }
 
 
 def _declared_state_digest(use_case: UseCase | None) -> str | None:
