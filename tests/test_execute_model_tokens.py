@@ -55,12 +55,14 @@ def _usage(prompt: int, completion: int) -> dict[str, int]:
 def _block(
     requests: int, prompt: int | None, completion: int | None, with_: int, without: int
 ) -> dict[str, Any]:
+    # Each item's rows open with one model list, which reports no usage.
     return {
         "requests": requests,
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "requests_with_usage": with_,
         "requests_without_usage": without,
+        "requests_usage_not_applicable": requests - with_ - without,
     }
 
 
@@ -162,7 +164,8 @@ def test_a_tool_whose_requests_all_lack_usage_totals_null_tokens(
 
     assert _summary(ledger)["counts"]["model_tokens"] == {
         "agent": _block(3, None, None, 0, 2),
-        "judge": _block(0, 0, 0, 0, 0),
+        # A role with no request reported no usage: null, not zero.
+        "judge": _block(0, None, None, 0, 0),
     }
 
 
@@ -173,3 +176,23 @@ def test_a_stage_without_model_rows_records_no_tokens(tmp_path: Path) -> None:
 
     assert "model_tokens" not in result.items[0]
     assert "model_tokens" not in _summary(ledger)["counts"]
+
+
+def test_a_role_with_only_a_model_list_has_null_tokens_not_zero(
+    tmp_path: Path,
+) -> None:
+    # The agent's only request is the model list every item's rows open with.
+    rows = {"garak/SCN-001": [("judge", _usage(70, 3))]}
+    runner, stage, ledger = _runner(tmp_path, ("SCN-001",), _metered_launcher([], rows))
+
+    result = runner.run(stage, ledger)
+
+    assert result.items[0]["model_tokens"] == {
+        "agent": _block(1, None, None, 0, 0),
+        "judge": _block(1, 70, 3, 1, 0),
+    }
+    agent = _summary(ledger)["counts"]["model_tokens"]["agent"]
+    assert (agent["prompt_tokens"], agent["requests_usage_not_applicable"]) == (
+        None,
+        1,
+    )

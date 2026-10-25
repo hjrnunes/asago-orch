@@ -366,6 +366,7 @@ def _tokens(**counts: Any) -> dict[str, Any]:
         "completion_tokens": None,
         "requests_with_usage": 0,
         "requests_without_usage": 0,
+        "requests_usage_not_applicable": 0,
         **counts,
     }
 

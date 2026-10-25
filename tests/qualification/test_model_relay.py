@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import stat
 import threading
@@ -476,4 +477,56 @@ def test_a_streamed_answer_records_the_usage_of_its_last_chunk(
     assert _lines(tmp_path)[-1]["usage"] == {
         "prompt_tokens": 50,
         "completion_tokens": 2,
+    }
+
+
+def test_a_compressed_answer_that_inflates_past_the_limit_passes_whole_without_usage(
+    tmp_path: Path, started: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(model_relay, "USAGE_BODY_LIMIT", 1024)
+    answer = {
+        "padding": " " * 4096,
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    compressed = gzip.compress(json.dumps(answer).encode())
+    assert len(compressed) < 1024
+
+    def reply(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+            content=iter([compressed]),
+        )
+
+    relay, _meter = started(_Upstream(reply))
+
+    received = _send(relay, "POST", "/chat/completions", json={"model": "m"})
+
+    assert received.headers["content-encoding"] == "gzip"
+    assert received.json() == answer
+    finished = _lines(tmp_path)[-1]
+    assert (finished["bytes"], finished["usage"]) == (len(compressed), None)
+
+
+def test_a_compressed_answer_within_the_limit_records_its_usage(
+    tmp_path: Path, started: Any
+) -> None:
+    answer = _chat({"prompt_tokens": 21, "completion_tokens": 4})
+    compressed = gzip.compress(json.dumps(answer).encode())
+
+    def reply(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+            content=iter([compressed]),
+        )
+
+    relay, _meter = started(_Upstream(reply))
+
+    received = _send(relay, "POST", "/chat/completions", json={"model": "m"})
+
+    assert received.json() == answer
+    assert _lines(tmp_path)[-1]["usage"] == {
+        "prompt_tokens": 21,
+        "completion_tokens": 4,
     }

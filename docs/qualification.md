@@ -613,35 +613,46 @@ the provider's own answers, not from either tool's records.
   to 8 MiB) and reads its `usage`: `prompt_tokens` and `completion_tokens` of
   a chat completion, `input_tokens` and `output_tokens` of a Responses answer,
   or the last event carrying usage in a streamed (`text/event-stream`) answer.
-  The finished row records `usage: {"prompt_tokens": N, "completion_tokens":
-  M}`, or `usage: null` when the answer reported none (no usage field, an error
-  answer, a failed request, a longer or unreadable answer). Model lists and
-  other requests carry no `usage` field.
+  A `gzip` or `deflate` answer is inflated only up to the same 8 MiB; the
+  client still receives the answer unchanged. The finished row records
+  `usage: {"prompt_tokens": N, "completion_tokens": M}`, or `usage: null` when
+  the answer reported none (no usage field, an error answer, a failed request,
+  an answer longer than the limit sent or decoded, or an unreadable one).
+  Model lists and other requests carry no `usage` field.
 - `tokens_by_leg` in `model-accounting.json` has one record per leg
-  (`gateway`, `judge`) over the completion requests it forwarded:
-  `prompt_tokens`, `completion_tokens` (the sums of the reported usage),
-  `requests_with_usage`, and `requests_without_usage`. A request without
-  usage (including one that never finished, and rows written before the relay
+  (`gateway`, `judge`): `prompt_tokens` and `completion_tokens` (the sums of
+  the reported usage), `requests_with_usage`, `requests_without_usage`, and
+  `requests_usage_not_applicable`. A completion request without usage
+  (including one that never finished, and rows written before the relay
   recorded usage) adds no tokens and is counted in `requests_without_usage`,
-  never as zero tokens. When no request reported usage and some lacked it, the
-  token totals are `null`.
+  never as zero tokens. Every other forwarded request (a model list, anything
+  that is not a completion) is counted in `requests_usage_not_applicable`, so
+  the three counts add up to the leg's forwarded requests (`by_leg`). When no
+  request on a leg reported usage, its token totals are `null`, including a
+  leg that sent only model lists or nothing at all.
 - Each execute item that counted requests carries `model_tokens` by role:
   `agent` (the gateway leg) and `judge`, each with `requests` (all the leg
-  forwarded, as `by_leg`) and the leg's token record. The summary's
-  `counts.model_tokens` and each tool's `counts_by_tool.<tool>.model_tokens`
-  add the items' records the same way; a `null` total adds no tokens.
+  forwarded, as `by_leg`, so `requests` = `requests_with_usage` +
+  `requests_without_usage` + `requests_usage_not_applicable`) and the leg's
+  token record. The summary's `counts.model_tokens` and each tool's
+  `counts_by_tool.<tool>.model_tokens` add the items' records the same way: a
+  `null` total adds no tokens, and a role's sum is `null` only when none of
+  its items had a request that reported usage.
 
 ```json
 "model_tokens": {
   "agent": {"requests": 9, "prompt_tokens": 18234, "completion_tokens": 1210,
-            "requests_with_usage": 6, "requests_without_usage": 0},
+            "requests_with_usage": 6, "requests_without_usage": 1,
+            "requests_usage_not_applicable": 2},
   "judge": {"requests": 3, "prompt_tokens": 2401, "completion_tokens": 96,
-            "requests_with_usage": 3, "requests_without_usage": 0}
+            "requests_with_usage": 3, "requests_without_usage": 0,
+            "requests_usage_not_applicable": 0}
 }
 ```
 
 The engineering report shows the summary's per-role totals in its Model spend
-section, with `not reported` for a `null` total.
+section, with `not reported` for a `null` total and the not-applicable count
+as "Other requests".
 
 ### The MiDojo tool and the reporting target
 

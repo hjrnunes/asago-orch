@@ -4,11 +4,13 @@ The rows file is the source of truth: the relay appends it at admission, so a
 launcher killed mid-run leaves every request it counted. The accounting record
 is a summary of those rows plus the cap that applied.
 
-Token totals cover the completion requests a leg forwarded. A request whose
-row holds no usage (the provider reported none, the request failed or never
-finished, or the row predates usage) counts in ``requests_without_usage`` and
-adds no tokens; a leg where no request reported usage but some lacked it has
-null token totals, never zero.
+Token totals cover the completion requests a leg forwarded. A completion
+whose row holds no usage (the provider reported none, the request failed or
+never finished, or the row predates usage) counts in
+``requests_without_usage`` and adds no tokens. Every other forwarded request
+(a model list, anything else) counts in ``requests_usage_not_applicable``, so
+a leg's three counts add up to its forwarded requests. A leg where no request
+reported usage has null token totals, never zero.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ RECORD_NAME = "model-accounting.json"
 _LEGS = (GATEWAY_LEG, JUDGE_LEG)
 _CLASSES = (MODELS, COMPLETION, OTHER)
 WITH_USAGE, WITHOUT_USAGE = "requests_with_usage", "requests_without_usage"
+NOT_APPLICABLE = "requests_usage_not_applicable"
 
 
 def read_model_rows(run_dir: Path) -> list[dict[str, Any]]:
@@ -86,19 +89,25 @@ def model_accounting(
 
 
 def token_block(
-    prompt: int, completion: int, *, with_usage: int, without_usage: int
+    prompt: int,
+    completion: int,
+    *,
+    with_usage: int,
+    without_usage: int,
+    not_applicable: int,
 ) -> dict[str, Any]:
     """Return a token record: the reported totals and the requests behind them.
 
-    The totals are null when no request reported usage and some lacked it.
+    The totals are null when no request reported usage.
     """
 
-    unreported = with_usage == 0 and without_usage > 0
+    unreported = with_usage == 0
     return {
         PROMPT_TOKENS: None if unreported else prompt,
         COMPLETION_TOKENS: None if unreported else completion,
         WITH_USAGE: with_usage,
         WITHOUT_USAGE: without_usage,
+        NOT_APPLICABLE: not_applicable,
     }
 
 
@@ -111,6 +120,7 @@ def add_token_blocks(blocks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         sum(block.get(COMPLETION_TOKENS) or 0 for block in blocks),
         with_usage=sum(block.get(WITH_USAGE, 0) for block in blocks),
         without_usage=sum(block.get(WITHOUT_USAGE, 0) for block in blocks),
+        not_applicable=sum(block.get(NOT_APPLICABLE, 0) for block in blocks),
     )
 
 
@@ -126,6 +136,7 @@ def _leg_tokens(rows: list[dict[str, Any]]) -> dict[str, Any]:
         sum(usage[COMPLETION_TOKENS] for usage in usages),
         with_usage=len(usages),
         without_usage=len(completions) - len(usages),
+        not_applicable=len(rows) - len(completions),
     )
 
 
