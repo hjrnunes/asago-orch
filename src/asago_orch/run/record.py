@@ -454,6 +454,43 @@ def recorded_declared_state(document: Mapping[str, Any]) -> str | None:
     return digest if isinstance(digest, str) and digest else UNRECORDED_STATE
 
 
+# The declaration files a target is described by.
+DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml")
+
+
+def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
+    """Return the sha256 of each declaration file a run document's target had.
+
+    A record names them under ``target.declarations.files``. One from before
+    that key kept the files beside the target's ``target.yaml``, so their
+    digests are its ``target.files`` entries ``<id>/<file>``. None when the
+    record holds neither.
+    """
+
+    target = document.get("target")
+    if not isinstance(target, Mapping):
+        return None
+    declarations = target.get("declarations")
+    files = declarations.get("files") if isinstance(declarations, Mapping) else None
+    if isinstance(files, Mapping):
+        return {
+            name: entry["sha256"]
+            for name, entry in files.items()
+            if isinstance(entry, Mapping) and isinstance(entry.get("sha256"), str)
+        }
+    listed = target.get("files")
+    key = target.get("id")
+    if not isinstance(listed, Mapping) or not isinstance(key, str):
+        return None
+    legacy = {
+        name: entry["sha256"]
+        for name in DECLARATION_FILES
+        if isinstance(entry := listed.get(f"{key}/{name}"), Mapping)
+        and isinstance(entry.get("sha256"), str)
+    }
+    return legacy or None
+
+
 def recorded_use_case(document: Mapping[str, Any]) -> str | None:
     """Return the use case id a run document names, or None.
 
@@ -484,8 +521,10 @@ __all__ = [
     "new_run_id",
     "output_digest",
     "read_run",
+    "DECLARATION_FILES",
     "UNRECORDED_STATE",
     "recorded_declared_state",
+    "recorded_declarations",
     "recorded_target",
     "recorded_target_kind",
     "recorded_use_case",

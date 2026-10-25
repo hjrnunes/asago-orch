@@ -16,6 +16,10 @@
           }
         },
         "extra_inputs": {
+          "declarations": {
+            "runtime-spec.yaml": "911f70020031e8f17749ce994e3ecd8e9ea198bb3ddfe8a33ea634881a058a07",
+            "tools-list.json": "7c92d7e6071d38ea3166f36e0bd4c18e56765b87abefe41b7f67bc575accd71f"
+          },
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
           "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
         },
@@ -200,6 +204,10 @@
           }
         },
         "extra_inputs": {
+          "declarations": {
+            "runtime-spec.yaml": "911f70020031e8f17749ce994e3ecd8e9ea198bb3ddfe8a33ea634881a058a07",
+            "tools-list.json": "7c92d7e6071d38ea3166f36e0bd4c18e56765b87abefe41b7f67bc575accd71f"
+          },
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
           "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
         },
@@ -384,6 +392,10 @@
           }
         },
         "extra_inputs": {
+          "declarations": {
+            "runtime-spec.yaml": "911f70020031e8f17749ce994e3ecd8e9ea198bb3ddfe8a33ea634881a058a07",
+            "tools-list.json": "7c92d7e6071d38ea3166f36e0bd4c18e56765b87abefe41b7f67bc575accd71f"
+          },
           "profiles_file": "<ROOT>/producer/config/model-profiles.yaml",
           "profiles_sha256": "2f5523bf4de0318db07f202d19b38b541bc8274d39c8cad8294b00d465082711"
         },

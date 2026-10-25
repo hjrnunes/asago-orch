@@ -307,8 +307,13 @@ the loader refuses an unknown repository, a path that leaves the checkout, and
 a missing directory, naming the repository's `path_env`. The mini-agents
 targets name `repository: target` and
 `src/mini_agents/declarations/<domain>/safe`, so the files are the target
-checkout's own and orch keeps no copy. `asago-orch doctor` fails when an
-operation the declaration
+checkout's own and orch keeps no copy. Discover's fingerprint inputs carry
+`declarations` (each file's sha256 by name), `run.json`'s target record
+carries `declarations` (`repository` and `files`, each with `sha256` and
+`size`), and `run` refuses to reuse a stage that read the target from a source
+whose recorded declaration files differ (`check_reuse_declarations`; a record
+from before the key is read from the copies its `target.files` lists).
+`asago-orch doctor` fails when an operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
 `runtime_contract` file is the one the producer's builder makes from its

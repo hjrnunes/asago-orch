@@ -332,6 +332,42 @@ def check_reuse_declared_state(
     )
 
 
+def check_reuse_declarations(
+    *,
+    run_digests: Mapping[str, str] | None,
+    source_digests: Mapping[str, str] | None,
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
+) -> None:
+    """Raise when a copied reader was made from other declaration files.
+
+    A target's ``tools-list.json`` and ``runtime-spec.yaml`` say what discover
+    scans and which tools carry seed slots, so a stage that read the target is
+    reused only when each file the source recorded has this run's digest. A
+    source that recorded none is not checked. ``reused`` and ``readers`` are
+    as for :func:`check_reuse_use_case`.
+    """
+
+    if source_id is None or run_digests is None or source_digests is None:
+        return
+    copied = [stage for stage in reused if stage in readers]
+    if not copied:
+        return
+    for name in sorted(source_digests.keys() | run_digests.keys()):
+        then, now = source_digests.get(name), run_digests.get(name)
+        if then != now:
+            raise ConfigError(
+                f"cannot reuse run '{source_id}': its target's {name} was "
+                f"{_digest(then)} and this run's is {_digest(now)}; its {copied[0]} "
+                "output was made from the other declaration"
+            )
+
+
+def _digest(value: str | None) -> str:
+    return "missing" if value is None else f"sha256 {value[:12]}"
+
+
 def _presence(state: str | None) -> str:
     return "no state" if state is None else "state"
 

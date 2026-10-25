@@ -187,6 +187,11 @@ class DiscoverRunner(StageDefaults):
             inputs["declared_files"] = {
                 str(file): sha256_file(file) for file in declared.files
             }
+        elif self.use_case is not None:
+            # A live target's declaration files describe what discover scans
+            # and name the carriers it marks; they may live in the target
+            # checkout, outside every recorded input.
+            inputs["declarations"] = self.use_case.target.declaration_digests()
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
