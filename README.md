@@ -531,7 +531,9 @@ A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yam
 and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
 (`target-v2`) holds the target's discovery section, its runtime contract,
 `authorized_as` (`mock` or `test_instance`; a target without it does not
-load) and its `kind`: `live`, a local mini-agent with an `endpoint` block, or
+load, so a run against it stops before any stage, and discover's lifecycle and
+the execute launcher read it from the file again before they start the target)
+and its `kind`: `live`, a local mini-agent with an `endpoint` block, or
 `declared`, an agent that is not built yet (see Declared targets). Every target
 is described by the `tools-list.json` and `runtime-spec.yaml` beside its
 `target.yaml`; a live target's are byte-identical copies of the mini-agents'

@@ -1549,6 +1549,25 @@ def read_target_endpoint(manifest: Path) -> TargetEndpoint:
     return _load_endpoint(entry.get("endpoint"), label=label, manifest=path)
 
 
+def require_authorized(manifest: Path) -> str:
+    """Return a target config's ``authorized_as``, read from the file now.
+
+    A run reads it again where it starts the target, so a config that no
+    longer marks the target as a mock or a test instance stops the run there.
+    Raises ``ConfigError`` naming the file otherwise.
+    """
+
+    path = Path(manifest).resolve()
+    if not path.is_file():
+        raise ConfigError(f"target config is missing: {path}")
+    entry = _as_mapping(_read_config_yaml(path), f"target config {path}")
+    label = f"target '{entry.get('target')}'"
+    try:
+        return _authorized_as(entry, label, path)
+    except ConfigError as exc:
+        raise ConfigError(f"refusing to run the target: {exc}") from None
+
+
 def _endpoint_command(raw: Any, where: str, *, seed: bool = False) -> tuple[str, ...]:
     if (
         not isinstance(raw, list)

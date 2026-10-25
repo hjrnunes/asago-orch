@@ -259,7 +259,11 @@ capability profiles.
 Every `target.yaml` states `authorized_as`: `mock` (a stand-in built for
 testing) or `test_instance` (a test deployment of a real system), the field and
 values the consumer's adapters read. Runs make real writes, so the loader
-refuses a target without it or with any other value. Every target is described
+refuses a target without it or with any other value, and `asago-orch run`
+exits before any stage. `config.require_authorized` reads the field from the
+file again where a process starts the target: `run_recipe start` (and every
+`TargetLaunch.from_config`) and the execute launcher refuse the target with
+`refusing to run the target: ...` before anything runs. Every target is described
 by a `tools-list.json` and a `runtime-spec.yaml` beside its `target.yaml`
 (below). `data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts
 only the keys `schema_version`, `target` (its own id),
