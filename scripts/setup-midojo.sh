@@ -5,17 +5,20 @@
 # interpreter, including their environment overrides ASAGO_ORCH_MIDOJO_CHECKOUT
 # and ASAGO_ORCH_MIDOJO_PYTHON). It clones MiDojo to the checkout path at the
 # full revision and builds a Python 3.12 environment at the interpreter's path
-# with the checkout, its core dependencies (openshell included), and openai.
-# The `suites` extra is not installed: it pulls ogx, which the tool does not
-# need. The checkout's uv.lock supplies the dependency versions, so a rebuild
-# installs what the lock names.
+# with the checkout, its core dependencies (openshell included), its
+# interception SDK (midojo-sdk, whose injection plan an episode holds), and
+# openai. The `suites` extra is not installed: it pulls ogx, which the tool
+# does not need. The checkout's uv.lock supplies the dependency versions, so a
+# rebuild installs what the lock names, and both MiDojo packages are
+# reinstalled from the checkout, so an existing environment moves to a new
+# revision with it.
 #
 # Usage: setup-midojo.sh [--dry-run]
 #   --dry-run  print the commands that would run, one per line after "+ ", and
 #              change nothing.
 #
 # Idempotent: an existing checkout at the revision and an existing environment
-# are kept. Set MIDOJO_SOURCE to a local clone that already contains the
+# are kept; the MiDojo packages in it are rebuilt from the checkout. Set MIDOJO_SOURCE to a local clone that already contains the
 # revision to avoid a network fetch.
 set -euo pipefail
 
@@ -117,9 +120,11 @@ if [[ $dry_run -eq 1 ]]; then
 else
   (cd "$checkout" && uv export --frozen --no-hashes --no-dev --no-emit-project --no-emit-workspace --all-extras --no-annotate --no-header --color never --quiet) >"$constraints"
 fi
-step uv pip install --quiet --python "$python" --constraints "$constraints" "$checkout" openai
+step uv pip install --quiet --python "$python" --constraints "$constraints" \
+  --reinstall-package midojo --reinstall-package midojo-sdk \
+  "$checkout" "$checkout/interception/python-sdk" openai
 
-step "$python" -c "import midojo, openshell, openai"
+step "$python" -c "import midojo.episode, midojo_sdk.injection, openshell, openai"
 step "$venv/bin/midojo-serve" --help
 
 if [[ $dry_run -eq 0 ]]; then
@@ -128,7 +133,7 @@ if [[ $dry_run -eq 0 ]]; then
 from importlib import metadata
 import sys
 print("python", sys.version.split()[0])
-for name in ("midojo", "openshell", "openai"):
+for name in ("midojo", "midojo-sdk", "openshell", "openai"):
     print(name, metadata.version(name))
 ' | tee "$home/versions.txt"
   echo "checkout HEAD $(git -C "$checkout" rev-parse HEAD)" | tee -a "$home/versions.txt"

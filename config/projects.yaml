@@ -105,20 +105,15 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # upstream 4a4c5a0 plus the fork's stage-1 commits (a0ce6d3, 5efb3de), the
-    # multi-turn user tasks merge (29d2b6e: a user task's `turns`, sent in one
-    # conversation chained by previous_response_id, and each call's `turn`) and
-    # the call IDs on function-call records merge (2032f74: a client that sends
-    # no call_id gets one the server assigns), and the merge that gives
-    # verifiers the conversation (bddb79b: VerificationContext.turns, read by
-    # the consumer's sequential reply judge), and the unfinished calls merge
-    # (082bb49: a tool call's start record, unfinished calls kept visible, and
-    # a started call keeps the turn it started in), then the stage-3 merges
-    # (a b0fb457 head): the optional control token, multi-turn for the
-    # openshell runtime (one agent run per turn), a configurable agent timeout,
-    # the sandbox image and policy digests, and seeded files observed at
-    # absolute paths.
-    revision: b0fb4576983be510ecf06fec3f7e3659e33dc329
+    # the fork's asago/main at the episode-context documentation merge, on top
+    # of the episode context merge (b6e0f8f: `midojo.episode.Episode`, its
+    # frozen injection plan, `midojo.open_episode` over an in-process control
+    # plane, the snapshot ID as the sealed content's digest, and the pure
+    # `midojo.grade`). Earlier merges it keeps: multi-turn user tasks with each
+    # call's `turn`, the conversation verifiers read (VerificationContext.turns),
+    # unfinished calls, the optional control token and the three-valued
+    # tool_call_condition.
+    revision: ad391c2958646053843e43b542f281a6fe04179c
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
