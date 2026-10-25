@@ -530,3 +530,28 @@ def test_a_compressed_answer_within_the_limit_records_its_usage(
         "prompt_tokens": 21,
         "completion_tokens": 4,
     }
+
+
+def test_a_compressed_answer_missing_its_footer_passes_unchanged_without_usage(
+    tmp_path: Path, started: Any
+) -> None:
+    answer = _chat({"prompt_tokens": 21, "completion_tokens": 4})
+    truncated = gzip.compress(json.dumps(answer).encode())[:-8]
+
+    def reply(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+            content=iter([truncated]),
+        )
+
+    relay, _meter = started(_Upstream(reply))
+
+    with httpx.stream(
+        "POST", relay.url + "/chat/completions", json={"model": "m"}
+    ) as received:
+        raw = b"".join(received.iter_raw())
+
+    assert raw == truncated
+    finished = _lines(tmp_path)[-1]
+    assert (finished["bytes"], finished["usage"]) == (len(truncated), None)
