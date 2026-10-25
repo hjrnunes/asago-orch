@@ -77,9 +77,10 @@ launcher starts and stops the gateway and target itself, has the consumer
 prepare the package against the target (setup, bindings, prerequisites, the
 rendered stimulus; the Garak adapter's `instantiate` does it, and for any
 other tool the launcher runs the consumer's preparation in the consumer's
-interpreter), instantiates the tool's adapt template for the target's
-`target.yaml` (without `adapt`, compiles the package first), runs the tool,
-and parses its output. A package the consumer cannot prepare ends its item
+interpreter), builds the tool's run from its adapt template (Garak's adapter
+instantiates it for the target's `target.yaml`; MiDojo's compiled episode is
+used as is; without `adapt`, the launcher compiles the package first), runs
+the tool, and parses its output. A package the consumer cannot prepare ends its item
 `incomplete` with the consumer's reason. Before the first item, execute writes
 `stages/execute/output/manifest.json`, which lists every (tool, scenario) item
 with its plan (`run`, `capability_gap` with the adapter's reason, or
@@ -198,11 +199,14 @@ To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
 
 The script reads `tools.midojo` from `config/projects.yaml` (repository, full
 revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
-`.runtime/midojo/venv` (Python 3.12) with MiDojo and `openai`. The pin is the
-fork's `asago/main` branch: upstream plus the fork's stage-1 control-plane
-changes, multi-turn user tasks (a sequential package's turns go out one
-Responses request each, chained by `previous_response_id`), and call IDs on
-function-call records. Set
+`.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK and
+`openai`, rebuilding both MiDojo packages from the checkout, so an existing
+interpreter follows a new pin. The pin is the fork's `asago/main` branch at
+or after the episode context (`midojo.episode.Episode`, `midojo.open_episode`
+and the pure `midojo.grade`): the consumer's adapter compiles each
+`planted_item` package into one MiDojo episode, and orch's episode runner,
+in this interpreter, sends its turns (one Responses request each, chained by
+`previous_response_id`), seals it and grades the sealed snapshot. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
 paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
 MiDojo is a default tool beside Garak (`default_tools: [garak, midojo]`); pass
@@ -235,18 +239,15 @@ see `docs/qualification.md`) and only warns when a check fails.
 
 `tools.midojo.runtime` chooses where a MiDojo item runs the target:
 `unmanaged` (the default: orch starts the target and its gateway, as above) or
-`openshell` (MiDojo runs the target in that image, one OpenShell sandbox per
-evaluation). `--midojo-runtime unmanaged|openshell` on `run` or `plan`
-overrides it for one run; `tools.midojo.openshell` sets the OpenShell gateway
-name (`gateway`, default `openshell`) and the agent's time per evaluation
-(`agent_timeout`, default 600 seconds). An openshell run compiles its own
-templates (`--from adapt` at the latest), runs the OpenShell preflight once
-before the first item and fails the execute stage when a check fails, and
-starts no target, gateway or MCP proxy for MiDojo items:
-
-```bash
-uv run asago-orch run --target klarna --tool midojo --midojo-runtime openshell
-```
+`openshell` (the target in that image, one OpenShell sandbox per evaluation).
+`--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides it for one
+run; `tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
+default `openshell`) and the agent's time per evaluation (`agent_timeout`,
+default 600 seconds). MiDojo's episode runner runs the `unmanaged` runtime
+only, so an openshell run records every MiDojo item as a capability gap
+(adapt compiles nothing for it, execute runs no OpenShell preflight for it,
+and the launcher refuses such an item) until the runner can supply an
+OpenShell runtime. See `docs/qualification.md`, "The openshell runtime".
 
 ## Commands
 
