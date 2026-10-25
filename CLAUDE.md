@@ -11,7 +11,7 @@
 - Mirror contract changes from their authority: the producer owns `scenario-handoff`, `target-profile`, `policy-coverage`, `attack-flow`, and `report-kit`, the consumer owns `artifact-package`, `execution-receipt`, `runtime-context`, and `runtime-contract`. Copy byte-identically, then pass `uv run asago-orch doctor`.
 - Read the producer's private-model approval rules, archived at `~/workspace/asago/asago-notes/docs/archive/producer/docs/development/private-live-model-approval.md`, before private model use.
 - Read credentials from the local profile without printing or committing them.
-- Run attacks only against the local mini-agent targets.
+- Run only against targets whose config marks them as authorised (`authorized_as: mock` or `test_instance` in `target.yaml`); a run refuses any other target.
 - Keep tests offline and deterministic; run `uv run pytest -q` and Ruff before committing.
 - Stage only your own paths in every repository (the consumer's untracked `.codex/` is not yours). Push only with explicit approval.
 

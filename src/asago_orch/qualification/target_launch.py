@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from asago_orch.config import TargetEndpoint, read_target_endpoint
+from asago_orch.config import TargetEndpoint, read_target_endpoint, require_authorized
 
 from . import safe_lifecycle
 from .safe_lifecycle import (
@@ -53,9 +53,14 @@ class TargetLaunch:
 
     @classmethod
     def from_config(cls, manifest: Path, *, root: Path, python: Path) -> TargetLaunch:
-        """Read the target's ``target.yaml``; the id is its directory's name."""
+        """Read the target's ``target.yaml``; the id is its directory's name.
+
+        A config that does not mark the target as authorised (``authorized_as``)
+        is refused before anything else is read.
+        """
 
         path = Path(manifest).resolve()
+        require_authorized(path)
         return cls(path.parent.name, read_target_endpoint(path), Path(root), python)
 
     def service(

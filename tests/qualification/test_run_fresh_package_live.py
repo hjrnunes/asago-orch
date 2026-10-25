@@ -2245,3 +2245,26 @@ def test_execute_and_score_do_not_import_the_run_recipe() -> None:
     )
 
     assert result.stdout.strip() == ""
+
+
+def test_the_launcher_refuses_a_target_config_that_is_not_marked_as_authorised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    # The target config as it reads where the item starts the target.
+    manifest = tmp_path / "targets" / "klarna" / "target.yaml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("target: klarna\nkind: live\n", encoding="utf-8")
+    monkeypatch.setattr(
+        fresh, "configured_preparation", lambda *_args: (manifest, tmp_path / "py")
+    )
+    run_dir = tmp_path / "run"
+    args = _arguments(tmp_path, package=_package(tmp_path / "package"), run_dir=run_dir)
+
+    with pytest.raises(ValueError, match="refusing to run the target: target 'klarna'"):
+        fresh._run(args)
+
+    assert captured == []
+    assert not run_dir.exists()

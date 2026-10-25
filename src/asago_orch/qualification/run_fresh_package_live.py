@@ -55,6 +55,7 @@ from asago_orch.config import (
     ProjectsConfig,
     TargetEndpoint,
     load_config,
+    require_authorized,
 )
 from asago_orch.pins import git_revision
 from asago_orch.run.execution_receipt import (
@@ -1430,6 +1431,9 @@ def _record_moved_ports(
 
 def _run(args: argparse.Namespace) -> int:
     request = _pre_service_request(args, model=args.generation_model)
+    # Read the target config again before anything runs: one that does not
+    # mark the target as authorised stops the item here.
+    require_authorized(configured_preparation(args.target, args.config)[0])
     # The runtime decides what validation probes, so it is resolved first.
     openshell = _openshell_item(args, request)
     try:

@@ -53,6 +53,7 @@ def test_a_launch_reads_the_endpoint_block_of_the_target_config(
         yaml.safe_dump(
             {
                 "target": "demo",
+                "authorized_as": "test_instance",
                 "endpoint": {
                     "agent_url": "http://127.0.0.1:8321/v1",
                     "mcp_url": "http://127.0.0.1:{port}/sse",
