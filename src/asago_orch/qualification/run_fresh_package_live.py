@@ -8,17 +8,19 @@ package supplies everything scenario-specific: the scenario ID, the
 observation level, the judge allowance, and any permitted state-creating
 setup. See ``frozen_live_dispatch.derive_route_policy``.
 
-A MiDojo item whose runtime is ``openshell`` (``--tool-runtime openshell``,
-with the OpenShell gateway, the agent timeout and the image ID the run's
-preflight resolved) starts no target, gateway or MCP proxy: MiDojo runs the
-target in a sandbox. The model relay, the judge proxy and ``midojo-serve``
-still run on loopback, and the sandbox reaches the relay as
-``host.openshell.internal``. The item's control token reaches MiDojo through
-the environment only, and the files the item captured are scrubbed of it.
-After the run the launcher lists the sandboxes left in the MiDojo run's
-workspace (``openshell_sandbox_left`` fails a completed item), and the
-gateway's request count comes from the receipt, since the gateway ran in the
-sandbox.
+An item whose runtime is ``openshell`` (``--tool-runtime openshell``, with
+the OpenShell gateway, the agent timeout and the image ID the run's preflight
+resolved) is refused as a capability gap when its tool cannot run that
+runtime yet (``AdaptHooks.runtime_gap``): MiDojo's episode runner runs the
+``unmanaged`` runtime only. For a tool that can, the item starts no target,
+gateway or MCP proxy: the tool runs the target in a sandbox. The model relay,
+the judge proxy and the tool's control plane still run on loopback, and the
+sandbox reaches the relay as ``host.openshell.internal``. The item's control
+token reaches the tool through the environment only, and the files the item
+captured are scrubbed of it. After the run the launcher lists the sandboxes
+left in the tool run's workspace (``openshell_sandbox_left`` fails a
+completed item), and the gateway's request count comes from the receipt,
+since the gateway ran in the sandbox.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -173,17 +175,23 @@ def _control_plane(tool_id: str, route: Any) -> ControlPlane | None:
 def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | None:
     """Return the openshell item ``args`` asks for, with a fresh control token.
 
-    None for an item of the default runtime. Refuse a tool without an
-    openshell runtime, or missing or malformed OpenShell settings.
+    None for an item of the default runtime. A tool that cannot run the
+    runtime yet (its ``runtime_gap``, MiDojo's episode runner) raises
+    ``CapabilityGap`` with its reason. Refuse a tool without an openshell
+    runtime, or missing or malformed OpenShell settings.
     """
 
     runtime = getattr(args, "tool_runtime", RUNTIME_UNMANAGED)
     if runtime == RUNTIME_UNMANAGED:
         return None
     try:
-        options = adapt_hooks(request.tool, request.entry_module).runtime_options
+        hooks = adapt_hooks(request.tool, request.entry_module)
     except UnknownTool:
-        options = None
+        hooks = None
+    gap = hooks.runtime_gap(runtime) if hooks and hooks.runtime_gap else None
+    if gap is not None:
+        raise CapabilityGap(gap)
+    options = hooks.runtime_options if hooks else None
     if options is None or not options(runtime):
         raise ValueError(f"{request.tool} has no {runtime} runtime")
     gateway = getattr(args, "openshell_gateway", None)
@@ -1461,9 +1469,10 @@ def _run(args: argparse.Namespace) -> int:
     # Read the target config again before anything runs: one that does not
     # mark the target as authorised stops the item here.
     require_authorized(configured_preparation(args.target, args.config)[0])
-    # The runtime decides what validation probes, so it is resolved first.
-    openshell = _openshell_item(args, request)
     try:
+        # The runtime decides what validation probes, so it is resolved first;
+        # a runtime the tool cannot run yet is a capability gap.
+        openshell = _openshell_item(args, request)
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
         return _report_rejection(request, rejection)

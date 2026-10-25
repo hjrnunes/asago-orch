@@ -16,6 +16,7 @@ phase runner does.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import os
 import subprocess
@@ -26,6 +27,7 @@ from typing import Any
 
 from consumer_preparation import SetupCall, is_prepare_command, prepare_command
 
+from asago_orch.qualification import tool_entry
 from asago_orch.qualification.tool_entry import Phase
 
 NATIVE = ["snapshot.json", "verdict.json"]
@@ -209,6 +211,29 @@ class FakeMidojoAdapter:
         """Return the adapter steps run, in order; the preparation is left out."""
 
         return [argv[1] for argv in self.commands if not is_prepare_command(argv)]
+
+
+def allow_openshell(monkeypatch: Any) -> None:
+    """Give MiDojo the adapt hooks of a tool that runs openshell items.
+
+    MiDojo's episode runner runs the ``unmanaged`` runtime only, so its
+    openshell items are capability gaps. The launcher's and execute's hosting
+    of an openshell item serves a tool whose runner supplies the runtime;
+    these hooks stand for one.
+    """
+
+    hooks = tool_entry.adapt_hooks("midojo")
+    monkeypatch.setitem(
+        tool_entry._ADAPT,
+        "midojo",
+        dataclasses.replace(
+            hooks,
+            runtime_gap=None,
+            runtime_options=lambda runtime: (
+                ("--runtime", runtime) if runtime != "unmanaged" else ()
+            ),
+        ),
+    )
 
 
 def drive(entry: Any, phases: Sequence[Phase]) -> None:

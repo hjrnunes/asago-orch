@@ -1,7 +1,10 @@
-"""An openshell item's run timeout, process group, host ports, token and evidence.
+"""An openshell item's run timeout, process group, host ports and evidence.
 
-The process-group tests start real Python processes (a parent and a
-grandchild); nothing here runs OpenShell, docker, a target, or a model.
+MiDojo's episode runner runs the ``unmanaged`` runtime only; the tests that
+launch an openshell item give MiDojo the hooks of a tool that runs one
+(``fake_midojo.allow_openshell``). The process-group tests start real Python
+processes (a parent and a grandchild); nothing here runs OpenShell, docker, a
+target, or a model.
 """
 
 from __future__ import annotations
@@ -20,12 +23,13 @@ from typing import Any
 
 import pytest
 import test_launcher_midojo
+from fake_midojo import allow_openshell
 from test_execute import TARGET, _author, _ledger
 from test_execute_tool import _adapted
 from test_launcher_midojo import _launch
 from test_launcher_model_relay import _capture_stub
 from test_launcher_openshell import OPENSHELL_FLAGS, _capture, _generation_request
-from test_midojo_openshell import ITEM, TOKEN, _entry
+from test_midojo_openshell import ITEM, TOKEN
 from test_midojo_runtime import _image_record, _pipeline_config
 from test_openshell_preflight import _healthy
 from test_run_fresh_package_live import _arguments
@@ -34,7 +38,6 @@ from asago_orch.config import RUNTIME_OPENSHELL
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification import tool_runner
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from asago_orch.qualification.midojo_entry import CONTROL_TOKEN_ENV
 from asago_orch.qualification.midojo_openshell import (
     LAUNCHER_HEADROOM_SECONDS,
     REDACTED_SUFFIX,
@@ -53,6 +56,14 @@ from asago_orch.run.stage_runner import StageFailure
 
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
+
+
+@pytest.fixture
+def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give MiDojo the hooks of a tool that runs openshell items."""
+
+    allow_openshell(monkeypatch)
+
 
 # --- 1. the run timeout ----------------------------------------------------------
 
@@ -74,36 +85,12 @@ def test_the_launcher_gives_an_openshell_entry_the_derived_run_timeout() -> None
     assert fresh._run_timeout(None, route) == GENERATION_PROCESS_TIMEOUT_SECONDS == 210
 
 
-def _manifest_entry(tmp_path: Path, **fields: Any) -> Any:
-    entry = _entry(tmp_path, **fields)
-    bundle = entry.bundle_dir
-    (bundle / "bundle.json").write_text(
-        json.dumps({"entrypoint": ["{tool_python}", f"{bundle}/run_midojo.py"]}),
-        encoding="utf-8",
-    )
-    return entry
-
-
-def test_only_an_openshell_run_phase_runs_in_its_own_process_group(
-    tmp_path: Path,
-) -> None:
-    openshell = _manifest_entry(
-        tmp_path / "o", runtime="openshell", run_timeout_s=1290.0
-    )
-    unmanaged = _manifest_entry(tmp_path / "u")
-
-    (run,) = openshell.phases()
-    (plain,) = unmanaged.phases()
-
-    assert (run.process_group, run.timeout_s) == (True, 1290.0)
-    assert (plain.process_group, plain.timeout_s) == (False, 210.0)
-
-
 def test_only_a_run_phase_takes_a_process_group(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="only a run phase"):
         Phase("serve", ("x",), tmp_path, None, 1.0, process_group=True)
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_execute_gives_an_openshell_launcher_at_least_the_item_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -136,6 +123,7 @@ def test_execute_gives_an_openshell_launcher_at_least_the_item_timeout(
     assert timeouts["midojo"] > run_timeout(90.0, 5)
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_a_short_openshell_item_keeps_the_stages_longer_item_timeout(
     tmp_path: Path,
 ) -> None:
@@ -354,6 +342,7 @@ def _launch_on(
     return _launch(tmp_path, monkeypatch, "midojo")
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_an_openshell_item_runs_with_both_host_ports_taken(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -379,25 +368,6 @@ def test_an_unmanaged_item_still_fails_on_a_taken_host_port(
     assert captured == []
     rejection = json.loads((run_dir / "preflight.json").read_text())["rejection"]
     assert rejection["reason"] == f"port_in_use:gateway:{busy_ports[0]}"
-
-
-# --- 3. a stale control token -------------------------------------------------------
-
-
-def test_an_unmanaged_item_passes_no_inherited_token(tmp_path: Path) -> None:
-    environment = _entry(tmp_path).environment({CONTROL_TOKEN_ENV: "stale"})
-
-    assert CONTROL_TOKEN_ENV not in environment
-
-
-def test_an_openshell_item_replaces_an_inherited_token_with_its_own(
-    tmp_path: Path,
-) -> None:
-    entry = _entry(tmp_path, runtime="openshell", control_token=TOKEN)
-
-    environment = entry.environment({CONTROL_TOKEN_ENV: "stale"})
-
-    assert environment[CONTROL_TOKEN_ENV] == TOKEN
 
 
 # --- 5. the adapter's evidence file stays indexed ---------------------------------

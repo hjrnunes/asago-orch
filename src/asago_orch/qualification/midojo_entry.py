@@ -25,6 +25,10 @@ directory; after the boundary services wrote their records, a line that
 records a failure fails the receipt with ``sink_failed``, and so does a
 difference between the calls orch's MCP proxy recorded and the snapshot's
 ``function_calls`` (``proxy_calls_mismatch``).
+
+MiDojo's episode runs only the ``unmanaged`` runtime: the ``openshell``
+runtime is a capability gap until the runner can supply an OpenShell runtime
+definition (:func:`runtime_gap`).
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from asago_orch.config import ConfigError
+from asago_orch.config import RUNTIME_UNMANAGED, ConfigError
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.pins import sha256_file
 
@@ -94,6 +98,11 @@ RUN_VALUES = (
 _LOAD_FAILURES = frozenset({"failed", "no_token"})
 # The variable a MiDojo control plane reads its token from; never the item's.
 CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
+OPENSHELL_GAP = (
+    "MiDojo's episode adapter runs the unmanaged runtime only; an openshell "
+    "item needs an OpenShell runtime the episode runner supplies, which does "
+    "not exist yet"
+)
 
 
 def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
@@ -108,6 +117,12 @@ def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
     if judge_turns not in (JUDGE_TURNS_FINAL, JUDGE_TURNS_ALL):
         raise ConfigError(f"judge_turns must be final or all, not {judge_turns!r}")
     return ("--judge-turns", judge_turns)
+
+
+def runtime_gap(runtime: str) -> str | None:
+    """Return why MiDojo cannot run an item of ``runtime``; None for unmanaged."""
+
+    return None if runtime == RUNTIME_UNMANAGED else OPENSHELL_GAP
 
 
 def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
@@ -479,6 +494,7 @@ register_entry(
         compile_options=midojo_compile_options,
         fingerprint_inputs=_midojo_fingerprint_inputs,
         judge_turns_options=midojo_judge_turns_options,
+        runtime_gap=runtime_gap,
     ),
     # The episode runner runs in MiDojo's interpreter.
     needs_interpreter=True,
@@ -501,4 +517,5 @@ __all__ = [
     "midojo_judge_turns_options",
     "planned_turns",
     "read_episode",
+    "runtime_gap",
 ]
