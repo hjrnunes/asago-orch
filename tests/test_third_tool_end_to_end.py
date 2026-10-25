@@ -46,6 +46,7 @@ from artifact_package_builder import V4, write_artifact_package
 from config_keys import CONFIG_KEYS
 from consumer_preparation import garak_instantiate, prepare_command
 from fake_live_run import FakeLifecycle
+from fake_midojo import fake_interpreter
 from jsonschema import Draft202012Validator
 from reporting_support import (
     garak_bundle_files,
@@ -251,9 +252,11 @@ def _receipt(
 class NeighbourAdapter:
     """Answer ``asago-bundle-garak`` or ``asago-bundle-midojo`` in process.
 
-    The templates are the consumer's shapes (``reporting_support``); the
-    concrete bundle runs a stub with ``{tool_python}`` and no server; ``parse``
-    writes the receipt of the case's verdict for the turn the values carry.
+    The templates are the consumer's shapes (``reporting_support``). Garak's
+    concrete bundle runs a stub with ``{tool_python}``; MiDojo's episode runs
+    in ``fake_midojo``'s stand-in interpreter. ``parse`` writes the receipt of
+    the case's verdict for the turn the values (Garak) or the episode (MiDojo)
+    carry.
     """
 
     def __init__(self, tool: str) -> None:
@@ -281,13 +284,16 @@ class NeighbourAdapter:
                 "reason": MIDOJO_GAP,
             }
             return _done(argv, 3, json.dumps(gap))
-        files = (
-            garak_bundle_files(manifest["scenario_id"], reply=reply)
-            if self.tool == "garak"
-            else midojo_bundle_files(manifest["scenario_id"], reply=reply)
-        )
+        if self.tool == "garak":
+            files = garak_bundle_files(manifest["scenario_id"], reply=reply)
+            template = files["bundle.json"]
+        else:
+            files = midojo_bundle_files(manifest["scenario_id"], reply=reply)
+            template = files["episode.json"]
+            # The episode sends the package's user text as its one turn.
+            template["episode"]["turns"] = [_user_text(manifest["scenario_id"])]
         # The consumer's compilers name the package the bundle was compiled from.
-        files["bundle.json"]["package_digest"] = manifest["manifest_digest"]
+        template["package_digest"] = manifest["manifest_digest"]
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
         for name, document in files.items():
@@ -323,12 +329,21 @@ class NeighbourAdapter:
     def _parse(self, argv: list[str]) -> Any:
         bundle = Path(argv[2])
         out = Path(argv[argv.index("--out") + 1])
-        manifest = json.loads((bundle / "bundle.json").read_text())
-        values = json.loads((bundle.parent / bundle_entry.VALUES).read_text())
+        if self.tool == "midojo":
+            # MiDojo's parse reads the episode, the snapshot and the verdict.
+            manifest = json.loads((bundle / "episode.json").read_text())
+            messages = [
+                {"role": "user", "content": text}
+                for text in manifest["episode"]["turns"]
+            ]
+        else:
+            manifest = json.loads((bundle / "bundle.json").read_text())
+            values = json.loads((bundle.parent / bundle_entry.VALUES).read_text())
+            messages = values["messages"]
         case = CASES[manifest["scenario_id"]]
         verdict = getattr(case, self.tool)
         revision = argv[argv.index("--tool-revision") + 1]
-        document = _receipt(self.tool, revision, manifest, values["messages"], verdict)
+        document = _receipt(self.tool, revision, manifest, messages, verdict)
         out.write_text(json.dumps(document), encoding="utf-8")
         return _done(argv)
 
@@ -551,7 +566,11 @@ def build_config(root: Path):
             "checkout": str(checkout),
         }
     tools["garak"].update(interpreter=sys.executable, adapter="asago-bundle-garak")
-    tools["midojo"].update(interpreter=sys.executable, adapter="asago-bundle-midojo")
+    # MiDojo's episode runner runs in a stand-in for MiDojo's interpreter.
+    tools["midojo"].update(
+        interpreter=str(fake_interpreter(root / "midojo" / "venv")),
+        adapter="asago-bundle-midojo",
+    )
     tools[FAKE_TOOL].update(adapter=str(ADAPTER), entry=ENTRY_MODULE)
     document: dict[str, Any] = {
         "version": 1,
