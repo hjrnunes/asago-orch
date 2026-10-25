@@ -344,9 +344,62 @@ def test_midojo_adapt_passes_the_base_and_the_domain(tmp_path: Path) -> None:
             str(base),
             "--domain",
             "airbnb",
+            "--judge-turns",
+            "final",
         ]
     ]
     assert result.items[0]["argv"] == compile_command.commands[0]
+
+
+def test_midojo_adapt_compiles_for_executes_judged_turns(tmp_path: Path) -> None:
+    config, ledger, compile_command, _, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+    execute = dataclasses.replace(
+        config.stage("adapt"), id="execute", settings={"judge_turns": "all"}
+    )
+    config = dataclasses.replace(config, stages=(*config.stages, execute))
+    runner = make_adapt_runner(
+        config,
+        _use_case("klarna"),
+        tools=("midojo",),
+        adapter_runner=compile_command,
+    )
+
+    runner.run(config.stage("adapt"), ledger)
+
+    (argv,) = compile_command.commands
+    assert argv[-2:] == ["--judge-turns", "all"]
+    fingerprint = runner.fingerprint_inputs(config.stage("adapt"))
+    assert fingerprint["tools"]["midojo"]["judge_turns"] == "all"
+
+
+@pytest.mark.parametrize(
+    ("mode", "problem"),
+    [
+        ("episode", None),
+        ("reply-episode", None),
+        ("episode-without-verifier", "asago_verifiers.asago_episode_judge"),
+    ],
+)
+def test_a_midojo_episode_is_a_template_when_its_verifiers_are_beside_it(
+    tmp_path: Path, mode: str, problem: str | None
+) -> None:
+    config, ledger, _, _, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+    compile_command = FakeCompile({"SCN-1": mode})
+    runner = make_adapt_runner(
+        config,
+        _use_case("klarna"),
+        tools=("midojo",),
+        adapter_runner=compile_command,
+    )
+
+    if problem is None:
+        (item,) = runner.run(config.stage("adapt"), ledger).items
+        assert item["executed"] is True
+        return
+    with pytest.raises(StageFailure) as failed:
+        runner.run(config.stage("adapt"), ledger)
+    (item,) = failed.value.result.items
+    assert problem in item["failure_reason"]
 
 
 def test_midojo_adapt_without_a_target_is_a_config_error(tmp_path: Path) -> None:
@@ -362,6 +415,6 @@ def test_the_midojo_fingerprint_holds_the_digest_of_the_base(tmp_path: Path) -> 
     config, _, _, runner, _ = _midojo_setup(tmp_path, _use_case("klarna"))
 
     assert runner.fingerprint_inputs(config.stage("adapt")) == {
-        "tools": {"midojo": {"adapter": "asago-bundle-midojo"}},
+        "tools": {"midojo": {"adapter": "asago-bundle-midojo", "judge_turns": "final"}},
         "midojo_base_sha256": hashlib.sha256(BASE).hexdigest(),
     }

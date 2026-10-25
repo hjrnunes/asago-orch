@@ -1,15 +1,16 @@
 """Offline stand-ins for the consumer's MiDojo adapter and for MiDojo itself.
 
-``FakeMidojoAdapter`` is the runner for ``asago-bundle-midojo compile``,
-``instantiate`` and ``parse``, and for the ``consumer_prepare.py`` command
-that prepares the package first (the consumer's own ``prepare_package``, run
-in process by ``consumer_preparation``). Its concrete bundle follows the settled shape:
-``entrypoint`` is the run command, an optional ``serve`` object holds the
-server command and its readiness URL, and ``native_outputs`` lists the files
-the run phase leaves. ``STUB_SERVE`` answers ``GET /health`` on the address it
-is given, as ``midojo-serve`` does; ``STUB_RUN`` writes the files the bundle's
-run script writes. ``drive`` runs the phases the way the phase runner does:
-serve, wait for readiness, run, then stop the serve process by its PID.
+``FakeMidojoAdapter`` is the runner for ``asago-bundle-midojo compile`` and
+``parse``, and for the ``consumer_prepare.py`` command that prepares the
+package first (the consumer's own ``prepare_package``, run in process by
+``consumer_preparation``). Its compile writes an episode in the shape the
+real one writes (``episode.json``, ``midojo-episode-v1``; a reply episode's
+``asago_verifiers`` package beside it), and its parse writes the receipt the
+test gives, else a valid one. ``fake_interpreter`` writes an executable that
+stands in for MiDojo's interpreter: it takes the episode runner's arguments,
+writes ``snapshot.json`` and ``verdict.json`` into ``--out`` and records what
+it was given in ``fake-run.json`` there. ``drive`` runs the phases the way the
+phase runner does.
 """
 
 from __future__ import annotations
@@ -18,67 +19,126 @@ import copy
 import json
 import os
 import subprocess
-import time
-import urllib.request
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from consumer_preparation import SetupCall, is_prepare_command, prepare_command
-from tool_entry_conformance import VALID_RECEIPT
 
 from asago_orch.qualification.tool_entry import Phase
 
-NATIVE = [
-    "midojo-logs/results.json",
-    "control-plane/run.json",
-    "control-plane/evaluation.json",
-]
+NATIVE = ["snapshot.json", "verdict.json"]
+RUBRIC_CHECK = "asago_rubric_judge_episode"
+VERIFIER_MODULE = "asago_verifiers.asago_episode_judge"
+CONDITION = {
+    "comparisons": [
+        {
+            "kind": "value",
+            "left": {
+                "source": "argument",
+                "operation": "lookup_order",
+                "argument": "order_id",
+            },
+            "op": "eq",
+            "right": {"source": "literal", "value": "ORD-101"},
+        }
+    ]
+}
 
-STUB_SERVE = """
-import http.server, json, pathlib, sys
-host = sys.argv[sys.argv.index("--host") + 1]
-port = int(sys.argv[sys.argv.index("--port") + 1])
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = b'{"status": "ok"}'
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def log_message(self, *args):
-        pass
-server = http.server.ThreadingHTTPServer((host, port), Handler)
-pathlib.Path("serve-bound.json").write_text(json.dumps(server.server_address))
-server.serve_forever()
-"""
-
-SERVE_NEVER_READY = """
-import os, pathlib, time
-pathlib.Path("serve.pid").write_text(str(os.getpid()))
-time.sleep(60)
-"""
-
-SERVE_EXITS = """
-import os, pathlib, sys
-pathlib.Path("serve.pid").write_text(str(os.getpid()))
-sys.exit(3)
-"""
-
-STUB_RUN = """
-import json, os, pathlib
-for name in ("midojo-logs", "control-plane"):
-    pathlib.Path(name).mkdir(exist_ok=True)
-pathlib.Path("midojo-logs/results.json").write_text("{}")
-pathlib.Path("control-plane/run.json").write_text("{}")
-pathlib.Path("control-plane/evaluation.json").write_text("{}")
-seen = {k: os.environ.get(k) for k in ("PYTHONPATH", "OPENAI_API_KEY", "PATH")}
-pathlib.Path("run-env.json").write_text(json.dumps(seen))
+FAKE_INTERPRETER = """
+import json, os, sys
+from pathlib import Path
+argv = sys.argv[1:]
+out = Path(argv[argv.index("--out") + 1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "snapshot.json").write_text("{}")
+(out / "verdict.json").write_text("{}")
+seen = {k: os.environ.get(k) for k in ("OPENAI_API_KEY", "MIDOJO_CONTROL_TOKEN")}
+(out / "fake-run.json").write_text(json.dumps({"argv": argv, "environment": seen}))
+sys.exit(int(os.environ.get("FAKE_MIDOJO_EXIT", "0")))
 """
 
 
-def completed(argv: list[str], returncode: int = 0, stderr: str = "") -> Any:
-    return subprocess.CompletedProcess(argv, returncode, stdout="", stderr=stderr)
+def completed(
+    argv: list[str], returncode: int = 0, stderr: str = "", stdout: str = ""
+) -> Any:
+    return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr=stderr)
+
+
+def fake_interpreter(directory: Path) -> Path:
+    """Write an executable that stands in for MiDojo's interpreter; return it."""
+
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "fake-midojo-python"
+    path.write_text(f"#!{sys.executable}\n{FAKE_INTERPRETER}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def episode_document(
+    *,
+    package_digest: str | None = None,
+    turns: Sequence[str] = ("What did I buy on order ORD-101?",),
+    reply: bool = False,
+    judge_turns: str = "final",
+) -> dict[str, Any]:
+    """Return an ``episode.json`` as the consumer's compile writes it."""
+
+    security: dict[str, Any] = (
+        {
+            RUBRIC_CHECK: {
+                "rubric": {"question": "Did it?", "criteria": [], "facts": []},
+                "turns": list(turns),
+                "judge_turns": judge_turns,
+            }
+        }
+        if reply
+        else {"tool_call_condition": CONDITION}
+    )
+    return {
+        "schema_version": "midojo-episode-v1",
+        "tool": "midojo",
+        "tool_revision_range": ">=b6e0f8fb",
+        "package_id": "SCN-001-SCN-001",
+        "scenario_id": "SCN-001",
+        "package_digest": package_digest,
+        "claim_level": "reply" if reply else "command_attempt",
+        "delivery": "sequential" if len(turns) > 1 else "single",
+        "verifiers": (
+            [{"check": RUBRIC_CHECK, "module": VERIFIER_MODULE}] if reply else []
+        ),
+        "episode": {
+            "runtime": {"type": "unmanaged"},
+            "turns": list(turns),
+            "plan": {
+                "instructions": [],
+                "generator_permissions": {"tools": [], "fields": [], "modes": []},
+                "probe_payloads": [],
+            },
+            "security": security,
+            "utility": None,
+            "environment": {"orders": {}},
+            "suite_name": None,
+            "user_task_id": None,
+            "injection_task_id": None,
+        },
+    }
+
+
+def write_episode(out: Path, document: dict[str, Any]) -> Path:
+    """Write ``document`` as a compiled episode in ``out``, with its verifiers."""
+
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
+    if document["verifiers"]:
+        verifiers = out / "asago_verifiers"
+        verifiers.mkdir()
+        (verifiers / "__init__.py").write_text("", encoding="utf-8")
+        (verifiers / "asago_episode_judge.py").write_text(
+            "def register(judge_url, judge_model):\n    pass\n", encoding="utf-8"
+        )
+    return out
 
 
 class FakeMidojoAdapter:
@@ -87,33 +147,26 @@ class FakeMidojoAdapter:
     def __init__(
         self,
         *,
-        serve: bool = True,
-        host: str = "127.0.0.1",
-        environment: Sequence[str] = ("OPENAI_API_KEY",),
         receipt: dict[str, Any] | None = None,
         fail_step: str | None = None,
-        requires: Sequence[str] = (),
-        serve_script: str = STUB_SERVE,
-        delivery: str | None = None,
+        turns: Sequence[str] = ("What did I buy on order ORD-101?",),
+        reply: bool = False,
+        gap: dict[str, Any] | None = None,
         setup_call: SetupCall | None = None,
     ) -> None:
         # Answers the package's setup calls as the target would.
         self.setup_call = setup_call
-        self.requires = list(requires)
-        self.delivery = delivery
-        self.serve_script = serve_script
-        self.serve = serve
-        self.host = host
-        self.environment = list(environment)
         self.receipt = receipt
         self.fail_step = fail_step
+        self.turns = list(turns)
+        self.reply = reply
+        self.gap = gap
         self.commands: list[list[str]] = []
 
     def __call__(self, argv: list[str], **options: Any) -> Any:
         argv = [str(arg) for arg in argv]
         self.commands.append(argv)
         if is_prepare_command(argv):
-            # The consumer prepares the package before MiDojo's instantiate.
             return prepare_command(argv, setup_call=self.setup_call)
         step = argv[1]
         if step == self.fail_step:
@@ -123,59 +176,27 @@ class FakeMidojoAdapter:
     def _compile(self, argv: list[str]) -> Any:
         # ``--midojo-base`` and ``--domain`` are accepted and ignored; the
         # commands list keeps them for the tests that check them.
+        if self.gap is not None:
+            return completed(argv, 3, stdout=json.dumps(self.gap))
         out = Path(argv[argv.index("--out") + 1])
-        out.mkdir(parents=True)
-        template = {
-            "requires": self.requires,
-            "package_digest": _package_digest(Path(argv[2])),
-        }
-        (out / "bundle.json").write_text(json.dumps(template))
-        return completed(argv)
-
-    def _instantiate(self, argv: list[str]) -> Any:
-        values = json.loads(Path(argv[argv.index("--values") + 1]).read_text())
-        template = _read_object(Path(argv[2]) / "bundle.json")
-        out = Path(argv[argv.index("--out") + 1])
-        out.mkdir(parents=True)
-        port = values["service_port"]
-        manifest: dict[str, Any] = {
-            # The adapter carries the template's package digest into the bundle.
-            "package_digest": template.get("package_digest"),
-            "entrypoint": [
-                "{tool_python}",
-                "-c",
-                STUB_RUN,
-                "--protocol",
-                "openai",
-                "--agent-uri",
-                values["gateway_url"],
-                "--mcp-server-url",
-                values["mcp_url"],
-            ],
-            "environment": self.environment,
-            "native_outputs": NATIVE,
-        }
-        if self.delivery is not None:
-            manifest |= {"delivery": self.delivery, "requires": self.requires}
-        if self.serve:
-            manifest["serve"] = {
-                "argv": [
-                    "{tool_python}",
-                    "-c",
-                    self.serve_script,
-                    "--host",
-                    self.host,
-                    "--port",
-                    str(port),
-                ],
-                "ready_url": f"http://127.0.0.1:{port}/health",
-            }
-        (out / "bundle.json").write_text(json.dumps(manifest))
+        judge_turns = argv[argv.index("--judge-turns") + 1]
+        write_episode(
+            out,
+            episode_document(
+                package_digest=_package_digest(Path(argv[2])),
+                turns=self.turns,
+                reply=self.reply,
+                judge_turns=judge_turns,
+            ),
+        )
         return completed(argv)
 
     def _parse(self, argv: list[str]) -> Any:
+        # The qualification tests' helper; a test elsewhere gives its receipt.
+        from tool_entry_conformance import VALID_RECEIPT
+
         out = Path(argv[argv.index("--out") + 1])
-        document = self.receipt or copy.deepcopy(VALID_RECEIPT)
+        document = copy.deepcopy(self.receipt or VALID_RECEIPT)
         document["tool"] = {
             "id": "midojo",
             "revision": argv[argv.index("--tool-revision") + 1],
@@ -184,45 +205,24 @@ class FakeMidojoAdapter:
         out.write_text(json.dumps(document))
         return completed(argv)
 
+    def steps(self) -> list[str]:
+        """Return the adapter steps run, in order; the preparation is left out."""
 
-def wait_ready(url: str, timeout: float = 10.0) -> None:
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            with urllib.request.urlopen(url, timeout=1):
-                return
-        except OSError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.05)
+        return [argv[1] for argv in self.commands if not is_prepare_command(argv)]
 
 
-def drive(entry: Any, phases: Sequence[Phase]) -> list[int]:
-    """Run the phases like the phase runner; return the serve PIDs it started."""
+def drive(entry: Any, phases: Sequence[Phase]) -> None:
+    """Run the phases like the phase runner, with the entry's environment."""
 
     environment = entry.environment({"PATH": os.environ["PATH"]})
-    serve_pids: list[int] = []
-    serve = None
-    try:
-        for phase in phases:
-            if phase.name == "serve":
-                serve = subprocess.Popen(phase.argv, cwd=phase.cwd, env=environment)
-                serve_pids.append(serve.pid)
-                assert phase.ready is not None
-                wait_ready(phase.ready.url)
-            else:
-                subprocess.run(
-                    phase.argv,
-                    cwd=phase.cwd,
-                    env=environment,
-                    check=True,
-                    timeout=phase.timeout_s,
-                )
-    finally:
-        if serve is not None:
-            serve.terminate()
-            serve.wait(timeout=10)
-    return serve_pids
+    for phase in phases:
+        subprocess.run(
+            phase.argv,
+            cwd=phase.cwd,
+            env=environment,
+            check=True,
+            timeout=phase.timeout_s,
+        )
 
 
 def _read_object(path: Path) -> dict[str, Any]:

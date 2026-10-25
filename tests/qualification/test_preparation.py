@@ -22,6 +22,7 @@ from consumer_preparation import (
     consumer_paths,
     run_prepare_script,
 )
+from fake_midojo import episode_document, write_episode
 
 from asago_orch.config import load_config
 from asago_orch.qualification.bundle_entry import PREPARE_SCRIPT, AdapterFailed
@@ -203,31 +204,28 @@ def test_a_preparation_that_cannot_run_is_an_adapter_failure(tmp_path: Path) -> 
         unknown.prepare(Path("/pkg"), port=8888)
 
 
-def test_the_midojo_instantiate_names_the_target_config(tmp_path: Path) -> None:
+def test_the_midojo_build_runs_no_instantiate(tmp_path: Path) -> None:
     runner = _Runner()
-    template = tmp_path / "template"
-    template.mkdir()
-    (template / "bundle.json").write_text('{"requires": []}')
-    entry = replace(_midojo(tmp_path, runner), template=template)
+    template = write_episode(tmp_path / "template", episode_document())
+    entry = replace(_midojo(tmp_path, runner), template=template, target_config=None)
 
-    entry.build(Path("/pkg"), {"model": "m"})
+    entry.build(
+        Path("/pkg"),
+        {
+            "gateway_url": "g",
+            "mcp_url": "m",
+            "model": "m",
+            "judge_url": "j",
+            "judge_model": "j",
+            "service_port": 1,
+        },
+    )
 
-    assert runner.calls == [
-        [
-            "/consumer/.venv/bin/asago-bundle-midojo",
-            "instantiate",
-            str(template),
-            "--target",
-            str(KLARNA_TARGET),
-            "--values",
-            str(tmp_path / "values.json"),
-            "--out",
-            str(tmp_path / "bundle"),
-        ]
-    ]
-    unnamed = replace(entry, target_config=None)
-    with pytest.raises(AdapterFailed, match="no target config"):
-        unnamed.build(Path("/pkg"), {})
+    # The episode is fixed at compile: no adapter command fills it, so the
+    # build needs no target config; the launcher refuses an unauthorised
+    # target before the item starts.
+    assert runner.calls == []
+    assert (tmp_path / "bundle" / "episode" / "episode.json").is_file()
 
 
 # --- consumer_prepare.py over the consumer's own code ----------------------------

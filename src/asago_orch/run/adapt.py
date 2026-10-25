@@ -17,8 +17,12 @@ a note saying why (:func:`select_run_tools`), and a run that names one with
 ``--tool`` is refused when it is planned (:func:`check_declared_tools`),
 before any stage runs. A tool whose configured runtime is not the default
 (``tools.<id>.runtime``, which ``--midojo-runtime`` overrides) compiles for
-it: MiDojo's ``openshell`` runtime adds ``--runtime openshell``, and the
-fingerprint records the runtime.
+it, and the fingerprint records the runtime.
+
+MiDojo's compile writes one resolved episode (``episode.json``,
+``midojo-episode-v1``, with an ``asago_verifiers`` package for a reply) and
+fixes in it the turns a reply's judge grades: the stage passes execute's
+``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
 """
 
 from __future__ import annotations
@@ -39,6 +43,10 @@ from asago_orch.config import (
     Stage,
     UseCase,
 )
+from asago_orch.qualification.judge_transport import (
+    JUDGE_TURNS_ALL,
+    JUDGE_TURNS_FINAL,
+)
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _setting
 from asago_orch.run.interrupt import StageInterrupted
@@ -55,6 +63,8 @@ SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
 GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
+EPISODE_MANIFEST = "episode.json"
+EPISODE_SCHEMA = "midojo-episode-v1"
 PACKAGE_MANIFEST = "manifest.json"
 # The adapter's exit code for a package the tool cannot express.
 EXIT_CAPABILITY_GAP = 3
@@ -64,6 +74,23 @@ _PLAN_ITEM = "<SCN-ID>"
 _DETAIL_LIMIT = 500
 
 AdapterRunner = Callable[..., subprocess.CompletedProcess]
+
+
+def judge_turns_setting(settings: Mapping[str, Any]) -> str:
+    """Return execute's ``judge_turns``: ``final`` (the default) or ``all``."""
+
+    judge_turns = _setting(settings, ("judge_turns",), JUDGE_TURNS_FINAL)
+    if judge_turns not in (JUDGE_TURNS_FINAL, JUDGE_TURNS_ALL):
+        raise ConfigError("execute judge_turns must be final or all")
+    return judge_turns
+
+
+def execute_judge_turns(config: ProjectsConfig) -> str:
+    """Return the ``judge_turns`` the configured execute stage grades with."""
+
+    if not config.has_stage("execute"):
+        return JUDGE_TURNS_FINAL
+    return judge_turns_setting(config.stage("execute").settings)
 
 
 def author_packages(
@@ -186,8 +213,9 @@ class AdaptRunner(StageDefaults):
         """Return each selected tool's configured adapter.
 
         A tool's entry may add inputs of its own (MiDojo adds the digest of
-        the target's MiDojo base file, which its compile reads). A tool that
-        runs another runtime than the default records it and its settings.
+        the target's MiDojo base file, which its compile reads, and the turns
+        its reply judge grades). A tool that runs another runtime than the
+        default records it and its settings.
         """
 
         selection = self._selection()
@@ -204,6 +232,8 @@ class AdaptRunner(StageDefaults):
             extra = self._hooks(key).fingerprint_inputs
             if extra is not None:
                 inputs.update(extra(self._target_root()))
+            if self._hooks(key).judge_turns_options is not None:
+                inputs["tools"][key]["judge_turns"] = execute_judge_turns(self.config)
         if self.scenarios:
             inputs["scenarios"] = list(self.scenarios)
         return inputs
@@ -301,6 +331,11 @@ class AdaptRunner(StageDefaults):
             )
         if hooks.runtime_options is not None:
             argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
+        if hooks.judge_turns_options is not None:
+            argv = (
+                *argv,
+                *hooks.judge_turns_options(execute_judge_turns(self.config)),
+            )
         return argv
 
     def _target_root(self) -> Path:
@@ -410,8 +445,15 @@ def _gap_record(stdout: str | None) -> dict[str, Any] | None:
 
 
 def _template_problem(out: Path) -> str | None:
-    """Return why the adapter's output is not a usable template, or None."""
+    """Return why the adapter's output is not a usable template, or None.
 
+    A tool bundle's ``bundle.json`` must name only templates the adapter
+    wrote. A MiDojo episode's ``episode.json`` must be ``midojo-episode-v1``,
+    and every verifier it names must be a module beside it.
+    """
+
+    if (out / EPISODE_MANIFEST).is_file():
+        return _episode_problem(out)
     try:
         manifest = json.loads((out / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -422,6 +464,32 @@ def _template_problem(out: Path) -> str | None:
     for name in templates.values() if isinstance(templates, dict) else ():
         if not isinstance(name, str) or not (out / name).is_file():
             return f"{BUNDLE_MANIFEST} names {name}, which the adapter did not write"
+    return None
+
+
+def _episode_problem(out: Path) -> str | None:
+    """Return why a compiled episode is not usable, or None."""
+
+    try:
+        document = json.loads((out / EPISODE_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return f"{EPISODE_MANIFEST} is not JSON"
+    if not isinstance(document, dict) or document.get("schema_version") != (
+        EPISODE_SCHEMA
+    ):
+        return f"{EPISODE_MANIFEST} is not a {EPISODE_SCHEMA} document"
+    if not isinstance(document.get("episode"), dict):
+        return f"{EPISODE_MANIFEST} holds no episode"
+    verifiers = document.get("verifiers")
+    if not isinstance(verifiers, list):
+        return f"{EPISODE_MANIFEST} has no verifiers list"
+    for verifier in verifiers:
+        module = verifier.get("module") if isinstance(verifier, dict) else None
+        if (
+            not isinstance(module, str)
+            or not (out / (module.replace(".", "/") + ".py")).is_file()
+        ):
+            return f"{EPISODE_MANIFEST} names verifier {module}, which is not beside it"
     return None
 
 
@@ -501,10 +569,13 @@ make_adapt_runner = AdaptRunner
 
 __all__ = [
     "AdaptRunner",
+    "EPISODE_MANIFEST",
     "GAP_FILENAME",
     "SUMMARY_FILENAME",
     "author_packages",
     "check_declared_tools",
+    "execute_judge_turns",
+    "judge_turns_setting",
     "make_adapt_runner",
     "select_run_tools",
     "template_dir",
