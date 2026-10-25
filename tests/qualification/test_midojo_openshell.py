@@ -1,7 +1,10 @@
-"""An openshell MiDojo item: values, token, sandbox check, accounting, dispatch.
+"""An openshell item: values, token, sandbox check, accounting, dispatch.
 
-The OpenShell listing and the consumer's adapter are fakes; nothing here runs
-openshell, docker, a target, or a model.
+MiDojo's episode runner runs the ``unmanaged`` runtime only, so a MiDojo
+openshell item is a capability gap; the launcher's hosting of an openshell
+item (no host target, gateway or proxy; the token; the sandbox check) serves
+a tool whose runner supplies the runtime. The OpenShell listing is a fake;
+nothing here runs openshell, docker, a target, or a model.
 """
 
 from __future__ import annotations
@@ -24,13 +27,11 @@ from asago_orch.qualification.boundary.gateway_accounting import (
 )
 from asago_orch.qualification.boundary.loopback import SANDBOX_HOST, sandbox_url
 from asago_orch.qualification.boundary.services import BoundaryServices
-from asago_orch.qualification.bundle_entry import AdapterFailed
 from asago_orch.qualification.frozen_live_dispatch import FrozenLiveDispatchStatus
 from asago_orch.qualification.midojo_entry import (
     CONTROL_TOKEN_ENV,
     KEY_PLACEHOLDER,
     MidojoEntry,
-    entry_factory,
 )
 from asago_orch.qualification.midojo_openshell import (
     AGENT_INSTRUCTIONS,
@@ -46,7 +47,7 @@ from asago_orch.qualification.midojo_openshell import (
     sandbox_failure,
     sandbox_values,
 )
-from asago_orch.qualification.tool_entry import EntryContext, adapt_hooks
+from asago_orch.qualification.tool_entry import adapt_hooks
 from asago_orch.qualification.tool_values import (
     SANDBOX_KEYS,
     UnsupportedValues,
@@ -166,147 +167,31 @@ def test_an_unmanaged_template_gets_no_sandbox_value() -> None:
 # --- the entry ------------------------------------------------------------------
 
 
-def _entry(tmp_path: Path, **fields: Any) -> MidojoEntry:
-    work = tmp_path / "work"
-    (work / "bundle").mkdir(parents=True, exist_ok=True)
-    (work / "bundle" / "bundle.json").write_text(
-        json.dumps({"environment": ["OPENAI_API_KEY"]}), encoding="utf-8"
-    )
-    return MidojoEntry(
+def test_midojos_openshell_runtime_is_a_capability_gap() -> None:
+    """MiDojo's episode runner supplies no OpenShell runtime yet."""
+
+    hooks = adapt_hooks("midojo")
+
+    assert hooks.runtime_options is None
+    assert hooks.runtime_gap is not None
+    assert hooks.runtime_gap("unmanaged") is None
+    assert "unmanaged runtime only" in (hooks.runtime_gap("openshell") or "")
+
+
+def test_an_inherited_token_never_reaches_the_episode_runner(tmp_path: Path) -> None:
+    entry = MidojoEntry(
         target_config=KLARNA_TARGET,
         adapter=tmp_path / "adapter",
         tool_python=tmp_path / "python",
         tool_revision="1" * 40,
         adapter_revision=None,
-        work=work,
-        target_root=tmp_path / "target",
-        target="klarna",
-        **fields,
+        work=tmp_path,
     )
 
-
-def _with_template(entry: MidojoEntry, requires: list[str]) -> MidojoEntry:
-    template = entry.work.parent / "template"
-    template.mkdir(exist_ok=True)
-    (template / "bundle.json").write_text(
-        json.dumps({"requires": requires}), encoding="utf-8"
-    )
-    return MidojoEntry(**{**entry.__dict__, "template": template})
-
-
-def test_an_openshell_entry_compiles_with_the_runtime(tmp_path: Path) -> None:
-    unmanaged = _entry(tmp_path)
-    openshell = _entry(tmp_path, runtime="openshell")
-
-    assert "--runtime" not in unmanaged.compile_options()
-    assert openshell.compile_options() == (
-        *unmanaged.compile_options(),
-        "--runtime",
-        "openshell",
-    )
-    hooks = adapt_hooks("midojo")
-    assert hooks.runtime_options is not None
-    assert hooks.runtime_options("unmanaged") == ()
-    assert hooks.runtime_options("openshell") == ("--runtime", "openshell")
-
-
-@pytest.mark.parametrize(
-    ("runtime", "requires", "compiled"),
-    [
-        ("openshell", UNMANAGED_REQUIRES, "unmanaged"),
-        ("unmanaged", OPENSHELL_REQUIRES, "openshell"),
-    ],
-)
-def test_a_template_of_the_other_runtime_is_refused(
-    tmp_path: Path, runtime: str, requires: list[str], compiled: str
-) -> None:
-    entry = _with_template(_entry(tmp_path, runtime=runtime), requires)
-
-    with pytest.raises(AdapterFailed, match=f"compiled for the {compiled} runtime"):
-        entry.requires(tmp_path / "package")
-
-
-@pytest.mark.parametrize(
-    ("runtime", "requires"),
-    [("openshell", OPENSHELL_REQUIRES), ("unmanaged", UNMANAGED_REQUIRES)],
-)
-def test_a_template_of_the_items_runtime_is_taken(
-    tmp_path: Path, runtime: str, requires: list[str]
-) -> None:
-    entry = _with_template(_entry(tmp_path, runtime=runtime), requires)
-
-    assert entry.requires(tmp_path / "package") == requires
-
-
-def test_the_token_reaches_serve_and_run_through_the_environment_only(
-    tmp_path: Path,
-) -> None:
-    entry = _entry(tmp_path, runtime="openshell", control_token=TOKEN)
-    bundle = entry.bundle_dir
-    (bundle / "bundle.json").write_text(
-        json.dumps(
-            {
-                "environment": ["OPENAI_API_KEY"],
-                "serve": {
-                    "argv": [
-                        "{tool_python}",
-                        "-m",
-                        "midojo.serve",
-                        "--host",
-                        "127.0.0.1",
-                    ],
-                    "ready_url": "http://127.0.0.1:5555/health",
-                },
-                "entrypoint": ["{tool_python}", f"{bundle}/run_midojo.py"],
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    environment = entry.environment({"PATH": "/bin"})
-    phases = entry.phases()
-
-    assert environment[CONTROL_TOKEN_ENV] == TOKEN
-    assert environment["OPENAI_API_KEY"] == KEY_PLACEHOLDER
-    assert [phase.name for phase in phases] == ["serve", "run"]
-    for phase in phases:
-        assert TOKEN not in " ".join(phase.argv)
-    assert TOKEN not in repr(entry)
-
-
-def test_an_item_without_a_token_sets_none(tmp_path: Path) -> None:
-    environment = _entry(tmp_path).environment({"PATH": "/bin"})
+    environment = entry.environment({"PATH": "/bin", CONTROL_TOKEN_ENV: TOKEN})
 
     assert CONTROL_TOKEN_ENV not in environment
-
-
-def test_a_bundle_cannot_ask_for_the_token_variable(tmp_path: Path) -> None:
-    entry = _entry(tmp_path, runtime="openshell", control_token=TOKEN)
-    (entry.bundle_dir / "bundle.json").write_text(
-        json.dumps({"environment": [CONTROL_TOKEN_ENV]}), encoding="utf-8"
-    )
-
-    with pytest.raises(AdapterFailed, match="placeholder keys only"):
-        entry.environment({})
-
-
-def test_the_factory_passes_the_runtime_and_the_token(tmp_path: Path) -> None:
-    context = EntryContext(
-        adapter=tmp_path / "adapter",
-        adapter_revision=None,
-        tool_python=tmp_path / "python",
-        tool_checkout=tmp_path,
-        tool_revision="1" * 40,
-        work=tmp_path,
-        run_timeout_s=10.0,
-        runtime="openshell",
-        control_token=TOKEN,
-    )
-
-    entry = entry_factory(context)
-
-    assert (entry.runtime, entry.control_token) == ("openshell", TOKEN)
-    assert TOKEN not in repr(context)
+    assert environment["OPENAI_API_KEY"] == KEY_PLACEHOLDER
 
 
 def test_each_item_gets_its_own_token() -> None:

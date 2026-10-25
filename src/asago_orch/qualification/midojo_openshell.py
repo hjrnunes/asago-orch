@@ -1,10 +1,14 @@
-"""What orch adds for a MiDojo item that runs the target in OpenShell.
+"""What orch adds for an item that runs the target in OpenShell.
 
-An ``openshell`` item (``tools.midojo.runtime``) has MiDojo create one sandbox
-per evaluation from the pinned sandbox image; the target and its gateway (OGX)
-run inside it. Orch starts no target, gateway or MCP proxy for it. It keeps
-the model relay and the judge proxy on loopback, which the sandbox reaches as
-``host.openshell.internal``, and ``midojo-serve`` on its loopback port.
+An ``openshell`` item has its tool create one sandbox per evaluation from the
+pinned sandbox image; the target and its gateway (OGX) run inside it. Orch
+starts no target, gateway or MCP proxy for it. It keeps the model relay and
+the judge proxy on loopback, which the sandbox reaches as
+``host.openshell.internal``, and the tool's control plane on its loopback
+port. MiDojo's episode runner runs the ``unmanaged`` runtime only, so a MiDojo
+openshell item is a capability gap (``midojo_entry.runtime_gap``) and none
+of this runs for it; these pieces were built for MiDojo's earlier
+``midojo-run`` path and serve a tool whose runner supplies the runtime.
 
 This module holds the item's own pieces:
 

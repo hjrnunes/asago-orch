@@ -15,11 +15,14 @@ A tool whose runtime is ``openshell`` (``tools.<id>.runtime``, which
 first item, when any of its items will launch. The preflight's record goes to
 ``output/openshell-preflight.json``. A failed check fails the stage with its
 named reason before any item starts, so before any model request; a passing
-one gives the image ID every item of the tool hands MiDojo. An openshell
-item's launcher gets at least ``midojo_openshell.item_timeout`` (the agent
-timeout per planned turn plus the run's and the launcher's headroom) instead
-of ``item_timeout_s`` when that is longer, so execute never kills a launcher
-whose run phase is still within its own timeout.
+one gives the image ID every item of the tool hands its launcher. An
+openshell item's launcher gets at least ``midojo_openshell.item_timeout``
+(the agent timeout per planned turn plus the run's and the launcher's
+headroom) instead of ``item_timeout_s`` when that is longer, so execute never
+kills a launcher whose run phase is still within its own timeout. A tool that
+cannot run the runtime yet (MiDojo, whose episode runner runs the
+``unmanaged`` runtime only) runs no preflight: adapt recorded its items as
+capability gaps, and without adapt its launcher refuses each item as one.
 """
 
 from __future__ import annotations
@@ -147,6 +150,9 @@ class ToolSettings:
     # Where the tool runs the target, and the openshell runtime's settings.
     runtime: str = RUNTIME_UNMANAGED
     openshell: OpenshellSettings = OpenshellSettings()
+    # Why the tool cannot run its runtime yet (its items are capability
+    # gaps); None when it can.
+    runtime_gap: str | None = None
 
 
 @dataclass(frozen=True)
@@ -261,11 +267,14 @@ class ExecuteRunner(StageDefaults):
         reads_adapt = _ADAPT_STAGE in stage.reads
         tools = self._adapted_tools(ledger) if reads_adapt else self._selected_tool()
         chosen = {tool: self.config.tool_for(tool, "execute") for tool in tools}
+        gaps: dict[str, str | None] = {}
         for tool, entry in chosen.items():
-            if (
-                entry.runtime != RUNTIME_UNMANAGED
-                and adapt_hooks(tool, entry.entry or None).runtime_options is None
-            ):
+            if entry.runtime == RUNTIME_UNMANAGED:
+                continue
+            hooks = adapt_hooks(tool, entry.entry or None)
+            if hooks.runtime_gap is not None:
+                gaps[tool] = hooks.runtime_gap(entry.runtime)
+            if hooks.runtime_options is None and gaps.get(tool) is None:
                 raise ConfigError(f"{tool} has no {entry.runtime} runtime")
         options = stage.settings
         profile = _setting(options, ("profile",), self.config.default_profile)
@@ -300,6 +309,7 @@ class ExecuteRunner(StageDefaults):
                     revision=entry.revision,
                     runtime=entry.runtime,
                     openshell=entry.openshell,
+                    runtime_gap=gaps.get(tool),
                 )
                 for tool, entry in chosen.items()
             },
@@ -561,7 +571,9 @@ class ExecuteRunner(StageDefaults):
     ) -> dict[str, str]:
         """Run the OpenShell preflight of each openshell tool with an item to launch.
 
-        Return each such tool's image ID. Write every check to
+        A tool that cannot run the runtime yet (``runtime_gap``) runs none:
+        its items are capability gaps. Return each checked tool's image ID.
+        Write every check to
         ``openshell-preflight.json``; a failed check fails the stage with
         ``openshell_preflight_failed`` and the checks' named reasons, before
         any item starts.
@@ -571,6 +583,7 @@ class ExecuteRunner(StageDefaults):
             tool
             for tool in settings.tools
             if settings.tool_settings[tool].runtime == RUNTIME_OPENSHELL
+            and settings.tool_settings[tool].runtime_gap is None
             and any(
                 plan.manifest_plan == PLAN_RUN and plan.invalid_gap is None
                 for (planned, _), plan in plans.items()
@@ -786,7 +799,7 @@ def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> fl
     """
 
     chosen = settings.tool_settings[tool]
-    if chosen.runtime != RUNTIME_OPENSHELL:
+    if chosen.runtime != RUNTIME_OPENSHELL or chosen.runtime_gap is not None:
         return settings.item_timeout_s
     return max(
         settings.item_timeout_s,
@@ -826,10 +839,18 @@ def _planned_turns(package: Path) -> int:
 
 
 def _runtime_argv(tool: ToolSettings, image_id: str | None) -> tuple[str, ...]:
-    """Return the launcher flags of a tool's runtime: none for the default."""
+    """Return the launcher flags of a tool's runtime: none for the default.
+
+    A tool that cannot run its runtime yet gets the runtime alone, which its
+    launcher refuses as a capability gap.
+    """
 
     if tool.runtime == RUNTIME_UNMANAGED:
         return ()
+    if tool.runtime_gap is not None:
+        # The launcher refuses the item as a capability gap before it reads
+        # any OpenShell setting.
+        return ("--tool-runtime", tool.runtime)
     if image_id is None:
         raise ConfigError(f"{tool.tool} runs openshell items without a preflight image")
     return (

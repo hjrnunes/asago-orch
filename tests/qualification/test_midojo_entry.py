@@ -33,12 +33,14 @@ from asago_orch.qualification.midojo_entry import (
     compiled_judge_turns,
     entry_factory,
     planned_turns,
+    runtime_gap,
 )
 from asago_orch.qualification.tool_entry import (
     EntryContext,
     FileNative,
     ToolIdentity,
     UnknownTool,
+    adapt_hooks,
     entry_for,
 )
 from asago_orch.qualification.tool_evidence import ToolRunFailed
@@ -618,6 +620,18 @@ def test_midojo_is_registered_in_the_entry_registry(tmp_path: Path) -> None:
     )
     with pytest.raises(UnknownTool):
         entry_for("not-a-tool")
+
+
+def test_the_adapt_hooks_pass_the_judged_turns_and_gap_the_openshell_runtime() -> None:
+    hooks = adapt_hooks("midojo")
+
+    assert hooks.needs_target is True
+    assert hooks.runtime_options is None
+    assert hooks.judge_turns_options is not None
+    assert hooks.judge_turns_options("all") == ("--judge-turns", "all")
+    assert runtime_gap("unmanaged") is None
+    reason = runtime_gap("openshell")
+    assert reason is not None and "unmanaged runtime only" in reason
 
 
 def test_an_adapter_failure_names_the_midojo_adapter(tmp_path: Path) -> None:

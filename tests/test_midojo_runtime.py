@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from adapt_support import FakeCompile
+from fake_midojo import allow_openshell
 from test_execute import TARGET, _author, _launcher, _ledger
 from test_execute_tool import _adapted, _garak_and_midojo
 from test_midojo_config import IMAGE_REVISION, IMAGE_TAG, MIDOJO
@@ -247,18 +248,24 @@ def _adapt(config, tools=("midojo",)):
     )
 
 
-def test_adapt_compiles_an_openshell_selection_with_the_runtime(
-    tmp_path: Path,
-) -> None:
+@pytest.fixture
+def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give MiDojo the hooks of a tool that runs openshell items."""
+
+    allow_openshell(monkeypatch)
+
+
+def test_adapt_compiles_no_openshell_selection_of_midojo(tmp_path: Path) -> None:
     unmanaged = _pipeline_config(tmp_path)
     openshell = unmanaged.with_tool_runtime("midojo", RUNTIME_OPENSHELL)
     package, out = Path("/a/SCN-1"), Path("/o/SCN-1")
 
     plain = _adapt(unmanaged)._argv("midojo", package, out)
-    sandboxed = _adapt(openshell)._argv("midojo", package, out)
 
     assert "--runtime" not in plain
-    assert sandboxed == (*plain, "--runtime", "openshell")
+    assert _adapt(unmanaged)._runtime_gap("midojo") is None
+    reason = _adapt(openshell)._runtime_gap("midojo")
+    assert reason is not None and "unmanaged runtime only" in reason
     assert _adapt(openshell, ("garak",))._argv("garak", package, out) == _adapt(
         unmanaged, ("garak",)
     )._argv("garak", package, out)
@@ -274,11 +281,15 @@ def test_the_adapt_fingerprint_records_the_runtime_only_off_the_default(
     plain = _adapt(unmanaged).fingerprint_inputs(stage)
     sandboxed = _adapt(openshell).fingerprint_inputs(stage)
 
-    assert plain["tools"]["midojo"] == {"adapter": "asago-bundle-midojo"}
+    assert plain["tools"]["midojo"] == {
+        "adapter": "asago-bundle-midojo",
+        "judge_turns": "final",
+    }
     assert sandboxed["tools"]["midojo"] == {
         "adapter": "asago-bundle-midojo",
         "runtime": "openshell",
         "openshell": {"gateway": "lab", "agent_timeout_s": 90.0},
+        "judge_turns": "final",
     }
     assert {**sandboxed, "tools": {}} == {**plain, "tools": {}}
 
@@ -366,6 +377,31 @@ def _flag(argv: tuple[str, ...], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
 
+def test_midojos_openshell_items_run_no_preflight_and_are_refused_by_the_launcher(
+    tmp_path: Path,
+) -> None:
+    config = _pipeline_config(tmp_path, RUNTIME_OPENSHELL)
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-001",))(config.stage("author"), ledger)
+    # Without adapt's gap record, the launcher sees the item.
+    _adapted(ledger, ("garak", "midojo"), ("SCN-001",))
+    calls: list[tuple[str, ...]] = []
+    preflight = _healthy()
+    runner = _execute(config, calls, preflight_runner=preflight)
+
+    runner.run(config.stage("execute"), ledger)
+
+    assert preflight.calls == []
+    (midojo,) = [call for call in calls if _flag(call, "--tool") == "midojo"]
+    # The runtime alone: the launcher refuses the item before any setting.
+    assert _flag(midojo, "--tool-runtime") == "openshell"
+    assert not any(part.startswith("--openshell") for part in midojo)
+    alone = _execute(config, [], tools=("midojo",))
+    gap = alone.settings(config.stage("execute")).tool_settings["midojo"].runtime_gap
+    assert gap is not None and "unmanaged runtime only" in gap
+
+
+@pytest.mark.usefixtures("openshell_capable")
 def test_execute_runs_the_preflight_once_and_hands_each_midojo_item_its_image(
     tmp_path: Path,
 ) -> None:
@@ -402,6 +438,7 @@ def test_execute_runs_the_preflight_once_and_hands_each_midojo_item_its_image(
     ]
 
 
+@pytest.mark.usefixtures("openshell_capable")
 @pytest.mark.parametrize(
     ("override", "reason"),
     [
@@ -474,6 +511,7 @@ def test_no_preflight_runs_when_no_openshell_item_will_launch(tmp_path: Path) ->
     assert preflight.calls == []
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_the_plan_shows_the_runtime_flags_with_an_image_placeholder(
     tmp_path: Path,
 ) -> None:
@@ -499,6 +537,7 @@ def test_execute_refuses_an_openshell_runtime_for_a_tool_without_one(
         _execute(config, [], tools=("garak",)).settings(config.stage("execute"))
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_item_argv_needs_an_image_for_an_openshell_tool(tmp_path: Path) -> None:
     config = _pipeline_config(tmp_path, RUNTIME_OPENSHELL)
     runner = _execute(config, [], tools=("midojo",))

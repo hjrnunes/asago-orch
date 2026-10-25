@@ -17,7 +17,9 @@ a note saying why (:func:`select_run_tools`), and a run that names one with
 ``--tool`` is refused when it is planned (:func:`check_declared_tools`),
 before any stage runs. A tool whose configured runtime is not the default
 (``tools.<id>.runtime``, which ``--midojo-runtime`` overrides) compiles for
-it, and the fingerprint records the runtime.
+it, and the fingerprint records the runtime. A tool that cannot run a runtime
+yet (MiDojo's ``openshell``) compiles nothing for it: every package becomes a
+``capability_gap`` item whose record orch writes from the package's manifest.
 
 MiDojo's compile writes one resolved episode (``episode.json``,
 ``midojo-episode-v1``, with an ``asago_verifiers`` package for a reply) and
@@ -65,6 +67,7 @@ GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
 EPISODE_MANIFEST = "episode.json"
 EPISODE_SCHEMA = "midojo-episode-v1"
+STIMULUS_MEMBER = "stimulus.json"
 PACKAGE_MANIFEST = "manifest.json"
 # The adapter's exit code for a package the tool cannot express.
 EXIT_CAPABILITY_GAP = 3
@@ -307,9 +310,11 @@ class AdaptRunner(StageDefaults):
             if self._hooks(key).needs_target and self.use_case is None:
                 raise ConfigError(f"{key} adapt needs a target")
             runtime = self.config.tools[key].runtime
+            hooks = self._hooks(key)
             if (
                 runtime != RUNTIME_UNMANAGED
-                and self._hooks(key).runtime_options is None
+                and hooks.runtime_options is None
+                and hooks.runtime_gap is None
             ):
                 raise ConfigError(f"{key} has no {runtime} runtime")
         check_declared_tools(self.config, self.use_case, tools)
@@ -338,6 +343,12 @@ class AdaptRunner(StageDefaults):
             )
         return argv
 
+    def _runtime_gap(self, tool: str) -> str | None:
+        """Return why the tool cannot run its configured runtime yet, or None."""
+
+        gap = self._hooks(tool).runtime_gap
+        return gap(self.config.tools[tool].runtime) if gap is not None else None
+
     def _target_root(self) -> Path:
         return self.config.repository("target").path
 
@@ -365,6 +376,10 @@ class AdaptRunner(StageDefaults):
             "package_dir": str(package),
             "template_dir": str(out),
         }
+        runtime_gap = self._runtime_gap(tool)
+        if runtime_gap is not None:
+            _record_runtime_gap(log_path, tool, package, out, runtime_gap, record)
+            return record
         runner = self.adapter_runner or subprocess.run
         try:
             completed = runner(
@@ -442,6 +457,48 @@ def _gap_record(stdout: str | None) -> dict[str, Any] | None:
     if isinstance(record, dict) and record.get("kind") == CAPABILITY_GAP:
         return record
     return None
+
+
+def _record_runtime_gap(
+    log_path: Path,
+    tool: str,
+    package: Path,
+    out: Path,
+    reason: str,
+    record: dict[str, Any],
+) -> None:
+    """Write the gap record of a package the tool's runtime cannot run.
+
+    No adapter runs: the record names the package from its manifest and its
+    delivery (``sequential`` or ``single``) from its stimulus.
+    """
+
+    manifest = _read_json_object(package / PACKAGE_MANIFEST)
+    stimulus = _read_json_object(package / STIMULUS_MEMBER)
+    gap = {
+        "kind": CAPABILITY_GAP,
+        "tool": tool,
+        "package_id": manifest.get("package_id") or package.name,
+        "scenario_id": manifest.get("scenario_id") or package.name,
+        "package_digest": manifest.get("manifest_digest") or "unknown",
+        "delivery": "sequential" if stimulus.get("mode") == "sequential" else "single",
+        "reason": reason,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    (out / GAP_FILENAME).write_text(
+        json.dumps(gap, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    log_path.write_text(f"no compile: {reason}\n", encoding="utf-8")
+    record.update(kind=CAPABILITY_GAP, gap=gap)
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return document if isinstance(document, dict) else {}
 
 
 def _template_problem(out: Path) -> str | None:

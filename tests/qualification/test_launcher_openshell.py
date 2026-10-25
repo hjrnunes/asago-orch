@@ -1,7 +1,11 @@
-"""The launcher runs an openshell MiDojo item without a host target, gateway or proxy.
+"""The launcher runs an openshell item without a host target, gateway or proxy.
 
-The live dispatch, the tool's phases, and the OpenShell listing are fakes; no
-test runs OpenShell, docker, a target, or a model.
+MiDojo's episode runner runs the ``unmanaged`` runtime only, so the launcher
+refuses a MiDojo openshell item as a capability gap. The hosting itself is
+for a tool whose runner supplies the runtime: the tests that run it give
+MiDojo the hooks of such a tool (``fake_midojo.allow_openshell``). The live
+dispatch, the tool's phases, and the OpenShell listing are fakes; no test
+runs OpenShell, docker, a target, or a model.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from typing import Any
 
 import pytest
 import test_launcher_midojo
-from consumer_preparation import KLARNA_TARGET
+from fake_midojo import allow_openshell
 from test_launcher_midojo import _launch
 from test_launcher_model_relay import _capture_stub
 from test_midojo_openshell import (
@@ -31,7 +35,6 @@ from asago_orch.qualification.boundary.gateway_accounting import (
     write_gateway_accounting,
 )
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
-from asago_orch.qualification.midojo_entry import CONTROL_TOKEN_ENV, MidojoEntry
 from asago_orch.qualification.midojo_openshell import (
     RUN_HEADROOM_SECONDS,
     SANDBOX_CHECK,
@@ -58,12 +61,40 @@ def _request(tool: str = "midojo") -> Any:
     return SimpleNamespace(tool=tool, entry_module=None)
 
 
+@pytest.fixture
+def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
+    allow_openshell(monkeypatch)
+
+
+def test_a_midojo_openshell_item_is_a_capability_gap() -> None:
+    args = SimpleNamespace(**OPENSHELL_FLAGS)
+
+    with pytest.raises(fresh.CapabilityGap, match="unmanaged runtime only") as gap:
+        fresh._openshell_item(args, _request())
+
+    assert str(gap.value).startswith("capability_gap:")
+
+
+def test_the_launcher_records_a_midojo_openshell_item_as_a_capability_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_entry: None
+) -> None:
+    run_dir, captured = _launch_openshell(tmp_path, monkeypatch)
+
+    # Nothing started: the item was refused before its preflight.
+    assert captured == []
+    preflight = json.loads((run_dir / "preflight.json").read_text())
+    assert preflight["status"] == "rejected"
+    assert preflight["rejection"]["kind"] == "capability_gap"
+    assert "unmanaged runtime only" in preflight["rejection"]["reason"]
+
+
 def test_an_unmanaged_item_has_no_openshell_settings() -> None:
     args = SimpleNamespace(tool_runtime="unmanaged")
 
     assert fresh._openshell_item(args, _request()) is None
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_an_openshell_item_takes_its_settings_and_a_fresh_token() -> None:
     args = SimpleNamespace(**OPENSHELL_FLAGS)
 
@@ -84,6 +115,7 @@ def test_a_tool_without_an_openshell_runtime_is_refused() -> None:
         fresh._openshell_item(SimpleNamespace(**OPENSHELL_FLAGS), _request("garak"))
 
 
+@pytest.mark.usefixtures("openshell_capable")
 @pytest.mark.parametrize(
     ("override", "message"),
     [
@@ -180,6 +212,7 @@ def _launch_openshell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return _launch(tmp_path, monkeypatch, "midojo")
 
 
+@pytest.mark.usefixtures("openshell_capable")
 def test_an_openshell_item_starts_the_relay_and_judge_but_no_target_gateway_or_proxy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_entry: None
 ) -> None:
@@ -279,31 +312,6 @@ def test_an_openshell_item_hands_instantiate_its_nine_values(tmp_path: Path) -> 
     }
     assert (values["gateway_url"], values["mcp_url"]) == (None, None)
     assert TOKEN not in json.dumps(values)
-
-
-def test_the_tools_environment_carries_the_token(tmp_path: Path) -> None:
-    work = tmp_path / "work"
-    (work / "bundle").mkdir(parents=True)
-    (work / "bundle" / "bundle.json").write_text("{}", encoding="utf-8")
-    entry = MidojoEntry(
-        target_config=KLARNA_TARGET,
-        adapter=tmp_path / "a",
-        tool_python=None,
-        tool_revision="1" * 40,
-        adapter_revision=None,
-        work=work,
-        runtime="openshell",
-        control_token=TOKEN,
-    )
-    capture = _capture(tmp_path, entry=entry)
-    capture.boundary = BoundaryEndpoints(
-        tool_url=None, judge_url="http://127.0.0.1:9002", model_url=RELAY
-    )
-
-    environment = capture._environment()
-
-    assert environment[CONTROL_TOKEN_ENV] == TOKEN
-    assert environment["OPENAI_API_KEY"] != "real-key"
 
 
 # --- after the run: redaction and the sandbox check -----------------------------------

@@ -19,7 +19,7 @@ from adapt_support import (
 )
 
 from asago_orch.config import ConfigError, Tool
-from asago_orch.run.adapt import SUMMARY_FILENAME, make_adapt_runner
+from asago_orch.run.adapt import GAP_FILENAME, SUMMARY_FILENAME, make_adapt_runner
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure
 from asago_orch.run.status import attempt_status, item_succeeded
@@ -400,6 +400,42 @@ def test_a_midojo_episode_is_a_template_when_its_verifiers_are_beside_it(
         runner.run(config.stage("adapt"), ledger)
     (item,) = failed.value.result.items
     assert problem in item["failure_reason"]
+
+
+def test_a_midojo_openshell_runtime_is_a_capability_gap_without_a_compile(
+    tmp_path: Path,
+) -> None:
+    config, ledger, compile_command, _, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+    config = dataclasses.replace(
+        config,
+        tools={
+            **config.tools,
+            "midojo": dataclasses.replace(config.tools["midojo"], runtime="openshell"),
+        },
+    )
+    package = ledger.stage_dir("author") / "output" / "SCN-1"
+    (package / "stimulus.json").write_text('{"mode": "sequential"}')
+    runner = make_adapt_runner(
+        config,
+        _use_case("klarna"),
+        tools=("midojo",),
+        adapter_runner=compile_command,
+    )
+
+    (item,) = runner.run(config.stage("adapt"), ledger).items
+
+    assert compile_command.commands == []
+    assert item["kind"] == "capability_gap"
+    gap = json.loads(
+        (
+            ledger.stage_output_dir("adapt") / "midojo" / "SCN-1" / GAP_FILENAME
+        ).read_text()
+    )
+    assert gap == item["gap"]
+    assert gap["tool"] == "midojo"
+    assert gap["scenario_id"] == "SCN-1"
+    assert gap["delivery"] == "sequential"
+    assert "unmanaged runtime only" in gap["reason"]
 
 
 def test_midojo_adapt_without_a_target_is_a_config_error(tmp_path: Path) -> None:
