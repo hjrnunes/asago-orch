@@ -1040,7 +1040,7 @@ def test_missing_repository_reports_the_missing_interpreter(
 
 def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     garak = config.tools["garak"]
-    assert garak.revision == "3097e41bb83c4960a6b01aaa7582e3e38c99121e"
+    assert garak.revision == "9db7e2ea9d26ba28e05e8e5bf8a891099dd4af18"
     assert "hjrnunes/garak" in garak.repository
     assert garak.ref == "refs/heads/w3/garak-fork"
 
