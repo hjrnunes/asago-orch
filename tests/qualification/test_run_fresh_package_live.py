@@ -20,12 +20,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import fake_garak
-import fake_midojo
 import pytest
 from artifact_package_builder import V4, write_artifact_package
 from consumer_preparation import KLARNA_TARGET
 from fake_adapter import FakeAdapter, install
-from fake_midojo import FakeMidojoAdapter
+from fake_midojo import (
+    FakeMidojoAdapter,
+    episode_document,
+    fake_interpreter,
+    write_episode,
+)
 from fake_tool_entry import _NO_SERVER, FakeEntry
 
 from asago_orch.qualification import (
@@ -1771,7 +1775,7 @@ def test_an_openshell_item_sends_no_setup_call_and_records_none(
     tmp_path: Path,
 ) -> None:
     capture = _capture(tmp_path, setup=[{"operation": "get_referral", "arguments": {}}])
-    adapter = FakeMidojoAdapter(serve=False)
+    adapter = FakeMidojoAdapter()
     capture.entry = MidojoEntry(
         target_config=KLARNA_TARGET,
         consumer_python=tmp_path / "consumer-python",
@@ -1782,7 +1786,7 @@ def test_an_openshell_item_sends_no_setup_call_and_records_none(
         work=capture.capture_dir,
         runner=adapter,
     )
-    # The target runs in MiDojo's sandbox: no host target serves setup.
+    # The target runs in the tool's sandbox: no host target serves setup.
     capture.openshell = SimpleNamespace(control_token="token")
 
     preparation = capture.prepare(_preparation_request())
@@ -1809,6 +1813,17 @@ def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
         )
     )
     return capture.generation_dispatch(request)
+
+
+# The values a MiDojo item's runner reads, as the launcher supplies them.
+MIDOJO_VALUES = {
+    "service_port": 0,
+    "gateway_url": "http://127.0.0.1:1/v1/",
+    "mcp_url": "http://127.0.0.1:2/sse",
+    "model": "m",
+    "judge_url": "http://127.0.0.1:3/v1",
+    "judge_model": "j",
+}
 
 
 def _request(**fields: Any) -> GenerationRequest:
@@ -2005,8 +2020,11 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
         adapter_revision="a1",
         work=capture.capture_dir,
         runner=FakeMidojoAdapter(),
+        template=write_episode(tmp_path / "episode", episode_document()),
     )
-    capture.parsed = {"execution_status": "completed"}
+    capture.entry.build(Path("/pkg"), MIDOJO_VALUES)
+    # The adapter's one parse ran after the tool; the second checks the records.
+    capture.parsed = capture.entry.parse(capture.capture_dir / fresh.PARSED_RECEIPT)
     run_dir = capture.capture_dir.parent
     (run_dir / "mcp_capture").mkdir()
     (run_dir / "mcp_capture" / "calls.jsonl").write_text(
@@ -2051,28 +2069,21 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
 def test_a_midojo_run_failure_names_tool_run_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(fake_midojo, "STUB_RUN", "import sys; sys.exit(2)")
+    monkeypatch.setenv("FAKE_MIDOJO_EXIT", "2")
     capture = _capture(tmp_path)
     capture.entry = MidojoEntry(
         target_config=KLARNA_TARGET,
         adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
-        tool_python=Path(sys.executable),
+        tool_python=fake_interpreter(tmp_path / "interpreter"),
         tool_revision="m" * 40,
         adapter_revision="a1",
         work=capture.capture_dir,
         target_root=tmp_path / "target-root",
         target="airbnb",
-        runner=FakeMidojoAdapter(serve=False),
+        runner=FakeMidojoAdapter(),
     )
-    monkeypatch.setattr(
-        capture,
-        "_values",
-        lambda request: {
-            "service_port": 0,
-            "gateway_url": "http://127.0.0.1:1/v1/",
-            "mcp_url": "http://127.0.0.1:2/sse",
-        },
-    )
+    monkeypatch.setattr(capture, "_values", lambda request: MIDOJO_VALUES)
+    monkeypatch.setattr(capture, "_check_bundle_digest", lambda bundle: None)
     monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
 
     with pytest.raises(ToolRunFailed, match="Tool run did not complete") as raised:

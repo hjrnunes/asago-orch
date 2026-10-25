@@ -4,9 +4,10 @@ Execute hands a package to a tool the same way for every tool: the entry
 has the consumer prepare the package against the target, fills the tool's
 bundle template from that preparation and orch's values, lists the processes
 to run, and parses what they leave into an ``execution-receipt-v1`` document.
-A one-shot tool (Garak) has a single ``run`` phase. A tool that needs a
-server first (MiDojo) has a ``serve`` phase that must answer a readiness URL
-before the ``run`` phase starts. The phase runner stops the ``serve`` process
+A one-shot tool (Garak, and MiDojo, whose episode runner serves its own
+control plane) has a single ``run`` phase. A tool that needs a server first
+has a ``serve`` phase that must answer a readiness URL before the ``run``
+phase starts. The phase runner stops the ``serve`` process
 on every path.
 
 Native output is read from files the ``run`` phase writes under the bundle;
@@ -185,6 +186,8 @@ class EntryContext:
     # instantiate does not.
     target_config: Path | None = None
     consumer_python: Path | None = None
+    # The turns of a sequential stimulus the judge grades: ``final`` or ``all``.
+    judge_turns: str = "final"
     # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
     runtime: str = "unmanaged"
     # The item's control-plane token, which reaches the tool through its
@@ -205,12 +208,16 @@ class AdaptHooks:
     to extra entries of the adapt stage's fingerprint. ``runtime_options``
     maps the tool's configured runtime (``tools.<id>.runtime``) to extra
     ``compile`` arguments; a tool without it runs only the default runtime.
+    ``judge_turns_options`` maps the turns the judge grades (execute's
+    ``judge_turns``) to extra ``compile`` arguments, for a tool whose compile
+    fixes them.
     """
 
     needs_target: bool = False
     compile_options: Callable[[Path, str], tuple[str, ...]] | None = None
     fingerprint_inputs: Callable[[Path], Mapping[str, str]] | None = None
     runtime_options: Callable[[str], tuple[str, ...]] | None = None
+    judge_turns_options: Callable[[str], tuple[str, ...]] | None = None
 
 
 _DEFAULT_ADAPT = AdaptHooks()

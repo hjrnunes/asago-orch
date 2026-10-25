@@ -72,10 +72,12 @@ from asago_orch.qualification.tool_entry import (
 )
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
+    EPISODE_MANIFEST,
     EXIT_CAPABILITY_GAP,
     GAP_FILENAME,
     PACKAGE_MANIFEST,
     author_packages,
+    judge_turns_setting,
     template_dir,
 )
 from asago_orch.run.comparison import write_comparison
@@ -112,7 +114,9 @@ DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
-JUDGE_TURNS = (JUDGE_TURNS_FINAL, "all")
+# The file a compiled template holds: a tool bundle's manifest, or MiDojo's
+# episode.
+TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, EPISODE_MANIFEST)
 # The failure reason of an item that never started because its tool's
 # model-request budget was spent.
 MODEL_CAP_REASON = "model_request_cap"
@@ -896,10 +900,7 @@ def _execute_launcher(options: Mapping[str, Any]) -> str:
 
 
 def _judge_turns(options: Mapping[str, Any]) -> str:
-    judge_turns = _setting(options, ("judge_turns",), JUDGE_TURNS_FINAL)
-    if judge_turns not in JUDGE_TURNS:
-        raise ConfigError("execute judge_turns must be final or all")
-    return judge_turns
+    return judge_turns_setting(options)
 
 
 def _max_model_requests(
@@ -1025,7 +1026,7 @@ def _template_plan(template: Path) -> _ItemPlan:
         return _ItemPlan(PLAN_RUN, template, invalid_gap=str(invalid))
     if gap is not None:
         return _ItemPlan(gap, template, gap=gap)
-    if not (template / BUNDLE_MANIFEST).is_file():
+    if not any((template / name).is_file() for name in TEMPLATE_MANIFESTS):
         return _ItemPlan(PLAN_NO_TEMPLATE, template)
     return _ItemPlan(PLAN_RUN, template)
 
@@ -1104,7 +1105,8 @@ def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
     """Return what holds an item's ``{tool_python}`` command, or None.
 
     With adapt, the template's ``tool-bundle-v1`` commands decide, by the rule
-    ``fill_tool_python`` applies. Without adapt the launcher compiles each
+    ``fill_tool_python`` applies; a MiDojo episode always runs in MiDojo's
+    interpreter. Without adapt the launcher compiles each
     template, so the tool's registration says whether that command runs the
     slot; a tool with no entry is left to the launcher's own error.
     """
@@ -1115,6 +1117,9 @@ def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
         except UnknownTool:
             return None
         return "the command its adapter compiles" if needed else None
+    if (plan.template / EPISODE_MANIFEST).is_file():
+        # MiDojo's episode runner runs in MiDojo's interpreter.
+        return f"the episode runner of {plan.template}"
     try:
         manifest = read_manifest(plan.template)
     except (OSError, ValueError):

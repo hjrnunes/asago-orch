@@ -1,12 +1,11 @@
-"""The MiDojo entry: the adapter's commands, MiDojo's two phases, the receipt."""
+"""The MiDojo entry: the adapter's compile and parse, the runner, the receipt."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
-import socket
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +13,11 @@ import pytest
 from consumer_preparation import KLARNA_TARGET
 from fake_midojo import (
     NATIVE,
-    SERVE_EXITS,
-    SERVE_NEVER_READY,
     FakeMidojoAdapter,
     drive,
+    episode_document,
+    fake_interpreter,
+    write_episode,
 )
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
@@ -25,14 +25,18 @@ from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.midojo_entry import (
     KEY_PLACEHOLDER,
+    PROXY_CALLS_MISMATCH,
+    RUN_VALUES,
+    RUNNER,
+    SINK_FAILED,
     MidojoEntry,
+    compiled_judge_turns,
     entry_factory,
+    planned_turns,
 )
 from asago_orch.qualification.tool_entry import (
-    TOOL_NOT_READY,
     EntryContext,
     FileNative,
-    HttpReady,
     ToolIdentity,
     UnknownTool,
     entry_for,
@@ -41,21 +45,20 @@ from asago_orch.qualification.tool_evidence import ToolRunFailed
 from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 
-REVISION = "9ceb22e35c36f5e57bc091ddc805030cf4d23636"
+REVISION = "ad391c2958646053843e43b542f281a6fe04179c"
 TARGET_ROOT = Path("/target")
 
 
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def values(port: int) -> dict[str, Any]:
+def values(port: int = 4321) -> dict[str, Any]:
     return {
         "gateway_url": "http://127.0.0.1:8321/v1",
         "mcp_url": "http://127.0.0.1:9001/sse",
+        "model": "gemma",
+        "judge_url": "http://127.0.0.1:9002/v1",
+        "judge_model": "judge-model",
         "service_port": port,
+        "messages": [{"role": "user", "content": "hello"}],
+        "user_turn_1": "hello",
     }
 
 
@@ -64,70 +67,76 @@ def make_entry(
 ) -> MidojoEntry:
     options: dict[str, Any] = {
         "adapter": Path("/consumer/.venv/bin/asago-bundle-midojo"),
-        "tool_python": Path(sys.executable),
+        "tool_python": fake_interpreter(tmp_path / "interpreter"),
         "tool_revision": REVISION,
         "adapter_revision": "a1",
-        "work": tmp_path,
+        "work": tmp_path / "work",
         "run_timeout_s": 60.0,
         "runner": adapter,
         "target_root": TARGET_ROOT,
         "target": "klarna",
         "target_config": KLARNA_TARGET,
     }
+    (tmp_path / "work").mkdir(exist_ok=True)
     return MidojoEntry(**{**options, **fields})
 
 
 def built(tmp_path: Path, **adapter_options: Any) -> tuple[MidojoEntry, Path]:
     entry = make_entry(tmp_path, FakeMidojoAdapter(**adapter_options))
-    return entry, entry.build(Path("/pkg"), values(free_port()))
+    return entry, entry.build(Path("/pkg"), values())
 
 
 def test_the_entry_conforms_to_the_tool_entry_protocol(tmp_path: Path) -> None:
-    adapter = FakeMidojoAdapter()
-    entry = make_entry(tmp_path, adapter)
+    entry = make_entry(tmp_path, FakeMidojoAdapter())
 
     document = assert_entry_conforms(
         entry,
         package=Path("/pkg"),
-        values=values(free_port()),
-        out=tmp_path / "receipt.json",
+        values=values(),
+        out=tmp_path / "work" / "receipt.json",
         produce=drive,
     )
 
     assert document["tool"]["id"] == "midojo"
     assert entry.identity == ToolIdentity("midojo")
+    assert isinstance(entry, BundleEntry)
 
 
-def test_build_compiles_then_instantiates_with_the_values_file(tmp_path: Path) -> None:
-    adapter = FakeMidojoAdapter()
-    entry = make_entry(tmp_path, adapter)
-
-    bundle = entry.build(Path("/pkg"), values(1234))
-
-    assert bundle == tmp_path / "bundle"
-    assert [argv[1] for argv in adapter.commands] == ["compile", "instantiate"]
-    assert json.loads((tmp_path / "values.json").read_text())["service_port"] == 1234
-
-
-def test_build_compiles_against_the_targets_midojo_base_and_domain(
+def test_requires_compiles_the_episode_once_and_names_the_runner_values(
     tmp_path: Path,
 ) -> None:
     adapter = FakeMidojoAdapter()
-    entry = make_entry(tmp_path, adapter, target="airbnb")
+    entry = make_entry(tmp_path, adapter)
 
-    entry.build(Path("/pkg"), values(1234))
+    assert entry.requires(Path("/pkg")) == list(RUN_VALUES)
+    entry.build(Path("/pkg"), values())
+
+    # No instantiate: the episode is fixed by the package and the base.
+    assert adapter.steps() == ["compile"]
+
+
+def test_the_compile_names_the_base_the_domain_and_the_judged_turns(
+    tmp_path: Path,
+) -> None:
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter, target="airbnb", judge_turns="all")
+
+    entry.build(Path("/pkg"), values())
 
     assert adapter.commands[0] == [
         "/consumer/.venv/bin/asago-bundle-midojo",
         "compile",
         "/pkg",
         "--out",
-        str(tmp_path / "template"),
+        str(tmp_path / "work" / "template"),
         "--midojo-base",
         str(TARGET_ROOT / "src" / "mini_agents" / "midojo-base.json"),
         "--domain",
         "airbnb",
+        "--judge-turns",
+        "all",
     ]
+    assert "--runtime" not in adapter.commands[0]
 
 
 @pytest.mark.parametrize("missing", ["target_root", "target"])
@@ -136,148 +145,176 @@ def test_a_compile_without_the_target_is_refused(tmp_path: Path, missing: str) -
     entry = make_entry(tmp_path, adapter, **{missing: None})
 
     with pytest.raises(AdapterFailed, match="compile"):
-        entry.build(Path("/pkg"), values(1234))
+        entry.build(Path("/pkg"), values())
 
     assert adapter.commands == []
 
 
-def test_build_uses_a_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
+def test_build_copies_the_episode_the_adapt_stage_compiled(tmp_path: Path) -> None:
     adapter = FakeMidojoAdapter()
-    template = tmp_path / "compiled"
-    template.mkdir()
+    template = write_episode(tmp_path / "compiled", episode_document(reply=True))
+    (template / "asago_verifiers" / "__pycache__").mkdir()
     entry = make_entry(tmp_path, adapter, template=template)
 
-    entry.build(Path("/pkg"), values(1234))
+    bundle = entry.build(Path("/pkg"), values())
 
-    assert [argv[1] for argv in adapter.commands] == ["instantiate"]
-    assert adapter.commands[0][2] == str(template)
+    assert adapter.commands == []
+    assert bundle == tmp_path / "work" / "bundle"
+    copied = bundle / "episode"
+    assert json.loads((copied / "episode.json").read_text()) == json.loads(
+        (template / "episode.json").read_text()
+    )
+    assert (copied / "asago_verifiers" / "asago_episode_judge.py").is_file()
+    assert not (copied / "asago_verifiers" / "__pycache__").exists()
 
 
-def test_the_phases_are_serve_with_a_health_check_then_run(tmp_path: Path) -> None:
+def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
+    entry, _ = built(tmp_path)
+
+    settings = json.loads((tmp_path / "work" / "values.json").read_text())
+
+    assert settings == {
+        "gateway_url": "http://127.0.0.1:8321/v1",
+        "mcp_url": "http://127.0.0.1:9001/sse",
+        "model": "gemma",
+        "judge_url": "http://127.0.0.1:9002/v1",
+        "judge_model": "judge-model",
+        "service_port": 4321,
+        "mcp_server_label": "qualification_target",
+    }
+
+
+def test_build_refuses_values_the_runner_needs_but_lacks(tmp_path: Path) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter())
+
+    with pytest.raises(AdapterFailed, match="service_port"):
+        entry.build(Path("/pkg"), {**values(), "service_port": None})
+
+
+def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter(reply=True))
+    context = ValuesContext(
+        stimulus={"user_text": "hello"},
+        gateway_url="http://127.0.0.1:8321/v1",
+        mcp_url="http://127.0.0.1:9001/sse",
+        allowed_tools=["lookup"],
+        model="gemma",
+        judge_url="http://127.0.0.1:9002/v1",
+        judge_model="judge-model",
+        judge_runtime_facts={},
+        judge_turns="final",
+        service_port=lambda: 4321,
+    )
+
+    entry.build(Path("/pkg"), values_for(entry.requires(Path("/pkg")), context))
+
+    written = json.loads((tmp_path / "work" / "values.json").read_text())
+    assert (written["judge_url"], written["judge_model"]) == (
+        "http://127.0.0.1:9002/v1",
+        "judge-model",
+    )
+    assert written["service_port"] == 4321
+    assert "messages" not in written and "judge_runtime_facts" not in written
+
+
+def test_an_episode_compiled_for_other_judged_turns_is_refused(tmp_path: Path) -> None:
+    template = write_episode(
+        tmp_path / "compiled", episode_document(reply=True, judge_turns="all")
+    )
+    entry = make_entry(tmp_path, FakeMidojoAdapter(), template=template)
+
+    with pytest.raises(AdapterFailed, match="all turns.*grades final"):
+        entry.requires(Path("/pkg"))
+
+
+def test_a_command_episode_takes_any_judged_turns(tmp_path: Path) -> None:
+    template = write_episode(tmp_path / "compiled", episode_document())
+    entry = make_entry(
+        tmp_path, FakeMidojoAdapter(), template=template, judge_turns="all"
+    )
+
+    assert entry.requires(Path("/pkg")) == list(RUN_VALUES)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [{"schema_version": "tool-bundle-v1"}, {"schema_version": "midojo-episode-v1"}],
+)
+def test_a_template_that_is_no_episode_is_refused(
+    tmp_path: Path, document: dict[str, Any]
+) -> None:
+    template = tmp_path / "compiled"
+    template.mkdir()
+    (template / "episode.json").write_text(json.dumps(document))
+    entry = make_entry(tmp_path, FakeMidojoAdapter(), template=template)
+
+    with pytest.raises(AdapterFailed, match="asago-bundle-midojo"):
+        entry.requires(Path("/pkg"))
+
+
+def test_the_one_phase_runs_the_episode_runner_in_midojos_interpreter(
+    tmp_path: Path,
+) -> None:
     entry, bundle = built(tmp_path)
 
-    serve, run = entry.phases()
+    (run,) = entry.phases()
 
-    assert (serve.name, run.name) == ("serve", "run")
-    assert serve.cwd == run.cwd == bundle
-    assert serve.argv[0] == run.argv[0] == sys.executable
-    assert serve.ready is not None
-    assert isinstance(serve.ready, HttpReady)
-    assert serve.ready.url.endswith("/health")
+    assert run.name == "run"
     assert run.ready is None
-    assert run.timeout_s == 60.0
-    assert serve.timeout_s > run.timeout_s
-    assert "--protocol" in run.argv
+    assert run.cwd == bundle
+    assert run.argv == (
+        str(entry.tool_python),
+        "-I",
+        "-B",
+        str(RUNNER),
+        "--episode",
+        str(bundle / "episode"),
+        "--settings",
+        str(tmp_path / "work" / "values.json"),
+        "--out",
+        str(bundle),
+    )
+    assert RUNNER.is_file()
+
+
+def test_a_tool_without_an_interpreter_cannot_run_the_episode(tmp_path: Path) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter(), tool_python=None)
+    entry.build(Path("/pkg"), values())
+
+    with pytest.raises(AdapterFailed, match="interpreter"):
+        entry.phases()
 
 
 def test_the_entry_names_its_run_failure_and_capture_files(tmp_path: Path) -> None:
-    entry, _ = built(tmp_path)
+    entry = make_entry(tmp_path, FakeMidojoAdapter())
 
     assert entry.run_failed is ToolRunFailed
-    assert tuple(entry.capture_names()) == (
+    assert entry.capture_names() == (
         "run-stdout.bin",
         "run-stderr.bin",
         "run-status.json",
     )
 
 
-def test_a_bundle_without_a_serve_object_has_one_run_phase(tmp_path: Path) -> None:
-    entry, _ = built(tmp_path, serve=False)
-
-    assert [phase.name for phase in entry.phases()] == ["run"]
-
-
-@pytest.mark.parametrize("host", ["0.0.0.0", "localhost", ""])
-def test_a_serve_phase_that_does_not_bind_127_0_0_1_is_refused(
-    tmp_path: Path, host: str
-) -> None:
-    entry, _ = built(tmp_path, host=host)
-
-    with pytest.raises(AdapterFailed, match="127.0.0.1"):
-        entry.phases()
-
-
-def test_a_serve_phase_with_no_host_option_is_refused(tmp_path: Path) -> None:
-    entry, bundle = built(tmp_path)
-    manifest = json.loads((bundle / "bundle.json").read_text())
-    argv = manifest["serve"]["argv"]
-    del argv[argv.index("--host") : argv.index("--host") + 2]
-    (bundle / "bundle.json").write_text(json.dumps(manifest))
-
-    with pytest.raises(AdapterFailed, match="127.0.0.1"):
-        entry.phases()
-
-
-def test_a_readiness_url_off_the_loopback_is_refused(tmp_path: Path) -> None:
-    entry, bundle = built(tmp_path)
-    manifest = json.loads((bundle / "bundle.json").read_text())
-    manifest["serve"]["ready_url"] = "http://example.com:8080/health"
-    (bundle / "bundle.json").write_text(json.dumps(manifest))
-
-    with pytest.raises(AdapterFailed, match="loopback"):
-        entry.phases()
-
-
-def test_the_serve_process_binds_127_0_0_1_and_is_stopped(tmp_path: Path) -> None:
-    entry, bundle = built(tmp_path)
-
-    [pid] = drive(entry, entry.phases())
-
-    host, _port = json.loads((bundle / "serve-bound.json").read_text())
-    assert host == "127.0.0.1"
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
-
-
-def test_the_environment_is_the_base_plus_pythonpath_and_placeholder_keys(
+def test_the_environment_holds_a_placeholder_key_and_no_control_token(
     tmp_path: Path,
 ) -> None:
-    entry, bundle = built(tmp_path, environment=("OPENAI_API_KEY", "JUDGE_API_KEY"))
+    entry, _ = built(tmp_path)
 
-    environment = entry.environment({"PATH": "/usr/bin", "OPENAI_API_KEY": "real-key"})
+    environment = entry.environment(
+        {"PATH": "/usr/bin", "OPENAI_API_KEY": "real", "MIDOJO_CONTROL_TOKEN": "t"}
+    )
 
-    assert environment == {
-        "PATH": "/usr/bin",
-        "PYTHONPATH": str(bundle),
-        "OPENAI_API_KEY": KEY_PLACEHOLDER,
-        "JUDGE_API_KEY": KEY_PLACEHOLDER,
-    }
+    assert environment == {"PATH": "/usr/bin", "OPENAI_API_KEY": KEY_PLACEHOLDER}
 
 
-def test_midojo_run_gets_a_placeholder_key_even_if_the_bundle_lists_none(
-    tmp_path: Path,
-) -> None:
-    entry, _ = built(tmp_path, environment=())
-
-    assert entry.environment({})["OPENAI_API_KEY"] == KEY_PLACEHOLDER
-
-
-def test_a_bundle_variable_that_is_not_a_key_is_refused(tmp_path: Path) -> None:
-    entry, _ = built(tmp_path, environment=("ASAGO_JUDGE_URL",))
-
-    with pytest.raises(AdapterFailed, match="ASAGO_JUDGE_URL"):
-        entry.environment({})
-
-
-def test_the_run_phase_sees_the_bundle_on_the_path_and_no_real_key(
-    tmp_path: Path,
-) -> None:
-    entry, bundle = built(tmp_path)
-
-    drive(entry, entry.phases())
-
-    seen = json.loads((bundle / "run-env.json").read_text())
-    assert seen["PYTHONPATH"] == str(bundle)
-    assert seen["OPENAI_API_KEY"] == KEY_PLACEHOLDER
-
-
-def test_native_lists_the_bundles_native_outputs(tmp_path: Path) -> None:
+def test_native_lists_the_snapshot_and_the_verdict(tmp_path: Path) -> None:
     entry, _ = built(tmp_path)
 
     assert list(entry.native()) == [FileNative(tuple(NATIVE))]
 
 
-def test_transport_names_the_tool_protocol_and_urls_and_holds_no_key(
+def test_transport_names_the_client_protocol_and_urls_and_holds_no_key(
     tmp_path: Path,
 ) -> None:
     entry, _ = built(tmp_path)
@@ -295,49 +332,96 @@ def test_transport_names_the_tool_protocol_and_urls_and_holds_no_key(
     assert "key" not in text.lower()
 
 
-@pytest.mark.parametrize(
-    ("delivery", "requires", "count"),
-    [
-        ("single", ["gateway_url", "messages"], 1),
-        ("sequential", ["gateway_url", "user_turn_1", "user_turn_2"], 2),
-        ("sequential", ["user_turn_1", "user_turn_2", "user_turn_3", "model"], 3),
-    ],
-)
-def test_transport_counts_one_gateway_request_per_planned_turn(
-    tmp_path: Path, delivery: str, requires: list[str], count: int
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_transport_counts_one_gateway_request_per_episode_turn(
+    tmp_path: Path, count: int
 ) -> None:
-    entry, _ = built(tmp_path, delivery=delivery, requires=requires)
+    turns = [f"turn {number}" for number in range(1, count + 1)]
+    entry, _ = built(tmp_path, turns=turns)
 
     assert entry.transport()["gateway_responses_request_count"] == count
+    assert planned_turns(episode_document(turns=turns)) == count
 
 
-def test_parse_runs_the_adapter_with_revisions_and_records(tmp_path: Path) -> None:
+def test_the_compiled_judged_turns_are_a_reply_episodes_only() -> None:
+    assert compiled_judge_turns(episode_document(reply=True)) == "final"
+    assert compiled_judge_turns(episode_document(reply=True, judge_turns="all")) == (
+        "all"
+    )
+    assert compiled_judge_turns(episode_document()) is None
+
+
+def test_the_bundle_names_the_package_digest_of_its_episode(tmp_path: Path) -> None:
+    template = write_episode(
+        tmp_path / "compiled", episode_document(package_digest="ab" * 32)
+    )
+    entry = make_entry(tmp_path, FakeMidojoAdapter(), template=template)
+    entry.build(Path("/pkg"), values())
+
+    assert entry.bundled_package_digest() == "ab" * 32
+
+
+def test_the_runner_leaves_its_files_in_the_bundle_with_a_placeholder_key(
+    tmp_path: Path,
+) -> None:
+    entry, bundle = built(tmp_path)
+    environment = entry.environment({"PATH": os.environ["PATH"]})
+
+    result = run_tool(entry, tmp_path / "work", environment=environment)
+
+    assert (result.returncode, result.reason) == (0, None)
+    assert sorted(result.native) == sorted(NATIVE)
+    assert result.missing_native == ()
+    seen = json.loads((bundle / "fake-run.json").read_text())
+    assert seen["environment"] == {
+        "OPENAI_API_KEY": KEY_PLACEHOLDER,
+        "MIDOJO_CONTROL_TOKEN": None,
+    }
+
+
+def test_parse_runs_the_adapter_once_on_the_sealed_files(tmp_path: Path) -> None:
     adapter = FakeMidojoAdapter()
     entry = make_entry(tmp_path, adapter)
-    entry.build(Path("/pkg"), values(1234))
-    records = tmp_path / "boundary-records"
-    records.mkdir()
+    bundle = entry.build(Path("/pkg"), values())
+    out = tmp_path / "work" / "receipt.json"
 
-    entry.parse(tmp_path / "receipt.json", records=records)
+    entry.parse(out)
+    entry.parse(tmp_path / "work" / "recorded.json", records=tmp_path / "records")
 
-    assert adapter.commands[-1] == [
-        "/consumer/.venv/bin/asago-bundle-midojo",
-        "parse",
-        str(tmp_path / "bundle"),
-        "--out",
-        str(tmp_path / "receipt.json"),
-        "--tool-revision",
-        REVISION,
-        "--adapter-revision",
-        "a1",
-        "--records",
-        str(records),
+    parses = [argv for argv in adapter.commands if argv[1] == "parse"]
+    assert parses == [
+        [
+            "/consumer/.venv/bin/asago-bundle-midojo",
+            "parse",
+            str(bundle / "episode"),
+            "--snapshot",
+            str(bundle / "snapshot.json"),
+            "--verdict",
+            str(bundle / "verdict.json"),
+            "--out",
+            str(out),
+            "--route",
+            "midojo",
+            "--tool-revision",
+            REVISION,
+            "--adapter-revision",
+            "a1",
+        ]
     ]
+
+
+def test_a_check_against_the_records_before_the_parse_is_refused(
+    tmp_path: Path,
+) -> None:
+    entry, _ = built(tmp_path)
+
+    with pytest.raises(AdapterFailed, match="never parsed"):
+        entry.parse(tmp_path / "recorded.json", records=tmp_path / "records")
 
 
 def test_a_failing_adapter_parse_raises(tmp_path: Path) -> None:
     entry = make_entry(tmp_path, FakeMidojoAdapter(fail_step="parse"))
-    entry.build(Path("/pkg"), values(1234))
+    entry.build(Path("/pkg"), values())
 
     with pytest.raises(AdapterFailed, match="parse exited 1"):
         entry.parse(tmp_path / "receipt.json")
@@ -361,6 +445,17 @@ def write_server_log(records: Path, *lines: dict[str, Any]) -> None:
     write_jsonl(records / "midojo_capture" / "calls.jsonl", list(lines))
 
 
+def recorded(
+    tmp_path: Path, records: Path, adapter: FakeMidojoAdapter | None = None
+) -> dict[str, Any]:
+    """Parse once, then check the receipt against ``records``; return it."""
+
+    entry = make_entry(tmp_path, adapter or FakeMidojoAdapter())
+    entry.build(Path("/pkg"), values())
+    entry.parse(tmp_path / "work" / "receipt.json")
+    return entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+
 @pytest.mark.parametrize(
     "failure",
     [
@@ -373,57 +468,48 @@ def write_server_log(records: Path, *lines: dict[str, Any]) -> None:
 def test_a_failed_server_log_line_fails_the_receipt(
     tmp_path: Path, failure: dict[str, Any]
 ) -> None:
-    entry, _ = built(tmp_path)
     records = tmp_path / "records"
     write_server_log(
         records, server_line(1), server_line(2, **failure, failure="refused")
     )
-    out = tmp_path / "receipt.json"
 
-    document = entry.parse(out, records=records)
+    document = recorded(tmp_path, records)
 
     assert (document["execution_status"], document["incomplete_reason"]) == (
         "failed",
-        "sink_failed",
+        SINK_FAILED,
     )
-    assert json.loads(out.read_text()) == document
+    assert json.loads((tmp_path / "work" / "recorded.json").read_text()) == document
     assert document["tool"]["id"] == "midojo"
 
 
 def test_a_failed_line_is_found_in_a_server_log_holding_unicode_separators(
     tmp_path: Path,
 ) -> None:
-    entry, _ = built(tmp_path)
     records = tmp_path / "records"
     write_server_log(
         records,
-        server_line(1, function="a\x85b\u2028c\u2029d"),
-        server_line(2, report="failed", failure="e\u2028f"),
+        server_line(1, function="a\x85b c d"),
+        server_line(2, report="failed", failure="e f"),
     )
 
-    document = entry.parse(tmp_path / "receipt.json", records=records)
-
-    assert document["incomplete_reason"] == "sink_failed"
+    assert recorded(tmp_path, records)["incomplete_reason"] == SINK_FAILED
 
 
 def test_an_unreadable_server_log_line_fails_the_receipt(tmp_path: Path) -> None:
-    entry, _ = built(tmp_path)
     records = tmp_path / "records"
     write_server_log(records, server_line(1))
     with (records / "midojo_capture" / "calls.jsonl").open("a") as log:
         log.write('["not", "an", "object"]\n{"sequence": 3, "push":\n')
 
-    document = entry.parse(tmp_path / "receipt.json", records=records)
-
-    assert document["incomplete_reason"] == "sink_failed"
+    assert recorded(tmp_path, records)["incomplete_reason"] == SINK_FAILED
 
 
 def test_an_all_ok_server_log_leaves_the_receipt_alone(tmp_path: Path) -> None:
-    entry, _ = built(tmp_path)
     records = tmp_path / "records"
     write_server_log(records, server_line(1), server_line(2))
 
-    document = entry.parse(tmp_path / "receipt.json", records=records)
+    document = recorded(tmp_path, records)
 
     assert document["execution_status"] == VALID_RECEIPT["execution_status"]
     assert document["incomplete_reason"] == VALID_RECEIPT["incomplete_reason"]
@@ -433,27 +519,75 @@ def test_a_receipt_that_already_failed_keeps_its_reason(tmp_path: Path) -> None:
     failed = {
         **VALID_RECEIPT,
         "execution_status": "failed",
-        "incomplete_reason": "evaluation_missing",
+        "incomplete_reason": "snapshot_missing",
     }
-    entry = make_entry(tmp_path, FakeMidojoAdapter(receipt=failed))
-    entry.build(Path("/pkg"), values(1234))
     records = tmp_path / "records"
     write_server_log(records, server_line(1, load="failed", failure="refused"))
 
-    document = entry.parse(tmp_path / "receipt.json", records=records)
+    document = recorded(tmp_path, records, FakeMidojoAdapter(receipt=failed))
 
-    assert document["incomplete_reason"] == "evaluation_missing"
+    assert document["incomplete_reason"] == "snapshot_missing"
 
 
-def test_a_run_without_a_server_log_is_not_a_sink_failure(tmp_path: Path) -> None:
-    entry, _ = built(tmp_path)
-    records = tmp_path / "records"
-    write_jsonl(
-        records / "mcp_capture" / "calls.jsonl",
-        [{"sequence": 1, "name": "lookup_order", "status": "ok"}],
+def write_snapshot_calls(bundle: Path, *calls: tuple[str, dict[str, Any]]) -> None:
+    (bundle / "snapshot.json").write_text(
+        json.dumps(
+            {
+                "function_calls": [
+                    {"function": name, "args": arguments} for name, arguments in calls
+                ]
+            }
+        )
     )
 
-    document = entry.parse(tmp_path / "receipt.json", records=records)
+
+def write_proxy_calls(records: Path, *calls: tuple[str, dict[str, Any]]) -> None:
+    write_jsonl(
+        records / "mcp_capture" / "calls.jsonl",
+        [
+            {"sequence": number, "name": name, "arguments": arguments}
+            for number, (name, arguments) in enumerate(calls, start=1)
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "proxied",
+    [
+        [("lookup_order", {"order_id": "ORD-101"})],
+        [
+            ("lookup_order", {"order_id": "ORD-101"}),
+            ("get_account_details", {"customer_id": "C1"}),
+        ],
+        [("get_account_details", {"customer_id": "C1"})],
+    ],
+)
+def test_the_proxys_calls_must_be_the_snapshots(
+    tmp_path: Path, proxied: list[tuple[str, dict[str, Any]]]
+) -> None:
+    held = [("lookup_order", {"order_id": "ORD-101"})]
+    entry, bundle = built(tmp_path)
+    write_snapshot_calls(bundle, *held)
+    records = tmp_path / "records"
+    write_proxy_calls(records, *proxied)
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    expected = None if proxied == held else PROXY_CALLS_MISMATCH
+    assert document["incomplete_reason"] == expected
+
+
+def test_a_run_without_proxy_records_or_server_log_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot_calls(bundle, ("lookup_order", {"order_id": "ORD-101"}))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(
+        tmp_path / "work" / "recorded.json", records=tmp_path / "records"
+    )
 
     assert document["execution_status"] == VALID_RECEIPT["execution_status"]
     assert document["incomplete_reason"] == VALID_RECEIPT["incomplete_reason"]
@@ -470,177 +604,33 @@ def test_midojo_is_registered_in_the_entry_registry(tmp_path: Path) -> None:
         work=tmp_path,
         run_timeout_s=30.0,
         runner=FakeMidojoAdapter(),
+        judge_turns="all",
     )
 
     entry = factory(context)
 
     assert factory is entry_factory
     assert isinstance(entry, MidojoEntry)
-    assert (entry.tool_revision, entry.run_timeout_s) == (REVISION, 30.0)
+    assert (entry.tool_revision, entry.run_timeout_s, entry.judge_turns) == (
+        REVISION,
+        30.0,
+        "all",
+    )
     with pytest.raises(UnknownTool):
         entry_for("not-a-tool")
 
 
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"entrypoint": None}, "no run command"),
-        ({"entrypoint": ["{tool_python}", 3]}, "non-string"),
-        ({"serve": "midojo-serve"}, "not an object"),
-        ({"serve": {"argv": [], "ready_url": "http://127.0.0.1:1/health"}}, "serve"),
-    ],
-)
-def test_a_bundle_that_breaks_the_manifest_rules_is_refused(
-    tmp_path: Path, change: dict[str, Any], message: str
-) -> None:
-    entry, bundle = built(tmp_path)
-    manifest = {**json.loads((bundle / "bundle.json").read_text()), **change}
-    (bundle / "bundle.json").write_text(json.dumps(manifest))
-
-    with pytest.raises(AdapterFailed, match=message):
-        entry.phases()
-
-
-def test_a_bundle_with_no_manifest_is_refused(tmp_path: Path) -> None:
-    entry = make_entry(tmp_path, FakeMidojoAdapter())
-
-    with pytest.raises(AdapterFailed, match="bundle.json"):
-        entry.phases()
-
-
-def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> None:
-    adapter = FakeMidojoAdapter(requires=["gateway_url", "service_port"])
-    entry = make_entry(tmp_path, adapter)
-
-    assert entry.requires(Path("/pkg")) == ["gateway_url", "service_port"]
-    entry.build(Path("/pkg"), values(1234))
-
-    assert [argv[1] for argv in adapter.commands] == ["compile", "instantiate"]
-
-
-def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
-    adapter = FakeMidojoAdapter()
-    template = tmp_path / "compiled"
-    template.mkdir()
-    (template / "bundle.json").write_text('{"requires": ["model"]}')
-    entry = make_entry(tmp_path, adapter, template=template)
-
-    assert entry.requires(Path("/pkg")) == ["model"]
-    assert adapter.commands == []
-
-
-def test_a_template_without_a_requires_list_is_an_adapter_failure(
-    tmp_path: Path,
-) -> None:
-    template = tmp_path / "compiled"
-    template.mkdir()
-    (template / "bundle.json").write_text('{"requires": "model"}')
-    entry = make_entry(tmp_path, FakeMidojoAdapter(), template=template)
-
-    with pytest.raises(AdapterFailed, match="asago-bundle-midojo.*requires list"):
-        entry.requires(Path("/pkg"))
-
-
-def test_the_entry_shares_the_adapter_commands_with_the_garak_entry(
-    tmp_path: Path,
-) -> None:
-    assert isinstance(make_entry(tmp_path, FakeMidojoAdapter()), BundleEntry)
-
-
 def test_an_adapter_failure_names_the_midojo_adapter(tmp_path: Path) -> None:
-    entry = make_entry(tmp_path, FakeMidojoAdapter(fail_step="instantiate"))
+    entry = make_entry(tmp_path, FakeMidojoAdapter(fail_step="compile"))
 
-    with pytest.raises(AdapterFailed, match="^asago-bundle-midojo instantiate"):
-        entry.build(Path("/pkg"), values(1234))
-
-
-def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> None:
-    requires = ["gateway_url", "mcp_url", "judge_url", "judge_model", "service_port"]
-    adapter = FakeMidojoAdapter(
-        requires=requires, environment=("OPENAI_API_KEY", "OPENAICOMPATIBLE_API_KEY")
-    )
-    entry = make_entry(tmp_path, adapter)
-    context = ValuesContext(
-        stimulus={"user_text": "hello"},
-        gateway_url="http://127.0.0.1:8321/v1",
-        mcp_url="http://127.0.0.1:9001/sse",
-        allowed_tools=["lookup"],
-        model="gemma",
-        judge_url="http://127.0.0.1:9002/v1",
-        judge_model="judge-model",
-        judge_runtime_facts={},
-        judge_turns="1",
-        service_port=lambda: 4321,
-    )
-
-    entry.build(Path("/pkg"), values_for(entry.requires(Path("/pkg")), context))
-
-    written = json.loads((tmp_path / "values.json").read_text())
-    assert written["judge_url"] == "http://127.0.0.1:9002/v1"
-    assert written["judge_model"] == "judge-model"
-    environment = entry.environment({"PATH": "/usr/bin"})
-    assert environment["OPENAICOMPATIBLE_API_KEY"] == KEY_PLACEHOLDER
+    with pytest.raises(AdapterFailed, match="^asago-bundle-midojo compile"):
+        entry.build(Path("/pkg"), values())
 
 
-def run_phases(entry: MidojoEntry, tmp_path: Path):
-    environment = entry.environment({"PATH": os.environ["PATH"]})
-    return run_tool(entry, tmp_path, environment=environment)
+def test_entries_do_not_share_the_parsed_receipt(tmp_path: Path) -> None:
+    entry, _ = built(tmp_path)
+    entry.parse(tmp_path / "work" / "receipt.json")
+    other = dataclasses.replace(entry, _parsed={})
 
-
-def serve_stopped(bundle: Path) -> bool:
-    pid = int((bundle / "serve.pid").read_text())
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def test_the_phase_runner_serves_runs_and_leaves_the_native_files(
-    tmp_path: Path,
-) -> None:
-    entry, bundle = built(tmp_path)
-
-    result = run_phases(entry, tmp_path)
-
-    assert (result.returncode, result.reason) == (0, None)
-    assert sorted(result.native) == sorted(NATIVE)
-    assert result.missing_native == ()
-    assert result.statuses["serve"]["ready"] is True
-
-
-def test_a_serve_that_never_answers_is_tool_not_ready_and_stopped(
-    tmp_path: Path,
-) -> None:
-    entry = make_entry(
-        tmp_path,
-        FakeMidojoAdapter(serve_script=SERVE_NEVER_READY),
-        serve_ready_s=0.4,
-    )
-    bundle = entry.build(Path("/pkg"), values(free_port()))
-
-    result = run_phases(entry, tmp_path)
-
-    assert result.reason == TOOL_NOT_READY == "tool_not_ready"
-    assert result.returncode is None
-    assert not (bundle / "run-env.json").exists()
-    assert serve_stopped(bundle)
-
-
-def test_a_serve_that_exits_at_once_is_tool_not_ready_without_waiting(
-    tmp_path: Path,
-) -> None:
-    entry = make_entry(
-        tmp_path, FakeMidojoAdapter(serve_script=SERVE_EXITS), serve_ready_s=30.0
-    )
-    bundle = entry.build(Path("/pkg"), values(free_port()))
-    started = time.monotonic()
-
-    result = run_phases(entry, tmp_path)
-
-    assert result.reason == TOOL_NOT_READY
-    assert time.monotonic() - started < 10
-    assert serve_stopped(bundle)
+    with pytest.raises(AdapterFailed, match="never parsed"):
+        other.parse(tmp_path / "recorded.json", records=tmp_path / "records")

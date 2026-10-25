@@ -122,6 +122,9 @@ class FakeCompile:
             out.mkdir(parents=True)
             (out / "partial.json").write_text("{}", encoding="utf-8")
             return _done(argv, 1, stderr="package cannot be loaded")
+        if mode in ("episode", "reply-episode", "episode-without-verifier"):
+            self._write_episode(out, mode)
+            return _done(argv)
         if mode == "silent":
             return _done(argv)
         if mode == "missing-binary":
@@ -144,6 +147,26 @@ class FakeCompile:
         (out / "bundle.json").write_text(json.dumps(manifest), encoding="utf-8")
         (out / "conversation.template.json").write_text("{}", encoding="utf-8")
         (out / "run.template.json").write_text("{}", encoding="utf-8")
+
+    def _write_episode(self, out: Path, mode: str) -> None:
+        """Write a MiDojo episode; a reply's verifier beside it unless left out."""
+
+        out.mkdir(parents=True)
+        module = "asago_verifiers.asago_episode_judge"
+        reply = mode != "episode"
+        document = {
+            "schema_version": "midojo-episode-v1",
+            "verifiers": [{"check": "asago_rubric_judge_episode", "module": module}]
+            if reply
+            else [],
+            "episode": {"turns": ["hello"]},
+        }
+        (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
+        if mode == "reply-episode":
+            (out / "asago_verifiers").mkdir()
+            (out / "asago_verifiers" / "asago_episode_judge.py").write_text(
+                "", encoding="utf-8"
+            )
 
 
 def _done(argv: list[str], code: int = 0, stdout: str = "", stderr: str = "") -> Any:

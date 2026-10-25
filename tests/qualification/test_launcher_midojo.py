@@ -188,6 +188,8 @@ def test_the_launchers_midojo_entry_compiles_for_its_target(
         str(args.target_root / "src" / "mini_agents" / "midojo-base.json"),
         "--domain",
         "airbnb",
+        "--judge-turns",
+        "final",
     )
 
 

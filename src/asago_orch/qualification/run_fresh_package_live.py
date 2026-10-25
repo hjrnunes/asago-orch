@@ -920,6 +920,7 @@ class _LiveRunCapture:
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
+                judge_turns=self.route.judge_turns,
                 target_config=_optional_path(args, "target_config"),
                 consumer_python=_optional_path(args, "consumer_python"),
                 **(
@@ -1108,14 +1109,21 @@ class _LiveRunCapture:
     def _check_bundle_digest(self, bundle: Path) -> None:
         """Fail the run before the tool starts when the bundle is another package's.
 
-        The concrete bundle's ``package_digest`` (``tool-bundle-v1``) must be
-        the digest of the package the launcher loaded and verified; a template
-        compiled from another package, or from an older copy of this one,
-        fails with ``bundle_package_digest_mismatch``. The capture index keeps
+        The ``package_digest`` the concrete bundle names (its
+        ``tool-bundle-v1`` manifest, or a MiDojo episode's ``episode.json``,
+        through the entry's ``bundled_package_digest``) must be the digest of
+        the package the launcher loaded and verified; a template compiled
+        from another package, or from an older copy of this one, fails with
+        ``bundle_package_digest_mismatch``. The capture index keeps
         the digest the bundle named.
         """
 
-        named = read_manifest(bundle).get("package_digest")
+        bundled = getattr(self.entry, "bundled_package_digest", None)
+        named = (
+            bundled()
+            if bundled is not None
+            else read_manifest(bundle).get("package_digest")
+        )
         self.generation_capture["bundle_package_digest"] = named
         if named != self.package.digest:
             raise self.entry.run_failed(BUNDLE_DIGEST_MISMATCH, None)
@@ -1200,10 +1208,11 @@ class _LiveRunCapture:
     def write_execution_receipt(self, run_dir: Path, receipt: dict[str, Any]) -> None:
         """Write ``execution-receipt.json`` for the finished package.
 
-        After the boundary services wrote their records, the adapter parses
-        the tool's output again with them; the launcher's receipt supplies the
-        execution status. A package whose run never reached the tool is projected
-        from the launcher's receipt.
+        After the boundary services wrote their records, the entry parses the
+        tool's output again with them (MiDojo's, whose adapter parses once,
+        checks its first receipt against them); the launcher's receipt
+        supplies the execution status. A package whose run never reached the
+        tool is projected from the launcher's receipt.
         """
 
         if self.parsed is None:

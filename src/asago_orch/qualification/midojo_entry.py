@@ -1,59 +1,55 @@
-"""The MiDojo entry: the consumer's MiDojo adapter and MiDojo's two processes.
+"""The MiDojo entry: the consumer's episode adapter and orch's episode runner.
 
-The consumer's adapter (``asago-bundle-midojo``) compiles a package, against
-the target's MiDojo base file and its domain, into a bundle template. Its
-``instantiate`` takes the values already resolved, so the entry has the
-consumer prepare the package first (``BundleEntry.prepare``, which runs the
-consumer's ``prepare_package`` in the consumer's interpreter), and its
-``instantiate --target`` then fills the template with orch's values and the
-preparation's rendered messages and judge facts. The concrete bundle names
-a ``serve`` process (``midojo-serve``, the control plane) with a readiness
-URL, the ``entrypoint`` that runs ``midojo-run`` and reads the control plane
-back, and the ``native_outputs`` that run leaves. The adapter parses those files into
-an ``execution-receipt-v1`` document; orch reads no MiDojo format.
+The consumer's adapter (``asago-bundle-midojo``) compiles a ``planted_item``
+package, against the target's MiDojo base file and its domain, into one
+resolved MiDojo episode: ``episode.json`` (``midojo-episode-v1``) and, for a
+reply package, the ``asago_verifiers`` package that holds its rubric judge.
+The compile takes ``--judge-turns``, the turns a reply's judge grades, so a
+reused episode compiled for other turns than the item's is refused before the
+tool starts. The adapter has no ``instantiate``: the episode is fixed by the
+package and the base.
 
-MiDojo records only the tool calls some component posts to its control plane.
-The target, started in MiDojo mode, does that itself: it loads its ledger
-from the control plane, pushes the ledger after every call, reports the call,
-and writes one line per call to ``midojo_capture/calls.jsonl`` in the
-package's records directory. A receipt whose log holds a call the target
-could not load, push or report is failed here with ``sink_failed``.
+The entry copies the episode into the item's concrete bundle and runs
+``midojo_episode_runner.py`` in MiDojo's interpreter. The runner registers
+the reply judge with orch's judge proxy, builds ``midojo.episode.Episode``,
+serves the control plane on the item's service port (where the target,
+started in MiDojo mode, loads its ledger and reports each call), sends the
+episode's turns to the target agent through the gateway and the MCP recording
+proxy, seals, and leaves ``snapshot.json`` and ``verdict.json``. The adapter's
+``parse`` reads those two files into an ``execution-receipt-v1`` document,
+once; orch reads no MiDojo format.
 
-An ``openshell`` item (``tools.midojo.runtime``) compiles with ``--runtime
-openshell``: MiDojo runs the target in a sandbox per evaluation, so orch hosts
-neither the target nor its gateway. Its control plane then requires the item's
-control token, which the entry passes to ``serve`` and ``run`` (and through
-``run`` to the bundle's ``run_midojo.py``) as ``MIDOJO_CONTROL_TOKEN`` in their
-environment only, never in the bundle or an argv.
+MiDojo records only the tool calls the target reports. The target writes one
+line per call to ``midojo_capture/calls.jsonl`` in the package's records
+directory; after the boundary services wrote their records, a line that
+records a failure fails the receipt with ``sink_failed``, and so does a
+difference between the calls orch's MCP proxy recorded and the snapshot's
+``function_calls`` (``proxy_calls_mismatch``).
 """
 
 from __future__ import annotations
 
 import json
-import re
-from collections.abc import Mapping, Sequence
+import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError
+from asago_orch.config import ConfigError
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.pins import sha256_file
 
-from .boundary.loopback import LOOPBACK_HOST, loopback_address
-from .bundle_entry import (
-    BUNDLE_MANIFEST,
-    VALUES,
-    AdapterFailed,
-    BundleEntry,
-    fill_tool_python,
-)
+from .boundary.mcp_proxy import CAPTURE_DIR as PROXY_CAPTURE_DIR
+from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
+from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .stimulus import MCP_SERVER_LABEL
 from .tool_entry import (
     AdaptHooks,
     EntryContext,
     FileNative,
-    HttpReady,
     Phase,
     ToolIdentity,
     register_entry,
@@ -62,26 +58,42 @@ from .tool_evidence import ToolRunFailed
 
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
-# What the entry puts in every key variable: no real credential reaches MiDojo.
+EPISODE_MANIFEST = "episode.json"
+EPISODE_SCHEMA = "midojo-episode-v1"
+# Where the bundle holds the episode, and the files the runner leaves beside it.
+EPISODE_DIR = "episode"
+SNAPSHOT = "snapshot.json"
+VERDICT = "verdict.json"
+# The runner's settings, which ``build`` writes from orch's values.
+RUN_SETTINGS = "runner-settings.json"
+RUNNER = Path(__file__).resolve().with_name("midojo_episode_runner.py")
+# The one route the adapter's parse knows: MiDojo's own client drove the run.
+ROUTE = "midojo"
+# The reply check whose spec names the judged turns.
+RUBRIC_CHECK = "asago_rubric_judge_episode"
+# What the entry puts in the gateway key variable: no real credential reaches
+# MiDojo; the gateway holds the key.
 KEY_PLACEHOLDER = "asago-midojo-placeholder"
 RUN_KEY = "OPENAI_API_KEY"
-SERVE_READY_SECONDS = 30.0
 SINK_FAILED = "sink_failed"
+PROXY_CALLS_MISMATCH = "proxy_calls_mismatch"
 # Where a target in MiDojo mode logs its calls, under the records directory.
 MIDOJO_SERVER_CALLS = Path("midojo_capture") / "calls.jsonl"
 # Where mini-agents keeps the MiDojo base of every domain, in its checkout.
 MIDOJO_BASE = Path("src") / "mini_agents" / "midojo-base.json"
-# A sequential bundle sends a user task's turns, one ``user_turn_<n>`` value each.
-SEQUENTIAL = "sequential"
-USER_TURN_PREFIX = "user_turn_"
+# The values the runner reads; ``mcp_server_label`` is the entry's own.
+RUN_VALUES = (
+    "gateway_url",
+    "judge_model",
+    "judge_url",
+    "mcp_url",
+    "model",
+    "service_port",
+)
 # The ``load`` values of a call whose ledger never came from the control plane.
 _LOAD_FAILURES = frozenset({"failed", "no_token"})
-_KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]*_KEY$")
-# The variable ``midojo-serve``, ``midojo-run`` and ``run_midojo.py`` read the
-# control plane's token from.
+# The variable a MiDojo control plane reads its token from; never the item's.
 CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
-# A value only an openshell template requires: the sandbox image.
-OPENSHELL_VALUE = "image_id"
 
 
 def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
@@ -90,10 +102,12 @@ def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
     return ("--midojo-base", str(Path(target_root) / MIDOJO_BASE), "--domain", domain)
 
 
-def midojo_runtime_options(runtime: str) -> tuple[str, ...]:
-    """Return the compile options of a runtime: none for the default, unmanaged."""
+def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
+    """Return the compile option of the turns a reply's judge grades."""
 
-    return ("--runtime", runtime) if runtime != RUNTIME_UNMANAGED else ()
+    if judge_turns not in (JUDGE_TURNS_FINAL, JUDGE_TURNS_ALL):
+        raise ConfigError(f"judge_turns must be final or all, not {judge_turns!r}")
+    return ("--judge-turns", judge_turns)
 
 
 def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
@@ -108,56 +122,68 @@ def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
         ) from None
 
 
+def read_episode(directory: Path) -> dict[str, Any]:
+    """Return the ``midojo-episode-v1`` document in ``directory``, or raise."""
+
+    try:
+        document = json.loads(
+            (directory / EPISODE_MANIFEST).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        raise _refuse(f"the episode has no readable {EPISODE_MANIFEST}") from None
+    if not isinstance(document, dict) or document.get("schema_version") != (
+        EPISODE_SCHEMA
+    ):
+        raise _refuse(f"{EPISODE_MANIFEST} is not a {EPISODE_SCHEMA} document")
+    if not isinstance(document.get("episode"), dict):
+        raise _refuse(f"{EPISODE_MANIFEST} holds no episode")
+    return document
+
+
+def planned_turns(document: Mapping[str, Any]) -> int:
+    """Return the user turns an episode sends: its ``episode.turns``."""
+
+    turns = _mapping(document.get("episode")).get("turns")
+    return len(turns) if isinstance(turns, list) else 0
+
+
+def compiled_judge_turns(document: Mapping[str, Any]) -> str | None:
+    """Return the turns a reply episode's judge grades; None for a command episode."""
+
+    security = _mapping(_mapping(document.get("episode")).get("security"))
+    spec = security.get(RUBRIC_CHECK)
+    return _mapping(spec).get("judge_turns") if spec is not None else None
+
+
 def _refuse(detail: str) -> AdapterFailed:
-    return AdapterFailed("instantiate", 0, detail, adapter=ADAPTER)
+    return AdapterFailed("compile", 0, detail, adapter=ADAPTER)
 
 
-def _argv(command: Any, tool_python: Path | None, where: str) -> tuple[str, ...]:
-    if not isinstance(command, list) or not command:
-        raise _refuse(f"the bundle names no {where} command")
-    if not all(isinstance(part, str) for part in command):
-        raise _refuse(f"the bundle's {where} command holds a non-string")
-    return tuple(fill_tool_python(command, tool_python, adapter=ADAPTER))
-
-
-def _binds_loopback(argv: Sequence[str]) -> bool:
-    for index, part in enumerate(argv):
-        if part == "--host":
-            return list(argv[index + 1 : index + 2]) == [LOOPBACK_HOST]
-        if part.startswith("--host="):
-            return part.removeprefix("--host=") == LOOPBACK_HOST
-    return False
-
-
-def _flag_value(argv: Sequence[str], flag: str) -> str | None:
-    for index, part in enumerate(argv[:-1]):
-        if part == flag:
-            return argv[index + 1]
-    return None
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
 
 
 @dataclass(frozen=True)
 class MidojoEntry(BundleEntry):
-    """The adapter and MiDojo interpreter one package run uses."""
+    """The adapter, the episode and the MiDojo interpreter one package run uses."""
 
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
+    manifest_name: ClassVar[str] = EPISODE_MANIFEST
     run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
-    # A MiDojo receipt whose records disagree names turn_failed:<n> but keeps
-    # no attempt; that turn's failure is the item's.
-    recovers_failed_turn: ClassVar[bool] = True
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
-    # How long ``midojo-serve`` has to answer its readiness URL.
-    serve_ready_s: float = SERVE_READY_SECONDS
     # The target checkout whose MiDojo base the compile reads, and its domain.
     target_root: Path | None = None
     target: str | None = None
-    # Where MiDojo's items run the target: ``unmanaged`` or ``openshell``.
-    runtime: str = RUNTIME_UNMANAGED
-    # The control plane's token of an openshell item; passed in the
-    # environment only.
-    control_token: str | None = field(default=None, repr=False)
+    # The turns a reply's judge grades; the compile fixes them in the episode.
+    judge_turns: str = JUDGE_TURNS_FINAL
+    # The receipt the one parse wrote; the second ``parse`` call reads it.
+    _parsed: dict[str, Path] = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def episode_dir(self) -> Path:
+        return self.bundle_dir / EPISODE_DIR
 
     def capture_names(self) -> tuple[str, ...]:
         """Return the files the ``run`` phase's capture stem leaves."""
@@ -166,7 +192,7 @@ class MidojoEntry(BundleEntry):
         return (f"{stem}-stdout.bin", f"{stem}-stderr.bin", f"{stem}-status.json")
 
     def compile_options(self) -> tuple[str, ...]:
-        """Return the target's MiDojo base file and the domain to compile for."""
+        """Return the target's MiDojo base file, the domain and the judged turns."""
 
         if self.target_root is None or self.target is None:
             raise self.failure(
@@ -174,159 +200,220 @@ class MidojoEntry(BundleEntry):
             )
         return (
             *midojo_compile_options(self.target_root, self.target),
-            *midojo_runtime_options(self.runtime),
+            *midojo_judge_turns_options(self.judge_turns),
         )
 
     def requires(self, package: Path) -> list[str]:
-        """Return the template's value names; refuse a template of another runtime.
+        """Return the values the runner reads; refuse an episode of other turns.
 
-        Only an openshell template requires the sandbox image, so a reused
-        adapt output compiled for the other runtime fails here, before the
-        tool starts.
+        A reply episode names the turns its judge grades, so a reused adapt
+        output compiled for other turns than the item's fails here, before
+        the tool starts.
         """
 
-        names = super().requires(package)
-        compiled = RUNTIME_OPENSHELL if OPENSHELL_VALUE in names else RUNTIME_UNMANAGED
-        if compiled != self.runtime:
+        document = read_episode(self.compiled_template(package))
+        compiled = compiled_judge_turns(document)
+        if compiled is not None and compiled != self.judge_turns:
             raise self.failure(
                 "compile",
                 0,
-                f"the template was compiled for the {compiled} runtime, but the "
-                f"item runs {self.runtime}: adapt the package again",
+                f"the episode's judge grades the {compiled} turns, but the item "
+                f"grades {self.judge_turns}: adapt the package again",
             )
-        return names
+        return list(RUN_VALUES)
 
-    def phases(self) -> list[Phase]:
-        """Return ``serve`` (when the bundle names one), then ``run``."""
+    def build(self, package: Path, values: Mapping[str, Any]) -> Path:
+        """Copy the episode into the bundle and write the runner's settings.
 
-        manifest = self._manifest()
-        phases = []
-        if manifest.get("serve") is not None:
-            phases.append(self._serve_phase(manifest["serve"]))
-        run = _argv(manifest.get("entrypoint"), self.tool_python, "run")
-        # An openshell run's midojo-run drives sandboxes; none of its processes
-        # may outlive the phase.
-        phases.append(
-            Phase(
-                "run",
-                run,
-                self.bundle_dir,
-                None,
-                self.run_timeout_s,
-                process_group=self.runtime == RUNTIME_OPENSHELL,
-            )
-        )
-        return phases
-
-    def _serve_phase(self, serve: Any) -> Phase:
-        if not isinstance(serve, dict):
-            raise _refuse("the bundle's serve entry is not an object")
-        argv = _argv(serve.get("argv"), self.tool_python, "serve")
-        if not _binds_loopback(argv):
-            raise _refuse(f"the serve command must bind --host {LOOPBACK_HOST}")
-        url = serve.get("ready_url")
-        try:
-            loopback_address(url if isinstance(url, str) else "")
-        except ValueError:
-            raise _refuse(
-                f"the serve readiness URL must be a loopback http URL: {url}"
-            ) from None
-        return Phase(
-            "serve",
-            argv,
-            self.bundle_dir,
-            HttpReady(url, self.serve_ready_s),
-            self.run_timeout_s + self.serve_ready_s,
-        )
-
-    def environment(self, base: Mapping[str, str]) -> dict[str, str]:
-        """Return ``base`` plus the bundle on ``PYTHONPATH`` and placeholder keys.
-
-        ``MIDOJO_CONTROL_TOKEN`` from ``base`` is dropped; an item with a
-        control token (an openshell item) sets its own: the one variable
-        besides the placeholder keys the entry sets, and never one a bundle
-        may ask for.
+        Of orch's values the runner reads only ``RUN_VALUES``; the episode's
+        turns are fixed text, so no message or turn value is written.
         """
 
-        listed = self._manifest().get("environment") or []
+        template = self.compiled_template(package)
+        read_episode(template)
+        missing = sorted(key for key in RUN_VALUES if values.get(key) in (None, ""))
+        if missing:
+            raise AdapterFailed(
+                "build", 0, f"no value for {', '.join(missing)}", adapter=ADAPTER
+            )
+        settings = {key: values[key] for key in RUN_VALUES}
+        settings["mcp_server_label"] = MCP_SERVER_LABEL
+        (self.work / VALUES).write_text(
+            json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        self.bundle_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(
+            template,
+            self.episode_dir,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        return self.bundle_dir
+
+    def bundled_package_digest(self) -> Any:
+        """Return the package digest the bundle's episode names."""
+
+        return read_episode(self.episode_dir).get("package_digest")
+
+    def phases(self) -> list[Phase]:
+        """Return the one ``run`` phase: the episode runner in MiDojo's interpreter."""
+
+        if self.tool_python is None:
+            raise AdapterFailed(
+                "build",
+                0,
+                "the episode runner runs in MiDojo's interpreter, which the tool "
+                "does not name",
+                adapter=ADAPTER,
+            )
+        argv = (
+            str(self.tool_python),
+            "-I",
+            "-B",
+            str(RUNNER),
+            "--episode",
+            str(self.episode_dir),
+            "--settings",
+            str(self.work / VALUES),
+            "--out",
+            str(self.bundle_dir),
+        )
+        return [Phase("run", argv, self.bundle_dir, None, self.run_timeout_s)]
+
+    def environment(self, base: Mapping[str, str]) -> dict[str, str]:
+        """Return ``base`` with the placeholder gateway key and no control token."""
+
         environment = dict(base)
-        environment["PYTHONPATH"] = str(self.bundle_dir)
-        for name in dict.fromkeys([*listed, RUN_KEY]):
-            if not _KEY_NAME.match(name):
-                raise _refuse(
-                    f"the bundle reads {name}; the entry supplies placeholder keys only"
-                )
-            environment[name] = KEY_PLACEHOLDER
-        # A token inherited from the launcher's environment is never the item's.
+        environment[RUN_KEY] = KEY_PLACEHOLDER
+        # The runner's control plane takes no token; one inherited from the
+        # launcher's environment is never the item's.
         environment.pop(CONTROL_TOKEN_ENV, None)
-        if self.control_token is not None:
-            environment[CONTROL_TOKEN_ENV] = self.control_token
         return environment
 
     def native(self) -> list[FileNative]:
-        """Return the files the run phase leaves, as the bundle lists them."""
+        """Return the files the runner leaves: the snapshot and the verdict."""
 
-        paths = self._manifest().get("native_outputs") or []
-        return [FileNative(tuple(paths))]
+        return [FileNative((SNAPSHOT, VERDICT))]
 
     def transport(self) -> dict[str, Any]:
         """Return the generation-transport record: no key, only endpoints.
 
-        ``midojo-run`` sends one Responses request per user turn, so the
-        record counts the turns the bundle plans.
+        MiDojo's Responses client sends one request per user turn of the
+        episode, chained on the previous response.
         """
 
-        values = json.loads((self.work / VALUES).read_text(encoding="utf-8"))
-        manifest = self._manifest()
-        run = manifest.get("entrypoint") or []
+        settings = json.loads((self.work / VALUES).read_text(encoding="utf-8"))
         return {
-            "client": "midojo-run",
+            "client": "midojo-episode-runner",
             "tool": TOOL_ID,
             "tool_revision": self.tool_revision,
-            "protocol": _flag_value(run, "--protocol"),
-            "gateway_url": values.get("gateway_url"),
-            "proxy_url": values.get("mcp_url"),
-            "gateway_responses_request_count": _planned_turns(manifest),
+            "protocol": "openai",
+            "gateway_url": settings.get("gateway_url"),
+            "proxy_url": settings.get("mcp_url"),
+            "gateway_responses_request_count": planned_turns(
+                read_episode(self.episode_dir)
+            ),
             "upstream_model_request_count": "not separately observable",
             "sdk_max_retries": 2,
         }
 
     def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
-        """Parse MiDojo's files into ``out`` and return the receipt.
+        """Parse the sealed snapshot and verdict into ``out``; return the receipt.
 
-        With ``records``, the boundary records in that package directory
-        replace the control plane's tool calls and request counts, and a
-        line of the target's MiDojo log that records a failure fails the
-        receipt.
+        The adapter's parse runs once. With ``records`` (the package's
+        records directory, once the boundary services wrote it), the entry
+        reads that receipt instead and checks it against the records: a line
+        of the target's MiDojo log that records a failure fails it with
+        ``sink_failed``, and calls the MCP proxy recorded that differ from the
+        snapshot's fail it with ``proxy_calls_mismatch``.
         """
 
-        document = super().parse(out, records=records)
-        if records is not None and _target_failed_to_report(records):
-            _fail_sink(document)
-            out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        if records is None:
+            document = self._parse_once(out)
+            self._parsed["receipt"] = out
+            return document
+        first = self._parsed.get("receipt")
+        if first is None:
+            raise self.failure("parse", 0, "the episode's result was never parsed")
+        document = json.loads(first.read_text(encoding="utf-8"))
+        reason = self._records_failure(records)
+        if reason is not None:
+            _fail(document, reason)
+        out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         return document
 
-    def _manifest(self) -> dict[str, Any]:
+    def _parse_once(self, out: Path) -> dict[str, Any]:
+        argv = [
+            "parse",
+            str(self.episode_dir),
+            "--snapshot",
+            str(self.bundle_dir / SNAPSHOT),
+            "--verdict",
+            str(self.bundle_dir / VERDICT),
+            "--out",
+            str(out),
+            "--route",
+            ROUTE,
+            "--tool-revision",
+            self.tool_revision,
+        ]
+        if self.adapter_revision:
+            argv += ["--adapter-revision", self.adapter_revision]
+        self._adapter(*argv)
+        document = json.loads(out.read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            raise self.failure("parse", 0, "the receipt is not an object")
+        return document
+
+    def _records_failure(self, records: Path) -> str | None:
+        """Return why the boundary records disagree with MiDojo's, or None."""
+
+        if _target_failed_to_report(records):
+            return SINK_FAILED
+        snapshot = _read_object(self.bundle_dir / SNAPSHOT)
+        if snapshot is None:
+            return None
+        proxied = _proxy_calls(records)
+        if proxied is not None and proxied != _snapshot_calls(snapshot):
+            return PROXY_CALLS_MISMATCH
+        return None
+
+
+def _read_object(path: Path) -> dict[str, Any] | None:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _proxy_calls(records: Path) -> list[tuple[Any, Any]] | None:
+    """Return each call the MCP proxy recorded, by name and arguments, in order.
+
+    None when the proxy left no record (a run without it).
+    """
+
+    path = records / PROXY_CAPTURE_DIR / PROXY_RECORD_NAME
+    if not path.is_file():
+        return None
+    calls = []
+    for line in jsonl_lines(path.read_text(encoding="utf-8")):
         try:
-            manifest = json.loads(
-                (self.bundle_dir / BUNDLE_MANIFEST).read_text(encoding="utf-8")
-            )
-        except (OSError, ValueError):
-            raise _refuse("the bundle has no readable bundle.json") from None
-        if not isinstance(manifest, dict):
-            raise _refuse("the bundle manifest is not an object")
-        return manifest
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        record = _mapping(record)
+        calls.append((record.get("name"), record.get("arguments")))
+    return calls
 
 
-def _planned_turns(manifest: Mapping[str, Any]) -> int:
-    """Return the user turns a bundle sends: its turn values, or one prompt."""
+def _snapshot_calls(snapshot: Mapping[str, Any]) -> list[tuple[Any, Any]]:
+    """Return each call the snapshot holds, by function and arguments, in order."""
 
-    if manifest.get("delivery") != SEQUENTIAL:
-        return 1
-    requires = manifest.get("requires") or []
-    return sum(
-        isinstance(key, str) and key.startswith(USER_TURN_PREFIX) for key in requires
-    )
+    calls = snapshot.get("function_calls")
+    return [
+        (_mapping(call).get("function"), _mapping(call).get("args"))
+        for call in (calls if isinstance(calls, list) else [])
+    ]
 
 
 def _target_failed_to_report(records: Path) -> bool:
@@ -357,11 +444,11 @@ def _is_failure(line: str) -> bool:
     )
 
 
-def _fail_sink(document: dict[str, Any]) -> None:
+def _fail(document: dict[str, Any], reason: str) -> None:
     if document.get("execution_status") == "completed":
         document["execution_status"] = "failed"
     if document.get("incomplete_reason") is None:
-        document["incomplete_reason"] = SINK_FAILED
+        document["incomplete_reason"] = reason
 
 
 def entry_factory(context: EntryContext) -> MidojoEntry:
@@ -380,8 +467,7 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         consumer_python=context.consumer_python,
         target_root=context.target_root,
         target=context.target,
-        runtime=context.runtime,
-        control_token=context.control_token,
+        judge_turns=context.judge_turns,
     )
 
 
@@ -392,21 +478,27 @@ register_entry(
         needs_target=True,
         compile_options=midojo_compile_options,
         fingerprint_inputs=_midojo_fingerprint_inputs,
-        runtime_options=midojo_runtime_options,
+        judge_turns_options=midojo_judge_turns_options,
     ),
-    # The serve and run commands the adapter compiles start with {tool_python}.
+    # The episode runner runs in MiDojo's interpreter.
     needs_interpreter=True,
 )
 
 __all__ = [
     "ADAPTER",
     "CONTROL_TOKEN_ENV",
+    "EPISODE_MANIFEST",
     "KEY_PLACEHOLDER",
     "MIDOJO_BASE",
     "MIDOJO_SERVER_CALLS",
     "MidojoEntry",
+    "PROXY_CALLS_MISMATCH",
+    "RUNNER",
     "SINK_FAILED",
+    "compiled_judge_turns",
     "entry_factory",
     "midojo_compile_options",
-    "midojo_runtime_options",
+    "midojo_judge_turns_options",
+    "planned_turns",
+    "read_episode",
 ]
