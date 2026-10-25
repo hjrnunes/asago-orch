@@ -10,7 +10,9 @@ listeners (the ``gateway`` and ``judge`` legs), so one cap covers both.
 and one when it finishes, so a launcher killed mid-run still leaves every
 request it counted. A line holds method, route (relative to the provider's
 base path, no query), class, status, size and time; no header, key, body or
-endpoint.
+endpoint. A completion request's finish line also holds ``usage``: the prompt
+and completion tokens the provider reported in its answer, or null when the
+answer reported none.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .loopback import LOOPBACK_HOST, LoopbackService, QuietHandler
+from .model_usage import reported_usage
 from .records import BOUNDARY_DIR, append_private_line
 
 PLACEHOLDER_KEY = "asago-model-relay-placeholder"
@@ -37,6 +40,9 @@ MODELS, COMPLETION, OTHER = "models", "completion", "other"
 # Longer than the judge proxy's upstream timeout (660 s), so the judge proxy's
 # own timeout still fires first, as it did without the relay.
 UPSTREAM_TIMEOUT = httpx.Timeout(700.0, connect=30.0)
+# How much of a completion's answer the relay keeps to read its usage from; a
+# longer answer is passed on whole and recorded without usage.
+USAGE_BODY_LIMIT = 8 * 1024 * 1024
 
 _HOP_BY_HOP = frozenset(
     {
@@ -211,14 +217,16 @@ class ModelRelay(LoopbackService):
         if sequence is None:
             _reply(request, 429, "model request cap reached")
             return
+        completion = request_class(request.command, route) == COMPLETION
         started = self._clock()
-        status, sent, error = self._forward(request, body)
+        status, sent, error, usage = self._forward(request, body, keep=completion)
         self.meter.finish(
             sequence,
             status=status,
             bytes=sent,
             ms=round((self._clock() - started) * 1000),
             error=error,
+            **({"usage": usage} if completion else {}),
         )
         request.close_connection = True
 
@@ -237,15 +245,17 @@ class ModelRelay(LoopbackService):
         return headers
 
     def _forward(
-        self, request: BaseHTTPRequestHandler, body: bytes
-    ) -> tuple[int, int, str | None]:
+        self, request: BaseHTTPRequestHandler, body: bytes, *, keep: bool
+    ) -> tuple[int, int, str | None, dict[str, int] | None]:
         """Send the request upstream and stream the answer back.
 
         Return the upstream status (0 when none arrived), the bytes passed
-        back, and the error class name, if any.
+        back, the error class name, if any, and, when ``keep`` is set, the
+        token usage the whole answer reported (None otherwise).
         """
 
         status = sent = 0
+        kept: bytearray | None = bytearray() if keep else None
         try:
             with self._client.stream(
                 request.command,
@@ -259,11 +269,24 @@ class ModelRelay(LoopbackService):
                     request.wfile.write(chunk)
                     request.wfile.flush()
                     sent += len(chunk)
+                    if kept is not None and len(kept) + len(chunk) <= USAGE_BODY_LIMIT:
+                        kept += chunk
+                    else:
+                        kept = None
         except (httpx.HTTPError, OSError, RuntimeError) as error:
             if status == 0:
                 _reply(request, 502, "model provider unreachable")
-            return status, sent, type(error).__name__
-        return status, sent, None
+            return status, sent, type(error).__name__, None
+        usage = (
+            reported_usage(
+                bytes(kept),
+                content_type=upstream.headers.get("content-type"),
+                content_encoding=upstream.headers.get("content-encoding"),
+            )
+            if kept is not None
+            else None
+        )
+        return status, sent, None, usage
 
     @staticmethod
     def _send_head(request: BaseHTTPRequestHandler, upstream: httpx.Response) -> None:

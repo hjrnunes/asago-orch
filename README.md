@@ -345,8 +345,8 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   scenario trace (test, artifact package, tool bundle, and execution with one
   row per tool and how the tools compare), the Attack
   Flow tree of each hazard (each file on its own when the coverage predates
-  hazards), the checks, the twin pairing, and the run's diagnostics and
-  provenance. Its links into the run directory (`../stages/...`) resolve only
+  hazards), the checks, the twin pairing, execute's model requests and tokens
+  per role (agent and judge), and the run's diagnostics and provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
 - `results.json` (`asago-orch-report-results-v3`) holds the target's id and
   kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,

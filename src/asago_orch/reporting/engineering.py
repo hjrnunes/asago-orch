@@ -5,10 +5,11 @@ the top down. L0 holds the run's identity, the stage strip, a headline sentence
 and a note for every layer the run lacks. L1 holds the two funnels and the map,
 and a validation summary when the run has results: executed scenarios by
 result, the twin cells, the recovery counts per class and a link to the gold
-report. L2 holds the scenario table and the harm cards, whose hazards carry
-their attack trees and a button that saves each hazard's Attack Flow file; a run
-whose coverage predates hazards draws its trees per Attack Flow file in a
-section after the cards. L3 holds one trace per scenario, from its policy risk
+report, and the execute stage's model spend per role when it recorded one. L2
+holds the scenario table and the harm cards, whose hazards carry their attack
+trees and a button that saves each hazard's Attack Flow file; a run whose
+coverage predates hazards draws its trees per Attack Flow file in a section
+after the cards. L3 holds one trace per scenario, from its policy risk
 to its package, with the scenario's branch of the attack tree and, with
 results, how running it went. A page built from a run record ends with the
 run's diagnostics and provenance, folded.
@@ -30,7 +31,7 @@ from asago_orch.reporting.layers import (
     RUN_RECORD,
     missing_layers,
 )
-from asago_orch.reporting.model import Backbone
+from asago_orch.reporting.model import Backbone, ModelSpend
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
@@ -105,6 +106,7 @@ def render_engineering(
             _validation(
                 results, SCORE_HREF if score_page and run is not None else None
             ),
+            _model_spend(backbone.model_spend),
             _scenarios(backbone, results),
             _harms(backbone, results),
             _attack_trees(backbone, results),
@@ -227,6 +229,59 @@ def _validation(results: RunResults | None, score_href: str | None) -> Markup:
         "twin, and did the run recover the cases we know about?",
         validation_summary(results, score_href),
     )
+
+
+# A token total no request reported: shown as words, never as zero.
+NOT_REPORTED = "not reported"
+_SPEND_COLUMNS = (
+    kit.Column("Role"),
+    kit.Column("Requests", numeric=True),
+    kit.Column("Prompt tokens", numeric=True),
+    kit.Column("Completion tokens", numeric=True),
+    kit.Column("Requests without usage", numeric=True),
+)
+
+
+def _model_spend(spend: Sequence[ModelSpend]) -> Markup:
+    """Return each role's model requests and tokens, or nothing without any."""
+
+    if not spend:
+        return Markup("")
+    rows = [
+        kit.Row(
+            [
+                role.role,
+                role.requests,
+                _tokens(role.prompt_tokens),
+                _tokens(role.completion_tokens),
+                role.without_usage,
+            ],
+            facets={"role": role.role},
+        )
+        for role in spend
+    ]
+    return kit.section(
+        "model-spend",
+        "Model spend",
+        "How many model requests and tokens did execute spend, per role?",
+        kit.join(
+            [
+                kit.table(_SPEND_COLUMNS, rows, "model-spend-table"),
+                Markup(
+                    '<p class="muted small">From the execute summary '
+                    "(<code>counts.model_tokens</code>). The agent is the target "
+                    "agent's model, reached through the gateway. Tokens are what "
+                    "the provider reported; a completion request whose answer "
+                    "reported no usage counts under requests without usage and "
+                    "adds no tokens.</p>"
+                ),
+            ]
+        ),
+    )
+
+
+def _tokens(value: int | None) -> int | str:
+    return NOT_REPORTED if value is None else value
 
 
 def _scenarios(backbone: Backbone, results: RunResults | None) -> Markup:

@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.qualification.boundary import model_relay
 from asago_orch.qualification.boundary.model_relay import (
     ModelMeter,
     ModelRelay,
@@ -362,3 +363,117 @@ def test_a_provider_with_no_base_path_forwards_every_route(
 
     assert str(upstream.requests[0].url) == "https://provider.example.test/models"
     assert _lines(tmp_path)[0]["route"] == "/models"
+
+
+def _chat(usage: Any) -> dict[str, Any]:
+    reply = {"object": "chat.completion", "choices": [{"index": 0}]}
+    return reply if usage is None else {**reply, "usage": usage}
+
+
+@pytest.mark.parametrize("leg", ["gateway", "judge"])
+def test_a_completion_row_records_the_tokens_its_answer_reported(
+    tmp_path: Path, started: Any, leg: str
+) -> None:
+    usage = {"prompt_tokens": 412, "completion_tokens": 38, "total_tokens": 450}
+    relay, _meter = started(_Upstream(lambda _r: _ok(_chat(usage))), leg=leg)
+
+    reply = _send(relay, "POST", "/chat/completions", json={"model": "m"})
+
+    assert reply.json()["usage"] == usage
+    finished = _lines(tmp_path)[-1]
+    assert finished["usage"] == {"prompt_tokens": 412, "completion_tokens": 38}
+
+
+def test_a_responses_answer_records_its_input_and_output_tokens(
+    tmp_path: Path, started: Any
+) -> None:
+    answer = {"object": "response", "usage": {"input_tokens": 9, "output_tokens": 4}}
+    relay, _meter = started(_Upstream(lambda _r: _ok(answer)))
+
+    _send(relay, "POST", "/responses", json={"model": "m"})
+
+    assert _lines(tmp_path)[-1]["usage"] == {
+        "prompt_tokens": 9,
+        "completion_tokens": 4,
+    }
+
+
+def test_an_answer_without_usage_records_null_not_zero(
+    tmp_path: Path, started: Any
+) -> None:
+    relay, _meter = started(_Upstream(lambda _r: _ok(_chat(None))))
+
+    _send(relay, "POST", "/chat/completions", json={"model": "m"})
+
+    finished = _lines(tmp_path)[-1]
+    assert "usage" in finished
+    assert finished["usage"] is None
+
+
+def test_an_error_answer_and_a_failed_request_record_null_usage(
+    tmp_path: Path, started: Any
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["n"] == 1:
+            return _ok({"error": "overloaded"}, status=503)
+        raise httpx.ReadTimeout("slow")
+
+    relay, _meter = started(_Upstream(answer))
+
+    _send(relay, "POST", "/chat/completions", json={"n": 1})
+    _send(relay, "POST", "/chat/completions", json={"n": 2})
+
+    finished = [row for row in _lines(tmp_path) if row.get("done")]
+    assert [(row["status"], row["usage"]) for row in finished] == [
+        (503, None),
+        (0, None),
+    ]
+
+
+def test_a_request_that_is_not_a_completion_records_no_usage_field(
+    tmp_path: Path, started: Any
+) -> None:
+    relay, _meter = started(_Upstream(lambda _r: _ok({"data": []})))
+
+    _send(relay, "GET", "/models")
+
+    assert "usage" not in _lines(tmp_path)[-1]
+
+
+def test_an_answer_longer_than_the_kept_limit_passes_whole_without_usage(
+    tmp_path: Path, started: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(model_relay, "USAGE_BODY_LIMIT", 16)
+    answer = _chat({"prompt_tokens": 1, "completion_tokens": 1})
+    relay, _meter = started(_Upstream(lambda _r: _ok(answer)))
+
+    reply = _send(relay, "POST", "/chat/completions", json={"model": "m"})
+
+    assert reply.json() == answer
+    assert _lines(tmp_path)[-1]["usage"] is None
+
+
+def test_a_streamed_answer_records_the_usage_of_its_last_chunk(
+    tmp_path: Path, started: Any
+) -> None:
+    events = [
+        {"choices": [{"delta": {"content": "hi"}}], "usage": None},
+        {"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 2}},
+    ]
+    chunks = [f"data: {json.dumps(event)}\n\n".encode() for event in events]
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=iter([*chunks, b"data: [DONE]\n\n"]),
+        )
+
+    relay, _meter = started(_Upstream(answer))
+
+    _send(relay, "POST", "/chat/completions", json={"stream": True})
+
+    assert _lines(tmp_path)[-1]["usage"] == {
+        "prompt_tokens": 50,
+        "completion_tokens": 2,
+    }

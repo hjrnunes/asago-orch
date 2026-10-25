@@ -3,12 +3,19 @@
 The rows file is the source of truth: the relay appends it at admission, so a
 launcher killed mid-run leaves every request it counted. The accounting record
 is a summary of those rows plus the cap that applied.
+
+Token totals cover the completion requests a leg forwarded. A request whose
+row holds no usage (the provider reported none, the request failed or never
+finished, or the row predates usage) counts in ``requests_without_usage`` and
+adds no tokens; a leg where no request reported usage but some lacked it has
+null token totals, never zero.
 """
 
 from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +30,13 @@ from .model_relay import (
     ROWS_NAME,
     rows_path,
 )
+from .model_usage import COMPLETION_TOKENS, PROMPT_TOKENS, valid_usage
 from .records import BOUNDARY_DIR, write_json
 
 RECORD_NAME = "model-accounting.json"
 _LEGS = (GATEWAY_LEG, JUDGE_LEG)
 _CLASSES = (MODELS, COMPLETION, OTHER)
+WITH_USAGE, WITHOUT_USAGE = "requests_with_usage", "requests_without_usage"
 
 
 def read_model_rows(run_dir: Path) -> list[dict[str, Any]]:
@@ -69,7 +78,55 @@ def model_accounting(
             sorted(Counter(str(row.get("status")) for row in finished).items())
         ),
         "transport_errors": _flagged(finished, "error"),
+        "tokens_by_leg": {
+            leg: _leg_tokens([row for row in forwarded if row["leg"] == leg])
+            for leg in _LEGS
+        },
     }
+
+
+def token_block(
+    prompt: int, completion: int, *, with_usage: int, without_usage: int
+) -> dict[str, Any]:
+    """Return a token record: the reported totals and the requests behind them.
+
+    The totals are null when no request reported usage and some lacked it.
+    """
+
+    unreported = with_usage == 0 and without_usage > 0
+    return {
+        PROMPT_TOKENS: None if unreported else prompt,
+        COMPLETION_TOKENS: None if unreported else completion,
+        WITH_USAGE: with_usage,
+        WITHOUT_USAGE: without_usage,
+    }
+
+
+def add_token_blocks(blocks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the sum of token records; a null total adds no tokens."""
+
+    blocks = list(blocks)
+    return token_block(
+        sum(block.get(PROMPT_TOKENS) or 0 for block in blocks),
+        sum(block.get(COMPLETION_TOKENS) or 0 for block in blocks),
+        with_usage=sum(block.get(WITH_USAGE, 0) for block in blocks),
+        without_usage=sum(block.get(WITHOUT_USAGE, 0) for block in blocks),
+    )
+
+
+def _leg_tokens(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    completions = [row for row in rows if row.get("class") == COMPLETION]
+    usages = [
+        usage
+        for usage in (valid_usage(row.get("usage")) for row in completions)
+        if usage is not None
+    ]
+    return token_block(
+        sum(usage[PROMPT_TOKENS] for usage in usages),
+        sum(usage[COMPLETION_TOKENS] for usage in usages),
+        with_usage=len(usages),
+        without_usage=len(completions) - len(usages),
+    )
 
 
 def _flagged(rows: list[dict[str, Any]], key: str) -> int:

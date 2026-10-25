@@ -182,6 +182,23 @@ class Execution:
 
 
 @dataclass(frozen=True)
+class ModelSpend:
+    """One role's model requests and tokens over the execute stage.
+
+    *role* is ``agent`` (the target agent's model, through the gateway) or
+    ``judge``. A token total is None when no request reported usage and some
+    lacked it; *without_usage* counts the completion requests that reported
+    none.
+    """
+
+    role: str
+    requests: int
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    without_usage: int
+
+
+@dataclass(frozen=True)
 class Backbone:
     """A run's analysis and artifacts, joined.
 
@@ -193,7 +210,8 @@ class Backbone:
     *unreadable* names each optional file that exists but could not be read
     (read as absent), relative to the directory that holds the inputs.
     *executions* holds one execution per tool that left a receipt, in the
-    execute stage's tool order.
+    execute stage's tool order. *model_spend* holds each role's model requests
+    and tokens from the execute summary, empty when it records none.
     """
 
     coverage_version: str
@@ -211,6 +229,7 @@ class Backbone:
     attack_flows: Mapping[str, Mapping[str, Any]]
     stage_summaries: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     unreadable: tuple[str, ...] = ()
+    model_spend: tuple[ModelSpend, ...] = ()
 
     @property
     def has_hazards(self) -> bool:
