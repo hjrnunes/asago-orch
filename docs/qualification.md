@@ -808,11 +808,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`generation_failed:GarakRunFailed` for Garak). Either way the item's result
   reads `failed` with the receipt's reason, as any receipt without an attempt
   does.
-- **Target selection.** MiDojo's entry still registers
-  `safe_target_only=True` through `tool_entry`; its control-plane and reporting
-  behavior are unchanged. Targets no longer have an orch run mode, and their
-  endpoint commands are opaque configuration. The shipped known-vulnerable
-  examples therefore select Garak explicitly; see Twin targets.
+- **Target selection.** MiDojo runs against any authorised target, the
+  `*-unsafe` known-vulnerable ones included: targets have no orch run mode,
+  and their endpoint commands are opaque configuration. See Twin targets.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
   entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
   user turn, so the gateway count rule expects one request for a single

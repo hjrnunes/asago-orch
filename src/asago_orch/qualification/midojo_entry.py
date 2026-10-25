@@ -394,8 +394,6 @@ register_entry(
         fingerprint_inputs=_midojo_fingerprint_inputs,
         runtime_options=midojo_runtime_options,
     ),
-    # MiDojo reports through a control plane the twin lifecycle does not run.
-    safe_target_only=True,
     # The serve and run commands the adapter compiles start with {tool_python}.
     needs_interpreter=True,
 )
