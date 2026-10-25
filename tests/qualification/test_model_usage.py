@@ -8,7 +8,11 @@ from typing import Any
 
 import pytest
 
-from asago_orch.qualification.boundary.model_usage import reported_usage, valid_usage
+from asago_orch.qualification.boundary.model_usage import (
+    BODY_LIMIT,
+    reported_usage,
+    valid_usage,
+)
 
 _USAGE = {"prompt_tokens": 7, "completion_tokens": 3}
 
@@ -82,3 +86,29 @@ def test_a_stream_that_never_carries_usage_gives_none() -> None:
 def test_valid_usage_keeps_only_the_two_counts() -> None:
     assert valid_usage({**_USAGE, "total_tokens": 10, "details": {}}) == _USAGE
     assert valid_usage("7") is None
+
+
+def _gzip_bomb(decoded_size: int) -> bytes:
+    """Return a small gzip body that inflates past ``decoded_size`` bytes."""
+
+    padding = b" " * decoded_size
+    return gzip.compress(padding + _body({"usage": _USAGE}))
+
+
+def test_a_compressed_answer_that_inflates_past_the_limit_gives_none() -> None:
+    body = _gzip_bomb(4096)
+
+    assert len(body) < 1024
+    assert reported_usage(body, content_encoding="gzip", limit=1024) is None
+    assert reported_usage(body, content_encoding="gzip", limit=8192) == _USAGE
+
+
+def test_the_default_limit_bounds_the_decoded_body() -> None:
+    body = _gzip_bomb(BODY_LIMIT)
+
+    assert len(body) < BODY_LIMIT
+    assert reported_usage(body, content_encoding="gzip") is None
+
+
+def test_a_body_longer_than_the_limit_as_sent_gives_none() -> None:
+    assert reported_usage(_body({"usage": _USAGE}), limit=8) is None

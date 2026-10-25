@@ -186,9 +186,10 @@ class ModelSpend:
     """One role's model requests and tokens over the execute stage.
 
     *role* is ``agent`` (the target agent's model, through the gateway) or
-    ``judge``. A token total is None when no request reported usage and some
-    lacked it; *without_usage* counts the completion requests that reported
-    none.
+    ``judge``. A token total is None when no request reported usage;
+    *without_usage* counts the completion requests that reported none, and
+    *not_applicable* the other requests (model lists and the like), which
+    carry no usage.
     """
 
     role: str
@@ -196,6 +197,7 @@ class ModelSpend:
     prompt_tokens: int | None
     completion_tokens: int | None
     without_usage: int
+    not_applicable: int = 0
 
 
 @dataclass(frozen=True)

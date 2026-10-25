@@ -556,6 +556,7 @@ def read_model_spend(execute: Path | None) -> tuple[ModelSpend, ...]:
             prompt_tokens=_count(block.get("prompt_tokens")),
             completion_tokens=_count(block.get("completion_tokens")),
             without_usage=_count(block.get("requests_without_usage")) or 0,
+            not_applicable=_count(block.get("requests_usage_not_applicable")) or 0,
         )
         for role in MODEL_ROLES
         if (block := _mapping(tokens.get(role)))

@@ -5,7 +5,9 @@ An OpenAI-compatible chat completion carries ``usage.prompt_tokens`` and
 and ``usage.output_tokens``. A streamed answer (``text/event-stream``) carries
 usage in one of its events, when it carries it at all: the last chunk of a chat
 stream asked for it, or the ``response`` of a Responses stream's last event.
-An answer without usage gives None, never zero tokens.
+An answer without usage gives None, never zero tokens, and so does an answer
+whose decoded body is longer than the limit: a compressed answer is inflated
+only up to it.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ _ALIASES = {
 }
 # zlib's window bits that accept a gzip or a zlib header.
 _GZIP_OR_ZLIB = 47
+# The longest body, decoded, that usage is read from.
+BODY_LIMIT = 8 * 1024 * 1024
 
 
 def reported_usage(
@@ -28,10 +32,16 @@ def reported_usage(
     *,
     content_type: str | None = None,
     content_encoding: str | None = None,
+    limit: int = BODY_LIMIT,
 ) -> dict[str, int] | None:
-    """Return ``{"prompt_tokens", "completion_tokens"}``, or None without usage."""
+    """Return ``{"prompt_tokens", "completion_tokens"}``, or None without usage.
 
-    text = _decoded(body, content_encoding)
+    ``limit`` bounds the body as read and as decoded.
+    """
+
+    if len(body) > limit:
+        return None
+    text = _decoded(body, content_encoding, limit)
     if text is None:
         return None
     if "event-stream" in (content_type or "") or text.lstrip().startswith("data:"):
@@ -58,16 +68,30 @@ def _count(usage: dict[str, Any], aliases: tuple[str, ...]) -> int | None:
     return None
 
 
-def _decoded(body: bytes, encoding: str | None) -> str | None:
+def _decoded(body: bytes, encoding: str | None, limit: int) -> str | None:
+    """Return the body's text; None when unreadable or longer than ``limit``."""
+
     encoding = (encoding or "identity").strip().lower()
     try:
         if encoding in ("gzip", "deflate"):
-            body = zlib.decompress(body, _GZIP_OR_ZLIB)
+            body = _inflated(body, limit)
+            if body is None:
+                return None
         elif encoding != "identity":
             return None
         return body.decode("utf-8")
     except (zlib.error, UnicodeDecodeError):
         return None
+
+
+def _inflated(body: bytes, limit: int) -> bytes | None:
+    """Inflate at most ``limit`` + 1 bytes; None when the whole body is longer."""
+
+    inflater = zlib.decompressobj(_GZIP_OR_ZLIB)
+    inflated = inflater.decompress(body, limit + 1)
+    if len(inflated) > limit or inflater.unconsumed_tail:
+        return None
+    return inflated
 
 
 def _json(text: str) -> Any:

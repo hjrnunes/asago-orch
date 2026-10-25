@@ -105,18 +105,31 @@ def test_totals_come_from_the_rows(tmp_path: Path) -> None:
         "transport_errors": 0,
         # These rows predate usage: their completions report none.
         "tokens_by_leg": {
-            "gateway": _unreported(5),
+            "gateway": _unreported(5, not_applicable=2),
             "judge": _unreported(1),
         },
     }
 
 
-def _unreported(requests: int) -> dict[str, Any]:
+def _unreported(requests: int, *, not_applicable: int = 0) -> dict[str, Any]:
     return {
         "prompt_tokens": None,
         "completion_tokens": None,
         "requests_with_usage": 0,
         "requests_without_usage": requests,
+        "requests_usage_not_applicable": not_applicable,
+    }
+
+
+def _reported(
+    prompt: int, completion: int, with_: int, without: int, not_applicable: int
+) -> dict[str, Any]:
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "requests_with_usage": with_,
+        "requests_without_usage": without,
+        "requests_usage_not_applicable": not_applicable,
     }
 
 
@@ -142,18 +155,8 @@ def test_each_leg_totals_the_tokens_its_completions_reported(tmp_path: Path) -> 
     record = model_accounting(read_model_rows(tmp_path), limit=None)
 
     assert record["tokens_by_leg"] == {
-        "gateway": {
-            "prompt_tokens": 320,
-            "completion_tokens": 75,
-            "requests_with_usage": 2,
-            "requests_without_usage": 0,
-        },
-        "judge": {
-            "prompt_tokens": 80,
-            "completion_tokens": 7,
-            "requests_with_usage": 1,
-            "requests_without_usage": 0,
-        },
+        "gateway": _reported(320, 75, 2, 0, 1),
+        "judge": _reported(80, 7, 1, 0, 0),
     }
 
 
@@ -177,28 +180,51 @@ def test_a_completion_without_usage_is_counted_apart_and_adds_no_tokens(
     record = model_accounting(read_model_rows(tmp_path), limit=None)
 
     assert record["tokens_by_leg"] == {
-        "gateway": {
-            "prompt_tokens": 100,
-            "completion_tokens": 20,
-            "requests_with_usage": 1,
-            "requests_without_usage": 2,
-        },
+        "gateway": _reported(100, 20, 1, 2, 0),
         "judge": _unreported(1),
     }
 
 
-def test_a_leg_without_requests_has_zero_tokens(tmp_path: Path) -> None:
+def test_a_leg_with_only_model_lists_or_no_request_has_null_tokens(
+    tmp_path: Path,
+) -> None:
     _write(tmp_path, [_admit(1, "gateway", "GET", "/models", "models"), _done(1)])
 
     record = model_accounting(read_model_rows(tmp_path), limit=None)
 
-    assert record["tokens_by_leg"]["judge"] == {
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "requests_with_usage": 0,
-        "requests_without_usage": 0,
+    assert record["by_leg"] == {"gateway": 1, "judge": 0}
+    assert record["tokens_by_leg"] == {
+        "gateway": _unreported(0, not_applicable=1),
+        "judge": _unreported(0),
     }
-    assert record["tokens_by_leg"]["gateway"]["requests_without_usage"] == 0
+
+
+def test_a_mixed_leg_counts_each_request_once_in_one_of_three_counts(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        [
+            _admit(1, "gateway", "GET", "/models", "models"),
+            _done(1),
+            _admit(2, "gateway", "POST", "/chat/completions", "completion"),
+            _finished(2, {"prompt_tokens": 60, "completion_tokens": 9}),
+            _admit(3, "gateway", "POST", "/chat/completions", "completion"),
+            _finished(3, None),
+            _admit(4, "gateway", "POST", "/embeddings", "other"),
+            _done(4),
+        ],
+    )
+
+    record = model_accounting(read_model_rows(tmp_path), limit=None)
+
+    gateway = record["tokens_by_leg"]["gateway"]
+    assert gateway == _reported(60, 9, 1, 1, 2)
+    assert record["by_leg"]["gateway"] == (
+        gateway["requests_with_usage"]
+        + gateway["requests_without_usage"]
+        + gateway["requests_usage_not_applicable"]
+    )
 
 
 def test_a_refused_completion_is_not_counted_without_usage(tmp_path: Path) -> None:
@@ -220,21 +246,13 @@ def test_a_refused_completion_is_not_counted_without_usage(tmp_path: Path) -> No
 
 
 def test_token_records_add_and_a_null_total_adds_no_tokens() -> None:
-    reported = {
-        "prompt_tokens": 10,
-        "completion_tokens": 2,
-        "requests_with_usage": 1,
-        "requests_without_usage": 0,
-    }
+    reported = _reported(10, 2, 1, 0, 1)
 
-    assert add_token_blocks([reported, _unreported(3)]) == {
-        "prompt_tokens": 10,
-        "completion_tokens": 2,
-        "requests_with_usage": 1,
-        "requests_without_usage": 3,
-    }
-    assert add_token_blocks([_unreported(1), _unreported(2)]) == _unreported(3)
-    assert add_token_blocks([])["prompt_tokens"] == 0
+    assert add_token_blocks([reported, _unreported(3)]) == _reported(10, 2, 1, 3, 1)
+    assert add_token_blocks(
+        [_unreported(1), _unreported(2, not_applicable=4)]
+    ) == _unreported(3, not_applicable=4)
+    assert add_token_blocks([]) == _unreported(0)
 
 
 def test_a_row_that_never_finished_still_counts_and_is_reported(

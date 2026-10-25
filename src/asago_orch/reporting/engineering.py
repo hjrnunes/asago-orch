@@ -239,6 +239,7 @@ _SPEND_COLUMNS = (
     kit.Column("Prompt tokens", numeric=True),
     kit.Column("Completion tokens", numeric=True),
     kit.Column("Requests without usage", numeric=True),
+    kit.Column("Other requests", numeric=True),
 )
 
 
@@ -255,6 +256,7 @@ def _model_spend(spend: Sequence[ModelSpend]) -> Markup:
                 _tokens(role.prompt_tokens),
                 _tokens(role.completion_tokens),
                 role.without_usage,
+                role.not_applicable,
             ],
             facets={"role": role.role},
         )
@@ -273,7 +275,9 @@ def _model_spend(spend: Sequence[ModelSpend]) -> Markup:
                     "agent's model, reached through the gateway. Tokens are what "
                     "the provider reported; a completion request whose answer "
                     "reported no usage counts under requests without usage and "
-                    "adds no tokens.</p>"
+                    "adds no tokens, and other requests (model lists and the "
+                    "like) carry no usage. A role where no request reported "
+                    "usage shows its tokens as not reported.</p>"
                 ),
             ]
         ),

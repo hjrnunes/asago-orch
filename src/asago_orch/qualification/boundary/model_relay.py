@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .loopback import LOOPBACK_HOST, LoopbackService, QuietHandler
-from .model_usage import reported_usage
+from .model_usage import BODY_LIMIT, reported_usage
 from .records import BOUNDARY_DIR, append_private_line
 
 PLACEHOLDER_KEY = "asago-model-relay-placeholder"
@@ -40,9 +40,10 @@ MODELS, COMPLETION, OTHER = "models", "completion", "other"
 # Longer than the judge proxy's upstream timeout (660 s), so the judge proxy's
 # own timeout still fires first, as it did without the relay.
 UPSTREAM_TIMEOUT = httpx.Timeout(700.0, connect=30.0)
-# How much of a completion's answer the relay keeps to read its usage from; a
-# longer answer is passed on whole and recorded without usage.
-USAGE_BODY_LIMIT = 8 * 1024 * 1024
+# How much of a completion's answer the relay keeps to read its usage from, as
+# sent and as decoded; a longer answer is passed on whole and recorded without
+# usage.
+USAGE_BODY_LIMIT = BODY_LIMIT
 
 _HOP_BY_HOP = frozenset(
     {
@@ -282,6 +283,7 @@ class ModelRelay(LoopbackService):
                 bytes(kept),
                 content_type=upstream.headers.get("content-type"),
                 content_encoding=upstream.headers.get("content-encoding"),
+                limit=USAGE_BODY_LIMIT,
             )
             if kept is not None
             else None
