@@ -8,6 +8,7 @@ inputs must not start.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -61,10 +62,15 @@ _TARGET_KEYS = (
     "target",
     "kind",
     AUTHORIZATION_FIELD,
+    "declarations",
     "runtime_contract",
     "endpoint",
     "discovery",
 )
+# A live target's ``declarations`` names the directory, inside a configured
+# repository, that holds its tools-list.json and runtime-spec.yaml; without it
+# they lie beside its target.yaml.
+_DECLARATIONS_KEYS = ("repository", "path")
 _DECLARED_TARGET_KEYS = (
     "schema_version",
     "target",
@@ -429,7 +435,10 @@ class Target:
     """One local target (``target-v2``): how to discover it and its contract.
 
     ``declaration`` holds the tools and seed slots that the target's
-    ``tools-list.json`` and ``runtime-spec.yaml`` state. A live target's id is
+    ``tools-list.json`` and ``runtime-spec.yaml`` state; a live target may
+    read them from a directory of a configured repository
+    (``declarations_repository`` names it), the target's own checkout for the
+    mini-agents, instead of beside its ``target.yaml``. A live target's id is
     the launcher's ``--target``; its ``endpoint`` says where it answers and how
     orch runs it, and its ``runtime_contract`` input is the contract file built
     from its runtime spec. A declared target has no endpoint and is never
@@ -447,6 +456,23 @@ class Target:
     declaration: DeclaredTarget
     authorized_as: str
     endpoint: TargetEndpoint | None = None
+    # The repository whose checkout holds the declaration files, or None when
+    # they lie beside target.yaml.
+    declarations_repository: str | None = None
+
+    @property
+    def declaration_files(self) -> tuple[Path, Path]:
+        """Return the target's ``tools-list.json`` and ``runtime-spec.yaml``."""
+
+        return (self.declaration.tools_list, self.declaration.runtime_spec)
+
+    def declaration_digests(self) -> dict[str, str]:
+        """Return the sha256 of each declaration file, by file name."""
+
+        return {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in self.declaration_files
+        }
 
     @property
     def is_declared(self) -> bool:
@@ -470,12 +496,18 @@ class Target:
 
     @classmethod
     def load(
-        cls, root: Path, key: str, *, build: ContractBuilder | None = None
+        cls,
+        root: Path,
+        key: str,
+        *,
+        build: ContractBuilder | None = None,
+        repositories: Mapping[str, Repository] | None = None,
     ) -> Target:
         """Load and validate one ``target.yaml`` and the files it references.
 
         ``build`` builds a declared target's runtime contract; a declared
-        target does not load without it.
+        target does not load without it. ``repositories`` resolves a live
+        target's ``declarations`` repository.
         """
 
         _check_id(key, "target")
@@ -503,11 +535,14 @@ class Target:
             label=label,
             manifest=manifest,
         )
+        repository, directory = _declarations(
+            entry.get("declarations"), repositories, label=label, manifest=manifest
+        )
         # A live target keeps its contract in the file above; doctor checks it
         # against the one its runtime spec builds.
         try:
             declaration = load_declared_target(
-                manifest.parent, (root / "shared" / "runtime-contract.json").resolve()
+                directory, (root / "shared" / "runtime-contract.json").resolve()
             )
         except DeclaredTargetError as exc:
             raise ConfigError(f"{label}: {exc}") from exc
@@ -521,6 +556,7 @@ class Target:
             declaration=declaration,
             authorized_as=authorized_as,
             endpoint=endpoint,
+            declarations_repository=repository,
         )
 
     @classmethod
@@ -627,10 +663,12 @@ class UseCase:
         key: str,
         *,
         build: ContractBuilder | None = None,
+        repositories: Mapping[str, Repository] | None = None,
     ) -> UseCase:
         """Load one ``use-case.yaml``, its input files, and its target.
 
-        ``build`` is the runtime contract builder a declared target needs.
+        ``build`` is the runtime contract builder a declared target needs;
+        ``repositories`` resolves a live target's ``declarations``.
         """
 
         _check_id(key, "use case")
@@ -656,7 +694,9 @@ class UseCase:
             for input_key in USE_CASE_INPUT_KEYS
         }
         try:
-            target = Target.load(target_root, target_key, build=build)
+            target = Target.load(
+                target_root, target_key, build=build, repositories=repositories
+            )
         except ConfigError as exc:
             raise ConfigError(f"{label}: {exc}") from exc
         return cls(
@@ -1126,14 +1166,23 @@ class ProjectsConfig:
         """Load one configured target."""
 
         return self._check_target_port(
-            Target.load(self.target_root, key, build=self.contract_builder())
+            Target.load(
+                self.target_root,
+                key,
+                build=self.contract_builder(),
+                repositories=self.repositories,
+            )
         )
 
     def use_case(self, key: str) -> UseCase:
         """Load one configured use case and the target it references."""
 
         use_case = UseCase.load(
-            self.use_case_root, self.target_root, key, build=self.contract_builder()
+            self.use_case_root,
+            self.target_root,
+            key,
+            build=self.contract_builder(),
+            repositories=self.repositories,
         )
         self._check_target_port(use_case.target)
         return use_case
@@ -1347,6 +1396,61 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} must be a mapping")
     return value
+
+
+def _declarations(
+    raw: Any,
+    repositories: Mapping[str, Repository] | None,
+    *,
+    label: str,
+    manifest: Path,
+) -> tuple[str | None, Path]:
+    """Return a live target's declarations repository and directory.
+
+    Without ``declarations`` the files lie beside ``target.yaml``. With it,
+    ``path`` is a directory inside the named repository's checkout.
+    """
+
+    where = f"{label} ({manifest})"
+    if raw is None:
+        return None, manifest.parent
+    entry = _as_mapping(raw, f"{where}: declarations")
+    _reject_unknown_keys(entry, _DECLARATIONS_KEYS, "declarations", label, manifest)
+    for name in _DECLARATIONS_KEYS:
+        _require_key(entry, name, f"declarations.{name}", label, manifest)
+    key, relative = entry["repository"], entry["path"]
+    if not isinstance(key, str) or not key:
+        raise ConfigError(f"{where}: declarations.repository must name a repository")
+    if repositories is None or key not in repositories:
+        known = ", ".join(sorted(repositories or {})) or "none"
+        raise ConfigError(
+            f"{where}: declarations.repository {key!r} is not a configured "
+            f"repository (known: {known})"
+        )
+    if (
+        not isinstance(relative, str)
+        or not relative
+        or Path(relative).is_absolute()
+        or ".." in Path(relative).parts
+    ):
+        raise ConfigError(
+            f"{where}: declarations.path must be a relative path inside the "
+            f"{key} repository"
+        )
+    repository = repositories[key]
+    checkout = repository.path.resolve()
+    directory = (checkout / relative).resolve()
+    if not directory.is_relative_to(checkout):
+        raise ConfigError(
+            f"{where}: declarations.path must resolve inside the {key} repository"
+        )
+    if not directory.is_dir():
+        override = f" (or set {repository.path_env})" if repository.path_env else ""
+        raise ConfigError(
+            f"{where}: declarations directory is missing: {directory}; check out "
+            f"the {key} repository at {repository.path}{override}"
+        )
+    return key, directory
 
 
 def _load_target_discovery(

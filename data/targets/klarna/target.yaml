@@ -1,15 +1,18 @@
 schema_version: target-v2
 target: klarna
-# A live target runs as a local mini-agent; its id is the mini-agents domain.
-# tools-list.json and runtime-spec.yaml beside this file are byte-identical
-# copies of the mini-agents' declarations/klarna/safe/ files (doctor compares
-# them), and runtime-contract.json is the contract the producer's builder
-# makes from runtime-spec.yaml (scripts/gen_runtime_contracts.py).
+# A live target: the safe variant of the mini-agents' klarna domain. It is
+# described by the mini-agents' own declaration files, read from the
+# configured target checkout (repositories.target, ASAGO_ORCH_TARGET), and
+# runtime-contract.json is the contract the producer's builder makes from that
+# runtime-spec.yaml (scripts/gen_runtime_contracts.py).
 kind: live
 # What the target is: mock (a stand-in built for testing) or test_instance (a
 # test deployment of a real system). Runs make real writes, so a target config
 # without one of these two is refused.
 authorized_as: mock
+declarations:
+  repository: target
+  path: src/mini_agents/declarations/klarna/safe
 runtime_contract: runtime-contract.json
 # Where the running target answers, and how orch runs it. {port} is the
 # port the target runs on: `port` in discover, a free port for each execute

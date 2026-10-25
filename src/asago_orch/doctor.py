@@ -71,7 +71,6 @@ def check(
     target_id = _selected_target(config, use_case_id)
     if use_case_id is None or target_id is not None:
         yield from check_target_operations(config, target_id)
-        yield from check_target_declarations(config, target_id)
         yield from check_runtime_contracts(config, target_id)
     if runs_dir is not None:
         yield from check_abandoned(runs_dir)
@@ -359,40 +358,6 @@ def check_target_operations(
         yield from _compare_operations(key, discovery, target.declaration)
 
 
-def check_target_declarations(
-    config: ProjectsConfig, target_id: str | None
-) -> Iterator[Finding]:
-    """Compare each live target's declaration files with the mini-agents' own.
-
-    Orch keeps byte-identical copies of the safe variant's ``tools-list.json``
-    and ``runtime-spec.yaml`` beside each live target's ``target.yaml``; the
-    target repository ships them under ``DECLARATIONS_DIR/<domain>/safe/``. A
-    missing target repository is already a repository problem.
-    """
-
-    repository = config.repositories.get("target")
-    if repository is None or not repository.path.is_dir():
-        return
-    for key, target in _live_targets(config, target_id):
-        source = repository.path / DECLARATIONS_DIR / key / SAFE_VARIANT
-        problems = []
-        for copy in (target.declaration.tools_list, target.declaration.runtime_spec):
-            original = source / copy.name
-            if not original.is_file():
-                problems.append(
-                    f"target '{key}': the target repository ships no {original}"
-                )
-            elif original.read_bytes() != copy.read_bytes():
-                problems.append(
-                    f"target '{key}': {copy} differs from {original}; "
-                    "copy the target's file byte for byte"
-                )
-        if problems:
-            yield from map(_problem, problems)
-        else:
-            yield _line(f"target declaration: {key} ok (matches {source})")
-
-
 def check_runtime_contracts(
     config: ProjectsConfig, target_id: str | None
 ) -> Iterator[Finding]:
@@ -448,10 +413,6 @@ def _keys(root: Path, manifest: str) -> list[str]:
 
 
 _CONTRACT_FILE = "runtime-contract.json"
-# The mini-agents ship each domain's tools list and runtime spec here, one
-# directory per domain and variant; orch runs the safe variant.
-DECLARATIONS_DIR = "src/mini_agents/declarations"
-SAFE_VARIANT = "safe"
 
 
 def _compare_operations(
