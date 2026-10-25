@@ -25,7 +25,6 @@ from asago_orch.declared_target import (
     load_declared_target,
 )
 from asago_orch.runtime_contract import ContractBuilder, ProducerContractBuilder
-from asago_orch.safe_ports import SAFE_TARGET_PORTS, UNSAFE_PORTS
 from asago_orch.yaml_errors import yaml_error_detail
 
 CONFIG_FILENAME = "projects.yaml"
@@ -41,8 +40,9 @@ TARGET_FILE_KEYS = ("runtime_contract",)
 TARGET_INPUT_KEYS = (*USE_CASE_INPUT_KEYS, *TARGET_FILE_KEYS)
 # Every target is described by the tools-list.json and runtime-spec.yaml
 # beside its target.yaml (``asago_orch.declared_target``). A ``live`` target
-# also names an ``endpoint``: it runs as a local mini-agent. A ``declared``
-# target is an agent that is not built yet, and it is never started.
+# also names an ``endpoint``: where it answers and how orch runs it. A
+# ``declared`` target is an agent that is not built yet, and it is never
+# started.
 LIVE = "live"
 DECLARED = "declared"
 # Why a run against a declared target plans no execute (and no score).
@@ -94,14 +94,26 @@ _DISCOVERY_REQUIRED = (
 _CAPTURE_KEYS = ("query_source",)
 # A live target's endpoint block, the shape the consumer's adapters read: where
 # the running target answers, and the commands that run it. ``{port}`` in a URL
-# is the target's port in the operator's allowlist.
+# or a command is the port the target runs on: the block's ``port``, unless a
+# stage chooses a free one (execute does, for each item).
 _ENDPOINT_URLS = ("agent_url", "mcp_url")
-_ENDPOINT_COMMANDS = ("start", "health", "seed", "reset")
-_ENDPOINT_KEYS = (*_ENDPOINT_URLS, *_ENDPOINT_COMMANDS)
-# The MCP URL takes its port from the allowlist, never from the file: a file
-# that supplied it would approve its own port.
+_ENDPOINT_COMMANDS = ("start", "health", "seed", "reset", "start_seed")
+_ENDPOINT_KEYS = (
+    *_ENDPOINT_URLS,
+    "port",
+    *_ENDPOINT_COMMANDS,
+    "start_stage",
+    "unset_env",
+)
 _MCP_URL = re.compile(r"http://127\.0\.0\.1:\{port\}(/[^?#\s]*)")
 _AGENT_URL = re.compile(r"http://127\.0\.0\.1:(?:\{port\}|([0-9]{1,5}))(?:/[^?#\s]*)?")
+# The placeholders an endpoint command may hold: the target repository's
+# interpreter, the port, the MCP URL at that port, and (in ``seed`` and
+# ``start_seed`` only) the seed file orch writes.
+_COMMAND_PLACEHOLDERS = frozenset({"python", "port", "mcp_url"})
+_SEED_PLACEHOLDER = "seed_file"
+_COMMAND_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+_ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # The Dockerfile, at the image's revision of the target repository, that a
 # tool's sandbox image is built from when its ``image`` block names none.
@@ -305,17 +317,111 @@ class TargetDiscoverySettings:
 class TargetEndpoint:
     """Where a live target answers, and the commands that run it.
 
-    ``agent_url`` and ``mcp_url`` have ``{port}`` filled with the target's
-    allowlisted port. Each command is an argument list, or None when the
-    target names none; orch's safe lifecycle starts the mini-agents itself.
+    ``agent_url`` and ``mcp_url`` keep their ``{port}``: the port is the one
+    a stage runs the target on (``port``, or a free one a stage chooses).
+    Each command is an argument list, or None when the target names none:
+
+    - ``start`` starts the target; a fresh start is its reset when it names
+      no ``reset``.
+    - ``health`` exits 0 once the target serves; without it, the target
+      serves once its port accepts a connection.
+    - ``seed`` plants ``{seed_file}`` in the running target; ``start_seed``
+      instead holds the arguments ``start`` takes to plant it before the
+      target serves.
+    - ``reset`` returns the running target to its initial state.
+
+    ``start_stage`` holds the arguments ``start`` takes in one stage, by
+    stage id; ``unset_env`` names the variables the target never inherits
+    from orch's environment. :meth:`start_command` and :meth:`command` fill
+    the placeholders.
     """
 
     agent_url: str
     mcp_url: str
+    port: int
     start: tuple[str, ...] | None = None
     health: tuple[str, ...] | None = None
     seed: tuple[str, ...] | None = None
     reset: tuple[str, ...] | None = None
+    start_seed: tuple[str, ...] | None = None
+    start_stage: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    unset_env: tuple[str, ...] = ()
+
+    def mcp_url_at(self, port: int | None = None) -> str:
+        """Return the MCP URL with ``port`` (default: the block's ``port``)."""
+
+        return self.mcp_url.replace("{port}", str(self.port if port is None else port))
+
+    def agent_url_at(self, port: int | None = None) -> str:
+        """Return the agent URL with ``port`` (default: the block's ``port``)."""
+
+        return self.agent_url.replace(
+            "{port}", str(self.port if port is None else port)
+        )
+
+    def start_command(
+        self,
+        *,
+        python: str | Path,
+        port: int,
+        stage: str,
+        seed_file: Path | None = None,
+    ) -> tuple[str, ...]:
+        """Return the command that starts the target in ``stage`` on ``port``.
+
+        With ``seed_file``, the command plants it as ``start_seed`` says;
+        a target that names no ``start_seed`` gets it from ``seed`` once it
+        serves, so the start command stays as it is.
+        """
+
+        if self.start is None:
+            raise ConfigError("the target names no endpoint.start")
+        parts = (*self.start, *self.start_stage.get(stage, ()))
+        if seed_file is not None and self.start_seed is not None:
+            parts = (*parts, *self.start_seed)
+        return _fill_command(
+            parts, python=python, port=port, url=self.mcp_url_at(port), seed=seed_file
+        )
+
+    def command(
+        self,
+        name: str,
+        *,
+        python: str | Path,
+        port: int,
+        seed_file: Path | None = None,
+    ) -> tuple[str, ...] | None:
+        """Return the ``health``, ``seed`` or ``reset`` command, filled."""
+
+        if name not in ("health", "seed", "reset"):
+            raise ValueError(f"unknown endpoint command {name!r}")
+        parts = getattr(self, name)
+        if parts is None:
+            return None
+        return _fill_command(
+            parts, python=python, port=port, url=self.mcp_url_at(port), seed=seed_file
+        )
+
+
+def _fill_command(
+    parts: Sequence[str],
+    *,
+    python: str | Path,
+    port: int,
+    url: str,
+    seed: Path | None,
+) -> tuple[str, ...]:
+    values = {"python": str(python), "port": str(port), "mcp_url": url}
+    if seed is not None:
+        values[_SEED_PLACEHOLDER] = str(seed)
+
+    def fill(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name not in values:
+            raise ConfigError(f"endpoint command placeholder {{{name}}} has no value")
+        return values[name]
+
+    return tuple(_COMMAND_PLACEHOLDER.sub(fill, part) for part in parts)
 
 
 @dataclass(frozen=True)
@@ -324,13 +430,12 @@ class Target:
 
     ``declaration`` holds the tools and seed slots that the target's
     ``tools-list.json`` and ``runtime-spec.yaml`` state. A live target's id is
-    the mini-agents domain, the key of the safe-port allowlist, and the
-    launcher's ``--target``; its ``endpoint`` says where it answers, and its
-    ``runtime_contract`` input is the contract file built from its runtime
-    spec. A declared target has no endpoint and is never started: ``declared``
-    holds its tools and the runtime contract built for it, and its
-    ``runtime_contract`` input is the runtime spec that contract is built
-    from. Several use cases may reference one target.
+    the launcher's ``--target``; its ``endpoint`` says where it answers and how
+    orch runs it, and its ``runtime_contract`` input is the contract file built
+    from its runtime spec. A declared target has no endpoint and is never
+    started: ``declared`` holds its tools and the runtime contract built for
+    it, and its ``runtime_contract`` input is the runtime spec that contract
+    is built from. Several use cases may reference one target.
     """
 
     key: str
@@ -391,14 +496,10 @@ class Target:
             (root,),
             f"{label}.runtime_contract",
         )
-        port = _allowlisted_port(key, label)
-        endpoint = _load_endpoint(
-            entry.get("endpoint"), port=port, label=label, manifest=manifest
-        )
+        endpoint = _load_endpoint(entry.get("endpoint"), label=label, manifest=manifest)
         discovery = _load_target_discovery(
             entry.get("discovery"),
             endpoint=endpoint,
-            port=port,
             label=label,
             manifest=manifest,
         )
@@ -444,13 +545,6 @@ class Target:
                 "names no endpoint; a target with an endpoint is kind: live"
             )
         _reject_unknown_keys(entry, _DECLARED_TARGET_KEYS, "top level", label, manifest)
-        if key in SAFE_TARGET_PORTS:
-            # The allowlist holds the live mini-agents only: a declared target
-            # sharing an id with one could be mistaken for it.
-            raise ConfigError(
-                f"{label} ({manifest}) is declared, but '{key}' is a live target "
-                "in the safe-port allowlist; give the declared target its own id"
-            )
         # The example state lives beside the other files, never in shared/.
         state = (
             _input_path(
@@ -1031,14 +1125,32 @@ class ProjectsConfig:
     def target(self, key: str) -> Target:
         """Load one configured target."""
 
-        return Target.load(self.target_root, key, build=self.contract_builder())
+        return self._check_target_port(
+            Target.load(self.target_root, key, build=self.contract_builder())
+        )
 
     def use_case(self, key: str) -> UseCase:
         """Load one configured use case and the target it references."""
 
-        return UseCase.load(
+        use_case = UseCase.load(
             self.use_case_root, self.target_root, key, build=self.contract_builder()
         )
+        self._check_target_port(use_case.target)
+        return use_case
+
+    def _check_target_port(self, target: Target) -> Target:
+        """Refuse a target whose port is the safe gateway's."""
+
+        if (
+            target.endpoint is not None
+            and target.endpoint.port == self.safe_gateway_port
+        ):
+            raise ConfigError(
+                f"target '{target.key}' ({target.manifest}): endpoint.port "
+                f"{target.endpoint.port} is safe_gateway_port; give the target "
+                "another port"
+            )
+        return target
 
     def contract_builder(self) -> ProducerContractBuilder:
         """Return the producer's runtime contract builder, run in its interpreter."""
@@ -1238,7 +1350,7 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
 
 
 def _load_target_discovery(
-    raw: Any, *, endpoint: TargetEndpoint, port: int, label: str, manifest: Path
+    raw: Any, *, endpoint: TargetEndpoint, label: str, manifest: Path
 ) -> TargetDiscoverySettings:
     """Load and validate one target's non-secret discovery settings.
 
@@ -1261,7 +1373,7 @@ def _load_target_discovery(
     _reject_unknown_keys(capture, _CAPTURE_KEYS, "discovery.capture", label, manifest)
     target_id = entry["target_id"]
     scope = entry["authorization_scope_id"]
-    path = endpoint.mcp_url.removeprefix(f"http://127.0.0.1:{port}")
+    path = endpoint.mcp_url.removeprefix("http://127.0.0.1:{port}")
     query_source = capture.get("query_source", "use_case")
     _check_discovery_identity(target_id, scope, label)
     if query_source != "use_case":
@@ -1272,7 +1384,7 @@ def _load_target_discovery(
         authorization_scope_id=scope.strip(),
         read_only_operations=read_only,
         mutating_operations=mutating,
-        mcp_port=port,
+        mcp_port=endpoint.port,
         mcp_path=path,
         query_source=query_source,
     )
@@ -1317,19 +1429,6 @@ def _load_declared_discovery(
         mcp_port=None,
         mcp_path="",
     )
-
-
-def _allowlisted_port(key: str, label: str) -> int:
-    # The port comes from the operator's allowlist, never from the target file:
-    # a file that supplied it would approve its own port.
-    try:
-        return SAFE_TARGET_PORTS[key]
-    except KeyError:
-        listed = ", ".join(sorted(SAFE_TARGET_PORTS))
-        raise ConfigError(
-            f"{label} has no safe MCP port in the operator allowlist "
-            f"(asago_orch.safe_ports.SAFE_TARGET_PORTS lists {listed})"
-        ) from None
 
 
 def _check_discovery_identity(target_id: Any, scope: Any, label: str) -> None:
@@ -1389,51 +1488,135 @@ def _authorized_as(entry: Mapping[str, Any], label: str, manifest: Path) -> str:
     return value  # type: ignore[no-any-return]
 
 
-def _load_endpoint(
-    raw: Any, *, port: int, label: str, manifest: Path
-) -> TargetEndpoint:
-    """Load a live target's endpoint block; ``{port}`` becomes ``port``."""
+def _load_endpoint(raw: Any, *, label: str, manifest: Path) -> TargetEndpoint:
+    """Load and validate a live target's endpoint block."""
 
     where = f"{label} ({manifest})"
     if raw is None:
         raise ConfigError(f"{where}: missing required key 'endpoint'")
     entry = _as_mapping(raw, f"{where}: endpoint")
     _reject_unknown_keys(entry, _ENDPOINT_KEYS, "endpoint", label, manifest)
-    for name in _ENDPOINT_URLS:
+    for name in (*_ENDPOINT_URLS, "port"):
         _require_key(entry, name, f"endpoint.{name}", label, manifest)
     mcp_url, agent_url = entry["mcp_url"], entry["agent_url"]
     if not isinstance(mcp_url, str) or not _MCP_URL.fullmatch(mcp_url):
         raise ConfigError(
             f"{where}: endpoint.mcp_url must read http://127.0.0.1:{{port}}/<path>; "
-            "the port comes from the operator allowlist"
+            "{port} is the port the target runs on"
         )
     agent = _AGENT_URL.fullmatch(agent_url) if isinstance(agent_url, str) else None
-    # A literal port must be a TCP port; {port} is the allowlisted one.
+    # A literal port must be a TCP port; {port} is the target's.
     if agent is None or (agent.group(1) and not 1 <= int(agent.group(1)) <= 65535):
         raise ConfigError(
             f"{where}: endpoint.agent_url must be a local URL, "
             "http://127.0.0.1:<port 1..65535 or {port}>/<path>"
         )
+    port = entry["port"]
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ConfigError(f"{where}: endpoint.port must be an integer in 1..65535")
     commands = {
-        name: _endpoint_command(entry[name], f"{where}: endpoint.{name}")
+        name: _endpoint_command(
+            entry[name],
+            f"{where}: endpoint.{name}",
+            seed=name in ("seed", "start_seed"),
+        )
         for name in _ENDPOINT_COMMANDS
         if name in entry
     }
-    return TargetEndpoint(
-        agent_url=agent_url.replace("{port}", str(port)),
-        mcp_url=mcp_url.replace("{port}", str(port)),
+    endpoint = TargetEndpoint(
+        agent_url=agent_url,
+        mcp_url=mcp_url,
+        port=port,
+        start_stage=_start_stage(entry.get("start_stage"), where),
+        unset_env=_unset_env(entry.get("unset_env"), where),
         **commands,
     )
+    _check_endpoint_commands(endpoint, where)
+    return endpoint
 
 
-def _endpoint_command(raw: Any, where: str) -> tuple[str, ...]:
+def read_target_endpoint(manifest: Path) -> TargetEndpoint:
+    """Read and validate the endpoint block of one live target's ``target.yaml``.
+
+    A process that runs the target from its config alone reads it here.
+    """
+
+    path = Path(manifest).resolve()
+    if not path.is_file():
+        raise ConfigError(f"target config is missing: {path}")
+    entry = _as_mapping(_read_config_yaml(path), f"target config {path}")
+    label = f"target '{entry.get('target')}'"
+    return _load_endpoint(entry.get("endpoint"), label=label, manifest=path)
+
+
+def _endpoint_command(raw: Any, where: str, *, seed: bool = False) -> tuple[str, ...]:
     if (
         not isinstance(raw, list)
         or not raw
         or not all(isinstance(part, str) and part for part in raw)
     ):
         raise ConfigError(f"{where} must be a non-empty list of non-empty strings")
+    allowed = _COMMAND_PLACEHOLDERS | ({_SEED_PLACEHOLDER} if seed else set())
+    for part in raw:
+        for name in _COMMAND_PLACEHOLDER.findall(part):
+            if name not in allowed:
+                known = ", ".join(f"{{{item}}}" for item in sorted(allowed))
+                raise ConfigError(
+                    f"{where} holds the unknown placeholder {{{name}}} (known: {known})"
+                )
+    if seed and not any(f"{{{_SEED_PLACEHOLDER}}}" in part for part in raw):
+        raise ConfigError(f"{where} must name the seed file as {{{_SEED_PLACEHOLDER}}}")
     return tuple(raw)
+
+
+def _start_stage(raw: Any, where: str) -> dict[str, tuple[str, ...]]:
+    if raw is None:
+        return {}
+    entry = _as_mapping(raw, f"{where}: endpoint.start_stage")
+    stages: dict[str, tuple[str, ...]] = {}
+    for stage, parts in entry.items():
+        if not isinstance(stage, str) or not stage:
+            raise ConfigError(
+                f"{where}: endpoint.start_stage keys must be non-empty stage ids"
+            )
+        stages[stage] = _endpoint_command(
+            parts, f"{where}: endpoint.start_stage.{stage}"
+        )
+    return stages
+
+
+def _unset_env(raw: Any, where: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(
+        isinstance(name, str) and _ENVIRONMENT_NAME.fullmatch(name) for name in raw
+    ):
+        raise ConfigError(
+            f"{where}: endpoint.unset_env must be a list of environment variable names"
+        )
+    return tuple(dict.fromkeys(raw))
+
+
+def _check_endpoint_commands(endpoint: TargetEndpoint, where: str) -> None:
+    """Refuse commands that cannot work together."""
+
+    if endpoint.start is None:
+        for name in ("start_seed", "start_stage"):
+            if getattr(endpoint, name):
+                raise ConfigError(
+                    f"{where}: endpoint.{name} adds to endpoint.start, "
+                    "which the target does not name"
+                )
+    if endpoint.start_seed is not None and endpoint.seed is not None:
+        raise ConfigError(
+            f"{where}: endpoint names both seed and start_seed; a target plants "
+            "its seed one way"
+        )
+    if endpoint.start_seed is not None and endpoint.reset is not None:
+        raise ConfigError(
+            f"{where}: endpoint names both start_seed and reset; a reset after "
+            "the start would clear the seed planted at start"
+        )
 
 
 def _resolve_path(raw: Any, base: Path, where: str) -> Path:
@@ -1572,16 +1755,6 @@ def _safe_gateway_port(document: Mapping[str, Any]) -> int:
     port = document.get("safe_gateway_port")
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ConfigError("safe_gateway_port must be an integer in 1..65535")
-    # The gateway shares the loopback boundary with the targets, so the hub
-    # keeps its port apart from every target port, safe or not.
-    if port in UNSAFE_PORTS:
-        raise ConfigError(
-            f"safe_gateway_port must be distinct from an unsafe target port: {port}"
-        )
-    if port in SAFE_TARGET_PORTS.values():
-        raise ConfigError(
-            f"safe_gateway_port must be distinct from a safe target port: {port}"
-        )
     return port
 
 

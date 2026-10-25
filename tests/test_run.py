@@ -41,9 +41,6 @@ from asago_orch.run.stage_runner import (
 )
 from asago_orch.run.status import plan_exit_code
 
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
-
 
 def _document(root: Path, *, failing: str | None = None) -> dict:
     python = sys.executable

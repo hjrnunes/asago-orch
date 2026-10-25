@@ -7,11 +7,14 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from asago_orch.target_mode import SAFE, TWIN
 from asago_orch.twin_pairing.errors import PairingError
 from asago_orch.twin_pairing.pairs import pair_runs
 from asago_orch.twin_pairing.side import RunTree, read_run_tree
 from asago_orch.twin_pairing.summary import render_markdown, summarize
+
+# The target modes a run record may carry.
+SAFE = "safe"
+TWIN = "twin"
 
 
 def _check_modes(safe: RunTree, twin: RunTree) -> None:

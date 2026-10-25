@@ -14,7 +14,6 @@ from typing import Any
 
 from asago_orch.pins import ProjectPins, sha256_file
 from asago_orch.run.status import item_counts
-from asago_orch.target_mode import SAFE, TWIN, require_target_mode
 
 RUN_SCHEMA_VERSION = 1
 RUN_FILENAME = "run.json"
@@ -160,8 +159,6 @@ class RunRecord:
     persist: bool = True
     # The tools the run uses; empty for a configuration that selects none.
     tools: tuple[str, ...] = ()
-    # ``twin`` for a run of the twin execute pass; a safe run adds no key.
-    target_mode: str = SAFE
     # Stage id -> reason for a stage the run's inputs do not support.
     not_planned: dict[str, str] = field(default_factory=dict)
     # Problems that did not fail the run, such as a report page it could not
@@ -183,7 +180,6 @@ class RunRecord:
         use_case: Mapping[str, Any] | None = None,
         persist: bool = True,
         tools: Sequence[str] = (),
-        target_mode: str = SAFE,
     ) -> RunRecord:
         """Create a run record, optionally without touching the filesystem."""
 
@@ -215,7 +211,6 @@ class RunRecord:
             use_case=dict(use_case) if use_case is not None else None,
             persist=persist,
             tools=tuple(tools),
-            target_mode=require_target_mode(target_mode),
         )
         if persist:
             run.write()
@@ -320,8 +315,6 @@ class RunRecord:
         # configuration that selects none keep their earlier shape.
         if self.tools:
             document["tools"] = list(self.tools)
-        if self.target_mode == TWIN:
-            document["target_mode"] = TWIN
         if self.not_planned:
             document["not_planned"] = dict(self.not_planned)
         # Present only when the run recorded a problem that did not fail it, so

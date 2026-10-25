@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 from reporting_support import write_component_tree
+from run_pipeline_support import PACKAGES, Pipeline
 from stage_doubles import FunctionStage
-from test_cli_target_mode import PACKAGES, Pipeline
 from test_execute import _author
 from twin_pairing_support import LANDED, package, run_tree
 
@@ -19,9 +19,6 @@ import asago_orch.__main__ as cli
 import asago_orch.reporting.render as render
 from asago_orch.__main__ import build_parser, main
 from asago_orch.reporting.results import RESULTS_SCHEMA
-
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
 
 # --- report run ----------------------------------------------------------------------
 

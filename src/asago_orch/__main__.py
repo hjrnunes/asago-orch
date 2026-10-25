@@ -19,7 +19,6 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.pins import capture_pins, sha256_file
-from asago_orch.qualification.tool_entry import UnknownTool, safe_target_only
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
@@ -34,6 +33,16 @@ from asago_orch.run.record import (
     recorded_use_case,
 )
 from asago_orch.run.report_results import build_report_results, write_report_results
+from asago_orch.run.reuse_policy import (
+    check_reuse_declared_state,
+    check_reuse_kind_known,
+    check_reuse_target_kind,
+    check_reuse_twin_record,
+    check_reuse_use_case,
+    recorded_adapt_tools,
+    recorded_target_readers,
+    target_readers,
+)
 from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
 from asago_orch.run.stage_runner import StageRunner
 from asago_orch.run.status import (
@@ -46,25 +55,12 @@ from asago_orch.run.status import (
     plan_exit_code,
     run_exit_code,
 )
-from asago_orch.run.target_mode_policy import (
-    check_reuse_declared_state,
-    check_reuse_kind_known,
-    check_reuse_source,
-    check_reuse_target_kind,
-    check_reuse_use_case,
-    check_twin_range,
-    check_twin_tools,
-    recorded_adapt_tools,
-    recorded_target_readers,
-    target_readers,
-)
 from asago_orch.stage_coverage.capture import default_tool_dir
 from asago_orch.stage_coverage.capture import prepare as prepare_coverage
 from asago_orch.stage_coverage.report import CoverageReportError
 from asago_orch.stage_coverage.report import build_report as build_coverage_report
 from asago_orch.stage_coverage.report import render_summary as render_coverage_summary
 from asago_orch.stage_coverage.report import write_report as write_coverage_report
-from asago_orch.target_mode import SAFE, TARGET_MODES, TWIN
 from asago_orch.twin_pairing import PairingError, write_twin_pairing
 
 DEFAULT_RUNS_DIR = "runs"
@@ -274,16 +270,6 @@ def build_parser() -> argparse.ArgumentParser:
     _add_profile_override_flag(run)
     _add_midojo_runtime_flag(run)
     run.add_argument(
-        "--target-mode",
-        choices=TARGET_MODES,
-        default=SAFE,
-        help=(
-            "Where execute runs the packages: the safe target (default), or the "
-            "unsafe twin. A twin run starts at adapt or execute, needs --reuse, "
-            "and stops at execute."
-        ),
-    )
-    run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
     run.add_argument("--run-id", default=None, help="Explicit run id.")
@@ -490,7 +476,6 @@ def _new_run(
     use_case: UseCase | None = None,
     persist: bool = True,
     tools: Sequence[str] = (),
-    target_mode: str = SAFE,
     notes: Sequence[str] = (),
 ) -> RunRecord:
     pins = capture_pins(config)
@@ -510,7 +495,6 @@ def _new_run(
             use_case=_use_case_document(use_case),
             persist=persist,
             tools=tools,
-            target_mode=target_mode,
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         raise SystemExit(f"could not create run record: {exc}") from exc
@@ -553,7 +537,6 @@ def default_registry(
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
     tools: Sequence[str] = (),
     scenarios: tuple[str, ...] = (),
-    target_mode: str = SAFE,
 ) -> dict[str, StageRunner]:
     """Return the runners of the hub-owned in-process stages the config declares."""
 
@@ -580,7 +563,6 @@ def default_registry(
             extra_argv=extra_argv.get("execute", ()),
             tools=tools,
             scenarios=scenarios,
-            target_mode=target_mode,
         )
     if config.has_stage("evaluate"):
         from asago_orch.run.evaluate import make_evaluate_runner
@@ -694,9 +676,8 @@ def command_run(args: argparse.Namespace) -> int:
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
-    mode = args.target_mode
-    reuse_path, reused_from, tools, left_out = _resolve_reuse_for_mode(
-        args, config, mode, use_case, extra_argv=extra_argv, flags=flags
+    reuse_path, reused_from, tools, left_out = _resolve_reuse_for_run(
+        args, config, use_case, extra_argv=extra_argv, flags=flags
     )
     notes = (*left_out, *_target_notes(use_case))
     stage_coverage = None
@@ -708,7 +689,6 @@ def command_run(args: argparse.Namespace) -> int:
         reused_from=reused_from,
         use_case=use_case,
         tools=tools,
-        target_mode=mode,
         notes=notes,
     )
     if stage_coverage is not None:
@@ -726,7 +706,6 @@ def command_run(args: argparse.Namespace) -> int:
             stage_timeout=stage_timeout,
             tools=tools,
             scenarios=scenarios,
-            target_mode=mode,
         ),
         dry_run=args.dry_run,
         retry=args.retry,
@@ -807,16 +786,15 @@ def _stage_timeout(args: argparse.Namespace) -> float:
     return args.timeout or DEFAULT_STAGE_TIMEOUT
 
 
-def _resolve_reuse_for_mode(
+def _resolve_reuse_for_run(
     args: argparse.Namespace,
     config,
-    mode: str,
     use_case: UseCase | None,
     *,
     extra_argv: Mapping[str, Sequence[str]],
     flags: Sequence[str],
 ) -> tuple[Path | None, str | None, tuple[str, ...], tuple[str, ...]]:
-    """Apply the target-mode checks, then resolve ``--reuse``; exit on a refusal.
+    """Resolve ``--reuse`` and apply the reuse checks; exit on a refusal.
 
     Return the reuse source, its run id, the run's tool selection, and a note
     for each default tool left out. The selection is the ``--tool`` flags
@@ -834,12 +812,6 @@ def _resolve_reuse_for_mode(
         tools = tuple(flags)
         if not tools and not reuses_adapt:
             tools, left_out = _select_tools(config, use_case, ())
-        if mode == TWIN:
-            args.to_stage = check_twin_range(
-                stage_ids, args.from_stage, args.to_stage, args.reuse
-            )
-            if not reuses_adapt:
-                _check_twin_tools(config, tools)
         reuse_path, reused_from = _resolve_reuse(args)
         source = read_run(reuse_path) if reuse_path is not None else None
         if source is not None:
@@ -859,8 +831,6 @@ def _resolve_reuse_for_mode(
                 tools = recorded
             else:
                 tools, left_out = _select_tools(config, use_case, ())
-        if mode == TWIN and reuses_adapt:
-            _check_twin_tools(config, tools, reuse_path, reused_from)
         if reuse_path is not None and source is not None:
             reused = _reused_stage_ids(stage_ids, args.from_stage)
             source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
@@ -894,10 +864,9 @@ def _resolve_reuse_for_mode(
                 reused=reused,
                 readers=readers,
             )
-            check_reuse_source(
+            check_reuse_twin_record(
                 stage_ids,
-                run_mode=mode,
-                source_mode=source.get("target_mode", SAFE),
+                source=source,
                 source_id=reused_from,
                 from_stage=args.from_stage,
             )
@@ -927,43 +896,6 @@ def _reused_adapt_tools(
         raise ConfigError(
             f"cannot reuse the adapt output of run '{reused_from}': {exc}"
         ) from exc
-
-
-def _check_twin_tools(
-    config,
-    tools: Sequence[str],
-    reuse_path: Path | None = None,
-    reused_from: str | None = None,
-) -> None:
-    """Refuse a twin run that would execute a tool that runs on the safe target only.
-
-    ``reuse_path`` is the saved run whose adapt output the twin run reuses;
-    without it only the selection is checked.
-    """
-
-    def safe_only(tool: str) -> bool:
-        entry = config.tools.get(tool)
-        try:
-            return safe_target_only(tool, (entry.entry or None) if entry else None)
-        except UnknownTool:
-            # Execute refuses a tool without an entry with its own error.
-            return False
-
-    reused_adapt = None
-    if reuse_path is not None:
-        source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
-        reused_adapt = recorded_adapt_tools(source_root)
-    check_twin_tools(
-        tools,
-        safe_target_only=safe_only,
-        twin_tools=[
-            key
-            for key, tool in config.tools.items()
-            if tool.adapter and not safe_only(key)
-        ],
-        reused_adapt_tools=reused_adapt,
-        source_id=reused_from,
-    )
 
 
 def _reused_stage_ids(stage_ids: Sequence[str], from_stage: str | None) -> list[str]:

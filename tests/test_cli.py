@@ -36,9 +36,6 @@ from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.runner import RunRunner, StageOutcome
 from asago_orch.run.stage_runner import StageRunner
 
-# The demo test target is not in the operator's safe-port allowlist.
-pytestmark = pytest.mark.usefixtures("allowlist_demo_target")
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
