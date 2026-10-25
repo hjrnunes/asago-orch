@@ -747,7 +747,14 @@ def test_a_live_target_without_its_declaration_files_is_refused(
 
 
 def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -> None:
-    for key in ("klarna", "airbnb", "occiai"):
+    for key in (
+        "klarna",
+        "klarna-unsafe",
+        "airbnb",
+        "airbnb-unsafe",
+        "occiai",
+        "occiai-unsafe",
+    ):
         use_case = config.use_case(key)
         manifest = yaml.safe_load(use_case.target.manifest.read_text())
         own = yaml.safe_load(use_case.manifest.read_text())
@@ -760,6 +767,7 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "target",
             "kind",
             "authorized_as",
+            "declarations",
             "runtime_contract",
             "endpoint",
             "discovery",
@@ -789,7 +797,14 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
 def test_the_shipped_use_cases_are_named_after_their_targets(
     config: ProjectsConfig,
 ) -> None:
-    for key in ("klarna", "airbnb", "occiai"):
+    for key in (
+        "klarna",
+        "klarna-unsafe",
+        "airbnb",
+        "airbnb-unsafe",
+        "occiai",
+        "occiai-unsafe",
+    ):
         use_case = config.use_case(key)
 
         assert use_case.key == key

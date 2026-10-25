@@ -94,13 +94,13 @@ def test_twin_pairing_turns_a_refusal_into_an_exit(tmp_path: Path) -> None:
         main(argv)
 
 
-def test_twin_pairing_refuses_a_safe_run_given_as_the_twin_run(tmp_path: Path) -> None:
+def test_twin_pairing_refuses_two_runs_of_the_same_target(tmp_path: Path) -> None:
     runs = _runs(tmp_path)
     run_tree(runs, "safe-2", {"A": package()})
     argv = _argv(tmp_path)
     argv[argv.index("twin-1")] = "safe-2"
 
-    with pytest.raises(SystemExit, match="error: safe-2: --twin-run names a run"):
+    with pytest.raises(SystemExit, match="error: the runs must name different targets"):
         main(argv)
 
 

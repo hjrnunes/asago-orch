@@ -185,6 +185,8 @@ def test_capture_reads_the_state_of_the_target_discover_starts(
 ) -> None:
     port = select_free_port()
     service = _discover_service(tmp_path / "lifecycle", port)
+    assert "--state-summary" in service.start
+    assert STATE_SUMMARY_ENV in service.unset_env
 
     with _serving(service, tmp_path) as url:
         state = _capture_state(url)
@@ -199,6 +201,11 @@ def test_the_target_execute_starts_keeps_the_state_summary_hidden(
     # lifecycle (the gateway's) may list it for the agent under test.
     monkeypatch.setenv(STATE_SUMMARY_ENV, "1")
     port = select_free_port()
+    service = TargetLaunch.from_config(
+        CONFIG.target(DOMAIN).manifest, root=TARGET.path, python=TARGET.interpreter
+    ).service(port=port, stage="execute")
+    assert "--state-summary" not in service.start
+    assert STATE_SUMMARY_ENV in service.unset_env
 
     with _execute_serving(tmp_path, port, {STATE_SUMMARY_ENV: "1"}) as url:
         listed = asyncio.run(_listed_tools(url))

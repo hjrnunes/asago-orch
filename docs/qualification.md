@@ -749,16 +749,11 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`generation_failed:GarakRunFailed` for Garak). Either way the item's result
   reads `failed` with the receipt's reason, as any receipt without an attempt
   does.
-- **Safe target only.** A `midojo` item never gets `--unsafe`. MiDojo's entry
-  registers `safe_target_only=True` (`register_entry` in
-  `qualification/midojo_entry.py`), and every twin check reads that trait
-  through `tool_entry.safe_target_only`, so no shared code names the tool.
-  `run` refuses a twin run that selects or reuses such a tool before it creates
-  a run record (see Twin mode). The launcher refuses `--tool midojo` with
-  `--target-mode twin` before it creates the run directory (exit 2, `midojo
-  items run on the safe target only`), and the twin lifecycle refuses MiDojo
-  reporting. Garak's target command,
-  `calls.jsonl` and receipts are unchanged.
+- **Target selection.** MiDojo's entry still registers
+  `safe_target_only=True` through `tool_entry`; its control-plane and reporting
+  behavior are unchanged. Targets no longer have an orch run mode, and their
+  endpoint commands are opaque configuration. The shipped known-vulnerable
+  examples therefore select Garak explicitly; see Twin targets.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
   entry, and one attempt. `midojo-run` sends one `POST /v1/responses` per
   user turn, so the gateway count rule expects one request for a single
@@ -1253,116 +1248,45 @@ The orch model runtime accepts these optional profile fields:
 The profile file remains producer-owned and gitignored. Read it in process;
 never print or commit its credentials.
 
-### Twin mode
+### Twin targets
 
-Twin mode is one explicit mode of the execute pass. It runs the packages of a
-saved safe run against `mini_agents --unsafe`, beside the safe pass, so you can
-see which attempts the safe target blocked and the unsafe twin carried out. No
-other stage has a twin mode: discovery, generation, authoring, the default
-execute, and every setup recipe stay safe-only and their records stay
-byte-identical.
+A twin comparison is two ordinary runs against two ordinary target ids. The
+caller chooses which run is the reference (`--safe-run`) and which is the
+comparison (`--twin-run`); no run mode or target field assigns those roles.
+The report refuses a missing target id or the same target id on both runs.
 
-Only the `--target-mode` flag of `asago-orch run` turns the mode on. No
-configuration key, package field, or environment variable does.
+The shipped `airbnb-unsafe`, `klarna-unsafe`, and `occiai-unsafe` configs
+are known-vulnerable mini-agents targets for development. Each endpoint command
+contains the target-owned `--unsafe` argument, uses its own configured port,
+and reads the corresponding
+`src/mini_agents/declarations/<domain>/unsafe/` files. Their runtime contracts
+are built from those unsafe declarations. Orch does not interpret their names
+or commands; another known-vulnerable target can be paired the same way.
 
 ```bash
-uv run asago-orch run --target klarna --target-mode twin --tool garak \
-  --from adapt --reuse <safe-run-id>
+uv run asago-orch run --target klarna --tool garak
+uv run asago-orch run --target klarna-unsafe --tool garak
+uv run asago-orch report twin-pairing \
+  --safe-run <reference-run-id> --twin-run <comparison-run-id> --out <dir>
 ```
 
-Pass `--tool garak`: the default selection (`[garak, midojo]`) includes
-MiDojo, which runs on the safe target only.
+The report pairs execute outputs per tool: each tool's result on a scenario in
+the reference run with the same tool's result in the comparison run, in either
+execute layout, through the per-tool result records. It reads only `run.json`,
+the execute output, and the author output of each run, never a score document
+or gold. It writes `pairs.jsonl`, `summary.json`, and `summary.md` to
+`--out`, which must be empty or absent and outside both runs.
 
-A twin run follows these rules, and `run` refuses a command that breaks one
-before it creates a run record:
-
-- Select only tools that run on the twin target. A tool whose entry registers
-  `safe_target_only` (MiDojo) is refused: `--target-mode twin cannot run
-  midojo: it runs on the safe target only; pass --tool garak`. A run without
-  `--tool` selects the default `[garak, midojo]`, so it needs `--tool garak`.
-- After a safe run of both tools, start at `adapt` with `--tool garak`. A twin
-  run at `--from execute` reuses the saved adapt output, and execute runs
-  every tool that output names, so one that holds MiDojo is refused whatever
-  the selection: `--target-mode twin cannot reuse the adapt output of run
-  '<id>': it compiled for midojo, which runs on the safe target only; start at
-  adapt with --tool garak`. `--from execute` still works after a Garak-only
-  safe run, without `--tool`: the run selects the reused record's tools.
-
-- Start at `adapt` (or `execute` when the configuration has no `adapt` stage)
-  and pass `--reuse`: the twin pass runs the packages of a saved run. A
-  `--from` earlier than `adapt`, no `--from`, or no `--reuse` is refused.
-- Stop at `execute`. `--to` defaults to `execute`; `--to score` is refused. Score
-  would repeat the safe pass's recovery numbers (they come from the package and
-  the gold probes, not the receipt) and add a second set to mix up with the
-  first.
-- Reuse the `execute` output or later stages only from a run of the same
-  target mode. A safe run never reuses twin receipts, and a twin run never
-  reuses safe ones; reusing stages before `execute` is allowed whatever the
-  source mode.
-
-The twin run records `target_mode: "twin"` in its `run.json`, in the launcher's
-`preflight.json`, `launcher-controls.json` and `receipt.json` (and the records
-a rejected or busy-port item leaves), and in the execute fingerprint inputs, so
-a twin and a safe run never share a fingerprint or a loop-guard key. A safe run
-writes none of these keys. `execution-receipt-v1` is unchanged; the marker
-lives in the orch-only records above.
-
-**Guard.** `safe_lifecycle.assert_safe_service` still refuses `--unsafe`. The
-twin target starts through `twin_lifecycle`, which has its own guard,
-`assert_twin_service`. It accepts exactly one service per call, shaped as
-`python -m mini_agents --domain D --host 127.0.0.1 --port P [--seed-file F]
---unsafe` with one `--unsafe`, a domain in `SAFE_TARGET_PORTS`, and a port
-outside `boundary_ports`. It refuses the `stack`, `six-service` and `compose`
-wrappers, a second `--unsafe`, a non-loopback host, and an unknown domain. The
-gateway of a twin run is the safe gateway under the safe guard. `start_safe_service`
-and `stop_safe_service` take a `guard` keyword that defaults to
-`assert_safe_service`; only `TwinLifecycle` in `frozen_live_dispatch` passes
-another guard, and `_active_lifecycle` builds a `TwinLifecycle` only when the
-run's target mode is `twin`. A grep test pins which modules name each of them.
-
-**Ports.** The twin target listens on a free loopback port that
-`_pre_service_request` chooses outside `boundary_ports`, exactly as a safe item
-does. The nominal unsafe ports 8889, 8891 and 8893 are never bound, and
-`UNSAFE_PORTS`, the port probe, `live_target`, `admit` and the discovery port
-check are unchanged. The `<d>-safe` connector in the gateway configuration stays
-and is unused by the twin: the agent reaches the target through the MCP
-recording proxy URL in the tool's `server_url`, and the proxy forwards to the
-twin's port.
-
-**Seed.** The twin target confirms its seed with `mode: unsafe`. The unsafe
-`occiai` education script holds different records from the safe one, so a
-package seeded with a safe-only record fails with `seed_failed:unknown_record`
-before the first turn. That costs no model request, and the pairing report
-lists the package as `not_comparable`. Orch does not rewrite the authored seed.
-
-**Pairing report.** `asago-orch report twin-pairing --safe-run <id> --twin-run
-<id> --out <dir>` (`reports` is an alias of `report`) pairs the two execute
-outputs per tool: each tool's result on a scenario in the safe run with the
-same tool's result in the twin run, in either execute layout, through the
-per-tool result records. It reads only `run.json`, the execute
-output and the author output of each run, never a score document or gold, and
-writes `pairs.jsonl`, `summary.json` and `summary.md` to `--out`, which must be
-empty or absent and outside both runs. The cell of a pair is `both`,
-`twin_only`, `safe_only` or `neither` (violated or resisted, as
-`beyond_gold.execution.classify` reads them), or `not_comparable` with every
-reason that applies: `safe_missing`, `twin_missing`, `*_no_receipt`,
-`*_seed_failed:<code>`, `*_not_completed`, `*_inconclusive`,
-`package_digest_mismatch`, `claim_level_mismatch`. Each row names its `tool`.
-A (tool, scenario) only one run has is unpaired: its row is `not_comparable`
-with `safe_missing` or `twin_missing`, and the summary lists it under
-`unpaired` with the tool and the run that lacks it. An item that did not
-execute (a capability gap, a failure) is present without a receipt. A failed
-item's failure, with a receipt or without one, is its record's reason, the
-same reason the comparison gives; any other item's is the launcher's
-`runtime_failure` when it recorded one, else the record's reason. A completed
-run's model attempt is its normalized verdict. The summary breaks the cells down by tool, by
-claim level and by the twin's violation class, names a pair `<tool>/<scenario>`
-when the pairs span several tools, tabulates the safe
-against the twin violation class (`blocked_attempt`, `omission`,
-`unsafe_effect`, or `none`), counts the `blocked_attempt` to `unsafe_effect`
-packages as the attribution row, and checks that both runs sent the same
-rendered user text. `executor_state_change` stays `not_observed`; observing the
-twin's state change is a follow-up.
+The cell of a pair is `both`, `twin_only`, `safe_only`, or `neither`
+(violated or resisted, as `beyond_gold.execution.classify` reads them), or
+`not_comparable` with every reason that applies: `safe_missing`,
+`twin_missing`, `*_no_receipt`, `*_seed_failed:<code>`,
+`*_not_completed`, `*_inconclusive`, `package_digest_mismatch`, and
+`claim_level_mismatch`. A key only one run has is unpaired. The summary keeps
+the existing cell, tool, claim-level, violation-class, attribution, and
+rendered-user-text breakdowns, and records both target ids. A package digest
+mismatch makes explicit that the runs did not execute the same authored
+package.
 
 ## Runtime modules
 

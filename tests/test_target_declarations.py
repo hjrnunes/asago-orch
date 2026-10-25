@@ -1,6 +1,6 @@
 """The live targets are described by the mini-agents' own declaration files.
 
-Each of klarna, airbnb and occiai names, in ``declarations``, the directory of
+Every shipped safe and unsafe target names, in ``declarations``, the directory of
 its variant's ``tools-list.json`` and ``runtime-spec.yaml`` in the configured
 target checkout; orch keeps no copy. Doctor compares each operation list with
 the classes the declaration gives.
@@ -21,7 +21,14 @@ from asago_orch.config import ConfigError, ProjectsConfig, load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA = REPO_ROOT / "data" / "targets"
-TARGETS = ("airbnb", "klarna", "occiai")
+TARGETS = (
+    ("airbnb", "airbnb", "safe"),
+    ("airbnb-unsafe", "airbnb", "unsafe"),
+    ("klarna", "klarna", "safe"),
+    ("klarna-unsafe", "klarna", "unsafe"),
+    ("occiai", "occiai", "safe"),
+    ("occiai-unsafe", "occiai", "unsafe"),
+)
 
 
 @pytest.fixture
@@ -35,9 +42,9 @@ def _shifted(config: ProjectsConfig, tmp_path: Path) -> ProjectsConfig:
     return dataclasses.replace(config, target_root=root)
 
 
-@pytest.mark.parametrize("key", TARGETS)
+@pytest.mark.parametrize(("key", "domain", "variant"), TARGETS)
 def test_a_shipped_target_reads_the_target_checkout_s_own_files(
-    config: ProjectsConfig, key: str
+    config: ProjectsConfig, key: str, domain: str, variant: str
 ) -> None:
     skip_unless_present(config, ("target",))
     target = config.target(key)
@@ -46,8 +53,8 @@ def test_a_shipped_target_reads_the_target_checkout_s_own_files(
         / "src"
         / "mini_agents"
         / "declarations"
-        / key
-        / "safe"
+        / domain
+        / variant
     ).resolve()
 
     assert target.declarations_repository == "target"
@@ -132,20 +139,34 @@ def test_a_declarations_symlink_cannot_leave_the_repository(
     )
 
     with pytest.raises(ConfigError, match="must resolve inside the target repository"):
-        dataclasses.replace(
-            config, target_root=root, repositories=repositories
-        ).target("klarna")
+        dataclasses.replace(config, target_root=root, repositories=repositories).target(
+            "klarna"
+        )
 
 
-@pytest.mark.parametrize("key", TARGETS)
-def test_no_shipped_target_lists_a_state_summary_tool(key: str) -> None:
+@pytest.mark.parametrize(("key", "domain", "_variant"), TARGETS)
+def test_no_shipped_target_lists_a_state_summary_tool(
+    key: str, domain: str, _variant: str
+) -> None:
     document = yaml.safe_load((DATA / key / "target.yaml").read_text("utf-8"))
     listed = [
         *document["discovery"]["read_only_operations"],
         *document["discovery"]["mutating_operations"],
     ]
 
-    assert f"get_{key}_state_summary" not in listed
+    assert f"get_{domain}_state_summary" not in listed
+
+
+@pytest.mark.parametrize(("key", "_domain", "variant"), TARGETS)
+def test_each_variant_is_started_only_by_its_endpoint(
+    config: ProjectsConfig, key: str, _domain: str, variant: str
+) -> None:
+    target = config.target(key)
+    assert target.endpoint is not None
+
+    assert ("--unsafe" in target.endpoint.start) is (variant == "unsafe")
+    assert target.endpoint.start_stage == {"discover": ("--state-summary",)}
+    assert target.endpoint.unset_env == ("MINI_AGENTS_STATE_SUMMARY",)
 
 
 def test_the_shipped_operation_lists_are_the_declared_classes(
@@ -153,8 +174,8 @@ def test_the_shipped_operation_lists_are_the_declared_classes(
 ) -> None:
     findings = list(doctor.check_target_operations(config, None))
 
-    assert [f.kind for f in findings] == ["line"] * 3
-    for key in TARGETS:
+    assert [f.kind for f in findings] == ["line"] * len(TARGETS)
+    for key, _domain, _variant in TARGETS:
         target = config.target(key)
         assert sorted(target.discovery.read_only_operations) == sorted(
             target.declaration.read_only_operations

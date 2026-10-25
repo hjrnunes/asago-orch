@@ -305,9 +305,13 @@ def test_report_run_turns_a_twin_run_that_cannot_be_paired_into_an_exit(
     tmp_path: Path,
 ) -> None:
     runs = _runs(tmp_path)
+    safe_record = runs / "run-1" / "run.json"
+    safe = json.loads(safe_record.read_text(encoding="utf-8"))
+    safe["target"] = {"id": "klarna"}
+    safe_record.write_text(json.dumps(safe), encoding="utf-8")
     run_tree(runs, "not-twin", {"SCN-001": package()})
 
-    with pytest.raises(SystemExit, match="error: not-twin: --twin-run names a run"):
+    with pytest.raises(SystemExit, match="error: the runs must name different targets"):
         main(_argv(tmp_path, "--twin-run", "not-twin"))
 
     assert not (tmp_path / "out").exists()
