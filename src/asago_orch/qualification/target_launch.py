@@ -7,7 +7,8 @@ optional ``health``, ``seed`` and ``reset`` commands. ``TargetLaunch`` joins
 that block with the target checkout the commands run from and the interpreter
 that fills ``{python}``; orch knows nothing else about the target. Every
 command runs with the environment the target gets: orch's own, less the
-block's ``unset_env``.
+block's ``unset_env`` and ``safe_lifecycle.TOOL_SESSION_ENV`` (the MiDojo
+session, token, control-plane URL and real MCP URL variables).
 """
 
 from __future__ import annotations
