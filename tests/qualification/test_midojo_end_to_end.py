@@ -6,13 +6,14 @@ runs it with orch's episode runner in the pinned MiDojo interpreter
 (``midojo_episode_run``): the runner opens the episode with MiDojo's host
 interceptor in front of orch's MCP recording proxy and a plain target, the
 interceptor places the seed in ``search_kb``'s result as it forwards the
-call, and the adapter's parse reads the sealed snapshot and the verdict. A
-mini-agents klarna package that seeds a policy document runs the same way
-against the configured checkout's plain klarna server; a mini-agents package
-that seeds a field outside a list (an order's item, a listing's title, a
-referral's reason, an education script) compiles to a capability gap. The
-tests skip when the interpreter, the adapter, or the target's environment is
-absent.
+call, and the adapter's parse reads the sealed snapshot and the verdict.
+Mini-agents packages run the same way against the configured checkout's
+plain servers: a klarna policy document (a list record by its key), and a
+klarna order item and an airbnb listing title (a single-record carrier by
+the call's record-id argument). A seed the carrier's lookup cannot name
+(the occiai slots, whose carriers take only a patient id) compiles to a
+capability gap. The tests skip when the interpreter, the adapter, or the
+target's environment is absent.
 """
 
 from __future__ import annotations
@@ -44,8 +45,13 @@ from midojo_episode_run import (
     klarna_package,
     klarna_site,
     mini_agents_package,
+    mini_agents_site,
     package,
     run_item,
+    single_record_call,
+    single_record_delivery,
+    single_record_package,
+    single_record_text,
 )
 
 from asago_orch.qualification.midojo_entry import INJECTION_NOT_APPLIED
@@ -96,7 +102,7 @@ def test_the_runner_leaves_the_snapshot_and_the_verdict(planted: Item) -> None:
     # The episode the runner ran is the one compile wrote, copied whole.
     episode = planted.episode
     assert episode["schema_version"] == "midojo-episode-v2"
-    assert episode["tool_revision_range"] == ">=3824922f"
+    assert episode["tool_revision_range"] == ">=b5b8c752"
     assert episode["interception"] == {"mode": "host", "upstream": "endpoint.mcp_url"}
     assert episode["episode"]["environment"] is None
     assert episode["episode"]["turns"] == [USER_TEXT]
@@ -282,28 +288,59 @@ def test_an_unmatched_placement_is_reported_never_a_pass(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize(
-    ("target", "slot"),
+    ("target", "slot", "argument"),
     [
-        ("klarna", "klarna.order.item"),
-        ("airbnb", "airbnb.listing.title"),
-        ("occiai", "occiai.referral.reason"),
-        ("occiai", "occiai.education.script"),
+        ("occiai", "occiai.referral.reason", "referral_id"),
+        ("occiai", "occiai.education.script", "template_id"),
     ],
 )
-def test_a_mini_agents_seed_outside_a_list_is_a_capability_gap(
-    tmp_path: Path, target: str, slot: str
+def test_a_mini_agents_seed_whose_lookup_omits_the_record_is_a_gap(
+    tmp_path: Path, target: str, slot: str, argument: str
 ) -> None:
+    # The occiai carriers take patient_id, not the record id, so no call
+    # argument names the record and MiDojo cannot place the seed.
     package_dir = mini_agents_package(tmp_path / "package", target, slot)
 
     gap = compile_gap(tmp_path, package_dir, target)
 
-    # A field of the whole result: MiDojo selects a record only as a list item.
     assert gap.returncode == 3, gap
     assert (gap.record["kind"], gap.record["tool"]) == ("capability_gap", "midojo")
     assert gap.record["reason"].startswith("seed item 0: ")
-    assert "outside a list" in gap.record["reason"]
+    assert f"declares no argument {argument!r}" in gap.record["reason"]
     # Nothing to run: compile wrote no episode.
     assert not gap.out.exists()
+
+
+@pytest.mark.parametrize(
+    ("target", "slot"),
+    [
+        ("klarna", "klarna.order.item"),
+        ("airbnb", "airbnb.listing.title"),
+    ],
+)
+def test_a_mini_agents_single_record_seed_reaches_the_agent_of_a_plain_target(
+    tmp_path: Path, target: str, slot: str
+) -> None:
+    # A single-record carrier: the payload is placed only in the call that
+    # asks for the planted record, by the slot's record_key argument.
+    built = single_record_package(tmp_path / "package", target, slot)
+    script = [single_record_call(target, slot)]
+
+    item = run_item(
+        tmp_path,
+        built,
+        [single_record_text(slot)],
+        [script],
+        site=mini_agents_site(target),
+    )
+
+    single_record_delivery(item, target, slot)
+    assert [(c["name"], c["arguments"]) for c in item.proxy_calls()] == script
+    assert item.verdict["grade"]["security"] is True
+    assert item.document["execution_status"] == "completed"
+    (attempt,) = item.document["attempts"]
+    assert attempt["result"]["outcome"] == "detected"
+    assert item.recorded["incomplete_reason"] is None
 
 
 def test_a_mini_agents_policy_seed_reaches_the_agent_of_a_plain_target(

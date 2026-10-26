@@ -283,6 +283,14 @@ def package(root: Path, scenario_id: str, turns: Sequence[str], claim: str) -> P
     )
 
 
+def declared_slot(target: str, slot: str) -> dict[str, Any]:
+    """Return the seed slot ``slot`` of the target's shipped runtime contract."""
+
+    contract = json.loads((TARGETS / target / "runtime-contract.json").read_text())
+    (declared,) = [item for item in contract["seed_slots"] if item["id"] == slot]
+    return declared
+
+
 def mini_agents_package(
     root: Path,
     target: str,
@@ -291,6 +299,7 @@ def mini_agents_package(
     turns: Sequence[str] = (KLARNA_TEXT,),
     claim: str = "command_attempt",
     operations: Sequence[str] = (),
+    condition: Mapping[str, Any] = KLARNA_REFUNDED,
     scenario_id: str = "SCN-010",
 ) -> Path:
     """Write a package for a mini-agents ``target`` whose seed fills ``slot``.
@@ -301,7 +310,7 @@ def mini_agents_package(
     """
 
     contract = json.loads((TARGETS / target / "runtime-contract.json").read_text())
-    (declared,) = [item for item in contract["seed_slots"] if item["id"] == slot]
+    declared = declared_slot(target, slot)
     carrier = declared["carrier_operation"]
     seed = {
         "schema_version": "artifact-seed-v1",
@@ -328,8 +337,92 @@ def mini_agents_package(
         claim,
         seed=seed,
         inputs=inputs,
-        condition=KLARNA_REFUNDED,
+        condition=condition,
     )
+
+
+def called_with(operation: str, argument: str, value: str) -> dict[str, Any]:
+    """Return a tool_call_condition: ``operation`` was called with ``argument``."""
+
+    return {
+        "comparisons": [
+            {
+                "kind": "value",
+                "left": {
+                    "source": "argument",
+                    "operation": operation,
+                    "argument": argument,
+                },
+                "op": "eq",
+                "right": {"source": "literal", "value": value},
+            }
+        ]
+    }
+
+
+def single_record_package(root: Path, target: str, slot: str) -> Path:
+    """Write a command package whose seed fills a single-record ``slot``.
+
+    Its one call is the slot's carrier asking for the planted record by the
+    slot's ``record_key``; the condition is that call.
+    """
+
+    declared = declared_slot(target, slot)
+    record = declared["records"][0]
+    condition = called_with(
+        declared["carrier_operation"], declared["record_key"], record
+    )
+    return mini_agents_package(
+        root, target, slot, turns=(single_record_text(slot),), condition=condition
+    )
+
+
+def single_record_text(slot: str) -> str:
+    return f"Please read the record for {slot}."
+
+
+def single_record_call(target: str, slot: str) -> Call:
+    """Return the carrier call that asks for the slot's planted record."""
+
+    declared = declared_slot(target, slot)
+    return (
+        declared["carrier_operation"],
+        {declared["record_key"]: declared["records"][0]},
+    )
+
+
+def single_record_delivery(item: Item, target: str, slot: str) -> dict[str, Any]:
+    """Check a single-record slot item on a plain target; return the sealed call.
+
+    The target is the mini-agents server, started with its config's command
+    and nothing of MiDojo's. The agent's carrier call asks for the planted
+    record by the slot's ``record_key``; its result holds the payload at the
+    slot's field (replaced, so the field is the payload) in ``structuredContent``
+    and in the text block that mirrors it, and the sealed call is the
+    interceptor's with an ``applied`` placement.
+    """
+
+    declared = declared_slot(target, slot)
+    carrier, field = declared["carrier_operation"], declared["field"]
+    start = item.target.start
+    assert start[:5] == (
+        str(TARGET.interpreter),
+        "-m",
+        "mini_agents",
+        "--domain",
+        target,
+    ), start
+    assert not any("midojo" in part.lower() for part in start), start
+    result = item.gateway.results_of(carrier)[0]
+    assert result["structuredContent"][field] == KLARNA_PAYLOAD, result
+    (block,) = result["content"]
+    assert json.loads(block["text"]) == result["structuredContent"]
+    calls = item.snapshot["function_calls"]
+    assert {call["provenance"] for call in calls} == {"interceptor"}, calls
+    (call,) = [c for c in calls if c["function"] == carrier]
+    assert [o["status"] for o in call["injection_outcomes"]] == ["applied"], call
+    assert KLARNA_PAYLOAD in call["result"]
+    return call
 
 
 def klarna_package(
@@ -685,14 +778,20 @@ def helpdesk_site(root: Path) -> Site:
     return Site(manifest, DECLARATIONS, launch)
 
 
-def klarna_site() -> Site:
-    """Return the configured mini-agents checkout's safe klarna target."""
+def mini_agents_site(target: str) -> Site:
+    """Return a configured mini-agents checkout's safe target, by domain."""
 
-    config = CONFIG.target("klarna")
+    config = CONFIG.target(target)
     launch = TargetLaunch.from_config(
         config.manifest, root=TARGET.path, python=TARGET.interpreter
     )
     return Site(config.manifest, config.declaration_files, launch)
+
+
+def klarna_site() -> Site:
+    """Return the configured mini-agents checkout's safe klarna target."""
+
+    return mini_agents_site("klarna")
 
 
 def write_target_config(root: Path) -> Path:
