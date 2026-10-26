@@ -795,10 +795,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `record_key` or one the carrier's items do not declare as text, or a text
   over `max_chars`. Adapt writes the record as `capability-gap.json`, and
   execute runs no such item, so the run path never compiles a gapped package
-  again. No mini-agents seed slot is plantable yet: the order, listing,
-  referral and education fields lie outside a list, and the policy carriers
-  declare their whole result one string, so every mini-agents package is a
-  gap until the target declares its documents as structured content.
+  again. Of the mini-agents slots, the klarna and airbnb policy documents
+  (`documents[].body`, keyed by `doc_id`) are plantable; the order, listing,
+  referral and education fields lie outside a list, so a package that seeds
+  one is a gap.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`
   (`qualification/bundle_entry.py`). The consumer prepares the package in its
@@ -1019,8 +1019,12 @@ and that the receipt completes with the condition's verdict and the
 `episode` block. A snapshot edited after the seal is refused with
 `snapshot_digest_mismatch`, and a search that returns no article leaves the
 placement `unmatched` and the receipt failed with `injection_not_applied`.
-Two mini-agents klarna packages, compiled against the target checkout's own
-declarations, are capability gaps (exit 3) with no episode. Every snapshot
+A mini-agents klarna package that seeds a policy document runs the same way
+against the configured checkout's safe klarna server, started plain with its
+config's command and compiled against the checkout's own declarations: the
+payload reaches the agent in `retrieve_policy`'s result, applied, and the
+refund it asks for is forwarded. One that seeds an order's item compiles to a
+capability gap (exit 3) with no episode. Every snapshot
 and verdict the tests read is MiDojo's own output. The tests skip without
 the interpreter, the adapter, or the target checkout, and make no model
 request.

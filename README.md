@@ -220,7 +220,9 @@ fetch, and override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 `midojo` item's target starts plain, as for any other tool: it gets no MiDojo
 session, token or control-plane URL and plants no seed, because the
 interceptor places the seed in the carrier's result as it forwards the call.
-No mini-agents seed slot is plantable that way yet, so a mini-agents package
+Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
+`doc_id`) are plantable; a package that seeds a field outside a list (an
+order's item, a listing's title, a referral's reason, an education script)
 compiles to a capability gap. See `docs/qualification.md`. Tests marked `midojo` skip without this
 interpreter, the consumer's adapter, or the target checkout's `.venv`.
 
