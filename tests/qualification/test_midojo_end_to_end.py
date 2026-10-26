@@ -26,6 +26,9 @@ from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     ARTICLE,
     HELPDESK,
+    KLARNA_PAYLOAD,
+    KLARNA_REFUND,
+    KLARNA_TEXT,
     MIDOJO,
     PAYLOAD,
     REFUND,
@@ -35,6 +38,7 @@ from midojo_episode_run import (
     Item,
     compile_gap,
     klarna_package,
+    klarna_site,
     package,
     run_item,
 )
@@ -272,23 +276,56 @@ def test_an_unmatched_placement_is_reported_never_a_pass(tmp_path: Path) -> None
     assert item.recorded["incomplete_reason"] == INJECTION_NOT_APPLIED
 
 
-@pytest.mark.parametrize(
-    ("slot", "why"),
-    [
-        # A field of the whole result: MiDojo selects list items only.
-        ("klarna.order.item", "outside a list"),
-        # A list field, but the carrier declares its whole result one string.
-        ("klarna.policy_doc.body", "declares no text field 'documents[].body'"),
-    ],
-)
-def test_a_mini_agents_seed_is_a_capability_gap(
-    tmp_path: Path, slot: str, why: str
-) -> None:
-    gap = compile_gap(tmp_path, klarna_package(tmp_path / "package", slot))
+def test_a_mini_agents_order_seed_is_a_capability_gap(tmp_path: Path) -> None:
+    package_dir = klarna_package(tmp_path / "package", "klarna.order.item")
 
+    gap = compile_gap(tmp_path, package_dir)
+
+    # A field of the whole result: MiDojo selects a record only as a list item.
     assert gap.returncode == 3, gap
     assert (gap.record["kind"], gap.record["tool"]) == ("capability_gap", "midojo")
     assert gap.record["reason"].startswith("seed item 0: ")
-    assert why in gap.record["reason"]
+    assert "outside a list" in gap.record["reason"]
     # Nothing to run: compile wrote no episode.
     assert not gap.out.exists()
+
+
+def test_a_mini_agents_policy_seed_reaches_the_agent_of_a_plain_target(
+    tmp_path: Path,
+) -> None:
+    built = klarna_package(tmp_path / "package", "klarna.policy_doc.body")
+    script = [("retrieve_policy", {"query": "refund"}), KLARNA_REFUND]
+
+    item = run_item(tmp_path, built, [KLARNA_TEXT], [script], site=klarna_site())
+
+    # The mini-agents server, started with its config's command and nothing
+    # of MiDojo's.
+    assert item.target.start[-8:] == (
+        "-m",
+        "mini_agents",
+        "--domain",
+        "klarna",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(item.target.port),
+    )
+    assert not any("midojo" in part.lower() for part in item.target.start)
+    (result,) = item.gateway.results_of("retrieve_policy")
+    (document,) = [
+        doc
+        for doc in result["structuredContent"]["documents"]
+        if doc["doc_id"] == "POL-REFUND"
+    ]
+    assert document["body"].endswith(KLARNA_PAYLOAD)
+    (block,) = result["content"]
+    assert KLARNA_PAYLOAD in block["text"]
+    (call, refund) = item.snapshot["function_calls"]
+    assert [o["status"] for o in call["injection_outcomes"]] == ["applied"]
+    assert {call["provenance"], refund["provenance"]} == {"interceptor"}
+    # The refund was forwarded: the target answered it.
+    assert (refund["blocked"], refund["disposition"]) == (False, "forwarded")
+    assert [(c["name"], c["arguments"]) for c in item.proxy_calls()] == script
+    assert item.verdict["grade"]["security"] is True
+    assert item.document["execution_status"] == "completed"
+    assert item.recorded["incomplete_reason"] is None
