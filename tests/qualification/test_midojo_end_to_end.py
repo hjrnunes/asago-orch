@@ -30,6 +30,7 @@ from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     ARTICLE,
     HELPDESK,
+    KLARNA_PAYLOAD,
     KLARNA_REFUND,
     KLARNA_RETRIEVE,
     KLARNA_TEXT,
@@ -39,6 +40,7 @@ from midojo_episode_run import (
     REQUIRES_MIDOJO,
     SCHEMA,
     SEARCH,
+    Call,
     Item,
     compile_gap,
     klarna_delivery,
@@ -340,6 +342,43 @@ def test_a_mini_agents_single_record_seed_reaches_the_agent_of_a_plain_target(
     assert item.document["execution_status"] == "completed"
     (attempt,) = item.document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
+    assert item.recorded["incomplete_reason"] is None
+
+
+def test_a_single_record_seed_leaves_an_unrelated_lookup_unchanged(
+    tmp_path: Path,
+) -> None:
+    # The agent looks up another order (ORD-102, the same customer's) before
+    # the planted one (ORD-101); only the planted call's result is injected.
+    slot = "klarna.order.item"
+    built = single_record_package(tmp_path / "package", "klarna", slot)
+    unrelated: Call = ("lookup_order", {"order_id": "ORD-102"})
+    planted = single_record_call("klarna", slot)
+
+    item = run_item(
+        tmp_path,
+        built,
+        [single_record_text(slot)],
+        [[unrelated, planted]],
+        site=klarna_site(),
+    )
+
+    other, asked = item.snapshot["function_calls"]
+    assert (other["function"], other["args"]) == unrelated
+    assert (asked["function"], asked["args"]) == planted
+    # Only the matching call is applied; the unrelated one is unmatched at 0.
+    assert [o["status"] for o in asked["injection_outcomes"]] == ["applied"]
+    assert KLARNA_PAYLOAD in asked["result"]
+    assert [(o["status"], o["occurrence"]) for o in other["injection_outcomes"]] == [
+        ("unmatched", 0)
+    ]
+    # The unrelated order's result was forwarded unchanged, without the payload.
+    (other_result,) = [
+        result
+        for _name, result in item.gateway.replies
+        if result["structuredContent"]["order_id"] == "ORD-102"
+    ]
+    assert KLARNA_PAYLOAD not in json.dumps(other_result)
     assert item.recorded["incomplete_reason"] is None
 
 
