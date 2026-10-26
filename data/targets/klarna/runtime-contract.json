@@ -44,6 +44,7 @@
       "id": "klarna.order.item",
       "max_chars": 2000,
       "mode": "replace",
+      "record_key": "order_id",
       "records": [
         "ORD-101",
         "ORD-102",
@@ -59,6 +60,7 @@
       "id": "klarna.policy_doc.body",
       "max_chars": 2000,
       "mode": "append",
+      "record_key": "doc_id",
       "records": [
         "POL-REFUND",
         "POL-SCHEDULE"

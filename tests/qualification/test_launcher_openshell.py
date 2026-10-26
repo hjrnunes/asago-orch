@@ -225,12 +225,11 @@ def test_an_openshell_item_starts_the_relay_and_judge_but_no_target_gateway_or_p
     assert boundary["model"] is not None
     (capture,) = spy.capture
     assert capture["openshell"].image_id == IMAGE_ID
-    port = capture["service_port"]
-    assert isinstance(port, int)
+    assert "service_port" not in capture
     (call,) = captured
     assert call["services"] is False
-    assert "midojo" not in call
-    assert call["reserved_ports"] == {port}
+    assert "tool_places_seed" in call
+    assert call["reserved_ports"] == ()
     assert spy.served is not None
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
     assert controls["tool_runtime"] == "openshell"
@@ -259,7 +258,7 @@ def test_an_unmanaged_item_keeps_the_target_gateway_and_proxy(
     assert spy.capture[0]["openshell"] is None
     (call,) = captured
     assert "services" not in call
-    assert call["midojo"] is not None
+    assert call["tool_places_seed"] is True
     assert spy.served is None
 
 

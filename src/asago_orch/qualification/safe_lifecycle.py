@@ -35,20 +35,18 @@ STOP_RESULT_FILENAME = "stop-result.json"
 LOOPBACK_HOST = "127.0.0.1"
 # macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
 FREE_PORT_RANGE = (20000, 32767)
-
-
-@dataclass(frozen=True)
-class MidojoReporting:
-    """Where a target in MiDojo mode reports: the control plane and its log.
-
-    Such a target loads its ledger from the control plane at ``control_url``,
-    pushes the ledger after every call, reports the call there, and appends
-    one line per call to ``log_path``. The seed arrives with the ledger, so
-    the target gets no seed file.
-    """
-
-    control_url: str
-    log_path: Path
+# What no service inherits from this process: the variables that give or name
+# a MiDojo evaluation's session or control plane, and those that name the real
+# MCP server, a route past MiDojo's host interceptor (the set MiDojo withholds
+# from a host-mode agent, ``midojo.tool_endpoint.HOST_MODE_WITHHELD_ENV``). A
+# target and its gateway run plain; only MiDojo's runner holds a session.
+TOOL_SESSION_ENV = (
+    "MIDOJO_SESSION_TOKEN",
+    "MIDOJO_URL",
+    "MIDOJO_CONTROL_TOKEN",
+    "UPSTREAM_MCP_URL",
+    "MCP_SERVER_URL",
+)
 
 
 def gateway_service(root: Path, *, gateway_config: Path, port: int) -> SafeService:
@@ -64,17 +62,6 @@ def gateway_service(root: Path, *, gateway_config: Path, port: int) -> SafeServi
         stop=("pid", str(port)),
         healthcheck=("port", str(port)),
         cwd=str(root),
-    )
-
-
-def midojo_options(midojo: MidojoReporting) -> tuple[str, ...]:
-    """Return the arguments that start a target in MiDojo mode."""
-
-    return (
-        "--midojo-url",
-        midojo.control_url,
-        "--midojo-log",
-        str(midojo.log_path),
     )
 
 
@@ -549,19 +536,18 @@ def start_safe_service(
 ) -> dict[str, Any]:
     """Start one service and persist its captured identity.
 
-    The service inherits this process's environment, less its ``unset_env``,
-    with ``environment`` over it. With ``log_path``, the service's stdout and
-    stderr go to that private (0600) file; otherwise they are discarded. The
-    caller scrubs secret values from the log with :func:`scrub_service_log`
-    after the service stops.
+    The service inherits this process's environment, less its ``unset_env``
+    and ``TOOL_SESSION_ENV``, with ``environment`` over it. With ``log_path``,
+    the service's stdout and stderr go to that private (0600) file; otherwise
+    they are discarded. The caller scrubs secret values from the log with
+    :func:`scrub_service_log` after the service stops.
     """
 
     validate_port(service.port, label="service port")
     if not port_probe(service.port):
         raise PortInUseError(service.name, service.port)
-    inherited = {
-        key: value for key, value in os.environ.items() if key not in service.unset_env
-    }
+    withheld = {*service.unset_env, *TOOL_SESSION_ENV}
+    inherited = {key: value for key, value in os.environ.items() if key not in withheld}
     child_environment = {**inherited, **(dict(environment) if environment else {})}
     log_handle = _open_service_log(log_path)
     try:
@@ -886,11 +872,11 @@ def current_identity_or_none(pid: int) -> dict[str, Any] | None:
 __all__ = [
     "IDENTITY_FILENAME",
     "IDENTITY_SCHEMA",
-    "MidojoReporting",
     "PortInUseError",
     "STOP_RESULT_FILENAME",
     "SafeService",
     "ServiceBindConflict",
+    "TOOL_SESSION_ENV",
     "append_service_log_line",
     "bind_conflict_in_log",
     "build_safe_gateway_config",
@@ -902,7 +888,6 @@ __all__ = [
     "load_persisted_identity",
     "loopback_model_url",
     "loopback_target_url",
-    "midojo_options",
     "port_is_available",
     "port_is_listening",
     "process_is_descendant",

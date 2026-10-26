@@ -89,6 +89,7 @@ _SLOT_KEYS = (
     "max_chars",
     "mode",
     "records",
+    "record_key",
 )
 _SLOT_REQUIRED = (
     "id",
@@ -468,7 +469,7 @@ def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, A
             f"{path}: {where}.records must be a non-empty list of record ids"
         )
     _check_unique(records, path, f"{where} record")
-    return {
+    built = {
         "id": slot["id"],
         "carrier_operation": carrier,
         "field": slot["field"],
@@ -478,6 +479,18 @@ def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, A
         "max_chars": limit,
         "mode": slot.get("mode", default_mode(slot["content_kind"])),
     }
+    # The list item property that holds a record's id, for a field inside a
+    # list of records. Copied only when stated, so a slot without it builds
+    # the same contract as before; whether the carrier's output declares it
+    # is the consumer's compile to judge, per item.
+    if "record_key" in slot:
+        key = slot["record_key"]
+        if not isinstance(key, str) or not key.strip():
+            raise DeclaredTargetError(
+                f"{path}: {where}.record_key must be a non-empty string"
+            )
+        built["record_key"] = key
+    return built
 
 
 def _delivery(raw: Any, path: Path) -> list[str] | None:

@@ -155,7 +155,7 @@ class FakeCompile:
         module = "asago_verifiers.asago_episode_judge"
         reply = mode != "episode"
         document = {
-            "schema_version": "midojo-episode-v1",
+            "schema_version": "midojo-episode-v2",
             "verifiers": [{"check": "asago_rubric_judge_episode", "module": module}]
             if reply
             else [],

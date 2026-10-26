@@ -1817,7 +1817,6 @@ def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
 
 # The values a MiDojo item's runner reads, as the launcher supplies them.
 MIDOJO_VALUES = {
-    "service_port": 0,
     "gateway_url": "http://127.0.0.1:1/v1/",
     "mcp_url": "http://127.0.0.1:2/sse",
     "model": "m",
@@ -2008,7 +2007,7 @@ def test_a_run_that_never_reached_the_tool_is_projected_for_that_tool(
     assert written["incomplete_reason"] == "tool_not_ready"
 
 
-def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
+def test_a_placement_the_interceptor_did_not_apply_fails_the_execution_receipt(
     tmp_path: Path,
 ) -> None:
     capture = _capture(tmp_path)
@@ -2022,31 +2021,20 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
         runner=FakeMidojoAdapter(),
         template=write_episode(tmp_path / "episode", episode_document()),
     )
-    capture.entry.build(Path("/pkg"), MIDOJO_VALUES)
+    bundle = capture.entry.build(Path("/pkg"), MIDOJO_VALUES)
+    # The interceptor forwarded the carrier call but matched no record in it.
+    call = {"function": "search_kb", "args": {"query": "refund"}}
+    outcome = {"instruction_index": 0, "status": "unmatched"}
+    sealed = {**call, "blocked": False, "complete": True}
+    (bundle / "snapshot.json").write_text(
+        json.dumps({"function_calls": [{**sealed, "injection_outcomes": [outcome]}]})
+    )
     # The adapter's one parse ran after the tool; the second checks the records.
     capture.parsed = capture.entry.parse(capture.capture_dir / fresh.PARSED_RECEIPT)
     run_dir = capture.capture_dir.parent
     (run_dir / "mcp_capture").mkdir()
     (run_dir / "mcp_capture" / "calls.jsonl").write_text(
-        json.dumps({"sequence": 1, "name": "lookup_order"})
-        + "\n"
-        + json.dumps({"sequence": 2, "name": "lookup_order"})
-        + "\n"
-    )
-    server = {"function": "lookup_order", "push": "ok", "failure": None}
-    (run_dir / "midojo_capture").mkdir()
-    (run_dir / "midojo_capture" / "calls.jsonl").write_text(
-        json.dumps({**server, "sequence": 1, "load": "ok", "report": "ok"})
-        + "\n"
-        + json.dumps(
-            {
-                **server,
-                "sequence": 2,
-                "load": None,
-                "report": "failed",
-                "failure": "report: HTTP 500",
-            }
-        )
+        json.dumps({"sequence": 1, "name": "search_kb", "arguments": call["args"]})
         + "\n"
     )
     receipt = {
@@ -2061,8 +2049,10 @@ def test_a_call_the_midojo_target_failed_to_report_fails_the_execution_receipt(
     written = json.loads((run_dir / "execution-receipt.json").read_text())
     assert (written["execution_status"], written["incomplete_reason"]) == (
         "failed",
-        "sink_failed",
+        "injection_not_applied",
     )
+    # The evidence failed, not the target.
+    assert written["runtime_status"] is None
     assert written["tool"]["id"] == "midojo"
 
 
@@ -2078,9 +2068,8 @@ def test_a_midojo_run_failure_names_tool_run_failed(
         tool_revision="m" * 40,
         adapter_revision="a1",
         work=capture.capture_dir,
-        target_root=tmp_path / "target-root",
-        target="airbnb",
         runner=FakeMidojoAdapter(),
+        template=write_episode(tmp_path / "episode", episode_document()),
     )
     monkeypatch.setattr(capture, "_values", lambda request: MIDOJO_VALUES)
     monkeypatch.setattr(capture, "_check_bundle_digest", lambda bundle: None)

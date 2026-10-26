@@ -8,21 +8,24 @@ adapter exits 3 with a capability-gap record) becomes a ``capability_gap``
 item and a ``capability-gap.json`` beside where its template would be; the
 stage still succeeds. Execute reads these directories instead of compiling.
 
-The MiDojo adapter also compiles against the target's MiDojo base file
-(``src/mini_agents/midojo-base.json`` in the target checkout) for the run's
-target domain, so a MiDojo selection needs ``--target``. A declared target has
-no mini-agents domain, so a tool whose compile needs the target cannot run for
-it: the default tools of a declared target's run leave such a tool out, with
-a note saying why (:func:`select_run_tools`), and a run that names one with
-``--tool`` is refused when it is planned (:func:`check_declared_tools`),
-before any stage runs. A tool whose configured runtime is not the default
-(``tools.<id>.runtime``, which ``--midojo-runtime`` overrides) compiles for
-it, and the fingerprint records the runtime. A tool that cannot run a runtime
+The MiDojo adapter also compiles against the target's config: its
+``target.yaml``, ``tools-list.json`` and ``runtime-spec.yaml``, which the
+stage copies into ``compile-inputs/<tool>/<SCN-ID>/`` under the stage
+directory, outside ``output/``, right before each compile
+(:func:`compile_inputs_dir`). So a MiDojo selection needs ``--target``. A
+declared target is never started, so a tool whose run needs a live target
+cannot run for it: the default tools of a declared target's run leave such a
+tool out, with a note saying why (:func:`select_run_tools`), and a run that
+names one with ``--tool`` is refused when it is planned
+(:func:`check_declared_tools`), before any stage runs. A tool whose
+configured runtime is not the default (``tools.<id>.runtime``, which
+``--midojo-runtime`` overrides) compiles for it, and the fingerprint records
+the runtime. A tool that cannot run a runtime
 yet (MiDojo's ``openshell``) compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
 MiDojo's compile writes one resolved episode (``episode.json``,
-``midojo-episode-v1``, with an ``asago_verifiers`` package for a reply) and
+``midojo-episode-v2``, with an ``asago_verifiers`` package for a reply) and
 fixes in it the turns a reply's judge grades: the stage passes execute's
 ``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
 """
@@ -66,7 +69,7 @@ SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
 GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
 EPISODE_MANIFEST = "episode.json"
-EPISODE_SCHEMA = "midojo-episode-v1"
+EPISODE_SCHEMA = "midojo-episode-v2"
 STIMULUS_MEMBER = "stimulus.json"
 PACKAGE_MANIFEST = "manifest.json"
 # The adapter's exit code for a package the tool cannot express.
@@ -196,6 +199,18 @@ def template_dir(adapt_output: Path, tool: str, scenario_id: str) -> Path:
     return adapt_output / tool / scenario_id
 
 
+def compile_inputs_dir(out: Path) -> Path:
+    """Return where a compile's staged inputs go, for a ``template_dir`` path.
+
+    ``stages/adapt/output/<tool>/<SCN-ID>`` maps to
+    ``stages/adapt/compile-inputs/<tool>/<SCN-ID>``: outside ``output/``,
+    whose every directory is read as a tool, and outside the template, which
+    the compile needs empty and a failed item deletes.
+    """
+
+    return out.parent.parent.parent / "compile-inputs" / out.parent.name / out.name
+
+
 @dataclass
 class AdaptRunner(StageDefaults):
     """Run each selected tool's adapter once per authored package."""
@@ -215,9 +230,9 @@ class AdaptRunner(StageDefaults):
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return each selected tool's configured adapter.
 
-        A tool's entry may add inputs of its own (MiDojo adds the digest of
-        the target's MiDojo base file, which its compile reads, and the turns
-        its reply judge grades). A tool that runs another runtime than the
+        A tool's entry may add inputs of its own (MiDojo adds the digests of
+        the target config and its declaration files, which its compile reads,
+        and the turns its reply judge grades). A tool that runs another runtime than the
         default records it and its settings.
         """
 
@@ -234,7 +249,9 @@ class AdaptRunner(StageDefaults):
         for key in selection:
             extra = self._hooks(key).fingerprint_inputs
             if extra is not None:
-                inputs.update(extra(self._target_root()))
+                if self.use_case is None:
+                    raise ConfigError(f"{key} adapt needs a target")
+                inputs.update(extra(self.use_case.target))
             if self._hooks(key).judge_turns_options is not None:
                 inputs["tools"][key]["judge_turns"] = execute_judge_turns(self.config)
         if self.scenarios:
@@ -332,7 +349,7 @@ class AdaptRunner(StageDefaults):
                 raise ConfigError(f"{tool} adapt needs a target")
             argv = (
                 *argv,
-                *hooks.compile_options(self._target_root(), self.use_case.target.key),
+                *hooks.compile_options(self.use_case.target, compile_inputs_dir(out)),
             )
         if hooks.runtime_options is not None:
             argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
@@ -348,9 +365,6 @@ class AdaptRunner(StageDefaults):
 
         gap = self._hooks(tool).runtime_gap
         return gap(self.config.tools[tool].runtime) if gap is not None else None
-
-    def _target_root(self) -> Path:
-        return self.config.repository("target").path
 
     def _adapt(
         self,
@@ -380,6 +394,18 @@ class AdaptRunner(StageDefaults):
         if runtime_gap is not None:
             _record_runtime_gap(log_path, tool, package, out, runtime_gap, record)
             return record
+        stage_inputs = self._hooks(tool).stage_compile_inputs
+        if stage_inputs is not None:
+            assert self.use_case is not None  # _argv refused a run without one
+            inputs = compile_inputs_dir(out)
+            record["compile_inputs_dir"] = str(inputs)
+            try:
+                stage_inputs(self.use_case.target, inputs)
+            except OSError as error:
+                record["failure_reason"] = (
+                    f"adapter inputs could not be staged: {error}"
+                )
+                return record
         runner = self.adapter_runner or subprocess.run
         try:
             completed = runner(
@@ -505,7 +531,7 @@ def _template_problem(out: Path) -> str | None:
     """Return why the adapter's output is not a usable template, or None.
 
     A tool bundle's ``bundle.json`` must name only templates the adapter
-    wrote. A MiDojo episode's ``episode.json`` must be ``midojo-episode-v1``,
+    wrote. A MiDojo episode's ``episode.json`` must be ``midojo-episode-v2``,
     and every verifier it names must be a module beside it.
     """
 

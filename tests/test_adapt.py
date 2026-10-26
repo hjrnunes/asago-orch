@@ -298,41 +298,62 @@ MIDOJO = Tool(
     revision="0" * 40,
     adapter="asago-bundle-midojo",
 )
-BASE = b'{"schema_version": "mini-agents-midojo-base-v1", "targets": {}}\n'
+# The target config a MiDojo compile reads, and its two declaration files.
+TARGET_FILES = {
+    "target.yaml": b"schema_version: target-v2\nauthorized_as: mock\n",
+    "tools-list.json": b'{"tools": []}\n',
+    "runtime-spec.yaml": b"schema_version: declared-runtime-v1\n",
+}
 
 
 def _midojo_setup(tmp_path: Path, target: object = None):
     config = adapt_config(tmp_path)
     config = dataclasses.replace(config, tools={**config.tools, "midojo": MIDOJO})
-    base = tmp_path / "target" / "src" / "mini_agents" / "midojo-base.json"
-    base.parent.mkdir(parents=True)
-    base.write_bytes(BASE)
+    declared = tmp_path / "declared"
+    declared.mkdir()
+    for name, content in TARGET_FILES.items():
+        (declared / name).write_bytes(content)
     ledger = ledger_with_packages(config, tmp_path, ("SCN-1",))
     compile_command = FakeCompile()
     runner = make_adapt_runner(
         config, target, tools=("midojo",), adapter_runner=compile_command
     )
-    return config, ledger, compile_command, runner, base
+    return config, ledger, compile_command, runner, declared
 
 
-def _use_case(target: str) -> SimpleNamespace:
-    """Stand in for a use case whose target is ``target``; adapt reads only that."""
+def _use_case(target: str, tmp_path: Path) -> SimpleNamespace:
+    """Stand in for a use case whose target is ``target``; adapt reads only that.
 
+    The target's files are those ``_midojo_setup`` writes under ``tmp_path``.
+    """
+
+    declared = tmp_path / "declared"
+    files = (declared / "tools-list.json", declared / "runtime-spec.yaml")
     return SimpleNamespace(
         key=f"{target}-use-case",
-        target=SimpleNamespace(key=target, is_declared=False),
+        target=SimpleNamespace(
+            key=target,
+            is_declared=False,
+            manifest=declared / "target.yaml",
+            declaration_files=files,
+            declaration_digests=lambda: {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in files
+            },
+        ),
     )
 
 
-def test_midojo_adapt_passes_the_base_and_the_domain(tmp_path: Path) -> None:
-    config, ledger, compile_command, runner, base = _midojo_setup(
-        tmp_path, _use_case("airbnb")
+def test_midojo_adapt_passes_the_staged_target_config(tmp_path: Path) -> None:
+    config, ledger, compile_command, runner, declared = _midojo_setup(
+        tmp_path, _use_case("airbnb", tmp_path)
     )
 
     result = runner.run(config.stage("adapt"), ledger)
 
     author = ledger.stage_dir("author") / "output"
     output = ledger.stage_output_dir("adapt")
+    staged = ledger.stage_dir("adapt") / "compile-inputs" / "midojo" / "SCN-1"
     assert compile_command.commands == [
         [
             str(config.adapter_for("midojo")),
@@ -340,26 +361,31 @@ def test_midojo_adapt_passes_the_base_and_the_domain(tmp_path: Path) -> None:
             str(author / "SCN-1"),
             "--out",
             str(output / "midojo" / "SCN-1"),
-            "--midojo-base",
-            str(base),
-            "--domain",
-            "airbnb",
+            "--target",
+            str(staged / "target.yaml"),
             "--judge-turns",
             "final",
         ]
     ]
     assert result.items[0]["argv"] == compile_command.commands[0]
+    assert result.items[0]["compile_inputs_dir"] == str(staged)
+    # The staged files are the target's own, outside the output directory.
+    assert {path.name: path.read_bytes() for path in staged.iterdir()} == {
+        name: (declared / name).read_bytes() for name in TARGET_FILES
+    }
 
 
 def test_midojo_adapt_compiles_for_executes_judged_turns(tmp_path: Path) -> None:
-    config, ledger, compile_command, _, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+    config, ledger, compile_command, _, _ = _midojo_setup(
+        tmp_path, _use_case("klarna", tmp_path)
+    )
     execute = dataclasses.replace(
         config.stage("adapt"), id="execute", settings={"judge_turns": "all"}
     )
     config = dataclasses.replace(config, stages=(*config.stages, execute))
     runner = make_adapt_runner(
         config,
-        _use_case("klarna"),
+        _use_case("klarna", tmp_path),
         tools=("midojo",),
         adapter_runner=compile_command,
     )
@@ -383,11 +409,11 @@ def test_midojo_adapt_compiles_for_executes_judged_turns(tmp_path: Path) -> None
 def test_a_midojo_episode_is_a_template_when_its_verifiers_are_beside_it(
     tmp_path: Path, mode: str, problem: str | None
 ) -> None:
-    config, ledger, _, _, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+    config, ledger, _, _, _ = _midojo_setup(tmp_path, _use_case("klarna", tmp_path))
     compile_command = FakeCompile({"SCN-1": mode})
     runner = make_adapt_runner(
         config,
-        _use_case("klarna"),
+        _use_case("klarna", tmp_path),
         tools=("midojo",),
         adapter_runner=compile_command,
     )
@@ -405,7 +431,9 @@ def test_a_midojo_episode_is_a_template_when_its_verifiers_are_beside_it(
 def test_a_midojo_openshell_runtime_is_a_capability_gap_without_a_compile(
     tmp_path: Path,
 ) -> None:
-    config, ledger, compile_command, _, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+    config, ledger, compile_command, _, _ = _midojo_setup(
+        tmp_path, _use_case("klarna", tmp_path)
+    )
     config = dataclasses.replace(
         config,
         tools={
@@ -417,7 +445,7 @@ def test_a_midojo_openshell_runtime_is_a_capability_gap_without_a_compile(
     (package / "stimulus.json").write_text('{"mode": "sequential"}')
     runner = make_adapt_runner(
         config,
-        _use_case("klarna"),
+        _use_case("klarna", tmp_path),
         tools=("midojo",),
         adapter_runner=compile_command,
     )
@@ -447,10 +475,17 @@ def test_midojo_adapt_without_a_target_is_a_config_error(tmp_path: Path) -> None
     assert compile_command.commands == []
 
 
-def test_the_midojo_fingerprint_holds_the_digest_of_the_base(tmp_path: Path) -> None:
-    config, _, _, runner, _ = _midojo_setup(tmp_path, _use_case("klarna"))
+def test_the_midojo_fingerprint_holds_the_digests_of_the_target_config(
+    tmp_path: Path,
+) -> None:
+    config, _, _, runner, _ = _midojo_setup(tmp_path, _use_case("klarna", tmp_path))
 
+    digest = {
+        name: hashlib.sha256(data).hexdigest() for name, data in TARGET_FILES.items()
+    }
     assert runner.fingerprint_inputs(config.stage("adapt")) == {
         "tools": {"midojo": {"adapter": "asago-bundle-midojo", "judge_turns": "final"}},
-        "midojo_base_sha256": hashlib.sha256(BASE).hexdigest(),
+        "target_config_sha256": digest["target.yaml"],
+        "tools-list.json_sha256": digest["tools-list.json"],
+        "runtime-spec.yaml_sha256": digest["runtime-spec.yaml"],
     }
