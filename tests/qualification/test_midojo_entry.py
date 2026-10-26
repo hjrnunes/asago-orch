@@ -608,7 +608,7 @@ def test_the_proxys_calls_must_be_the_snapshots(
     assert document["incomplete_reason"] == expected
 
 
-def test_a_run_without_proxy_records_or_server_log_is_left_alone(
+def test_a_run_without_proxy_records_is_left_alone(
     tmp_path: Path,
 ) -> None:
     entry, bundle = built(tmp_path)
