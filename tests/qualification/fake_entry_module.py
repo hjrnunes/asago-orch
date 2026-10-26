@@ -51,12 +51,20 @@ def entry_factory(context: EntryContext) -> ToolEntry:
     return _FakeEntry()
 
 
-def compile_options(target_root: Path, target: str) -> tuple[str, ...]:
-    return ("--fake-root", str(target_root), "--fake-target", target)
+# Each staging call, in order: the target's key and the directory it was given.
+STAGED: list[tuple[str, Path]] = []
 
 
-def fingerprint_inputs(target_root: Path) -> Mapping[str, str]:
-    return {"fake_root": str(target_root)}
+def compile_options(target: Any, directory: Path) -> tuple[str, ...]:
+    return ("--fake-target", target.key, "--fake-inputs", str(directory))
+
+
+def stage_compile_inputs(target: Any, directory: Path) -> None:
+    STAGED.append((target.key, directory))
+
+
+def fingerprint_inputs(target: Any) -> Mapping[str, str]:
+    return {"fake_target": target.key}
 
 
 register_entry(
@@ -65,6 +73,7 @@ register_entry(
     adapt=AdaptHooks(
         needs_target=True,
         compile_options=compile_options,
+        stage_compile_inputs=stage_compile_inputs,
         fingerprint_inputs=fingerprint_inputs,
     ),
 )

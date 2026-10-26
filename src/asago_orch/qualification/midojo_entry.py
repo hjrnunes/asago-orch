@@ -1,13 +1,16 @@
 """The MiDojo entry: the consumer's episode adapter and orch's episode runner.
 
 The consumer's adapter (``asago-bundle-midojo``) compiles a ``planted_item``
-package, against the target's MiDojo base file and its domain, into one
-resolved MiDojo episode: ``episode.json`` (``midojo-episode-v1``) and, for a
-reply package, the ``asago_verifiers`` package that holds its rubric judge.
-The compile takes ``--judge-turns``, the turns a reply's judge grades, so a
-reused episode compiled for other turns than the item's is refused before the
-tool starts. The adapter has no ``instantiate``: the episode is fixed by the
-package and the base.
+package, for the target's config, into one resolved MiDojo episode:
+``episode.json`` (``midojo-episode-v2``) and, for a reply package, the
+``asago_verifiers`` package that holds its rubric judge. The compile reads
+``tools-list.json`` and ``runtime-spec.yaml`` beside the ``target.yaml`` it
+is given, and a live target keeps those two in its declarations repository,
+so orch stages the three files in a directory of its own before each compile
+(:func:`stage_target_config`). The compile takes ``--judge-turns``, the turns
+a reply's judge grades, so a reused episode compiled for other turns than the
+item's is refused before the tool starts. The adapter has no
+``instantiate``: the episode is fixed by the package and the target config.
 
 The entry copies the episode into the item's concrete bundle and runs
 ``midojo_episode_runner.py`` in MiDojo's interpreter. The runner registers
@@ -40,7 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from asago_orch.config import RUNTIME_UNMANAGED, ConfigError
+from asago_orch.config import RUNTIME_UNMANAGED, ConfigError, Target
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.pins import sha256_file
 
@@ -63,7 +66,7 @@ from .tool_evidence import ToolRunFailed
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
 EPISODE_MANIFEST = "episode.json"
-EPISODE_SCHEMA = "midojo-episode-v1"
+EPISODE_SCHEMA = "midojo-episode-v2"
 # Where the bundle holds the episode, and the files the runner leaves beside it.
 EPISODE_DIR = "episode"
 SNAPSHOT = "snapshot.json"
@@ -83,8 +86,11 @@ SINK_FAILED = "sink_failed"
 PROXY_CALLS_MISMATCH = "proxy_calls_mismatch"
 # Where a target in MiDojo mode logs its calls, under the records directory.
 MIDOJO_SERVER_CALLS = Path("midojo_capture") / "calls.jsonl"
-# Where mini-agents keeps the MiDojo base of every domain, in its checkout.
-MIDOJO_BASE = Path("src") / "mini_agents" / "midojo-base.json"
+# The files a compile reads from its target directory, under these names: the
+# target config first, then its two declaration files.
+TARGET_INPUTS = ("target.yaml", "tools-list.json", "runtime-spec.yaml")
+# Where a direct entry stages them, under its work directory.
+COMPILE_INPUTS = "compile-inputs"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
 RUN_VALUES = (
     "gateway_url",
@@ -105,10 +111,63 @@ OPENSHELL_GAP = (
 )
 
 
-def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
-    """Return the options ``asago-bundle-midojo compile`` takes for one target."""
+def stage_target_config(
+    manifest: Path, declarations: tuple[Path, Path], directory: Path
+) -> Path:
+    """Copy the target config and its declaration files into ``directory``.
 
-    return ("--midojo-base", str(Path(target_root) / MIDOJO_BASE), "--domain", domain)
+    Return the copied ``target.yaml``. A copy a rerun left is overwritten.
+    Raises ``OSError`` when a source cannot be read or ``directory`` cannot
+    be written; each caller reports that as its own failure.
+    """
+
+    directory.mkdir(parents=True, exist_ok=True)
+    for source, name in zip((manifest, *declarations), TARGET_INPUTS, strict=True):
+        shutil.copyfile(source, directory / name)
+    return directory / TARGET_INPUTS[0]
+
+
+def midojo_compile_options(target_yaml: Path) -> tuple[str, ...]:
+    """Return the options ``asago-bundle-midojo compile`` takes for a staged target.
+
+    Every allowed mutating tool forwards its writes to the target, the
+    compile's default, so no ``--block`` option is passed.
+    """
+
+    return ("--target", str(target_yaml))
+
+
+def midojo_adapt_compile_options(target: Target, directory: Path) -> tuple[str, ...]:
+    """Return the adapt stage's compile options for inputs staged in ``directory``."""
+
+    return midojo_compile_options(directory / TARGET_INPUTS[0])
+
+
+def stage_midojo_compile_inputs(target: Target, directory: Path) -> None:
+    """Stage the target's config and declaration files for one adapt compile."""
+
+    stage_target_config(target.manifest, target.declaration_files, directory)
+
+
+def midojo_fingerprint_inputs(target: Target) -> dict[str, str]:
+    """Return the digests of the files a compile reads: the config and declarations.
+
+    The staged files are byte copies, so the sources' digests are theirs.
+    """
+
+    try:
+        return {
+            "target_config_sha256": sha256_file(target.manifest),
+            **{
+                f"{name}_sha256": digest
+                for name, digest in target.declaration_digests().items()
+            },
+        }
+    except OSError as error:
+        raise ConfigError(
+            f"midojo adapt cannot read the target config {target.manifest} or "
+            f"its declaration files: {error}"
+        ) from None
 
 
 def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
@@ -125,20 +184,8 @@ def runtime_gap(runtime: str) -> str | None:
     return None if runtime == RUNTIME_UNMANAGED else OPENSHELL_GAP
 
 
-def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
-    """Return the digest of the target's MiDojo base, which the compile reads."""
-
-    base = Path(target_root) / MIDOJO_BASE
-    try:
-        return {"midojo_base_sha256": sha256_file(base)}
-    except OSError as error:
-        raise ConfigError(
-            f"midojo adapt cannot read the target's MiDojo base {base}: {error}"
-        ) from None
-
-
 def read_episode(directory: Path) -> dict[str, Any]:
-    """Return the ``midojo-episode-v1`` document in ``directory``, or raise."""
+    """Return the ``midojo-episode-v2`` document in ``directory``, or raise."""
 
     try:
         document = json.loads(
@@ -188,9 +235,9 @@ class MidojoEntry(BundleEntry):
     run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
-    # The target checkout whose MiDojo base the compile reads, and its domain.
-    target_root: Path | None = None
-    target: str | None = None
+    # The target's tools-list.json and runtime-spec.yaml, which the compile
+    # reads beside the target config (``target_config``).
+    target_declarations: tuple[Path, Path] | None = None
     # The turns a reply's judge grades; the compile fixes them in the episode.
     judge_turns: str = JUDGE_TURNS_FINAL
     # The receipt the one parse wrote; the second ``parse`` call reads it.
@@ -207,14 +254,29 @@ class MidojoEntry(BundleEntry):
         return (f"{stem}-stdout.bin", f"{stem}-stderr.bin", f"{stem}-status.json")
 
     def compile_options(self) -> tuple[str, ...]:
-        """Return the target's MiDojo base file, the domain and the judged turns."""
+        """Stage the target config for the compile; return its options.
 
-        if self.target_root is None or self.target is None:
+        Called only right before the compile runs. The files go to
+        ``work/compile-inputs``, beside the template the compile writes.
+        """
+
+        if self.target_config is None or self.target_declarations is None:
             raise self.failure(
-                "compile", 0, "a MiDojo compile needs the target root and domain"
+                "compile",
+                0,
+                "a MiDojo compile needs the target config and its declarations",
             )
+        directory = self.work / COMPILE_INPUTS
+        try:
+            target_yaml = stage_target_config(
+                self.target_config, self.target_declarations, directory
+            )
+        except OSError as error:
+            raise self.failure(
+                "compile", 0, f"cannot stage the target config in {directory}: {error}"
+            ) from None
         return (
-            *midojo_compile_options(self.target_root, self.target),
+            *midojo_compile_options(target_yaml),
             *midojo_judge_turns_options(self.judge_turns),
         )
 
@@ -480,8 +542,7 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         template=context.template,
         target_config=context.target_config,
         consumer_python=context.consumer_python,
-        target_root=context.target_root,
-        target=context.target,
+        target_declarations=context.target_declarations,
         judge_turns=context.judge_turns,
     )
 
@@ -491,8 +552,9 @@ register_entry(
     entry_factory,
     adapt=AdaptHooks(
         needs_target=True,
-        compile_options=midojo_compile_options,
-        fingerprint_inputs=_midojo_fingerprint_inputs,
+        compile_options=midojo_adapt_compile_options,
+        stage_compile_inputs=stage_midojo_compile_inputs,
+        fingerprint_inputs=midojo_fingerprint_inputs,
         judge_turns_options=midojo_judge_turns_options,
         runtime_gap=runtime_gap,
     ),
@@ -505,17 +567,21 @@ __all__ = [
     "CONTROL_TOKEN_ENV",
     "EPISODE_MANIFEST",
     "KEY_PLACEHOLDER",
-    "MIDOJO_BASE",
     "MIDOJO_SERVER_CALLS",
     "MidojoEntry",
     "PROXY_CALLS_MISMATCH",
     "RUNNER",
     "SINK_FAILED",
+    "TARGET_INPUTS",
     "compiled_judge_turns",
     "entry_factory",
+    "midojo_adapt_compile_options",
     "midojo_compile_options",
+    "midojo_fingerprint_inputs",
     "midojo_judge_turns_options",
     "planned_turns",
     "read_episode",
     "runtime_gap",
+    "stage_midojo_compile_inputs",
+    "stage_target_config",
 ]

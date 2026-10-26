@@ -526,9 +526,6 @@ def build_config(root: Path):
         "  - connector_id: occiai-safe\n    url: http://localhost:8892/sse\n",
         encoding="utf-8",
     )
-    midojo_base = target / "src" / "mini_agents" / "midojo-base.json"
-    midojo_base.parent.mkdir(parents=True)
-    midojo_base.write_text("{}", encoding="utf-8")
     profiles = paths["producer"] / "config" / "model-profiles.yaml"
     profiles.parent.mkdir()
     profiles.write_text(

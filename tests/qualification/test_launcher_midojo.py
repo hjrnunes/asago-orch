@@ -173,6 +173,15 @@ def test_the_launchers_midojo_entry_compiles_for_its_target(
         fresh._pre_service_request(args, model=_MODEL)
     )
     args.adapter, args.adapter_revision = tmp_path / "asago-bundle-midojo", None
+    config = tmp_path / "config"
+    config.mkdir()
+    for name in ("target.yaml", "tools-list.json", "runtime-spec.yaml"):
+        (config / name).write_text(f"{name}\n", encoding="utf-8")
+    args.target_config = config / "target.yaml"
+    args.target_declarations = (
+        config / "tools-list.json",
+        config / "runtime-spec.yaml",
+    )
     (tmp_path / "run").mkdir()
 
     capture = fresh._LiveRunCapture(
@@ -183,14 +192,14 @@ def test_the_launchers_midojo_entry_compiles_for_its_target(
         boundary=_BOUNDARY,
     )
 
+    staged = tmp_path / "run" / "generation_capture" / "compile-inputs"
     assert capture.entry.compile_options() == (
-        "--midojo-base",
-        str(args.target_root / "src" / "mini_agents" / "midojo-base.json"),
-        "--domain",
-        "airbnb",
+        "--target",
+        str(staged / "target.yaml"),
         "--judge-turns",
         "final",
     )
+    assert (staged / "runtime-spec.yaml").read_text() == "runtime-spec.yaml\n"
 
 
 def test_the_service_port_avoids_the_route_ports(
