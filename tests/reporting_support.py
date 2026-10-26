@@ -901,7 +901,7 @@ def midojo_bundle_files(
         "episode.json": {
             "schema_version": "midojo-episode-v2",
             "tool": "midojo",
-            "tool_revision_range": ">=a5f81e96",
+            "tool_revision_range": ">=3824922f",
             "package_id": f"{scenario_id}-{scenario_id}",
             "scenario_id": scenario_id,
             "package_digest": "5e" * 32,

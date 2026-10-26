@@ -72,7 +72,8 @@ def test_the_plan_builds_a_python_312_environment_and_installs_openai_alone(
     [install] = [c for c in commands if c.startswith("uv pip install ")]
     assert f"--python {venv}/bin/python" in install
     checkout = tmp_path / "midojo" / "checkout"
-    assert f" {checkout} {checkout}/interception/python-sdk openai" in install
+    # The SDK's mcp extra: the host interceptor's MCP mirror runs on fastmcp.
+    assert f" {checkout} {checkout}/interception/python-sdk[mcp] openai" in install
     assert install.endswith(" openai")
 
 
@@ -100,8 +101,8 @@ def test_the_plan_imports_the_modules_and_asks_serve_for_help(tmp_path: Path) ->
 
     venv = tmp_path / "midojo" / "venv"
     assert (
-        f'{venv}/bin/python -c "import midojo.episode, midojo_sdk.injection, '
-        'openshell, openai"' in commands
+        f'{venv}/bin/python -c "import midojo.episode, midojo.interception_host, '
+        'midojo_sdk.injection, midojo_sdk.mcp, openshell, openai"' in commands
     )
     assert f"{venv}/bin/midojo-serve --help" in commands
 
