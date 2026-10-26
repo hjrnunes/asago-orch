@@ -22,7 +22,7 @@ from pathlib import Path
 from asago_orch.config import TargetEndpoint, read_target_endpoint, require_authorized
 
 from . import safe_lifecycle
-from .safe_lifecycle import SafeService, validate_port
+from .safe_lifecycle import TOOL_SESSION_ENV, SafeService, validate_port
 
 # How long one health, seed or reset command may run.
 COMMAND_TIMEOUT_SECONDS = 60.0
@@ -92,13 +92,16 @@ class TargetLaunch:
         return self.endpoint.start_seed is not None
 
     def environment(self) -> dict[str, str]:
-        """Return the environment the target's commands run with."""
+        """Return the environment the target's commands run with.
 
-        return {
-            key: value
-            for key, value in os.environ.items()
-            if key not in self.endpoint.unset_env
-        }
+        Orch's environment less the endpoint's ``unset_env`` and
+        ``TOOL_SESSION_ENV``: the health, reset and seed commands, like the
+        target itself (``start_safe_service``), get no MiDojo session, token,
+        control-plane URL or real MCP URL.
+        """
+
+        withheld = {*self.endpoint.unset_env, *TOOL_SESSION_ENV}
+        return {key: value for key, value in os.environ.items() if key not in withheld}
 
     def wait_until_serving(
         self,
