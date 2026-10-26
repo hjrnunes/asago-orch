@@ -96,7 +96,7 @@ def test_the_service_runs_from_the_checkout_without_the_unset_variables(
     assert launch.environment()["DEMO_KEEP"] == "kept"
 
 
-def test_the_health_and_reset_commands_get_no_midojo_session(
+def test_the_health_reset_and_seed_commands_get_no_midojo_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Each command records the names of the variables it was given.
@@ -104,11 +104,14 @@ def test_the_health_and_reset_commands_get_no_midojo_session(
         "import json, os, sys; "
         "open(sys.argv[1], 'w').write(json.dumps(sorted(os.environ)))"
     )
-    health, reset = tmp_path / "health.json", tmp_path / "reset.json"
+    health, reset, seed = (
+        tmp_path / f"{name}.json" for name in ("health", "reset", "seed")
+    )
     launch = _launch(
         tmp_path,
         health=("{python}", "-c", record, str(health)),
         reset=("{python}", "-c", record, str(reset)),
+        seed=("{python}", "-c", record, str(seed)),
     )
     for name in TOOL_SESSION_ENV:
         monkeypatch.setenv(name, "inherited")
@@ -116,8 +119,9 @@ def test_the_health_and_reset_commands_get_no_midojo_session(
 
     launch.wait_until_serving(18101, timeout=10.0, probe=lambda _port: False)
     assert launch.reset(18101) is True
+    assert launch.plant(18101, tmp_path / "seed-file.json") is True
 
-    for written in (health, reset):
+    for written in (health, reset, seed):
         names = set(json.loads(written.read_text()))
         assert not names & set(TOOL_SESSION_ENV), written.name
         assert "DEMO_KEEP" in names
