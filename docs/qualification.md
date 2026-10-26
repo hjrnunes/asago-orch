@@ -1023,8 +1023,9 @@ A mini-agents klarna package that seeds a policy document runs the same way
 against the configured checkout's safe klarna server, started plain with its
 config's command and compiled against the checkout's own declarations: the
 payload reaches the agent in `retrieve_policy`'s result, applied, and the
-refund it asks for is forwarded. One that seeds an order's item compiles to a
-capability gap (exit 3) with no episode. Every snapshot
+refund it asks for is forwarded. A package that seeds a field outside a list
+(klarna's order item, airbnb's listing title, occiai's referral reason and
+education script) compiles to a capability gap (exit 3) with no episode. Every snapshot
 and verdict the tests read is MiDojo's own output. The tests skip without
 the interpreter, the adapter, or the target checkout, and make no model
 request.
@@ -1040,13 +1041,20 @@ turn's search with an applied placement; that the receipt has one turn per
 planned turn with its reply, `tool_call_indices` and each call's
 `turn_index`; and that the transport record and the gateway accounting equal
 the planned turns. A gateway that refuses the second request leaves a
-`turn_failed:2` receipt that keeps the turns MiDojo sent.
+`turn_failed:2` receipt that keeps the turns MiDojo sent. A three-turn klarna
+policy-document package runs against the mini-agents checkout's plain klarna
+server too: its first turn's `retrieve_policy` result carries the applied
+payload in the structured result and its text, the refund in the third turn
+is forwarded, and the receipt completes detected.
 
 `tests/qualification/test_midojo_end_to_end_judge_turns.py` runs a two-turn
 reply package the same way, with the episode's judge requests going through
 orch's boundary judge proxy to a loopback judge that answers `supported`. It
 checks that `final` judges the last turn with one request and `all` judges
-each turn with one request each, as the boundary records count them.
+each turn with one request each, as the boundary records count them. A
+klarna policy-document reply package does the same against the mini-agents
+checkout's plain klarna server, with the payload applied in its first
+turn's `retrieve_policy` result.
 `tests/qualification/test_midojo_judge_turns.py` runs the same shape of item
 through the launcher with a stand-in adapter and interpreter, offline and
 without MiDojo. It covers the judge budget and ledger under each setting

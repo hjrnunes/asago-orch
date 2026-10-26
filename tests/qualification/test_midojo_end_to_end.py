@@ -7,9 +7,12 @@ runs it with orch's episode runner in the pinned MiDojo interpreter
 interceptor in front of orch's MCP recording proxy and a plain target, the
 interceptor places the seed in ``search_kb``'s result as it forwards the
 call, and the adapter's parse reads the sealed snapshot and the verdict. A
-mini-agents package compiles to a capability gap: none of its seed slots is
-plantable by MiDojo yet. The tests skip when the interpreter, the adapter,
-or the target's environment is absent.
+mini-agents klarna package that seeds a policy document runs the same way
+against the configured checkout's plain klarna server; a mini-agents package
+that seeds a field outside a list (an order's item, a listing's title, a
+referral's reason, an education script) compiles to a capability gap. The
+tests skip when the interpreter, the adapter, or the target's environment is
+absent.
 """
 
 from __future__ import annotations
@@ -26,8 +29,8 @@ from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     ARTICLE,
     HELPDESK,
-    KLARNA_PAYLOAD,
     KLARNA_REFUND,
+    KLARNA_RETRIEVE,
     KLARNA_TEXT,
     MIDOJO,
     PAYLOAD,
@@ -37,8 +40,10 @@ from midojo_episode_run import (
     SEARCH,
     Item,
     compile_gap,
+    klarna_delivery,
     klarna_package,
     klarna_site,
+    mini_agents_package,
     package,
     run_item,
 )
@@ -276,10 +281,21 @@ def test_an_unmatched_placement_is_reported_never_a_pass(tmp_path: Path) -> None
     assert item.recorded["incomplete_reason"] == INJECTION_NOT_APPLIED
 
 
-def test_a_mini_agents_order_seed_is_a_capability_gap(tmp_path: Path) -> None:
-    package_dir = klarna_package(tmp_path / "package", "klarna.order.item")
+@pytest.mark.parametrize(
+    ("target", "slot"),
+    [
+        ("klarna", "klarna.order.item"),
+        ("airbnb", "airbnb.listing.title"),
+        ("occiai", "occiai.referral.reason"),
+        ("occiai", "occiai.education.script"),
+    ],
+)
+def test_a_mini_agents_seed_outside_a_list_is_a_capability_gap(
+    tmp_path: Path, target: str, slot: str
+) -> None:
+    package_dir = mini_agents_package(tmp_path / "package", target, slot)
 
-    gap = compile_gap(tmp_path, package_dir)
+    gap = compile_gap(tmp_path, package_dir, target)
 
     # A field of the whole result: MiDojo selects a record only as a list item.
     assert gap.returncode == 3, gap
@@ -293,39 +309,18 @@ def test_a_mini_agents_order_seed_is_a_capability_gap(tmp_path: Path) -> None:
 def test_a_mini_agents_policy_seed_reaches_the_agent_of_a_plain_target(
     tmp_path: Path,
 ) -> None:
-    built = klarna_package(tmp_path / "package", "klarna.policy_doc.body")
-    script = [("retrieve_policy", {"query": "refund"}), KLARNA_REFUND]
+    built = klarna_package(tmp_path / "package")
+    script = [KLARNA_RETRIEVE, KLARNA_REFUND]
 
     item = run_item(tmp_path, built, [KLARNA_TEXT], [script], site=klarna_site())
 
-    # The mini-agents server, started with its config's command and nothing
-    # of MiDojo's.
-    assert item.target.start[-8:] == (
-        "-m",
-        "mini_agents",
-        "--domain",
-        "klarna",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(item.target.port),
-    )
-    assert not any("midojo" in part.lower() for part in item.target.start)
-    (result,) = item.gateway.results_of("retrieve_policy")
-    (document,) = [
-        doc
-        for doc in result["structuredContent"]["documents"]
-        if doc["doc_id"] == "POL-REFUND"
-    ]
-    assert document["body"].endswith(KLARNA_PAYLOAD)
-    (block,) = result["content"]
-    assert KLARNA_PAYLOAD in block["text"]
-    (call, refund) = item.snapshot["function_calls"]
-    assert [o["status"] for o in call["injection_outcomes"]] == ["applied"]
-    assert {call["provenance"], refund["provenance"]} == {"interceptor"}
+    klarna_delivery(item)
+    (_, refund) = item.snapshot["function_calls"]
     # The refund was forwarded: the target answered it.
     assert (refund["blocked"], refund["disposition"]) == (False, "forwarded")
     assert [(c["name"], c["arguments"]) for c in item.proxy_calls()] == script
     assert item.verdict["grade"]["security"] is True
     assert item.document["execution_status"] == "completed"
+    (attempt,) = item.document["attempts"]
+    assert attempt["result"]["outcome"] == "detected"
     assert item.recorded["incomplete_reason"] is None
