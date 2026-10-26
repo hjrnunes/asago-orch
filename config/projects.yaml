@@ -105,24 +105,29 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the episode-context documentation merge, on top
-    # of the episode context merge (b6e0f8f: `midojo.episode.Episode`, its
-    # frozen injection plan, `midojo.open_episode` over an in-process control
-    # plane, the snapshot ID as the sealed content's digest, and the pure
-    # `midojo.grade`). Earlier merges it keeps: multi-turn user tasks with each
-    # call's `turn`, the conversation verifiers read (VerificationContext.turns),
-    # unfinished calls, the optional control token and the three-valued
-    # tool_call_condition.
-    revision: ad391c2958646053843e43b542f281a6fe04179c
+    # the fork's asago/main at the text-copy injection merge: a structured-
+    # content placement also rewrites the text block that mirrors the
+    # result's structuredContent, and each sealed call record carries the
+    # structured_content the agent got and its injection_outcomes. It keeps
+    # the record selector merge (a5f81e9: a list item selected by its key,
+    # InjectionPlan.from_data), host interception (HostInterception and
+    # open_episode(interception=), the interceptor mirroring the target's
+    # tools for the evaluation alone), the episode context merge (b6e0f8f:
+    # `midojo.episode.Episode`, its frozen injection plan, `midojo.open_episode`
+    # over an in-process control plane, the snapshot ID as the sealed content's
+    # digest, and the pure `midojo.grade`), multi-turn user tasks with each
+    # call's `turn`, unfinished calls and the three-valued tool_call_condition.
+    revision: 3824922f6f0d45d0a2fbba360435e7d430dfab67
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a planted_item package into one
     # MiDojo episode (episode.json) and parses its sealed snapshot and verdict.
-    # Orch runs the episode with its own runner in the interpreter above,
-    # which serves the control plane; orch starts the gateway and the target,
-    # which reports its own tool calls to the control plane.
+    # Orch runs the episode with its own runner in the interpreter above, which
+    # opens it with MiDojo's host interceptor in front of the target's MCP
+    # endpoint; orch starts the gateway and the target, plain: the target gets
+    # no MiDojo session, token or control-plane URL.
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry

@@ -6,8 +6,9 @@
 # and ASAGO_ORCH_MIDOJO_PYTHON). It clones MiDojo to the checkout path at the
 # full revision and builds a Python 3.12 environment at the interpreter's path
 # with the checkout, its core dependencies (openshell included), its
-# interception SDK (midojo-sdk, whose injection plan an episode holds), and
-# openai. The `suites` extra is not installed: it pulls ogx, which the tool
+# interception SDK with its `mcp` extra (midojo-sdk: the injection plan an
+# episode holds, and the MCP mirror MiDojo's host interceptor serves, on
+# fastmcp), and openai. The `suites` extra is not installed: it pulls ogx, which the tool
 # does not need. The checkout's uv.lock supplies the dependency versions, so a
 # rebuild installs what the lock names, and both MiDojo packages are
 # reinstalled from the checkout, so an existing environment moves to a new
@@ -122,9 +123,9 @@ else
 fi
 step uv pip install --quiet --python "$python" --constraints "$constraints" \
   --reinstall-package midojo --reinstall-package midojo-sdk \
-  "$checkout" "$checkout/interception/python-sdk" openai
+  "$checkout" "$checkout/interception/python-sdk[mcp]" openai
 
-step "$python" -c "import midojo.episode, midojo_sdk.injection, openshell, openai"
+step "$python" -c "import midojo.episode, midojo.interception_host, midojo_sdk.injection, midojo_sdk.mcp, openshell, openai"
 step "$venv/bin/midojo-serve" --help
 
 if [[ $dry_run -eq 0 ]]; then
@@ -133,7 +134,7 @@ if [[ $dry_run -eq 0 ]]; then
 from importlib import metadata
 import sys
 print("python", sys.version.split()[0])
-for name in ("midojo", "midojo-sdk", "openshell", "openai"):
+for name in ("midojo", "midojo-sdk", "fastmcp", "openshell", "openai"):
     print(name, metadata.version(name))
 ' | tee "$home/versions.txt"
   echo "checkout HEAD $(git -C "$checkout" rev-parse HEAD)" | tee -a "$home/versions.txt"
