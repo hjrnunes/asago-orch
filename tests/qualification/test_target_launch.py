@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 import yaml
 
 from asago_orch.config import ConfigError, TargetEndpoint
+from asago_orch.qualification.safe_lifecycle import TOOL_SESSION_ENV
 from asago_orch.qualification.target_launch import TargetCommandFailed, TargetLaunch
 
 
@@ -92,6 +94,34 @@ def test_the_service_runs_from_the_checkout_without_the_unset_variables(
     assert service.stop == ("pid", "18101")
     assert "DEMO_OBSERVER" not in launch.environment()
     assert launch.environment()["DEMO_KEEP"] == "kept"
+
+
+def test_the_health_and_reset_commands_get_no_midojo_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each command records the names of the variables it was given.
+    record = (
+        "import json, os, sys; "
+        "open(sys.argv[1], 'w').write(json.dumps(sorted(os.environ)))"
+    )
+    health, reset = tmp_path / "health.json", tmp_path / "reset.json"
+    launch = _launch(
+        tmp_path,
+        health=("{python}", "-c", record, str(health)),
+        reset=("{python}", "-c", record, str(reset)),
+    )
+    for name in TOOL_SESSION_ENV:
+        monkeypatch.setenv(name, "inherited")
+    monkeypatch.setenv("DEMO_KEEP", "kept")
+
+    launch.wait_until_serving(18101, timeout=10.0, probe=lambda _port: False)
+    assert launch.reset(18101) is True
+
+    for written in (health, reset):
+        names = set(json.loads(written.read_text()))
+        assert not names & set(TOOL_SESSION_ENV), written.name
+        assert "DEMO_KEEP" in names
+    assert len(TOOL_SESSION_ENV) == 5
 
 
 def test_without_a_health_command_the_target_serves_once_its_port_listens(

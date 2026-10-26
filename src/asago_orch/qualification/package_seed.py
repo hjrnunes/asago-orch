@@ -95,7 +95,8 @@ def seed_record(seed: PlantedSeed, delivery: str | None) -> dict[str, Any]:
     """Return the receipt's ``seed`` record: digest, slots, and how it went in.
 
     ``delivery`` is ``start`` or ``command``, or None when the target did not
-    receive the seed from orch (a MiDojo item's control plane provisions it).
+    receive the seed from orch (a MiDojo item's host interceptor places it in
+    the carrier's result as it forwards the call).
     """
 
     return {"digest": seed.digest, "slots": list(seed.slots), "delivery": delivery}
