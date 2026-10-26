@@ -13,6 +13,7 @@ import yaml
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.safe_lifecycle import (
+    TOOL_SESSION_ENV,
     PortInUseError,
     SafeService,
     build_safe_gateway_config,
@@ -301,6 +302,42 @@ def test_start_safe_service_drops_each_inherited_unset_variable(
     assert environments[0]["DEMO_KEEP"] == "kept"
     assert environments[0]["PATH"] == os.environ["PATH"]
     assert environments[1]["MINI_AGENTS_STATE_SUMMARY"] == "1"
+
+
+def test_no_service_inherits_a_midojo_session_or_the_real_mcp_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeProcess:
+        pid = 4321
+
+    environments: list[dict[str, str]] = []
+
+    def fake_popen(_command, **kwargs):
+        environments.append(kwargs["env"])
+        return FakeProcess()
+
+    for name in TOOL_SESSION_ENV:
+        monkeypatch.setenv(name, "inherited")
+    for index, name in enumerate(("gateway", "klarna")):
+        start_safe_service(
+            SafeService(name=name, port=8888, start=(name,), stop=("pid",)),
+            popen=fake_popen,
+            identity=lambda pid: {"pid": pid, "command": "python", "owner": "t"},
+            state_dir=tmp_path / str(index),
+            port_probe=lambda _port: True,
+        )
+
+    # A target and its gateway run plain: MiDojo's runner alone holds a session.
+    assert set(TOOL_SESSION_ENV) == {
+        "MIDOJO_SESSION_TOKEN",
+        "MIDOJO_URL",
+        "MIDOJO_CONTROL_TOKEN",
+        "UPSTREAM_MCP_URL",
+        "MCP_SERVER_URL",
+    }
+    for environment in environments:
+        assert not set(TOOL_SESSION_ENV) & set(environment)
+        assert environment["PATH"] == os.environ["PATH"]
 
 
 def test_start_safe_service_rejects_a_busy_port_before_popen(tmp_path: Path) -> None:

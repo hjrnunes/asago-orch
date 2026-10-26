@@ -36,7 +36,6 @@ from asago_orch.qualification.package_seed import (
     write_seed_file,
 )
 from asago_orch.qualification.safe_lifecycle import (
-    MidojoReporting,
     SafeService,
     select_free_port,
 )
@@ -171,40 +170,6 @@ def test_the_target_command_takes_the_start_seed_arguments(tmp_path: Path) -> No
     plain = launch.service(port=8888, stage="execute")
 
     assert seeded.start == (*plain.start, "--seed-file", str(seed_file))
-
-
-def _reporting(tmp_path: Path) -> MidojoReporting:
-    return MidojoReporting(
-        "http://127.0.0.1:24680", tmp_path / "run" / "midojo_capture" / "calls.jsonl"
-    )
-
-
-def test_a_midojo_target_command_carries_the_control_url_and_log(
-    tmp_path: Path,
-) -> None:
-    launch = _launch(tmp_path)
-    reporting = _reporting(tmp_path)
-
-    reported = launch.service(port=8888, stage="execute", midojo=reporting)
-    plain = launch.service(port=8888, stage="execute")
-
-    assert reported.start == (
-        *plain.start,
-        "--midojo-url",
-        "http://127.0.0.1:24680",
-        "--midojo-log",
-        str(reporting.log_path),
-    )
-
-
-def test_a_seed_file_and_midojo_reporting_are_exclusive(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="seed file or MiDojo reporting"):
-        _launch(tmp_path).service(
-            port=8888,
-            stage="execute",
-            seed_file=tmp_path / "seed.json",
-            midojo=_reporting(tmp_path),
-        )
 
 
 # --- admission ------------------------------------------------------------
@@ -371,12 +336,11 @@ def test_a_package_without_a_seed_keeps_no_seed_record(
 def test_a_midojo_item_keeps_its_seed_record_without_a_delivery(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # A MiDojo target gets its seed from the control plane, not from orch.
+    # MiDojo's host interceptor places the seed in the carrier's result; the
+    # target plants none.
     lifecycle = SeedingLifecycle(None)
 
-    receipt, target = _run(
-        monkeypatch, tmp_path, lifecycle, midojo=_reporting(tmp_path)
-    )
+    receipt, target = _run(monkeypatch, tmp_path, lifecycle, tool_places_seed=True)
 
     assert receipt["status"] == "completed"
     assert receipt["seed"] == {
@@ -398,7 +362,7 @@ def _lifecycle(tmp_path: Path, launch: TargetLaunch, **options: Any) -> Any:
     )
 
 
-def test_a_midojo_target_starts_without_a_seed_file(
+def test_a_midojo_target_starts_plain_without_a_seed_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     started: list[SafeService] = []
@@ -408,23 +372,33 @@ def test_a_midojo_target_starts_without_a_seed_file(
         return {"service": definition.name, "pid": 4242}
 
     monkeypatch.setattr(safe_lifecycle, "start_safe_service", start)
-    reporting = _reporting(tmp_path)
-    lifecycle = _lifecycle(
-        tmp_path, _launch(tmp_path), seed=_planted(), midojo=reporting
-    )
+    launch = _launch(tmp_path)
+    lifecycle = _lifecycle(tmp_path, launch, seed=_planted(), tool_places_seed=True)
 
     lifecycle.start("klarna", 8888)
 
+    # The command any tool's target starts with: no seed, no MiDojo option.
     [service] = started
-    assert "--seed-file" not in service.start
-    assert service.start[-4:] == (
-        "--midojo-url",
-        reporting.control_url,
-        "--midojo-log",
-        str(reporting.log_path),
-    )
+    assert service.start == launch.service(port=8888, stage="execute").start
+    assert not any(part.startswith("--midojo") for part in service.start)
     assert not (tmp_path / "state" / "klarna" / SEED_FILENAME).exists()
     assert lifecycle.ready_target("klarna", 8888) is None
+
+
+def test_a_midojo_target_is_reset_and_takes_no_seed_command(tmp_path: Path) -> None:
+    log = tmp_path / "order.log"
+    append = "import sys; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')"
+    launch = _launch(
+        tmp_path,
+        start_seed=None,
+        reset=("{python}", "-c", append, str(log), "reset"),
+        seed=("{python}", "-c", append, str(log), "seed {seed_file}"),
+    )
+    lifecycle = _lifecycle(tmp_path, launch, seed=_planted(), tool_places_seed=True)
+
+    # The package starts from the target's own state; the interceptor plants.
+    assert lifecycle.ready_target("klarna", 8888) is None
+    assert log.read_text().splitlines() == ["reset"]
 
 
 def test_a_seed_command_plants_the_seed_once_the_target_serves(

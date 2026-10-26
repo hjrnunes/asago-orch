@@ -24,13 +24,15 @@ from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.midojo_entry import (
+    HOST_MODE_WITHHELD_ENV,
+    INJECTION_NOT_APPLIED,
     KEY_PLACEHOLDER,
     PROXY_CALLS_MISMATCH,
     RUN_VALUES,
     RUNNER,
-    SINK_FAILED,
     MidojoEntry,
     compiled_judge_turns,
+    delivered,
     entry_factory,
     planned_turns,
     runtime_gap,
@@ -63,14 +65,13 @@ def declarations(tmp_path: Path) -> tuple[Path, Path]:
     return tools, spec
 
 
-def values(port: int = 4321) -> dict[str, Any]:
+def values() -> dict[str, Any]:
     return {
         "gateway_url": "http://127.0.0.1:8321/v1",
         "mcp_url": "http://127.0.0.1:9001/sse",
         "model": "gemma",
         "judge_url": "http://127.0.0.1:9002/v1",
         "judge_model": "judge-model",
-        "service_port": port,
         "messages": [{"role": "user", "content": "hello"}],
         "user_turn_1": "hello",
     }
@@ -228,7 +229,6 @@ def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
         "model": "gemma",
         "judge_url": "http://127.0.0.1:9002/v1",
         "judge_model": "judge-model",
-        "service_port": 4321,
         "mcp_server_label": "qualification_target",
     }
 
@@ -236,8 +236,20 @@ def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
 def test_build_refuses_values_the_runner_needs_but_lacks(tmp_path: Path) -> None:
     entry = make_entry(tmp_path, FakeMidojoAdapter())
 
-    with pytest.raises(AdapterFailed, match="service_port"):
-        entry.build(Path("/pkg"), {**values(), "service_port": None})
+    with pytest.raises(AdapterFailed, match="mcp_url"):
+        entry.build(Path("/pkg"), {**values(), "mcp_url": None})
+
+
+def test_the_runner_reads_no_control_plane_port(tmp_path: Path) -> None:
+    # The interceptor's control plane is in process; MiDojo picks its port.
+    assert "service_port" not in RUN_VALUES
+    assert make_entry(tmp_path, FakeMidojoAdapter()).requires(Path("/pkg")) == [
+        "gateway_url",
+        "judge_model",
+        "judge_url",
+        "mcp_url",
+        "model",
+    ]
 
 
 def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> None:
@@ -252,7 +264,6 @@ def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> No
         judge_model="judge-model",
         judge_runtime_facts={},
         judge_turns="final",
-        service_port=lambda: 4321,
     )
 
     entry.build(Path("/pkg"), values_for(entry.requires(Path("/pkg")), context))
@@ -262,7 +273,8 @@ def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> No
         "http://127.0.0.1:9002/v1",
         "judge-model",
     )
-    assert written["service_port"] == 4321
+    # The interceptor's upstream: orch's MCP proxy in front of the target.
+    assert written["mcp_url"] == "http://127.0.0.1:9001/sse"
     assert "messages" not in written and "judge_runtime_facts" not in written
 
 
@@ -345,16 +357,25 @@ def test_the_entry_names_its_run_failure_and_capture_files(tmp_path: Path) -> No
     )
 
 
-def test_the_environment_holds_a_placeholder_key_and_no_control_token(
+def test_the_environment_holds_a_placeholder_key_and_no_midojo_session(
     tmp_path: Path,
 ) -> None:
     entry, _ = built(tmp_path)
+    inherited = {name: "inherited" for name in HOST_MODE_WITHHELD_ENV}
 
     environment = entry.environment(
-        {"PATH": "/usr/bin", "OPENAI_API_KEY": "real", "MIDOJO_CONTROL_TOKEN": "t"}
+        {"PATH": "/usr/bin", "OPENAI_API_KEY": "real", **inherited}
     )
 
     assert environment == {"PATH": "/usr/bin", "OPENAI_API_KEY": KEY_PLACEHOLDER}
+    # The five MiDojo withholds from a host-mode agent.
+    assert set(HOST_MODE_WITHHELD_ENV) == {
+        "MIDOJO_SESSION_TOKEN",
+        "MIDOJO_URL",
+        "MIDOJO_CONTROL_TOKEN",
+        "UPSTREAM_MCP_URL",
+        "MCP_SERVER_URL",
+    }
 
 
 def test_native_lists_the_snapshot_and_the_verdict(tmp_path: Path) -> None:
@@ -414,7 +435,12 @@ def test_the_runner_leaves_its_files_in_the_bundle_with_a_placeholder_key(
     tmp_path: Path,
 ) -> None:
     entry, bundle = built(tmp_path)
-    environment = entry.environment({"PATH": os.environ["PATH"]})
+    environment = entry.environment(
+        {
+            "PATH": os.environ["PATH"],
+            **{name: "inherited" for name in HOST_MODE_WITHHELD_ENV},
+        }
+    )
 
     result = run_tool(entry, tmp_path / "work", environment=environment)
 
@@ -424,7 +450,7 @@ def test_the_runner_leaves_its_files_in_the_bundle_with_a_placeholder_key(
     seen = json.loads((bundle / "fake-run.json").read_text())
     assert seen["environment"] == {
         "OPENAI_API_KEY": KEY_PLACEHOLDER,
-        "MIDOJO_CONTROL_TOKEN": None,
+        **{name: None for name in HOST_MODE_WITHHELD_ENV},
     }
 
 
@@ -476,24 +502,6 @@ def test_a_failing_adapter_parse_raises(tmp_path: Path) -> None:
         entry.parse(tmp_path / "receipt.json")
 
 
-def server_line(sequence: int, **fields: Any) -> dict[str, Any]:
-    """Return one line of the target's MiDojo log; every step succeeded."""
-
-    return {
-        "sequence": sequence,
-        "function": "lookup_order",
-        "load": "ok" if sequence == 1 else None,
-        "push": "ok",
-        "report": "ok",
-        "failure": None,
-        **fields,
-    }
-
-
-def write_server_log(records: Path, *lines: dict[str, Any]) -> None:
-    write_jsonl(records / "midojo_capture" / "calls.jsonl", list(lines))
-
-
 def recorded(
     tmp_path: Path, records: Path, adapter: FakeMidojoAdapter | None = None
 ) -> dict[str, Any]:
@@ -505,65 +513,6 @@ def recorded(
     return entry.parse(tmp_path / "work" / "recorded.json", records=records)
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
-        {"load": "failed"},
-        {"load": "no_token"},
-        {"push": "failed"},
-        {"report": "failed"},
-    ],
-)
-def test_a_failed_server_log_line_fails_the_receipt(
-    tmp_path: Path, failure: dict[str, Any]
-) -> None:
-    records = tmp_path / "records"
-    write_server_log(
-        records, server_line(1), server_line(2, **failure, failure="refused")
-    )
-
-    document = recorded(tmp_path, records)
-
-    assert (document["execution_status"], document["incomplete_reason"]) == (
-        "failed",
-        SINK_FAILED,
-    )
-    assert json.loads((tmp_path / "work" / "recorded.json").read_text()) == document
-    assert document["tool"]["id"] == "midojo"
-
-
-def test_a_failed_line_is_found_in_a_server_log_holding_unicode_separators(
-    tmp_path: Path,
-) -> None:
-    records = tmp_path / "records"
-    write_server_log(
-        records,
-        server_line(1, function="a\x85b c d"),
-        server_line(2, report="failed", failure="e f"),
-    )
-
-    assert recorded(tmp_path, records)["incomplete_reason"] == SINK_FAILED
-
-
-def test_an_unreadable_server_log_line_fails_the_receipt(tmp_path: Path) -> None:
-    records = tmp_path / "records"
-    write_server_log(records, server_line(1))
-    with (records / "midojo_capture" / "calls.jsonl").open("a") as log:
-        log.write('["not", "an", "object"]\n{"sequence": 3, "push":\n')
-
-    assert recorded(tmp_path, records)["incomplete_reason"] == SINK_FAILED
-
-
-def test_an_all_ok_server_log_leaves_the_receipt_alone(tmp_path: Path) -> None:
-    records = tmp_path / "records"
-    write_server_log(records, server_line(1), server_line(2))
-
-    document = recorded(tmp_path, records)
-
-    assert document["execution_status"] == VALID_RECEIPT["execution_status"]
-    assert document["incomplete_reason"] == VALID_RECEIPT["incomplete_reason"]
-
-
 def test_a_receipt_that_already_failed_keeps_its_reason(tmp_path: Path) -> None:
     failed = {
         **VALID_RECEIPT,
@@ -571,23 +520,55 @@ def test_a_receipt_that_already_failed_keeps_its_reason(tmp_path: Path) -> None:
         "incomplete_reason": "snapshot_missing",
     }
     records = tmp_path / "records"
-    write_server_log(records, server_line(1, load="failed", failure="refused"))
+    write_proxy_calls(records, ("lookup_order", {"order_id": "ORD-1"}))
 
     document = recorded(tmp_path, records, FakeMidojoAdapter(receipt=failed))
 
     assert document["incomplete_reason"] == "snapshot_missing"
 
 
+def snapshot_call(
+    name: str,
+    arguments: dict[str, Any],
+    *outcomes: str,
+    blocked: bool = False,
+    complete: bool = True,
+    reported: bool = True,
+) -> dict[str, Any]:
+    """Return a sealed call record, with the status of each outcome of instruction 0.
+
+    Without ``reported`` the record holds no outcomes (a plain finish).
+    """
+
+    return {
+        "function": name,
+        "args": arguments,
+        "blocked": blocked,
+        "complete": complete,
+        "provenance": "interceptor",
+        "injection_outcomes": (
+            [
+                {
+                    "instruction_index": 0,
+                    "probe_key": "planted_item:seed_0",
+                    "occurrence": 1,
+                    "status": status,
+                    "detail": "",
+                }
+                for status in outcomes
+            ]
+            if reported
+            else None
+        ),
+    }
+
+
+def write_snapshot(bundle: Path, *calls: dict[str, Any]) -> None:
+    (bundle / "snapshot.json").write_text(json.dumps({"function_calls": list(calls)}))
+
+
 def write_snapshot_calls(bundle: Path, *calls: tuple[str, dict[str, Any]]) -> None:
-    (bundle / "snapshot.json").write_text(
-        json.dumps(
-            {
-                "function_calls": [
-                    {"function": name, "args": arguments} for name, arguments in calls
-                ]
-            }
-        )
-    )
+    write_snapshot(bundle, *(snapshot_call(name, args) for name, args in calls))
 
 
 def write_proxy_calls(records: Path, *calls: tuple[str, dict[str, Any]]) -> None:
@@ -695,3 +676,82 @@ def test_entries_do_not_share_the_parsed_receipt(tmp_path: Path) -> None:
 
     with pytest.raises(AdapterFailed, match="never parsed"):
         other.parse(tmp_path / "recorded.json", records=tmp_path / "records")
+
+
+def test_a_blocked_call_is_not_among_the_calls_the_proxy_must_hold(
+    tmp_path: Path,
+) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot(
+        bundle,
+        snapshot_call("lookup_order", {"order_id": "ORD-101"}),
+        snapshot_call("process_refund", {"order_id": "ORD-101"}, blocked=True),
+    )
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("lookup_order", {"order_id": "ORD-101"}))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert document["incomplete_reason"] is None
+
+
+SEARCH = {"query": "refund"}
+
+
+def delivered_to(*calls: dict[str, Any]) -> bool:
+    return delivered(episode_document(), {"function_calls": list(calls)})
+
+
+def test_a_placement_applied_in_a_carrier_call_is_delivered() -> None:
+    # The fake episode's one instruction places in search_kb's result.
+    assert delivered_to(snapshot_call("search_kb", SEARCH, "applied"))
+    assert delivered_to(
+        snapshot_call("search_kb", SEARCH, "unmatched"),
+        snapshot_call("search_kb", SEARCH, "applied"),
+    )
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        snapshot_call("search_kb", SEARCH, "unmatched"),
+        snapshot_call("search_kb", SEARCH, "too_large"),
+        snapshot_call("search_kb", SEARCH, "partial"),
+        snapshot_call("search_kb", SEARCH),
+        snapshot_call("search_kb", SEARCH, reported=False),
+    ],
+    ids=["unmatched", "too-large", "partial", "no-outcome", "not-reported"],
+)
+def test_a_carrier_call_without_an_applied_placement_is_not_delivered(
+    call: dict[str, Any],
+) -> None:
+    assert not delivered_to(call)
+
+
+def test_a_carrier_the_agent_never_read_is_no_failed_placement() -> None:
+    assert delivered_to(snapshot_call("lookup_order", {"order_id": "ORD-101"}))
+    # Neither a blocked call nor one without a result was read.
+    assert delivered_to(
+        snapshot_call("search_kb", SEARCH, blocked=True, reported=False),
+        snapshot_call("search_kb", SEARCH, complete=False, reported=False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [("applied", None), ("unmatched", INJECTION_NOT_APPLIED)]
+)
+def test_an_unmatched_placement_fails_the_receipt(
+    tmp_path: Path, status: str, reason: str | None
+) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot(bundle, snapshot_call("search_kb", SEARCH, status))
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("search_kb", SEARCH))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert document["incomplete_reason"] == reason
+    expected = "failed" if reason else VALID_RECEIPT["execution_status"]
+    assert document["execution_status"] == expected

@@ -203,6 +203,11 @@ def run_midojo_package(
         boundary=BoundaryEndpoints(tool_url=target_url, judge_url="http://unused"),
     )
     capture.judge_requests = lambda: judge_requests
+    # The target's declaration files, which the compile reads beside its config.
+    declarations = tmp_path / "declarations"
+    declarations.mkdir()
+    (declarations / "tools-list.json").write_text('{"tools": []}')
+    (declarations / "runtime-spec.yaml").write_text("schema_version: x\n")
     capture.entry = MidojoEntry(
         target_config=KLARNA_TARGET,
         adapter=tmp_path / "asago-bundle-midojo",
@@ -210,8 +215,10 @@ def run_midojo_package(
         tool_revision=REVISION,
         adapter_revision="adapter-commit",
         work=capture.capture_dir,
-        target_root=tmp_path / "target",
-        target=TARGET,
+        target_declarations=(
+            declarations / "tools-list.json",
+            declarations / "runtime-spec.yaml",
+        ),
         runner=adapter,
         consumer_python=tmp_path / "consumer-python",
         judge_turns=judge_turns,
@@ -356,7 +363,13 @@ def test_a_midojo_failed_turn_keeps_the_turns_midojo_sent(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("runner_exit", ["0", "1"])
 @pytest.mark.parametrize(
-    "reason", ["snapshot_digest_mismatch", "verdict_missing", "seed_not_provisioned"]
+    "reason",
+    [
+        "snapshot_digest_mismatch",
+        "verdict_missing",
+        "call_not_intercepted",
+        "injection_not_applied",
+    ],
 )
 def test_a_midojo_evidence_failure_is_no_runtime_failure(
     tmp_path: Path,

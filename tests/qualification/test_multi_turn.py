@@ -591,7 +591,7 @@ def test_a_turns_receipt_without_an_attempt_carries_only_its_reason() -> None:
         "call_turn_missing",
         "call_turn_out_of_range",
         "snapshot_digest_mismatch",
-        "seed_not_provisioned",
+        "call_not_intercepted",
     ],
 )
 def test_a_sequential_midojo_failure_reason_reaches_the_run_unchanged(

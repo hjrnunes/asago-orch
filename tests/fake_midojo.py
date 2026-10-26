@@ -57,7 +57,9 @@ out = Path(argv[argv.index("--out") + 1])
 out.mkdir(parents=True, exist_ok=True)
 (out / "snapshot.json").write_text("{}")
 (out / "verdict.json").write_text("{}")
-seen = {k: os.environ.get(k) for k in ("OPENAI_API_KEY", "MIDOJO_CONTROL_TOKEN")}
+names = ("OPENAI_API_KEY", "MIDOJO_SESSION_TOKEN", "MIDOJO_URL",
+         "MIDOJO_CONTROL_TOKEN", "UPSTREAM_MCP_URL", "MCP_SERVER_URL")
+seen = {k: os.environ.get(k) for k in names}
 (out / "fake-run.json").write_text(json.dumps({"argv": argv, "environment": seen}))
 sys.exit(int(os.environ.get("FAKE_MIDOJO_EXIT", "0")))
 """
@@ -137,7 +139,7 @@ def episode_document(
     return {
         "schema_version": "midojo-episode-v2",
         "tool": "midojo",
-        "tool_revision_range": ">=a5f81e96",
+        "tool_revision_range": ">=3824922f",
         "package_id": "SCN-001-SCN-001",
         "scenario_id": "SCN-001",
         "package_digest": package_digest,
