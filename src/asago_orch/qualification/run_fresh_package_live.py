@@ -936,6 +936,7 @@ class _LiveRunCapture:
                 judge_turns=self.route.judge_turns,
                 target_config=_optional_path(args, "target_config"),
                 consumer_python=_optional_path(args, "consumer_python"),
+                target_declarations=getattr(args, "target_declarations", None),
                 **(
                     {
                         "runtime": RUNTIME_OPENSHELL,
@@ -1505,6 +1506,7 @@ def _run(args: argparse.Namespace) -> int:
     args.target_config, args.consumer_python = configured_preparation(
         args.target, args.config
     )
+    args.target_declarations = configured_declarations(args.target, args.config)
     # A MiDojo item's target reports its own calls, so the proxy posts none.
     control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
@@ -1586,6 +1588,18 @@ def configured_preparation(
 
     config = _selected_config(config_path)
     return config.target(target).manifest, config.repository("consumer").interpreter
+
+
+def configured_declarations(
+    target: str, config_path: Path | None = None
+) -> tuple[Path, Path]:
+    """Return the target's ``tools-list.json`` and ``runtime-spec.yaml``.
+
+    A compile reads them beside the target config, and a live target may
+    keep them in another repository than its ``target.yaml``.
+    """
+
+    return _selected_config(config_path).target(target).declaration_files
 
 
 def finish_package(

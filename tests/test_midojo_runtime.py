@@ -223,9 +223,6 @@ def _pipeline_config(tmp_path: Path, runtime: str = RUNTIME_UNMANAGED, **setting
         openshell=OpenshellSettings("lab", 90.0),
     )
     config = dataclasses.replace(config, tools={**config.tools, "midojo": midojo})
-    base = config.repository("target").path / "src" / "mini_agents"
-    base.mkdir(parents=True, exist_ok=True)
-    (base / "midojo-base.json").write_text("{}", encoding="utf-8")
     return config.with_tool_runtime("midojo", runtime)
 
 
@@ -258,7 +255,7 @@ def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_adapt_compiles_no_openshell_selection_of_midojo(tmp_path: Path) -> None:
     unmanaged = _pipeline_config(tmp_path)
     openshell = unmanaged.with_tool_runtime("midojo", RUNTIME_OPENSHELL)
-    package, out = Path("/a/SCN-1"), Path("/o/SCN-1")
+    package, out = Path("/a/SCN-1"), Path("/run/stages/adapt/output/midojo/SCN-1")
 
     plain = _adapt(unmanaged)._argv("midojo", package, out)
 

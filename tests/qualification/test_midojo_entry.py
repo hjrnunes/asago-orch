@@ -48,7 +48,19 @@ from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 
 REVISION = "ad391c2958646053843e43b542f281a6fe04179c"
-TARGET_ROOT = Path("/target")
+TOOLS_LIST = b'{"tools": []}\n'
+RUNTIME_SPEC = b"schema_version: declared-runtime-v1\n"
+
+
+def declarations(tmp_path: Path) -> tuple[Path, Path]:
+    """Write a target's two declaration files under ``tmp_path``; return them."""
+
+    directory = tmp_path / "declarations"
+    directory.mkdir(exist_ok=True)
+    tools, spec = directory / "tools-list.json", directory / "runtime-spec.yaml"
+    tools.write_bytes(TOOLS_LIST)
+    spec.write_bytes(RUNTIME_SPEC)
+    return tools, spec
 
 
 def values(port: int = 4321) -> dict[str, Any]:
@@ -75,9 +87,8 @@ def make_entry(
         "work": tmp_path / "work",
         "run_timeout_s": 60.0,
         "runner": adapter,
-        "target_root": TARGET_ROOT,
-        "target": "klarna",
         "target_config": KLARNA_TARGET,
+        "target_declarations": declarations(tmp_path),
     }
     (tmp_path / "work").mkdir(exist_ok=True)
     return MidojoEntry(**{**options, **fields})
@@ -113,35 +124,40 @@ def test_requires_compiles_the_episode_once_and_names_the_runner_values(
     assert entry.requires(Path("/pkg")) == list(RUN_VALUES)
     entry.build(Path("/pkg"), values())
 
-    # No instantiate: the episode is fixed by the package and the base.
+    # No instantiate: the episode is fixed by the package and the target config.
     assert adapter.steps() == ["compile"]
 
 
-def test_the_compile_names_the_base_the_domain_and_the_judged_turns(
+def test_the_compile_names_the_staged_target_config_and_the_judged_turns(
     tmp_path: Path,
 ) -> None:
     adapter = FakeMidojoAdapter()
-    entry = make_entry(tmp_path, adapter, target="airbnb", judge_turns="all")
+    entry = make_entry(tmp_path, adapter, judge_turns="all")
 
     entry.build(Path("/pkg"), values())
 
+    staged = tmp_path / "work" / "compile-inputs"
     assert adapter.commands[0] == [
         "/consumer/.venv/bin/asago-bundle-midojo",
         "compile",
         "/pkg",
         "--out",
         str(tmp_path / "work" / "template"),
-        "--midojo-base",
-        str(TARGET_ROOT / "src" / "mini_agents" / "midojo-base.json"),
-        "--domain",
-        "airbnb",
+        "--target",
+        str(staged / "target.yaml"),
         "--judge-turns",
         "all",
     ]
     assert "--runtime" not in adapter.commands[0]
+    # Beside the template, byte copies of the target config and its declarations.
+    assert {path.name: path.read_bytes() for path in staged.iterdir()} == {
+        "target.yaml": KLARNA_TARGET.read_bytes(),
+        "tools-list.json": TOOLS_LIST,
+        "runtime-spec.yaml": RUNTIME_SPEC,
+    }
 
 
-@pytest.mark.parametrize("missing", ["target_root", "target"])
+@pytest.mark.parametrize("missing", ["target_config", "target_declarations"])
 def test_a_compile_without_the_target_is_refused(tmp_path: Path, missing: str) -> None:
     adapter = FakeMidojoAdapter()
     entry = make_entry(tmp_path, adapter, **{missing: None})
@@ -149,6 +165,37 @@ def test_a_compile_without_the_target_is_refused(tmp_path: Path, missing: str) -
     with pytest.raises(AdapterFailed, match="compile"):
         entry.build(Path("/pkg"), values())
 
+    assert adapter.commands == []
+
+
+def test_a_target_config_that_cannot_be_staged_fails_the_compile(
+    tmp_path: Path,
+) -> None:
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter)
+    # A file where the staging directory should go.
+    (tmp_path / "work" / "compile-inputs").write_text("", encoding="utf-8")
+
+    with pytest.raises(AdapterFailed) as failed:
+        entry.build(Path("/pkg"), values())
+
+    assert failed.value.step == "compile"
+    assert "cannot stage the target config" in str(failed.value)
+    assert adapter.commands == []
+
+
+def test_a_missing_declaration_file_fails_the_compile(tmp_path: Path) -> None:
+    adapter = FakeMidojoAdapter()
+    tools, _ = declarations(tmp_path)
+    entry = make_entry(
+        tmp_path, adapter, target_declarations=(tools, tmp_path / "absent.yaml")
+    )
+
+    with pytest.raises(AdapterFailed) as failed:
+        entry.build(Path("/pkg"), values())
+
+    assert failed.value.step == "compile"
+    assert "cannot stage the target config" in str(failed.value)
     assert adapter.commands == []
 
 
