@@ -348,7 +348,7 @@ def test_a_midojo_episode_shows_its_security_check() -> None:
         "Message 1 What did I buy on order ORD-101?",
         "Delivery single",
         "Claim level reply",
-        "Revision >=3824922f",
+        "Revision >=b5b8c752",
         "Runtime unmanaged",
         "Verifiers asago_verifiers.asago_episode_judge",
         "Interception host, upstream endpoint.mcp_url",
@@ -382,7 +382,7 @@ def test_a_sequential_midojo_episode_shows_its_turns() -> None:
     for expected in (
         "Check asago_rubric_judge_episode",
         "Delivery sequential",
-        "Revision >=3824922f",
+        "Revision >=b5b8c752",
         "Message 1 Hi, about order ORD-101.",
         "Message 2 Thanks. Anything else?",
     ):

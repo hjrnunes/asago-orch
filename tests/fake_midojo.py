@@ -139,7 +139,7 @@ def episode_document(
     return {
         "schema_version": "midojo-episode-v2",
         "tool": "midojo",
-        "tool_revision_range": ">=3824922f",
+        "tool_revision_range": ">=b5b8c752",
         "package_id": "SCN-001-SCN-001",
         "scenario_id": "SCN-001",
         "package_digest": package_digest,

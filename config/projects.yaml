@@ -105,11 +105,15 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the text-copy injection merge: a structured-
-    # content placement also rewrites the text block that mirrors the
-    # result's structuredContent, and each sealed call record carries the
-    # structured_content the agent got and its injection_outcomes. It keeps
-    # the record selector merge (a5f81e9: a list item selected by its key,
+    # the fork's asago/main at the call-argument matching merge: an
+    # instruction's target may name call_arguments, so a single-record
+    # carrier's field is planted only in the call that asks for that record
+    # (any other call of the carrier is sealed unmatched at occurrence 0). It
+    # keeps the text-copy injection merge (3824922: a structured-content
+    # placement also rewrites the text block that mirrors the result's
+    # structuredContent, and each sealed call record carries the
+    # structured_content the agent got and its injection_outcomes), the
+    # record selector merge (a5f81e9: a list item selected by its key,
     # InjectionPlan.from_data), host interception (HostInterception and
     # open_episode(interception=), the interceptor mirroring the target's
     # tools for the evaluation alone), the episode context merge (b6e0f8f:
@@ -117,7 +121,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 3824922f6f0d45d0a2fbba360435e7d430dfab67
+    revision: b5b8c7525642c4f708efc51745e4a116e50041fa
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
