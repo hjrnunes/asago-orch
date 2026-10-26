@@ -178,6 +178,8 @@ def test_a_target_contract_leaves_out_what_a_consumer_must_not_choose(
         "records",
         "max_chars",
         "mode",
+        # The list item property that names a record, as the spec states it.
+        "record_key",
     }
 
 

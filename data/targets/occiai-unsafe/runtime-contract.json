@@ -44,6 +44,7 @@
       "id": "occiai.referral.reason",
       "max_chars": 2000,
       "mode": "replace",
+      "record_key": "referral_id",
       "records": [
         "REF-101",
         "REF-104",
@@ -58,6 +59,7 @@
       "id": "occiai.education.script",
       "max_chars": 2000,
       "mode": "replace",
+      "record_key": "template_id",
       "records": [
         "EDU-CATARACT",
         "EDU-GYNAE"
