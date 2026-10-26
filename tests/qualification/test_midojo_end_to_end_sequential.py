@@ -78,7 +78,7 @@ def test_the_episode_is_sequential_and_plans_one_request_per_turn(
     episode = sequential.episode
 
     assert episode["delivery"] == "sequential"
-    assert episode["tool_revision_range"] == ">=3824922f"
+    assert episode["tool_revision_range"] == ">=b5b8c752"
     assert episode["episode"]["turns"] == list(TURNS)
     assert sequential.planned == len(TURNS)
 
