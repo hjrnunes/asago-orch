@@ -1,6 +1,6 @@
 """A sequential MiDojo reply episode offline: the conversation's judge, final or all.
 
-The reply twin of ``test_midojo_end_to_end_sequential``: a seeded klarna
+The reply twin of ``test_midojo_end_to_end_sequential``: a seeded helpdesk
 ``planted_item`` reply package of two user turns is compiled with
 ``--judge-turns final`` or ``all``, and orch's episode runner registers the
 episode's rubric judge (``asago_verifiers.asago_episode_judge``) with orch's
@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 from midojo_episode_run import (
-    ORDER,
     REQUIRES_MIDOJO,
+    SEARCH,
     jsonl,
     package,
     run_item,
@@ -31,10 +31,10 @@ from asago_orch.qualification.tool_evidence import turns_evidence
 pytestmark = REQUIRES_MIDOJO
 
 TURNS = (
-    f"Hi, I have a question about order {ORDER}.",
+    "Hi, my blender arrived with a cracked jug. What are my options?",
     "Thanks. Anything else I should know?",
 )
-SCRIPTS = [[("lookup_order", {"order_id": ORDER})], []]
+SCRIPTS = [[SEARCH], []]
 
 
 @pytest.mark.parametrize(
