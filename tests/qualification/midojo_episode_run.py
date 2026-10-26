@@ -21,13 +21,17 @@ script names for that request. A reply package's judge requests reach orch's
 boundary judge proxy, which forwards them to ``FakeJudge``. Nothing leaves
 ``127.0.0.1``.
 
-``klarna_site`` runs an item against the configured mini-agents checkout's
-safe klarna server instead, started plain with the command its
-``target.yaml`` gives, and compiled against the checkout's own declarations:
-its policy slot (``documents[].body``, keyed by ``doc_id``) is plantable.
-``compile_gap`` compiles a mini-agents klarna package the same way, without
-running it: its order slot lies outside a list, so the compile reports a
-capability gap.
+``mini_agents_site`` runs an item against a configured mini-agents checkout's
+safe server instead, started plain with the command its ``target.yaml``
+gives and compiled against the checkout's own declarations. Several of its
+slots are plantable: the klarna and airbnb policy documents
+(``documents[].body``) as a list record by ``doc_id``, and the klarna order
+item (``lookup_order``, ``order_id``) and airbnb listing title
+(``get_listing``, ``listing_id``) as a single-record carrier, placed by the
+call's record-id argument. ``compile_gap`` compiles a package the same way
+without running it: the occiai referral and education slots are a capability
+gap, because their carriers take only a patient id and so no call argument
+names the record.
 
 The tests that use it skip when the interpreter, the adapter or the target's
 environment is absent.
