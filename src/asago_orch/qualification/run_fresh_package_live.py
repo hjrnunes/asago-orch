@@ -45,7 +45,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
@@ -92,7 +92,6 @@ from .frozen_live_dispatch import (
 )
 from .frozen_runtime import _base_receipt
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
-from .midojo_entry import MIDOJO_SERVER_CALLS
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .midojo_openshell import (
     REDACTED_SUFFIX,
@@ -118,7 +117,6 @@ from .oracle import driver_name
 from .package_view import PackageView
 from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (
-    MidojoReporting,
     loopback_model_url,
     port_is_available,
     render_safe_gateway_config,
@@ -153,23 +151,6 @@ SERVED_COUNT_SOURCE = (
     f"generation_capture/{PARSED_RECEIPT}:attempts[0].generation.request_count"
 )
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
-
-
-class ControlPlane(NamedTuple):
-    """The port a tool serves its control plane on."""
-
-    port: int
-
-
-def _control_plane(tool_id: str, route: Any) -> ControlPlane | None:
-    """Return the control plane of a MiDojo item; None for every other tool."""
-
-    # Names MiDojo until the launcher asks the entry (asago-tool-launcher-midojo).
-    if tool_id != MIDOJO_TOOL_ID:
-        return None
-    return ControlPlane(
-        select_free_port(excluded={route.gateway_port, route.target_port})
-    )
 
 
 def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | None:
@@ -217,23 +198,6 @@ def _run_timeout(openshell: OpenshellItem | None, route: Any) -> float:
     if openshell is None:
         return GENERATION_PROCESS_TIMEOUT_SECONDS
     return run_timeout(openshell.agent_timeout_s, route.max_generations)
-
-
-def _midojo_reporting(
-    control: ControlPlane | None, run_dir: Path
-) -> MidojoReporting | None:
-    """Return where a MiDojo item's target reports; None for every other tool.
-
-    The target reports to the control plane and logs each call under the
-    package's records directory, where the adapter's parse reads it.
-    """
-
-    # Names MiDojo until the launcher asks the entry (asago-tool-launcher-midojo).
-    if control is None:
-        return None
-    return MidojoReporting(
-        f"http://127.0.0.1:{control.port}", run_dir / MIDOJO_SERVER_CALLS
-    )
 
 
 class PreflightRejected(ValueError):
@@ -599,8 +563,9 @@ def _check_seed_step(request: PreServiceRequest, route: LiveRoutePolicy) -> None
     """Refuse a planted seed the target has no way to take.
 
     The target plants a seed when it starts (``start_seed``) or with its
-    ``seed`` command. A MiDojo item's control plane provisions the seed, and
-    an openshell item's target runs in the sandbox, so neither needs one.
+    ``seed`` command. A MiDojo item's host interceptor places the seed in the
+    carrier's result as it forwards the call, and an openshell item's target
+    runs in the sandbox, so neither needs one.
     """
 
     endpoint = request.target_endpoint
@@ -887,6 +852,9 @@ class _LiveRunCapture:
     # Counts the judge requests orch's boundary judge proxy has seen; None
     # leaves the tool's own count.
     judge_requests: Callable[[], int] | None = None
+    # A loopback port the tool serves on, when the launcher fixed one; None
+    # reserves a free port when the entry asks for ``service_port``.
+    service_port: int | None = None
 
     def __init__(
         self,
@@ -896,7 +864,6 @@ class _LiveRunCapture:
         validation: PreServiceValidation,
         target_url: str,
         boundary: BoundaryEndpoints,
-        service_port: int | None = None,
         openshell: OpenshellItem | None = None,
         discard_tool_calls: Callable[[], None] | None = None,
         judge_requests: Callable[[], int] | None = None,
@@ -906,7 +873,6 @@ class _LiveRunCapture:
         self.discard_tool_calls = discard_tool_calls
         self.judge_requests = judge_requests
         self.boundary = boundary
-        self.service_port = service_port
         self.openshell = openshell
         self.package = validation.package
         self.package_dir = Path(args.package)
@@ -1391,14 +1357,14 @@ def _execute(
     receipt_path: Path,
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
-    midojo: MidojoReporting | None = None,
     services: bool = True,
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
     """Run the admitted package through the safe lifecycle and dispatchers.
 
-    ``midojo`` starts the target in MiDojo mode; without it the dispatch
-    call carries no ``midojo`` option. ``services`` False (an openshell item)
-    starts neither the gateway nor the target.
+    A MiDojo item's target starts plain, as any other's; MiDojo's host
+    interceptor places the seed, so the target plants none
+    (``tool_places_seed``). ``services`` False (an openshell item) starts
+    neither the gateway nor the target.
     """
 
     request = validation.request
@@ -1434,7 +1400,7 @@ def _execute(
         port_probes=dict(validation.port_probes),
         reserved_ports=reserved_ports,
         port_moved=port_moved,
-        **({"midojo": midojo} if midojo is not None else {}),
+        **({"tool_places_seed": True} if request.tool == MIDOJO_TOOL_ID else {}),
         **({} if services else {"services": False}),
     )
 
@@ -1507,8 +1473,6 @@ def _run(args: argparse.Namespace) -> int:
         args.target, args.config
     )
     args.target_declarations = configured_declarations(args.target, args.config)
-    # A MiDojo item's target reports its own calls, so the proxy posts none.
-    control = _control_plane(request.tool, route)
     boundary = BoundaryServices(
         run_dir=run_dir,
         # An openshell item's target runs in the sandbox: no MCP proxy.
@@ -1524,7 +1488,6 @@ def _run(args: argparse.Namespace) -> int:
             validation=validation,
             target_url=target_url,
             boundary=boundary.endpoints(),
-            service_port=control.port if control else None,
             openshell=openshell,
             discard_tool_calls=boundary.discard_tool_calls,
             # The relays may replace the judge proxy, so it is read when called.
@@ -1538,9 +1501,7 @@ def _run(args: argparse.Namespace) -> int:
             validation,
             capture,
             receipt_path=receipt_path,
-            reserved_ports={control.port} if control else (),
             port_moved=_retargeting(route.lifecycle_service, capture, boundary),
-            midojo=_midojo_reporting(control, run_dir) if openshell is None else None,
             services=openshell is None,
         )
     receipt = result.receipt
