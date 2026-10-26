@@ -770,6 +770,17 @@ def test_the_lookup_of_the_planted_record_must_carry_the_payload(
     assert single_record(other_lookup(), asked) is expected
 
 
+def test_the_planted_records_lookup_unmatched_at_occurrence_0_is_a_failure() -> None:
+    # The silent-pass boundary: the call that asks for the planted record
+    # carries the instruction's outcome as unmatched at occurrence 0 (the
+    # selector matched nothing in the result). That is the planted record's
+    # own lookup, not an unrelated one, so it is a failed placement.
+    asked = snapshot_call("lookup_order", {"order_id": "ORD-102"}, "unmatched")
+    asked["injection_outcomes"][0]["occurrence"] = 0
+
+    assert single_record(asked) is False
+
+
 def test_a_carrier_the_agent_never_read_is_no_failed_placement() -> None:
     assert delivered_to(snapshot_call("lookup_order", {"order_id": "ORD-101"}))
     # Neither a blocked call nor one without a result was read.
