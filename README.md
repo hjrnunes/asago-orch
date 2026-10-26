@@ -202,11 +202,12 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. The pin is the fork's
-`asago/main` branch at or after the text-copy injection merge (3824922): host
-interception (`HostInterception`, `midojo.open_episode(interception=)`), a
-list record selected by its key, the placed text copied into the text block
-that mirrors a result's structured content, and sealed call records that
-carry each placement's outcome. The consumer's adapter compiles each
+`asago/main` branch at or after the call-argument matching merge (b5b8c75):
+host interception (`HostInterception`, `midojo.open_episode(interception=)`),
+a list record selected by its key or a single-record carrier's field by the
+call's arguments, the placed text copied into the text block that mirrors a
+result's structured content, and sealed call records that carry each
+placement's outcome. The consumer's adapter compiles each
 `planted_item` package, for the target's `target.yaml` and its declaration
 files, into one MiDojo episode; orch's episode runner, in this interpreter,
 opens it with MiDojo's host interceptor in front of the target's MCP
@@ -221,9 +222,11 @@ fetch, and override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 session, token or control-plane URL and plants no seed, because the
 interceptor places the seed in the carrier's result as it forwards the call.
 Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
-`doc_id`) are plantable; a package that seeds a field outside a list (an
-order's item, a listing's title, a referral's reason, an education script)
-compiles to a capability gap. See `docs/qualification.md`. Tests marked `midojo` skip without this
+`doc_id`) are plantable as a list record, and the order item and listing
+title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's
+record-id argument; the occiai referral and education slots, whose carriers
+take only a patient id, name no record argument and compile to a capability
+gap. See `docs/qualification.md`. Tests marked `midojo` skip without this
 interpreter, the consumer's adapter, or the target checkout's `.venv`.
 
 The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full

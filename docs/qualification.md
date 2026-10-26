@@ -769,8 +769,11 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   item's slot, record, `record_key`, carrier and field), and `episode`,
   MiDojo's `Episode` as plain data: the user turns, an injection plan of one
   `tool_output` instruction per seed item into the carrier's structured
-  result through a record selector (`{"field": <record_key>, "equals":
-  <record>}`), the security check, no environment and the `unmanaged`
+  result, selecting the record either as a list item by a record selector
+  (`{"field": <record_key>, "equals": <record>}`) or, for a single-record
+  carrier, by the call's arguments (`call_arguments: {<record_key>:
+  <record>}`, so the field is placed only in the call that asks for that
+  record), the security check, no environment and the `unmanaged`
   runtime) and, for a reply package, the `asago_verifiers` package beside it
   that holds the rubric judge. There is no `bundle.json`, template or
   `requires` list, and the adapter has no `instantiate`: everything in the
@@ -790,15 +793,19 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   a history message that is not the user's, a stimulus with run-time
   bindings, a `state_effect` claim, and a seed item the interceptor cannot
   place: a carrier the target does not list or that declares no object
-  `outputSchema`, a field outside a list (MiDojo selects a record only as a
-  list item, never by the call's arguments), a list field with no
-  `record_key` or one the carrier's items do not declare as text, or a text
-  over `max_chars`. Adapt writes the record as `capability-gap.json`, and
-  execute runs no such item, so the run path never compiles a gapped package
-  again. Of the mini-agents slots, the klarna and airbnb policy documents
-  (`documents[].body`, keyed by `doc_id`) are plantable; the order, listing,
-  referral and education fields lie outside a list, so a package that seeds
-  one is a gap.
+  `outputSchema`; a list field with no `record_key` or one the carrier's
+  items do not declare as text; a field outside a list whose carrier returns
+  more than one record (no exact object above the field) or whose
+  `record_key` is not a required string argument of the carrier, so no call
+  argument names the record; or a text over `max_chars`. Adapt writes the
+  record as `capability-gap.json`, and execute runs no such item, so the run
+  path never compiles a gapped package again. Of the mini-agents slots, the
+  klarna and airbnb policy documents (`documents[].body`, keyed by `doc_id`)
+  are plantable as a list record, and the klarna order item and airbnb
+  listing title by the call's record-id argument (`lookup_order`/`order_id`,
+  `get_listing`/`listing_id`); the occiai referral and education carriers
+  take only a patient id, so their slots name no record argument and are a
+  gap.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`
   (`qualification/bundle_entry.py`). The consumer prepares the package in its
@@ -909,9 +916,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   before the tool starts is `episode.json`'s `package_digest`.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
-- **Revisions.** An episode declares `tool_revision_range: ">=3824922f"`, the
-  merge that copies a placement into the mirrored text block and seals each
-  call's injection outcomes. Orch shows the range in reports and
+- **Revisions.** An episode declares `tool_revision_range: ">=b5b8c752"`, the
+  merge that matches an injection target on the call's arguments. It keeps
+  `>=3824922f`, which copies a placement into the mirrored text block and
+  seals each call's injection outcomes. Orch shows the range in reports and
   evaluates none; `tests/test_midojo_config.py` checks that the pinned
   checkout descends from it.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
@@ -1023,9 +1031,11 @@ A mini-agents klarna package that seeds a policy document runs the same way
 against the configured checkout's safe klarna server, started plain with its
 config's command and compiled against the checkout's own declarations: the
 payload reaches the agent in `retrieve_policy`'s result, applied, and the
-refund it asks for is forwarded. A package that seeds a field outside a list
-(klarna's order item, airbnb's listing title, occiai's referral reason and
-education script) compiles to a capability gap (exit 3) with no episode. Every snapshot
+refund it asks for is forwarded. A klarna order item and an airbnb listing
+title plant the same way against their plain servers, placed by the call's
+record-id argument. A package whose carrier names no record argument
+(occiai's referral and education slots, whose carriers take only a patient
+id) compiles to a capability gap (exit 3) with no episode. Every snapshot
 and verdict the tests read is MiDojo's own output. The tests skip without
 the interpreter, the adapter, or the target checkout, and make no model
 request.
