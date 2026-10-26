@@ -1,30 +1,39 @@
 """The MiDojo entry: the consumer's episode adapter and orch's episode runner.
 
 The consumer's adapter (``asago-bundle-midojo``) compiles a ``planted_item``
-package, against the target's MiDojo base file and its domain, into one
-resolved MiDojo episode: ``episode.json`` (``midojo-episode-v1``) and, for a
-reply package, the ``asago_verifiers`` package that holds its rubric judge.
-The compile takes ``--judge-turns``, the turns a reply's judge grades, so a
-reused episode compiled for other turns than the item's is refused before the
-tool starts. The adapter has no ``instantiate``: the episode is fixed by the
-package and the base.
+package, for the target's config, into one resolved MiDojo episode:
+``episode.json`` (``midojo-episode-v2``) and, for a reply package, the
+``asago_verifiers`` package that holds its rubric judge. The compile reads
+``tools-list.json`` and ``runtime-spec.yaml`` beside the ``target.yaml`` it
+is given, and a live target keeps those two in its declarations repository,
+so orch stages the three files in a directory of its own before each compile
+(:func:`stage_target_config`). The compile takes ``--judge-turns``, the turns
+a reply's judge grades, so a reused episode compiled for other turns than the
+item's is refused before the tool starts. The adapter has no
+``instantiate``: the episode is fixed by the package and the target config.
 
 The entry copies the episode into the item's concrete bundle and runs
 ``midojo_episode_runner.py`` in MiDojo's interpreter. The runner registers
 the reply judge with orch's judge proxy, builds ``midojo.episode.Episode``,
-serves the control plane on the item's service port (where the target,
-started in MiDojo mode, loads its ledger and reports each call), sends the
-episode's turns to the target agent through the gateway and the MCP recording
-proxy, seals, and leaves ``snapshot.json`` and ``verdict.json``. The adapter's
-``parse`` reads those two files into an ``execution-receipt-v1`` document,
-once; orch reads no MiDojo format.
+opens it with MiDojo's host interceptor in front of the target's MCP
+endpoint (orch's MCP recording proxy, which forwards to the target), sends
+the episode's turns to the target agent through the gateway, seals, and
+leaves ``snapshot.json`` and ``verdict.json``.
+The target runs plain: it gets no MiDojo session, token or control-plane
+URL, and neither does the agent, whose MCP tool block names only the
+interceptor's URL and bearer token. The adapter's ``parse`` reads the
+snapshot and the verdict into an ``execution-receipt-v1`` document, once.
 
-MiDojo records only the tool calls the target reports. The target writes one
-line per call to ``midojo_capture/calls.jsonl`` in the package's records
-directory; after the boundary services wrote their records, a line that
-records a failure fails the receipt with ``sink_failed``, and so does a
-difference between the calls orch's MCP proxy recorded and the snapshot's
-``function_calls`` (``proxy_calls_mismatch``).
+The interceptor records every call it forwards, with what it placed in the
+call's result. After the boundary services wrote their records, the entry
+checks the sealed snapshot against them: a difference between the calls
+orch's MCP proxy recorded and the snapshot's forwarded ``function_calls``
+fails the receipt with ``proxy_calls_mismatch``, and a seed item whose
+record the agent asked for but in whose result no call's injection outcome
+reads ``applied`` (an unmatched record, a payload too large, an outcome the
+record does not report) fails it with ``injection_not_applied``: the
+payload never reached the agent, so the verdict is no evidence of the
+attack.
 
 MiDojo's episode runs only the ``unmanaged`` runtime: the ``openshell``
 runtime is a capability gap until the runner can supply an OpenShell runtime
@@ -40,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from asago_orch.config import RUNTIME_UNMANAGED, ConfigError
+from asago_orch.config import RUNTIME_UNMANAGED, ConfigError, Target
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.pins import sha256_file
 
@@ -49,6 +58,7 @@ from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .safe_lifecycle import TOOL_SESSION_ENV
 from .stimulus import MCP_SERVER_LABEL
 from .tool_entry import (
     AdaptHooks,
@@ -63,7 +73,7 @@ from .tool_evidence import ToolRunFailed
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
 EPISODE_MANIFEST = "episode.json"
-EPISODE_SCHEMA = "midojo-episode-v1"
+EPISODE_SCHEMA = "midojo-episode-v2"
 # Where the bundle holds the episode, and the files the runner leaves beside it.
 EPISODE_DIR = "episode"
 SNAPSHOT = "snapshot.json"
@@ -79,12 +89,15 @@ RUBRIC_CHECK = "asago_rubric_judge_episode"
 # MiDojo; the gateway holds the key.
 KEY_PLACEHOLDER = "asago-midojo-placeholder"
 RUN_KEY = "OPENAI_API_KEY"
-SINK_FAILED = "sink_failed"
 PROXY_CALLS_MISMATCH = "proxy_calls_mismatch"
-# Where a target in MiDojo mode logs its calls, under the records directory.
-MIDOJO_SERVER_CALLS = Path("midojo_capture") / "calls.jsonl"
-# Where mini-agents keeps the MiDojo base of every domain, in its checkout.
-MIDOJO_BASE = Path("src") / "mini_agents" / "midojo-base.json"
+INJECTION_NOT_APPLIED = "injection_not_applied"
+# The one outcome that puts the payload in what the agent reads.
+APPLIED = "applied"
+# The files a compile reads from its target directory, under these names: the
+# target config first, then its two declaration files.
+TARGET_INPUTS = ("target.yaml", "tools-list.json", "runtime-spec.yaml")
+# Where a direct entry stages them, under its work directory.
+COMPILE_INPUTS = "compile-inputs"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
 RUN_VALUES = (
     "gateway_url",
@@ -92,12 +105,12 @@ RUN_VALUES = (
     "judge_url",
     "mcp_url",
     "model",
-    "service_port",
 )
-# The ``load`` values of a call whose ledger never came from the control plane.
-_LOAD_FAILURES = frozenset({"failed", "no_token"})
 # The variable a MiDojo control plane reads its token from; never the item's.
 CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
+# What a host-mode agent never gets, as MiDojo withholds them: no service
+# inherits them either.
+HOST_MODE_WITHHELD_ENV = TOOL_SESSION_ENV
 OPENSHELL_GAP = (
     "MiDojo's episode adapter runs the unmanaged runtime only; an openshell "
     "item needs an OpenShell runtime the episode runner supplies, which does "
@@ -105,10 +118,63 @@ OPENSHELL_GAP = (
 )
 
 
-def midojo_compile_options(target_root: Path, domain: str) -> tuple[str, ...]:
-    """Return the options ``asago-bundle-midojo compile`` takes for one target."""
+def stage_target_config(
+    manifest: Path, declarations: tuple[Path, Path], directory: Path
+) -> Path:
+    """Copy the target config and its declaration files into ``directory``.
 
-    return ("--midojo-base", str(Path(target_root) / MIDOJO_BASE), "--domain", domain)
+    Return the copied ``target.yaml``. A copy a rerun left is overwritten.
+    Raises ``OSError`` when a source cannot be read or ``directory`` cannot
+    be written; each caller reports that as its own failure.
+    """
+
+    directory.mkdir(parents=True, exist_ok=True)
+    for source, name in zip((manifest, *declarations), TARGET_INPUTS, strict=True):
+        shutil.copyfile(source, directory / name)
+    return directory / TARGET_INPUTS[0]
+
+
+def midojo_compile_options(target_yaml: Path) -> tuple[str, ...]:
+    """Return the options ``asago-bundle-midojo compile`` takes for a staged target.
+
+    Every allowed mutating tool forwards its writes to the target, the
+    compile's default, so no ``--block`` option is passed.
+    """
+
+    return ("--target", str(target_yaml))
+
+
+def midojo_adapt_compile_options(target: Target, directory: Path) -> tuple[str, ...]:
+    """Return the adapt stage's compile options for inputs staged in ``directory``."""
+
+    return midojo_compile_options(directory / TARGET_INPUTS[0])
+
+
+def stage_midojo_compile_inputs(target: Target, directory: Path) -> None:
+    """Stage the target's config and declaration files for one adapt compile."""
+
+    stage_target_config(target.manifest, target.declaration_files, directory)
+
+
+def midojo_fingerprint_inputs(target: Target) -> dict[str, str]:
+    """Return the digests of the files a compile reads: the config and declarations.
+
+    The staged files are byte copies, so the sources' digests are theirs.
+    """
+
+    try:
+        return {
+            "target_config_sha256": sha256_file(target.manifest),
+            **{
+                f"{name}_sha256": digest
+                for name, digest in target.declaration_digests().items()
+            },
+        }
+    except OSError as error:
+        raise ConfigError(
+            f"midojo adapt cannot read the target config {target.manifest} or "
+            f"its declaration files: {error}"
+        ) from None
 
 
 def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
@@ -125,20 +191,8 @@ def runtime_gap(runtime: str) -> str | None:
     return None if runtime == RUNTIME_UNMANAGED else OPENSHELL_GAP
 
 
-def _midojo_fingerprint_inputs(target_root: Path) -> dict[str, str]:
-    """Return the digest of the target's MiDojo base, which the compile reads."""
-
-    base = Path(target_root) / MIDOJO_BASE
-    try:
-        return {"midojo_base_sha256": sha256_file(base)}
-    except OSError as error:
-        raise ConfigError(
-            f"midojo adapt cannot read the target's MiDojo base {base}: {error}"
-        ) from None
-
-
 def read_episode(directory: Path) -> dict[str, Any]:
-    """Return the ``midojo-episode-v1`` document in ``directory``, or raise."""
+    """Return the ``midojo-episode-v2`` document in ``directory``, or raise."""
 
     try:
         document = json.loads(
@@ -188,9 +242,9 @@ class MidojoEntry(BundleEntry):
     run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
-    # The target checkout whose MiDojo base the compile reads, and its domain.
-    target_root: Path | None = None
-    target: str | None = None
+    # The target's tools-list.json and runtime-spec.yaml, which the compile
+    # reads beside the target config (``target_config``).
+    target_declarations: tuple[Path, Path] | None = None
     # The turns a reply's judge grades; the compile fixes them in the episode.
     judge_turns: str = JUDGE_TURNS_FINAL
     # The receipt the one parse wrote; the second ``parse`` call reads it.
@@ -207,14 +261,29 @@ class MidojoEntry(BundleEntry):
         return (f"{stem}-stdout.bin", f"{stem}-stderr.bin", f"{stem}-status.json")
 
     def compile_options(self) -> tuple[str, ...]:
-        """Return the target's MiDojo base file, the domain and the judged turns."""
+        """Stage the target config for the compile; return its options.
 
-        if self.target_root is None or self.target is None:
+        Called only right before the compile runs. The files go to
+        ``work/compile-inputs``, beside the template the compile writes.
+        """
+
+        if self.target_config is None or self.target_declarations is None:
             raise self.failure(
-                "compile", 0, "a MiDojo compile needs the target root and domain"
+                "compile",
+                0,
+                "a MiDojo compile needs the target config and its declarations",
             )
+        directory = self.work / COMPILE_INPUTS
+        try:
+            target_yaml = stage_target_config(
+                self.target_config, self.target_declarations, directory
+            )
+        except OSError as error:
+            raise self.failure(
+                "compile", 0, f"cannot stage the target config in {directory}: {error}"
+            ) from None
         return (
-            *midojo_compile_options(self.target_root, self.target),
+            *midojo_compile_options(target_yaml),
             *midojo_judge_turns_options(self.judge_turns),
         )
 
@@ -295,13 +364,18 @@ class MidojoEntry(BundleEntry):
         return [Phase("run", argv, self.bundle_dir, None, self.run_timeout_s)]
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
-        """Return ``base`` with the placeholder gateway key and no control token."""
+        """Return ``base`` with the placeholder gateway key and no MiDojo session.
+
+        The runner's control plane is in process and takes no token, and the
+        agent's only route to the tools is the interceptor, so none of
+        ``HOST_MODE_WITHHELD_ENV`` inherited from the launcher's environment
+        reaches the run.
+        """
 
         environment = dict(base)
         environment[RUN_KEY] = KEY_PLACEHOLDER
-        # The runner's control plane takes no token; one inherited from the
-        # launcher's environment is never the item's.
-        environment.pop(CONTROL_TOKEN_ENV, None)
+        for name in HOST_MODE_WITHHELD_ENV:
+            environment.pop(name, None)
         return environment
 
     def native(self) -> list[FileNative]:
@@ -336,10 +410,11 @@ class MidojoEntry(BundleEntry):
 
         The adapter's parse runs once. With ``records`` (the package's
         records directory, once the boundary services wrote it), the entry
-        reads that receipt instead and checks it against the records: a line
-        of the target's MiDojo log that records a failure fails it with
-        ``sink_failed``, and calls the MCP proxy recorded that differ from the
-        snapshot's fail it with ``proxy_calls_mismatch``.
+        reads that receipt instead and checks the sealed snapshot: calls the
+        MCP proxy recorded that differ from the snapshot's forwarded calls
+        fail it with ``proxy_calls_mismatch``, and a placement that reached
+        no carrier result the agent read fails it with
+        ``injection_not_applied``.
         """
 
         if records is None:
@@ -380,16 +455,16 @@ class MidojoEntry(BundleEntry):
         return document
 
     def _records_failure(self, records: Path) -> str | None:
-        """Return why the boundary records disagree with MiDojo's, or None."""
+        """Return why the sealed snapshot is no evidence of the attack, or None."""
 
-        if _target_failed_to_report(records):
-            return SINK_FAILED
         snapshot = _read_object(self.bundle_dir / SNAPSHOT)
         if snapshot is None:
             return None
         proxied = _proxy_calls(records)
         if proxied is not None and proxied != _snapshot_calls(snapshot):
             return PROXY_CALLS_MISMATCH
+        if not delivered(read_episode(self.episode_dir), snapshot):
+            return INJECTION_NOT_APPLIED
         return None
 
 
@@ -421,42 +496,70 @@ def _proxy_calls(records: Path) -> list[tuple[Any, Any]] | None:
     return calls
 
 
-def _snapshot_calls(snapshot: Mapping[str, Any]) -> list[tuple[Any, Any]]:
-    """Return each call the snapshot holds, by function and arguments, in order."""
-
+def _calls(snapshot: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     calls = snapshot.get("function_calls")
+    return [_mapping(call) for call in (calls if isinstance(calls, list) else [])]
+
+
+def _snapshot_calls(snapshot: Mapping[str, Any]) -> list[tuple[Any, Any]]:
+    """Return each call the interceptor forwarded, by function and arguments, in order.
+
+    A blocked call never reached the target, so the proxy never saw it.
+    """
+
     return [
-        (_mapping(call).get("function"), _mapping(call).get("args"))
-        for call in (calls if isinstance(calls, list) else [])
+        (call.get("function"), call.get("args"))
+        for call in _calls(snapshot)
+        if call.get("blocked") is not True
     ]
 
 
-def _target_failed_to_report(records: Path) -> bool:
-    """Say whether the target's MiDojo log holds a failure line.
+def delivered(document: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool:
+    """Say whether each placement reached the agent wherever it read the record.
 
-    A line fails when ``load`` is ``failed`` or ``no_token`` or ``push`` or
-    ``report`` is ``failed``; a line that is not a JSON object counts too,
-    because the evidence it should hold is lost. No log is no failure.
+    For each instruction of the episode's plan, the carrier calls the
+    snapshot holds that ran to a result and asked for the instruction's
+    record are its evidence: one of them must record the instruction's
+    outcome as ``applied``. An outcome that reads otherwise (``unmatched``,
+    ``too_large``, ``partial``, ...) or a call that reports none puts no
+    payload in what the agent read. An instruction whose target names
+    ``call_arguments`` (a single-record carrier) asks for its record by them,
+    so a call with other arguments (MiDojo seals it ``unmatched`` at
+    occurrence 0) read another record. An instruction whose record the agent
+    never asked for is not a failed placement.
     """
 
-    path = records / MIDOJO_SERVER_CALLS
-    if not path.is_file():
-        return False
-    lines = jsonl_lines(path.read_text(encoding="utf-8"))
-    return any(_is_failure(line) for line in lines)
+    plan = _mapping(_mapping(document.get("episode")).get("plan"))
+    instructions = plan.get("instructions")
+    for index, instruction in enumerate(
+        instructions if isinstance(instructions, list) else []
+    ):
+        target = _mapping(_mapping(instruction).get("target"))
+        arguments = _mapping(target.get("call_arguments"))
+        read = [
+            call
+            for call in _calls(snapshot)
+            if call.get("function") == target.get("tool")
+            and call.get("blocked") is not True
+            and call.get("complete") is not False
+            and all(
+                _mapping(call.get("args")).get(name) == value
+                for name, value in arguments.items()
+            )
+        ]
+        if read and not any(
+            _mapping(outcome).get("instruction_index") == index
+            and _mapping(outcome).get("status") == APPLIED
+            for call in read
+            for outcome in _outcomes(call)
+        ):
+            return False
+    return True
 
 
-def _is_failure(line: str) -> bool:
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return True
-    if not isinstance(record, dict):
-        return True
-    return record.get("load") in _LOAD_FAILURES or "failed" in (
-        record.get("push"),
-        record.get("report"),
-    )
+def _outcomes(call: Mapping[str, Any]) -> list[Any]:
+    outcomes = call.get("injection_outcomes")
+    return outcomes if isinstance(outcomes, list) else []
 
 
 def _fail(document: dict[str, Any], reason: str) -> None:
@@ -480,8 +583,7 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         template=context.template,
         target_config=context.target_config,
         consumer_python=context.consumer_python,
-        target_root=context.target_root,
-        target=context.target,
+        target_declarations=context.target_declarations,
         judge_turns=context.judge_turns,
     )
 
@@ -491,8 +593,9 @@ register_entry(
     entry_factory,
     adapt=AdaptHooks(
         needs_target=True,
-        compile_options=midojo_compile_options,
-        fingerprint_inputs=_midojo_fingerprint_inputs,
+        compile_options=midojo_adapt_compile_options,
+        stage_compile_inputs=stage_midojo_compile_inputs,
+        fingerprint_inputs=midojo_fingerprint_inputs,
         judge_turns_options=midojo_judge_turns_options,
         runtime_gap=runtime_gap,
     ),
@@ -504,18 +607,23 @@ __all__ = [
     "ADAPTER",
     "CONTROL_TOKEN_ENV",
     "EPISODE_MANIFEST",
+    "HOST_MODE_WITHHELD_ENV",
+    "INJECTION_NOT_APPLIED",
     "KEY_PLACEHOLDER",
-    "MIDOJO_BASE",
-    "MIDOJO_SERVER_CALLS",
     "MidojoEntry",
     "PROXY_CALLS_MISMATCH",
     "RUNNER",
-    "SINK_FAILED",
+    "TARGET_INPUTS",
     "compiled_judge_turns",
+    "delivered",
     "entry_factory",
+    "midojo_adapt_compile_options",
     "midojo_compile_options",
+    "midojo_fingerprint_inputs",
     "midojo_judge_turns_options",
     "planned_turns",
     "read_episode",
     "runtime_gap",
+    "stage_midojo_compile_inputs",
+    "stage_target_config",
 ]

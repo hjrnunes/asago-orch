@@ -27,6 +27,9 @@ seed_slots:
     content_kind: policy_document
     max_chars: 4000
     records: [KB-210]
+    # The articles list names each article by its article_id, so a record of
+    # this slot is the one list item whose article_id it is.
+    record_key: article_id
 # The tools whose annotations carry neither readOnlyHint nor destructiveHint.
 operations:
   read_only: [search_kb]

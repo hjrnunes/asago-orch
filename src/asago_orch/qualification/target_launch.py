@@ -7,7 +7,8 @@ optional ``health``, ``seed`` and ``reset`` commands. ``TargetLaunch`` joins
 that block with the target checkout the commands run from and the interpreter
 that fills ``{python}``; orch knows nothing else about the target. Every
 command runs with the environment the target gets: orch's own, less the
-block's ``unset_env``.
+block's ``unset_env`` and ``safe_lifecycle.TOOL_SESSION_ENV`` (the MiDojo
+session, token, control-plane URL and real MCP URL variables).
 """
 
 from __future__ import annotations
@@ -22,12 +23,7 @@ from pathlib import Path
 from asago_orch.config import TargetEndpoint, read_target_endpoint, require_authorized
 
 from . import safe_lifecycle
-from .safe_lifecycle import (
-    MidojoReporting,
-    SafeService,
-    midojo_options,
-    validate_port,
-)
+from .safe_lifecycle import TOOL_SESSION_ENV, SafeService, validate_port
 
 # How long one health, seed or reset command may run.
 COMMAND_TIMEOUT_SECONDS = 60.0
@@ -69,18 +65,13 @@ class TargetLaunch:
         port: int,
         stage: str,
         seed_file: Path | None = None,
-        midojo: MidojoReporting | None = None,
     ) -> SafeService:
         """Return the target's service in ``stage`` on ``port``.
 
         With ``seed_file`` and a ``start_seed``, the target plants that seed
-        before it serves. With ``midojo``, it starts in MiDojo mode and
-        reports there; the two exclude each other, because the control plane
-        provisions the seed.
+        before it serves.
         """
 
-        if seed_file is not None and midojo is not None:
-            raise ValueError("a target takes a seed file or MiDojo reporting, not both")
         validate_port(port, label=f"{self.key} port")
         command = self.endpoint.start_command(
             python=self.python, port=port, stage=stage, seed_file=seed_file
@@ -88,7 +79,7 @@ class TargetLaunch:
         return SafeService(
             name=self.key,
             port=port,
-            start=(*command, *(midojo_options(midojo) if midojo is not None else ())),
+            start=command,
             stop=("pid", str(port)),
             healthcheck=("health",) if self.endpoint.health else ("port", str(port)),
             cwd=str(self.root),
@@ -102,13 +93,16 @@ class TargetLaunch:
         return self.endpoint.start_seed is not None
 
     def environment(self) -> dict[str, str]:
-        """Return the environment the target's commands run with."""
+        """Return the environment the target's commands run with.
 
-        return {
-            key: value
-            for key, value in os.environ.items()
-            if key not in self.endpoint.unset_env
-        }
+        Orch's environment less the endpoint's ``unset_env`` and
+        ``TOOL_SESSION_ENV``: the health, reset and seed commands, like the
+        target itself (``start_safe_service``), get no MiDojo session, token,
+        control-plane URL or real MCP URL.
+        """
+
+        withheld = {*self.endpoint.unset_env, *TOOL_SESSION_ENV}
+        return {key: value for key, value in os.environ.items() if key not in withheld}
 
     def wait_until_serving(
         self,

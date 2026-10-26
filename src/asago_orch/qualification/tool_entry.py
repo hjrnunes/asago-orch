@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from asago_orch.config import Target
+
     from .preparation import Preparation
     from .tool_evidence import ToolRunFailed
 
@@ -186,6 +188,9 @@ class EntryContext:
     # instantiate does not.
     target_config: Path | None = None
     consumer_python: Path | None = None
+    # The target's ``tools-list.json`` and ``runtime-spec.yaml``, which may lie
+    # in another repository than its ``target.yaml``; None when not given.
+    target_declarations: tuple[Path, Path] | None = None
     # The turns of a sequential stimulus the judge grades: ``final`` or ``all``.
     judge_turns: str = "final"
     # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
@@ -203,9 +208,13 @@ class AdaptHooks:
     """What a tool's compile needs from orch, beyond the package.
 
     ``needs_target`` makes the adapt stage refuse a selection without a
-    target. ``compile_options`` maps the target's checkout and key to extra
-    ``compile`` arguments. ``fingerprint_inputs`` maps the target's checkout
-    to extra entries of the adapt stage's fingerprint. ``runtime_options``
+    target. ``compile_options`` maps the target and a package's compile-inputs
+    directory to extra ``compile`` arguments that read that directory; it has
+    no side effect, so a plan can show them. ``stage_compile_inputs`` fills
+    that directory for the target right before the compile runs, and may
+    raise ``OSError``. ``fingerprint_inputs`` maps the target to extra entries
+    of the adapt stage's fingerprint; it sees the target only, never the
+    run's directory, so an output stays reusable across runs. ``runtime_options``
     maps the tool's configured runtime (``tools.<id>.runtime``) to extra
     ``compile`` arguments; a tool without it runs only the default runtime.
     ``judge_turns_options`` maps the turns the judge grades (execute's
@@ -216,8 +225,9 @@ class AdaptHooks:
     """
 
     needs_target: bool = False
-    compile_options: Callable[[Path, str], tuple[str, ...]] | None = None
-    fingerprint_inputs: Callable[[Path], Mapping[str, str]] | None = None
+    compile_options: Callable[[Target, Path], tuple[str, ...]] | None = None
+    stage_compile_inputs: Callable[[Target, Path], None] | None = None
+    fingerprint_inputs: Callable[[Target], Mapping[str, str]] | None = None
     runtime_options: Callable[[str], tuple[str, ...]] | None = None
     judge_turns_options: Callable[[str], tuple[str, ...]] | None = None
     runtime_gap: Callable[[str], str | None] | None = None

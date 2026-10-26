@@ -116,6 +116,7 @@ def test_the_runtime_contract_is_built_from_the_spec_and_the_shared_base(
             "max_chars": 4000,
             # A policy document is found by its words, so text is appended.
             "mode": "append",
+            "record_key": "article_id",
         },
     ]
     assert declared.carrier_operations == {"get_ticket", "search_kb"}
@@ -455,6 +456,18 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
             data, lambda spec: _slot(1)(spec).update(mode=datetime.date(2026, 1, 1))
         ),
         "the runtime contract's parts are not JSON: Object of type date",
+    ),
+    "seed slot with a blank record key": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data, lambda spec: _slot(1)(spec).update(record_key=" ")
+        ),
+        "seed_slots[1].record_key must be a non-empty string",
+    ),
+    "seed slot with a record key that is not text": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(data, lambda spec: _slot(1)(spec).update(record_key=7)),
+        "seed_slots[1].record_key must be a non-empty string",
     ),
     "seed slot id twice": (
         "runtime-spec.yaml",
@@ -844,6 +857,16 @@ def test_without_state_a_declared_target_loads_as_before(tmp_path: Path) -> None
     assert not any(path.name == "state.yaml" for path in target.used_files())
     # Without state the records a slot names are not checked.
     assert target.declared.seed_slots[1]["records"] == ["KB-210"]
+
+
+def test_a_slot_without_a_record_key_builds_no_record_key(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    _edit_spec(data, lambda spec: _slot(1)(spec).pop("record_key"))
+
+    slots = _load(data).target.declared.runtime_contract["seed_slots"]
+
+    # Absent stays absent, so a spec without it builds the contract it built before.
+    assert all("record_key" not in slot for slot in slots)
 
 
 def test_a_slot_naming_no_record_keeps_the_placeholder_with_state(

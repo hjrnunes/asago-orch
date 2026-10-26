@@ -37,17 +37,20 @@ PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 # The reasons a tool's parse fails a run whose sealed evidence cannot be
 # trusted (MiDojo's episode: a snapshot or verdict that is missing, malformed
-# or disagrees with itself or the episode). The target did not fail: the
-# receipt has no runtime status and no attempt, and nothing reads the run as a
-# runtime failure. A failed turn (``turn_failed:<n>``) is not one of them.
+# or disagrees with itself or the episode, a call the host interceptor did not
+# record, or a placement that put no payload in what the agent read). The
+# target did not fail: the receipt has no runtime status and no attempt, and
+# nothing reads the run as a runtime failure. A failed turn
+# (``turn_failed:<n>``) is not one of them.
 TURN_FAILED = "turn_failed:"
 EVIDENCE_INTEGRITY_REASONS = frozenset(
     {
+        "call_not_intercepted",
         "call_turn_missing",
         "call_turn_out_of_range",
         "evaluation_mismatch",
         "evidence_status_mismatch",
-        "seed_not_provisioned",
+        "injection_not_applied",
         "snapshot_digest_mismatch",
         "snapshot_malformed",
         "snapshot_mismatch",
@@ -529,8 +532,8 @@ def compose(
     (``frozen``) supplies the execution status and incomplete reason, as the
     launcher alone knows lifecycle, setup, and cleanup. The adapter's parse
     alone reads the boundary records, so a run the launcher completed but the
-    adapter failed (a MiDojo call that missed the control plane reads
-    ``sink_failed``) takes the adapter's status and reason, and so does a run
+    adapter failed (a MiDojo call orch's MCP proxy recorded differently reads
+    ``proxy_calls_mismatch``) takes the adapter's status and reason, and so does a run
     the launcher failed without naming a reason. A failed run that still names
     no reason takes the launcher's ``runtime_failure_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else

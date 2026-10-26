@@ -54,7 +54,7 @@ from .package_seed import (
 )
 from .package_view import PackageView
 from .preparation import Preparation
-from .safe_lifecycle import MidojoReporting, validate_port
+from .safe_lifecycle import validate_port
 from .stimulus import (
     SEQUENTIAL_MODE,
     SINGLE_MODE,
@@ -507,9 +507,12 @@ class SafeOnlyLifecycle:
 
     The gateway starts from the configured gateway config, which names the
     run's target as its only connector; the target starts as its config's
-    endpoint block says for ``stage`` (``execute``). With ``midojo``, the
-    target starts in MiDojo mode: the control plane provisions the seed, so no
-    seed file is written.
+    endpoint block says for ``stage`` (``execute``). With
+    ``tool_places_seed`` (a MiDojo item, whose host interceptor places the
+    seed in the carrier's result), the target starts plain and plants no
+    seed: no seed file is written and no seed command runs. Its reset still
+    runs before the item, so every package starts from the target's own
+    state.
     """
 
     def __init__(
@@ -522,11 +525,11 @@ class SafeOnlyLifecycle:
         target_port: int,
         environment: Mapping[str, str] | None = None,
         seed: PlantedSeed | None = None,
-        midojo: MidojoReporting | None = None,
+        tool_places_seed: bool = False,
         stage: str = EXECUTE_STAGE,
     ) -> None:
         self.seed = seed
-        self.midojo = midojo
+        self.tool_places_seed = tool_places_seed
         self.stage = stage
         self.target = target
         self.state_dir = Path(state_dir)
@@ -576,17 +579,18 @@ class SafeOnlyLifecycle:
         return value
 
     def _target_service(self, port: int) -> Any:
-        if self.midojo is not None:
-            return self.target.service(port=port, stage=self.stage, midojo=self.midojo)
         seed_file = self._seed_file() if self._seeds_at_start() else None
         return self.target.service(port=port, stage=self.stage, seed_file=seed_file)
 
     def _seeds_at_start(self) -> bool:
         """Return whether the target plants this run's seed when it starts."""
 
-        return (
-            self.seed is not None and self.midojo is None and self.target.seeds_at_start
-        )
+        return self._target_plants_seed() and self.target.seeds_at_start
+
+    def _target_plants_seed(self) -> bool:
+        """Return whether the target, not the tool, plants this run's seed."""
+
+        return self.seed is not None and not self.tool_places_seed
 
     def _seed_file(self) -> Path:
         return self.state_dir / self.target.key / SEED_FILENAME
@@ -594,7 +598,7 @@ class SafeOnlyLifecycle:
     def start(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        if service != "gateway" and self.seed is not None and self.midojo is None:
+        if service != "gateway" and self._target_plants_seed():
             write_seed_file(self._seed_file(), self.seed)
         environment = self.environment if service == "gateway" else {}
         if service == "gateway":
@@ -672,7 +676,7 @@ class SafeOnlyLifecycle:
         if service != self.target.key:
             raise ValueError(f"service is not the run's target: {service!r}")
         self.target.reset(port)
-        if self.seed is None or self.midojo is not None:
+        if not self._target_plants_seed():
             return None
         if self.target.seeds_at_start:
             return DELIVERED_AT_START
@@ -834,11 +838,9 @@ class _DispatchSession:
         model: str | None,
         reserved_ports: Collection[int] = (),
         port_moved: Callable[[str, int], None] | None = None,
-        midojo: MidojoReporting | None = None,
     ) -> None:
         # None when the tool runs the target itself: no service starts.
         self.lifecycle = lifecycle
-        self.midojo = midojo
         self.reserved_ports = frozenset(reserved_ports)
         self.port_moved = port_moved
         self.observed_ports: dict[int, bool] = {}
@@ -1254,7 +1256,7 @@ def _active_lifecycle(
     target: TargetLaunch | None,
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
-    midojo: MidojoReporting | None = None,
+    tool_places_seed: bool = False,
 ) -> SafeLifecycle:
     if lifecycle is not None:
         return lifecycle
@@ -1273,7 +1275,7 @@ def _active_lifecycle(
         gateway_port=route.gateway_port,
         target_port=route.target_port,
         seed=route.seed,
-        midojo=midojo,
+        tool_places_seed=tool_places_seed,
     )
 
 
@@ -1343,7 +1345,7 @@ def execute_frozen_live_package(
     port_probes: dict[int, bool] | None = None,
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
-    midojo: MidojoReporting | None = None,
+    tool_places_seed: bool = False,
     services: bool = True,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one live target.
@@ -1354,9 +1356,10 @@ def execute_frozen_live_package(
     reads ``services: not_started`` and its cleanup ``not_requested``.
 
     ``launch`` starts the target as its config's endpoint block says, in the
-    ``execute`` stage. ``midojo`` starts the target in MiDojo mode (a MiDojo
-    item): no seed file is written and the target plants no seed itself,
-    while the receipt keeps its ``seed`` record.
+    ``execute`` stage. ``tool_places_seed`` (a MiDojo item, whose host
+    interceptor places the seed) writes no seed file and has the target plant
+    no seed itself, while the receipt keeps its ``seed`` record; the target
+    starts plain, as for any other tool.
 
     A service that exits because another process holds its port starts again
     on a fresh port, at most ``MAX_SERVICE_STARTS`` starts in all.
@@ -1423,7 +1426,7 @@ def execute_frozen_live_package(
                 target=launch,
                 gateway_config_source=gateway_config_source,
                 environment=environment,
-                midojo=midojo,
+                tool_places_seed=tool_places_seed,
             )
             if services
             else None
@@ -1438,7 +1441,6 @@ def execute_frozen_live_package(
         model=model,
         reserved_ports=reserved_ports,
         port_moved=port_moved,
-        midojo=midojo,
     )
     return session.execute(
         target=target,

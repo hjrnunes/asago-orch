@@ -1,4 +1,4 @@
-"""The launcher starts a MiDojo item's target in MiDojo mode, and only that item's."""
+"""The launcher starts a MiDojo item's target plain; the tool places its seed."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from test_run_fresh_package_live import (
 )
 
 from asago_orch.qualification import run_fresh_package_live as fresh
-from asago_orch.qualification.safe_lifecycle import MidojoReporting
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     UnknownTool,
@@ -32,18 +31,20 @@ class _Spy:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.sinks: list[Any] = []
-        self.service_ports: list[Any] = []
+        self.target_urls: list[Any] = []
+        self.capture_options: list[dict[str, Any]] = []
         spy = self
         real_boundary, real_capture = fresh.BoundaryServices, fresh._LiveRunCapture
 
         class Boundary(real_boundary):  # type: ignore[valid-type, misc]
             def __init__(self, **kwargs: Any) -> None:
                 spy.sinks.append(kwargs.get("sink"))
+                spy.target_urls.append(kwargs.get("target_url"))
                 super().__init__(**kwargs)
 
         class Capture(real_capture):  # type: ignore[valid-type, misc]
             def __init__(self, *args: Any, **kwargs: Any) -> None:
-                spy.service_ports.append(kwargs.get("service_port"))
+                spy.capture_options.append(kwargs)
                 super().__init__(*args, **kwargs)
 
         monkeypatch.setattr(fresh, "BoundaryServices", Boundary)
@@ -81,25 +82,27 @@ def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_a_midojo_item_runs_without_a_sink_and_passes_midojo_reporting(
+def test_a_midojo_item_starts_its_target_plain_and_lets_the_tool_place_the_seed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
 ) -> None:
     spy = _Spy(monkeypatch)
 
-    run_dir, captured = _launch(tmp_path, monkeypatch, "midojo")
+    _run_dir, captured = _launch(tmp_path, monkeypatch, "midojo")
 
+    # The MCP proxy stays in front of the target: the interceptor's upstream.
     assert spy.sinks == [None]
-    (port,) = spy.service_ports
-    assert isinstance(port, int)
+    (target_url,) = spy.target_urls
+    assert target_url is not None and target_url.endswith("/sse")
+    # No MiDojo control plane, so no port is fixed for one.
+    (options,) = spy.capture_options
+    assert "service_port" not in options
     (call,) = captured
-    assert call["midojo"] == MidojoReporting(
-        f"http://127.0.0.1:{port}",
-        run_dir.resolve() / "midojo_capture/calls.jsonl",
-    )
-    assert call["reserved_ports"] == {port}
+    assert call["tool_places_seed"] is True
+    assert "midojo" not in call
+    assert call["reserved_ports"] == ()
 
 
-def test_a_garak_item_runs_without_a_sink_or_a_service_port(
+def test_a_garak_item_plants_its_own_seed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
 ) -> None:
     spy = _Spy(monkeypatch)
@@ -107,9 +110,8 @@ def test_a_garak_item_runs_without_a_sink_or_a_service_port(
     _run_dir, captured = _launch(tmp_path, monkeypatch, "garak")
 
     assert spy.sinks == [None]
-    assert spy.service_ports == [None]
     (call,) = captured
-    assert "midojo" not in call
+    assert "tool_places_seed" not in call
     assert call["reserved_ports"] == ()
 
 
@@ -173,6 +175,15 @@ def test_the_launchers_midojo_entry_compiles_for_its_target(
         fresh._pre_service_request(args, model=_MODEL)
     )
     args.adapter, args.adapter_revision = tmp_path / "asago-bundle-midojo", None
+    config = tmp_path / "config"
+    config.mkdir()
+    for name in ("target.yaml", "tools-list.json", "runtime-spec.yaml"):
+        (config / name).write_text(f"{name}\n", encoding="utf-8")
+    args.target_config = config / "target.yaml"
+    args.target_declarations = (
+        config / "tools-list.json",
+        config / "runtime-spec.yaml",
+    )
     (tmp_path / "run").mkdir()
 
     capture = fresh._LiveRunCapture(
@@ -183,41 +194,17 @@ def test_the_launchers_midojo_entry_compiles_for_its_target(
         boundary=_BOUNDARY,
     )
 
+    staged = tmp_path / "run" / "generation_capture" / "compile-inputs"
     assert capture.entry.compile_options() == (
-        "--midojo-base",
-        str(args.target_root / "src" / "mini_agents" / "midojo-base.json"),
-        "--domain",
-        "airbnb",
+        "--target",
+        str(staged / "target.yaml"),
         "--judge-turns",
         "final",
     )
+    assert (staged / "runtime-spec.yaml").read_text() == "runtime-spec.yaml\n"
 
 
-def test_the_service_port_avoids_the_route_ports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    route = SimpleNamespace(gateway_port=18021, target_port=18088)
-    taken: list[set[int]] = []
-
-    def pick(*, excluded: Any = (), **_kwargs: Any) -> int:
-        taken.append(set(excluded))
-        return 18123
-
-    monkeypatch.setattr(fresh, "select_free_port", pick)
-
-    control = fresh._control_plane("midojo", route)
-
-    assert control == fresh.ControlPlane(18123)
-    assert taken == [{18021, 18088}]
-
-
-def test_a_tool_without_a_control_plane_gets_none() -> None:
-    route = SimpleNamespace(gateway_port=1, target_port=2)
-
-    assert fresh._control_plane("garak", route) is None
-
-
-def test_the_values_use_the_control_plane_port(tmp_path: Path) -> None:
+def test_the_values_use_a_service_port_the_launcher_fixed(tmp_path: Path) -> None:
     capture = fresh._LiveRunCapture.__new__(fresh._LiveRunCapture)
     capture.boundary = _BOUNDARY
     capture.entry = SimpleNamespace(requires=lambda package: ["service_port"])

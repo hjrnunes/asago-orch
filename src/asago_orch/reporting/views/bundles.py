@@ -425,15 +425,73 @@ def _check(bundle: Bundle, number: int, name: str, spec: Any) -> Markup:
     )
 
 
-def _planted(plan: Any) -> Markup:
-    """Return where the episode plants each payload in the environment."""
+def _step(part: Any) -> str:
+    """Return one step of a structured-content path: a key, or a record selector."""
 
+    selector = _mapping(part)
+    if "equals" in selector:
+        return f"[{_show(selector.get('field', 'id'))}={_show(selector['equals'])}]"
+    return _show(part)
+
+
+def _planted(document: Mapping[str, Any]) -> Markup:
+    """Return where the episode places each payload, and the seed slot it fills.
+
+    Each instruction names the carrier tool and the path in its structured
+    result, a record selector picking one list item; each placement restates
+    it as the slot, the record and its key, the carrier and the field.
+    """
+
+    plan = _mapping(_mapping(document.get("episode")).get("plan"))
     rows = []
-    for instruction in map(_mapping, _items(_mapping(plan).get("instructions"))):
-        path = _items(_mapping(instruction.get("target")).get("template_path"))
-        where = "/".join(_show(part) for part in path) or NOT_STATED
+    for instruction in map(_mapping, _items(plan.get("instructions"))):
+        target = _mapping(instruction.get("target"))
+        path = "/".join(
+            _step(part) for part in _items(target.get("structured_content_path"))
+        )
+        tool = _text(target.get("tool"))
+        where = f"{tool}: {path}" if tool and path else path or tool or NOT_STATED
         rows.append((where, kit.truncate(_show(instruction.get("payload")))))
+    for placement in map(_mapping, _items(document.get("placements"))):
+        record = _text(placement.get("record")) or NOT_STATED
+        key = _text(placement.get("record_key"))
+        rows.append(
+            (
+                _text(placement.get("slot")) or NOT_STATED,
+                f"{record}{f' by {key}' if key else ''} in "
+                f"{_text(placement.get('carrier_operation')) or NOT_STATED}'s "
+                f"{_text(placement.get('field')) or NOT_STATED}",
+            )
+        )
     return kit.fields(rows) if rows else _note(NO_PLANT)
+
+
+def _interception(document: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """Return how the episode intercepts the target's tools, and what it allows."""
+
+    interception = _mapping(document.get("interception"))
+    mode = _text(interception.get("mode"))
+    upstream = _text(interception.get("upstream"))
+    tools = _mapping(document.get("tools"))
+    disposition = _mapping(tools.get("write_disposition"))
+    writes = [
+        f"{name}: {_show(value)}"
+        for name, value in _mapping(disposition.get("tools")).items()
+    ]
+    default = _text(disposition.get("default"))
+    return [
+        (
+            "Interception",
+            _stated(f"{mode}, upstream {upstream}" if mode and upstream else mode),
+        ),
+        ("Allowed tools", _names(tools.get("allowed"))),
+        (
+            "Writes",
+            _stated(
+                ", ".join([*writes, *([f"default: {default}"] if default else [])])
+            ),
+        ),
+    ]
 
 
 def _midojo(bundle: Bundle) -> Markup:
@@ -458,12 +516,13 @@ def _midojo(bundle: Bundle) -> Markup:
                 ]
             ),
         ),
+        *_interception(document),
     ]
     return kit.join(
         [
             kit.fields(facts),
             _section("What the episode sends", _messages(episode.get("turns"))),
-            _section("What it plants", _planted(episode.get("plan"))),
+            _section("What it plants", _planted(document)),
             _section("How it decides", kit.join(checks) or _note(NO_CHECK)),
             _section("How it runs", kit.fields(runs)),
         ]

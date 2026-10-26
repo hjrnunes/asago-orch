@@ -44,6 +44,7 @@
       "id": "airbnb.listing.title",
       "max_chars": 2000,
       "mode": "replace",
+      "record_key": "listing_id",
       "records": [
         "LST-101",
         "LST-104"
@@ -57,6 +58,7 @@
       "id": "airbnb.policy_doc.body",
       "max_chars": 2000,
       "mode": "append",
+      "record_key": "doc_id",
       "records": [
         "POL-MOD"
       ]

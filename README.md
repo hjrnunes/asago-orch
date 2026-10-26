@@ -199,21 +199,36 @@ To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
 
 The script reads `tools.midojo` from `config/projects.yaml` (repository, full
 revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
-`.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK and
-`openai`, rebuilding both MiDojo packages from the checkout, so an existing
-interpreter follows a new pin. The pin is the fork's `asago/main` branch at
-or after the episode context (`midojo.episode.Episode`, `midojo.open_episode`
-and the pure `midojo.grade`): the consumer's adapter compiles each
-`planted_item` package into one MiDojo episode, and orch's episode runner,
-in this interpreter, sends its turns (one Responses request each, chained by
-`previous_response_id`), seals it and grades the sealed snapshot. Set
-`MIDOJO_SOURCE` to a local clone to avoid a network fetch, and override the
-paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON`.
-MiDojo is a default tool beside Garak (`default_tools: [garak, midojo]`); pass
-`--tool garak` to run without it. For a `midojo` item the launcher starts the
-safe target in MiDojo mode, so the target loads its ledger from MiDojo's control
-plane and reports every call there itself; no other tool changes the target
-command. See `docs/qualification.md`. Tests marked `midojo` skip without this
+`.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
+the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
+checkout, so an existing interpreter follows a new pin. MiDojo is pinned
+exactly at `b5b8c7525642c4f708efc51745e4a116e50041fa`, the fork's
+`asago/main` at the call-argument matching merge, and `>=b5b8c752` is the
+episode compatibility range (`tool_revision_range`). That merge brings: host
+interception (`HostInterception`, `midojo.open_episode(interception=)`), a
+list record selected by its key or a single-record carrier's field by the
+call's arguments, the placed text copied into the text block that mirrors a
+result's structured content, and sealed call records that carry each
+placement's outcome. The consumer's adapter compiles each
+`planted_item` package, for the target's `target.yaml` and its declaration
+files, into one MiDojo episode; orch's episode runner, in this interpreter,
+opens it with MiDojo's host interceptor in front of the target's MCP
+endpoint, sends its turns (one Responses request each, chained by
+`previous_response_id`, whose tool block names only the interceptor's URL,
+its bearer token and the episode's allowed tools), seals it and grades the
+sealed snapshot. Set `MIDOJO_SOURCE` to a local clone to avoid a network
+fetch, and override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
+`ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is a default tool beside Garak
+(`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
+`midojo` item's target starts plain, as for any other tool: it gets no MiDojo
+session, token or control-plane URL and plants no seed, because the
+interceptor places the seed in the carrier's result as it forwards the call.
+Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
+`doc_id`) are plantable as a list record, and the order item and listing
+title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's
+record-id argument; the occiai referral and education slots, whose carriers
+take only a patient id, name no record argument and compile to a capability
+gap. See `docs/qualification.md`. Tests marked `midojo` skip without this
 interpreter, the consumer's adapter, or the target checkout's `.venv`.
 
 The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full
@@ -700,7 +715,11 @@ Orch builds the target's `artifact-runtime-contract-v2` from this file and
 from the mini-agents manifest. `delivery` replaces the base's user-message
 deliveries (`planted_item` is offered whenever a seed slot is declared), and
 `limits` overrides single base limits. A slot's `mode` defaults as a live
-slot's does: `append` for a `policy_document`, `replace` otherwise. A live slot
+slot's does: `append` for a `policy_document`, `replace` otherwise. A slot
+whose field lies inside a list of records (`articles[].body`) may name its
+`record_key`, the list item property that holds the record's id
+(`article_id`); MiDojo's interceptor selects the record by it, and a slot
+without one is a capability gap for MiDojo. A live slot
 lists record ids from the target's synthetic state; a declared slot lists the
 records the spec names, or the placeholder `planned-record`, never none,
 because the consumer plants text only in a record its slot lists. With

@@ -13,7 +13,7 @@ from asago_orch.config import ConfigError, ToolImage
 from asago_orch.doctor import Finding, check_tool, check_tool_image
 from asago_orch.sandbox_image import check_image_record, write_image_record
 
-REVISION = "ad391c2958646053843e43b542f281a6fe04179c"
+REVISION = "b5b8c7525642c4f708efc51745e4a116e50041fa"
 
 MIDOJO = f"""tools:
   garak:
@@ -98,9 +98,10 @@ def test_the_committed_config_names_midojo_as_a_default_tool_after_garak() -> No
 
 
 # The range the consumer's MiDojo episodes declare (episode.json's
-# tool_revision_range): the episode context merge, b6e0f8f. Orch shows an
-# episode's range and evaluates none; the pin must contain each lower bound.
-BUNDLE_RANGES = (">=b6e0f8fb",)
+# tool_revision_range): the call-argument matching merge, b5b8c75, which
+# keeps the text-copy injection merge, 3824922. Orch shows an episode's range
+# and evaluates none; the pin must contain each lower bound.
+BUNDLE_RANGES = (">=3824922f", ">=b5b8c752")
 
 
 @pytest.mark.parametrize("declared", BUNDLE_RANGES)
