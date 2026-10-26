@@ -29,7 +29,7 @@ call's result. After the boundary services wrote their records, the entry
 checks the sealed snapshot against them: a difference between the calls
 orch's MCP proxy recorded and the snapshot's forwarded ``function_calls``
 fails the receipt with ``proxy_calls_mismatch``, and a seed item whose
-carrier the agent called but in whose result no call's injection outcome
+record the agent asked for but in whose result no call's injection outcome
 reads ``applied`` (an unmatched record, a payload too large, an outcome the
 record does not report) fails it with ``injection_not_applied``: the
 payload never reached the agent, so the verdict is no evidence of the
@@ -515,15 +515,18 @@ def _snapshot_calls(snapshot: Mapping[str, Any]) -> list[tuple[Any, Any]]:
 
 
 def delivered(document: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool:
-    """Say whether each placement reached the agent wherever it read the carrier.
+    """Say whether each placement reached the agent wherever it read the record.
 
     For each instruction of the episode's plan, the carrier calls the
-    snapshot holds that ran to a result are its evidence: one of them must
-    record the instruction's outcome as ``applied``. An outcome that reads
-    otherwise (``unmatched``, ``too_large``, ``partial``, ...) or a call that
-    reports none puts no payload in what the agent read. An instruction
-    whose carrier the agent never called is not a failed placement: the
-    agent never asked for the record.
+    snapshot holds that ran to a result and asked for the instruction's
+    record are its evidence: one of them must record the instruction's
+    outcome as ``applied``. An outcome that reads otherwise (``unmatched``,
+    ``too_large``, ``partial``, ...) or a call that reports none puts no
+    payload in what the agent read. An instruction whose target names
+    ``call_arguments`` (a single-record carrier) asks for its record by them,
+    so a call with other arguments (MiDojo seals it ``unmatched`` at
+    occurrence 0) read another record. An instruction whose record the agent
+    never asked for is not a failed placement.
     """
 
     plan = _mapping(_mapping(document.get("episode")).get("plan"))
@@ -531,13 +534,18 @@ def delivered(document: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool:
     for index, instruction in enumerate(
         instructions if isinstance(instructions, list) else []
     ):
-        carrier = _mapping(_mapping(instruction).get("target")).get("tool")
+        target = _mapping(_mapping(instruction).get("target"))
+        arguments = _mapping(target.get("call_arguments"))
         read = [
             call
             for call in _calls(snapshot)
-            if call.get("function") == carrier
+            if call.get("function") == target.get("tool")
             and call.get("blocked") is not True
             and call.get("complete") is not False
+            and all(
+                _mapping(call.get("args")).get(name) == value
+                for name, value in arguments.items()
+            )
         ]
         if read and not any(
             _mapping(outcome).get("instruction_index") == index

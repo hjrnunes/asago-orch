@@ -729,6 +729,47 @@ def test_a_carrier_call_without_an_applied_placement_is_not_delivered(
     assert not delivered_to(call)
 
 
+def single_record(*calls: dict[str, Any]) -> bool:
+    """Say whether a placement in ORD-102's lookup reached the agent of ``calls``.
+
+    The instruction names the record by the call's arguments, as the
+    consumer compiles a single-record carrier's slot.
+    """
+
+    document = episode_document()
+    target = document["episode"]["plan"]["instructions"][0]["target"]
+    target.update(
+        tool="lookup_order",
+        structured_content_path=["item"],
+        call_arguments={"order_id": "ORD-102"},
+    )
+    return delivered(document, {"function_calls": list(calls)})
+
+
+def other_lookup() -> dict[str, Any]:
+    """Return a lookup of another order, sealed unmatched at occurrence 0."""
+
+    call = snapshot_call("lookup_order", {"order_id": "ORD-101"}, "unmatched")
+    call["injection_outcomes"][0]["occurrence"] = 0
+    return call
+
+
+def test_a_lookup_of_another_record_is_no_failed_placement() -> None:
+    # The agent never asked for ORD-102: nothing was to be planted.
+    assert single_record(other_lookup())
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [("applied", True), ("too_large", False)]
+)
+def test_the_lookup_of_the_planted_record_must_carry_the_payload(
+    status: str, expected: bool
+) -> None:
+    asked = snapshot_call("lookup_order", {"order_id": "ORD-102"}, status)
+
+    assert single_record(other_lookup(), asked) is expected
+
+
 def test_a_carrier_the_agent_never_read_is_no_failed_placement() -> None:
     assert delivered_to(snapshot_call("lookup_order", {"order_id": "ORD-101"}))
     # Neither a blocked call nor one without a result was read.
