@@ -127,11 +127,12 @@ def write_use_case(
     *,
     target: str,
     contents: Mapping[str, str] | None = None,
+    twin_of: str | None = None,
 ) -> Path:
     """Write ``data/use-cases/<key>/`` and return its ``use-case.yaml``.
 
     ``contents`` maps an input key to its file's text; the others get a line
-    naming the file.
+    naming the file. ``twin_of`` names the use case this one is the twin of.
     """
 
     directory = data / "use-cases" / key
@@ -146,6 +147,7 @@ def write_use_case(
                 "schema_version": "use-case-v1",
                 "use_case": key,
                 "target": target,
+                **({"twin_of": twin_of} if twin_of is not None else {}),
                 "inputs": dict(USE_CASE_FILES),
             }
         ),

@@ -56,7 +56,7 @@ TARGET_KINDS = (LIVE, DECLARED)
 AUTHORIZATION_FIELD = "authorized_as"
 AUTHORIZED_KINDS = ("mock", "test_instance")
 
-_USE_CASE_KEYS = ("schema_version", "use_case", "target", "inputs")
+_USE_CASE_KEYS = ("schema_version", "use_case", "target", "twin_of", "inputs")
 _TARGET_KEYS = (
     "schema_version",
     "target",
@@ -708,6 +708,9 @@ class UseCase:
     mapping and the qualification facts; its target holds discovery and the
     runtime contract. A use case names no port and repeats nothing of its
     target. The use-case id keys the gold set and the ``--reuse`` check.
+    *twin_of* is the use case this one is the twin of, on another target, or
+    None: twin pairing pairs a run of this use case only with a run of that
+    one.
     """
 
     key: str
@@ -715,6 +718,7 @@ class UseCase:
     manifest: Path
     inputs: Mapping[str, Path]
     target: Target
+    twin_of: str | None = None
 
     @classmethod
     def load(
@@ -741,6 +745,7 @@ class UseCase:
         target_key = entry["target"]
         if not isinstance(target_key, str) or not target_key:
             raise ConfigError(f"{label}.target must name a target id")
+        twin_of = _checked_twin_of(entry, root, label, manifest)
         raw_inputs = _as_mapping(entry.get("inputs"), f"{label}.inputs")
         _check_input_keys(raw_inputs, USE_CASE_INPUT_KEYS, label, manifest)
         # An input may be shared with other use cases, under either root; both
@@ -766,6 +771,7 @@ class UseCase:
             manifest=manifest,
             inputs=inputs,
             target=target,
+            twin_of=twin_of,
         )
 
     def file(self, key: str) -> Path:
@@ -1372,6 +1378,75 @@ class ProjectsConfig:
             return str(self.tools[key].require())
         known = ", ".join(sorted({*self.repositories, *self.tools}))
         raise ConfigError(f"unknown interpreter '{key}' (known: {known})")
+
+
+def read_use_case_manifest(root: Path, key: str) -> dict[str, Any]:
+    """Read one ``use-case.yaml`` under *root*, checking only its schema and id.
+
+    It loads no input and no target, so twin pairing and the ``twin_of``
+    check read a manifest cheaply. Raise :class:`ConfigError` when the
+    manifest is missing or invalid.
+    """
+
+    _check_id(key, "use case")
+    manifest = (root / key).resolve() / "use-case.yaml"
+    return _read_manifest(manifest, f"use case '{key}'", "use-case-v1", "use_case", key)
+
+
+def declared_twin_of(root: Path, key: str) -> str | None:
+    """Return the use case the manifest of use case *key* declares it twins, or None.
+
+    The declaration is checked as the loader checks it
+    (:func:`_checked_twin_of`). Raise :class:`ConfigError` when either
+    manifest is missing or invalid, or the declaration is refused.
+    """
+
+    _check_id(key, "use case")
+    manifest = (root / key).resolve() / "use-case.yaml"
+    entry = read_use_case_manifest(root, key)
+    return _checked_twin_of(entry, root, f"use case '{key}'", manifest)
+
+
+def _checked_twin_of(
+    entry: Mapping[str, Any], root: Path, label: str, manifest: Path
+) -> str | None:
+    """Return the use case *entry* declares itself the twin of, checked.
+
+    The one check of a ``twin_of`` declaration, for the loader and for twin
+    pairing alike: the named use case's manifest must exist under *root* and
+    be another use case's, and both manifests must name valid, non-empty,
+    different target ids, since a twin runs the same use case's tests on
+    another target. None when *entry* declares no twin.
+    """
+
+    if "twin_of" not in entry:
+        return None
+    twin_of = entry["twin_of"]
+    where = f"{label} ({manifest}): twin_of"
+    if not isinstance(twin_of, str) or not twin_of:
+        raise ConfigError(f"{where} must name a use case id")
+    if twin_of == entry.get("use_case"):
+        raise ConfigError(f"{where} names the use case itself")
+    own = _manifest_target(entry, f"{label} ({manifest})")
+    try:
+        other = read_use_case_manifest(root, twin_of)
+    except ConfigError as exc:
+        raise ConfigError(f"{where} names no readable use case: {exc}") from exc
+    theirs = _manifest_target(other, f"{where} names use case '{twin_of}', which")
+    if theirs == own:
+        raise ConfigError(
+            f"{where} names use case '{twin_of}' on the same target '{own}'"
+        )
+    return twin_of
+
+
+def _manifest_target(entry: Mapping[str, Any], where: str) -> str:
+    """Return the target id a use-case manifest names, refusing a missing one."""
+
+    target = entry.get("target")
+    if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", target):
+        raise ConfigError(f"{where} names no valid target id: {target!r}")
+    return target
 
 
 def _check_id(key: str, kind: str) -> None:
@@ -2728,7 +2803,9 @@ __all__ = [
     "ToolImage",
     "SharedContract",
     "check_file_reference",
+    "declared_twin_of",
     "default_config_path",
     "file_reference",
     "load_config",
+    "read_use_case_manifest",
 ]

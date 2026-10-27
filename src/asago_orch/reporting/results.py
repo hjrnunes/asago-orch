@@ -8,12 +8,13 @@ compute none of them, so this module reads one file and opens no other.
 
 Version 2 carries, per scenario, one execution for each tool and the tools'
 agreement. Version 3 adds the kind of the run's target (``live`` or
-``declared``) beside its id. A version 2 file still loads, and so does a
-version 1 file (one row per scenario, from one tool), as a run of that one
-tool; either reads as a run of a live target, the only kind there was when it
-was written. Nothing here stands for a scenario's single result:
-a scenario is its tools' executions and their agreement, and no reader picks
-one tool's verdict as the scenario's.
+``declared``) beside its id. Version 4 adds the run's use case, and the use
+case and target of each run of a twin pairing. A version 3 file still loads
+and names no use case; so does a version 2 file, and a version 1 file (one row
+per scenario, from one tool) as a run of that one tool; either reads as a run
+of a live target, the only kind there was when it was written. Nothing here
+stands for a scenario's single result: a scenario is its tools' executions and
+their agreement, and no reader picks one tool's verdict as the scenario's.
 """
 
 from __future__ import annotations
@@ -26,11 +27,14 @@ from typing import Any
 
 from asago_orch.reporting.errors import ReportError
 
-RESULTS_SCHEMA = "asago-orch-report-results-v3"
+RESULTS_SCHEMA = "asago-orch-report-results-v4"
+RESULTS_SCHEMA_V3 = "asago-orch-report-results-v3"
 RESULTS_SCHEMA_V2 = "asago-orch-report-results-v2"
 RESULTS_SCHEMA_V1 = "asago-orch-report-results-v1"
-_SCHEMAS = (RESULTS_SCHEMA, RESULTS_SCHEMA_V2, RESULTS_SCHEMA_V1)
-# The kinds of target a version 3 file names; a file before it names live.
+_SCHEMAS = (RESULTS_SCHEMA, RESULTS_SCHEMA_V3, RESULTS_SCHEMA_V2, RESULTS_SCHEMA_V1)
+# The schemas that name the kind of the run's target; a file before them names live.
+_KIND_SCHEMAS = (RESULTS_SCHEMA, RESULTS_SCHEMA_V3)
+# The kinds of target a version 3 or 4 file names.
 LIVE = "live"
 DECLARED = "declared"
 TARGET_KINDS = (LIVE, DECLARED)
@@ -151,7 +155,10 @@ class RunResults:
     run. *recovery* is the run record's authored-test recovery counts, or None.
     *target* is the id of the run's target, None when the file names none, and
     *target_kind* its kind (``live`` or ``declared``), None only in a version
-    3 file of a run without a target; an older file's target is live.
+    3 or 4 file of a run without a target; an older file's target is live.
+    *use_case* is the id of the run's use case, None when the file names none
+    (every file before version 4). *twin_use_case* and *twin_target* are the
+    twin run's, None without a twin run or when the file names none.
     """
 
     run_id: str
@@ -163,6 +170,9 @@ class RunResults:
     unexecuted: Mapping[str, ScenarioResult] = field(default_factory=dict)
     target: str | None = None
     target_kind: str | None = LIVE
+    use_case: str | None = None
+    twin_use_case: str | None = None
+    twin_target: str | None = None
 
     def result(self, scenario_id: str) -> ScenarioResult | None:
         """Return what the run recorded for *scenario_id*, executed or not."""
@@ -192,7 +202,7 @@ def load_results(path: Path) -> RunResults:
 
 
 def _results(document: Mapping[str, Any]) -> RunResults:
-    """Read a version 2 or 3 file: one execution per tool for each scenario."""
+    """Read a version 2, 3 or 4 file: one execution per tool for each scenario."""
 
     tools = _texts(document.get("tools", []))
     scenarios: dict[str, ScenarioResult] = {}
@@ -201,6 +211,7 @@ def _results(document: Mapping[str, Any]) -> RunResults:
         scenario = _scenario_v2(_mapping(row, f"scenario {scenario_id}"), tools)
         (scenarios if scenario.executed else unexecuted)[scenario_id] = scenario
     twin_run, pairs = _twin(document.get("twin"), tools)
+    twin = document.get("twin")
     recovery = document.get("recovery")
     return RunResults(
         run_id=_required_text(document.get("run_id"), "run_id"),
@@ -210,19 +221,26 @@ def _results(document: Mapping[str, Any]) -> RunResults:
         twin=pairs,
         recovery=None if recovery is None else _mapping(recovery, "recovery"),
         unexecuted=unexecuted,
+        use_case=_text(document.get("use_case"), "use_case"),
+        twin_use_case=_text(_twin_field(twin, "twin_use_case"), "twin_use_case"),
+        twin_target=_text(_twin_field(twin, "twin_target"), "twin_target"),
         **_target(document),
     )
+
+
+def _twin_field(twin: Any, key: str) -> Any:
+    return twin.get(key) if isinstance(twin, Mapping) else None
 
 
 def _target(document: Mapping[str, Any]) -> dict[str, str | None]:
     """Return the run's target id and kind; a file before version 3 names live.
 
-    A version 3 file names a kind of :data:`TARGET_KINDS` exactly when it
+    A version 3 or 4 file names a kind of :data:`TARGET_KINDS` exactly when it
     names a target.
     """
 
     target = _text(document.get("target"), "target")
-    if document.get("schema") != RESULTS_SCHEMA:
+    if document.get("schema") not in _KIND_SCHEMAS:
         return {"target": target, "target_kind": LIVE}
     kind = _text(document.get("target_kind"), "target_kind")
     if (target is None) != (kind is None):
@@ -263,7 +281,7 @@ def _results_v1(document: Mapping[str, Any]) -> RunResults:
 def _twin(
     value: Any, tools: tuple[str, ...]
 ) -> tuple[str | None, dict[str, dict[str, TwinPair]] | None]:
-    """Read a version 2 or 3 twin section: each scenario's pair per tool."""
+    """Read a version 2, 3 or 4 twin section: each scenario's pair per tool."""
 
     if value is None:
         return None, None

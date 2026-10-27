@@ -80,7 +80,7 @@ def mechanical_key(row: Mapping[str, Any]) -> str:
         comparisons = condition.get("comparisons") or []
         body = " && ".join(sorted(comparison_key(c) for c in comparisons))
         body = body or "no-condition"
-    return f"{row['target']} | {claim} | {body}"
+    return f"{row['use_case']} | {claim} | {body}"
 
 
 def short_id(text: str) -> str:
@@ -121,7 +121,8 @@ def group_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         runs = sorted({item["run_id"] for item in items})
         groups.append(
             {
-                "group_id": f"G-{chosen['target']}-{short_id(key)}",
+                "group_id": f"G-{chosen['use_case']}-{short_id(key)}",
+                "use_case": chosen["use_case"],
                 "target": chosen["target"],
                 "mechanical_key": key,
                 "claim_level": chosen["score"]["claim_level"],

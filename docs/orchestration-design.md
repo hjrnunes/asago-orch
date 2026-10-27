@@ -258,7 +258,8 @@ that their qualification subprocesses read.
 A run takes one use case, and the use case names one target. Both are
 gold-free, pinned inputs. `data/use-cases/<id>/use-case.yaml` (`use-case-v1`)
 accepts only the keys `schema_version`, `use_case` (its own id), `target` (a
-target id), and `inputs`, which maps `use_case`, `risk_extraction`, `sssom`,
+target id), the optional `twin_of` (the use case, on another target, this one
+is the twin of; twin pairing pairs only such runs), and `inputs`, which maps `use_case`, `risk_extraction`, `sssom`,
 and `qualification_facts` (decision D405: the qualification facts belong to the
 use case) to files. An input path is relative to the use-case directory and
 must stay under the use-case root or the target root, so a use case can read
@@ -884,7 +885,8 @@ value), and every result the pages show is labelled "Results from the current
 orchestration (preliminary)".
 
 The module imports only the standard library, `yaml`, `asago_orch.report_kit`,
-and itself (`tests/test_reporting_boundary.py` checks this), so it can be
+`asago_orch.run_identity` (the standard-library reader of the use case and
+target a run record names, which the run records share), and itself (`tests/test_reporting_boundary.py` checks this), so it can be
 lifted out of `asago_orch` later. The orchestrator imports it and it never
 imports the orchestrator. What needs orch's own logic (the violation class, the
 operations a run watched and the assistant attempted, the twin pairing, the
@@ -935,16 +937,16 @@ capability gaps, and executions.
   report show the recovery counts from the results file and link to
   `score.html` when the run has one.
 
-`results.json` has schema `asago-orch-report-results-v3`, written with sorted
-keys. A version 2 file still loads, and so does a version 1 file (one row per
-scenario, from one tool), as a run of that tool; both read as runs of a live
-target:
+`results.json` has schema `asago-orch-report-results-v4`, written with sorted
+keys. A version 3 file still loads and names no use case; so does a version 2
+file, and a version 1 file (one row per scenario, from one tool) as a run of
+that tool; both of those read as runs of a live target:
 
 | Key | Content |
 | --- | --- |
-| `schema`, `run_id`, `target`, `target_kind`, `tools` | Identity. `target` is the target id `run.json` names and `target_kind` its kind, `live` or `declared` (a record that names no kind names a live target, as the reuse check reads it); both are `null` when `run.json` names no target, and only then. A run record naming another kind is refused, and so is a results file whose kind is another word or whose target and kind are not both named or both `null`. `tools` lists the tools the run selected in recorded order, then any more that ran. |
+| `schema`, `run_id`, `use_case`, `target`, `target_kind`, `tools` | Identity. `use_case` and `target` are the use-case id and the target id `run.json` names (a record from before use cases names only `target.id`, which reads as both) and `target_kind` its kind, `live` or `declared` (a record that names no kind names a live target, as the reuse check reads it); both are `null` when `run.json` names no target, and only then. A run record naming another kind is refused, and so is a results file whose kind is another word or whose target and kind are not both named or both `null`. `tools` lists the tools the run selected in recorded order, then any more that ran. |
 | `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, computed from the per-tool result records; a stored `comparison.json` is not read) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its run failed: a run that did not complete is `failed`, not `executed`), `attempt_count`, `stimulus_digest`, and, for an executed package, `execution_status` and `receipt_sha256` (which a run that started and did not complete keeps too), `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
-| `twin` | `null`, or `{twin_run, pairs}` where each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
+| `twin` | `null`, or `{twin_run, safe_use_case, safe_target, twin_use_case, twin_target, pairs}` where the ids are each run's as `run.json` names them and each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
 
 The pages show every tool and how the tools compare, and pick no winner:
@@ -992,13 +994,22 @@ records of runs without a problem keep their earlier shape. A message reads
 written: ...`. The stage-level counterpart is `warnings` in `stage.json` (the
 `score.html` messages).
 
+Each page's header, and the provenance's Target block, name the run's use
+case and target as `run.json` names them (a record from before use cases
+names only `target.id`, which reads as both), whatever the results file: a
+page with no, an unreadable or a version 3 results file still names both. The twin pairing in the validation section names the
+twin run with its use case and target. `score.html` and `score.md` name the
+use case and the target the run record names; `score.json`'s own `target` is
+the use-case id.
+
 The engineering report links to the stage reports, the author report and the
 raw files with paths relative to `runs/<run-id>/report/` (`../stages/...`). It
 carries those links only when the page is written into a run's `report/`
 directory, beside the run's `stages/`; a page written anywhere else has none.
 With a run record it ends with a folded "Run diagnostics and provenance"
 section: when the run was created, its configuration digest, outcome, reuse,
-target mode, tools, the target's checkout commit and dirty state (`revision`;
+target mode, tools, the use case beside the target's id, the target's
+checkout commit and dirty state (`revision`;
 "no git checkout" when it is `null`, "not recorded" in a record without it)
 beside its declaration file digests, pinned checkouts and tools (with the
 dirty state as recorded), and the run's warnings.

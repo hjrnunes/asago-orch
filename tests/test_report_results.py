@@ -1035,7 +1035,7 @@ def test_building_results_opens_no_score_or_gold_file(
 
 
 def test_the_run_and_the_reporting_module_share_the_schema() -> None:
-    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v3"
+    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v4"
 
 
 def test_a_written_results_file_is_sorted_indented_and_ends_in_a_newline(
@@ -1116,6 +1116,9 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
         recovery={"n": 1},
         target="klarna",
         target_kind="live",
+        use_case="klarna",
+        twin_use_case="klarna-unsafe",
+        twin_target="klarna-unsafe",
     )
 
 

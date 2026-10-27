@@ -1,4 +1,8 @@
-"""The reporting module's import boundary: stdlib, yaml, the report kit, itself."""
+"""The reporting module's import boundary.
+
+The standard library, yaml, the report kit, the run-identity reader (itself
+standard library only) and the module itself.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,11 @@ import sys
 from pathlib import Path
 
 REPORTING = Path(__file__).parents[1] / "src" / "asago_orch" / "reporting"
-ALLOWED_PACKAGES = (("asago_orch", "report_kit"), ("asago_orch", "reporting"))
+ALLOWED_PACKAGES = (
+    ("asago_orch", "report_kit"),
+    ("asago_orch", "reporting"),
+    ("asago_orch", "run_identity"),
+)
 
 
 def _allowed(module: str) -> bool:
@@ -52,3 +60,23 @@ def test_the_reporting_module_imports_only_the_stdlib_yaml_the_kit_and_itself() 
     }
 
     assert not outside
+
+
+def test_the_run_identity_reader_imports_only_the_stdlib() -> None:
+    path = REPORTING.parent / "run_identity.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    modules = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+
+    assert all(
+        module.split(".")[0] in sys.stdlib_module_names | {"__future__"}
+        for module in modules
+    ), modules

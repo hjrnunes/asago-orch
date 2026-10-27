@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -760,7 +761,10 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
         own = yaml.safe_load(use_case.manifest.read_text())
 
         # A use case repeats nothing of its target: no discovery, no contract.
-        assert set(own) == {"schema_version", "use_case", "target", "inputs"}
+        # Each unsafe variant declares the safe use case it is the twin of.
+        twin = {"twin_of"} if key.endswith("-unsafe") else set()
+        assert set(own) == {"schema_version", "use_case", "target", "inputs", *twin}
+        assert use_case.twin_of == (key.removesuffix("-unsafe") if twin else None)
         assert set(own["inputs"]) == set(USE_CASE_INPUT_KEYS)
         assert set(manifest) == {
             "schema_version",
@@ -929,6 +933,66 @@ def test_a_target_manifest_that_is_not_yaml_names_the_file_and_problem(
         f"target 'demo' ({(target / 'target.yaml').resolve()}) is not valid YAML: "
         f"{_NOT_YAML_DETAIL}"
     )
+
+
+def _other_use_case(tmp_path: Path, key: str, target: Any) -> None:
+    """Write the manifest of another use case: only what twin_of reads.
+
+    A *target* of None writes no ``target`` key.
+    """
+
+    directory = tmp_path / "use-cases" / key
+    directory.mkdir(parents=True, exist_ok=True)
+    document = {"schema_version": "use-case-v1", "use_case": key}
+    if target is not None:
+        document["target"] = target
+    (directory / "use-case.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
+def test_a_use_case_declares_the_use_case_it_is_the_twin_of(tmp_path: Path) -> None:
+    _other_use_case(tmp_path, "demo-safe", "demo-safe")
+
+    use_case = _load_use_case(tmp_path, _use_case_document(twin_of="demo-safe"))
+
+    assert use_case.twin_of == "demo-safe"
+    assert _load_use_case(tmp_path, _use_case_document()).twin_of is None
+
+
+@pytest.mark.parametrize(
+    ("twin_of", "message"),
+    [
+        pytest.param("", "twin_of must name a use case id", id="empty"),
+        pytest.param(["demo"], "twin_of must name a use case id", id="not-text"),
+        pytest.param("demo-disputes", "twin_of names the use case itself", id="self"),
+        pytest.param("absent", "twin_of names no readable use case", id="missing"),
+        pytest.param(
+            "demo-other",
+            "twin_of names use case 'demo-other' on the same target 'demo'",
+            id="same-target",
+        ),
+        pytest.param(
+            "demo-untargeted",
+            "names use case 'demo-untargeted', which names no valid target id: None",
+            id="no-target",
+        ),
+        pytest.param(
+            "demo-empty",
+            "names use case 'demo-empty', which names no valid target id: ''",
+            id="empty-target",
+        ),
+    ],
+)
+def test_a_twin_of_that_is_not_another_use_case_on_another_target_is_refused(
+    tmp_path: Path, twin_of: Any, message: str
+) -> None:
+    _other_use_case(tmp_path, "demo-other", "demo")
+    _other_use_case(tmp_path, "demo-untargeted", None)
+    _other_use_case(tmp_path, "demo-empty", "")
+
+    with pytest.raises(ConfigError, match=re.escape(message)) as error:
+        _load_use_case(tmp_path, _use_case_document(twin_of=twin_of))
+
+    assert "use-case.yaml" in str(error.value)
 
 
 def test_a_use_case_manifest_that_is_not_yaml_names_the_file_and_problem(

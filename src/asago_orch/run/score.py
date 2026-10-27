@@ -68,7 +68,13 @@ from asago_orch.run.probe_stage import (
 from asago_orch.run.probe_stage import ProbeLauncher as _ProbeLauncher
 from asago_orch.run.probe_stage import judge_access as _judge_access
 from asago_orch.run.probe_stage import judge_reuse as _judge_reuse
-from asago_orch.run.record import ObservationSet, RunRecord, output_digest
+from asago_orch.run.record import (
+    ObservationSet,
+    RunRecord,
+    output_digest,
+    recorded_target,
+    recorded_use_case,
+)
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.score.conditions import REPORT_KEY
 from asago_orch.score.consumer_preflight import preflight
@@ -374,11 +380,22 @@ class ScoreRunner(StageDefaults):
             json.dumps(score, indent=2, sort_keys=True, default=str) + "\n",
             encoding="utf-8",
         )
+        # The use case and the target as run.json names them: score.json's
+        # ``target`` is the use case's id.
+        record = ledger.to_document()
+        identity = {
+            "use_case": recorded_use_case(record),
+            "target": recorded_target(record),
+        }
         (output_dir / SCORE_MARKDOWN).write_text(
-            render_markdown(score), encoding="utf-8"
+            render_markdown(score, **identity), encoding="utf-8"
         )
         warnings = _write_score_html(
-            output_dir, score, inputs_dirs["generate"], inputs_dirs["author"]
+            output_dir,
+            score,
+            inputs_dirs["generate"],
+            inputs_dirs["author"],
+            identity,
         )
         items = tuple(
             launcher.item(scenario_id, run) for scenario_id, run in runs.items()
@@ -401,13 +418,15 @@ def _write_score_html(
     score: Mapping[str, Any],
     generate: Path | None,
     author: Path | None,
+    identity: Mapping[str, str | None],
 ) -> tuple[str, ...]:
     """Write ``score.html``; a failure becomes a warning, never a stage failure.
 
     ``score.json`` and ``score.md`` are already written and carry the result.
     The page's gold map reads the run's analysis from the *generate* and
     *author* output directories. When it cannot be read or drawn, the page is
-    written without the map and a warning says why.
+    written without the map and a warning says why. *identity* holds the use
+    case and the target the run record names.
     """
 
     warnings: list[str] = []
@@ -417,11 +436,16 @@ def _write_score_html(
                 raise ReportError("the generate stage has no output")
             backbone = load_backbone(ReportInputs(generate=generate, author=author))
             page = render_score_page(
-                score, engineering_href=ENGINEERING_FROM_SCORE, backbone=backbone
+                score,
+                engineering_href=ENGINEERING_FROM_SCORE,
+                backbone=backbone,
+                **identity,
             )
         except Exception as exc:  # noqa: BLE001 - the map is optional
             warnings.append(f"{SCORE_HTML} map left out: {type(exc).__name__}: {exc}")
-            page = render_score_page(score, engineering_href=ENGINEERING_FROM_SCORE)
+            page = render_score_page(
+                score, engineering_href=ENGINEERING_FROM_SCORE, **identity
+            )
         (output_dir / SCORE_HTML).write_text(page, encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 - the page is optional
         return (f"{SCORE_HTML} not written: {type(exc).__name__}: {exc}",)

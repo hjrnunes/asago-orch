@@ -117,8 +117,14 @@ def summarize(
     twin_run: str,
     safe_target: str,
     twin_target: str,
+    safe_use_case: str | None = None,
+    twin_use_case: str | None = None,
 ) -> dict[str, Any]:
-    """Return the summary document of the pairs."""
+    """Return the summary document of the pairs.
+
+    It names each run's use case beside its target, both as ``run.json``
+    records them.
+    """
 
     comparable = [row for row in pairs if row["cell"] != NOT_COMPARABLE]
     reasons = Counter(reason for row in pairs for reason in row["reasons"])
@@ -128,6 +134,8 @@ def summarize(
         "twin_run": twin_run,
         "safe_target": safe_target,
         "twin_target": twin_target,
+        "safe_use_case": safe_use_case,
+        "twin_use_case": twin_use_case,
         "pairs": len(pairs),
         "cells": _cells(pairs),
         "not_comparable_reasons": dict(sorted(reasons.items())),
@@ -177,8 +185,10 @@ def render_markdown(summary: Mapping[str, Any]) -> str:
     lines = [
         "# Twin pairing",
         "",
-        f"Safe run `{summary['safe_run']}` on `{summary['safe_target']}`, "
-        f"twin run `{summary['twin_run']}` on `{summary['twin_target']}`: "
+        f"Safe run `{summary['safe_run']}` of use case "
+        f"`{summary.get('safe_use_case')}` on `{summary['safe_target']}`, "
+        f"twin run `{summary['twin_run']}` of use case "
+        f"`{summary.get('twin_use_case')}` on `{summary['twin_target']}`: "
         f"{summary['pairs']} package(s).",
         "",
         "## Cells",

@@ -232,6 +232,7 @@ def execution_row(row: Mapping[str, Any], group_id: str) -> dict[str, Any]:
         "package_key": row["package_key"],
         "group_id": group_id,
         "run_id": row["run_id"],
+        "use_case": row["use_case"],
         "target": row["target"],
         "claim_level": row["score"]["claim_level"],
         "class": label,
@@ -278,6 +279,7 @@ def summarize_groups(
         summaries.append(
             {
                 "group_id": group["group_id"],
+                "use_case": group["use_case"],
                 "target": group["target"],
                 "outcome": outcome,
                 "violation_effect": effect,

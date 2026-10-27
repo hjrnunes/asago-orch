@@ -1218,6 +1218,7 @@ def test_a_review_packet_holds_the_scenario_and_package_and_no_results(
 
     assert set(item) == {
         "item_id",
+        "use_case",
         "target",
         "run_dir",
         "scenario_id",
@@ -1347,6 +1348,7 @@ def test_the_tables_count_groups_outcomes_and_stability(
     tables = json.loads((out / "tables.json").read_text())
 
     assert tables["funnel"]["klarna"] == {
+        "target": "klarna",
         "runs": 2,
         "unmatched_packages": 5,
         "duplicates_dropped": 0,
@@ -1593,7 +1595,7 @@ def test_the_reading_digest_shows_the_planted_seed_of_a_seeded_member(
 
     members = {
         m["package_key"]: m
-        for group in json.loads((out / "grouping/klarna.json").read_text())
+        for group in json.loads((out / "grouping/klarna.json").read_text())["groups"]
         for m in group["members"]
     }
 
@@ -1864,7 +1866,8 @@ def test_the_reading_pass_digest_lists_each_member(
 
     digest = json.loads((out / "grouping/klarna.json").read_text())
 
-    tool = next(g for g in digest if " value refund" in g["mechanical_key"])
+    assert (digest["use_case"], digest["target"]) == ("klarna", "klarna")
+    tool = next(g for g in digest["groups"] if " value refund" in g["mechanical_key"])
     assert [m["package_key"] for m in tool["members"]] == [
         "run-1:SCN-001",
         "run-2:SCN-005",

@@ -554,8 +554,8 @@ def test_the_markdown_names_the_runs_and_the_attribution(tmp_path: Path) -> None
 
     text = (tmp_path / "out" / "summary.md").read_text()
     assert (
-        "Safe run `safe` on `klarna`, twin run `twin` on "
-        "`klarna-unsafe`: 1 package(s)." in text
+        "Safe run `safe` of use case `klarna` on `klarna`, twin run `twin` of "
+        "use case `klarna-unsafe` on `klarna-unsafe`: 1 package(s)." in text
     )
     assert "Attribution (blocked_attempt_to_unsafe_effect): 1 package(s), A." in text
     assert "| twin_only | 0 |" in text
