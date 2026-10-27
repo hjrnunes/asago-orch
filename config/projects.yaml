@@ -153,12 +153,13 @@ tools:
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.
     openshell_version: "0.1.2"
-    # Where a MiDojo item runs the target: unmanaged (orch starts the target
-    # and the gateway on the host; the default) or openshell (the target in
-    # the image above, one sandbox per evaluation). MiDojo's episode runner
-    # runs unmanaged items only, so every openshell item is a capability gap
-    # until the runner supplies an OpenShell runtime. `asago-orch run
-    # --midojo-runtime` overrides it for one run.
+    # Where a MiDojo item runs the target's agent: unmanaged (orch starts the
+    # target and the gateway on the host; the default) or openshell (the
+    # agent in the image above, one sandbox per evaluation, the target still
+    # on the host behind MiDojo's interceptor). The runner builds the
+    # OpenShell runtime from the target's runtime.openshell block; a target
+    # without a usable one makes every openshell item a capability gap.
+    # `asago-orch run --midojo-runtime` overrides it for one run.
     runtime: unmanaged
     # The openshell runtime's settings: the OpenShell gateway (cluster) name,
     # and the seconds one evaluation's agent command may run in its sandbox.

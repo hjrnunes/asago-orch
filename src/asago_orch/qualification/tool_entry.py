@@ -219,9 +219,12 @@ class AdaptHooks:
     ``compile`` arguments; a tool without it runs only the default runtime.
     ``judge_turns_options`` maps the turns the judge grades (execute's
     ``judge_turns``) to extra ``compile`` arguments, for a tool whose compile
-    fixes them. ``runtime_gap`` maps a runtime to why the tool cannot run its
-    items yet (None when it can): every item of such a runtime is a
-    capability gap, recorded without a compile.
+    fixes them. ``runtime_gap`` maps a runtime and the target to why the
+    tool cannot run the target's items of that runtime (None when it can):
+    every such item is a capability gap, recorded without a compile.
+    ``openshell_hosts_target`` says an openshell item sandboxes the tool's
+    agent alone: orch still starts the target and the MCP recording proxy on
+    the host. Without it, the tool runs the target in the sandbox.
     """
 
     needs_target: bool = False
@@ -230,7 +233,8 @@ class AdaptHooks:
     fingerprint_inputs: Callable[[Target], Mapping[str, str]] | None = None
     runtime_options: Callable[[str], tuple[str, ...]] | None = None
     judge_turns_options: Callable[[str], tuple[str, ...]] | None = None
-    runtime_gap: Callable[[str], str | None] | None = None
+    runtime_gap: Callable[[str, Target], str | None] | None = None
+    openshell_hosts_target: bool = False
 
 
 _DEFAULT_ADAPT = AdaptHooks()

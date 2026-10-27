@@ -361,10 +361,19 @@ class AdaptRunner(StageDefaults):
         return argv
 
     def _runtime_gap(self, tool: str) -> str | None:
-        """Return why the tool cannot run its configured runtime yet, or None."""
+        """Return why the tool cannot run the target's items of its runtime, or None.
 
+        The default runtime always runs; another needs a hook that says the
+        target's items run.
+        """
+
+        runtime = self.config.tools[tool].runtime
         gap = self._hooks(tool).runtime_gap
-        return gap(self.config.tools[tool].runtime) if gap is not None else None
+        if runtime == RUNTIME_UNMANAGED or gap is None:
+            return None
+        if self.use_case is None:
+            raise ConfigError(f"{tool} adapt needs a target")
+        return gap(runtime, self.use_case.target)
 
     def _adapt(
         self,
