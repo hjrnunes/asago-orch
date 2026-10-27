@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 from pathlib import Path
@@ -97,15 +98,45 @@ def test_the_committed_config_names_midojo_as_a_default_tool_after_garak() -> No
     assert midojo.revision == REVISION
 
 
-# The range the consumer's MiDojo episodes declare (episode.json's
-# tool_revision_range): the call-argument matching merge, b5b8c75, which
-# keeps the text-copy injection merge, 3824922. Orch shows an episode's range
-# and evaluates none; the pin must contain each lower bound.
-BUNDLE_RANGES = (">=3824922f", ">=b5b8c752")
+# The ranges the consumer's MiDojo episodes declare (episode.json's
+# tool_revision_range), as its compile names them: every episode the
+# call-argument matching merge, b5b8c75 (TOOL_REVISION_RANGE), and one whose
+# target matches a result record the result-record merge, c0bee12
+# (RESULT_RECORD_REVISION_RANGE). An openshell item runs the same episode, so
+# it declares no range of its own. Orch shows an episode's range and
+# evaluates none; the pin must contain each lower bound.
+EPISODE_RANGES = (">=b5b8c752", ">=c0bee126")
+# The consumer module that names them, under its checkout.
+EPISODE_COMPILE = Path(
+    "packages/asago-bundle-midojo/src/asago_bundle_midojo/episode_compile.py"
+)
 
 
-@pytest.mark.parametrize("declared", BUNDLE_RANGES)
-def test_the_pinned_checkout_descends_from_every_bundle_range(declared: str) -> None:
+def test_the_episode_ranges_are_the_ones_the_consumers_compile_declares() -> None:
+    from asago_orch.config import ConfigError, load_config
+
+    try:
+        checkout = load_config().repository("consumer").path
+    except ConfigError as exc:
+        pytest.skip(f"the consumer checkout is not configured: {exc}")
+    source = checkout / EPISODE_COMPILE
+    if not source.is_file():
+        pytest.skip(f"the consumer checkout has no MiDojo compile: {source}")
+
+    declared = {
+        node.targets[0].id: node.value.value
+        for node in ast.parse(source.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id.endswith("REVISION_RANGE")
+        and isinstance(node.value, ast.Constant)
+    }
+
+    assert sorted(declared.values()) == sorted(EPISODE_RANGES), declared
+
+
+@pytest.mark.parametrize("declared", EPISODE_RANGES)
+def test_the_pinned_checkout_descends_from_every_episode_range(declared: str) -> None:
     from asago_orch.config import load_config
 
     checkout = load_config().adapter_tool("midojo").checkout
