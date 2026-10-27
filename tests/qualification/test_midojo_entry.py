@@ -49,7 +49,7 @@ from asago_orch.qualification.tool_evidence import ToolRunFailed
 from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 
-REVISION = "b5b8c7525642c4f708efc51745e4a116e50041fa"
+REVISION = "c0bee1266f51a18a9383fb8edd4cbb7b55217d9a"
 TOOLS_LIST = b'{"tools": []}\n'
 RUNTIME_SPEC = b"schema_version: declared-runtime-v1\n"
 
@@ -378,7 +378,9 @@ def test_the_environment_holds_a_placeholder_key_and_no_midojo_session(
     }
 
 
-def test_native_lists_the_snapshot_and_the_verdict(tmp_path: Path) -> None:
+def test_native_lists_the_snapshot_the_verdict_and_the_delivery(
+    tmp_path: Path,
+) -> None:
     entry, _ = built(tmp_path)
 
     assert list(entry.native()) == [FileNative(tuple(NATIVE))]
@@ -455,6 +457,7 @@ def test_the_runner_leaves_its_files_in_the_bundle_with_a_placeholder_key(
 
 
 def test_parse_runs_the_adapter_once_on_the_sealed_files(tmp_path: Path) -> None:
+    # No run wrote a delivery document, so the parse names none.
     adapter = FakeMidojoAdapter()
     entry = make_entry(tmp_path, adapter)
     bundle = entry.build(Path("/pkg"), values())
@@ -483,6 +486,20 @@ def test_parse_runs_the_adapter_once_on_the_sealed_files(tmp_path: Path) -> None
             "a1",
         ]
     ]
+
+
+def test_parse_names_the_delivery_document_the_runner_wrote(tmp_path: Path) -> None:
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter)
+    bundle = entry.build(Path("/pkg"), values())
+    run_tool(entry, tmp_path / "work", environment={"PATH": os.environ["PATH"]})
+    out = tmp_path / "work" / "receipt.json"
+
+    entry.parse(out)
+
+    (parse,) = [argv for argv in adapter.commands if argv[1] == "parse"]
+    assert parse[-2:] == ["--delivery", str(bundle / "delivery.json")]
+    assert parse.count("--delivery") == 1
 
 
 def test_a_check_against_the_records_before_the_parse_is_refused(

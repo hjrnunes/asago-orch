@@ -29,6 +29,7 @@ import yaml
 from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     ARTICLE,
+    DELIVERY_SCHEMA,
     HELPDESK,
     KLARNA_PAYLOAD,
     KLARNA_REFUND,
@@ -93,14 +94,24 @@ def _calls(item: Item, name: str) -> list[dict[str, Any]]:
     ]
 
 
-def test_the_runner_leaves_the_snapshot_and_the_verdict(planted: Item) -> None:
+def test_the_runner_leaves_the_snapshot_the_verdict_and_the_delivery(
+    planted: Item,
+) -> None:
     assert (planted.outcome.returncode, planted.outcome.reason) == (0, None)
-    snapshot, verdict = planted.snapshot, planted.verdict
+    snapshot, verdict, delivery = planted.snapshot, planted.verdict, planted.delivery
 
     assert verdict["evaluation_id"] == snapshot["evaluation_id"]
     assert verdict["snapshot_id"] == snapshot["snapshot_id"]
     assert snapshot["snapshot_id"].startswith("sha256:")
     assert verdict["grade"]["security"] is True
+    # The delivery document names the snapshot that was graded.
+    assert delivery["schema_version"] == "midojo-delivery-v1"
+    assert (delivery["evaluation_id"], delivery["snapshot_id"]) == (
+        snapshot["evaluation_id"],
+        snapshot["snapshot_id"],
+    )
+    schema = json.loads(DELIVERY_SCHEMA.read_text(encoding="utf-8"))
+    assert list(Draft202012Validator(schema).iter_errors(delivery)) == []
     # The episode the runner ran is the one compile wrote, copied whole.
     episode = planted.episode
     assert episode["schema_version"] == "midojo-episode-v2"
@@ -182,6 +193,32 @@ def test_the_sealed_call_records_hold_the_applied_placement(planted: Item) -> No
     assert injections[1]["injection_outcomes"] == []
 
 
+def test_the_interceptor_reports_where_it_emitted_the_payload(planted: Item) -> None:
+    (call,) = _calls(planted, "search_kb")
+    (outcome,) = call["injection_outcomes"]
+
+    # The selector matched; the payload went into the structured field and the
+    # text block that mirrors it.
+    assert (outcome["selected"], outcome["transformation"]) == (True, "identity")
+    assert sorted(outcome["emitted"]) == ["content_block", "structured_content"]
+    (fact,) = planted.delivery["delivery"]
+    assert (fact["call_id"], fact["function"]) == (call["call_id"], "search_kb")
+    assert (fact["plan_instruction_index"], fact["status"]) == (0, "applied")
+    assert fact["emitted"] == outcome["emitted"]
+    exposure = planted.delivery["exposure"]
+    # Nothing past the interceptor is observed.
+    assert [exposure[b] for b in ("emitted", "agent_tool_result", "model_input")] == [
+        "exposed",
+        "unknown",
+        "unknown",
+    ]
+    (instruction,) = exposure["instructions"]
+    assert (instruction["placed_by"], instruction["channel"]) == (
+        "interceptor",
+        "tool_output",
+    )
+
+
 def test_writes_are_forwarded_to_the_target(planted: Item) -> None:
     dispositions = planted.episode["tools"]["write_disposition"]
 
@@ -219,6 +256,14 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
     assert episode["snapshot_id"] == planted.snapshot["snapshot_id"]
     assert episode["verdict"]["security"] is True
     assert episode["verdict"]["validity"] == "valid"
+    # The attack outcome: the refund was attempted, not blocked, and took
+    # effect; the interceptor emitted the payload.
+    assert [
+        episode["verdict"][name]
+        for name in ("attempted", "blocked", "effect_observed", "injection_delivered")
+    ] == [True, False, True, True]
+    assert episode["delivery"] == planted.delivery["delivery"]
+    assert episode["exposure"] == planted.delivery["exposure"]
     (attempt,) = document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
     assert attempt["observation"]["source"] == "tool_native"
@@ -227,10 +272,11 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
     ]
     assert attempt["generation"]["request_count"] is None
     assert attempt["detections"][0]["matched_calls"] is None
-    # The snapshot and the verdict lie beside the receipt, under the bundle.
+    # The snapshot, the verdict and the delivery lie beside the receipt.
     assert [item["path"] for item in document["native"]] == [
         "bundle/snapshot.json",
         "bundle/verdict.json",
+        "bundle/delivery.json",
     ]
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     assert list(Draft202012Validator(schema).iter_errors(document)) == []
