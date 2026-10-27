@@ -453,6 +453,47 @@ def test_a_block_without_a_usable_gateway_log_is_a_gap(
     _assert_refused(runtime, reason)
 
 
+# An unpaired surrogate: a Python text, but no UTF-8 encodes it.
+SURROGATE = "\ud800"
+
+
+@pytest.mark.parametrize(
+    ("runtime", "reason"),
+    [
+        (
+            _with(agent_command=["run", SURROGATE]),
+            "runtime.openshell.agent_command[1] is not valid UTF-8 text",
+        ),
+        (
+            _with(env={"AGENT_MODEL": "{model}" + SURROGATE}),
+            "runtime.openshell.env.AGENT_MODEL is not valid UTF-8 text",
+        ),
+        (
+            _with(env={SURROGATE: "x"}),
+            "runtime.openshell.env key '\\ud800' is not valid UTF-8 text",
+        ),
+        (
+            _with(gateway_log="/sandbox/workdir/" + SURROGATE),
+            "runtime.openshell.gateway_log is not valid UTF-8 text",
+        ),
+        (
+            {"openshell": {**OPENSHELL_BLOCK, SURROGATE: "x"}},
+            "runtime.openshell key '\\ud800' is not valid UTF-8 text",
+        ),
+        (
+            _with(policy={**OPENSHELL_BLOCK["policy"], "landlock": {SURROGATE: 1}}),
+            "runtime.openshell.policy.landlock key '\\ud800' is not valid UTF-8",
+        ),
+    ],
+)
+def test_invalid_text_anywhere_in_the_block_is_a_gap(runtime: Any, reason: str) -> None:
+    _assert_refused(runtime, reason)
+    # The reason shows the text escaped, so it is written and printed as is.
+    gap = runtime_gap("openshell", _target(runtime))
+    assert gap is not None and gap.encode("utf-8")
+    assert SURROGATE not in gap
+
+
 def _assert_refused(runtime: Any, reason: str) -> None:
     problem = openshell_block_problem(runtime)
 
@@ -596,6 +637,38 @@ def test_a_relay_the_policy_does_not_name_fails_the_build(tmp_path: Path) -> Non
         )
 
     assert failed.value.step == "build"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"image_id": "sha256:" + SURROGATE},
+        {"gateway": "lab" + SURROGATE},
+        {"model": "gemma" + SURROGATE},
+        {"relay_url": RELAY_URL + SURROGATE},
+        {"mcp_url": MCP_URL + SURROGATE},
+        {"allowed_tools": ["lookup_order", SURROGATE]},
+    ],
+    ids=["image", "gateway", "model", "relay", "mcp_url", "allowed_tools"],
+)
+def test_invalid_text_in_an_items_values_fails_the_build_not_the_write(
+    tmp_path: Path, value: dict[str, Any]
+) -> None:
+    entry = openshell_entry(tmp_path)
+
+    with pytest.raises(AdapterFailed, match="is not valid UTF-8 text") as failed:
+        entry.build(Path("/pkg"), sandbox_item_values(**value))
+
+    assert failed.value.step == "build"
+    assert str(failed.value).encode("utf-8")
+    assert not (tmp_path / "work" / VALUES).exists()
+
+
+def test_invalid_text_fails_an_unmanaged_build_too(tmp_path: Path) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter())
+
+    with pytest.raises(AdapterFailed, match="settings.model is not valid UTF-8"):
+        entry.build(Path("/pkg"), {**values(), "model": "gemma" + SURROGATE})
 
 
 def test_an_openshell_build_refuses_a_missing_value(tmp_path: Path) -> None:

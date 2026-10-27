@@ -76,6 +76,7 @@ from .midojo_openshell import (
     openshell_block_problem,
     openshell_definition,
 )
+from .openshell_policy import unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 from .stimulus import MCP_SERVER_LABEL
 from .tool_entry import (
@@ -401,6 +402,11 @@ class MidojoEntry(BundleEntry):
         else:
             settings = {key: values[key] for key in RUN_VALUES}
         settings["mcp_server_label"] = MCP_SERVER_LABEL
+        # The file is UTF-8: a text with an unpaired surrogate (in a value
+        # orch was given, or one the definition carries) cannot be written.
+        unreadable = unencodable(settings, "the runner's settings")
+        if unreadable is not None:
+            raise self.failure("build", 0, f"{unreadable} is not valid UTF-8 text")
         (self.work / VALUES).write_text(
             json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )

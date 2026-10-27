@@ -2225,6 +2225,12 @@ def _tool_openshell(entry: Mapping[str, Any], where: str) -> OpenshellSettings:
     gateway = settings.get("gateway", DEFAULT_OPENSHELL_GATEWAY)
     if not isinstance(gateway, str) or not gateway.strip():
         raise ConfigError(f"{where}.gateway must be a non-empty string")
+    try:
+        gateway.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ConfigError(
+            f"{where}.gateway is not valid UTF-8 text: {ascii(gateway)}"
+        ) from None
     timeout = settings.get("agent_timeout", DEFAULT_AGENT_TIMEOUT_S)
     if (
         isinstance(timeout, bool)

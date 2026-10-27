@@ -30,7 +30,13 @@ from asago_orch.qualification.midojo_openshell import (
     openshell_block_problem,
     openshell_definition,
 )
-from asago_orch.qualification.openshell_policy import SCHEMA_FILE, load_schema
+from asago_orch.qualification.openshell_policy import (
+    SCHEMA_FILE,
+    PolicyShapeError,
+    check_policy,
+    load_schema,
+    unencodable,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = ROOT / "scripts" / "openshell_policy_schema.py"
@@ -40,6 +46,8 @@ requires_midojo = pytest.mark.skipif(
     reason="the pinned MiDojo interpreter (scripts/setup-midojo.sh) is absent",
 )
 UINT32_MAX = 2**32 - 1
+# An unpaired surrogate: a Python text, but no UTF-8 encodes it.
+SURROGATE = "\ud800"
 
 
 @dataclass(frozen=True)
@@ -161,6 +169,41 @@ CASES = [
     Case(
         "MCP option not a bool", _endpoint(mcp={"strictToolNames": "yes"}), False, False
     ),
+    # Invalid Unicode, as a value and as a map key, at each level.
+    Case("L7 path a surrogate", _allow(method="POST", path=SURROGATE), False, False),
+    Case(
+        "L7 query key a surrogate",
+        _allow(query={SURROGATE: {"glob": "*"}}),
+        False,
+        False,
+    ),
+    Case(
+        "L7 any item a surrogate",
+        _allow(query={"q": {"any": ["a", "b" + SURROGATE]}}),
+        False,
+        False,
+    ),
+    Case("protocol a surrogate", _endpoint(protocol="rest" + SURROGATE), False, False),
+    Case(
+        "rule name a surrogate",
+        _policy(
+            networkPolicies={
+                **_policy()["networkPolicies"],
+                "x" + SURROGATE: {
+                    "endpoints": [{"host": "example.com", "port": 443}],
+                    "binaries": [{"path": "/bin/true"}],
+                },
+            }
+        ),
+        False,
+        False,
+    ),
+    Case(
+        "runAsUser a surrogate",
+        _policy(process={"runAsUser": "1500" + SURROGATE}),
+        False,
+        False,
+    ),
     Case(
         "middleware",
         _policy(networkMiddlewares={"m": {"name": "m", "config": {"a": 1}}}),
@@ -180,6 +223,35 @@ def test_orch_admits_exactly_the_policies_it_should(case: Case) -> None:
     problem = openshell_block_problem(_block(case.policy))
 
     assert (problem is None) is case.admitted, problem
+    # A reason names the field and escapes what it shows, so it encodes.
+    assert problem is None or problem.encode("utf-8")
+
+
+def test_an_invalid_text_is_named_by_its_path_and_shown_escaped() -> None:
+    problem = openshell_block_problem(_block(_allow(path=SURROGATE)))
+    key = openshell_block_problem(_block(_allow(query={SURROGATE: {"glob": "*"}})))
+
+    assert problem == (
+        "runtime.openshell.policy.networkPolicies.tools.endpoints[0].rules[0]"
+        ".allow.path is not valid UTF-8 text"
+    )
+    assert key == (
+        "runtime.openshell.policy.networkPolicies.tools.endpoints[0].rules[0]"
+        ".allow.query key '\\ud800' is not valid UTF-8 text"
+    )
+
+
+def test_the_policy_check_alone_refuses_invalid_text() -> None:
+    """The schema check refuses it too, without the block's own scan."""
+
+    with pytest.raises(PolicyShapeError, match=r"allow.path is not valid UTF-8 text: "):
+        check_policy(_slots(_allow(path=SURROGATE)), "policy")
+    with pytest.raises(PolicyShapeError, match=r"keys that are not valid UTF-8"):
+        check_policy(_slots(_allow(query={SURROGATE: {"glob": "*"}})), "policy")
+
+
+def _slots(policy: dict[str, Any]) -> Any:
+    return _filled(policy)
 
 
 def test_an_enum_or_bound_failure_names_the_field_and_what_it_takes() -> None:
@@ -287,8 +359,10 @@ def _mutations(count: int) -> list[dict[str, Any]]:
     rng = random.Random(20261027)
     junk: list[Any] = [None, 0, -1, UINT32_MAX, UINT32_MAX + 1, True, 1.5, "", "x"]
     junk += [[], {}, [1], ["x"], {"x": 1}, "NETWORK_TLS_MODE_SKIP", 2**31]
+    # Invalid Unicode: a lone surrogate, as a text, a list item and a map key.
+    junk += [SURROGATE, "/a" + SURROGATE, [SURROGATE], {SURROGATE: {"glob": "*"}}]
     names = ["tls", "access", "ports", "rules", "mcp", "version", "allowedIps"]
-    names += ["glob", "any", "method", "query", "zz"]
+    names += ["glob", "any", "method", "query", "zz", SURROGATE]
 
     def mutate(node: Any) -> None:
         if isinstance(node, dict) and node:
@@ -315,6 +389,21 @@ def _mutations(count: int) -> list[dict[str, Any]]:
             mutate(policy)
         policies.append(policy)
     return policies
+
+
+def test_no_mutated_policy_with_invalid_text_is_admitted() -> None:
+    policies = _mutations(3000)
+
+    invalid = [policy for policy in policies if unencodable(policy, "policy")]
+    assert len(invalid) > 100
+    for policy in policies:
+        problem = openshell_block_problem(_block(policy))
+        if problem is None:
+            # What the runner's settings carry encodes as UTF-8.
+            json.dumps(_filled(policy), ensure_ascii=False).encode("utf-8")
+        else:
+            problem.encode("utf-8")
+    assert all(openshell_block_problem(_block(policy)) for policy in invalid)
 
 
 @pytest.mark.midojo

@@ -38,7 +38,8 @@ in its ``target.yaml``:
 A target without the block, or with one that cannot make the runtime, is a
 capability gap with a reason naming what is missing
 (``openshell_block_problem``): every key and value of the block is
-type-checked, so a malformed one is a reason, never a crash.
+type-checked, and every key and text must encode as UTF-8, so a malformed
+one is a reason, never a crash.
 
 This module holds the item's own pieces:
 
@@ -74,7 +75,7 @@ from urllib.parse import urlsplit
 
 from .boundary.gateway_accounting import parse_gateway_log
 from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
-from .openshell_policy import PolicyShapeError, check_policy
+from .openshell_policy import PolicyShapeError, check_policy, unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 
 # The system message the agent gets. On the unmanaged path midojo-run sends
@@ -197,6 +198,13 @@ def _openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
         )
     where = "runtime.openshell"
     block = _mapping(block, where)
+    # Every key and text the block holds must encode as UTF-8 before any of
+    # them is checked further, written to the runner's settings or named in
+    # a reason: OpenShell refuses an unpaired surrogate, and so would the
+    # settings file.
+    unreadable = unencodable(block, where)
+    if unreadable is not None:
+        raise RuntimeBlockError(f"{unreadable} is not valid UTF-8 text")
     _known_keys(block, BLOCK_KEYS, where)
     missing = [key for key in REQUIRED_BLOCK_KEYS if key not in block]
     if missing:
@@ -366,7 +374,7 @@ def _mapping(value: Any, where: str) -> Mapping[str, Any]:
         raise RuntimeBlockError(f"{where} is not a mapping")
     bad = [key for key in value if not isinstance(key, str) or not key]
     if bad:
-        raise RuntimeBlockError(f"{where} has keys that are not names: {bad!r}")
+        raise RuntimeBlockError(f"{where} has keys that are not names: {ascii(bad)}")
     return value
 
 
@@ -411,7 +419,7 @@ def openshell_definition(
     relay = urlsplit(values["relay_url"])
     if relay.hostname != SANDBOX_HOST or relay.port != values["relay_port"]:
         raise RuntimeBlockError(
-            f"the relay at {values['relay_url']} is not {SANDBOX_HOST}:"
+            f"the relay at {ascii(values['relay_url'])} is not {SANDBOX_HOST}:"
             f"{values['relay_port']}, the endpoint the policy lets the sandbox reach"
         )
     substitutions = {
