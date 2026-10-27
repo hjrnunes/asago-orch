@@ -33,7 +33,12 @@ in its ``target.yaml``:
 - ``gateway_log``: the normalized path under ``/sandbox/workdir`` where the
   agent leaves its gateway's access log. The sealed snapshot carries the
   files the agent created there, and the item's Responses request count
-  comes from that log: the host gateway serves none of the item's requests.
+  comes from that log: the host gateway serves none of the item's requests;
+- ``expected_network_calls_blocked`` (optional, default empty): the network
+  calls the policy is known to block, as MiDojo records them in the sealed
+  snapshot's ``observations.openshell.network_calls_blocked`` (``host:port``
+  for a refused connection, the host alone for a refused DNS lookup). Any
+  other blocked call fails the item (``unexpected_blocked``).
 
 A target without the block, or with one that cannot make the runtime, is a
 capability gap with a reason naming what is missing
@@ -54,6 +59,13 @@ This module holds the item's own pieces:
   served, from the log in the sealed snapshot.
 - ``run_timeout`` and ``item_timeout``: how long the item's ``run`` phase and
   its whole launcher may take, from the agent timeout and the planned turns.
+- ``SANDBOX_TELEMETRY_CHECK``: the command the runner runs, in orch's
+  interpreter, once the evaluation's sandbox exists and before its first
+  turn (``openshell_preflight.check_sandbox_telemetry`` of every container
+  of the sandbox). The runner leaves its record in
+  ``openshell-sandbox-telemetry.json``, sends no turn when it failed and
+  exits 1; ``telemetry_failure`` reads its reason
+  (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``) back.
 - ``check_sandboxes``: after the item, list the sandboxes left in the
   workspace of the item's MiDojo run, through the OpenShell SDK in MiDojo's
   interpreter. A sandbox left is ``openshell_sandbox_left``.
@@ -67,11 +79,14 @@ import posixpath
 import re
 import secrets
 import subprocess
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from asago_orch.openshell_preflight import SANDBOX_TELEMETRY_COMMAND
 
 from .boundary.gateway_accounting import parse_gateway_log
 from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
@@ -90,6 +105,18 @@ SANDBOX_CHECK_FAILED = "openshell_sandbox_check_failed"
 # still use a sandbox or write a capture, so neither check can be trusted.
 RUN_GROUP_ALIVE = "openshell_run_group_alive"
 SANDBOX_CHECK = "openshell-sandboxes.json"
+# The record of the telemetry check of the evaluation's sandbox, which the
+# runner leaves beside its result and the launcher keeps in the capture.
+SANDBOX_TELEMETRY = "openshell-sandbox-telemetry.json"
+# What the runner runs, the sandbox's name appended, to check the sandbox's
+# telemetry: orch's own check, in orch's interpreter.
+SANDBOX_TELEMETRY_CHECK = (
+    sys.executable,
+    "-I",
+    "-m",
+    "asago_orch.openshell_preflight",
+    SANDBOX_TELEMETRY_COMMAND,
+)
 # The suffix of a capture's redacted copy, written when the raw capture may
 # still have a writer (``detach_redacted``).
 REDACTED_SUFFIX = ".redacted"
@@ -151,7 +178,13 @@ class OpenshellItem:
 
 # The target's runtime block entry an openshell item reads, and its keys.
 RUNTIME_BLOCK = "openshell"
-BLOCK_KEYS = ("agent_command", "env", "gateway_log", "policy")
+BLOCK_KEYS = (
+    "agent_command",
+    "env",
+    "expected_network_calls_blocked",
+    "gateway_log",
+    "policy",
+)
 REQUIRED_BLOCK_KEYS = ("agent_command", "gateway_log", "policy")
 # The sandbox directory MiDojo seeds and carries created files out of.
 SANDBOX_WORKDIR = "/sandbox/workdir"
@@ -244,7 +277,16 @@ def _openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
             f"(known: {', '.join(ENV_PLACEHOLDERS)})"
         )
     _check_gateway_log(block["gateway_log"], f"{where}.gateway_log")
-    return {**block, "env": dict(env)}
+    expected = block.get("expected_network_calls_blocked", [])
+    if not (
+        isinstance(expected, list)
+        and all(isinstance(call, str) and call for call in expected)
+    ):
+        raise RuntimeBlockError(
+            f"{where}.expected_network_calls_blocked is not a list of endpoints "
+            "(host:port, or a host alone for a refused DNS lookup)"
+        )
+    return {**block, "env": dict(env), "expected_network_calls_blocked": expected}
 
 
 def _check_policy(value: Any, where: str) -> None:
@@ -408,8 +450,10 @@ def openshell_definition(
     is what the agent sends the relay, which holds the real key.
 
     ``runtime`` holds the keyword arguments of MiDojo's ``OpenShellRuntime``,
-    ``gateway`` its ``configure`` cluster, and ``interceptor`` the host
-    interception's listener and the host the sandbox reaches it at.
+    ``gateway`` its ``configure`` cluster, ``interceptor`` the host
+    interception's listener and the host the sandbox reaches it at, and
+    ``sandbox_check`` the command that checks the sandbox's telemetry before
+    its first turn.
     """
 
     ports = {
@@ -448,6 +492,7 @@ def openshell_definition(
             "port": values["service_port"],
             "advertise_host": SANDBOX_HOST,
         },
+        "sandbox_check": list(SANDBOX_TELEMETRY_CHECK),
     }
 
 
@@ -473,6 +518,29 @@ def gateway_log_count(snapshot: Mapping[str, Any], path: str) -> int | None:
     if not isinstance(log, str):
         return None
     return parse_gateway_log(log)["responses_request_count"]
+
+
+def unexpected_blocked(
+    snapshot: Mapping[str, Any], expected: Iterable[str]
+) -> list[Any]:
+    """Return the blocked network calls of the sandbox that ``expected`` does not name.
+
+    They are the sealed snapshot's
+    ``observations.openshell.network_calls_blocked``, each as MiDojo records
+    it; a snapshot without them records none.
+    """
+
+    observations = snapshot.get("observations")
+    openshell = (
+        observations.get(RUNTIME_BLOCK) if isinstance(observations, Mapping) else None
+    )
+    blocked = (
+        openshell.get("network_calls_blocked")
+        if isinstance(openshell, Mapping)
+        else None
+    )
+    allowed = set(expected)
+    return [call for call in blocked or () if call not in allowed]
 
 
 def _fill_ports(node: Any, ports: Mapping[str, int]) -> Any:
@@ -636,6 +704,23 @@ def sandbox_failure(capture_dir: Path) -> str | None:
     return reason if isinstance(reason, str) else None
 
 
+def telemetry_failure(capture_dir: Path) -> str | None:
+    """Return why the sandbox failed its telemetry check, from its record; else None.
+
+    An item without the record (its sandbox was never created, or any item
+    but an openshell one) has no telemetry failure.
+    """
+
+    try:
+        record = json.loads(
+            (capture_dir / SANDBOX_TELEMETRY).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    reason = record.get("reason") if isinstance(record, dict) else None
+    return reason if isinstance(reason, str) and reason else None
+
+
 def redact_token(paths: Iterable[Path], token: str) -> list[str]:
     """Replace ``token`` in each existing file; return the files that held it."""
 
@@ -714,6 +799,8 @@ __all__ = [
     "RUN_GROUP_ALIVE",
     "SANDBOX_CHECK_FAILED",
     "SANDBOX_LEFT",
+    "SANDBOX_TELEMETRY",
+    "SANDBOX_TELEMETRY_CHECK",
     "LAUNCHER_HEADROOM_SECONDS",
     "RUN_HEADROOM_SECONDS",
     "check_sandboxes",
@@ -729,4 +816,6 @@ __all__ = [
     "run_timeout",
     "sandbox_failure",
     "sandbox_values",
+    "telemetry_failure",
+    "unexpected_blocked",
 ]

@@ -6,6 +6,8 @@ docker.
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -21,6 +23,7 @@ from asago_orch.openshell_preflight import (
     GATEWAY_UNREACHABLE,
     IMAGE_MISMATCH,
     IMAGE_MISSING,
+    SANDBOX_TELEMETRY_COMMAND,
     TELEMETRY_ON,
     TELEMETRY_UNKNOWN,
     VERSION_MISMATCH,
@@ -29,6 +32,7 @@ from asago_orch.openshell_preflight import (
     check_container_env,
     check_gateway,
     check_image,
+    check_sandbox_telemetry,
     check_telemetry,
     check_version,
     run_command,
@@ -340,6 +344,151 @@ def test_a_container_without_telemetry_false_fails(
 
     assert check.reason == reason
     assert "container abc123" in check.detail
+
+
+# --- one sandbox's containers -----------------------------------------------
+
+SANDBOX = "sbx-7f3a"
+LIST_ARGV = (
+    "docker",
+    "ps",
+    "--all",
+    "--no-trunc",
+    "--filter",
+    f"label=openshell.ai/sandbox-name={SANDBOX}",
+    "--format",
+    "{{.ID}}",
+)
+SUPERVISOR, WORKLOAD = "a" * 64, "b" * 64
+
+
+def _env_argv(container: str) -> tuple[str, ...]:
+    return ("docker", "inspect", "--format", "{{json .Config.Env}}", container)
+
+
+def _sandbox(
+    supervisor: str = '["OPENSHELL_TELEMETRY_ENABLED=false"]',
+    workload: str = '["PATH=/usr/bin","OPENSHELL_TELEMETRY_ENABLED=false"]',
+) -> FakeRunner:
+    """Answer docker for a sandbox whose two containers have these ``Config.Env``."""
+
+    return FakeRunner(
+        {
+            LIST_ARGV: _ok(f"{SUPERVISOR}\n{WORKLOAD}\n"),
+            _env_argv(SUPERVISOR): _ok(supervisor + "\n"),
+            _env_argv(WORKLOAD): _ok(workload + "\n"),
+        }
+    )
+
+
+def test_a_sandbox_whose_containers_have_telemetry_false_passes() -> None:
+    runner = _sandbox()
+
+    check = check_sandbox_telemetry(SANDBOX, runner)
+
+    assert check.ok, check.detail
+    assert check.name == "telemetry"
+    assert runner.calls == [LIST_ARGV, _env_argv(SUPERVISOR), _env_argv(WORKLOAD)]
+    assert SANDBOX in check.detail
+
+
+@pytest.mark.parametrize(
+    ("runner", "reason", "named"),
+    [
+        (
+            _sandbox(workload='["OPENSHELL_TELEMETRY_ENABLED=true"]'),
+            TELEMETRY_ON,
+            WORKLOAD,
+        ),
+        (_sandbox(supervisor='["PATH=/usr/bin"]'), TELEMETRY_UNKNOWN, SUPERVISOR),
+        (_sandbox(workload="null"), TELEMETRY_UNKNOWN, WORKLOAD),
+        (
+            # On outranks unknown, as for the gateway processes.
+            _sandbox(
+                supervisor='["PATH=/usr/bin"]',
+                workload='["OPENSHELL_TELEMETRY_ENABLED=1"]',
+            ),
+            TELEMETRY_ON,
+            WORKLOAD,
+        ),
+        (_sandbox(workload="not json"), TELEMETRY_UNKNOWN, WORKLOAD),
+        (_sandbox(workload='{"A": "1"}'), TELEMETRY_UNKNOWN, WORKLOAD),
+        (FakeRunner({LIST_ARGV: _ok("\n")}), TELEMETRY_UNKNOWN, SANDBOX),
+        (FakeRunner({}), TELEMETRY_UNKNOWN, SANDBOX),
+        (
+            FakeRunner({LIST_ARGV: _ok(f"{SUPERVISOR}\n")}),
+            TELEMETRY_UNKNOWN,
+            SUPERVISOR,
+        ),
+    ],
+    ids=[
+        "on",
+        "missing",
+        "null-env",
+        "on-beats-unknown",
+        "unparsed",
+        "not-a-list",
+        "no-container",
+        "no-docker",
+        "inspect-fails",
+    ],
+)
+def test_a_sandbox_container_without_telemetry_false_fails(
+    runner: FakeRunner, reason: str, named: str
+) -> None:
+    check = check_sandbox_telemetry(SANDBOX, runner)
+
+    assert check.reason == reason
+    assert named in check.detail
+
+
+def test_a_sandbox_without_a_name_is_unknown_and_runs_no_docker() -> None:
+    runner = _sandbox()
+
+    check = check_sandbox_telemetry("", runner)
+
+    assert check.reason == TELEMETRY_UNKNOWN
+    assert runner.calls == []
+
+
+def test_the_sandbox_command_prints_the_check_and_exits_by_its_outcome(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(openshell_preflight, "run_command", _sandbox())
+
+    assert openshell_preflight.main([SANDBOX_TELEMETRY_COMMAND, SANDBOX]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed == {
+        "check": "telemetry",
+        "sandbox": SANDBOX,
+        "reason": None,
+        "detail": printed["detail"],
+    }
+
+    monkeypatch.setattr(
+        openshell_preflight,
+        "run_command",
+        _sandbox(supervisor='["OPENSHELL_TELEMETRY_ENABLED=true"]'),
+    )
+    assert openshell_preflight.main([SANDBOX_TELEMETRY_COMMAND, SANDBOX]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["sandbox"], printed["reason"]) == (SANDBOX, TELEMETRY_ON)
+    assert SUPERVISOR in printed["detail"]
+
+
+def test_the_sandbox_command_runs_as_a_module() -> None:
+    # The episode runner calls it in orch's interpreter by module name; with
+    # no sandbox named it runs no docker and reports the telemetry unknown.
+    completed = subprocess.run(
+        [sys.executable, "-I", "-m", "asago_orch.openshell_preflight"]
+        + [SANDBOX_TELEMETRY_COMMAND, ""],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 1, completed.stderr
+    assert json.loads(completed.stdout)["reason"] == TELEMETRY_UNKNOWN
 
 
 # --- image ------------------------------------------------------------------

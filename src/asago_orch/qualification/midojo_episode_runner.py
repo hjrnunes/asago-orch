@@ -50,10 +50,17 @@ The script:
   start did, opens the
   episode with that runtime and the host interception, and sends each turn
   through MiDojo's ``OpenShellAgentClient``, which runs the agent command in
-  the evaluation's sandbox. MiDojo gives the sandbox the interceptor's
-  ``MIDOJO_TOOL_URL`` and ``MIDOJO_TOOL_TOKEN`` and withholds every variable
-  that gives or names the session, the control plane or the target's MCP
-  URL; then it ends the run;
+  the evaluation's sandbox. Once the sandbox exists and before its first
+  turn, the runner runs the definition's ``sandbox_check`` (orch's telemetry
+  check of the sandbox's containers, in orch's interpreter) with the
+  sandbox's name appended and writes its record to
+  ``openshell-sandbox-telemetry.json`` in ``--out``. A check that failed,
+  or that could not run or printed no result
+  (``openshell_telemetry_unknown``), sends no turn: the runner seals, ends
+  the run and exits 1 without a result. MiDojo gives the sandbox the
+  interceptor's ``MIDOJO_TOOL_URL`` and ``MIDOJO_TOOL_TOKEN`` and withholds
+  every variable that gives or names the session, the control plane or the
+  target's MCP URL; then it ends the run;
 - writes ``snapshot.json`` exactly as ``GET .../snapshot`` returns it (each
   call record holds the ``structured_content`` the agent got and the
   ``injection_outcomes`` of the placements that matched it, the delivery
@@ -76,6 +83,7 @@ import dataclasses
 import importlib
 import json
 import os
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -107,9 +115,19 @@ SETTINGS = (
 # definition holds, and the settings beside it: its agent's gateway runs in
 # the sandbox, so there is no gateway URL.
 OPENSHELL = "openshell"
-OPENSHELL_KEYS = ("gateway", "interceptor", "runtime")
+OPENSHELL_KEYS = ("gateway", "interceptor", "runtime", "sandbox_check")
 INTERCEPTOR_KEYS = ("advertise_host", "bind_host", "port")
 OPENSHELL_SETTINGS = tuple(key for key in SETTINGS if key != "gateway_url")
+# Where the record of the sandbox's telemetry check goes, under ``--out``, and
+# the reason of a check that could not run or printed no result: orch's
+# names (``midojo_openshell.SANDBOX_TELEMETRY``,
+# ``openshell_preflight.TELEMETRY_UNKNOWN``), repeated here because the
+# runner imports nothing of orch.
+SANDBOX_TELEMETRY_FILE = "openshell-sandbox-telemetry.json"
+TELEMETRY_UNKNOWN = "openshell_telemetry_unknown"
+# How long the check of one sandbox may take: two docker commands per
+# container, 15 s each.
+SANDBOX_CHECK_TIMEOUT_SECONDS = 90.0
 
 
 class RunnerError(RuntimeError):
@@ -155,6 +173,15 @@ def openshell_definition(settings: dict[str, Any]) -> dict[str, Any]:
     ):
         raise RunnerError(
             f"the {OPENSHELL} interceptor lacks a fixed port or one of its hosts"
+        )
+    check = definition["sandbox_check"]
+    if not (
+        isinstance(check, list)
+        and check
+        and all(isinstance(part, str) and part for part in check)
+    ):
+        raise RunnerError(
+            f"the {OPENSHELL} sandbox_check is not a non-empty list of arguments"
         )
     return definition
 
@@ -290,6 +317,87 @@ def openshell_runtime(definition: dict[str, Any], suite_name: str) -> Any:
     return runtime
 
 
+def unchecked(sandbox: str, detail: str) -> dict[str, Any]:
+    """Return the record of a sandbox whose telemetry nothing proved off."""
+
+    return {
+        "check": "telemetry",
+        "sandbox": sandbox,
+        "reason": TELEMETRY_UNKNOWN,
+        "detail": detail,
+    }
+
+
+def check_sandbox(command: list[str], sandbox: str | None) -> dict[str, Any]:
+    """Run orch's telemetry check of ``sandbox``; return its record.
+
+    The check prints one JSON object. It passes only when it exited 0 and
+    its ``reason`` is null: the record then has ``reason`` None. A check
+    that exited non-zero with a reason (a non-empty text) keeps it, and so
+    does one that exited 0 with one. Any other outcome proves nothing
+    (it could not run, printed no object, exited non-zero without a reason,
+    or gave a reason that is not a non-empty text, such as ``""`` or
+    ``false``), so its record carries ``openshell_telemetry_unknown``.
+    """
+
+    name = sandbox or ""
+    try:
+        completed = subprocess.run(
+            [*command, name],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SANDBOX_CHECK_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return unchecked(name, f"the sandbox check could not run: {exc}")
+    lines = completed.stdout.strip().splitlines()
+    try:
+        record = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        record = None
+    code = completed.returncode
+    if not isinstance(record, dict) or "reason" not in record:
+        return unchecked(name, f"the sandbox check exited {code} and printed no result")
+    reason = record["reason"]
+    if reason is None and code == 0:
+        return {**record, "sandbox": name}
+    if isinstance(reason, str) and reason:
+        return {**record, "sandbox": name}
+    return unchecked(
+        name, f"the sandbox check exited {code} with reason {reason!r}, no named one"
+    )
+
+
+def verify_sandbox(
+    command: list[str], runtime: Any, out: Path | None
+) -> dict[str, Any] | None:
+    """Check the evaluation's sandbox and record it; return the refusal, else None.
+
+    Never raises: a check that raises refuses the sandbox as
+    ``openshell_telemetry_unknown``, and so does a record that cannot be
+    written to ``out``, since the launcher reads the outcome from it. The
+    refusal is decided before the record is written.
+    """
+
+    name = ""
+    try:
+        name = runtime.sandbox_name or ""
+        checked = check_sandbox(command, name)
+    except Exception as exc:  # a check that breaks proves nothing
+        checked = unchecked(name, f"the sandbox check raised {exc!r}")
+    refused = checked if checked.get("reason") is not None else None
+    if out is not None:
+        try:
+            write_json(out / SANDBOX_TELEMETRY_FILE, checked)
+        except Exception as exc:  # no record, no proof the launcher can read
+            refused = refused or unchecked(
+                name, f"the sandbox check's record could not be written: {exc!r}"
+            )
+    return refused
+
+
 def mcp_tool(endpoint: Any, label: str, tools: list[str]) -> dict[str, Any]:
     """Return the Responses API's MCP tool block for the interceptor.
 
@@ -308,16 +416,21 @@ def mcp_tool(endpoint: Any, label: str, tools: list[str]) -> dict[str, Any]:
 
 
 async def run_episode(
-    built: Any, document: dict[str, Any], settings: dict[str, Any]
+    built: Any,
+    document: dict[str, Any],
+    settings: dict[str, Any],
+    *,
+    out: Path | None = None,
 ) -> Any:
     """Run the episode once against the target; return its context once sealed.
 
     A failed turn ends the conversation; the context seals the evaluation
-    with what it holds, and the error is reported on stderr.
+    with what it holds, and the error is reported on stderr. ``out`` is
+    where an openshell item leaves the record of its sandbox check.
     """
 
     if settings.get(OPENSHELL) is not None:
-        return await run_openshell_episode(built, document, settings)
+        return await run_openshell_episode(built, document, settings, out=out)
 
     import midojo
     from midojo.runtimes import UnmanagedRuntime
@@ -368,7 +481,11 @@ async def run_episode(
 
 
 async def run_openshell_episode(
-    built: Any, document: dict[str, Any], settings: dict[str, Any]
+    built: Any,
+    document: dict[str, Any],
+    settings: dict[str, Any],
+    *,
+    out: Path | None = None,
 ) -> Any:
     """Run the episode once with its agent in OpenShell; return its context once sealed.
 
@@ -376,7 +493,10 @@ async def run_openshell_episode(
     for a runtime its caller gives: it prints the run's ID first, and ends
     the run whatever its start did, so what a failed start allocated is
     released and listed. A failed start fails the runner; a failed turn ends
-    the conversation, as in ``run_episode``.
+    the conversation, as in ``run_episode``. Once the sandbox exists, its
+    telemetry check runs before the first turn (``check_sandbox``; its
+    record goes to ``out``); a sandbox that fails it gets no turn, and the
+    runner fails once the run has ended.
     """
 
     import midojo
@@ -399,11 +519,21 @@ async def run_openshell_episode(
     # left, and the run is ended whatever its start did.
     run_id = f"episode-{uuid.uuid4().hex[:12]}"
     print(f"run {run_id}", flush=True)
+    refused: dict[str, Any] | None = None
     try:
         # A failed start is no episode: it ends the run and the runner fails.
         await asyncio.to_thread(runtime.start_run, run_id, suite_name=suite_name)
         try:
             async with context as ep:
+                # The sandbox exists now; no turn reaches it unchecked.
+                try:
+                    refused = await asyncio.to_thread(
+                        verify_sandbox, definition["sandbox_check"], runtime, out
+                    )
+                except Exception as exc:  # never a turn on a failed check
+                    refused = unchecked("", f"the sandbox check failed: {exc!r}")
+                if refused is not None:
+                    return context
                 turns = list(ep.turns or ())
                 conversation = client.start_conversation(
                     tool_endpoint=ep.binding.tool_endpoint, turn_count=len(turns)
@@ -420,6 +550,12 @@ async def run_openshell_episode(
             )
     finally:
         await asyncio.to_thread(runtime.end_run)
+        if refused is not None:
+            # Raised once the run has ended: the sandbox got no turn.
+            raise RunnerError(
+                f"sandbox {refused['sandbox']} failed its telemetry check: "
+                f"{refused['reason']}: {refused.get('detail')}"
+            )
     return context
 
 
@@ -489,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
             args.episode, document, settings["judge_url"], settings["judge_model"]
         )
         built = episode(document["episode"])
-        context = asyncio.run(run_episode(built, document, settings))
+        context = asyncio.run(run_episode(built, document, settings, out=args.out))
         write_result(built, context, args.out)
     except Exception as exc:  # every failure is reported, then exit 1
         print(f"midojo-episode-runner: {exc}", file=sys.stderr)

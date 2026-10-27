@@ -45,9 +45,12 @@ from asago_orch.qualification.midojo_openshell import (
     RUN_HEADROOM_SECONDS,
     SANDBOX_CHECK,
     SANDBOX_LEFT,
+    SANDBOX_TELEMETRY,
 )
 from asago_orch.qualification.tool_entry import ToolIdentity
+from asago_orch.qualification.tool_evidence import ToolRunFailed
 from asago_orch.qualification.tool_runner import ToolRun
+from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME
 
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
@@ -445,6 +448,63 @@ def test_after_the_run_the_token_is_scrubbed_and_the_sandboxes_listed(
     assert receipt["launcher_capture_files"]["generation_openshell_sandboxes.json"]
 
 
+def test_after_the_run_the_sandboxs_telemetry_record_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        fresh, "check_sandboxes", lambda *args: {"status": "clean", "reason": None}
+    )
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    checked = {
+        "check": "telemetry",
+        "sandbox": "sbx-1",
+        "reason": "openshell_telemetry_on",
+        "detail": "sandbox sbx-1: container abc sets OPENSHELL_TELEMETRY_ENABLED=1",
+    }
+    (bundle / SANDBOX_TELEMETRY).write_text(json.dumps(checked))
+    capture = _capture(
+        tmp_path,
+        args=SimpleNamespace(tool_python="/venv/python"),
+        entry=SimpleNamespace(bundle_dir=bundle),
+    )
+
+    capture._after_openshell_run()
+
+    assert json.loads((tmp_path / SANDBOX_TELEMETRY).read_text()) == checked
+    receipt: dict[str, Any] = {}
+    capture.detection_files = {}
+    capture.generation_capture = {}
+    capture.entry = SimpleNamespace(capture_names=lambda: ())
+    capture.record(receipt, tmp_path)
+    assert receipt["openshell_sandbox_telemetry"] == checked
+    files = receipt["launcher_capture_files"]
+    assert files["generation_openshell_sandbox_telemetry.json"]
+
+
+def test_a_run_whose_sandbox_was_never_checked_records_no_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        fresh, "check_sandboxes", lambda *args: {"status": "no_run", "reason": None}
+    )
+    capture = _capture(
+        tmp_path,
+        args=SimpleNamespace(tool_python="/venv/python"),
+        entry=SimpleNamespace(bundle_dir=tmp_path / "bundle"),
+    )
+
+    capture._after_openshell_run()
+
+    assert not (tmp_path / SANDBOX_TELEMETRY).exists()
+    receipt: dict[str, Any] = {}
+    capture.detection_files = {}
+    capture.generation_capture = {}
+    capture.entry = SimpleNamespace(capture_names=lambda: ())
+    capture.record(receipt, tmp_path)
+    assert receipt["openshell_sandbox_telemetry"] is None
+
+
 def test_the_check_runs_even_when_the_tool_run_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -497,6 +557,129 @@ def test_a_sandbox_left_fails_a_completed_item(tmp_path: Path) -> None:
 
 def test_a_clean_sandbox_check_keeps_a_completed_item(tmp_path: Path) -> None:
     _sandbox_record(tmp_path, None)
+    receipt: dict[str, Any] = {"status": "completed"}
+
+    status = fresh.finish_package(
+        tmp_path, receipt, _capture_stub(), status="completed"
+    )
+
+    assert (status, receipt) == ("completed", {"status": "completed"})
+
+
+@pytest.mark.parametrize(
+    "reason", ["openshell_telemetry_on", "openshell_telemetry_unknown"]
+)
+def test_a_sandbox_that_failed_its_telemetry_check_names_the_items_failure(
+    tmp_path: Path, reason: str
+) -> None:
+    # The runner sent no turn and exited 1, so the item already failed; the
+    # check's reason replaces the runner's exit as its failure, and outranks
+    # the sandbox listing.
+    _sandbox_record(tmp_path, SANDBOX_LEFT)
+    (tmp_path / "generation_capture" / SANDBOX_TELEMETRY).write_text(
+        json.dumps({"reason": reason})
+    )
+    receipt: dict[str, Any] = {"status": "failed", "runtime_failure": "midojo_exit:1"}
+
+    status = fresh.finish_package(tmp_path, receipt, _capture_stub(), status="failed")
+
+    assert status == "failed"
+    assert (receipt["status"], receipt["runtime_status"]) == ("failed", "failed")
+    assert receipt["runtime_failure"] == reason
+    assert json.loads((tmp_path / "receipt.json").read_text())["runtime_failure"] == (
+        reason
+    )
+
+
+@pytest.mark.parametrize(
+    "reason", ["openshell_telemetry_on", "openshell_telemetry_unknown"]
+)
+def test_the_execution_receipt_names_the_telemetry_failure(
+    tmp_path: Path, reason: str
+) -> None:
+    # A launcher receipt whose generation failed names that failure in both
+    # fields; the execution receipt reads runtime_failure_reason first.
+    run_dir = tmp_path / "item"
+    _sandbox_record(run_dir, None)
+    capture_dir = run_dir / "generation_capture"
+    (capture_dir / SANDBOX_TELEMETRY).write_text(
+        json.dumps({"check": "telemetry", "sandbox": "sbx-1", "reason": reason})
+    )
+    receipt: dict[str, Any] = {
+        "status": "failed",
+        "runtime_status": "failed",
+        "runtime_failure": "generation_failed:ToolRunFailed",
+        "runtime_failure_reason": "midojo_exit:1",
+    }
+    capture = _capture(
+        tmp_path,
+        capture_dir=capture_dir,
+        entry=SimpleNamespace(
+            identity=ToolIdentity("midojo"), capture_names=lambda: ()
+        ),
+        detection_files={},
+        generation_capture={},
+        sandbox_check={"status": "clean", "reason": None},
+        sandbox_telemetry=None,
+    )
+
+    status = fresh.finish_package(run_dir, receipt, capture, status="failed")
+
+    assert status == "failed"
+    frozen = json.loads((run_dir / "receipt.json").read_text())
+    assert (frozen["runtime_failure"], frozen["runtime_failure_reason"]) == (
+        reason,
+        reason,
+    )
+    # The real projection of the launcher's receipt: the item never parsed.
+    document = json.loads((run_dir / EXECUTION_RECEIPT_FILENAME).read_text())
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        reason,
+    )
+
+
+def test_a_refused_sandbox_fails_the_generation_before_the_adapter_parses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The runner exited 1 with no sealed result: parsing it would name only a
+    # missing snapshot, which the execution receipt would prefer.
+    parsed: list[Any] = []
+    monkeypatch.setattr(
+        fresh, "run_tool", lambda *args, **kwargs: ToolRun(returncode=1)
+    )
+    capture = _capture(
+        tmp_path,
+        entry=SimpleNamespace(
+            build=lambda package, values: None,
+            requires=lambda package: OPENSHELL_REQUIRES,
+            parse=lambda *args, **kwargs: parsed.append(args),
+        ),
+        generation_capture={},
+    )
+    capture._environment = lambda: {}
+    capture._check_bundle_digest = lambda bundle: None
+
+    def after(alive: Any = None) -> None:
+        (tmp_path / SANDBOX_TELEMETRY).write_text(
+            json.dumps({"reason": "openshell_telemetry_on"})
+        )
+
+    capture._after_openshell_run = after
+
+    with pytest.raises(ToolRunFailed) as raised:
+        capture.generation_dispatch(_generation_request())
+
+    assert raised.value.reason == "openshell_telemetry_on"
+    assert parsed == []
+    assert capture.parsed is None
+
+
+def test_a_passed_telemetry_check_keeps_a_completed_item(tmp_path: Path) -> None:
+    _sandbox_record(tmp_path, None)
+    (tmp_path / "generation_capture" / SANDBOX_TELEMETRY).write_text(
+        json.dumps({"reason": None})
+    )
     receipt: dict[str, Any] = {"status": "completed"}
 
     status = fresh.finish_package(
