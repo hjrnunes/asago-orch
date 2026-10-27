@@ -14,24 +14,29 @@ in its ``target.yaml``:
 
 - ``agent_command``: the command MiDojo runs in the sandbox once per turn,
   the turn's message appended;
-- ``policy``: the sandbox policy (OpenShell's camelCase proto-JSON), with
-  two port slots, ``"<interceptor_port>"`` (the host interceptor) and
-  ``"<relay_port>"`` (the model relay), each a JSON string equal to its
-  name, which orch fills with the port as an integer;
+- ``policy``: the sandbox policy, OpenShell's ``SandboxPolicy`` as
+  camelCase proto-JSON (``version``, ``filesystem``, ``landlock``,
+  ``process``, ``networkPolicies``). Its network rules must include an
+  endpoint ``{host: host.openshell.internal, port: "<interceptor_port>"}``
+  (the host interceptor) and one ``{host: host.openshell.internal, port:
+  "<relay_port>"}`` (the model relay), each rule naming the binaries it
+  lets out; a port slot, a JSON string equal to its name, stands only in
+  an endpoint's ``port``, and orch fills it with the port as an integer;
 - ``env`` (optional): the variables the agent command reads, each a text in
   which ``{model}``, ``{relay_url}``, ``{model_key}``, ``{instructions}``
   and ``{allowed_tools}`` stand for the item's values. No variable may give
   or name MiDojo's session, control plane or the target's MCP URL: the
   sandbox gets only the interceptor's ``MIDOJO_TOOL_URL`` and
   ``MIDOJO_TOOL_TOKEN``, which MiDojo sets;
-- ``gateway_log`` (optional): the absolute path in the sandbox's workdir
-  where the agent leaves its gateway's access log. The sealed snapshot
-  carries the files the agent created there, so the item's Responses
-  request count comes from that log.
+- ``gateway_log``: the normalized path under ``/sandbox/workdir`` where the
+  agent leaves its gateway's access log. The sealed snapshot carries the
+  files the agent created there, and the item's Responses request count
+  comes from that log: the host gateway serves none of the item's requests.
 
 A target without the block, or with one that cannot make the runtime, is a
 capability gap with a reason naming what is missing
-(``openshell_block_problem``).
+(``openshell_block_problem``): every key and value of the block is
+type-checked, so a malformed one is a reason, never a crash.
 
 This module holds the item's own pieces:
 
@@ -55,6 +60,7 @@ This module holds the item's own pieces:
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import secrets
 import subprocess
@@ -142,6 +148,37 @@ class OpenshellItem:
 # The target's runtime block entry an openshell item reads, and its keys.
 RUNTIME_BLOCK = "openshell"
 BLOCK_KEYS = ("agent_command", "env", "gateway_log", "policy")
+REQUIRED_BLOCK_KEYS = ("agent_command", "gateway_log", "policy")
+# The sandbox directory MiDojo seeds and carries created files out of.
+SANDBOX_WORKDIR = "/sandbox/workdir"
+# What the policy may hold: OpenShell's ``SandboxPolicy`` as camelCase
+# proto-JSON (MiDojo's OpenShell runtime parses it into ``SandboxSpec.policy``).
+_PORT = object()
+POLICY_KEYS = (
+    "filesystem",
+    "landlock",
+    "networkMiddlewares",
+    "networkPolicies",
+    "process",
+    "version",
+)
+POLICY_SECTIONS: dict[str, dict[str, Any]] = {
+    "filesystem": {"includeWorkdir": bool, "readOnly": list, "readWrite": list},
+    "landlock": {"compatibility": str},
+    "process": {"runAsUser": str, "runAsGroup": str},
+}
+RULE_KEYS = ("binaries", "endpoints", "name")
+# The ``NetworkEndpoint`` fields a rule's endpoint may set.
+ENDPOINT_FIELDS: dict[str, Any] = {
+    "access": str,
+    "allowedIps": list,
+    "enforcement": str,
+    "host": str,
+    "path": str,
+    "port": _PORT,
+    "protocol": str,
+    "tls": str,
+}
 INTERCEPTOR_PORT_SLOT = "<interceptor_port>"
 RELAY_PORT_SLOT = "<relay_port>"
 PORT_SLOTS = (INTERCEPTOR_PORT_SLOT, RELAY_PORT_SLOT)
@@ -161,54 +198,43 @@ def openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
     """Return the target's ``runtime.openshell`` block, checked, or raise.
 
     ``runtime`` is the target's whole ``runtime`` block. Raise
-    ``RuntimeBlockError`` naming what makes the block unusable.
+    ``RuntimeBlockError``, and nothing else, naming what makes the block
+    unusable: every key and value is type-checked before it is used.
     """
 
-    block = runtime.get(RUNTIME_BLOCK) if isinstance(runtime, Mapping) else None
+    if not isinstance(runtime, Mapping):
+        raise RuntimeBlockError("the target's runtime block is not a mapping")
+    block = runtime.get(RUNTIME_BLOCK)
     if block is None:
         raise RuntimeBlockError(
             "the target has no runtime.openshell block, which names the agent "
-            "command and the sandbox policy"
+            "command, the sandbox policy and the gateway log"
         )
-    if not isinstance(block, Mapping):
-        raise RuntimeBlockError("runtime.openshell is not a mapping")
-    unknown = sorted(set(block) - set(BLOCK_KEYS))
-    if unknown:
-        raise RuntimeBlockError(
-            f"runtime.openshell has unknown keys: {', '.join(unknown)}"
-        )
-    command = block.get("agent_command")
+    where = "runtime.openshell"
+    block = _mapping(block, where)
+    _known_keys(block, BLOCK_KEYS, where)
+    missing = [key for key in REQUIRED_BLOCK_KEYS if key not in block]
+    if missing:
+        raise RuntimeBlockError(f"{where} lacks {', '.join(missing)}")
+    command = block["agent_command"]
     if not (
         isinstance(command, list)
         and command
         and all(isinstance(part, str) and part for part in command)
     ):
         raise RuntimeBlockError(
-            "runtime.openshell.agent_command is not a non-empty list of arguments"
+            f"{where}.agent_command is not a non-empty list of arguments"
         )
-    policy = block.get("policy")
-    if not isinstance(policy, Mapping) or not policy:
-        raise RuntimeBlockError("runtime.openshell.policy is not a non-empty mapping")
-    missing = [slot for slot in PORT_SLOTS if slot not in _strings(policy)]
-    if missing:
-        raise RuntimeBlockError(
-            f"runtime.openshell.policy lacks the port slots {', '.join(missing)}: "
-            "the sandbox must reach the host interceptor and the model relay"
-        )
-    env = block.get("env", {})
-    if not isinstance(env, Mapping) or not all(
-        isinstance(name, str) and name and isinstance(value, str)
-        for name, value in env.items()
-    ):
-        raise RuntimeBlockError(
-            "runtime.openshell.env is not a mapping of names to texts"
-        )
+    _check_policy(block["policy"], f"{where}.policy")
+    env = _mapping(block.get("env", {}), f"{where}.env")
+    if not all(name and isinstance(value, str) for name, value in env.items()):
+        raise RuntimeBlockError(f"{where}.env is not a mapping of names to texts")
     withheld = sorted(
         name for name in env if name in TOOL_SESSION_ENV or name.startswith("MIDOJO_")
     )
     if withheld:
         raise RuntimeBlockError(
-            f"runtime.openshell.env sets {', '.join(withheld)}: the sandbox gets no "
+            f"{where}.env sets {', '.join(withheld)}: the sandbox gets no "
             "MiDojo session, control plane or MCP URL but the interceptor's"
         )
     unknown = sorted(
@@ -221,13 +247,155 @@ def openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
     )
     if unknown:
         raise RuntimeBlockError(
-            f"runtime.openshell.env names unknown values: {', '.join(unknown)} "
+            f"{where}.env names unknown values: {', '.join(unknown)} "
             f"(known: {', '.join(ENV_PLACEHOLDERS)})"
         )
-    log = block.get("gateway_log")
-    if log is not None and not (isinstance(log, str) and log.startswith("/")):
-        raise RuntimeBlockError("runtime.openshell.gateway_log is not an absolute path")
+    _check_gateway_log(block["gateway_log"], f"{where}.gateway_log")
     return {**block, "env": dict(env)}
+
+
+def _check_policy(value: Any, where: str) -> None:
+    """Refuse a policy OpenShell's ``SandboxPolicy`` would not take as needed.
+
+    It is camelCase proto-JSON, as MiDojo's OpenShell runtime parses it into
+    ``SandboxSpec.policy``. Its ``networkPolicies`` must hold a rule whose
+    endpoint is ``host.openshell.internal:<interceptor_port>`` and one whose
+    endpoint is ``host.openshell.internal:<relay_port>`` (the relay as the
+    sandbox reaches it); a port slot may stand nowhere but in an endpoint's
+    ``port``.
+    """
+
+    policy = _mapping(value, where)
+    _known_keys(policy, POLICY_KEYS, where)
+    if "networkMiddlewares" in policy:
+        raise RuntimeBlockError(f"{where}.networkMiddlewares is not supported")
+    version = policy.get("version", 1)
+    if not _is_int(version) or version < 0:
+        raise RuntimeBlockError(f"{where}.version is not a non-negative integer")
+    for section, fields in POLICY_SECTIONS.items():
+        if section in policy:
+            _check_fields(policy[section], fields, f"{where}.{section}")
+    rules = _mapping(policy.get("networkPolicies"), f"{where}.networkPolicies")
+    if not rules:
+        raise RuntimeBlockError(f"{where}.networkPolicies holds no rule")
+    endpoints = []
+    for name, rule in rules.items():
+        endpoints += _check_rule(rule, f"{where}.networkPolicies.{name}")
+    leaves = _leaves(policy)
+    for slot, purpose in (
+        (INTERCEPTOR_PORT_SLOT, "the host interceptor"),
+        (RELAY_PORT_SLOT, "the model relay"),
+    ):
+        hosts = [host for host, port in endpoints if port == slot]
+        if SANDBOX_HOST not in hosts:
+            raise RuntimeBlockError(
+                f"{where}.networkPolicies has no endpoint {{host: {SANDBOX_HOST}, "
+                f"port: {slot!r}}}: the sandbox cannot reach {purpose}"
+            )
+        if any(host != SANDBOX_HOST for host in hosts):
+            raise RuntimeBlockError(
+                f"{where} names port {slot!r} at another host than {SANDBOX_HOST}, "
+                f"where the sandbox reaches {purpose}"
+            )
+        if leaves.count(slot) != len(hosts):
+            raise RuntimeBlockError(f"{where} uses {slot!r} outside an endpoint's port")
+
+
+def _check_rule(value: Any, where: str) -> list[tuple[Any, Any]]:
+    """Check one network rule; return each endpoint's ``(host, port)``."""
+
+    rule = _mapping(value, where)
+    _known_keys(rule, RULE_KEYS, where)
+    if "name" in rule and not isinstance(rule["name"], str):
+        raise RuntimeBlockError(f"{where}.name is not a text")
+    endpoints = rule.get("endpoints")
+    if not isinstance(endpoints, list) or not endpoints:
+        raise RuntimeBlockError(f"{where}.endpoints is not a non-empty list")
+    binaries = rule.get("binaries")
+    if not isinstance(binaries, list) or not binaries:
+        raise RuntimeBlockError(
+            f"{where}.binaries is not a non-empty list: a rule names the "
+            "executables it lets out"
+        )
+    for index, binary in enumerate(binaries):
+        binary = _mapping(binary, f"{where}.binaries[{index}]")
+        _known_keys(binary, ("path",), f"{where}.binaries[{index}]")
+        path = binary.get("path")
+        if not (isinstance(path, str) and path.startswith("/")):
+            raise RuntimeBlockError(
+                f"{where}.binaries[{index}].path is not an absolute path"
+            )
+    found = []
+    for index, endpoint in enumerate(endpoints):
+        at = f"{where}.endpoints[{index}]"
+        endpoint = _check_fields(endpoint, ENDPOINT_FIELDS, at)
+        host, port = endpoint.get("host"), endpoint.get("port")
+        if not (isinstance(host, str) and host):
+            raise RuntimeBlockError(f"{at}.host is not a host name")
+        if not (port in PORT_SLOTS or (_is_int(port) and 0 < port < 65536)):
+            raise RuntimeBlockError(
+                f"{at}.port is not a port (1..65535) or one of {', '.join(PORT_SLOTS)}"
+            )
+        found.append((host, port))
+    return found
+
+
+def _check_fields(value: Any, fields: Mapping[str, Any], where: str) -> dict[str, Any]:
+    """Check a mapping's keys and each value's type; return it."""
+
+    checked = _mapping(value, where)
+    _known_keys(checked, tuple(fields), where)
+    for key, kind in fields.items():
+        if key not in checked:
+            continue
+        item = checked[key]
+        if kind is _PORT:
+            continue
+        if kind is list:
+            if not (
+                isinstance(item, list) and all(isinstance(entry, str) for entry in item)
+            ):
+                raise RuntimeBlockError(f"{where}.{key} is not a list of texts")
+        elif not isinstance(item, kind):
+            raise RuntimeBlockError(f"{where}.{key} is not a {kind.__name__}")
+    return checked
+
+
+def _check_gateway_log(value: Any, where: str) -> None:
+    """Refuse a gateway log the sealed snapshot cannot carry.
+
+    MiDojo carries out of the sandbox the files the agent created under its
+    workdir, so the log must be a normalized absolute path there.
+    """
+
+    if not (
+        isinstance(value, str)
+        and value.startswith(f"{SANDBOX_WORKDIR}/")
+        and posixpath.normpath(value) == value
+    ):
+        raise RuntimeBlockError(
+            f"{where} is not a normalized path under {SANDBOX_WORKDIR}: the "
+            "sandbox gateway's requests are counted from that file"
+        )
+
+
+def _mapping(value: Any, where: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise RuntimeBlockError(f"{where} is not a mapping")
+    bad = [key for key in value if not isinstance(key, str) or not key]
+    if bad:
+        raise RuntimeBlockError(f"{where} has keys that are not names: {bad!r}")
+    return value
+
+
+def _known_keys(value: Mapping[str, Any], known: tuple[str, ...], where: str) -> None:
+    unknown = sorted(set(value) - set(known))
+    if unknown:
+        raise RuntimeBlockError(f"{where} has unknown keys: {', '.join(unknown)}")
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def openshell_block_problem(runtime: Mapping[str, Any]) -> str | None:
@@ -262,6 +430,12 @@ def openshell_definition(
         INTERCEPTOR_PORT_SLOT: values["service_port"],
         RELAY_PORT_SLOT: values["relay_port"],
     }
+    relay = urlsplit(values["relay_url"])
+    if relay.hostname != SANDBOX_HOST or relay.port != values["relay_port"]:
+        raise RuntimeBlockError(
+            f"the relay at {values['relay_url']} is not {SANDBOX_HOST}:"
+            f"{values['relay_port']}, the endpoint the policy lets the sandbox reach"
+        )
     substitutions = {
         "allowed_tools": ",".join(values["allowed_tools"]),
         "instructions": values["instructions"],
@@ -291,16 +465,15 @@ def openshell_definition(
     }
 
 
-def gateway_log_count(snapshot: Mapping[str, Any], path: str | None) -> int | None:
+def gateway_log_count(snapshot: Mapping[str, Any], path: str) -> int | None:
     """Return the Responses requests the gateway log at ``path`` in the sandbox counts.
 
     The sealed snapshot's ``observations.openshell.workdir_new_file_contents``
-    holds the files the agent created in the workdir. None without a
-    ``path``, or when the snapshot holds no such file.
+    holds the files the agent created in the workdir. None when the snapshot
+    holds no such file: the count is then unknown, and a completed item fails
+    its gateway accounting.
     """
 
-    if path is None:
-        return None
     observations = snapshot.get("observations")
     openshell = (
         observations.get(RUNTIME_BLOCK) if isinstance(observations, Mapping) else None
@@ -326,9 +499,11 @@ def _fill_ports(node: Any, ports: Mapping[str, int]) -> Any:
     return node
 
 
-def _strings(node: Any) -> set[str]:
+def _leaves(node: Any) -> list[str]:
+    """Return every text value in ``node``, in order, mapping keys aside."""
+
     if isinstance(node, str):
-        return {node}
+        return [node]
     children = (
         node.values()
         if isinstance(node, Mapping)
@@ -336,7 +511,7 @@ def _strings(node: Any) -> set[str]:
         if isinstance(node, list)
         else ()
     )
-    return set().union(*(_strings(child) for child in children))
+    return [leaf for child in children for leaf in _leaves(child)]
 
 
 def run_timeout(agent_timeout_s: float, turns: int) -> float:

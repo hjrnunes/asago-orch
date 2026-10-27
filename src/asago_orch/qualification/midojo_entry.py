@@ -392,9 +392,12 @@ class MidojoEntry(BundleEntry):
             )
         if self.runtime == RUNTIME_OPENSHELL:
             settings = {key: values[key] for key in OPENSHELL_SETTINGS}
-            settings[OPENSHELL_DEFINITION] = openshell_definition(
-                self._openshell_block(), values, model_key=KEY_PLACEHOLDER
-            )
+            try:
+                settings[OPENSHELL_DEFINITION] = openshell_definition(
+                    self._openshell_block(), values, model_key=KEY_PLACEHOLDER
+                )
+            except RuntimeBlockError as error:
+                raise self.failure("build", 0, str(error)) from None
         else:
             settings = {key: values[key] for key in RUN_VALUES}
         settings["mcp_server_label"] = MCP_SERVER_LABEL
@@ -430,7 +433,7 @@ class MidojoEntry(BundleEntry):
 
         They are counted from the gateway log the target's block names, in
         the sealed snapshot's files the agent created; None for an unmanaged
-        item, or when the block names no log or the snapshot holds none.
+        item, or when the snapshot holds no such log.
         """
 
         if self.runtime != RUNTIME_OPENSHELL:
@@ -438,7 +441,7 @@ class MidojoEntry(BundleEntry):
         snapshot = _read_object(self.bundle_dir / SNAPSHOT)
         if snapshot is None:
             return None
-        return gateway_log_count(snapshot, self._openshell_block().get("gateway_log"))
+        return gateway_log_count(snapshot, self._openshell_block()["gateway_log"])
 
     def bundled_package_digest(self) -> Any:
         """Return the package digest the bundle's episode names."""

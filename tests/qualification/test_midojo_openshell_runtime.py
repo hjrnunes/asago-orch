@@ -13,9 +13,11 @@ target, or a model.
 from __future__ import annotations
 
 import asyncio
+import copy
 import dataclasses
 import importlib.util
 import json
+import random
 import subprocess
 import sys
 import types
@@ -48,6 +50,7 @@ from asago_orch.qualification.midojo_entry import (
 from asago_orch.qualification.midojo_openshell import (
     INTERCEPTOR_BIND_HOST,
     gateway_log_count,
+    midojo_run_id,
     openshell_block,
     openshell_block_problem,
     openshell_definition,
@@ -165,53 +168,276 @@ def _without(key: str) -> dict[str, Any]:
     return {name: value for name, value in OPENSHELL_BLOCK.items() if name != key}
 
 
+def _with(**changes: Any) -> dict[str, Any]:
+    return {"openshell": {**OPENSHELL_BLOCK, **changes}}
+
+
+def _policy(**rules: Any) -> dict[str, Any]:
+    """Return the block's policy with its network rules replaced by ``rules``."""
+
+    return {**OPENSHELL_BLOCK["policy"], "networkPolicies": rules}
+
+
+def _rule(host: str, port: Any, **changes: Any) -> dict[str, Any]:
+    return {
+        "endpoints": [{"host": host, "port": port}],
+        "binaries": [{"path": "/opt/app-root/.venv/bin/python-ogx"}],
+        **changes,
+    }
+
+
+TOOLS_RULE = _rule("host.openshell.internal", "<interceptor_port>")
+RELAY_RULE = _rule("host.openshell.internal", "<relay_port>")
+
+
 @pytest.mark.parametrize(
     ("runtime", "reason"),
     [
         ({}, "the target has no runtime.openshell block"),
+        ("openshell", "the target's runtime block is not a mapping"),
         ({"openshell": "sandbox"}, "runtime.openshell is not a mapping"),
-        ({"openshell": _without("agent_command")}, "agent_command is not a non-empty"),
+        ({"openshell": _without("agent_command")}, "lacks agent_command"),
+        (_with(agent_command=[]), "agent_command is not a non-empty"),
+        (_with(agent_command="true"), "agent_command is not a non-empty"),
+        ({"openshell": _without("policy")}, "lacks policy"),
         (
-            {"openshell": {**OPENSHELL_BLOCK, "agent_command": []}},
-            "agent_command is not a non-empty",
-        ),
-        ({"openshell": _without("policy")}, "policy is not a non-empty mapping"),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "policy": {"version": 1}}},
-            "lacks the port slots <interceptor_port>, <relay_port>",
-        ),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "env": {"MIDOJO_URL": "x"}}},
+            _with(env={"MIDOJO_URL": "x"}),
             "env sets MIDOJO_URL: the sandbox gets no MiDojo session",
         ),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "env": {"UPSTREAM_MCP_URL": "x"}}},
-            "env sets UPSTREAM_MCP_URL",
-        ),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "env": {"KEY": "{api_key}"}}},
-            "env names unknown values: api_key",
-        ),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "env": ["AGENT_MODEL"]}},
-            "env is not a mapping of names to texts",
-        ),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "gateway_log": "ogx.log"}},
-            "gateway_log is not an absolute path",
-        ),
-        (
-            {"openshell": {**OPENSHELL_BLOCK, "image": "asago:1"}},
-            "unknown keys: image",
-        ),
+        (_with(env={"UPSTREAM_MCP_URL": "x"}), "env sets UPSTREAM_MCP_URL"),
+        (_with(env={"KEY": "{api_key}"}), "env names unknown values: api_key"),
+        (_with(env=["AGENT_MODEL"]), "runtime.openshell.env is not a mapping"),
+        (_with(env={"KEY": 1}), "env is not a mapping of names to texts"),
+        (_with(image="asago:1"), "unknown keys: image"),
     ],
 )
 def test_a_block_that_cannot_make_the_runtime_is_refused_with_its_reason(
-    runtime: dict[str, Any], reason: str
+    runtime: Any, reason: str
 ) -> None:
+    _assert_refused(runtime, reason)
+
+
+@pytest.mark.parametrize(
+    ("runtime", "reason"),
+    [
+        ({"openshell": {123: "x"}}, "runtime.openshell has keys that are not names"),
+        (
+            {"openshell": {**OPENSHELL_BLOCK, None: "x"}},
+            "runtime.openshell has keys that are not names",
+        ),
+        (_with(env={1: "x"}), "runtime.openshell.env has keys that are not names"),
+        (_with(policy={7: {}}), "runtime.openshell.policy has keys that are not"),
+        (
+            _with(policy=_policy(**{"": TOOLS_RULE})),
+            "networkPolicies has keys that are not names",
+        ),
+        (_with(policy=["networkPolicies"]), "runtime.openshell.policy is not a map"),
+        (_with(gateway_log=7), "gateway_log is not a normalized path"),
+        (_with(agent_command=[1]), "agent_command is not a non-empty"),
+    ],
+)
+def test_a_malformed_key_or_value_is_a_reason_not_a_crash(
+    runtime: Any, reason: str
+) -> None:
+    _assert_refused(runtime, reason)
+
+
+def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
+    """Seeded mutations of a usable block: each passes or names its problem."""
+
+    rng = random.Random(20261027)
+    junk = [None, 0, -1, 70000, True, 1.5, "", "x", "<relay_port>", [], {}, [1]]
+    junk += [{1: 2}, {"a": None}, {None: 1}, "<interceptor_port>", ["x"]]
+
+    def mutate(node: Any) -> None:
+        if isinstance(node, dict) and node:
+            key = rng.choice(list(node))
+            roll = rng.random()
+            if roll < 0.2:
+                node[rng.choice([1, None, True, "", "zz", key])] = rng.choice(junk)
+            elif roll < 0.6:
+                node[key] = rng.choice(junk)
+            else:
+                mutate(node[key])
+        elif isinstance(node, list) and node:
+            index = rng.randrange(len(node))
+            if rng.random() < 0.5:
+                node[index] = rng.choice(junk)
+            else:
+                mutate(node[index])
+
+    refused = 0
+    for _ in range(5000):
+        block = copy.deepcopy(OPENSHELL_BLOCK)
+        for _ in range(rng.randint(1, 3)):
+            mutate(block)
+        # Anything but a RuntimeBlockError would propagate and fail the test.
+        problem = openshell_block_problem({"openshell": block})
+        gap = runtime_gap("openshell", _target({"openshell": block}))
+        assert (gap is None) == (problem is None)
+        refused += problem is not None
+    assert refused > 1000
+
+
+@pytest.mark.parametrize(
+    ("policy", "reason"),
+    [
+        # The slots are present, but in no network rule.
+        (
+            {"garbage": ["<interceptor_port>", "<relay_port>"]},
+            "policy has unknown keys: garbage",
+        ),
+        ({"version": 1}, "networkPolicies is not a mapping"),
+        (_policy(), "networkPolicies holds no rule"),
+        (
+            _policy(relay=RELAY_RULE),
+            "no endpoint {host: host.openshell.internal, port: '<interceptor_port>'}"
+            ": the sandbox cannot reach the host interceptor",
+        ),
+        (
+            _policy(tools=TOOLS_RULE),
+            "port: '<relay_port>'}: the sandbox cannot reach the model relay",
+        ),
+        # The interceptor's slot at a host that is not the sandbox's name for
+        # the host.
+        (
+            _policy(
+                tools=_rule("127.0.0.1", "<interceptor_port>"),
+                relay=RELAY_RULE,
+            ),
+            "no endpoint {host: host.openshell.internal, port: '<interceptor_port>'}",
+        ),
+        (
+            _policy(
+                tools=TOOLS_RULE,
+                other=_rule("example.com", "<interceptor_port>"),
+                relay=RELAY_RULE,
+            ),
+            "names port '<interceptor_port>' at another host",
+        ),
+        (
+            _policy(
+                tools=TOOLS_RULE,
+                relay=_rule(
+                    "host.openshell.internal",
+                    "<relay_port>",
+                    binaries=[{"path": "<relay_port>"}],
+                ),
+            ),
+            "binaries[0].path is not an absolute path",
+        ),
+        (
+            _policy(tools=TOOLS_RULE, relay={**RELAY_RULE, "name": ["<relay_port>"]}),
+            "relay.name is not a text",
+        ),
+        (
+            {
+                **_policy(tools=TOOLS_RULE, relay=RELAY_RULE),
+                "filesystem": {"readOnly": ["<relay_port>"]},
+            },
+            "uses '<relay_port>' outside an endpoint's port",
+        ),
+        (
+            _policy(tools={**TOOLS_RULE, "binaries": []}, relay=RELAY_RULE),
+            "tools.binaries is not a non-empty list",
+        ),
+        (
+            _policy(tools={**TOOLS_RULE, "endpoints": []}, relay=RELAY_RULE),
+            "tools.endpoints is not a non-empty list",
+        ),
+        (
+            _policy(tools=TOOLS_RULE, relay=_rule("host.openshell.internal", "80x")),
+            "endpoints[0].port is not a port",
+        ),
+        (
+            _policy(tools=TOOLS_RULE, relay=_rule("host.openshell.internal", 0)),
+            "endpoints[0].port is not a port",
+        ),
+        (
+            _policy(
+                tools=TOOLS_RULE,
+                relay=RELAY_RULE,
+                extra={**_rule("example.com", 443), "rules": []},
+            ),
+            "extra has unknown keys: rules",
+        ),
+        (
+            _policy(
+                tools={
+                    **TOOLS_RULE,
+                    "endpoints": [
+                        {"host": "host.openshell.internal", "port": 1, "tls": 1}
+                    ],
+                },
+                relay=RELAY_RULE,
+            ),
+            "endpoints[0].tls is not a str",
+        ),
+        (
+            {**_policy(tools=TOOLS_RULE, relay=RELAY_RULE), "version": "1"},
+            "policy.version is not a non-negative integer",
+        ),
+        (
+            {**_policy(tools=TOOLS_RULE, relay=RELAY_RULE), "process": {"uid": "1"}},
+            "policy.process has unknown keys: uid",
+        ),
+        (
+            {
+                **_policy(tools=TOOLS_RULE, relay=RELAY_RULE),
+                "process": {"runAsUser": 1500},
+            },
+            "policy.process.runAsUser is not a str",
+        ),
+        (
+            {**_policy(tools=TOOLS_RULE, relay=RELAY_RULE), "networkMiddlewares": {}},
+            "networkMiddlewares is not supported",
+        ),
+    ],
+)
+def test_an_unusable_policy_is_refused_with_its_reason(
+    policy: Any, reason: str
+) -> None:
+    _assert_refused(_with(policy=policy, agent_command=["true"]), reason)
+
+
+def test_a_policy_with_both_rules_in_one_rule_is_usable() -> None:
+    rule = _rule("host.openshell.internal", "<interceptor_port>")
+    rule["endpoints"].append(
+        {"host": "host.openshell.internal", "port": "<relay_port>"}
+    )
+
+    assert openshell_block_problem(_with(policy=_policy(agent=rule))) is None
+
+
+@pytest.mark.parametrize(
+    ("runtime", "reason"),
+    [
+        (
+            {"openshell": _without("gateway_log")},
+            "runtime.openshell lacks gateway_log",
+        ),
+        (_with(gateway_log=None), "gateway_log is not a normalized path"),
+        (
+            _with(gateway_log="ogx.log"),
+            "is not a normalized path under /sandbox/workdir",
+        ),
+        (_with(gateway_log="/var/log/ogx.log"), "under /sandbox/workdir"),
+        (_with(gateway_log="/sandbox/workdir/../ogx.log"), "not a normalized path"),
+        (_with(gateway_log="/sandbox/workdir/"), "not a normalized path"),
+    ],
+)
+def test_a_block_without_a_usable_gateway_log_is_a_gap(
+    runtime: Any, reason: str
+) -> None:
+    """Without the log the sandbox gateway's count is unknown, so no item runs."""
+
+    _assert_refused(runtime, reason)
+
+
+def _assert_refused(runtime: Any, reason: str) -> None:
     problem = openshell_block_problem(runtime)
 
-    assert problem is not None and reason in problem
+    assert problem is not None and reason in problem, problem
     gap = runtime_gap("openshell", _target(runtime))
     assert gap is not None
     assert gap.startswith("MiDojo runs an openshell item from the OpenShell runtime")
@@ -339,6 +565,20 @@ def test_an_openshell_build_refuses_a_target_config_without_a_block(
     assert failed.value.step == "build"
 
 
+def test_a_relay_the_policy_does_not_name_fails_the_build(tmp_path: Path) -> None:
+    entry = openshell_entry(tmp_path)
+
+    with pytest.raises(
+        AdapterFailed, match="is not host.openshell.internal:41234, the endpoint"
+    ) as failed:
+        entry.build(
+            Path("/pkg"),
+            sandbox_item_values(relay_url="http://relay.example:41234/v1"),
+        )
+
+    assert failed.value.step == "build"
+
+
 def test_an_openshell_build_refuses_a_missing_value(tmp_path: Path) -> None:
     entry = openshell_entry(tmp_path)
 
@@ -410,6 +650,8 @@ class FakeMidojo:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.sent: list[tuple[str, dict[str, str]]] = []
+        # Raised by ``start_run`` after it allocated the run's workspace.
+        self.start_error: BaseException | None = None
 
     def modules(self) -> dict[str, types.ModuleType]:
         fake = self
@@ -436,6 +678,9 @@ class FakeMidojo:
 
             def start_run(self, run_id: str, *, suite_name: str) -> str:
                 fake.calls.append(("start_run", run_id, suite_name))
+                fake.calls.append(("allocated", f"workspace of {run_id}"))
+                if fake.start_error is not None:
+                    raise fake.start_error
                 return "workspace"
 
             def end_run(self) -> None:
@@ -644,6 +889,66 @@ def test_the_runner_ends_the_run_when_a_turn_fails(
 
     assert fake_midojo.named("end_run") == [("end_run",)]
     assert "the episode ended early" in capsys.readouterr().err
+
+
+def test_a_start_that_fails_after_allocating_still_ends_the_run(
+    runner: Any, fake_midojo: FakeMidojo, tmp_path: Path
+) -> None:
+    printed: list[str] = []
+
+    def record(*parts: Any, **options: Any) -> None:
+        if options.get("file") is None:
+            line = " ".join(str(part) for part in parts)
+            printed.append(line)
+            fake_midojo.calls.append(("printed", line))
+
+    runner.print = record
+    fake_midojo.start_error = RuntimeError("the policy names no interceptor")
+
+    with pytest.raises(RuntimeError, match="names no interceptor"):
+        asyncio.run(
+            runner.run_episode(_episode(("only",)), _document(), _openshell_settings())
+        )
+
+    ((_, run_id, _),) = fake_midojo.named("start_run")
+    order = [call[0] for call in fake_midojo.calls]
+    # The ID was printed before anything was allocated, and the run ended.
+    assert order.index("printed") < order.index("start_run") < order.index("allocated")
+    assert order[-1] == "end_run"
+    assert "enter" not in order
+    # The launcher finds the ID in the run phase's stdout for its sandbox check.
+    stdout = tmp_path / "run-stdout.bin"
+    stdout.write_text("\n".join(printed) + "\n", encoding="utf-8")
+    assert midojo_run_id(tmp_path / "bundle", stdout) == run_id
+
+
+def test_a_failed_start_fails_the_runner_without_a_sealed_result(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_midojo.start_error = RuntimeError("workspace quota")
+    monkeypatch.setattr(runner, "read_episode", lambda directory: _document())
+    monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
+    monkeypatch.setattr(runner, "register_verifiers", lambda *args: None)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(_openshell_settings()), encoding="utf-8")
+
+    code = runner.main(
+        [
+            "--episode",
+            str(tmp_path),
+            "--settings",
+            str(settings),
+            "--out",
+            str(tmp_path),
+        ]
+    )
+
+    assert code == 1
+    assert fake_midojo.named("end_run") == [("end_run",)]
+    assert not (tmp_path / "snapshot.json").exists()
 
 
 def test_the_unmanaged_runner_path_is_unchanged(
