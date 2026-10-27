@@ -875,6 +875,57 @@ def test_a_projected_failed_run_takes_the_launchers_failure_reason() -> None:
     assert _errors(document) == []
 
 
+@pytest.mark.parametrize(
+    ("launcher", "reason"),
+    [
+        (
+            {"runtime_failure": "generation_failed:RuntimeError"},
+            "generation_failed:RuntimeError",
+        ),
+        ({"runtime_failure": " "}, "failed_without_reason"),
+        ({}, "failed_without_reason"),
+    ],
+)
+def test_a_failed_run_that_names_no_reason_is_given_one(
+    tmp_path: Path, launcher: dict[str, Any], reason: str
+) -> None:
+    # A receipt from before the launcher kept its failure's reason.
+    frozen = _frozen(status="failed", runtime_status="not_started", **launcher)
+
+    composed = compose(_parsed(), frozen, tmp_path, parsed_dir=tmp_path)
+    projected = project(frozen, package_id="SCN-001", tool=ToolIdentity("garak"))
+
+    for document in (composed, projected):
+        assert (document["execution_status"], document["incomplete_reason"]) == (
+            "failed",
+            reason,
+        )
+    assert _errors(projected) == []
+
+
+def test_a_run_the_adapter_failed_without_a_reason_is_given_one(
+    tmp_path: Path,
+) -> None:
+    # The launcher completed; only the adapter's parse failed the run.
+    parsed = {**_parsed(), "execution_status": "failed", "incomplete_reason": None}
+
+    document = compose(parsed, _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        "failed_without_reason",
+    )
+
+
+def test_a_completed_run_names_no_reason(tmp_path: Path) -> None:
+    document = compose(_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "completed",
+        None,
+    )
+
+
 def test_an_error_the_adapter_named_is_kept(tmp_path: Path) -> None:
     frozen = _frozen(status="failed", runtime_failure="generation_failed:Other")
 

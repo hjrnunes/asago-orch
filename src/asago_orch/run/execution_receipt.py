@@ -79,6 +79,12 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _reason(value: Any) -> str | None:
+    """Return ``value`` when it is a string with text; a blank reason is none."""
+
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
@@ -391,7 +397,8 @@ def project(
     takes the package id from its name unless ``package_id`` is given.
     ``tool`` names the tool: the receipt carries its id and takes the
     revision from ``service_revisions[tool.tool_id]``. A failed run that names
-    no incomplete reason takes the launcher's ``runtime_failure_reason``.
+    no incomplete reason takes the launcher's ``runtime_failure_reason``, else
+    its ``runtime_failure``, else ``<status>_without_reason``.
     """
 
     document = _project(frozen, package_dir, package_id=package_id, tool=tool)
@@ -509,16 +516,20 @@ def _take_launcher_reason(document: dict[str, Any], frozen: Mapping[str, Any]) -
     The launcher records why a generation failed in ``runtime_failure_reason``
     (``runtime_failure`` names only the failure's type), so a tool that exited
     non-zero while its adapter read a completed run keeps ``<tool>_exit:<code>``
-    and stays ``failed``.
+    and stays ``failed``. A launcher receipt without that reason gives its
+    ``runtime_failure`` (``generation_failed:<kind>``); a run that names none
+    at all reads ``<status>_without_reason``, so a receipt that did not
+    complete always says why.
     """
 
-    reason = _text(frozen.get("runtime_failure_reason"))
-    if (
-        document["execution_status"] not in (None, "completed")
-        and document["incomplete_reason"] is None
-        and reason is not None
-    ):
-        document["incomplete_reason"] = reason
+    status = document["execution_status"]
+    if status in (None, "completed") or _reason(document["incomplete_reason"]):
+        return
+    document["incomplete_reason"] = (
+        _reason(frozen.get("runtime_failure_reason"))
+        or _reason(frozen.get("runtime_failure"))
+        or f"{status}_without_reason"
+    )
 
 
 def compose(
@@ -538,7 +549,8 @@ def compose(
     adapter failed (a MiDojo call orch's MCP proxy recorded differently reads
     ``proxy_calls_mismatch``) takes the adapter's status and reason, and so does a run
     the launcher failed without naming a reason. A failed run that still names
-    no reason takes the launcher's ``runtime_failure_reason``. A failed attempt
+    no reason takes the launcher's ``runtime_failure_reason``, else its
+    ``runtime_failure``, else ``<status>_without_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
     the launcher's runtime failure. A tool that ran an episode adds its
     ``episode`` block as parsed. A reason the adapter names for evidence it
