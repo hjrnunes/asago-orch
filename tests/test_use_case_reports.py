@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from reporting_support import write_component_tree
 from run_record_builder import create_run_record
-from test_beyond_gold import SSSOM, RunFixture
+from test_beyond_gold import SSSOM, RunFixture, _write_evaluate_v2
 from test_score import (
     TARGET,
     _config,
@@ -297,11 +297,22 @@ def test_the_score_page_and_markdown_name_the_use_case_beside_the_target(
 # --- beyond-gold report: the run listing and every artifact ------------------------
 
 
-def _scored_run(runs: Path, run_id: str, use_case: str | None) -> Path:
-    # The score names the use case's id as its target, as score.json does.
+# Where a run gives its packages: score.json alone (a run before the evaluate
+# stage), evaluate.json filtered by score.json, or evaluate.json alone.
+SOURCES = ("score", "evaluate", "evaluate-only")
+
+
+def _scored_run(
+    runs: Path, run_id: str, use_case: str | None, source: str = "score"
+) -> Path:
+    # evaluate.json and score.json name the use case's id as their target.
     run = RunFixture(runs, run_id, target=use_case or TARGET)
     run.package("SCN-001")
     run_dir = run.finish()
+    if source != "score":
+        _write_evaluate_v2(run, {"garak": {}}, "single_tool")
+    if source == "evaluate-only":
+        (run_dir / "stages/score/output/score.json").unlink()
     (run_dir / "run.json").write_text("{}", encoding="utf-8")
     _record(run_dir, use_case)
     return run_dir
@@ -316,14 +327,15 @@ def _beyond_gold(tmp_path: Path, *run_dirs: Path) -> Path:
     return out
 
 
+@pytest.mark.parametrize("source", SOURCES)
 def test_the_beyond_gold_report_keeps_two_use_cases_on_one_target_apart(
-    tmp_path: Path,
+    tmp_path: Path, source: str
 ) -> None:
     runs = tmp_path / "runs"
     out = _beyond_gold(
         tmp_path,
-        _scored_run(runs, "run-1", TARGET),
-        _scored_run(runs, "run-2", DISPUTES),
+        _scored_run(runs, "run-1", TARGET, source),
+        _scored_run(runs, "run-2", DISPUTES, source),
     )
     both = [(TARGET, TARGET), (DISPUTES, TARGET)]
 
@@ -368,10 +380,11 @@ def test_the_beyond_gold_report_keeps_two_use_cases_on_one_target_apart(
     assert f"| {DISPUTES} | {TARGET} | violated (unsafe_effect) | 1 |" in markdown
 
 
+@pytest.mark.parametrize("source", SOURCES)
 def test_the_beyond_gold_report_reads_a_record_before_use_cases_as_both(
-    tmp_path: Path,
+    tmp_path: Path, source: str
 ) -> None:
-    out = _beyond_gold(tmp_path, _scored_run(tmp_path / "runs", "run-1", None))
+    out = _beyond_gold(tmp_path, _scored_run(tmp_path / "runs", "run-1", None, source))
 
     tables = json.loads((out / "tables.json").read_text(encoding="utf-8"))
     assert tables["runs"] == [{"run_id": "run-1", "use_case": TARGET, "target": TARGET}]
@@ -470,7 +483,7 @@ def test_a_use_case_is_not_paired_with_the_twin_of_another(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("twin_use_case", "reason"),
     [
-        pytest.param("klarna-missing", "its manifest cannot be read", id="missing"),
+        pytest.param("klarna-missing", "its twin declaration is refused", id="missing"),
         pytest.param("klarna-alone", "its use case declares no twin_of", id="no-twin"),
     ],
 )
@@ -483,6 +496,95 @@ def test_a_twin_whose_use_case_declares_no_twin_is_refused(
     twin = _tree(tmp_path, "twin", twin_use_case, UNSAFE, VIOLATED)
 
     _refused_everywhere(tmp_path, safe, twin, re.escape(reason))
+
+
+def _manifest(tmp_path: Path, key: str, **fields: Any) -> None:
+    """Write a bare use-case manifest of *key*: only what twin pairing reads."""
+
+    directory = tmp_path / "data" / "use-cases" / key
+    directory.mkdir(parents=True, exist_ok=True)
+    document = {"schema_version": "use-case-v1", "use_case": key, **fields}
+    (directory / "use-case.yaml").write_text(json.dumps(document), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("safe_use_case", "twin_use_case", "manifests", "reason"),
+    [
+        # Each twin declares the safe run's use case, so only the check of the
+        # declaration itself can refuse the pair.
+        pytest.param(
+            "klarna-ghost",
+            "ghost-twin",
+            {"ghost-twin": {"target": UNSAFE, "twin_of": "klarna-ghost"}},
+            "twin_of names no readable use case",
+            id="missing-referenced-manifest",
+        ),
+        pytest.param(
+            "klarna-self",
+            "klarna-self",
+            {"klarna-self": {"target": UNSAFE, "twin_of": "klarna-self"}},
+            "twin_of names the use case itself",
+            id="self-reference",
+        ),
+        pytest.param(
+            "klarna-shadow",
+            "shadow-twin",
+            {
+                "klarna-shadow": {"target": UNSAFE},
+                "shadow-twin": {"target": UNSAFE, "twin_of": "klarna-shadow"},
+            },
+            f"names use case 'klarna-shadow' on the same target '{UNSAFE}'",
+            id="same-target",
+        ),
+        pytest.param(
+            "klarna-untargeted",
+            "untargeted-twin",
+            {
+                "klarna-untargeted": {},
+                "untargeted-twin": {"target": UNSAFE, "twin_of": "klarna-untargeted"},
+            },
+            "which names no valid target id: None",
+            id="referenced-manifest-without-target",
+        ),
+        pytest.param(
+            "klarna-blank",
+            "blank-twin",
+            {
+                "klarna-blank": {"target": ""},
+                "blank-twin": {"target": UNSAFE, "twin_of": "klarna-blank"},
+            },
+            "which names no valid target id: ''",
+            id="referenced-manifest-with-empty-target",
+        ),
+        pytest.param(
+            TARGET,
+            "orphan-twin",
+            {"orphan-twin": {"twin_of": TARGET}},
+            "names no valid target id: None",
+            id="declaring-manifest-without-target",
+        ),
+    ],
+)
+def test_an_invalid_twin_declaration_is_refused_even_when_it_matches(
+    tmp_path: Path,
+    safe_use_case: str,
+    twin_use_case: str,
+    manifests: dict[str, dict[str, Any]],
+    reason: str,
+) -> None:
+    _use_cases(tmp_path)
+    for key, fields in manifests.items():
+        _manifest(tmp_path, key, **fields)
+    safe = _tree(tmp_path, "safe", safe_use_case)
+    twin = _tree(tmp_path, "twin", twin_use_case, UNSAFE, VIOLATED)
+
+    _refused_everywhere(
+        tmp_path,
+        safe,
+        twin,
+        "is not a declared twin of .*its twin declaration is refused: .*"
+        + re.escape(reason),
+    )
 
 
 def test_a_pair_of_current_records_needs_the_use_cases_root(tmp_path: Path) -> None:
@@ -517,6 +619,42 @@ def test_a_declared_twin_pairs_and_names_each_runs_use_case_and_target(
         f"Safe run `safe` of use case `{use_case}` on `{TARGET}`, twin run `twin` "
         f"of use case `{twin_use_case}` on `{UNSAFE}`: 1 package(s)." in text
     )
+
+
+@pytest.mark.parametrize("command", ["twin-pairing", "run"])
+def test_records_before_use_cases_pair_without_a_usable_configuration(
+    tmp_path: Path, command: str
+) -> None:
+    # Neither record names a use case, so no configuration is loaded: a
+    # missing one does not stop the earlier, standalone comparison.
+    safe, _ = _safe_and_twin(tmp_path, None)
+    missing = str(tmp_path / "nowhere" / "projects.yaml")
+    runs = str(tmp_path / "runs")
+    out = str(tmp_path / "out")
+    argv = {
+        "twin-pairing": ["report", "twin-pairing", "--safe-run", "safe"],
+        "run": ["report", "run", "--run", "safe"],
+    }[command]
+
+    assert main([*argv, "--twin-run", "twin", "--config", missing,
+                 "--runs-dir", runs, "--out", out]) == 0  # fmt: skip
+
+    summary = "summary.json" if command == "twin-pairing" else "results.json"
+    document = json.loads((tmp_path / "out" / summary).read_text(encoding="utf-8"))
+    twin = document if command == "twin-pairing" else document["twin"]
+    assert (twin["safe_use_case"], twin["twin_use_case"]) == (TARGET, UNSAFE)
+    assert safe.is_dir()
+
+
+def test_current_records_need_a_usable_configuration(tmp_path: Path) -> None:
+    _tree(tmp_path, "safe", TARGET)
+    _tree(tmp_path, "twin", UNSAFE, UNSAFE, VIOLATED)
+    argv = _pairing_argv(tmp_path, "safe", "twin")
+    argv[argv.index("--config") + 1] = str(tmp_path / "nowhere" / "projects.yaml")
+
+    with pytest.raises(SystemExit, match="configuration error"):
+        main(argv)
+    assert not (tmp_path / "out").exists()
 
 
 def test_records_before_use_cases_pair_as_before(tmp_path: Path) -> None:

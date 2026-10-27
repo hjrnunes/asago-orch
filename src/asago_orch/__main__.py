@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from asago_orch import doctor
@@ -1132,15 +1132,24 @@ def _report_run_inputs(
         ), None
     if not run_dir.is_dir():
         raise SystemExit(f"error: run not found: {args.run}")
-    use_case_root = None if twin_dir is None else _load(args).use_case_root
     results = build_report_results(
-        run_dir, twin_run=twin_dir, use_case_root=use_case_root
+        run_dir, twin_run=twin_dir, use_case_root=_use_case_root(args)
     )
     return ReportInputs.from_run(run_dir, results=out / RESULTS_FILENAME), results
 
 
+def _use_case_root(args: argparse.Namespace) -> Callable[[], Path]:
+    """Return a function that loads the configuration and gives its use-cases root.
+
+    Pairing calls it only for a record that names a use case, so a pair of
+    records from before use cases needs no configuration.
+    """
+
+    return lambda: _load(args).use_case_root
+
+
 def _report_twin_pairing(args: argparse.Namespace) -> int:
-    use_case_root = _load(args).use_case_root
+    use_case_root = _use_case_root(args)
     try:
         summary = write_twin_pairing(
             _coverage_run_dir(args.runs_dir, args.safe_run),

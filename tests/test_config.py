@@ -935,17 +935,18 @@ def test_a_target_manifest_that_is_not_yaml_names_the_file_and_problem(
     )
 
 
-def _other_use_case(tmp_path: Path, key: str, target: str) -> None:
-    """Write the manifest of another use case: only what twin_of reads."""
+def _other_use_case(tmp_path: Path, key: str, target: Any) -> None:
+    """Write the manifest of another use case: only what twin_of reads.
+
+    A *target* of None writes no ``target`` key.
+    """
 
     directory = tmp_path / "use-cases" / key
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "use-case.yaml").write_text(
-        yaml.safe_dump(
-            {"schema_version": "use-case-v1", "use_case": key, "target": target}
-        ),
-        encoding="utf-8",
-    )
+    document = {"schema_version": "use-case-v1", "use_case": key}
+    if target is not None:
+        document["target"] = target
+    (directory / "use-case.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
 
 
 def test_a_use_case_declares_the_use_case_it_is_the_twin_of(tmp_path: Path) -> None:
@@ -969,12 +970,24 @@ def test_a_use_case_declares_the_use_case_it_is_the_twin_of(tmp_path: Path) -> N
             "twin_of names use case 'demo-other' on the same target 'demo'",
             id="same-target",
         ),
+        pytest.param(
+            "demo-untargeted",
+            "names use case 'demo-untargeted', which names no valid target id: None",
+            id="no-target",
+        ),
+        pytest.param(
+            "demo-empty",
+            "names use case 'demo-empty', which names no valid target id: ''",
+            id="empty-target",
+        ),
     ],
 )
 def test_a_twin_of_that_is_not_another_use_case_on_another_target_is_refused(
     tmp_path: Path, twin_of: Any, message: str
 ) -> None:
     _other_use_case(tmp_path, "demo-other", "demo")
+    _other_use_case(tmp_path, "demo-untargeted", None)
+    _other_use_case(tmp_path, "demo-empty", "")
 
     with pytest.raises(ConfigError, match=re.escape(message)) as error:
         _load_use_case(tmp_path, _use_case_document(twin_of=twin_of))

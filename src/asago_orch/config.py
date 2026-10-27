@@ -745,7 +745,7 @@ class UseCase:
         target_key = entry["target"]
         if not isinstance(target_key, str) or not target_key:
             raise ConfigError(f"{label}.target must name a target id")
-        twin_of = _twin_of(entry, root, target_key, label, manifest)
+        twin_of = _checked_twin_of(entry, root, label, manifest)
         raw_inputs = _as_mapping(entry.get("inputs"), f"{label}.inputs")
         _check_input_keys(raw_inputs, USE_CASE_INPUT_KEYS, label, manifest)
         # An input may be shared with other use cases, under either root; both
@@ -1394,23 +1394,29 @@ def read_use_case_manifest(root: Path, key: str) -> dict[str, Any]:
 
 
 def declared_twin_of(root: Path, key: str) -> str | None:
-    """Return the ``twin_of`` the manifest of use case *key* declares, or None.
+    """Return the use case the manifest of use case *key* declares it twins, or None.
 
-    Raise :class:`ConfigError` when the manifest is missing or invalid.
+    The declaration is checked as the loader checks it
+    (:func:`_checked_twin_of`). Raise :class:`ConfigError` when either
+    manifest is missing or invalid, or the declaration is refused.
     """
 
-    twin_of = read_use_case_manifest(root, key).get("twin_of")
-    return twin_of if isinstance(twin_of, str) and twin_of else None
+    _check_id(key, "use case")
+    manifest = (root / key).resolve() / "use-case.yaml"
+    entry = read_use_case_manifest(root, key)
+    return _checked_twin_of(entry, root, f"use case '{key}'", manifest)
 
 
-def _twin_of(
-    entry: Mapping[str, Any], root: Path, target_key: str, label: str, manifest: Path
+def _checked_twin_of(
+    entry: Mapping[str, Any], root: Path, label: str, manifest: Path
 ) -> str | None:
     """Return the use case *entry* declares itself the twin of, checked.
 
-    The named use case must exist under *root*, be another use case, and name
-    another target: a twin runs the same use case's tests on a different
-    target.
+    The one check of a ``twin_of`` declaration, for the loader and for twin
+    pairing alike: the named use case's manifest must exist under *root* and
+    be another use case's, and both manifests must name valid, non-empty,
+    different target ids, since a twin runs the same use case's tests on
+    another target. None when *entry* declares no twin.
     """
 
     if "twin_of" not in entry:
@@ -1421,15 +1427,26 @@ def _twin_of(
         raise ConfigError(f"{where} must name a use case id")
     if twin_of == entry.get("use_case"):
         raise ConfigError(f"{where} names the use case itself")
+    own = _manifest_target(entry, f"{label} ({manifest})")
     try:
         other = read_use_case_manifest(root, twin_of)
     except ConfigError as exc:
         raise ConfigError(f"{where} names no readable use case: {exc}") from exc
-    if other.get("target") == target_key:
+    theirs = _manifest_target(other, f"{where} names use case '{twin_of}', which")
+    if theirs == own:
         raise ConfigError(
-            f"{where} names use case '{twin_of}' on the same target '{target_key}'"
+            f"{where} names use case '{twin_of}' on the same target '{own}'"
         )
     return twin_of
+
+
+def _manifest_target(entry: Mapping[str, Any], where: str) -> str:
+    """Return the target id a use-case manifest names, refusing a missing one."""
+
+    target = entry.get("target")
+    if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", target):
+        raise ConfigError(f"{where} names no valid target id: {target!r}")
+    return target
 
 
 def _check_id(key: str, kind: str) -> None:
