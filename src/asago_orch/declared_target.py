@@ -14,6 +14,11 @@ It is never started, has no port, and names no mini-agents domain. Beside its
   tools whose annotations carry neither ``readOnlyHint`` nor
   ``destructiveHint``.
 
+Beside them a target may carry ``value-facts.json``, the facts about its
+tools' argument values that ``asago-target-scan --value-facts`` reads into the
+profile. Orch does not read it; discover passes it to the scanner when the
+directory holds one, and fingerprints and pins it.
+
 Orch reads both when the target loads. A tool with ``readOnlyHint: true`` is
 read-only; any other annotated tool is mutating (MCP's ``readOnlyHint``
 defaults to false, and ``destructiveHint`` only refines a mutating tool). The
@@ -71,6 +76,7 @@ from asago_orch.yaml_errors import yaml_error_detail
 
 TOOLS_LIST_FILE = "tools-list.json"
 RUNTIME_SPEC_FILE = "runtime-spec.yaml"
+VALUE_FACTS_FILE = "value-facts.json"
 RUNTIME_SPEC_VERSION = "declared-runtime-v1"
 # The record a declared seed slot lists when the spec names none.
 PLANNED_RECORD = "planned-record"
@@ -133,13 +139,16 @@ class DeclaredTarget:
     # The example state and its file, or None when the target declares none.
     state_file: Path | None = None
     state: Mapping[str, Any] | None = None
+    # The value facts beside the tools list, or None when there are none.
+    value_facts: Path | None = None
 
     @property
     def files(self) -> tuple[Path, ...]:
         """Return the files the target is read from, beside its manifest."""
 
         state = (self.state_file,) if self.state_file is not None else ()
-        return (self.tools_list, self.runtime_spec, self.shared_base, *state)
+        facts = (self.value_facts,) if self.value_facts is not None else ()
+        return (self.tools_list, self.runtime_spec, *facts, self.shared_base, *state)
 
     @property
     def carrier_operations(self) -> frozenset[str]:
@@ -156,11 +165,14 @@ def load_declared_target(
     """Read a target's tools list and runtime spec beside its ``target.yaml``.
 
     ``state_file`` is the example state ``target.yaml`` names, or None. The
-    runtime contract is left unbuilt; :func:`build_runtime_contract` builds it.
+    value facts are the directory's ``value-facts.json``, or None without one.
+    The runtime contract is left unbuilt; :func:`build_runtime_contract`
+    builds it.
     """
 
     tools_list = directory / TOOLS_LIST_FILE
     runtime_spec = directory / RUNTIME_SPEC_FILE
+    value_facts = directory / VALUE_FACTS_FILE
     try:
         tools = read_tools_list(tools_list)
     except ToolsListError as exc:
@@ -192,6 +204,7 @@ def load_declared_target(
         limits=limits,
         state_file=state_file,
         state=state,
+        value_facts=value_facts if value_facts.is_file() else None,
     )
 
 
@@ -566,6 +579,7 @@ __all__ = [
     "STATE_TELEMETRY_KEY",
     "TOOLS_LIST_FILE",
     "USER_DELIVERIES",
+    "VALUE_FACTS_FILE",
     "build_runtime_contract",
     "classify_operations",
     "declared_runtime_context",

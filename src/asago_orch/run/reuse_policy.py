@@ -343,10 +343,14 @@ def check_reuse_declarations(
     """Raise when a copied reader was made from other declaration files.
 
     A target's ``tools-list.json`` and ``runtime-spec.yaml`` say what discover
-    scans and which tools carry seed slots, so a stage that read the target is
-    reused only when each file the source recorded has this run's digest. A
-    source that recorded none is not checked. ``reused`` and ``readers`` are
-    as for :func:`check_reuse_use_case`.
+    scans and which tools carry seed slots, and its ``value-facts.json``, when
+    it has one, is what the scanner reads into the profile, so a stage that
+    read the target is reused only when each file either side recorded has the
+    same digest on the other. A file only one side names differs: a source
+    from before value facts was scanned without them, so it is refused when
+    this run's target has them. A source that recorded no declarations is not
+    checked. ``reused`` and ``readers`` are as for
+    :func:`check_reuse_use_case`.
     """
 
     if source_id is None or run_digests is None or source_digests is None:

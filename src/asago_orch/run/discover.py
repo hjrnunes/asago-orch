@@ -13,6 +13,10 @@ contract orch built from the target's runtime spec. It captures nothing: when
 the target declares example state, discover writes that state as
 ``runtime-context.json`` (``runtime-context-v1``, no reads, paired with the
 published profile's digest), and otherwise writes none.
+
+When the target's declarations directory holds ``value-facts.json``, either
+kind's scanner command adds ``--value-facts`` with it: the run's pinned copy
+(``asago_orch.run.inputs``), or the checkout file in a plan or a dry run.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from asago_orch.config import (
 from asago_orch.declared_target import declared_runtime_context
 from asago_orch.qualification import orch_root
 from asago_orch.run.carrier_marking import mark_carriers
+from asago_orch.run.inputs import copied_sources
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
 from asago_orch.run.record import RunRecord, sha256_file
@@ -191,7 +196,7 @@ class DiscoverRunner(StageDefaults):
             # A live target's declaration files describe what discover scans
             # and name the carriers it marks; they may live in the target
             # checkout, outside every recorded input.
-            inputs["declarations"] = self.use_case.target.declaration_digests()
+            inputs["declarations"] = self.use_case.target.discover_digests()
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -245,6 +250,7 @@ class DiscoverRunner(StageDefaults):
             str(options["discovery_mode"]),
             "--interpretation-batch-size",
             str(options["interpretation_batch_size"]),
+            *self._value_facts_options(target, ledger),
         )
         if target.declared is not None:
             # Nothing starts: the scanner reads the declared tools list.
@@ -286,6 +292,19 @@ class DiscoverRunner(StageDefaults):
             str(capture_output.resolve()),
         )
         return (start, verify, discover, capture, stop)
+
+    @staticmethod
+    def _value_facts_options(target: Target, ledger: RunRecord) -> tuple[str, ...]:
+        """Return the scanner's ``--value-facts`` option, or none without facts.
+
+        The scanner reads the run's copy when the run pinned one.
+        """
+
+        facts = target.declaration.value_facts
+        if facts is None:
+            return ()
+        read = copied_sources(ledger).get(facts.resolve(), facts)
+        return ("--value-facts", str(read))
 
     def plan_commands(
         self,

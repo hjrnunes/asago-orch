@@ -316,12 +316,22 @@ the loader refuses an unknown repository, a path that leaves the checkout, and
 a missing directory, naming the repository's `path_env`. The mini-agents
 targets name `repository: target` and
 `src/mini_agents/declarations/<domain>/safe`, so the files are the target
-checkout's own and orch keeps no copy. Discover's fingerprint inputs carry
-`declarations` (each file's sha256 by name), `run.json`'s target record
-carries `declarations` (`repository` and `files`, each with `sha256` and
-`size`), and `run` refuses to reuse a stage that read the target from a source
-whose recorded declaration files differ (`check_reuse_declarations`; a record
-from before the key is read from the copies its `target.files` lists).
+checkout's own and orch keeps no copy. The directory may also hold
+`value-facts.json` (`declared_target.VALUE_FACTS_FILE`), facts about the tools'
+argument values that orch does not read: discover passes it to the scanner as
+`--value-facts`, on a live and a declared target alike, and a target without
+it scans, fingerprints and records as before (`Target.discover_files` are the
+two files plus this one when present; `Target.declaration_files`, which the
+MiDojo compile stages, stay the two). Discover's fingerprint inputs carry
+`declarations` (each file's sha256 by name; a declared target's
+`declared_files` list it by path), `run.json`'s target record carries
+`declarations` (`repository` and `files`, each with `sha256` and `size`), and
+`run` refuses to reuse a stage that read the target from a source whose
+recorded declaration files differ (`check_reuse_declarations`; a file one side
+names and the other does not differs, so a record from before value facts is
+refused once the target has them, since its discover scanned without them,
+and kept while the target has none; a record from before the key is read from
+the copies its `target.files` lists).
 `asago-orch doctor` fails when an operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
@@ -507,7 +517,15 @@ repository pins record), `{input:<stage>}`, `{output_dir}`, `{item}` and
 contract (discover's output), `{gold}` (score's, which fingerprints it), and a
 reference that names no existing path, which the stage resolves and reports
 as before. In-process stages read their files through settings, not
-placeholders. `plan` and a dry run pin nothing and print the checkout paths.
+placeholders, with one exception: a run whose stages include discover copies
+the target's `value-facts.json`, when it has one, to
+`inputs/declarations/value-facts.json`, lists it under
+`declarations/value-facts.json` with `stages: [discover]`, refuses it when its
+digest differs from the one `target.declarations.files` recorded, and
+discover's scanner reads the copy, which is checked when discover ends like
+any other. The tools list and runtime spec are not copied: discover reads the
+runtime spec when the configuration loads, and only a declared scan reads the
+tools list. `plan` and a dry run pin nothing and print the checkout paths.
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds
