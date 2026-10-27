@@ -32,6 +32,14 @@ from asago_orch.run.handoff import (
     ReuseCheck,
     no_skip,
 )
+from asago_orch.run.inputs import (
+    INPUT_CHANGED,
+    changed_inputs,
+    copied_sources,
+    pin_run_inputs,
+    pinned_copies,
+    stage_copies,
+)
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import launch, prepend_interpreter_bin
 from asago_orch.run.profiles import (
@@ -398,6 +406,34 @@ def _skipped_item(item: Path, skip: ItemSkip) -> tuple[dict[str, Any], str]:
     return record, f"{item.stem}: skipped {skip.label}\n"
 
 
+def _target_bundle_record(
+    use_case: UseCase, path: Path, copy: Path | None
+) -> dict[str, Any]:
+    """Return a stage's record of one use-case or target file it reads.
+
+    ``path`` names the file in the checkout; a file the run pinned by copy is
+    digested from the copy, which is what the stage reads, and the record
+    adds where that lies.
+    """
+
+    read = copy if copy is not None else path
+    try:
+        digest, size = sha256_file(read), read.stat().st_size
+    except OSError as exc:
+        raise RunRecordError(f"cannot read input {read}: {exc}") from exc
+    record: dict[str, Any] = {
+        "kind": "target_bundle",
+        "use_case": use_case.key,
+        "target": use_case.target.key,
+        "path": str(path),
+        "sha256": digest,
+        "size": size,
+    }
+    if copy is not None:
+        record["copy"] = str(copy)
+    return record
+
+
 def _missing_pair_stems(stage: Stage, matched: Sequence[Path]) -> list[str]:
     assert stage.foreach is not None
     pair_suffix = stage.foreach.pair_suffix
@@ -587,6 +623,29 @@ class RunRunner:
             raise RunRecordError(
                 f"--from {from_stage} requires --reuse to supply earlier outputs"
             )
+        if not self.dry_run and self.ledger.persist:
+            # Before the first stage, so no checkout change can reach a stage.
+            try:
+                pin_run_inputs(
+                    self.config,
+                    self.ledger,
+                    stages,
+                    use_case=self.use_case,
+                    extra_argv=self.extra_argv,
+                )
+            except Exception as exc:  # noqa: BLE001 - the run must end recorded
+                error = (
+                    exc
+                    if isinstance(exc, ConfigError | RunRecordError)
+                    else RunRecordError(
+                        f"cannot pin inputs: {type(exc).__name__}: {exc}"
+                    )
+                )
+                self.ledger.notes.append(f"inputs not pinned: {error}")
+                self.ledger.finish("failed")
+                if error is exc:
+                    raise
+                raise error from exc
         try:
             return self._execute_range(stages, from_stage, reuse, stop_on_failure)
         except StageInterrupted:
@@ -976,6 +1035,7 @@ class RunRunner:
         started = time.monotonic()
         started_at = time.time()
         attempt = self._attempt_stage(stage, argv, inputs, log_path)
+        self._check_pinned_inputs(stage, attempt, log_path)
         duration = max(0.0, time.monotonic() - started)
         digest = output_digest(output_dir)
         status = attempt.status()
@@ -1061,6 +1121,44 @@ class RunRunner:
             failure = failure_from_exception(exc)
             self._apply_result(attempt, StageResult(failure=failure), log_path)
         return attempt
+
+    def _check_pinned_inputs(
+        self, stage: Stage, attempt: _StageAttempt, log_path: Path
+    ) -> None:
+        """Fail an attempt when a pinned input it names changed while it ran.
+
+        A failure the stage reached on its own is kept under ``stage_failure``.
+        """
+
+        try:
+            changed = changed_inputs(self.ledger, stage.id)
+        except Exception as exc:  # noqa: BLE001 - the stage must end recorded
+            changed = [{"reference": None, "error": f"{type(exc).__name__}: {exc}"}]
+        if not changed:
+            return
+        detail = f"stage '{stage.id}' inputs changed while it ran: " + ", ".join(
+            f"{item['reference']} ({item.get('path') or item['error']})"
+            for item in changed
+        )
+        with log_path.open("a", encoding="utf-8") as log:
+            log.write(detail + "\n")
+        failure = self._failure(INPUT_CHANGED, detail, log_path)
+        failure["changed_inputs"] = changed
+        if attempt.failure is not None:
+            failure["stage_failure"] = attempt.failure
+        attempt.failure = failure
+        attempt.failure_signature = {
+            "kind": INPUT_CHANGED,
+            "changed_inputs": [
+                {
+                    "reference": item["reference"],
+                    "recorded_sha256": item.get("recorded_sha256"),
+                    "current_sha256": item.get("current_sha256"),
+                    "resolved": item.get("resolved"),
+                }
+                for item in changed
+            ],
+        }
 
     def _run_in_process(self, stage: Stage) -> StageResult:
         stage_runner = self.in_process.get(stage.id)
@@ -1434,15 +1532,9 @@ class RunRunner:
             target_files = self.use_case.files_for(
                 target_keys, runtime_context=bool(stage.live_target_args)
             )
+            copies = copied_sources(self.ledger)
             records.extend(
-                {
-                    "kind": "target_bundle",
-                    "use_case": self.use_case.key,
-                    "target": self.use_case.target.key,
-                    "path": str(path),
-                    "sha256": sha256_file(path),
-                    "size": path.stat().st_size,
-                }
+                _target_bundle_record(self.use_case, path, copies.get(path.resolve()))
                 for path in target_files
             )
         return records
@@ -1463,12 +1555,14 @@ class RunRunner:
                 return planned
             if stage.id == "discover":
                 raise ConfigError("discover stage runner cannot resolve its commands")
+        pinned = pinned_copies(self.ledger)
         argv = list(
             stage.resolve_argv(
                 self.config,
                 self.ledger.stage_output_dir(stage.id),
                 input_dirs,
                 self.use_case,
+                pinned=pinned,
             )
         )
         for value in self.extra_argv.get(stage.id, ()):
@@ -1479,6 +1573,7 @@ class RunRunner:
                     output_dir=self.ledger.stage_output_dir(stage.id),
                     input_dirs=input_dirs,
                     use_case=self.use_case,
+                    pinned=pinned,
                 )
             )
         return tuple(argv)
@@ -1603,7 +1698,11 @@ class RunRunner:
         if stage.foreach is None or not stage.foreach.finalize:
             return None
         argv = stage.resolve_finalize_argv(
-            self.config, output_dir, input_dirs, self.use_case
+            self.config,
+            output_dir,
+            input_dirs,
+            self.use_case,
+            pinned=pinned_copies(self.ledger),
         )
         self._check_gold_argv(stage, argv)
         log_path = self.ledger.stage_dir(stage.id) / FINALIZE_LOG
@@ -1697,6 +1796,7 @@ class RunRunner:
     ) -> tuple[dict[str, Any], bool]:
         """Run one foreach item; return its record and whether it failed."""
 
+        pinned = pinned_copies(self.ledger)
         item_argv = list(
             stage.resolve_argv(
                 self.config,
@@ -1704,6 +1804,7 @@ class RunRunner:
                 input_dirs,
                 self.use_case,
                 item=item,
+                pinned=pinned,
             )
         )
         for value in self.extra_argv.get(stage.id, ()):
@@ -1715,6 +1816,7 @@ class RunRunner:
                     input_dirs=input_dirs,
                     use_case=self.use_case,
                     item=item,
+                    pinned=pinned,
                 )
             )
         item_id = item.stem
@@ -1867,12 +1969,22 @@ class RunRunner:
         supplied: tuple[Path, ...] = ()
         if self.use_case is not None:
             target_keys = stage.target_keys(self.extra_argv.get(stage.id, ()))
+            # A stage reads the run's copy of a pinned file, so that is scanned.
+            copies = copied_sources(self.ledger)
             bundle_candidates.extend(
-                self.use_case.files_for(
+                copies.get(path.resolve(), path)
+                for path in self.use_case.files_for(
                     target_keys, runtime_context=bool(stage.live_target_args)
                 )
             )
             supplied = self.use_case.used_files()
+        # Checkout files the run copied are scanned too: the copy carries no
+        # trace of where its bytes came from.
+        bundle_candidates.extend(
+            path
+            for path in stage_copies(self.ledger, stage.id)
+            if path not in bundle_candidates
+        )
         stage_candidates: list[Path] = []
         for directory in input_dirs.values():
             if directory.is_dir():

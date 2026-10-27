@@ -17,6 +17,7 @@ from asago_orch.config import (
     Target,
     TargetBundle,
     UseCase,
+    check_file_reference,
     load_config,
 )
 from asago_orch.pins import capture_pins, sha256_file
@@ -204,6 +205,7 @@ def parse_stage_args(
             raise ConfigError(
                 f"unknown stage {stage_id!r} in --stage-arg; known: {known}"
             )
+        check_file_reference(argument, f"--stage-arg {stage_id}")
         grouped.setdefault(stage_id, []).append(argument)
     return grouped
 
