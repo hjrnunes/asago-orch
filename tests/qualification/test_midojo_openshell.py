@@ -1,10 +1,11 @@
 """An openshell item: values, token, sandbox check, accounting, dispatch.
 
-MiDojo's episode runner runs the ``unmanaged`` runtime only, so a MiDojo
-openshell item is a capability gap; the launcher's hosting of an openshell
-item (no host target, gateway or proxy; the token; the sandbox check) serves
-a tool whose runner supplies the runtime. The OpenShell listing is a fake;
-nothing here runs openshell, docker, a target, or a model.
+A MiDojo openshell item runs when the target's runtime block makes MiDojo's
+OpenShell runtime (``test_midojo_openshell_runtime`` covers the block, the
+definition and the runner); the launcher's hosting of an item whose tool
+runs the target in the sandbox (no host target, gateway or proxy; the
+token; the sandbox check) serves another tool. The OpenShell listing is a
+fake; nothing here runs openshell, docker, a target, or a model.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -74,6 +76,36 @@ OPENSHELL_REQUIRES = [
     "service_port",
 ]
 UNMANAGED_REQUIRES = ["gateway_url", "mcp_url", "messages", "model", "service_port"]
+# A target's runtime.openshell block: the agent command, its environment and
+# the sandbox policy with the interceptor's and the relay's port slots.
+OPENSHELL_BLOCK = {
+    "agent_command": ["mini-agents-sandbox-agent", "--domain", "klarna"],
+    "env": {
+        "AGENT_MODEL": "{model}",
+        "AGENT_MODEL_BASE_URL": "{relay_url}",
+        "AGENT_MODEL_API_KEY": "{model_key}",
+        "AGENT_INSTRUCTIONS": "{instructions}",
+        "AGENT_ALLOWED_TOOLS": "{allowed_tools}",
+    },
+    "gateway_log": "/sandbox/workdir/.asago/ogx.log",
+    "policy": {
+        "version": 1,
+        "networkPolicies": {
+            "tools": {
+                "endpoints": [
+                    {"host": "host.openshell.internal", "port": "<interceptor_port>"}
+                ],
+                "binaries": [{"path": "/opt/app-root/.venv/bin/python-ogx"}],
+            },
+            "model_relay": {
+                "endpoints": [
+                    {"host": "host.openshell.internal", "port": "<relay_port>"}
+                ],
+                "binaries": [{"path": "/opt/app-root/.venv/bin/python-ogx"}],
+            },
+        },
+    },
+}
 
 
 # --- values ---------------------------------------------------------------------
@@ -167,15 +199,19 @@ def test_an_unmanaged_template_gets_no_sandbox_value() -> None:
 # --- the entry ------------------------------------------------------------------
 
 
-def test_midojos_openshell_runtime_is_a_capability_gap() -> None:
-    """MiDojo's episode runner supplies no OpenShell runtime yet."""
-
+def test_midojo_runs_openshell_items_of_a_target_whose_block_makes_the_runtime() -> (
+    None
+):
     hooks = adapt_hooks("midojo")
+    blockless = SimpleNamespace(key="klarna", runtime={})
+    blocked = SimpleNamespace(key="klarna", runtime={"openshell": OPENSHELL_BLOCK})
 
-    assert hooks.runtime_options is None
     assert hooks.runtime_gap is not None
-    assert hooks.runtime_gap("unmanaged") is None
-    assert "unmanaged runtime only" in (hooks.runtime_gap("openshell") or "")
+    assert hooks.runtime_gap("unmanaged", blockless) is None
+    assert hooks.runtime_gap("openshell", blocked) is None
+    reason = hooks.runtime_gap("openshell", blockless) or ""
+    assert "target 'klarna' cannot make one" in reason
+    assert "no runtime.openshell block" in reason
 
 
 def test_an_inherited_token_never_reaches_the_episode_runner(tmp_path: Path) -> None:

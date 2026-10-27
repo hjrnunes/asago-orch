@@ -72,8 +72,10 @@ and `runtime-spec.yaml` into `stages/adapt/compile-inputs/<tool>/<SCN-ID>`,
 outside `output/`, right before the compile, and passes that `target.yaml`
 as `--target`; the fingerprint holds the three files' digests. The compile
 also takes execute's `judge_turns` (`--judge-turns`), and a tool runtime the
-tool cannot run yet (MiDojo's `openshell`) makes every package a capability
-gap without a compile. Exit 3 is a
+tool cannot run for the target (MiDojo's `openshell` for a target whose
+`runtime.openshell` block makes no OpenShell runtime) makes every package a
+capability gap without a compile; MiDojo's compile takes no runtime option,
+since orch gives the episode runner an openshell item's runtime. Exit 3 is a
 capability gap: the tool cannot express the package. The adapter prints the
 gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
 directory and records a `capability_gap` item. Any other exit, a missing

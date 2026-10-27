@@ -1,15 +1,19 @@
-"""The launcher runs an openshell item without a host target, gateway or proxy.
+"""The launcher's hosting of an openshell item.
 
-MiDojo's episode runner runs the ``unmanaged`` runtime only, so the launcher
-refuses a MiDojo openshell item as a capability gap. The hosting itself is
-for a tool whose runner supplies the runtime: the tests that run it give
-MiDojo the hooks of such a tool (``fake_midojo.allow_openshell``). The live
-dispatch, the tool's phases, and the OpenShell listing are fakes; no test
-runs OpenShell, docker, a target, or a model.
+A MiDojo openshell item sandboxes the agent alone: the launcher refuses it
+as a capability gap when the target's runtime block cannot make MiDojo's
+OpenShell runtime, and otherwise starts the target, the gateway and the MCP
+proxy on the host as for an unmanaged item. An item whose tool runs the
+target itself in the sandbox starts none of them: the tests that run that
+hosting give MiDojo the hooks of such a tool
+(``fake_midojo.allow_openshell``). The live dispatch, the tool's phases, and
+the OpenShell listing are fakes; no test runs OpenShell, docker, a target,
+or a model.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +34,7 @@ from test_midojo_openshell import (
 from test_run_fresh_package_live import _arguments, _argv
 
 from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification import tool_entry
 from asago_orch.qualification.boundary.gateway_accounting import (
     ServedCount,
     write_gateway_accounting,
@@ -66,13 +71,41 @@ def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
     allow_openshell(monkeypatch)
 
 
-def test_a_midojo_openshell_item_is_a_capability_gap() -> None:
-    args = SimpleNamespace(**OPENSHELL_FLAGS)
+def test_a_midojo_item_of_a_target_without_a_runtime_block_is_a_capability_gap() -> (
+    None
+):
+    # The configured klarna target names no runtime.openshell block.
+    args = SimpleNamespace(**OPENSHELL_FLAGS, target="klarna", config=None)
 
-    with pytest.raises(fresh.CapabilityGap, match="unmanaged runtime only") as gap:
+    with pytest.raises(
+        fresh.CapabilityGap, match="'klarna' cannot make one: the target has no"
+    ) as gap:
         fresh._openshell_item(args, _request())
 
     assert str(gap.value).startswith("capability_gap:")
+
+
+def test_a_midojo_item_of_a_target_with_a_runtime_block_hosts_the_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    targets: list[Any] = []
+    monkeypatch.setattr(
+        fresh, "configured_target", lambda target, config: targets.append(target)
+    )
+    monkeypatch.setitem(
+        tool_entry._ADAPT,
+        "midojo",
+        dataclasses.replace(
+            tool_entry.adapt_hooks("midojo"), runtime_gap=lambda runtime, target: None
+        ),
+    )
+    args = SimpleNamespace(**OPENSHELL_FLAGS, target="klarna", config=None)
+
+    item = fresh._openshell_item(args, _request())
+
+    assert targets == ["klarna"]
+    assert item is not None and item.hosts_target is True
+    assert (item.gateway, item.image_id) == ("lab", IMAGE_ID)
 
 
 def test_the_launcher_records_a_midojo_openshell_item_as_a_capability_gap(
@@ -85,7 +118,7 @@ def test_the_launcher_records_a_midojo_openshell_item_as_a_capability_gap(
     preflight = json.loads((run_dir / "preflight.json").read_text())
     assert preflight["status"] == "rejected"
     assert preflight["rejection"]["kind"] == "capability_gap"
-    assert "unmanaged runtime only" in preflight["rejection"]["reason"]
+    assert "no runtime.openshell block" in preflight["rejection"]["reason"]
 
 
 def test_an_unmanaged_item_has_no_openshell_settings() -> None:
@@ -244,6 +277,37 @@ def test_an_openshell_item_starts_the_relay_and_judge_but_no_target_gateway_or_p
     for path in run_dir.rglob("*"):
         if path.is_file():
             assert token not in path.read_text(errors="replace"), path
+
+
+def test_a_midojo_openshell_item_keeps_the_host_target_gateway_and_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_entry: None
+) -> None:
+    """MiDojo's interceptor forwards to the host proxy; the agent is sandboxed."""
+
+    monkeypatch.setitem(
+        tool_entry._ADAPT,
+        "midojo",
+        dataclasses.replace(
+            tool_entry.adapt_hooks("midojo"), runtime_gap=lambda runtime, target: None
+        ),
+    )
+    spy = _Spy(monkeypatch)
+
+    run_dir, captured = _launch_openshell(tmp_path, monkeypatch)
+
+    (boundary,) = spy.boundary
+    assert boundary["target_url"] is not None
+    (capture,) = spy.capture
+    assert capture["openshell"].hosts_target is True
+    (call,) = captured
+    assert "services" not in call
+    assert call["tool_places_seed"] is True
+    # Both host ports were probed, as for an unmanaged item.
+    assert len(call["port_probes"]) == 2
+    # The count is the sandbox gateway's, not the idle host gateway's.
+    assert spy.served is not None
+    controls = json.loads((run_dir / "launcher-controls.json").read_text())
+    assert controls["tool_runtime"] == "openshell"
 
 
 def test_an_unmanaged_item_keeps_the_target_gateway_and_proxy(
