@@ -135,6 +135,19 @@ def _setting(
     return default
 
 
+def _item_timeout(settings: Mapping[str, Any], stage: str, default: float) -> float:
+    """Return a stage's positive ``item_timeout_s`` setting, or ``default``."""
+
+    timeout = _setting(settings, ("item_timeout_s",), default)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise ConfigError(f"{stage} item_timeout_s must be a positive number")
+    return float(timeout)
+
+
 def _parse_stage_options(values: Sequence[str]) -> dict[str, str]:
     """Parse the supported ``--stage-arg discover=...`` overrides."""
 
