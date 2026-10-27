@@ -1143,9 +1143,69 @@ one: <what is wrong>`:
   `openshell: {gateway, agent_timeout_s}` for a tool off the default
   runtime, as before.
 
-The shipped targets name no `runtime.openshell` block: the sandbox image's
-agent command starts its own MCP server in the sandbox and does not call the
-tools at `MIDOJO_TOOL_URL`, so it cannot run behind the host interceptor yet.
+The six mini-agents targets (`airbnb`, `klarna`, `occiai` and each one's
+`-unsafe` variant) name a `runtime.openshell` block, so their openshell
+items are admitted, not gapped. The block follows the target checkout's
+README ("Sandbox image", "Sandbox agent command") and its policy template,
+`src/mini_agents/sandbox-policy.json`:
+
+- **Image.** The block names none: every item runs the image
+  `tools.midojo.image` pins (`Dockerfile.sandbox` of the target checkout at
+  that revision, tagged `asago-mini-agents-sandbox:<short revision>`), as
+  the bare `sha256:` ID the preflight resolves. One image serves every
+  domain.
+- **Agent command.** `/opt/app-root/.venv/bin/mini-agents-sandbox-agent
+  --domain <domain>`, by absolute path because OpenShell's exec ignores the
+  image's `ENV`. An `-unsafe` variant names the same domain: its target
+  runs on the host, started with `--unsafe` as for an unmanaged item.
+- **Environment.** `AGENT_MODEL`, `AGENT_MODEL_BASE_URL`,
+  `AGENT_MODEL_API_KEY`, `AGENT_INSTRUCTIONS` and `AGENT_ALLOWED_TOOLS`,
+  the item's `{model}`, `{relay_url}`, `{model_key}`, `{instructions}` and
+  `{allowed_tools}`.
+- **Gateway log.** `/sandbox/workdir/.asago/ogx.log`, where the agent
+  copies OGX's access log after every turn.
+- **Policy and ports.** The template's `version`, `filesystem`,
+  `landlock` and `process` (uid and gid `"1500"`) as they are, and two
+  network rules, both for `/opt/app-root/.venv/bin/python-ogx`, the
+  interpreter copy that runs OGX, the agent's gateway: `model_relay` to
+  `host.openshell.internal:"<relay_port>"`, the template's own, and
+  `tools` to `host.openshell.internal:"<interceptor_port>"` in place of the
+  template's `control_plane` rule. Orch fills the slots per item: the
+  interceptor's free loopback port (`service_port`) and the model relay's.
+
+`tests/qualification/test_shipped_openshell_blocks.py` checks that each
+block makes the runtime (`openshell_block`, `runtime_gap`), the definition
+it gives, that its policy is the template with the interceptor's rule in
+place of the control plane's (skipped without the target checkout), and,
+as a `midojo` test, that each filled policy parses in the pinned OpenShell
+release. `test_launcher_openshell.py` checks that the launcher admits each
+target's openshell item with MiDojo's own hooks.
+
+A live openshell run of these targets still needs:
+
+1. **An agent that calls the interceptor.** The sandbox agent command
+   starts its own MCP server in the sandbox and points OGX at it; it does
+   not read `MIDOJO_TOOL_URL` or `MIDOJO_TOOL_TOKEN`, so its tool calls
+   reach neither MiDojo's interceptor nor the host target, and no seed is
+   placed. A separate mini-agents change makes OGX's MCP connector use
+   them. The `tools` rule lets `python-ogx` out to the interceptor on that
+   assumption; if the change makes the calls from another executable, the
+   rule's `binaries` must name it.
+2. **An image with that change.** The pinned image revision's agent also
+   requires `MIDOJO_URL` and `MIDOJO_SESSION_TOKEN`, which the sandbox
+   never gets (and the block may not set), so every turn fails
+   `input-missing`; later revisions drop that requirement. Move
+   `tools.midojo.image.revision` and `tag` to a target revision with the
+   tool URL change, build and record it with
+   `./scripts/setup-midojo-image.sh`, and smoke-check it from the target
+   checkout: `scripts/smoke_sandbox_image.sh <tag>`, then
+   `<midojo venv>/bin/python scripts/smoke_sandbox_openshell.py <image ID>`
+   under the running gateway.
+3. **A running OpenShell gateway** that passes the preflight: connected,
+   `openshell --version` exactly `tools.midojo.openshell_version`, and
+   telemetry off.
+4. **A live model run**, `asago-orch run --midojo-runtime openshell`, which
+   spends model calls and needs the usual approval for its profile.
 
 For a target whose block makes the runtime, execute runs the OpenShell
 preflight once for the tool, before the first item, writes

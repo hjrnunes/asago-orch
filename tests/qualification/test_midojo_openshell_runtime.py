@@ -86,9 +86,13 @@ def sandbox_item_values(**overrides: Any) -> dict[str, Any]:
 
 
 def target_config(tmp_path: Path, block: Any = OPENSHELL_BLOCK) -> Path:
-    """Write the klarna target config with ``block`` as its runtime.openshell."""
+    """Write the klarna target config with ``block`` as its runtime.openshell.
+
+    With ``block`` None the config names no runtime block at all.
+    """
 
     document = yaml.safe_load(KLARNA_TARGET.read_text(encoding="utf-8"))
+    document.pop("runtime", None)
     if block is not None:
         document["runtime"] = {"openshell": block}
     path = tmp_path / "target" / "target.yaml"
