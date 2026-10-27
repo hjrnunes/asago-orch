@@ -67,6 +67,15 @@ unchanged: the stage resolves them, and reports them, as it did before.
 In-process stages read their files through their settings, not through
 placeholders.
 
+Discover is in-process and names no placeholder, but its scanner reads the
+target's ``value-facts.json`` when the declarations directory holds one. A
+run whose stages include discover copies that file to
+``inputs/declarations/value-facts.json`` and lists it under
+:data:`VALUE_FACTS_REFERENCE`, and discover passes the copy. Its digest is the
+one ``run.json`` records under ``target.declarations.files``. The tools list
+and runtime spec are not copied: discover reads the runtime spec when the
+configuration loads, and a live scan reads no tools list.
+
 A planned or dry run pins nothing and names the checkout paths. A run that
 reuses a saved run (``--from`` with ``--reuse``) pins the inputs of the
 stages it runs from the checkout, like any new run; it does not take the
@@ -93,6 +102,7 @@ from asago_orch.config import (
     check_file_reference,
     file_reference,
 )
+from asago_orch.declared_target import VALUE_FACTS_FILE
 from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import sha256_file
 from asago_orch.run.profiles import PROFILES_FILE_FLAGS, profiles_file_digest
@@ -106,6 +116,9 @@ PROFILES_DIGEST = "profiles_without_secrets"
 TREE_DIGEST = "tree"
 # The failure kind of a stage whose pinned input changed while it ran.
 INPUT_CHANGED = "input_changed"
+# The key, and the copy's place, of the value facts discover's scanner reads.
+VALUE_FACTS_REFERENCE = f"declarations/{VALUE_FACTS_FILE}"
+_DISCOVER = "discover"
 
 _REFERENCE = re.compile(r"\{(target|repo):([A-Za-z0-9_.-]+)\}")
 _RUNTIME_CONTRACT = "runtime_contract"
@@ -258,6 +271,11 @@ def pin_run_inputs(
                 continue
             pinned[reference] = entry
         entry["stages"] = list(dict.fromkeys((*entry.get("stages", ()), *stage_ids)))
+    if use_case is not None and any(stage.id == _DISCOVER for stage in stages):
+        entry = pinned.get(VALUE_FACTS_REFERENCE) or _pin_value_facts(ledger, use_case)
+        if entry is not None:
+            pinned[VALUE_FACTS_REFERENCE] = entry
+            entry["stages"] = list(dict.fromkeys((*entry.get("stages", ()), _DISCOVER)))
     ledger.write()
     return pinned
 
@@ -387,9 +405,34 @@ def _pin(
             return None
         if source in credentials:
             return _check_entry(passed, source, PROFILES_DIGEST)
-        return _copy(ledger, reference, kind, key, match.end(), passed, source)
+        relative = _copy_path(reference, kind, key, match.end(), source)
+        return _copy(ledger, reference, relative, passed, source)
     except OSError as exc:
         raise RunRecordError(f"cannot pin input {reference} ({passed}): {exc}") from exc
+
+
+def _pin_value_facts(ledger: RunRecord, use_case: UseCase) -> dict[str, Any] | None:
+    """Copy the value facts discover's scanner reads, or return None without any."""
+
+    facts = use_case.target.declaration.value_facts
+    if facts is None:
+        return None
+    declarations = (ledger.target or {}).get("declarations")
+    files = declarations.get("files") if isinstance(declarations, Mapping) else None
+    recorded = files.get(VALUE_FACTS_FILE) if isinstance(files, Mapping) else None
+    try:
+        return _copy(
+            ledger,
+            VALUE_FACTS_REFERENCE,
+            PurePosixPath(PINNED_INPUTS_DIRNAME, VALUE_FACTS_REFERENCE),
+            facts,
+            facts.resolve(),
+            expected=recorded.get("sha256") if isinstance(recorded, Mapping) else None,
+        )
+    except OSError as exc:
+        raise RunRecordError(
+            f"cannot pin input {VALUE_FACTS_REFERENCE} ({facts}): {exc}"
+        ) from exc
 
 
 def _check_entry(passed: Path, source: Path, digest: str) -> dict[str, Any]:
@@ -409,15 +452,18 @@ def _check_entry(passed: Path, source: Path, digest: str) -> dict[str, Any]:
 def _copy(
     ledger: RunRecord,
     reference: str,
-    kind: str,
-    key: str,
-    end: int,
+    relative: PurePosixPath,
     passed: Path,
     source: Path,
+    *,
+    expected: str | None = None,
 ) -> dict[str, Any]:
-    """Copy one file into the run directory and return its record."""
+    """Copy one file to ``relative`` in the run directory and return its record.
 
-    relative = _copy_path(reference, kind, key, end, source)
+    ``expected`` is a digest ``run.json`` recorded for the file outside
+    ``target.files`` and ``use_case.files``, or None.
+    """
+
     if any(
         entry.get("copy") == relative.as_posix()
         for entry in ledger.pinned_inputs.values()
@@ -428,6 +474,8 @@ def _copy(
     data = source.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     _check_recorded(ledger, reference, source, digest)
+    if expected is not None and expected != digest:
+        raise RunRecordError(_changed_after_record(reference, source, expected))
     destination = ledger.path / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
@@ -470,10 +518,14 @@ def _check_recorded(
         recorded = files.get(source.relative_to(Path(root)).as_posix())
         expected = recorded.get("sha256") if isinstance(recorded, Mapping) else None
         if expected is not None and expected != digest:
-            raise RunRecordError(
-                f"input {reference} ({source}) changed after the run recorded "
-                f"its digest {expected}; start a new run"
-            )
+            raise RunRecordError(_changed_after_record(reference, source, expected))
+
+
+def _changed_after_record(reference: str, source: Path, expected: str) -> str:
+    return (
+        f"input {reference} ({source}) changed after the run recorded "
+        f"its digest {expected}; start a new run"
+    )
 
 
 def _current_digest(
@@ -506,6 +558,7 @@ __all__ = [
     "PINNED_INPUTS_DIRNAME",
     "PROFILES_DIGEST",
     "TREE_DIGEST",
+    "VALUE_FACTS_REFERENCE",
     "changed_inputs",
     "copied_sources",
     "credential_files",

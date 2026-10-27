@@ -99,7 +99,9 @@ def test_the_shipped_targets_fingerprint_the_target_checkout_s_files() -> None:
     assert target.declaration_files[0].is_relative_to(
         config.repository("target").path.resolve()
     )
-    assert inputs["declarations"] == target.declaration_digests()
+    assert inputs["declarations"] == target.discover_digests()
+    facts = target.declaration_files[0].with_name("value-facts.json")
+    assert ("value-facts.json" in inputs["declarations"]) == facts.is_file()
 
 
 # --- the run record -------------------------------------------------------

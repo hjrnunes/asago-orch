@@ -1274,7 +1274,11 @@ other request is dispatched again. See [Scoring](scoring.md#reply-probes).
 Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and
 producer profile file. It invokes the producer interpreter's
-`asago-target-scan` executable between those orch module calls. After the scan,
+`asago-target-scan` executable between those orch module calls. When the
+target's declarations directory holds `value-facts.json`, the scan command
+adds `--value-facts` with the run's copy of it
+(`inputs/declarations/value-facts.json`; a plan names the checkout file), for
+`mcp` and, on a declared target, `file` alike. After the scan,
 discover reads the seed slots of the target's `runtime-spec.yaml` and marks
 each resource that a slot's carrier operation reads as
 `attacker_influence: indirect`, then
