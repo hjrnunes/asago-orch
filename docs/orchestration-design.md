@@ -471,8 +471,11 @@ as text first, so `link/../x` names the file the command opens:
   must not copy, so its digest leaves out each entry's `api_key` (the only
   credential field of the model-profile contract), in the flat shape and
   under a nested `profiles` mapping, and nothing else; a rotated key is no
-  change. It also covers a reference that names a directory, digested as a
-  tree.
+  change. Only a profile entry's field is left out, never a profile: a
+  profile named `api_key`, flat or nested, counts like any other. A scalar
+  `api_key` beside nested profiles is left out too, since the producer reads
+  `profiles` as one more flat entry, whose `api_key` is a credential. It also
+  covers a reference that names a directory, digested as a tree.
 
 A reference that reaches the gold directory, through a link or otherwise, is
 never copied: the command keeps naming it, so a non-score stage's gold check

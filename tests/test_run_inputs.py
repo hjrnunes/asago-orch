@@ -976,3 +976,65 @@ def test_an_error_in_the_stage_end_check_still_ends_the_stage_recorded(
     failure = run.stage("generate").failure
     assert failure["kind"] == INPUT_CHANGED
     assert "TypeError: unexpected check error" in failure["detail"]
+
+
+def _api_key_profile(nested: bool, **fields: str) -> dict:
+    """Return a profiles document with one profile *named* ``api_key``."""
+
+    profiles = {"api_key": {"base_url": "http://m.invalid", **fields}}
+    return {"profiles": profiles} if nested else profiles
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["flat", "nested"])
+def test_a_profile_named_api_key_is_a_profile_not_a_credential(
+    tmp_path: Path, nested: bool
+) -> None:
+    path = tmp_path / "profiles.yaml"
+
+    def digest(**fields: str) -> str:
+        path.write_text(
+            yaml.safe_dump(_api_key_profile(nested, **fields)), encoding="utf-8"
+        )
+        return profiles_file_digest(path)
+
+    original = digest(model="m1", api_key="k1")
+
+    assert digest(model="m2", api_key="k1") != original
+    # Its own credential field is still left out.
+    assert digest(model="m1", api_key="k2") == original
+
+
+def test_a_scalar_api_key_beside_nested_profiles_is_left_out(tmp_path: Path) -> None:
+    # The producer reads the ``profiles`` key as one flat entry, whose scalar
+    # ``api_key`` is a credential; the nested readers see no profile there.
+    path = tmp_path / "profiles.yaml"
+
+    def digest(key: str, model: str = "m1") -> str:
+        document = {"profiles": {"api_key": key, "gemma4-oc": {"model": model}}}
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+        return profiles_file_digest(path)
+
+    original = digest("k1")
+
+    assert digest("k2") == original
+    assert digest("k1", model="m2") != original
+
+
+def test_a_nested_api_key_profile_changed_while_a_stage_runs_fails_it(
+    tmp_path: Path,
+) -> None:
+    config, use_case, edits = _load(tmp_path)
+    profiles = tmp_path / "producer" / "config" / "model-profiles.yaml"
+    profiles.write_text(
+        yaml.safe_dump(_api_key_profile(True, model="m1")), encoding="utf-8"
+    )
+    changed = yaml.safe_dump(_api_key_profile(True, model="m2"))
+    edits.write_text(json.dumps({"A": [[str(profiles), changed]]}))
+    run = _new_run(config, use_case, tmp_path, "api-key-profile")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.failed == ("author",)
+    failure = run.stage("author").failure
+    assert failure["kind"] == INPUT_CHANGED
+    assert [item["reference"] for item in failure["changed_inputs"]] == [PROFILES]
