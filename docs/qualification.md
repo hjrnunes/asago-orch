@@ -746,8 +746,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
     gateway started with arguments matches no process and so reports
     `openshell_telemetry_unknown`.
     `check_container_env` applies the same rule, with the same three
-    outcomes, to a container's `Config.Env` from `docker inspect`, for the
-    per-sandbox check after each create.
+    outcomes, to a container's `Config.Env` from `docker inspect`, and
+    `check_sandbox_telemetry` to every container of one sandbox (`docker ps
+    --all --filter label=openshell.ai/sandbox-name=<name>`: its supervisor
+    and its workload), for the per-sandbox check after each create. No
+    container, a failed command or an environment that is not a JSON list
+    is `openshell_telemetry_unknown`. `python -I -m
+    asago_orch.openshell_preflight sandbox-telemetry <name>` runs it and
+    prints the check as JSON (exit 0 ok, 1 failed); see
+    [The openshell runtime](#the-openshell-runtime).
   - **image**: `image.json` matches the pin (`check_image_record`) and
     records a bare `sha256:<64 hex>` ID, and `docker image inspect --format
     '{{.Id}}' <tag>` prints that ID. A missing or stale record, a malformed
@@ -975,11 +982,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   declares `tool_revision_range: ">=b5b8c752"`, the merge that matches an
   injection target on the call's arguments, unless it names a
   `result_record`, which declares `">=c0bee126"`, the first MiDojo that
-  reads it; the consumer's parse takes the 13d5487 fields as optional. It keeps `>=3824922f`, which copies a placement
-  into the mirrored text block and seals each call's injection outcomes.
-  Orch shows the range in reports and evaluates none;
-  `tests/test_midojo_config.py` checks that the pinned checkout descends
-  from it.
+  reads it; the consumer's parse takes the 13d5487 fields as optional.
+  b5b8c752 descends from 3824922f, which copies a placement into the
+  mirrored text block and seals each call's injection outcomes. An openshell
+  item runs the same episode and declares no range of its own. Orch shows
+  the range in reports and evaluates none; `tests/test_midojo_config.py`
+  checks that the two ranges are the ones the consumer's
+  `episode_compile.py` names (`TOOL_REVISION_RANGE`,
+  `RESULT_RECORD_REVISION_RANGE`) and that the pinned checkout descends from
+  each.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
   episode's judge the whole conversation. Under `judge_turns: final` the
   judge grades the last turn, with the earlier messages and replies as
@@ -1033,6 +1044,10 @@ runtime:
       AGENT_MODEL_BASE_URL: "{relay_url}"
     # Where the agent leaves its gateway's access log, under the workdir.
     gateway_log: /sandbox/workdir/.asago/ogx.log
+    # Optional, default []: the blocked network calls the policy expects, as
+    # MiDojo records them (host:port, or the host alone for a refused DNS
+    # lookup). Any other blocked call fails the item.
+    expected_network_calls_blocked: []
     # OpenShell's SandboxPolicy as camelCase proto-JSON, with two port slots.
     policy:
       networkPolicies:
@@ -1049,9 +1064,12 @@ values into the definition `build` writes under `openshell` in the runner's
 settings: the gateway name, the keyword arguments of MiDojo's
 `OpenShellRuntime` (the preflight's bare image ID, the agent command, the
 policy with both slots filled with the ports as integers, the agent's
-environment and the agent timeout, no seeded files) and the interceptor's
-listener: loopback, on a free port orch reserves (`service_port`),
-advertised as `host.openshell.internal`. The sandbox reaches it, and the
+environment and the agent timeout, no seeded files), the interceptor's
+listener (loopback, on a free port orch reserves (`service_port`),
+advertised as `host.openshell.internal`) and `sandbox_check`, the command
+that checks the sandbox's telemetry (`midojo_openshell.SANDBOX_TELEMETRY_CHECK`:
+orch's interpreter, `-I -m asago_orch.openshell_preflight
+sandbox-telemetry`). The sandbox reaches it, and the
 model relay, through the OpenShell gateway; the policy allows exactly those
 two ports, and a relay URL that is not `host.openshell.internal` on the
 relay port fails the build. The agent's model key is the entry's
@@ -1060,6 +1078,8 @@ placeholder: the relay holds the real key.
 The block is checked before any item runs. `agent_command`, `policy` and
 `gateway_log` are required. `gateway_log` is a normalized path under
 `/sandbox/workdir`, where MiDojo collects the files the agent created.
+`expected_network_calls_blocked`, when given, is a list of non-empty texts;
+without it the block expects no blocked call.
 
 The policy is checked against the pinned OpenShell release's own schema,
 the one `ParseDict(policy, SandboxSpec.policy)` in MiDojo's OpenShell
@@ -1128,7 +1148,27 @@ and a failed start fails the runner), opens the episode with that runtime and th
 unmanaged item, now on the definition's fixed port, in front of orch's MCP
 recording proxy, sends each turn through MiDojo's `OpenShellAgentClient`
 (the agent command in the evaluation's sandbox, with `MIDOJO_TURN_INDEX`
-and `MIDOJO_TURN_COUNT`), seals, and ends the run. MiDojo gives the sandbox
+and `MIDOJO_TURN_COUNT`), seals, and ends the run. Once the sandbox exists
+and before its first turn, the runner runs the definition's `sandbox_check`
+with the sandbox's name appended and writes what it printed to
+`openshell-sandbox-telemetry.json` in `--out`. The sandbox passes only
+when the check exited 0 and printed a JSON object whose `reason` is null.
+A check that names a reason (a non-empty text) fails it with that reason;
+any other outcome is `openshell_telemetry_unknown`: the check could not
+run, timed out, raised, printed no object, exited non-zero without a
+reason, or gave a reason that is not a non-empty text (`""`, `false`, `0`,
+a list). A record that cannot be written fails the sandbox too. The
+refusal is decided before the record is written. A failed sandbox gets no
+turn: the runner seals, ends the run and exits 1 without a result. The
+launcher keeps the record in
+`generation_capture/openshell-sandbox-telemetry.json` and the receipt's
+`openshell_sandbox_telemetry` (null when the runner ran no check, as when
+the start failed), fails the generation with the record's reason before
+the adapter's parse (which would read only a missing snapshot), and
+`finish_package` makes that reason (`openshell_telemetry_on` or
+`openshell_telemetry_unknown`) the item's `runtime_failure` and
+`runtime_failure_reason`, so the execution receipt's `incomplete_reason`
+names it. MiDojo gives the sandbox
 only the interceptor's `MIDOJO_TOOL_URL` and `MIDOJO_TOOL_TOKEN`, and the
 block may set none of the variables that give or name MiDojo's session, its
 control plane or the target's MCP URL (`TOOL_SESSION_ENV`, any `MIDOJO_`
@@ -1233,7 +1273,14 @@ of the block's `gateway_log` in the sealed snapshot's
 (`MidojoEntry.sandbox_request_count`). A block without a `gateway_log` is a
 capability gap, so every item that runs has a count source; a snapshot that
 lacks the log leaves the count unknown, and a completed item then fails its
-gateway accounting.
+gateway accounting. A blocked network call the sealed snapshot records in
+`observations.openshell.network_calls_blocked` that the block's
+`expected_network_calls_blocked` does not name
+(`midojo_openshell.unexpected_blocked`) fails the item's receipt with
+`incomplete_reason: openshell_unexpected_blocked_egress`, checked with the
+boundary records (`MidojoEntry._records_failure`) after the proxy and
+delivery checks; the snapshot keeps the calls. The consumer's receipt
+leaves `runtime_observations` empty, so the snapshot is where they are.
 
 The interceptor's port is chosen free and released before MiDojo binds it,
 so another process may take it in between; the interceptor's start then

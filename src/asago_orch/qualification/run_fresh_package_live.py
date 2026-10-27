@@ -22,7 +22,9 @@ sandbox reaches the relay as ``host.openshell.internal``. The item's control
 token reaches the tool through the environment only, and the files the item
 captured are scrubbed of it. After the run the launcher lists the sandboxes
 left in the tool run's workspace (``openshell_sandbox_left`` fails a
-completed item), and the gateway's request count comes from the sandbox's
+completed item) and keeps the record of the telemetry check the runner ran on
+the sandbox before its first turn (a failed check names the item's failure),
+and the gateway's request count comes from the sandbox's
 gateway, not the host's: the entry's own count when it has one
 (``sandbox_request_count``), else the receipt.
 
@@ -102,6 +104,7 @@ from .midojo_openshell import (
     REDACTED_SUFFIX,
     RUN_GROUP_ALIVE,
     SANDBOX_CHECK,
+    SANDBOX_TELEMETRY,
     OpenshellItem,
     check_sandboxes,
     detach_redacted,
@@ -111,6 +114,7 @@ from .midojo_openshell import (
     run_timeout,
     sandbox_failure,
     sandbox_values,
+    telemetry_failure,
 )
 from .model_limits import (
     GENERATION_MAX_OUTPUT_TOKENS,
@@ -865,6 +869,9 @@ class _LiveRunCapture:
     openshell: OpenshellItem | None = None
     # The check of the sandboxes an openshell item left.
     sandbox_check: dict[str, Any] | None = None
+    # The telemetry check the runner ran on the item's sandbox; None when it
+    # ran none (the sandbox was never created).
+    sandbox_telemetry: dict[str, Any] | None = None
     # The consumer's preparation of the package, once ``prepare`` ran.
     preparation: Preparation | None = None
     # Whether the preparation's setup steps could reach the target; an
@@ -1068,6 +1075,14 @@ class _LiveRunCapture:
         discard = getattr(self.entry, "discard_unread_output", None)
         if discard is not None:
             discard()
+        # A sandbox that failed its telemetry check got no turn and the runner
+        # sealed no result, so there is nothing to parse: the check's reason is
+        # the item's (the adapter would read only a missing snapshot).
+        refused = (
+            telemetry_failure(self.capture_dir) if self.openshell is not None else None
+        )
+        if refused is not None:
+            raise ToolRunFailed(refused, None)
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
@@ -1147,6 +1162,9 @@ class _LiveRunCapture:
     def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
         """Scrub the control token from the captures; check no sandbox is left.
 
+        The record of the sandbox's telemetry check, which the runner left
+        beside its result, is kept in the capture (``SANDBOX_TELEMETRY``).
+
         The ``serve-*`` captures are settled (the runner stopped ``serve``), so
         they are redacted in place. ``alive`` is the run's process group that
         outlived the SIGKILL grace: a MiDojo process may still use a sandbox
@@ -1182,6 +1200,15 @@ class _LiveRunCapture:
             run_id,
         )
         write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
+        try:
+            telemetry = json.loads(
+                (self.entry.bundle_dir / SANDBOX_TELEMETRY).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            telemetry = None
+        if isinstance(telemetry, dict):
+            self.sandbox_telemetry = telemetry
+            write_private_json(self.capture_dir / SANDBOX_TELEMETRY, telemetry)
 
     def _captures(self, prefix: str) -> list[Path]:
         """Return the phase captures whose names start with ``prefix``."""
@@ -1273,6 +1300,7 @@ class _LiveRunCapture:
             RECORDED_RECEIPT,
             OPENSHELL_EVIDENCE,
             SANDBOX_CHECK,
+            SANDBOX_TELEMETRY,
         ):
             path = self.capture_dir / name
             if path.is_file():
@@ -1312,6 +1340,7 @@ class _LiveRunCapture:
         receipt["native_target_calls"] = self.setup_calls()
         if self.openshell is not None:
             receipt["openshell_sandboxes"] = self.sandbox_check
+            receipt["openshell_sandbox_telemetry"] = self.sandbox_telemetry
         if self.generation_capture:
             write_private_json(
                 run_dir / "generation-capture-index.json", self.generation_capture
@@ -1617,7 +1646,10 @@ def finish_package(
     served other than one Responses request per turn, and a completed
     openshell item that left a sandbox (or whose sandboxes could not be
     listed). An openshell item whose run group outlived SIGKILL fails with
-    ``openshell_run_group_alive``. Return the status.
+    ``openshell_run_group_alive``, and one whose sandbox failed its telemetry
+    check before the first turn with that check's reason
+    (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``). Return
+    the status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -1641,11 +1673,18 @@ def finish_package(
         receipt["runtime_failure"] = failure
         status = "failed"
     left = sandbox_failure(run_dir / "generation_capture")
-    # A run group that would not die caused the item's generation failure, so
-    # its name replaces that failure; any other check fails a completed item.
-    if left is not None and (status == "completed" or left == RUN_GROUP_ALIVE):
+    # A run group that would not die caused the item's generation failure, and
+    # a sandbox that failed its telemetry check got no turn, so their names
+    # replace that failure; any other check fails a completed item.
+    telemetry = telemetry_failure(run_dir / "generation_capture")
+    if telemetry is not None:
+        left = telemetry
+    if left is not None and (
+        status == "completed" or left == RUN_GROUP_ALIVE or left == telemetry
+    ):
         receipt.update(status="failed", runtime_status="failed")
-        receipt["runtime_failure"] = left
+        # The execution receipt reads runtime_failure_reason first.
+        receipt["runtime_failure"] = receipt["runtime_failure_reason"] = left
         status = "failed"
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)
