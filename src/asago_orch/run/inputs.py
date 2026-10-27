@@ -8,7 +8,9 @@ file when it starts, and a foreach stage starts one process per item, so a
 checkout that moves while a stage runs (a merge that edits the runtime
 contract) would reach every item that starts afterwards while ``run.json``
 still records the digest taken when the run started. A run therefore pins
-every such reference before its first stage, under exactly one of two rules:
+every such reference before its first stage. A reference is classified by
+the file it resolves to (links followed), not by how it is spelled, under
+exactly one of two rules:
 
 ``copy``
     The file is copied to ``<run>/inputs/``: a use-case or target file to
@@ -19,30 +21,46 @@ every such reference before its first stage, under exactly one of two rules:
     ``run.json`` records for the file under ``target.files`` or
     ``use_case.files``; a file that changed between the two refuses the run.
     Stage records keep naming the checkout path, which says what the input
-    is, and add the copy beside it.
+    is, and add the copy beside it; the gold guard scans every copy a stage
+    names before it starts.
 ``check``
     The input stays where it is. Its digest is recorded when the run starts
-    and taken again when each stage that names it ends; a change fails that
-    stage (``input_changed``). This rule covers a model-profiles file (the
-    value of ``--profiles-file`` or ``--profiles``), which holds credentials
-    that run records must not copy, so its digest leaves out credential
-    fields as the loop guard's profile fingerprint does; and a reference
-    that names a directory, which is digested as a tree.
+    and taken again, at the path the commands pass, resolved again, when
+    each stage that names it ends; a change, a link repointed to another
+    file, or an input that can no longer be read fails that stage
+    (``input_changed``). This rule covers each model-profiles file
+    (:func:`credential_files`: any file a configured stage names as one, by
+    flag or setting, however a command spells it), which holds credentials
+    that run records must not copy, so its digest leaves out each entry's
+    ``api_key`` and nothing else; and a reference that names a directory,
+    which is digested as a tree.
 
 ``run.json`` lists every pinned reference under ``pinned_inputs``, keyed by
-the reference as the command writes it, with its rule, source path, digest
-and the stages that name it; a run that pins nothing adds no key. At the end
-of each stage the copies of the references it names are checked as well.
+the reference as the command writes it, with its rule, the path the command
+passes, the resolved source, its digest and the stages that name it; a run
+that pins nothing adds no key. At the end of each stage the copies of the
+references it names are checked as well.
+
+Never copied: a reference that reaches the gold directory, through a link or
+otherwise. It is left as the command names it, so a non-score stage's gold
+check refuses the stage, and score reads gold where it lies.
+
+Refused when the configuration loads (and for ``--stage-arg`` values): an
+argument whose file placeholder is followed by another placeholder
+(``{repo:producer}/{item_stem}.yaml``), and a foreach glob that names a
+use-case or checkout file; each would name live checkout files no run can
+pin. A run whose inputs cannot be read when it starts ends ``failed`` with an
+``inputs not pinned`` note.
 
 Not pinned: ``{bin:KEY}`` and ``{python:KEY}`` name code, which the
 repository pins in ``run.json`` cover; ``{input:STAGE}``, ``{output_dir}``,
 ``{item}`` and ``{item_stem}`` lie in the run directory already, as does a
 declared target's runtime contract (discover's output); ``{gold}`` is the
-score stage's, which fingerprints it. A reference that holds another
-placeholder, a foreach glob, a reference that cannot be resolved for this
-run and one that names no existing path are passed through unchanged: the
-stage resolves them, and reports them, as it did before. In-process stages
-read their files through their settings, not through placeholders.
+score stage's, which fingerprints it. A reference that cannot be resolved
+for this run and one that names no existing path are passed through
+unchanged: the stage resolves them, and reports them, as it did before.
+In-process stages read their files through their settings, not through
+placeholders.
 
 A planned or dry run pins nothing and names the checkout paths. A run that
 reuses a saved run (``--from`` with ``--reuse``) pins the inputs of the
@@ -57,6 +75,7 @@ in-process stages, which pin nothing.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -67,8 +86,10 @@ from asago_orch.config import (
     ProjectsConfig,
     Stage,
     UseCase,
+    check_file_reference,
     file_reference,
 )
+from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import sha256_file
 from asago_orch.run.profiles import PROFILES_FILE_FLAGS, profiles_file_digest
 from asago_orch.run.record import RunRecord, RunRecordError, output_digest
@@ -93,7 +114,9 @@ def stage_references(
 
     Each is the reference and whether it is a model-profiles file: the value
     of a profiles-file flag. The commands are the stage's argv with its
-    ``--stage-arg`` values, and its foreach finalize command.
+    ``--stage-arg`` values, and its foreach finalize command. Raise
+    :class:`ConfigError` for an argument a run cannot pin
+    (:func:`~asago_orch.config.check_file_reference`).
     """
 
     found: list[tuple[str, bool]] = []
@@ -101,6 +124,7 @@ def stage_references(
     for parts in ((*stage.argv, *extra_values), finalize):
         previous: str | None = None
         for part in (str(value) for value in parts):
+            check_file_reference(part, f"stage '{stage.id}'")
             split = file_reference(part)
             if split is not None:
                 prefix, reference = split
@@ -110,6 +134,60 @@ def stage_references(
                 )
                 found.append((reference, profiles))
             previous = part
+    return found
+
+
+def credential_files(
+    config: ProjectsConfig,
+    *,
+    use_case: UseCase | None,
+    extra_argv: Mapping[str, Sequence[str]],
+) -> frozenset[Path]:
+    """Return the resolved path of every model-profiles file the run may read.
+
+    That is each file named as a profiles file by any configured stage's
+    commands or ``--stage-arg`` values, by placeholder or by an absolute
+    path, and each in-process stage's ``profiles_file`` setting (its own or
+    its judge's), which the stage reads from the producer checkout. A file
+    in this set is never copied, however a command spells it.
+    """
+
+    found: set[Path] = set()
+    for stage in config.stages:
+        extra = tuple(str(value) for value in extra_argv.get(stage.id, ()))
+        for reference, profiles in stage_references(stage, extra):
+            if profiles:
+                path = _passed_path(config, stage, reference, use_case)
+                if path is not None:
+                    found.add(path.resolve())
+        templates = (*stage.argv, *extra)
+        for flag, value in zip(templates, templates[1:], strict=False):
+            if str(flag) in PROFILES_FILE_FLAGS and Path(str(value)).is_absolute():
+                found.add(Path(str(value)).resolve())
+        found.update(_setting_profiles_files(config, stage))
+    return frozenset(found)
+
+
+def _setting_profiles_files(config: ProjectsConfig, stage: Stage) -> set[Path]:
+    judge = stage.settings.get("judge")
+    values = (
+        stage.settings.get("profiles_file"),
+        judge.get("profiles_file") if isinstance(judge, Mapping) else None,
+    )
+    try:
+        producer = config.repository("producer").path
+    except ConfigError:
+        producer = None
+    found: set[Path] = set()
+    for value in values:
+        if not isinstance(value, str) or not value:
+            continue
+        path = Path(value)
+        if not path.is_absolute():
+            if producer is None:
+                continue
+            path = producer / path
+        found.add(path.resolve())
     return found
 
 
@@ -125,26 +203,25 @@ def pin_run_inputs(
 
     Copy each ``copy`` input into the run directory, record each input in
     ``ledger.pinned_inputs`` (references pinned earlier keep their record),
-    and return the records. Raise :class:`RunRecordError` when a copied file
-    no longer has the digest ``run.json`` recorded for it.
+    and return the records. Raise :class:`ConfigError` for an argument a run
+    cannot pin, and :class:`RunRecordError` when an input cannot be read or a
+    copied file no longer has the digest ``run.json`` recorded for it.
     """
 
-    named: dict[str, tuple[bool, list[str]]] = {}
+    named: dict[str, list[str]] = {}
     for stage in stages:
-        for reference, profiles in stage_references(
-            stage, extra_argv.get(stage.id, ())
-        ):
-            was_profiles, stage_ids = named.setdefault(reference, (False, []))
+        for reference, _ in stage_references(stage, extra_argv.get(stage.id, ())):
+            stage_ids = named.setdefault(reference, [])
             if stage.id not in stage_ids:
                 stage_ids.append(stage.id)
-            named[reference] = (was_profiles or profiles, stage_ids)
+    credentials = credential_files(config, use_case=use_case, extra_argv=extra_argv)
 
     pinned = ledger.pinned_inputs
-    for reference, (profiles, stage_ids) in named.items():
+    for reference, stage_ids in named.items():
         entry = pinned.get(reference)
         if entry is None:
             stage = next(stage for stage in stages if stage.id == stage_ids[0])
-            entry = _pin(config, ledger, stage, reference, profiles, use_case)
+            entry = _pin(config, ledger, stage, reference, credentials, use_case)
             if entry is None:
                 continue
             pinned[reference] = entry
@@ -173,34 +250,69 @@ def copied_sources(ledger: RunRecord) -> dict[Path, Path]:
     }
 
 
-def changed_inputs(ledger: RunRecord, stage_id: str) -> list[dict[str, Any]]:
-    """Return each pinned input of a stage whose digest is no longer recorded.
+def stage_copies(ledger: RunRecord, stage_id: str) -> list[Path]:
+    """Return the copy of every ``copy`` input a stage names."""
 
-    A ``copy`` input is checked in the run directory, a ``check`` input where
-    it lies.
+    return [
+        (ledger.path / entry["copy"]).resolve()
+        for entry in ledger.pinned_inputs.values()
+        if entry.get("rule") == COPY and stage_id in entry.get("stages", ())
+    ]
+
+
+def changed_inputs(ledger: RunRecord, stage_id: str) -> list[dict[str, Any]]:
+    """Return each pinned input of a stage that no longer matches its record.
+
+    A ``copy`` input is checked in the run directory. A ``check`` input is
+    checked at the path the stage's commands name, resolved again: a link
+    repointed since the run started is a change even before its digest is
+    taken. An input that cannot be read is a change too, with its error.
     """
 
     changed: list[dict[str, Any]] = []
     for reference, entry in sorted(ledger.pinned_inputs.items()):
         if stage_id not in entry.get("stages", ()):
             continue
-        path = (
-            ledger.path / entry["copy"]
-            if entry.get("rule") == COPY
-            else Path(entry["source"])
-        )
-        current = _current_digest(entry, path)
-        if current != entry.get("sha256"):
-            changed.append(
-                {
-                    "reference": reference,
-                    "rule": entry.get("rule"),
-                    "path": str(path),
-                    "recorded_sha256": entry.get("sha256"),
-                    "current_sha256": current,
-                }
-            )
+        resolved: Path | None = None
+        if entry.get("rule") == COPY:
+            path = ledger.path / entry["copy"]
+            current, error = _current_digest(entry, path)
+        else:
+            path = Path(entry.get("path") or entry["source"])
+            resolved = path.resolve()
+            current, error = _current_digest(entry, resolved)
+        moved = resolved is not None and str(resolved) != entry["source"]
+        if current == entry.get("sha256") and not moved:
+            continue
+        item: dict[str, Any] = {
+            "reference": reference,
+            "rule": entry.get("rule"),
+            "path": str(path),
+            "recorded_sha256": entry.get("sha256"),
+            "current_sha256": current,
+        }
+        if resolved is not None:
+            item["resolved"] = str(resolved)
+        if error is not None:
+            item["error"] = error
+        changed.append(item)
     return changed
+
+
+def _passed_path(
+    config: ProjectsConfig, stage: Stage, reference: str, use_case: UseCase | None
+) -> Path | None:
+    """Return the path a reference resolves to, as the command passes it.
+
+    Links are not followed. Return None for a reference this run cannot
+    resolve; the stage reports the same error when it resolves its command.
+    """
+
+    try:
+        value = stage.resolve_value(reference, config, use_case=use_case)
+    except ConfigError:
+        return None
+    return Path(os.path.abspath(value))
 
 
 def _pin(
@@ -208,7 +320,7 @@ def _pin(
     ledger: RunRecord,
     stage: Stage,
     reference: str,
-    profiles: bool,
+    credentials: frozenset[Path],
     use_case: UseCase | None,
 ) -> dict[str, Any] | None:
     """Pin one reference, or return None for one this run leaves unpinned."""
@@ -225,26 +337,39 @@ def _pin(
     ):
         # Discover writes a declared target's contract into the run directory.
         return None
+    passed = _passed_path(config, stage, reference, use_case)
+    if passed is None:
+        return None
     try:
-        source = Path(stage.resolve_value(reference, config, use_case=use_case))
-    except ConfigError:
-        # The stage reports the same error when it resolves its command.
-        return None
-    source = source.resolve()
-    if source.is_relative_to(ledger.path.resolve()):
-        return None
-    if source.is_dir():
-        return _check_entry(source, TREE_DIGEST)
-    if not source.is_file():
-        return None
-    if profiles:
-        return _check_entry(source, PROFILES_DIGEST)
-    return _copy(ledger, reference, kind, key, match.end(), source)
+        source = passed.resolve()
+        if source.is_relative_to(ledger.path.resolve()):
+            return None
+        if value_reaches_gold(str(passed), config.gold_dir.resolve(), ()):
+            # Never copied: a stage that names it is refused by its own gold
+            # check, and score reads gold where it lies.
+            return None
+        if source.is_dir():
+            return _check_entry(passed, source, TREE_DIGEST)
+        if not source.is_file():
+            return None
+        if source in credentials:
+            return _check_entry(passed, source, PROFILES_DIGEST)
+        return _copy(ledger, reference, kind, key, match.end(), passed, source)
+    except OSError as exc:
+        raise RunRecordError(f"cannot pin input {reference} ({passed}): {exc}") from exc
 
 
-def _check_entry(source: Path, digest: str) -> dict[str, Any]:
-    entry: dict[str, Any] = {"rule": CHECK, "source": str(source), "digest": digest}
-    entry["sha256"] = _current_digest(entry, source)
+def _check_entry(passed: Path, source: Path, digest: str) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "rule": CHECK,
+        "path": str(passed),
+        "source": str(source),
+        "digest": digest,
+    }
+    current, error = _current_digest(entry, source)
+    if error is not None:
+        raise OSError(error)
+    entry["sha256"] = current
     return entry
 
 
@@ -254,6 +379,7 @@ def _copy(
     kind: str,
     key: str,
     end: int,
+    passed: Path,
     source: Path,
 ) -> dict[str, Any]:
     """Copy one file into the run directory and return its record."""
@@ -274,6 +400,7 @@ def _copy(
     destination.write_bytes(data)
     return {
         "rule": COPY,
+        "path": str(passed),
         "source": str(source),
         "copy": relative.as_posix(),
         "sha256": digest,
@@ -316,17 +443,27 @@ def _check_recorded(
             )
 
 
-def _current_digest(entry: Mapping[str, Any], path: Path) -> str | None:
-    """Return the digest a pinned input has now, or None when it is gone."""
+def _current_digest(
+    entry: Mapping[str, Any], path: Path
+) -> tuple[str | None, str | None]:
+    """Return the digest a pinned input has now, and why there is none.
 
-    if entry.get("rule") == COPY:
-        return sha256_file(path) if path.is_file() else None
-    if entry.get("digest") == TREE_DIGEST:
-        return output_digest(path)["tree_sha256"] if path.is_dir() else None
+    The digest is None, with no error, when the input is gone, and None with
+    the error when it cannot be read.
+    """
+
     try:
-        return profiles_file_digest(path)
-    except OSError:
-        return None
+        if entry.get("rule") == COPY:
+            return (sha256_file(path), None) if path.is_file() else (None, None)
+        if entry.get("digest") == TREE_DIGEST:
+            if not path.is_dir():
+                return None, None
+            return output_digest(path)["tree_sha256"], None
+        if not path.is_file():
+            return None, None
+        return profiles_file_digest(path), None
+    except OSError as exc:
+        return None, str(exc)
 
 
 __all__ = [
@@ -338,7 +475,9 @@ __all__ = [
     "TREE_DIGEST",
     "changed_inputs",
     "copied_sources",
+    "credential_files",
     "pin_run_inputs",
     "pinned_copies",
+    "stage_copies",
     "stage_references",
 ]

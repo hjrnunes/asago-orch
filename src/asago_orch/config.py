@@ -172,6 +172,25 @@ def file_reference(value: str) -> tuple[str, str] | None:
     return None
 
 
+def check_file_reference(value: str, where: str) -> None:
+    """Refuse an argument that names a file and another placeholder after it.
+
+    Such an argument (``{repo:producer}/{item_stem}.yaml``) names a different
+    file per item, so a run cannot pin it at run start; it would read the
+    live checkout. Text before the file placeholder may hold placeholders.
+    """
+
+    for match in _PLACEHOLDER.finditer(value):
+        if match.group(1) not in FILE_REFERENCE_KINDS or match.group(2) is None:
+            continue
+        if _PLACEHOLDER.search(value, match.end()) is not None:
+            raise ConfigError(
+                f"{where} names a file and another placeholder in one argument "
+                f"({value!r}); a run cannot pin that file"
+            )
+        return
+
+
 class ConfigError(ValueError):
     """A configuration document is missing, malformed, or unresolvable."""
 
@@ -2447,6 +2466,7 @@ def _check_argv_placeholders(
         )
     for part in argv:
         _check_input_target_placeholders(part, reads, f"{where}.")
+        check_file_reference(str(part), where)
 
 
 def _check_input_target_placeholders(
@@ -2519,6 +2539,15 @@ def _stage_foreach(
         raise ConfigError(f"{where}.foreach requires subprocess mode")
     if foreach is not None:
         _check_input_target_placeholders(foreach.glob, reads, f"{where}.foreach.glob ")
+        # Each matched item would be a live checkout file no run can pin.
+        if any(
+            match.group(1) in FILE_REFERENCE_KINDS
+            for match in _PLACEHOLDER.finditer(foreach.glob)
+        ):
+            raise ConfigError(
+                f"{where}.foreach.glob cannot name a checkout or use-case file "
+                f"({foreach.glob!r}); a run cannot pin the files it matches"
+            )
     return foreach
 
 
@@ -2653,6 +2682,7 @@ __all__ = [
     "Tool",
     "ToolImage",
     "SharedContract",
+    "check_file_reference",
     "default_config_path",
     "file_reference",
     "load_config",
