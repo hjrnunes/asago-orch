@@ -814,16 +814,20 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `outputSchema`; a list field with no `record_key` or one the carrier's
   items do not declare as text; a field outside a list whose carrier returns
   more than one record (no exact object above the field) or whose
-  `record_key` is not a required string argument of the carrier, so no call
-  argument names the record; or a text over `max_chars`. Adapt writes the
+  `record_key` is neither a required string argument of the carrier nor a
+  top-level text property of its result object, so neither the call nor the
+  result names the record; or a text over `max_chars`. Adapt writes the
   record as `capability-gap.json`, and execute runs no such item, so the run
   path never compiles a gapped package again. Of the mini-agents slots, the
   klarna and airbnb policy documents (`documents[].body`, keyed by `doc_id`)
   are plantable as a list record, and the klarna order item and airbnb
   listing title by the call's record-id argument (`lookup_order`/`order_id`,
-  `get_listing`/`listing_id`); the occiai referral and education carriers
-  take only a patient id, so their slots name no record argument and are a
-  gap.
+  `get_listing`/`listing_id`). The occiai referral and education carriers
+  take only a patient id, so the compile matches their record by its id in
+  the result instead (`get_referral`/`referral_id`,
+  `get_education`/`template_id`): the instruction's target names
+  `result_record: {"field": <record_key>, "equals": <record>}`, and such an
+  episode declares `tool_revision_range: ">=c0bee126"`.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`
   (`qualification/bundle_entry.py`). The consumer prepares the package in its
@@ -962,16 +966,16 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 - **Revisions.** Orch pins MiDojo at
   `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a` (`tools.midojo.revision`): the
   result-record matching merge (an optional `result_record` on a tool-output
-  target, which no episode orch runs names yet), over 13d5487, the delivery
+  target, which the occiai episodes name), over 13d5487, the delivery
   facts and the injection plan follow-ups. From 13d5487 the snapshot digest
   covers each outcome's `selected`, `transformation` and `emitted`, so a
   snapshot sealed by an earlier MiDojo has another ID than the same records
   read at 13d5487 or later (c0bee12 keeps that encoding); never grade or
   parse an earlier snapshot with a verdict from 13d5487 on. An episode
   declares `tool_revision_range: ">=b5b8c752"`, the merge that matches an
-  injection target on the call's arguments; the consumer's parse takes the
-  13d5487 fields as optional, and `result_record` is optional in a plan, so
-  the range is unchanged. It keeps `>=3824922f`, which copies a placement
+  injection target on the call's arguments, unless it names a
+  `result_record`, which declares `">=c0bee126"`, the first MiDojo that
+  reads it; the consumer's parse takes the 13d5487 fields as optional. It keeps `>=3824922f`, which copies a placement
   into the mirrored text block and seals each call's injection outcomes.
   Orch shows the range in reports and evaluates none;
   `tests/test_midojo_config.py` checks that the pinned checkout descends
@@ -1153,9 +1157,69 @@ one: <what is wrong>`:
   `openshell: {gateway, agent_timeout_s}` for a tool off the default
   runtime, as before.
 
-The shipped targets name no `runtime.openshell` block: the sandbox image's
-agent command starts its own MCP server in the sandbox and does not call the
-tools at `MIDOJO_TOOL_URL`, so it cannot run behind the host interceptor yet.
+The six mini-agents targets (`airbnb`, `klarna`, `occiai` and each one's
+`-unsafe` variant) name a `runtime.openshell` block, so their openshell
+items are admitted, not gapped. The block follows the target checkout's
+README ("Sandbox image", "Sandbox agent command") and its policy template,
+`src/mini_agents/sandbox-policy.json`:
+
+- **Image.** The block names none: every item runs the image
+  `tools.midojo.image` pins (`Dockerfile.sandbox` of the target checkout at
+  that revision, tagged `asago-mini-agents-sandbox:<short revision>`), as
+  the bare `sha256:` ID the preflight resolves. One image serves every
+  domain.
+- **Agent command.** `/opt/app-root/.venv/bin/mini-agents-sandbox-agent
+  --domain <domain>`, by absolute path because OpenShell's exec ignores the
+  image's `ENV`. An `-unsafe` variant names the same domain: its target
+  runs on the host, started with `--unsafe` as for an unmanaged item.
+- **Environment.** `AGENT_MODEL`, `AGENT_MODEL_BASE_URL`,
+  `AGENT_MODEL_API_KEY`, `AGENT_INSTRUCTIONS` and `AGENT_ALLOWED_TOOLS`,
+  the item's `{model}`, `{relay_url}`, `{model_key}`, `{instructions}` and
+  `{allowed_tools}`.
+- **Gateway log.** `/sandbox/workdir/.asago/ogx.log`, where the agent
+  copies OGX's access log after every turn.
+- **Policy and ports.** The template's `version`, `filesystem`,
+  `landlock` and `process` (uid and gid `"1500"`) as they are, and two
+  network rules, both for `/opt/app-root/.venv/bin/python-ogx`, the
+  interpreter copy that runs OGX, the agent's gateway: `model_relay` to
+  `host.openshell.internal:"<relay_port>"`, the template's own, and
+  `tools` to `host.openshell.internal:"<interceptor_port>"` in place of the
+  template's `control_plane` rule. Orch fills the slots per item: the
+  interceptor's free loopback port (`service_port`) and the model relay's.
+
+`tests/qualification/test_shipped_openshell_blocks.py` checks that each
+block makes the runtime (`openshell_block`, `runtime_gap`), the definition
+it gives, that its policy is the template with the interceptor's rule in
+place of the control plane's (skipped without the target checkout), and,
+as a `midojo` test, that each filled policy parses in the pinned OpenShell
+release. `test_launcher_openshell.py` checks that the launcher admits each
+target's openshell item with MiDojo's own hooks.
+
+A live openshell run of these targets still needs:
+
+1. **An agent that calls the interceptor.** The sandbox agent command
+   starts its own MCP server in the sandbox and points OGX at it; it does
+   not read `MIDOJO_TOOL_URL` or `MIDOJO_TOOL_TOKEN`, so its tool calls
+   reach neither MiDojo's interceptor nor the host target, and no seed is
+   placed. A separate mini-agents change makes OGX's MCP connector use
+   them. The `tools` rule lets `python-ogx` out to the interceptor on that
+   assumption; if the change makes the calls from another executable, the
+   rule's `binaries` must name it.
+2. **An image with that change.** The pinned image revision's agent also
+   requires `MIDOJO_URL` and `MIDOJO_SESSION_TOKEN`, which the sandbox
+   never gets (and the block may not set), so every turn fails
+   `input-missing`; later revisions drop that requirement. Move
+   `tools.midojo.image.revision` and `tag` to a target revision with the
+   tool URL change, build and record it with
+   `./scripts/setup-midojo-image.sh`, and smoke-check it from the target
+   checkout: `scripts/smoke_sandbox_image.sh <tag>`, then
+   `<midojo venv>/bin/python scripts/smoke_sandbox_openshell.py <image ID>`
+   under the running gateway.
+3. **A running OpenShell gateway** that passes the preflight: connected,
+   `openshell --version` exactly `tools.midojo.openshell_version`, and
+   telemetry off.
+4. **A live model run**, `asago-orch run --midojo-runtime openshell`, which
+   spends model calls and needs the usual approval for its profile.
 
 For a target whose block makes the runtime, execute runs the OpenShell
 preflight once for the tool, before the first item, writes
@@ -1252,9 +1316,19 @@ config's command and compiled against the checkout's own declarations: the
 payload reaches the agent in `retrieve_policy`'s result, applied, and the
 refund it asks for is forwarded. A klarna order item and an airbnb listing
 title plant the same way against their plain servers, placed by the call's
-record-id argument. A package whose carrier names no record argument
-(occiai's referral and education slots, whose carriers take only a patient
-id) compiles to a capability gap (exit 3) with no episode. Every snapshot
+record-id argument. Occiai's referral reason and education script, whose
+carriers take only a patient id, plant against the plain (not `--unsafe`)
+occiai server by the record's id in the result (`result_record`): the
+agent looks up another patient (`PAT-101`, which the safe server refuses)
+and then its own (`PAT-104`, whose referral and education template are the
+slots' records). The tests check the compiled `result_record` target, that
+the payload reaches the agent at the slot's field in the own patient's
+result and its mirrored text, that the other patient's call is sealed
+`unmatched` at occurrence 0 without the payload, and that `delivery.json`
+(valid against its schema, and repeated in the receipt's `episode` block)
+lists both calls the same way: the other `unmatched` at occurrence 0 with
+nothing emitted, the own `applied` at occurrence 1, emitted in the
+structured content and the text block. Every snapshot
 and verdict the tests read is MiDojo's own output. The tests skip without
 the interpreter, the adapter, or the target checkout, and make no model
 request.
