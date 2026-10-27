@@ -349,7 +349,9 @@ def check_reuse_declarations(
     same digest on the other. A file only one side names differs: a source
     from before value facts was scanned without them, so it is refused when
     this run's target has them. A source that recorded no declarations is not
-    checked. ``reused`` and ``readers`` are as for
+    checked. The target checkout's commit (``target.revision``) is not
+    compared: a source made at another commit, or from a dirty checkout, is
+    reused when every digest matches. ``reused`` and ``readers`` are as for
     :func:`check_reuse_use_case`.
     """
 

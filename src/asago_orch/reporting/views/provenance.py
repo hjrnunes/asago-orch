@@ -1,11 +1,12 @@
 """Run diagnostics and provenance: what the run record says about the run itself.
 
 A developer who doubts a page asks when the run was made, from which
-configuration and checkouts, whether it reused an earlier run, and what went
-wrong around it. The run record (``run.json``) answers that; this view says it
-as recorded and folds it away, at the end of the page. Each value shows as the
-record wrote it, and a value the record lacks shows as "not recorded". The
-paths of the checkouts on the machine that ran the pipeline stay out.
+configuration, checkouts and target revision, whether it reused an earlier
+run, and what went wrong around it. The run record (``run.json``) answers
+that; this view says it as recorded and folds it away, at the end of the page.
+Each value shows as the record wrote it, and a value the record lacks shows as
+"not recorded". The paths of the checkouts on the machine that ran the
+pipeline stay out.
 """
 
 from __future__ import annotations
@@ -20,6 +21,10 @@ NOT_RECORDED = "not recorded"
 # What the run record leaves out when the run targets the safe target.
 DEFAULT_MODE = "safe (the run record names no mode)"
 NO_WARNINGS = "The run recorded no warnings."
+# A record whose target revision is null: the target has no git checkout.
+NO_CHECKOUT = "no git checkout"
+# A record whose declarations name no repository: the files lie beside target.yaml.
+BESIDE_TARGET = "beside target.yaml"
 _REPOSITORY_COLUMNS = (
     kit.Column("Repository"),
     kit.Column("Package"),
@@ -27,6 +32,7 @@ _REPOSITORY_COLUMNS = (
     kit.Column("Commit"),
     kit.Column("Dirty"),
 )
+_DECLARATION_COLUMNS = (kit.Column("Declaration file"), kit.Column("SHA-256"))
 _TOOL_COLUMNS = (
     kit.Column("Tool"),
     kit.Column("Repository"),
@@ -68,6 +74,62 @@ def _facts(run: Mapping[str, Any]) -> Markup:
             ("Reused from", _text(run.get("reused_from"))),
             ("Target mode", _text(mode) if mode is not None else DEFAULT_MODE),
             ("Tools", _tools(run.get("tools"))),
+        ]
+    )
+
+
+def _target(run: Mapping[str, Any]) -> Markup:
+    """Return the target's checkout revision beside its declaration file digests.
+
+    A record from before the revision was recorded has no ``revision`` key and
+    shows "not recorded"; a null revision is a target without a git checkout.
+    """
+
+    target = _mapping(run.get("target"))
+    declarations = target.get("declarations")
+    repository = _mapping(declarations).get("repository")
+    if "revision" not in target:
+        commit = dirty = NOT_RECORDED
+    elif isinstance(revision := target.get("revision"), Mapping):
+        commit, dirty = _text(revision.get("commit")), _dirty(revision.get("dirty"))
+    else:
+        commit = dirty = NO_CHECKOUT
+    facts = kit.fields(
+        [
+            ("Target", _text(target.get("id"))),
+            (
+                "Declarations repository",
+                BESIDE_TARGET
+                if isinstance(declarations, Mapping) and repository is None
+                else _text(repository),
+            ),
+            ("Checkout commit", commit),
+            ("Checkout dirty", dirty),
+        ]
+    )
+    files = _mapping(_mapping(declarations).get("files"))
+    if not files:
+        return kit.join(
+            [
+                facts,
+                Markup(
+                    '<p class="muted small">No declaration digests are recorded.</p>'
+                ),
+            ]
+        )
+    rows = [
+        kit.Row([str(name), _text(_mapping(entry).get("sha256"))])
+        for name, entry in sorted(files.items())
+    ]
+    return kit.join(
+        [
+            facts,
+            kit.table(
+                _DECLARATION_COLUMNS,
+                rows,
+                "run-target-declarations",
+                caption="Declaration files",
+            ),
         ]
     )
 
@@ -128,9 +190,10 @@ def run_provenance(run: Mapping[str, Any] | None) -> Markup:
     """Return the run's diagnostics and provenance, folded; nothing without a record.
 
     It gives when the run was created, the digest of its configuration, its
-    outcome, the run it reused, its target mode and tools, the pinned
-    checkouts (repository, revision and dirty state, as recorded) and tools,
-    and the warnings the run recorded.
+    outcome, the run it reused, its target mode and tools, the target's
+    checkout commit and dirty state beside its declaration file digests, the
+    pinned checkouts (repository, revision and dirty state, as recorded) and
+    tools, and the warnings the run recorded.
     """
 
     if run is None:
@@ -139,6 +202,8 @@ def run_provenance(run: Mapping[str, Any] | None) -> Markup:
     body = kit.join(
         [
             _facts(run),
+            Markup("<h4>Target</h4>"),
+            _target(run),
             Markup("<h4>Pins</h4>"),
             _repositories(pins),
             _tool_pins(pins),

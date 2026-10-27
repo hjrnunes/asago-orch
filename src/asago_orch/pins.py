@@ -79,6 +79,18 @@ def git_diff_sha256(repository: Path) -> str | None:
     return hashlib.sha256(completed.stdout).hexdigest()
 
 
+def worktree_dirty(repository: Path) -> bool | None:
+    """Return whether a checkout's working tree has changes, or None without git.
+
+    Untracked files count whatever the checkout's ``status.showUntrackedFiles``
+    says. The repository pins keep their own, configurable, flag: it feeds the
+    stage fingerprints.
+    """
+
+    status = _git(repository, "status", "--porcelain", "--untracked-files=normal")
+    return None if status is None else bool(status)
+
+
 def repository_state(repository: Path) -> dict[str, Any]:
     """Return a checkout's commit, dirty flag, and dirty-diff digest."""
 
