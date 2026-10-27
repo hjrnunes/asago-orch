@@ -47,7 +47,11 @@ from asago_orch.run.reuse_policy import (
     recorded_target_readers,
     target_readers,
 )
-from asago_orch.run.runner import DEFAULT_STAGE_TIMEOUT, select_stage_range
+from asago_orch.run.runner import (
+    DEFAULT_STAGE_TIMEOUT,
+    select_run_range,
+    select_stage_range,
+)
 from asago_orch.run.stage_runner import StageRunner
 from asago_orch.run.status import (
     CAPABILITY_GAP,
@@ -697,6 +701,8 @@ def command_run(args: argparse.Namespace) -> int:
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
+    # After coverage prep, whose stage-name checks win; before the record.
+    _check_run_range(args, config, use_case, reuse=reuse_path)
     run = _new_run(
         config,
         args,
@@ -752,6 +758,38 @@ def command_run(args: argparse.Namespace) -> int:
     for message in run.warnings:
         print(f"warning: {message}")
     return run_exit_code(result)
+
+
+def _check_run_range(
+    args: argparse.Namespace,
+    config: ProjectsConfig,
+    use_case: UseCase | None,
+    *,
+    reuse: Path | None,
+) -> None:
+    """Refuse the run's stage range before the run record exists; exit on one.
+
+    The checks run in the runner's order, so each refusal keeps its message.
+    The runner checks the same range again, but a refusal there would leave a
+    record behind that never finishes.
+    """
+
+    try:
+        select_run_range(
+            config, use_case, from_stage=args.from_stage, to_stage=args.to_stage
+        )
+    except ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    if (
+        not args.dry_run
+        and args.from_stage is not None
+        and args.from_stage != config.stages[0].id
+        and reuse is None
+    ):
+        raise SystemExit(
+            f"error: --from {args.from_stage} requires --reuse to supply "
+            "earlier outputs"
+        )
 
 
 def _record_run_report(run: RunRecord) -> None:

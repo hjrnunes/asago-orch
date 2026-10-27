@@ -118,6 +118,81 @@ def select_stage_range(
     return stages[start : end + 1]
 
 
+def select_run_range(
+    config: ProjectsConfig,
+    use_case: UseCase | None,
+    *,
+    from_stage: str | None = None,
+    to_stage: str | None = None,
+) -> tuple[Stage, ...]:
+    """Return the inclusive configured stage range, less unplanned stages.
+
+    A range that names a stage the use case does not support, or that
+    reaches score without a gold set, is refused. The default range ends
+    before an unplanned score, and execute, when unplanned, is left out of
+    any range that spans it. No run record is read, so a run can check its
+    range before it creates one.
+    """
+
+    unplanned = not_planned_stages(config, use_case)
+    if not unplanned:
+        return select_stage_range(config, from_stage=from_stage, to_stage=to_stage)
+
+    for name in (from_stage, to_stage):
+        if name in unplanned:
+            raise ConfigError(_not_planned_detail(use_case, name, unplanned[name]))
+
+    selected_to = to_stage
+    if selected_to is None and _SCORE in unplanned:
+        score_index = next(
+            index for index, stage in enumerate(config.stages) if stage.id == _SCORE
+        )
+        selected_to = config.stages[score_index - 1].id
+
+    stages = select_stage_range(config, from_stage=from_stage, to_stage=selected_to)
+    if _SCORE in unplanned and any(stage.id == _SCORE for stage in stages):
+        raise ConfigError(_not_planned_detail(use_case, _SCORE, unplanned[_SCORE]))
+    return tuple(stage for stage in stages if stage.id not in unplanned)
+
+
+def not_planned_stages(
+    config: ProjectsConfig, use_case: UseCase | None
+) -> dict[str, str]:
+    """Return each configured stage the use case does not support, and why.
+
+    Score is opt-in: only a gold-set mapping entry for the use case
+    enables it. A declared target is never started, so neither execute
+    nor score runs for it.
+    """
+
+    if use_case is None:
+        return {}
+    declared = use_case.target.is_declared
+    reasons: dict[str, str] = {}
+    if declared and config.has_stage(_EXECUTE):
+        reasons[_EXECUTE] = DECLARED_TARGET
+    if config.has_stage(_SCORE):
+        if not config.has_gold_set(use_case.key):
+            reasons[_SCORE] = NO_GOLD_SET
+        elif declared:
+            reasons[_SCORE] = DECLARED_TARGET
+    return reasons
+
+
+def _not_planned_detail(use_case: UseCase | None, stage_id: str, reason: str) -> str:
+    assert use_case is not None
+    if reason == NO_GOLD_SET:
+        return (
+            f"use case '{use_case.key}' has no gold set; "
+            f"the {stage_id} stage cannot be selected"
+        )
+    return (
+        f"use case '{use_case.key}' has declared target "
+        f"'{use_case.target.key}', which is never started; "
+        f"the {stage_id} stage cannot be selected ({reason})"
+    )
+
+
 @dataclass(frozen=True)
 class StageOutcome:
     """The in-memory result of planning or executing one stage."""
@@ -478,71 +553,20 @@ class RunRunner:
     ) -> tuple[Stage, ...]:
         """Return the inclusive configured stage range, less unplanned stages.
 
-        A range that names a stage the use case does not support, or that
-        reaches score without a gold set, is refused. The default range ends
-        before an unplanned score, and execute, when unplanned, is left out of
-        any range that spans it.
+        See :func:`select_run_range`.
         """
 
-        unplanned = self.not_planned_stages()
-        if not unplanned:
-            return select_stage_range(
-                self.config, from_stage=from_stage, to_stage=to_stage
-            )
-
-        for name in (from_stage, to_stage):
-            if name in unplanned:
-                raise ConfigError(self._not_planned_detail(name, unplanned[name]))
-
-        selected_to = to_stage
-        if selected_to is None and _SCORE in unplanned:
-            score_index = next(
-                index
-                for index, stage in enumerate(self.config.stages)
-                if stage.id == _SCORE
-            )
-            selected_to = self.config.stages[score_index - 1].id
-
-        stages = select_stage_range(
-            self.config, from_stage=from_stage, to_stage=selected_to
+        return select_run_range(
+            self.config, self.use_case, from_stage=from_stage, to_stage=to_stage
         )
-        if _SCORE in unplanned and any(stage.id == _SCORE for stage in stages):
-            raise ConfigError(self._not_planned_detail(_SCORE, unplanned[_SCORE]))
-        return tuple(stage for stage in stages if stage.id not in unplanned)
 
     def not_planned_stages(self) -> dict[str, str]:
         """Return each configured stage the use case does not support, and why.
 
-        Score is opt-in: only a gold-set mapping entry for the use case
-        enables it. A declared target is never started, so neither execute
-        nor score runs for it.
+        See :func:`not_planned_stages`.
         """
 
-        if self.use_case is None:
-            return {}
-        declared = self.use_case.target.is_declared
-        reasons: dict[str, str] = {}
-        if declared and self.config.has_stage(_EXECUTE):
-            reasons[_EXECUTE] = DECLARED_TARGET
-        if self.config.has_stage(_SCORE):
-            if not self.config.has_gold_set(self.use_case.key):
-                reasons[_SCORE] = NO_GOLD_SET
-            elif declared:
-                reasons[_SCORE] = DECLARED_TARGET
-        return reasons
-
-    def _not_planned_detail(self, stage_id: str, reason: str) -> str:
-        assert self.use_case is not None
-        if reason == NO_GOLD_SET:
-            return (
-                f"use case '{self.use_case.key}' has no gold set; "
-                f"the {stage_id} stage cannot be selected"
-            )
-        return (
-            f"use case '{self.use_case.key}' has declared target "
-            f"'{self.use_case.target.key}', which is never started; "
-            f"the {stage_id} stage cannot be selected ({reason})"
-        )
+        return not_planned_stages(self.config, self.use_case)
 
     def _record_not_planned(self) -> None:
         """Keep the unsupported stages and the recovery observation explicit."""

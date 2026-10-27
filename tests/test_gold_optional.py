@@ -18,6 +18,7 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
     consumer_preflight,
 )
 
+from asago_orch import __main__ as cli
 from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRunner
 from asago_orch.run.evaluate import make_evaluate_runner
@@ -241,3 +242,73 @@ def test_null_gold_set_entry_is_not_a_gold_set(tmp_path: Path) -> None:
 
     assert tuple(outcome.stage_id for outcome in planned)[-1] == "evaluate"
     _assert_score_not_planned(ledger)
+
+
+NO_GOLD = (
+    f"error: use case '{TARGET}' has no gold set; the score stage cannot be selected"
+)
+
+
+@pytest.mark.parametrize(
+    ("selection", "message"),
+    [
+        (("--to", "score"), NO_GOLD),
+        (("--from", "nope", "--to", "score"), NO_GOLD),
+        (("--from", "score", "--to", "evaluate"), NO_GOLD),
+        (("--from", "adapt", "--to", "score"), NO_GOLD),
+        # Coverage prep checks the stage names first, so its refusals win.
+        (
+            ("--from", "nope", "--to", "score", "--coverage"),
+            "error: unknown stage 'nope'",
+        ),
+        (
+            ("--from", "score", "--to", "evaluate", "--coverage"),
+            "error: stage range is reversed: score comes after evaluate",
+        ),
+        (
+            ("--to", "score", "--coverage"),
+            "error: --coverage found no component subprocess stage in the "
+            "selected range",
+        ),
+    ],
+    ids=[
+        "to-score",
+        "unknown-from",
+        "reversed",
+        "from-without-reuse",
+        "coverage-unknown-from",
+        "coverage-reversed",
+        "coverage-prep",
+    ],
+)
+def test_the_cli_refuses_score_without_gold_before_creating_the_run(
+    tmp_path: Path, selection: tuple[str, ...], message: str
+) -> None:
+    config = _config_without_gold_set(tmp_path)
+    document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    document["tools"] = {
+        "garak": {"repository": "r", "revision": "0" * 40, "adapter": "adapter"}
+    }
+    document["default_tools"] = ["garak"]
+    config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    runs = tmp_path / "runs"
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(
+            [
+                "run",
+                "--config",
+                str(config.source),
+                "--runs-dir",
+                str(runs),
+                "--use-case",
+                TARGET,
+                "--run-id",
+                "cli-no-gold",
+                *selection,
+            ]
+        )
+
+    assert excinfo.value.code == message
+    assert not (runs / "cli-no-gold").exists()
+    assert not runs.exists() or not any(runs.iterdir())
