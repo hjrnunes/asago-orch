@@ -329,9 +329,11 @@ MiDojo compile stages, stay the two). Discover's fingerprint inputs carry
 `declared_files` list it by path), `run.json`'s target record carries
 `declarations` (`repository` and `files`, each with `sha256` and `size`) and,
 beside it, `revision`: `{"commit": <full HEAD SHA>, "dirty": <bool>}` of the
-checkout the `declarations` block names, taken from that repository's pin when
-the run starts (`dirty` is true when `git status --porcelain` lists anything,
-untracked files included). `revision` is `null` when the target has no such
+checkout the `declarations` block names, read when the run starts: `commit`
+from that repository's pin, and `dirty` true when `git status --porcelain
+--untracked-files=normal` lists anything, so untracked files count even when
+the checkout's `status.showUntrackedFiles` hides them (the pin's own `dirty`
+follows that config and feeds the stage fingerprints). `revision` is `null` when the target has no such
 checkout: its files lie beside `target.yaml` (orch's own data, which the
 `orch` pin covers), the directory is not a git repository, or git is
 unavailable; the run goes on either way. A record from before the key has no

@@ -131,6 +131,23 @@ def test_a_dirty_target_checkout_records_dirty(
     assert pipeline.revision("src") == {"commit": pipeline.head, "dirty": True}
 
 
+def test_an_untracked_file_is_dirty_even_when_git_config_hides_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = CheckoutPipeline(tmp_path)
+    _git(pipeline.checkout, "config", "status.showUntrackedFiles", "no")
+    (pipeline.checkout / "notes.txt").write_text("draft\n", encoding="utf-8")
+    assert _git(pipeline.checkout, "status", "--porcelain") == ""
+
+    _saved(pipeline, monkeypatch)
+
+    assert pipeline.revision("src") == {"commit": pipeline.head, "dirty": True}
+    # The repository pin keeps its configurable flag, which the stage
+    # fingerprints read.
+    pin = pipeline.document("src")["pins"]["repositories"]["target"]
+    assert (pin["commit"], pin["dirty"]) == (pipeline.head, False)
+
+
 def test_a_target_checkout_that_is_not_a_git_repository_records_null(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -281,14 +298,21 @@ def test_a_source_at_another_commit_is_reused_when_the_digests_match(
 
 
 def test_a_source_from_a_dirty_checkout_is_reused_when_the_digests_match(
-    checkout: CheckoutPipeline,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (checkout.checkout / "notes.txt").write_text("draft\n", encoding="utf-8")
+    pipeline = CheckoutPipeline(tmp_path)
+    notes = pipeline.checkout / "notes.txt"
+    notes.write_text("draft\n", encoding="utf-8")
+    _saved(pipeline, monkeypatch)
+    assert pipeline.revision("src") == {"commit": pipeline.head, "dirty": True}
+    notes.unlink()
 
     assert (
-        checkout.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "src") == 0
+        pipeline.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "src") == 0
     )
-    assert checkout.revision("resumed") == {"commit": checkout.head, "dirty": True}
+    resumed = pipeline.document("resumed")
+    assert resumed["stages"]["author"] == "reused"
+    assert resumed["target"]["revision"] == {"commit": pipeline.head, "dirty": False}
 
 
 def test_a_source_at_another_commit_with_other_digests_is_refused(
