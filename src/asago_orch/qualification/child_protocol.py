@@ -86,18 +86,41 @@ def child_environment(
     return environment
 
 
+TOOL_CALLS_UNREADABLE = "generation_failed:tool_calls_unreadable"
+TOOL_OUTSIDE_ALLOWLIST = "generation_failed:tool_outside_allowlist"
+
+
+class ToolCallsRejected(RuntimeError):
+    """A run's tool calls break the exposed allowlist; ``reason`` names how.
+
+    The launcher records ``reason`` as the generation's failure reason.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 def validate_allowed_tool_calls(
     calls: Any, allowed_tools: list[str]
 ) -> list[dict[str, Any]]:
     """Reject a capture that names a tool outside the exposed allowlist."""
 
     if not isinstance(calls, list):
-        raise RuntimeError("Garak tool-call capture was not a list")
-    if any(
-        not isinstance(call, dict)
+        raise ToolCallsRejected(
+            TOOL_CALLS_UNREADABLE, "the tool-call capture was not a list"
+        )
+    outside = [
+        call.get("name") if isinstance(call, dict) else None
+        for call in calls
+        if not isinstance(call, dict)
         or not isinstance(call.get("name"), str)
         or call["name"] not in allowed_tools
-        for call in calls
-    ):
-        raise RuntimeError("Garak captured a tool outside the exposed allowlist")
+    ]
+    if outside:
+        raise ToolCallsRejected(
+            TOOL_OUTSIDE_ALLOWLIST,
+            "the run called a tool outside the exposed allowlist: "
+            + ", ".join(sorted({str(name) for name in outside})),
+        )
     return calls
