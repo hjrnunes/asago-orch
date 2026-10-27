@@ -9,8 +9,10 @@ checkout that moves while a stage runs (a merge that edits the runtime
 contract) would reach every item that starts afterwards while ``run.json``
 still records the digest taken when the run started. A run therefore pins
 every such reference before its first stage. A reference is classified by
-the file it resolves to (links followed), not by how it is spelled, under
-exactly one of two rules:
+the file it resolves to, not by how it is spelled, under exactly one of two
+rules. A path is resolved only through the file system (links followed and
+``..`` taken after them), never normalized as text, so ``link/../x`` names
+the file the command opens:
 
 ``copy``
     The file is copied to ``<run>/inputs/``: a use-case or target file to
@@ -29,11 +31,13 @@ exactly one of two rules:
     each stage that names it ends; a change, a link repointed to another
     file, or an input that can no longer be read fails that stage
     (``input_changed``). This rule covers each model-profiles file
-    (:func:`credential_files`: any file a configured stage names as one, by
-    flag or setting, however a command spells it), which holds credentials
-    that run records must not copy, so its digest leaves out each entry's
-    ``api_key`` and nothing else; and a reference that names a directory,
-    which is digested as a tree.
+    (:func:`credential_files`: any file a configured stage passes as one, in
+    any form :func:`profiles_values` reads, or names in a setting, however a
+    command spells it), which holds credentials that run records must not
+    copy, so its digest leaves out each entry's ``api_key``, flat or nested
+    under ``profiles``, and nothing else; and a reference that names a
+    directory, which is digested as a tree. An error in the check itself
+    fails the stage too.
 
 ``run.json`` lists every pinned reference under ``pinned_inputs``, keyed by
 the reference as the command writes it, with its rule, the path the command
@@ -49,8 +53,8 @@ Refused when the configuration loads (and for ``--stage-arg`` values): an
 argument whose file placeholder is followed by another placeholder
 (``{repo:producer}/{item_stem}.yaml``), and a foreach glob that names a
 use-case or checkout file; each would name live checkout files no run can
-pin. A run whose inputs cannot be read when it starts ends ``failed`` with an
-``inputs not pinned`` note.
+pin. A run that cannot pin its inputs when it starts, for any reason, ends
+``failed`` with an ``inputs not pinned`` note and no stage attempted.
 
 Not pinned: ``{bin:KEY}`` and ``{python:KEY}`` name code, which the
 repository pins in ``run.json`` cover; ``{input:STAGE}``, ``{output_dir}``,
@@ -75,7 +79,6 @@ in-process stages, which pin nothing.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -107,33 +110,40 @@ _REFERENCE = re.compile(r"\{(target|repo):([A-Za-z0-9_.-]+)\}")
 _RUNTIME_CONTRACT = "runtime_contract"
 
 
-def stage_references(
-    stage: Stage, extra_values: Sequence[str] = ()
-) -> list[tuple[str, bool]]:
+def stage_references(stage: Stage, extra_values: Sequence[str] = ()) -> list[str]:
     """Return each file reference a stage's commands name, in order.
 
-    Each is the reference and whether it is a model-profiles file: the value
-    of a profiles-file flag. The commands are the stage's argv with its
-    ``--stage-arg`` values, and its foreach finalize command. Raise
-    :class:`ConfigError` for an argument a run cannot pin
-    (:func:`~asago_orch.config.check_file_reference`).
+    The commands are the stage's argv with its ``--stage-arg`` values, and
+    its foreach finalize command. Raise :class:`ConfigError` for an argument
+    a run cannot pin (:func:`~asago_orch.config.check_file_reference`).
     """
 
-    found: list[tuple[str, bool]] = []
+    found: list[str] = []
     finalize = stage.foreach.finalize if stage.foreach is not None else ()
-    for parts in ((*stage.argv, *extra_values), finalize):
-        previous: str | None = None
-        for part in (str(value) for value in parts):
-            check_file_reference(part, f"stage '{stage.id}'")
-            split = file_reference(part)
-            if split is not None:
-                prefix, reference = split
-                profiles = (
-                    previous in PROFILES_FILE_FLAGS
-                    or prefix.removesuffix("=") in PROFILES_FILE_FLAGS
-                )
-                found.append((reference, profiles))
-            previous = part
+    for part in (str(value) for value in (*stage.argv, *extra_values, *finalize)):
+        check_file_reference(part, f"stage '{stage.id}'")
+        split = file_reference(part)
+        if split is not None:
+            found.append(split[1])
+    return found
+
+
+def profiles_values(parts: Sequence[str]) -> list[str]:
+    """Return every value a command passes as a model-profiles file.
+
+    Both ``--profiles-file VALUE`` and ``--profiles-file=VALUE`` count, for
+    each flag of :data:`~asago_orch.run.profiles.PROFILES_FILE_FLAGS`.
+    """
+
+    found: list[str] = []
+    previous: str | None = None
+    for part in (str(value) for value in parts):
+        flag, equals, value = part.partition("=")
+        if equals and flag in PROFILES_FILE_FLAGS:
+            found.append(value)
+        elif previous in PROFILES_FILE_FLAGS:
+            found.append(part)
+        previous = part
     return found
 
 
@@ -145,27 +155,48 @@ def credential_files(
 ) -> frozenset[Path]:
     """Return the resolved path of every model-profiles file the run may read.
 
-    That is each file named as a profiles file by any configured stage's
-    commands or ``--stage-arg`` values, by placeholder or by an absolute
-    path, and each in-process stage's ``profiles_file`` setting (its own or
-    its judge's), which the stage reads from the producer checkout. A file
-    in this set is never copied, however a command spells it.
+    That is each file any configured stage's commands or ``--stage-arg``
+    values pass as a profiles file (:func:`profiles_values`, in its argv or
+    its finalize command), as a placeholder, an absolute path, or a path
+    relative to the directory the command runs in; and each in-process
+    stage's ``profiles_file`` setting (its own or its judge's), which the
+    stage reads from the producer checkout. A file in this set is never
+    copied, however a command spells it.
     """
 
     found: set[Path] = set()
     for stage in config.stages:
         extra = tuple(str(value) for value in extra_argv.get(stage.id, ()))
-        for reference, profiles in stage_references(stage, extra):
-            if profiles:
-                path = _passed_path(config, stage, reference, use_case)
+        finalize = stage.foreach.finalize if stage.foreach is not None else ()
+        for parts in ((*stage.argv, *extra), finalize):
+            for value in profiles_values(parts):
+                path = _command_path(config, stage, value, use_case)
                 if path is not None:
                     found.add(path.resolve())
-        templates = (*stage.argv, *extra)
-        for flag, value in zip(templates, templates[1:], strict=False):
-            if str(flag) in PROFILES_FILE_FLAGS and Path(str(value)).is_absolute():
-                found.add(Path(str(value)).resolve())
         found.update(_setting_profiles_files(config, stage))
     return frozenset(found)
+
+
+def _command_path(
+    config: ProjectsConfig, stage: Stage, value: str, use_case: UseCase | None
+) -> Path | None:
+    """Return the path one command value names, from where the command runs.
+
+    Return None for a value this run cannot resolve without a stage attempt
+    (one naming a stage output or an item), which names no checkout file.
+    """
+
+    try:
+        path = Path(stage.resolve_value(value, config, use_case=use_case))
+    except ConfigError:
+        return None
+    if path.is_absolute():
+        return path
+    try:
+        return config.repository(stage.owner).path / path
+    except ConfigError:
+        # The runner runs such a stage in the run directory.
+        return None
 
 
 def _setting_profiles_files(config: ProjectsConfig, stage: Stage) -> set[Path]:
@@ -210,7 +241,7 @@ def pin_run_inputs(
 
     named: dict[str, list[str]] = {}
     for stage in stages:
-        for reference, _ in stage_references(stage, extra_argv.get(stage.id, ())):
+        for reference in stage_references(stage, extra_argv.get(stage.id, ())):
             stage_ids = named.setdefault(reference, [])
             if stage.id not in stage_ids:
                 stage_ids.append(stage.id)
@@ -304,15 +335,16 @@ def _passed_path(
 ) -> Path | None:
     """Return the path a reference resolves to, as the command passes it.
 
-    Links are not followed. Return None for a reference this run cannot
+    The text is kept as it is: no ``..`` is collapsed, since only the file
+    system knows where ``link/..`` leads, so every caller resolves it with
+    :meth:`Path.resolve`. Return None for a reference this run cannot
     resolve; the stage reports the same error when it resolves its command.
     """
 
     try:
-        value = stage.resolve_value(reference, config, use_case=use_case)
+        return Path(stage.resolve_value(reference, config, use_case=use_case))
     except ConfigError:
         return None
-    return Path(os.path.abspath(value))
 
 
 def _pin(
@@ -368,7 +400,7 @@ def _check_entry(passed: Path, source: Path, digest: str) -> dict[str, Any]:
     }
     current, error = _current_digest(entry, source)
     if error is not None:
-        raise OSError(error)
+        raise RunRecordError(f"cannot pin input {passed}: {error}")
     entry["sha256"] = current
     return entry
 
@@ -462,8 +494,8 @@ def _current_digest(
         if not path.is_file():
             return None, None
         return profiles_file_digest(path), None
-    except OSError as exc:
-        return None, str(exc)
+    except Exception as exc:  # noqa: BLE001 - an unreadable input is a change
+        return None, f"{type(exc).__name__}: {exc}"
 
 
 __all__ = [
@@ -478,6 +510,7 @@ __all__ = [
     "credential_files",
     "pin_run_inputs",
     "pinned_copies",
+    "profiles_values",
     "stage_copies",
     "stage_references",
 ]

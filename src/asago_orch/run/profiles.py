@@ -117,11 +117,29 @@ def profile_entry_fingerprint(
     return {"name": name, "entry_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
+def _without_credentials(profiles: Mapping[Any, Any]) -> dict[str, Any]:
+    """Return a profiles mapping whose entries keep every field but credentials."""
+
+    return {
+        str(name): (
+            {
+                str(field): value
+                for field, value in entry.items()
+                if field not in CREDENTIAL_FIELDS
+            }
+            if isinstance(entry, Mapping)
+            else entry
+        )
+        for name, entry in profiles.items()
+    }
+
+
 def profiles_file_digest(path: Path) -> str:
     """Return a digest of a whole profiles file without its credentials.
 
     Every profile and every field counts except each entry's credential
-    fields (:data:`CREDENTIAL_FIELDS`, matched by exact name), so any change
+    fields (:data:`CREDENTIAL_FIELDS`, matched by exact name), in the flat
+    shape and in the one nested under ``profiles``, so any change
     to a model setting changes the digest while a rotated key does not.
     Profile names are never dropped. A file that is not a YAML mapping is
     digested as bytes; a missing or unreadable file raises :class:`OSError`.
@@ -134,18 +152,13 @@ def profiles_file_digest(path: Path) -> str:
         document = None
     if not isinstance(document, Mapping):
         return hashlib.sha256(raw).hexdigest()
-    entries = {
-        str(name): (
-            {
-                str(field): value
-                for field, value in entry.items()
-                if field not in CREDENTIAL_FIELDS
-            }
-            if isinstance(entry, Mapping)
-            else entry
-        )
-        for name, entry in document.items()
-    }
+    entries = _without_credentials(document)
+    # The consumer and orch also read profiles nested under ``profiles``; the
+    # producer reads that key as one more flat entry. Both readings are
+    # stripped, so neither reader's credentials count.
+    nested = entries.get("profiles")
+    if isinstance(nested, Mapping):
+        entries["profiles"] = _without_credentials(nested)
     canonical = json.dumps(
         entries,
         ensure_ascii=True,
