@@ -710,11 +710,13 @@ def test_a_failed_setup_records_its_error(tmp_path: Path) -> None:
     [
         (ToolRunFailed("tool_exit:3", None), "tool_exit:3"),
         (RuntimeError("tool server refused"), "tool server refused"),
-        (RuntimeError(), None),
+        # A failure that gives no reason is named by its type.
+        (RuntimeError(), "generation_failed:RuntimeError"),
+        (ToolRunFailed(None, None), "generation_failed:ToolRunFailed"),
     ],
 )
 def test_a_failed_generation_records_its_reason_beside_its_type(
-    tmp_path: Path, error: Exception, reason: str | None
+    tmp_path: Path, error: Exception, reason: str
 ) -> None:
     def generation_dispatch(**kwargs: Any) -> dict[str, Any]:
         raise error
