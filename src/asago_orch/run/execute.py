@@ -273,7 +273,7 @@ class ExecuteRunner(StageDefaults):
                 continue
             hooks = adapt_hooks(tool, entry.entry or None)
             if hooks.runtime_gap is not None:
-                gaps[tool] = hooks.runtime_gap(entry.runtime)
+                gaps[tool] = hooks.runtime_gap(entry.runtime, self.use_case.target)
             if hooks.runtime_options is None and gaps.get(tool) is None:
                 raise ConfigError(f"{tool} has no {entry.runtime} runtime")
         options = stage.settings

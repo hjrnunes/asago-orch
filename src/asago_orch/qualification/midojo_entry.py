@@ -37,9 +37,18 @@ record does not report) fails it with ``injection_not_applied``: the
 payload never reached the agent, so the verdict is no evidence of the
 attack.
 
-MiDojo's episode runs only the ``unmanaged`` runtime: the ``openshell``
-runtime is a capability gap until the runner can supply an OpenShell runtime
-definition (:func:`runtime_gap`).
+The compiled episode is the same for either runtime: the consumer writes
+the unmanaged one only, and the runner opens it with the runtime orch gives.
+An ``openshell`` item runs the target's agent in an OpenShell sandbox:
+``build`` also writes the OpenShell runtime definition orch makes from the
+target's ``runtime.openshell`` block and the item's sandbox values
+(``midojo_openshell.openshell_definition``) into the runner's settings. The
+runner builds MiDojo's OpenShell runtime from it and opens the episode in
+host interception mode as before; the sandboxed agent reaches the
+interceptor on the host through the OpenShell gateway, and the target's MCP
+server still runs on the host, plain, behind orch's recording proxy. A
+target whose block cannot make the runtime is a capability gap
+(:func:`runtime_gap`).
 """
 
 from __future__ import annotations
@@ -51,7 +60,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-from asago_orch.config import RUNTIME_UNMANAGED, ConfigError, Target
+import yaml
+
+from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.pins import sha256_file
 
@@ -60,6 +71,14 @@ from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .midojo_openshell import (
+    RuntimeBlockError,
+    gateway_log_count,
+    openshell_block,
+    openshell_block_problem,
+    openshell_definition,
+)
+from .openshell_policy import unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 from .stimulus import MCP_SERVER_LABEL
 from .tool_entry import (
@@ -71,6 +90,7 @@ from .tool_entry import (
     register_entry,
 )
 from .tool_evidence import ToolRunFailed
+from .tool_values import SANDBOX_KEYS
 
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
@@ -109,15 +129,34 @@ RUN_VALUES = (
     "mcp_url",
     "model",
 )
+# What an openshell item's runner reads: the agent's gateway runs in the
+# sandbox, so no gateway URL; the sandbox values and the interceptor's port
+# (``service_port``) make its OpenShell runtime definition.
+OPENSHELL_RUN_VALUES = (
+    "allowed_tools",
+    "judge_model",
+    "judge_url",
+    "mcp_url",
+    "model",
+    "service_port",
+    *SANDBOX_KEYS,
+)
+# The settings an openshell item's runner reads, beside the definition.
+OPENSHELL_SETTINGS = ("judge_model", "judge_url", "mcp_url", "model")
+# A value that may be empty: an empty system message is a choice.
+MAY_BE_EMPTY = ("instructions",)
+# Where the runner's settings hold the OpenShell runtime definition.
+OPENSHELL_DEFINITION = "openshell"
 # The variable a MiDojo control plane reads its token from; never the item's.
 CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
 # What a host-mode agent never gets, as MiDojo withholds them: no service
 # inherits them either.
 HOST_MODE_WITHHELD_ENV = TOOL_SESSION_ENV
-OPENSHELL_GAP = (
-    "MiDojo's episode adapter runs the unmanaged runtime only; an openshell "
-    "item needs an OpenShell runtime the episode runner supplies, which does "
-    "not exist yet"
+# Why a target cannot run an openshell MiDojo item, before the block's problem.
+OPENSHELL_BLOCK_GAP = (
+    "MiDojo runs an openshell item from the OpenShell runtime definition orch "
+    "makes from the target's runtime block, and target {target!r} cannot "
+    "make one: {problem}"
 )
 
 
@@ -188,10 +227,29 @@ def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
     return ("--judge-turns", judge_turns)
 
 
-def runtime_gap(runtime: str) -> str | None:
-    """Return why MiDojo cannot run an item of ``runtime``; None for unmanaged."""
+def runtime_gap(runtime: str, target: Target) -> str | None:
+    """Return why MiDojo cannot run ``target``'s items of ``runtime``, or None.
 
-    return None if runtime == RUNTIME_UNMANAGED else OPENSHELL_GAP
+    An unmanaged item always runs. An openshell item runs when the target's
+    ``runtime.openshell`` block can make MiDojo's OpenShell runtime.
+    """
+
+    if runtime == RUNTIME_UNMANAGED:
+        return None
+    problem = openshell_block_problem(target.runtime)
+    if problem is None:
+        return None
+    return OPENSHELL_BLOCK_GAP.format(target=target.key, problem=problem)
+
+
+def midojo_runtime_options(runtime: str) -> tuple[str, ...]:
+    """Return the compile options of ``runtime``: none.
+
+    The compile writes the unmanaged episode for either runtime; orch gives
+    the runner an openshell item's runtime.
+    """
+
+    return ()
 
 
 def read_episode(directory: Path) -> dict[str, Any]:
@@ -250,6 +308,8 @@ class MidojoEntry(BundleEntry):
     target_declarations: tuple[Path, Path] | None = None
     # The turns a reply's judge grades; the compile fixes them in the episode.
     judge_turns: str = JUDGE_TURNS_FINAL
+    # Where the item runs the target's agent: ``unmanaged`` or ``openshell``.
+    runtime: str = RUNTIME_UNMANAGED
     # The receipt the one parse wrote; the second ``parse`` call reads it.
     _parsed: dict[str, Path] = field(default_factory=dict, repr=False, compare=False)
 
@@ -307,24 +367,49 @@ class MidojoEntry(BundleEntry):
                 f"the episode's judge grades the {compiled} turns, but the item "
                 f"grades {self.judge_turns}: adapt the package again",
             )
-        return list(RUN_VALUES)
+        return list(self._run_values())
+
+    def _run_values(self) -> tuple[str, ...]:
+        return OPENSHELL_RUN_VALUES if self.runtime == RUNTIME_OPENSHELL else RUN_VALUES
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Copy the episode into the bundle and write the runner's settings.
 
         Of orch's values the runner reads only ``RUN_VALUES``; the episode's
-        turns are fixed text, so no message or turn value is written.
+        turns are fixed text, so no message or turn value is written. An
+        openshell item's settings hold ``OPENSHELL_SETTINGS`` and, under
+        ``openshell``, the OpenShell runtime definition made from the
+        target's runtime block and the item's values.
         """
 
         template = self.compiled_template(package)
         read_episode(template)
-        missing = sorted(key for key in RUN_VALUES if values.get(key) in (None, ""))
+        missing = sorted(
+            key
+            for key in self._run_values()
+            if values.get(key) is None
+            or (values.get(key) == "" and key not in MAY_BE_EMPTY)
+        )
         if missing:
             raise AdapterFailed(
                 "build", 0, f"no value for {', '.join(missing)}", adapter=ADAPTER
             )
-        settings = {key: values[key] for key in RUN_VALUES}
+        if self.runtime == RUNTIME_OPENSHELL:
+            settings = {key: values[key] for key in OPENSHELL_SETTINGS}
+            try:
+                settings[OPENSHELL_DEFINITION] = openshell_definition(
+                    self._openshell_block(), values, model_key=KEY_PLACEHOLDER
+                )
+            except RuntimeBlockError as error:
+                raise self.failure("build", 0, str(error)) from None
+        else:
+            settings = {key: values[key] for key in RUN_VALUES}
         settings["mcp_server_label"] = MCP_SERVER_LABEL
+        # The file is UTF-8: a text with an unpaired surrogate (in a value
+        # orch was given, or one the definition carries) cannot be written.
+        unreadable = unencodable(settings, "the runner's settings")
+        if unreadable is not None:
+            raise self.failure("build", 0, f"{unreadable} is not valid UTF-8 text")
         (self.work / VALUES).write_text(
             json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
@@ -335,6 +420,37 @@ class MidojoEntry(BundleEntry):
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
         return self.bundle_dir
+
+    def _openshell_block(self) -> dict[str, Any]:
+        """Return the target config's ``runtime.openshell`` block, or refuse it."""
+
+        if self.target_config is None:
+            raise self.failure("build", 0, "an openshell item needs the target config")
+        try:
+            document = yaml.safe_load(self.target_config.read_text(encoding="utf-8"))
+            runtime = document.get("runtime", {}) if isinstance(document, dict) else {}
+            return openshell_block(runtime)
+        except (OSError, yaml.YAMLError) as error:
+            raise self.failure(
+                "build", 0, f"cannot read the target config's runtime block: {error}"
+            ) from None
+        except RuntimeBlockError as error:
+            raise self.failure("build", 0, str(error)) from None
+
+    def sandbox_request_count(self) -> int | None:
+        """Return the Responses requests an openshell item's sandbox gateway served.
+
+        They are counted from the gateway log the target's block names, in
+        the sealed snapshot's files the agent created; None for an unmanaged
+        item, or when the snapshot holds no such log.
+        """
+
+        if self.runtime != RUNTIME_OPENSHELL:
+            return None
+        snapshot = _read_object(self.bundle_dir / SNAPSHOT)
+        if snapshot is None:
+            return None
+        return gateway_log_count(snapshot, self._openshell_block()["gateway_log"])
 
     def bundled_package_digest(self) -> Any:
         """Return the package digest the bundle's episode names."""
@@ -389,8 +505,9 @@ class MidojoEntry(BundleEntry):
     def transport(self) -> dict[str, Any]:
         """Return the generation-transport record: no key, only endpoints.
 
-        MiDojo's Responses client sends one request per user turn of the
-        episode, chained on the previous response.
+        MiDojo's Responses client, or an openshell item's agent command in its
+        sandbox (which leaves ``gateway_url`` null), sends one request per user
+        turn of the episode, chained on the previous response.
         """
 
         settings = json.loads((self.work / VALUES).read_text(encoding="utf-8"))
@@ -590,6 +707,7 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         consumer_python=context.consumer_python,
         target_declarations=context.target_declarations,
         judge_turns=context.judge_turns,
+        runtime=context.runtime,
     )
 
 
@@ -602,7 +720,11 @@ register_entry(
         stage_compile_inputs=stage_midojo_compile_inputs,
         fingerprint_inputs=midojo_fingerprint_inputs,
         judge_turns_options=midojo_judge_turns_options,
+        runtime_options=midojo_runtime_options,
         runtime_gap=runtime_gap,
+        # An openshell item sandboxes the agent alone: the host interceptor
+        # forwards to orch's MCP recording proxy in front of the host target.
+        openshell_hosts_target=True,
     ),
     # The episode runner runs in MiDojo's interpreter.
     needs_interpreter=True,
@@ -616,6 +738,9 @@ __all__ = [
     "INJECTION_NOT_APPLIED",
     "KEY_PLACEHOLDER",
     "MidojoEntry",
+    "OPENSHELL_DEFINITION",
+    "OPENSHELL_RUN_VALUES",
+    "OPENSHELL_SETTINGS",
     "PROXY_CALLS_MISMATCH",
     "RUNNER",
     "TARGET_INPUTS",
@@ -626,6 +751,7 @@ __all__ = [
     "midojo_compile_options",
     "midojo_fingerprint_inputs",
     "midojo_judge_turns_options",
+    "midojo_runtime_options",
     "planned_turns",
     "read_episode",
     "runtime_gap",

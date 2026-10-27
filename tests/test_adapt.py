@@ -335,6 +335,8 @@ def _use_case(target: str, tmp_path: Path) -> SimpleNamespace:
             key=target,
             is_declared=False,
             manifest=declared / "target.yaml",
+            # No runtime block: an openshell MiDojo item of it is a gap.
+            runtime={},
             declaration_files=files,
             declaration_digests=lambda: {
                 path.name: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -428,9 +430,11 @@ def test_a_midojo_episode_is_a_template_when_its_verifiers_are_beside_it(
     assert problem in item["failure_reason"]
 
 
-def test_a_midojo_openshell_runtime_is_a_capability_gap_without_a_compile(
+def test_a_midojo_openshell_item_of_a_blockless_target_is_a_gap_without_a_compile(
     tmp_path: Path,
 ) -> None:
+    """The klarna target names no runtime.openshell block, so no runtime is made."""
+
     config, ledger, compile_command, _, _ = _midojo_setup(
         tmp_path, _use_case("klarna", tmp_path)
     )
@@ -463,7 +467,8 @@ def test_a_midojo_openshell_runtime_is_a_capability_gap_without_a_compile(
     assert gap["tool"] == "midojo"
     assert gap["scenario_id"] == "SCN-1"
     assert gap["delivery"] == "sequential"
-    assert "unmanaged runtime only" in gap["reason"]
+    assert "target 'klarna' cannot make one" in gap["reason"]
+    assert "no runtime.openshell block" in gap["reason"]
 
 
 def test_midojo_adapt_without_a_target_is_a_config_error(tmp_path: Path) -> None:

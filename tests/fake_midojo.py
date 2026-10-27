@@ -268,12 +268,14 @@ class FakeMidojoAdapter:
 
 
 def allow_openshell(monkeypatch: Any) -> None:
-    """Give MiDojo the adapt hooks of a tool that runs openshell items.
+    """Give MiDojo the adapt hooks of a tool that runs the target in OpenShell.
 
-    MiDojo's episode runner runs the ``unmanaged`` runtime only, so its
-    openshell items are capability gaps. The launcher's and execute's hosting
-    of an openshell item serves a tool whose runner supplies the runtime;
-    these hooks stand for one.
+    MiDojo's own openshell items sandbox the agent alone, from the target's
+    runtime block, with the target on the host. The launcher's and execute's
+    hosting of an item whose tool runs the target itself in the sandbox (no
+    host target, gateway or MCP proxy) serves another tool; these hooks stand
+    for one: no target gap, a compile option for the runtime, and no host
+    target.
     """
 
     hooks = tool_entry.adapt_hooks("midojo")
@@ -286,6 +288,7 @@ def allow_openshell(monkeypatch: Any) -> None:
             runtime_options=lambda runtime: (
                 ("--runtime", runtime) if runtime != "unmanaged" else ()
             ),
+            openshell_hosts_target=False,
         ),
     )
 

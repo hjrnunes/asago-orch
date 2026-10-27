@@ -66,6 +66,7 @@ _TARGET_KEYS = (
     "runtime_contract",
     "endpoint",
     "discovery",
+    "runtime",
 )
 # A live target's ``declarations`` names the directory, inside a configured
 # repository, that holds its tools-list.json and runtime-spec.yaml; without it
@@ -503,6 +504,10 @@ class Target:
     # The repository whose checkout holds the declaration files, or None when
     # they lie beside target.yaml.
     declarations_repository: str | None = None
+    # A live target's ``runtime`` block: how a tool's runtime other than the
+    # default runs the target's agent, by runtime (``openshell``). The tool
+    # that runs the runtime reads its entry; empty when the target has none.
+    runtime: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def declaration_files(self) -> tuple[Path, Path]:
@@ -614,6 +619,7 @@ class Target:
             authorized_as=authorized_as,
             endpoint=endpoint,
             declarations_repository=repository,
+            runtime=_target_runtime(entry.get("runtime", {}), label, manifest),
         )
 
     @classmethod
@@ -1462,6 +1468,24 @@ def _input_path(base: Path, raw_path: Any, roots: Sequence[Path], where: str) ->
     return input_path
 
 
+def _target_runtime(raw: Any, label: str, manifest: Path) -> dict[str, Any]:
+    """Return a live target's ``runtime`` block: a mapping of runtime to settings.
+
+    Each key is one of ``TOOL_RUNTIMES`` off the default; its settings are the
+    running tool's to read, so only their being a mapping is checked here.
+    """
+
+    block = _as_mapping(raw, f"{label} ({manifest}) runtime")
+    for runtime, settings in block.items():
+        if runtime == RUNTIME_UNMANAGED or runtime not in TOOL_RUNTIMES:
+            raise ConfigError(
+                f"{label} ({manifest}) runtime names {runtime!r}, not a runtime "
+                f"off the default ({', '.join(TOOL_RUNTIMES[1:])})"
+            )
+        _as_mapping(settings, f"{label} ({manifest}) runtime.{runtime}")
+    return block
+
+
 def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} must be a mapping")
@@ -2216,6 +2240,12 @@ def _tool_openshell(entry: Mapping[str, Any], where: str) -> OpenshellSettings:
     gateway = settings.get("gateway", DEFAULT_OPENSHELL_GATEWAY)
     if not isinstance(gateway, str) or not gateway.strip():
         raise ConfigError(f"{where}.gateway must be a non-empty string")
+    try:
+        gateway.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ConfigError(
+            f"{where}.gateway is not valid UTF-8 text: {ascii(gateway)}"
+        ) from None
     timeout = settings.get("agent_timeout", DEFAULT_AGENT_TIMEOUT_S)
     if (
         isinstance(timeout, bool)

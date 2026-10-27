@@ -13,10 +13,12 @@ and ``judge_turns``. A key beyond them is supplied
 only when ``requires`` names it, and orch refuses a ``requires`` key outside
 the catalog before the tool starts. Such keys are ``service_port``, a free
 loopback port outside the ports the run already uses, and the sandbox keys of
-an item whose tool runs the target in OpenShell: ``image_id``,
+an item whose tool runs the target or its agent in OpenShell: ``image_id``,
 ``relay_port``, ``relay_url``, ``instructions``, ``gateway`` and
-``agent_timeout``. Such an item writes ``gateway_url`` and ``mcp_url`` as
-null: orch starts no gateway and no MCP proxy for it.
+``agent_timeout``. Such an item writes ``gateway_url`` as null, since its
+gateway runs in the sandbox, and ``mcp_url`` as null unless orch still runs
+the target and the MCP proxy on the host (a MiDojo item, whose host
+interceptor forwards to the proxy).
 """
 
 from __future__ import annotations

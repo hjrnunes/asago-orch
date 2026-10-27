@@ -32,6 +32,7 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.openshell_preflight import CommandResult
+from asago_orch.qualification import midojo_entry
 from asago_orch.run.adapt import make_adapt_runner
 from asago_orch.run.execute import (
     OPENSHELL_PREFLIGHT_FAILED,
@@ -98,6 +99,10 @@ def test_an_openshell_runtime_and_its_settings_load(tmp_path: Path) -> None:
         ("    openshell: lab\n", "openshell"),
         ("    openshell:\n      cluster: lab\n", "unknown keys: cluster"),
         ("    openshell:\n      gateway: ''\n", "gateway must be a non-empty"),
+        (
+            '    openshell:\n      gateway: "lab\\ud800"\n',
+            r"gateway is not valid UTF-8 text: 'lab\\ud800'",
+        ),
         (
             "    openshell:\n      agent_timeout: 0\n",
             "agent_timeout must be a positive",
@@ -252,7 +257,9 @@ def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
     allow_openshell(monkeypatch)
 
 
-def test_adapt_compiles_no_openshell_selection_of_midojo(tmp_path: Path) -> None:
+def test_adapt_gaps_midojos_openshell_selection_for_a_target_without_a_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     unmanaged = _pipeline_config(tmp_path)
     openshell = unmanaged.with_tool_runtime("midojo", RUNTIME_OPENSHELL)
     package, out = Path("/a/SCN-1"), Path("/run/stages/adapt/output/midojo/SCN-1")
@@ -260,9 +267,15 @@ def test_adapt_compiles_no_openshell_selection_of_midojo(tmp_path: Path) -> None
     plain = _adapt(unmanaged)._argv("midojo", package, out)
 
     assert "--runtime" not in plain
+    # The compile writes the unmanaged episode for either runtime.
+    assert _adapt(openshell)._argv("midojo", package, out) == plain
     assert _adapt(unmanaged)._runtime_gap("midojo") is None
+    # The test target names no runtime.openshell block.
     reason = _adapt(openshell)._runtime_gap("midojo")
-    assert reason is not None and "unmanaged runtime only" in reason
+    assert reason is not None and "no runtime.openshell block" in reason
+    assert f"target {TARGET!r} cannot make one" in reason
+    monkeypatch.setattr(midojo_entry, "openshell_block_problem", lambda runtime: None)
+    assert _adapt(openshell)._runtime_gap("midojo") is None
     assert _adapt(openshell, ("garak",))._argv("garak", package, out) == _adapt(
         unmanaged, ("garak",)
     )._argv("garak", package, out)
@@ -374,7 +387,7 @@ def _flag(argv: tuple[str, ...], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
 
-def test_midojos_openshell_items_run_no_preflight_and_are_refused_by_the_launcher(
+def test_midojo_openshell_items_of_a_blockless_target_run_no_preflight(
     tmp_path: Path,
 ) -> None:
     config = _pipeline_config(tmp_path, RUNTIME_OPENSHELL)
@@ -395,7 +408,24 @@ def test_midojos_openshell_items_run_no_preflight_and_are_refused_by_the_launche
     assert not any(part.startswith("--openshell") for part in midojo)
     alone = _execute(config, [], tools=("midojo",))
     gap = alone.settings(config.stage("execute")).tool_settings["midojo"].runtime_gap
-    assert gap is not None and "unmanaged runtime only" in gap
+    assert gap is not None and "no runtime.openshell block" in gap
+
+
+def test_midojo_openshell_items_of_a_target_with_a_block_get_the_preflight_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MiDojo's own hooks: no fake, only a target whose block makes the runtime."""
+
+    monkeypatch.setattr(midojo_entry, "openshell_block_problem", lambda runtime: None)
+    runner, stage, ledger, calls, preflight = _openshell_run(tmp_path, ("SCN-001",))
+
+    runner.run(stage, ledger)
+
+    assert preflight.calls.count(("openshell", "status")) == 1
+    (midojo,) = [call for call in calls if _flag(call, "--tool") == "midojo"]
+    assert _flag(midojo, "--tool-runtime") == "openshell"
+    assert _flag(midojo, "--openshell-gateway") == "lab"
+    assert _flag(midojo, "--openshell-image-id") == IMAGE_ID
 
 
 @pytest.mark.usefixtures("openshell_capable")

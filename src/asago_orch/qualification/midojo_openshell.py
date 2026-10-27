@@ -1,20 +1,57 @@
-"""What orch adds for an item that runs the target in OpenShell.
+"""What orch adds for an item that runs the target's agent in OpenShell.
 
-An ``openshell`` item has its tool create one sandbox per evaluation from the
-pinned sandbox image; the target and its gateway (OGX) run inside it. Orch
-starts no target, gateway or MCP proxy for it. It keeps the model relay and
-the judge proxy on loopback, which the sandbox reaches as
-``host.openshell.internal``, and the tool's control plane on its loopback
-port. MiDojo's episode runner runs the ``unmanaged`` runtime only, so a MiDojo
-openshell item is a capability gap (``midojo_entry.runtime_gap``) and none
-of this runs for it; these pieces were built for MiDojo's earlier
-``midojo-run`` path and serve a tool whose runner supplies the runtime.
+An ``openshell`` MiDojo item runs the target's agent in one sandbox per
+evaluation, created from the pinned sandbox image by MiDojo's OpenShell
+runtime, while the target's MCP server runs on the host as for an
+``unmanaged`` item, behind orch's MCP recording proxy. MiDojo's host
+interceptor forwards to that proxy. The sandbox reaches host loopback
+services through the OpenShell gateway as ``host.openshell.internal``: the
+model relay, and the interceptor, which listens on a fixed loopback port.
+
+The consumer's compile writes the unmanaged episode only. Orch supplies the
+OpenShell runtime definition from the target's ``runtime.openshell`` block
+in its ``target.yaml``:
+
+- ``agent_command``: the command MiDojo runs in the sandbox once per turn,
+  the turn's message appended;
+- ``policy``: the sandbox policy, OpenShell's ``SandboxPolicy`` as
+  camelCase proto-JSON, checked against the pinned OpenShell release's
+  schema (``openshell_policy.check_policy``: field names, enum value names,
+  integer ranges, lists and maps; ``networkMiddlewares`` is refused). Its
+  network rules must include an
+  endpoint ``{host: host.openshell.internal, port: "<interceptor_port>"}``
+  (the host interceptor) and one ``{host: host.openshell.internal, port:
+  "<relay_port>"}`` (the model relay), each rule naming the binaries it
+  lets out; a port slot, a JSON string equal to its name, stands only in
+  an endpoint's ``port``, and orch fills it with the port as an integer;
+- ``env`` (optional): the variables the agent command reads, each a text in
+  which ``{model}``, ``{relay_url}``, ``{model_key}``, ``{instructions}``
+  and ``{allowed_tools}`` stand for the item's values. No variable may give
+  or name MiDojo's session, control plane or the target's MCP URL: the
+  sandbox gets only the interceptor's ``MIDOJO_TOOL_URL`` and
+  ``MIDOJO_TOOL_TOKEN``, which MiDojo sets;
+- ``gateway_log``: the normalized path under ``/sandbox/workdir`` where the
+  agent leaves its gateway's access log. The sealed snapshot carries the
+  files the agent created there, and the item's Responses request count
+  comes from that log: the host gateway serves none of the item's requests.
+
+A target without the block, or with one that cannot make the runtime, is a
+capability gap with a reason naming what is missing
+(``openshell_block_problem``): every key and value of the block is
+type-checked, and every key and text must encode as UTF-8, so a malformed
+one is a reason, never a crash.
 
 This module holds the item's own pieces:
 
 - ``OpenshellItem``: the run's OpenShell gateway, the agent timeout, the image
-  ID the run's preflight resolved, and the item's control token.
-- ``sandbox_values``: the six sandbox values the bundle's template requires.
+  ID the run's preflight resolved, the item's control token, and whether the
+  target runs on the host.
+- ``sandbox_values``: the six sandbox values of the item.
+- ``openshell_block`` and ``openshell_definition``: the target's block, and
+  the runtime definition the episode runner builds MiDojo's OpenShell
+  runtime and host interception from.
+- ``gateway_log_count``: the Responses requests the sandbox's gateway
+  served, from the log in the sealed snapshot.
 - ``run_timeout`` and ``item_timeout``: how long the item's ``run`` phase and
   its whole launcher may take, from the agent timeout and the planned turns.
 - ``check_sandboxes``: after the item, list the sandboxes left in the
@@ -26,6 +63,7 @@ This module holds the item's own pieces:
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import secrets
 import subprocess
@@ -35,7 +73,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .boundary.loopback import sandbox_url
+from .boundary.gateway_accounting import parse_gateway_log
+from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
+from .openshell_policy import PolicyShapeError, check_policy, unencodable
+from .safe_lifecycle import TOOL_SESSION_ENV
 
 # The system message the agent gets. On the unmanaged path midojo-run sends
 # MiDojo's ``_resolve_system_message`` of the suite module as ``instructions``,
@@ -103,6 +144,360 @@ class OpenshellItem:
     # The bare ``sha256:<id>`` of the sandbox image, from the run's preflight.
     image_id: str
     control_token: str = field(repr=False)
+    # Whether orch still starts the target and the MCP recording proxy on the
+    # host: the tool sandboxes the agent alone (MiDojo's host interception).
+    hosts_target: bool = False
+
+
+# The target's runtime block entry an openshell item reads, and its keys.
+RUNTIME_BLOCK = "openshell"
+BLOCK_KEYS = ("agent_command", "env", "gateway_log", "policy")
+REQUIRED_BLOCK_KEYS = ("agent_command", "gateway_log", "policy")
+# The sandbox directory MiDojo seeds and carries created files out of.
+SANDBOX_WORKDIR = "/sandbox/workdir"
+INTERCEPTOR_PORT_SLOT = "<interceptor_port>"
+RELAY_PORT_SLOT = "<relay_port>"
+PORT_SLOTS = (INTERCEPTOR_PORT_SLOT, RELAY_PORT_SLOT)
+# What an ``env`` value may name: the item's values, as ``{name}``.
+ENV_PLACEHOLDERS = ("allowed_tools", "instructions", "model", "model_key", "relay_url")
+_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+# Where the interceptor listens and what the sandbox reaches it at: a loopback
+# port, which the sandbox reaches through the OpenShell gateway.
+INTERCEPTOR_BIND_HOST = LOOPBACK_HOST
+
+
+class RuntimeBlockError(ValueError):
+    """The target's runtime block cannot make MiDojo's OpenShell runtime."""
+
+
+def openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the target's ``runtime.openshell`` block, checked, or raise.
+
+    ``runtime`` is the target's whole ``runtime`` block. Raise
+    ``RuntimeBlockError``, and nothing else, naming what makes the block
+    unusable: every key and value is type-checked before it is used, and a
+    block YAML anchors make refer to itself is refused too.
+    """
+
+    try:
+        return _openshell_block(runtime)
+    except RecursionError:
+        raise RuntimeBlockError(
+            "runtime.openshell refers to itself or is nested too deeply"
+        ) from None
+
+
+def _openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(runtime, Mapping):
+        raise RuntimeBlockError("the target's runtime block is not a mapping")
+    block = runtime.get(RUNTIME_BLOCK)
+    if block is None:
+        raise RuntimeBlockError(
+            "the target has no runtime.openshell block, which names the agent "
+            "command, the sandbox policy and the gateway log"
+        )
+    where = "runtime.openshell"
+    block = _mapping(block, where)
+    # Every key and text the block holds must encode as UTF-8 before any of
+    # them is checked further, written to the runner's settings or named in
+    # a reason: OpenShell refuses an unpaired surrogate, and so would the
+    # settings file.
+    unreadable = unencodable(block, where)
+    if unreadable is not None:
+        raise RuntimeBlockError(f"{unreadable} is not valid UTF-8 text")
+    _known_keys(block, BLOCK_KEYS, where)
+    missing = [key for key in REQUIRED_BLOCK_KEYS if key not in block]
+    if missing:
+        raise RuntimeBlockError(f"{where} lacks {', '.join(missing)}")
+    command = block["agent_command"]
+    if not (
+        isinstance(command, list)
+        and command
+        and all(isinstance(part, str) and part for part in command)
+    ):
+        raise RuntimeBlockError(
+            f"{where}.agent_command is not a non-empty list of arguments"
+        )
+    _check_policy(block["policy"], f"{where}.policy")
+    env = _mapping(block.get("env", {}), f"{where}.env")
+    if not all(name and isinstance(value, str) for name, value in env.items()):
+        raise RuntimeBlockError(f"{where}.env is not a mapping of names to texts")
+    withheld = sorted(
+        name for name in env if name in TOOL_SESSION_ENV or name.startswith("MIDOJO_")
+    )
+    if withheld:
+        raise RuntimeBlockError(
+            f"{where}.env sets {', '.join(withheld)}: the sandbox gets no "
+            "MiDojo session, control plane or MCP URL but the interceptor's"
+        )
+    unknown = sorted(
+        {
+            name
+            for value in env.values()
+            for name in _PLACEHOLDER.findall(value)
+            if name not in ENV_PLACEHOLDERS
+        }
+    )
+    if unknown:
+        raise RuntimeBlockError(
+            f"{where}.env names unknown values: {', '.join(unknown)} "
+            f"(known: {', '.join(ENV_PLACEHOLDERS)})"
+        )
+    _check_gateway_log(block["gateway_log"], f"{where}.gateway_log")
+    return {**block, "env": dict(env)}
+
+
+def _check_policy(value: Any, where: str) -> None:
+    """Refuse a policy OpenShell would not take, or one that is no use here.
+
+    The policy is checked against the pinned OpenShell release's
+    ``SandboxPolicy`` schema (``openshell_policy.check_policy``), as MiDojo's
+    OpenShell runtime parses it, with each endpoint's port slot standing for
+    a port. Then its ``networkPolicies`` must hold a rule whose endpoint is
+    ``host.openshell.internal:<interceptor_port>`` and one whose endpoint is
+    ``host.openshell.internal:<relay_port>`` (the relay as the sandbox
+    reaches it); each rule names the endpoints and the binaries it lets out;
+    a port slot may stand nowhere but in an endpoint's ``port``.
+    """
+
+    policy = _mapping(value, where)
+    try:
+        check_policy(_slots_as_ports(policy), where)
+    except PolicyShapeError as error:
+        raise RuntimeBlockError(str(error)) from None
+    if "networkMiddlewares" in policy:
+        raise RuntimeBlockError(f"{where}.networkMiddlewares is not supported")
+    rules = policy.get("networkPolicies", {})
+    if not rules:
+        raise RuntimeBlockError(f"{where}.networkPolicies holds no rule")
+    endpoints = []
+    for name, rule in rules.items():
+        endpoints += _check_rule(rule, f"{where}.networkPolicies.{name}")
+    leaves = _leaves(policy)
+    for slot, purpose in (
+        (INTERCEPTOR_PORT_SLOT, "the host interceptor"),
+        (RELAY_PORT_SLOT, "the model relay"),
+    ):
+        hosts = [host for host, port in endpoints if port == slot]
+        if SANDBOX_HOST not in hosts:
+            raise RuntimeBlockError(
+                f"{where}.networkPolicies has no endpoint {{host: {SANDBOX_HOST}, "
+                f"port: {slot!r}}}: the sandbox cannot reach {purpose}"
+            )
+        if any(host != SANDBOX_HOST for host in hosts):
+            raise RuntimeBlockError(
+                f"{where} names port {slot!r} at another host than {SANDBOX_HOST}, "
+                f"where the sandbox reaches {purpose}"
+            )
+        if leaves.count(slot) != len(hosts):
+            raise RuntimeBlockError(f"{where} uses {slot!r} outside an endpoint's port")
+
+
+def _check_rule(rule: Mapping[str, Any], where: str) -> list[tuple[Any, Any]]:
+    """Check one network rule the schema took; return each ``(host, port)``."""
+
+    endpoints = rule.get("endpoints", [])
+    if not endpoints:
+        raise RuntimeBlockError(f"{where}.endpoints is not a non-empty list")
+    binaries = rule.get("binaries", [])
+    if not binaries:
+        raise RuntimeBlockError(
+            f"{where}.binaries is not a non-empty list: a rule names the "
+            "executables it lets out"
+        )
+    for index, binary in enumerate(binaries):
+        if not binary.get("path", "").startswith("/"):
+            raise RuntimeBlockError(
+                f"{where}.binaries[{index}].path is not an absolute path"
+            )
+    found = []
+    for index, endpoint in enumerate(endpoints):
+        at = f"{where}.endpoints[{index}]"
+        host, port = endpoint.get("host", ""), endpoint.get("port", 0)
+        if not host:
+            raise RuntimeBlockError(f"{at}.host is not a host name")
+        if not (port in PORT_SLOTS or 0 < port < 65536):
+            raise RuntimeBlockError(
+                f"{at}.port is not a port (1..65535) or one of {', '.join(PORT_SLOTS)}"
+            )
+        found.append((host, port))
+    return found
+
+
+def _slots_as_ports(policy: Mapping[str, Any]) -> Any:
+    """Return a copy of ``policy`` with each endpoint's port slot as a port.
+
+    Only an endpoint's ``port`` holds a slot that orch fills; a slot anywhere
+    else stays a text, which the schema or the slot check refuses.
+    """
+
+    rules = policy.get("networkPolicies")
+    if not isinstance(rules, Mapping):
+        return policy
+
+    def endpoint(item: Any) -> Any:
+        if isinstance(item, Mapping) and item.get("port") in PORT_SLOTS:
+            return {**item, "port": 1}
+        return item
+
+    def rule(item: Any) -> Any:
+        if isinstance(item, Mapping) and isinstance(item.get("endpoints"), list):
+            return {**item, "endpoints": [endpoint(each) for each in item["endpoints"]]}
+        return item
+
+    return {
+        **policy,
+        "networkPolicies": {name: rule(item) for name, item in rules.items()},
+    }
+
+
+def _check_gateway_log(value: Any, where: str) -> None:
+    """Refuse a gateway log the sealed snapshot cannot carry.
+
+    MiDojo carries out of the sandbox the files the agent created under its
+    workdir, so the log must be a normalized absolute path there.
+    """
+
+    if not (
+        isinstance(value, str)
+        and value.startswith(f"{SANDBOX_WORKDIR}/")
+        and posixpath.normpath(value) == value
+    ):
+        raise RuntimeBlockError(
+            f"{where} is not a normalized path under {SANDBOX_WORKDIR}: the "
+            "sandbox gateway's requests are counted from that file"
+        )
+
+
+def _mapping(value: Any, where: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise RuntimeBlockError(f"{where} is not a mapping")
+    bad = [key for key in value if not isinstance(key, str) or not key]
+    if bad:
+        raise RuntimeBlockError(f"{where} has keys that are not names: {ascii(bad)}")
+    return value
+
+
+def _known_keys(value: Mapping[str, Any], known: tuple[str, ...], where: str) -> None:
+    unknown = sorted(set(value) - set(known))
+    if unknown:
+        raise RuntimeBlockError(f"{where} has unknown keys: {', '.join(unknown)}")
+
+
+def openshell_block_problem(runtime: Mapping[str, Any]) -> str | None:
+    """Return why the target's runtime block cannot make the runtime; None if it can."""
+
+    try:
+        openshell_block(runtime)
+    except RuntimeBlockError as error:
+        return str(error)
+    return None
+
+
+def openshell_definition(
+    block: Mapping[str, Any],
+    values: Mapping[str, Any],
+    *,
+    model_key: str,
+) -> dict[str, Any]:
+    """Return the OpenShell runtime definition of one item, for the episode runner.
+
+    ``block`` is a checked ``runtime.openshell`` block and ``values`` the
+    item's values: its sandbox values (``SANDBOX_KEYS``), ``service_port``
+    (the interceptor's port), ``model`` and ``allowed_tools``. ``model_key``
+    is what the agent sends the relay, which holds the real key.
+
+    ``runtime`` holds the keyword arguments of MiDojo's ``OpenShellRuntime``,
+    ``gateway`` its ``configure`` cluster, and ``interceptor`` the host
+    interception's listener and the host the sandbox reaches it at.
+    """
+
+    ports = {
+        INTERCEPTOR_PORT_SLOT: values["service_port"],
+        RELAY_PORT_SLOT: values["relay_port"],
+    }
+    relay = urlsplit(values["relay_url"])
+    if relay.hostname != SANDBOX_HOST or relay.port != values["relay_port"]:
+        raise RuntimeBlockError(
+            f"the relay at {ascii(values['relay_url'])} is not {SANDBOX_HOST}:"
+            f"{values['relay_port']}, the endpoint the policy lets the sandbox reach"
+        )
+    substitutions = {
+        "allowed_tools": ",".join(values["allowed_tools"]),
+        "instructions": values["instructions"],
+        "model": values["model"],
+        "model_key": model_key,
+        "relay_url": values["relay_url"],
+    }
+    env = {
+        name: _PLACEHOLDER.sub(lambda match: str(substitutions[match[1]]), value)
+        for name, value in block.get("env", {}).items()
+    }
+    return {
+        "gateway": values["gateway"],
+        "runtime": {
+            "image": values["image_id"],
+            "agent_command": list(block["agent_command"]),
+            "policy": _fill_ports(block["policy"], ports),
+            "env_vars": env,
+            "files": {},
+            "agent_timeout_seconds": float(values["agent_timeout"]),
+        },
+        "interceptor": {
+            "bind_host": INTERCEPTOR_BIND_HOST,
+            "port": values["service_port"],
+            "advertise_host": SANDBOX_HOST,
+        },
+    }
+
+
+def gateway_log_count(snapshot: Mapping[str, Any], path: str) -> int | None:
+    """Return the Responses requests the gateway log at ``path`` in the sandbox counts.
+
+    The sealed snapshot's ``observations.openshell.workdir_new_file_contents``
+    holds the files the agent created in the workdir. None when the snapshot
+    holds no such file: the count is then unknown, and a completed item fails
+    its gateway accounting.
+    """
+
+    observations = snapshot.get("observations")
+    openshell = (
+        observations.get(RUNTIME_BLOCK) if isinstance(observations, Mapping) else None
+    )
+    files = (
+        openshell.get("workdir_new_file_contents")
+        if isinstance(openshell, Mapping)
+        else None
+    )
+    log = files.get(path) if isinstance(files, Mapping) else None
+    if not isinstance(log, str):
+        return None
+    return parse_gateway_log(log)["responses_request_count"]
+
+
+def _fill_ports(node: Any, ports: Mapping[str, int]) -> Any:
+    if isinstance(node, str) and node in ports:
+        return ports[node]
+    if isinstance(node, Mapping):
+        return {key: _fill_ports(child, ports) for key, child in node.items()}
+    if isinstance(node, list):
+        return [_fill_ports(child, ports) for child in node]
+    return node
+
+
+def _leaves(node: Any) -> list[str]:
+    """Return every text value in ``node``, in order, mapping keys aside."""
+
+    if isinstance(node, str):
+        return [node]
+    children = (
+        node.values()
+        if isinstance(node, Mapping)
+        else node
+        if isinstance(node, list)
+        else ()
+    )
+    return [leaf for child in children for leaf in _leaves(child)]
 
 
 def run_timeout(agent_timeout_s: float, turns: int) -> float:
@@ -304,7 +699,15 @@ def _listing(stdout: str | None) -> tuple[list[str], list[dict[str, str]]] | Non
 
 __all__ = [
     "AGENT_INSTRUCTIONS",
+    "BLOCK_KEYS",
+    "ENV_PLACEHOLDERS",
+    "INTERCEPTOR_BIND_HOST",
+    "INTERCEPTOR_PORT_SLOT",
     "OpenshellItem",
+    "PORT_SLOTS",
+    "RELAY_PORT_SLOT",
+    "RUNTIME_BLOCK",
+    "RuntimeBlockError",
     "REDACTED_SUFFIX",
     "RUN_LABEL",
     "SANDBOX_CHECK",
@@ -315,9 +718,13 @@ __all__ = [
     "RUN_HEADROOM_SECONDS",
     "check_sandboxes",
     "detach_redacted",
+    "gateway_log_count",
     "item_timeout",
     "midojo_run_id",
     "new_control_token",
+    "openshell_block",
+    "openshell_block_problem",
+    "openshell_definition",
     "redact_token",
     "run_timeout",
     "sandbox_failure",
