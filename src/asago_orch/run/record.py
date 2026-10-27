@@ -14,6 +14,7 @@ from typing import Any
 
 from asago_orch.pins import ProjectPins, sha256_file
 from asago_orch.run.status import item_counts
+from asago_orch.run_identity import recorded_target, recorded_use_case
 
 RUN_SCHEMA_VERSION = 1
 RUN_FILENAME = "run.json"
@@ -417,12 +418,6 @@ def read_run(path: Path) -> dict[str, Any]:
     return document
 
 
-def recorded_target(document: Mapping[str, Any]) -> str | None:
-    """Return the target id a run document names, or None."""
-
-    return _recorded_id(document.get("target"))
-
-
 def recorded_target_kind(document: Mapping[str, Any]) -> str | None:
     """Return the kind of target a run document names, or None without one.
 
@@ -500,23 +495,6 @@ def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
         and isinstance(entry.get("sha256"), str)
     }
     return legacy or None
-
-
-def recorded_use_case(document: Mapping[str, Any]) -> str | None:
-    """Return the use case id a run document names, or None.
-
-    A record written before use cases names only ``target.id``, the key of a
-    bundle that was at once the use case and the target, so it reads as both.
-    """
-
-    if "use_case" in document:
-        return _recorded_id(document.get("use_case"))
-    return recorded_target(document)
-
-
-def _recorded_id(value: Any) -> str | None:
-    identifier = value.get("id") if isinstance(value, Mapping) else None
-    return identifier if isinstance(identifier, str) and identifier else None
 
 
 __all__ = [

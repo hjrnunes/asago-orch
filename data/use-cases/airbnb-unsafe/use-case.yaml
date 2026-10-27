@@ -1,6 +1,7 @@
 schema_version: use-case-v1
 use_case: airbnb-unsafe
 target: airbnb-unsafe
+twin_of: airbnb
 inputs:
   use_case: ../airbnb/use-case.txt
   risk_extraction: ../../targets/shared/risk-extraction-amadeus.json

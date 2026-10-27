@@ -47,20 +47,26 @@ def _json(document: Any) -> str:
 def _reading_passes(
     groups: Sequence[Mapping[str, Any]], by_key: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, str]:
+    """Return one reading-pass file per use case, naming it and its target."""
+
     files = {}
     for use_case in sorted({group["use_case"] for group in groups}):
+        members = [group for group in groups if group["use_case"] == use_case]
         files[f"grouping/{use_case}.json"] = _json(
-            [
-                {
-                    "group_id": group["group_id"],
-                    "mechanical_key": group["mechanical_key"],
-                    "members": [
-                        reading_digest(by_key[key]) for key in group["members"]
-                    ],
-                }
-                for group in groups
-                if group["use_case"] == use_case
-            ]
+            {
+                "use_case": use_case,
+                "target": members[0]["target"],
+                "groups": [
+                    {
+                        "group_id": group["group_id"],
+                        "mechanical_key": group["mechanical_key"],
+                        "members": [
+                            reading_digest(by_key[key]) for key in group["members"]
+                        ],
+                    }
+                    for group in members
+                ],
+            }
         )
     return files
 

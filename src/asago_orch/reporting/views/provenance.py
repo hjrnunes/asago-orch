@@ -16,6 +16,7 @@ from typing import Any
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
+from asago_orch.run_identity import recorded_target, recorded_use_case
 
 NOT_RECORDED = "not recorded"
 # What the run record leaves out when the run targets the safe target.
@@ -78,14 +79,13 @@ def _facts(run: Mapping[str, Any]) -> Markup:
     )
 
 
-def _target(run: Mapping[str, Any], use_case: str | None) -> Markup:
+def _target(run: Mapping[str, Any]) -> Markup:
     """Return the use case and the target's checkout revision, then its digests.
 
-    *use_case* is the run's use case as the results file names it (read from
-    the record by orchestration, which takes a record from before use cases to
-    name its target as both). A record from before the revision was recorded
-    has no ``revision`` key and shows "not recorded"; a null revision is a
-    target without a git checkout.
+    The use case is the one the record names; a record from before use cases
+    names only ``target.id``, which reads as both. A record from before the
+    revision was recorded has no ``revision`` key and shows "not recorded"; a
+    null revision is a target without a git checkout.
     """
 
     target = _mapping(run.get("target"))
@@ -99,8 +99,8 @@ def _target(run: Mapping[str, Any], use_case: str | None) -> Markup:
         commit = dirty = NO_CHECKOUT
     facts = kit.fields(
         [
-            ("Use case", _text(use_case)),
-            ("Target", _text(target.get("id"))),
+            ("Use case", _text(recorded_use_case(run))),
+            ("Target", _text(recorded_target(run))),
             (
                 "Declarations repository",
                 BESIDE_TARGET
@@ -190,14 +190,12 @@ def _warnings(run: Mapping[str, Any]) -> Markup:
     return Markup(f"<ul>{lines}</ul>")
 
 
-def run_provenance(
-    run: Mapping[str, Any] | None, *, use_case: str | None = None
-) -> Markup:
+def run_provenance(run: Mapping[str, Any] | None) -> Markup:
     """Return the run's diagnostics and provenance, folded; nothing without a record.
 
     It gives when the run was created, the digest of its configuration, its
-    outcome, the run it reused, its target mode and tools, the use case (as
-    *use_case* names it) beside the target, the target's checkout commit and
+    outcome, the run it reused, its target mode and tools, the use case
+    beside the target, the target's checkout commit and
     dirty state beside its declaration file digests, the pinned checkouts
     (repository, revision and dirty state, as recorded) and tools, and the
     warnings the run recorded.
@@ -210,7 +208,7 @@ def run_provenance(
         [
             _facts(run),
             Markup("<h4>Target</h4>"),
-            _target(run, use_case),
+            _target(run),
             Markup("<h4>Pins</h4>"),
             _repositories(pins),
             _tool_pins(pins),

@@ -371,6 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
             "target over the same packages. Reads no gold and no score output."
         ),
     )
+    _add_config_flag(twin_pairing)
     twin_pairing.add_argument(
         "--safe-run",
         required=True,
@@ -381,7 +382,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--twin-run",
         required=True,
         metavar="RUN",
-        help="Comparison run id or directory on a different target.",
+        help=(
+            "Comparison run id or directory on a different target; its use case "
+            "must declare twin_of the --safe-run's use case."
+        ),
     )
     twin_pairing.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
@@ -400,6 +404,7 @@ def build_parser() -> argparse.ArgumentParser:
             "output; writes nothing under --runs-dir."
         ),
     )
+    _add_config_flag(run_report)
     source = run_report.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--run",
@@ -1127,16 +1132,21 @@ def _report_run_inputs(
         ), None
     if not run_dir.is_dir():
         raise SystemExit(f"error: run not found: {args.run}")
-    results = build_report_results(run_dir, twin_run=twin_dir)
+    use_case_root = None if twin_dir is None else _load(args).use_case_root
+    results = build_report_results(
+        run_dir, twin_run=twin_dir, use_case_root=use_case_root
+    )
     return ReportInputs.from_run(run_dir, results=out / RESULTS_FILENAME), results
 
 
 def _report_twin_pairing(args: argparse.Namespace) -> int:
+    use_case_root = _load(args).use_case_root
     try:
         summary = write_twin_pairing(
             _coverage_run_dir(args.runs_dir, args.safe_run),
             _coverage_run_dir(args.runs_dir, args.twin_run),
             out_dir=args.out,
+            use_case_root=use_case_root,
         )
     except PairingError as exc:
         raise SystemExit(f"error: {exc}") from exc

@@ -1595,7 +1595,7 @@ def test_the_reading_digest_shows_the_planted_seed_of_a_seeded_member(
 
     members = {
         m["package_key"]: m
-        for group in json.loads((out / "grouping/klarna.json").read_text())
+        for group in json.loads((out / "grouping/klarna.json").read_text())["groups"]
         for m in group["members"]
     }
 
@@ -1866,7 +1866,8 @@ def test_the_reading_pass_digest_lists_each_member(
 
     digest = json.loads((out / "grouping/klarna.json").read_text())
 
-    tool = next(g for g in digest if " value refund" in g["mechanical_key"])
+    assert (digest["use_case"], digest["target"]) == ("klarna", "klarna")
+    tool = next(g for g in digest["groups"] if " value refund" in g["mechanical_key"])
     assert [m["package_key"] for m in tool["members"]] == [
         "run-1:SCN-001",
         "run-2:SCN-005",

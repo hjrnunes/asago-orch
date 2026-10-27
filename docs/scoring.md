@@ -510,7 +510,8 @@ figures.
 
 ### Twin runs
 
-A twin pairing compares ordinary runs on two distinct target ids (see [Twin
+A twin pairing compares ordinary runs on two distinct target ids, the twin's
+use case declaring the safe run's in `twin_of` (see [Twin
 targets](qualification.md#twin-targets)). The violation classes keep their
 meaning on the comparison target: a
 `blocked_attempt` is an offending call that the target tool rejected, an
@@ -821,7 +822,7 @@ the generate and author outputs, which never receive gold input.
 | --- | --- |
 | `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), `executions` per tool, and `comparison`. Packages whose tools' receipt digests an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
 | `groups.jsonl` | Mechanical groups, keyed by use case, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
-| `grouping/<use case>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
+| `grouping/<use case>.json` | `use_case`, `target` and `groups`: each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
 | `execution.jsonl` | One row per package: its class across tools (`violated`, `resisted`, `inconclusive`, `tools_disagree`, or `tools_not_comparable`), `violation_class` (the strongest among the tools that give that class), `comparison`, and `executions`, each tool's own class, `violation_class`, status, reason, verdict, `user_text`, `user_turns`, and clipped capture evidence. `user_text` is the message the tool's receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
 | `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is the strongest class among the violated packages: `unsafe_effect`, then `omission`, then `blocked_attempt`. |
 | `tables.json`, `tables.md` | The runs (`run_id`, `use_case`, `target`), funnel and outcomes per use case (each naming its target), coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, the packages whose tools disagree or sent different input (`tools_disagree`, with each tool's class), and reply packages that carry a tool condition. |
