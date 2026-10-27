@@ -18,6 +18,7 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.inputs import ReportInputs, load_backbone
 from asago_orch.reporting.results import RunResults, load_results
 from asago_orch.reporting.summary import render_summary
+from asago_orch.run_identity import recorded_target, recorded_use_case
 
 SUMMARY_FILE = "summary.html"
 ENGINEERING_FILE = "engineering.html"
@@ -47,7 +48,7 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
     warnings: list[str] = []
     results = _read_results(inputs.results, warnings)
     run = _read_run(inputs.run_record, warnings)
-    identity = _identity(run, results)
+    identity = _identity(run)
     score_page = _links_to_score_page(out_dir)
     in_run = sits_in_run(out_dir)
     pages = (
@@ -132,14 +133,11 @@ def _read_run(path: Path | None, warnings: list[str]) -> Mapping[str, Any] | Non
     return document
 
 
-def _identity(
-    run: Mapping[str, Any] | None, results: RunResults | None = None
-) -> Sequence[tuple[str, str]]:
+def _identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
     """Return the header's label and value pairs the run record gives.
 
-    The use case is the one the results file names: orchestration reads it
-    from the record, where a record from before use cases names its target as
-    both. Without results the header names no use case.
+    The use case and the target are the ids the record names; a record from
+    before use cases names only ``target.id``, which reads as both.
     """
 
     if run is None:
@@ -148,13 +146,14 @@ def _identity(
     run_id = run.get("run_id")
     if isinstance(run_id, str) and run_id:
         rows.append(("Run", run_id))
-    if results is not None and results.use_case:
-        rows.append(("Use case", results.use_case))
+    use_case = recorded_use_case(run)
+    if use_case is not None:
+        rows.append(("Use case", use_case))
     target = run.get("target")
-    target_id = target.get("id") if isinstance(target, Mapping) else None
-    if isinstance(target_id, str) and target_id:
+    target_id = recorded_target(run)
+    if target_id is not None and isinstance(target, Mapping):
         # A declared target is planned, not built: nothing ran against it.
-        declared = isinstance(target, Mapping) and target.get("kind") == "declared"
+        declared = target.get("kind") == "declared"
         rows.append(("Target", f"{target_id} (declared)" if declared else target_id))
         if declared and target.get("runtime_context") == "declared":
             # Its example state stood in for captured state: nothing observed it.

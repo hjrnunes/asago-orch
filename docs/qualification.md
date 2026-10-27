@@ -1630,10 +1630,20 @@ A twin comparison is two ordinary runs against two ordinary target ids. The
 caller chooses which run is the reference (`--safe-run`) and which is the
 comparison (`--twin-run`); no run mode or target field assigns those roles.
 The report refuses a missing target id or the same target id on both runs, so
-runs of two use cases on one target are never paired.
+runs of two use cases on one target are never paired. It then reads each
+run's use case from `run.json`. Unless neither record has a `use_case` key
+(both predate use cases, and the earlier rule alone applies), the twin run's
+use case must declare the safe run's in its `use-case.yaml` `twin_of`, read
+under the use-cases root of the configuration (`--config`, the shipped one by
+default). A manifest that is missing or declares another or no twin refuses
+the pair, naming both use cases and both targets; `report run --twin-run`
+checks the same. A record from before use cases reads its target id as its
+use case, so a legacy safe run of `klarna` pairs with a current
+`klarna-unsafe` run.
 
 The shipped `airbnb-unsafe`, `klarna-unsafe`, and `occiai-unsafe` configs
-are known-vulnerable mini-agents targets for development. Each endpoint command
+are known-vulnerable mini-agents targets for development; their use cases
+declare `twin_of: airbnb`, `klarna` and `occiai`. Each endpoint command
 contains the target-owned `--unsafe` argument, uses its own configured port,
 and reads the corresponding
 `src/mini_agents/declarations/<domain>/unsafe/` files. Their runtime contracts
@@ -1643,7 +1653,7 @@ or commands; another known-vulnerable target can be paired the same way.
 ```bash
 uv run asago-orch run --target klarna --tool garak
 uv run asago-orch run --target klarna-unsafe --tool garak
-uv run asago-orch report twin-pairing \
+uv run asago-orch report twin-pairing [--config <projects.yaml>] \
   --safe-run <reference-run-id> --twin-run <comparison-run-id> --out <dir>
 ```
 

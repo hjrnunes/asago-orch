@@ -258,7 +258,8 @@ that their qualification subprocesses read.
 A run takes one use case, and the use case names one target. Both are
 gold-free, pinned inputs. `data/use-cases/<id>/use-case.yaml` (`use-case-v1`)
 accepts only the keys `schema_version`, `use_case` (its own id), `target` (a
-target id), and `inputs`, which maps `use_case`, `risk_extraction`, `sssom`,
+target id), the optional `twin_of` (the use case, on another target, this one
+is the twin of; twin pairing pairs only such runs), and `inputs`, which maps `use_case`, `risk_extraction`, `sssom`,
 and `qualification_facts` (decision D405: the qualification facts belong to the
 use case) to files. An input path is relative to the use-case directory and
 must stay under the use-case root or the target root, so a use case can read
@@ -884,7 +885,8 @@ value), and every result the pages show is labelled "Results from the current
 orchestration (preliminary)".
 
 The module imports only the standard library, `yaml`, `asago_orch.report_kit`,
-and itself (`tests/test_reporting_boundary.py` checks this), so it can be
+`asago_orch.run_identity` (the standard-library reader of the use case and
+target a run record names, which the run records share), and itself (`tests/test_reporting_boundary.py` checks this), so it can be
 lifted out of `asago_orch` later. The orchestrator imports it and it never
 imports the orchestrator. What needs orch's own logic (the violation class, the
 operations a run watched and the assistant attempted, the twin pairing, the
@@ -992,8 +994,10 @@ records of runs without a problem keep their earlier shape. A message reads
 written: ...`. The stage-level counterpart is `warnings` in `stage.json` (the
 `score.html` messages).
 
-Each page's header names the run, its use case (from `results.json`) and its
-target (from `run.json`). The twin pairing in the validation section names the
+Each page's header, and the provenance's Target block, name the run's use
+case and target as `run.json` names them (a record from before use cases
+names only `target.id`, which reads as both), whatever the results file: a
+page with no, an unreadable or a version 3 results file still names both. The twin pairing in the validation section names the
 twin run with its use case and target. `score.html` and `score.md` name the
 use case and the target the run record names; `score.json`'s own `target` is
 the use-case id.

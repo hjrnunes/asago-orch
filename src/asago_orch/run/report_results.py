@@ -32,11 +32,7 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import DECLARED, LIVE, RESULTS_SCHEMA, TARGET_KINDS
 from asago_orch.run.comparison import outcome, read_comparison
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
-from asago_orch.run.record import (
-    recorded_target,
-    recorded_target_kind,
-    recorded_use_case,
-)
+from asago_orch.run.record import recorded_target_kind
 from asago_orch.run.tool_results import (
     EXECUTED,
     ToolResult,
@@ -45,6 +41,7 @@ from asago_orch.run.tool_results import (
     result_receipt,
     tool_results,
 )
+from asago_orch.run_identity import recorded_target, recorded_use_case
 from asago_orch.score.evidence import (
     TOOL_CALL_CONDITION_MEMBER,
     read_json,
@@ -56,7 +53,7 @@ from asago_orch.twin_pairing.side import AUTHOR_OUTPUT, EXECUTE_OUTPUT, RUN_FILE
 
 
 def build_report_results(
-    run_dir: Path, *, twin_run: Path | None = None
+    run_dir: Path, *, twin_run: Path | None = None, use_case_root: Path | None = None
 ) -> dict[str, Any]:
     """Return the results document of the run in *run_dir*.
 
@@ -71,8 +68,10 @@ def build_report_results(
     of the execute output, each with every tool's execution by tool id and the
     tools' agreement. ``twin`` pairs the run with *twin_run*, one pair per tool
     for each scenario, and is None without one. The two runs are checked as
-    the twin-pairing report checks them (distinct paths, a safe run and a twin
-    run, one target); a pair that fails raises
+    the twin-pairing report checks them (distinct paths, two targets, and a
+    twin use case that declares the safe one in ``twin_of`` under
+    *use_case_root*, unless both records predate use cases); a pair that
+    fails raises
     :class:`asago_orch.twin_pairing.PairingError`.
     """
 
@@ -86,7 +85,9 @@ def build_report_results(
         "target_kind": _target_kind(record),
         "tools": _tools(record.get("tools"), results),
         "scenarios": _scenarios(run_dir, results),
-        "twin": _twin(run_dir, twin_run) if twin_run is not None else None,
+        "twin": (
+            _twin(run_dir, twin_run, use_case_root) if twin_run is not None else None
+        ),
         "recovery": _recovery(record.get("observations")),
     }
 
@@ -261,8 +262,8 @@ def _names(value: Any) -> list[str] | None:
     return None
 
 
-def _twin(run_dir: Path, twin_run: Path) -> dict[str, Any]:
-    safe_tree, twin_tree = read_run_pair(run_dir, twin_run)
+def _twin(run_dir: Path, twin_run: Path, use_case_root: Path | None) -> dict[str, Any]:
+    safe_tree, twin_tree = read_run_pair(run_dir, twin_run, use_case_root=use_case_root)
     pairs = {}
     for row in pair_runs(safe_tree, twin_tree):
         twin = row["twin"]

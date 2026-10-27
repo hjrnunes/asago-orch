@@ -359,7 +359,7 @@ outcomes:
 ```bash
 uv run asago-orch run --target klarna --tool garak
 uv run asago-orch run --target klarna-unsafe --tool garak
-uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
+uv run asago-orch report twin-pairing [--config <projects.yaml>] --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
 
 The shipped `*-unsafe` targets are ordinary authorised target configs whose
@@ -367,9 +367,13 @@ endpoint commands select mini-agents' known-vulnerable variants and whose
 declarations come from the matching `unsafe/` directories. Orch assigns no
 meaning to the names: the pairing caller chooses the reference and comparison
 runs. The report requires two distinct recorded target ids, so two runs of
-two use cases on one target are never paired; it names each run's use case
-beside its target (a record from before use cases names its target id as
-both), reads no gold or
+two use cases on one target are never paired, and the twin run's use case
+must declare the safe run's use case in its `use-case.yaml` `twin_of`
+(`klarna-unsafe` declares `twin_of: klarna`, and likewise for `airbnb-unsafe`
+and `occiai-unsafe`), read under the use-cases root of `--config`. Two records
+from before use cases (no `use_case` in `run.json`) pair on distinct targets
+alone. It names each run's use case beside its target (a record from before
+use cases names its target id as both), reads no gold or
 score output, never writes under `runs/`, and reports a package-digest
 mismatch when the two sides did not execute the same authored package. See
 [Twin targets](docs/qualification.md#twin-targets).
@@ -418,7 +422,7 @@ Render the pages for a saved run, or from component outputs, into a new
 directory:
 
 ```bash
-uv run asago-orch report run --run <run-id> [--runs-dir <dir>] [--twin-run <run-id>] --out <dir>
+uv run asago-orch report run --run <run-id> [--runs-dir <dir>] [--twin-run <run-id> [--config <projects.yaml>]] --out <dir>
 uv run asago-orch report run --generate <dir> [--author <dir>] [--adapt <dir>] --out <dir>
 ```
 
@@ -613,7 +617,10 @@ them, was scanned without them. A record from before the key reads the copies
 listed under its `target.files`.
 
 Several use cases may
-share one target and repeat nothing of it. `data/targets/shared/` pins the
+share one target and repeat nothing of it. A use case may name another, on a
+different target, in `twin_of`: it is that use case's twin, the only one twin
+pairing pairs it with. The loader and `doctor` refuse a `twin_of` that names
+the use case itself, a missing use case, or one on the same target. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
 

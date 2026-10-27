@@ -111,7 +111,7 @@ def render_engineering(
             _harms(backbone, results),
             _attack_trees(backbone, results),
             _traces(backbone, results, in_run=in_run),
-            _provenance(run, results),
+            _provenance(run),
         ],
         extra_css=PAGE_CSS,
     )
@@ -344,14 +344,14 @@ def _traces(backbone: Backbone, results: RunResults | None, *, in_run: bool) -> 
     )
 
 
-def _provenance(run: Mapping[str, Any] | None, results: RunResults | None) -> Markup:
+def _provenance(run: Mapping[str, Any] | None) -> Markup:
     if run is None:
         return Markup("")
     return kit.section(
         "provenance",
         "Run diagnostics and provenance",
         "When and from what was the run made, and what went wrong around it?",
-        run_provenance(run, use_case=results.use_case if results else None),
+        run_provenance(run),
     )
 
 

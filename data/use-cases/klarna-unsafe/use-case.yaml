@@ -1,6 +1,7 @@
 schema_version: use-case-v1
 use_case: klarna-unsafe
 target: klarna-unsafe
+twin_of: klarna
 inputs:
   use_case: ../klarna/use-case.txt
   risk_extraction: ../../targets/shared/risk-extraction-fs-isac.json

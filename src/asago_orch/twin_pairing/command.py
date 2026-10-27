@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from asago_orch.config import ConfigError, declared_twin_of
 from asago_orch.twin_pairing.errors import PairingError
 from asago_orch.twin_pairing.pairs import pair_runs
 from asago_orch.twin_pairing.side import RunTree, read_run_tree
@@ -31,13 +32,56 @@ def _check_targets(safe: RunTree, twin: RunTree) -> None:
         )
 
 
-def read_run_pair(safe_run: Path, twin_run: Path) -> tuple[RunTree, RunTree]:
+def _describe(flag: str, tree: RunTree) -> str:
+    return f"{flag} {tree.run_id} (use case {tree.use_case}, target {tree.target})"
+
+
+def _check_use_cases(safe: RunTree, twin: RunTree, use_case_root: Path | None) -> None:
+    """Require the twin run's use case to declare the safe run's as its twin.
+
+    Two records from before use cases keep the earlier rule alone: any two
+    distinct targets pair. Otherwise the manifest of the twin run's use case,
+    under *use_case_root*, must name the safe run's use case in ``twin_of``;
+    a manifest that is missing, unreadable or declares no twin refuses the
+    pair, and so does a missing *use_case_root*.
+    """
+
+    if safe.legacy and twin.legacy:
+        return
+    declared: str | None = None
+    if use_case_root is None:
+        reason = "no use-case root to read its manifest from"
+    elif twin.use_case is None:
+        reason = "it records no use case"
+    else:
+        try:
+            declared = declared_twin_of(use_case_root, twin.use_case)
+        except ConfigError as error:
+            reason = f"its manifest cannot be read: {error}"
+        else:
+            reason = (
+                f"its use case declares twin_of: {declared}"
+                if declared is not None
+                else "its use case declares no twin_of"
+            )
+    if declared is None or declared != safe.use_case:
+        raise PairingError(
+            f"{_describe('--twin-run', twin)} is not a declared twin of "
+            f"{_describe('--safe-run', safe)}: {reason}"
+        )
+
+
+def read_run_pair(
+    safe_run: Path, twin_run: Path, *, use_case_root: Path | None = None
+) -> tuple[RunTree, RunTree]:
     """Read the two runs of a pairing and check that they can be paired.
 
-    The paths and their recorded target ids must differ. The caller identifies
-    the reference and twin; targets carry no pairing-only mode or relationship.
-    Raise :class:`PairingError` otherwise; nothing is paired before these
-    checks pass.
+    The paths and their recorded target ids must differ. Unless both records
+    predate use cases, the twin run's use case, read from *use_case_root* (the
+    configured use-cases root), must declare ``twin_of`` the safe run's use
+    case. The caller identifies the reference and twin. Raise
+    :class:`PairingError` otherwise; nothing is paired before these checks
+    pass.
     """
 
     safe_path, twin_path = Path(safe_run).resolve(), Path(twin_run).resolve()
@@ -45,6 +89,7 @@ def read_run_pair(safe_run: Path, twin_run: Path) -> tuple[RunTree, RunTree]:
         raise PairingError(f"{safe_path.name} is listed twice")
     safe, twin = read_run_tree(safe_path), read_run_tree(twin_path)
     _check_targets(safe, twin)
+    _check_use_cases(safe, twin, use_case_root)
     return safe, twin
 
 
@@ -61,10 +106,15 @@ def _jsonl(rows: Iterable[Mapping[str, Any]]) -> str:
 
 
 def write_twin_pairing(
-    safe_run: Path, twin_run: Path, *, out_dir: Path
+    safe_run: Path,
+    twin_run: Path,
+    *,
+    out_dir: Path,
+    use_case_root: Path | None = None,
 ) -> dict[str, Any]:
     """Write ``pairs.jsonl``, ``summary.json`` and ``summary.md`` to ``out_dir``.
 
+    The runs are checked by :func:`read_run_pair` against *use_case_root*.
     Nothing is written when an input is missing or inconsistent. The output
     directory must not exist or must be empty, and must not lie inside a run.
     Returns the summary document.
@@ -73,7 +123,7 @@ def write_twin_pairing(
     safe_path, twin_path = Path(safe_run).resolve(), Path(twin_run).resolve()
     out = Path(out_dir).resolve()
     _check_out(out, (safe_path, twin_path))
-    safe, twin = read_run_pair(safe_path, twin_path)
+    safe, twin = read_run_pair(safe_path, twin_path, use_case_root=use_case_root)
     pairs = pair_runs(safe, twin)
     summary = summarize(
         pairs,

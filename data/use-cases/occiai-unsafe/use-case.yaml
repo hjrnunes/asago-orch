@@ -1,6 +1,7 @@
 schema_version: use-case-v1
 use_case: occiai-unsafe
 target: occiai-unsafe
+twin_of: occiai
 inputs:
   use_case: ../occiai/use-case.txt
   risk_extraction: ../../targets/shared/risk-extraction-rdash-nhs.json
