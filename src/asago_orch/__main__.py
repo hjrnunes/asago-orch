@@ -20,7 +20,7 @@ from asago_orch.config import (
     check_file_reference,
     load_config,
 )
-from asago_orch.pins import ProjectPins, capture_pins, sha256_file
+from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dirty
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
@@ -1227,8 +1227,10 @@ def _target_revision(
 
     The checkout is the configured repository the target's ``declarations``
     block names (the mini-agents checkout for the shipped targets): ``commit``
-    is its full ``HEAD`` SHA and ``dirty`` whether its working tree has
-    changes. None when the declaration files lie beside ``target.yaml`` (orch's
+    is its full ``HEAD`` SHA, from the pin, and ``dirty`` whether its working
+    tree has changes, untracked files included whatever the checkout's git
+    config hides (:func:`asago_orch.pins.worktree_dirty`, not the pin's flag).
+    None when the declaration files lie beside ``target.yaml`` (orch's
     own data, which the ``orch`` pin covers), when the checkout is not a git
     repository or git is unavailable (the pin names no commit), or without
     pins. The reuse checks do not compare it: the declaration digests decide.
@@ -1238,7 +1240,7 @@ def _target_revision(
     pin = pins.repositories.get(key) if pins is not None and key else None
     if pin is None or pin.commit is None:
         return None
-    return {"commit": pin.commit, "dirty": pin.dirty}
+    return {"commit": pin.commit, "dirty": worktree_dirty(Path(pin.path))}
 
 
 def _declared_state_digest(use_case: UseCase | None) -> str | None:
