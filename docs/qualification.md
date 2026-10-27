@@ -1151,15 +1151,24 @@ recording proxy, sends each turn through MiDojo's `OpenShellAgentClient`
 and `MIDOJO_TURN_COUNT`), seals, and ends the run. Once the sandbox exists
 and before its first turn, the runner runs the definition's `sandbox_check`
 with the sandbox's name appended and writes what it printed to
-`openshell-sandbox-telemetry.json` in `--out`. A check whose `reason` is
-not null, or one that could not run, printed no JSON result or exited
-non-zero without a reason (`openshell_telemetry_unknown`), sends no turn:
-the runner seals, ends the run and exits 1 without a result. The launcher
-keeps the record in `generation_capture/openshell-sandbox-telemetry.json`
-and the receipt's `openshell_sandbox_telemetry` (null when the runner ran
-no check, as when the start failed), and `finish_package` makes its reason
-(`openshell_telemetry_on` or `openshell_telemetry_unknown`) the item's
-`runtime_failure`, in place of the runner's exit. MiDojo gives the sandbox
+`openshell-sandbox-telemetry.json` in `--out`. The sandbox passes only
+when the check exited 0 and printed a JSON object whose `reason` is null.
+A check that names a reason (a non-empty text) fails it with that reason;
+any other outcome is `openshell_telemetry_unknown`: the check could not
+run, timed out, raised, printed no object, exited non-zero without a
+reason, or gave a reason that is not a non-empty text (`""`, `false`, `0`,
+a list). A record that cannot be written fails the sandbox too. The
+refusal is decided before the record is written. A failed sandbox gets no
+turn: the runner seals, ends the run and exits 1 without a result. The
+launcher keeps the record in
+`generation_capture/openshell-sandbox-telemetry.json` and the receipt's
+`openshell_sandbox_telemetry` (null when the runner ran no check, as when
+the start failed), fails the generation with the record's reason before
+the adapter's parse (which would read only a missing snapshot), and
+`finish_package` makes that reason (`openshell_telemetry_on` or
+`openshell_telemetry_unknown`) the item's `runtime_failure` and
+`runtime_failure_reason`, so the execution receipt's `incomplete_reason`
+names it. MiDojo gives the sandbox
 only the interceptor's `MIDOJO_TOOL_URL` and `MIDOJO_TOOL_TOKEN`, and the
 block may set none of the variables that give or name MiDojo's session, its
 control plane or the target's MCP URL (`TOOL_SESSION_ENV`, any `MIDOJO_`
