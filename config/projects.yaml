@@ -105,11 +105,18 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the call-argument matching merge: an
+    # the fork's asago/main at the injection plan follow-ups merge (13d5487:
+    # call_arguments also as a typed mapping, and an outcome at occurrence 0
+    # only when it is an empty unmatched one), over the delivery facts merge:
+    # each sealed injection outcome carries what the interceptor selected,
+    # transformed and emitted (and the snapshot digest covers them), the grade
+    # adds attempted, blocked, effect_observed and injection_delivered, and
+    # midojo.delivery derives the delivery facts and exposure the runner writes
+    # to delivery.json. It keeps the call-argument matching merge (b5b8c75: an
     # instruction's target may name call_arguments, so a single-record
-    # carrier's field is planted only in the call that asks for that record
-    # (any other call of the carrier is sealed unmatched at occurrence 0). It
-    # keeps the text-copy injection merge (3824922: a structured-content
+    # carrier's field is planted only in the call that asks for that record;
+    # any other call of the carrier is sealed unmatched at occurrence 0), the
+    # text-copy injection merge (3824922: a structured-content
     # placement also rewrites the text block that mirrors the result's
     # structuredContent, and each sealed call record carries the
     # structured_content the agent got and its injection_outcomes), the
@@ -121,7 +128,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: b5b8c7525642c4f708efc51745e4a116e50041fa
+    revision: 13d5487ce962422ed17dbf3e7c30838df8e43a87
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -238,6 +245,19 @@ contracts:
       repository: orch
       root: contracts/execution-receipt
       lock: contracts/execution-receipt/CONTRACT.lock
+
+  # MiDojo's episode runner writes delivery.json beside the sealed snapshot,
+  # and the consumer's MiDojo parse reads it (--delivery). The consumer owns
+  # the schema; orch keeps a copy and its tests check what the runner writes.
+  - id: midojo-delivery
+    authority:
+      repository: consumer
+      root: contracts/midojo-delivery
+      lock: contracts/midojo-delivery/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/midojo-delivery
+      lock: contracts/midojo-delivery/CONTRACT.lock
 
   # Adapt writes capability-gap.json when an adapter refuses a package, and
   # execute reads it. The consumer's adapters write the record, so the consumer

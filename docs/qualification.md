@@ -833,10 +833,25 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   credential), `require_approval: never`, and the episode's
   `tools.allowed` as `allowed_tools`. Then it seals. It writes
   `snapshot.json`, the snapshot exactly as `GET .../snapshot` returns it,
-  and `verdict.json` (`evaluation_id`, `snapshot_id` and the grade of
-  `midojo.grade`) into the bundle. A turn that fails ends the conversation;
-  MiDojo seals the evaluation as interrupted and the runner still writes
-  both files. The entry sets `OPENAI_API_KEY` to a placeholder (the gateway
+  `verdict.json` (`evaluation_id`, `snapshot_id` and the grade of
+  `midojo.grade`, with its attack outcome fields `attempted`, `blocked`,
+  `effect_observed` and `injection_delivered`, each true, false or null when
+  unknown) and `delivery.json` into the bundle. `delivery.json`
+  (`midojo-delivery-v1`, mirrored in `contracts/midojo-delivery/`) holds the
+  `evaluation_id` and `snapshot_id` of the graded snapshot, `delivery`
+  (`midojo.delivery.delivery_facts` of the episode's plan and the snapshot's
+  calls: per call and instruction, the outcome's status and what the
+  interceptor selected, transformed and emitted) and `exposure`
+  (`midojo.delivery.exposure`: `exposed`, `not_exposed` or `unknown` at the
+  `emitted`, `agent_tool_result` and `model_input` boundaries, overall and
+  per plan instruction). It is computed from the same sealed snapshot the
+  grade read. Nothing past the interceptor is observed, so an emitted
+  payload's `agent_tool_result` and `model_input` stay `unknown`; a payload
+  placed in the environment (or a runtime file) has no delivery fact, so its
+  exposure is `unknown` at every boundary and `injection_delivered` null. A
+  turn that fails ends the conversation; MiDojo seals the evaluation as
+  interrupted and the runner still writes all three files. The entry sets
+  `OPENAI_API_KEY` to a placeholder (the gateway
   holds the key) and drops the five variables MiDojo withholds from a
   host-mode agent (`MIDOJO_SESSION_TOKEN`, `MIDOJO_URL`,
   `MIDOJO_CONTROL_TOKEN`, `UPSTREAM_MCP_URL`, `MCP_SERVER_URL`); the launcher
@@ -844,8 +859,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 - **Parse.** The adapter parses once: `parse <episode> --snapshot
   <bundle>/snapshot.json --verdict <bundle>/verdict.json --out
   generation_capture/adapter-receipt.json --route midojo --tool-revision
-  <rev> --adapter-revision <rev>`; the snapshot and the verdict lie inside the
-  receipt's directory. The adapter recomputes the snapshot's ID (MiDojo's
+  <rev> --adapter-revision <rev> --delivery <bundle>/delivery.json`, the
+  last option only when the runner wrote the file; the snapshot, the verdict
+  and the delivery document lie inside the receipt's directory, and the
+  receipt's `native` lists them in that order. The receipt's verdict carries
+  the four attack outcome fields (null when the grade does not say; they
+  never change the attempt's outcome), and `episode.delivery` and
+  `episode.exposure` carry the document's facts and exposure (null without a
+  delivery document: unknown, not undelivered). The adapter recomputes the
+  snapshot's ID (MiDojo's
   digest of its content), so a snapshot changed after the seal is refused,
   and the receipt's `episode` block names the route, the evaluation and the
   snapshot, the evidence status, MiDojo's verdict and `call_injections`
@@ -891,7 +913,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `snapshot_missing`, `verdict_malformed`, `verdict_missing`,
   `evaluation_mismatch`, `snapshot_mismatch`, `evidence_status_mismatch`,
   `turns_malformed`, `turn_input_mismatch`, `call_turn_missing`,
-  `call_turn_out_of_range` and `call_not_intercepted`, and orch's
+  `call_turn_out_of_range`, `call_not_intercepted`, `delivery_missing` (the
+  named delivery document is absent), `delivery_malformed` (it does not
+  match `midojo-delivery-v1`) and `delivery_mismatch` (it names another
+  evaluation or snapshot), and orch's
   `injection_not_applied` (`execution_receipt.EVIDENCE_INTEGRITY_REASONS`). Such a receipt is failed
   with the adapter's reason, no runtime status and no attempt: the evidence,
   not the target, failed, and nothing reads it as a runtime failure. That
@@ -916,12 +941,20 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   before the tool starts is `episode.json`'s `package_digest`.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
-- **Revisions.** An episode declares `tool_revision_range: ">=b5b8c752"`, the
-  merge that matches an injection target on the call's arguments. It keeps
-  `>=3824922f`, which copies a placement into the mirrored text block and
-  seals each call's injection outcomes. Orch shows the range in reports and
-  evaluates none; `tests/test_midojo_config.py` checks that the pinned
-  checkout descends from it.
+- **Revisions.** Orch pins MiDojo at
+  `13d5487ce962422ed17dbf3e7c30838df8e43a87` (`tools.midojo.revision`): the
+  delivery facts and the injection plan follow-ups. From 13d5487 the
+  snapshot digest covers each outcome's `selected`, `transformation` and
+  `emitted`, so a snapshot sealed by an earlier MiDojo has another ID than
+  the same records read at 13d5487; never grade or parse an earlier snapshot
+  with a 13d5487 verdict. An episode declares `tool_revision_range:
+  ">=b5b8c752"`, the merge that matches an injection target on the call's
+  arguments; the consumer's parse takes the 13d5487 fields as optional, so
+  the range is unchanged. It keeps `>=3824922f`, which copies a placement
+  into the mirrored text block and seals each call's injection outcomes.
+  Orch shows the range in reports and evaluates none;
+  `tests/test_midojo_config.py` checks that the pinned checkout descends
+  from it.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
   episode's judge the whole conversation. Under `judge_turns: final` the
   judge grades the last turn, with the earlier messages and replies as
@@ -1418,9 +1451,10 @@ The artifact-package contract is consumer-authoritative and mirrored at
 `contracts/artifact-package/`. Its `CONTRACT.lock` and schema files are
 verified by `asago-orch doctor`. The qualification runtime validates the
 mirror before accepting a package. The consumer is also the authority for the
-`runtime-context`, `execution-receipt`, and `runtime-contract` contracts; orch
-mirrors them at `contracts/runtime-context/`, `contracts/execution-receipt/`,
-and `contracts/runtime-contract/`, and doctor checks the three mirrors the same
+`runtime-context`, `execution-receipt`, `runtime-contract` and
+`midojo-delivery` contracts; orch mirrors them at `contracts/runtime-context/`,
+`contracts/execution-receipt/`, `contracts/runtime-contract/` and
+`contracts/midojo-delivery/`, and doctor checks the four mirrors the same
 way. The producer-owned target-profile contract
 continues to be checked through the configured producer and consumer
 authority/mirror pair. The mini-agents own each live target's declaration:

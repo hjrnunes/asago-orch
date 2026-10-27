@@ -9,9 +9,9 @@ real one writes (``episode.json``, ``midojo-episode-v2``; a reply episode's
 ``--target`` names, and its parse writes the receipt the
 test gives, else a valid one. ``fake_interpreter`` writes an executable that
 stands in for MiDojo's interpreter: it takes the episode runner's arguments,
-writes ``snapshot.json`` and ``verdict.json`` into ``--out`` and records what
-it was given in ``fake-run.json`` there. ``drive`` runs the phases the way the
-phase runner does.
+writes ``snapshot.json``, ``verdict.json`` and ``delivery.json`` into
+``--out`` and records what it was given in ``fake-run.json`` there. ``drive``
+runs the phases the way the phase runner does.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from consumer_preparation import SetupCall, is_prepare_command, prepare_command
 from asago_orch.qualification import tool_entry
 from asago_orch.qualification.tool_entry import Phase
 
-NATIVE = ["snapshot.json", "verdict.json"]
+NATIVE = ["snapshot.json", "verdict.json", "delivery.json"]
 RUBRIC_CHECK = "asago_rubric_judge_episode"
 VERIFIER_MODULE = "asago_verifiers.asago_episode_judge"
 CONDITION = {
@@ -57,6 +57,7 @@ out = Path(argv[argv.index("--out") + 1])
 out.mkdir(parents=True, exist_ok=True)
 (out / "snapshot.json").write_text("{}")
 (out / "verdict.json").write_text("{}")
+(out / "delivery.json").write_text("{}")
 names = ("OPENAI_API_KEY", "MIDOJO_SESSION_TOKEN", "MIDOJO_URL",
          "MIDOJO_CONTROL_TOKEN", "UPSTREAM_MCP_URL", "MCP_SERVER_URL")
 seen = {k: os.environ.get(k) for k in names}
