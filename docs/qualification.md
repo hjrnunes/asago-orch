@@ -1032,6 +1032,8 @@ takes, and is stricter where proto-JSON is lenient:
 - a bool is a JSON bool, a text a text, a repeated field a list, a map a
   mapping with text keys; no value is null; at most one field of a oneof is
   set;
+- every text, value or key, encodes as UTF-8: an unpaired surrogate (YAML's
+  `"\ud800"`) is refused, as `ParseDict` refuses it;
 - `google.protobuf` messages (`Struct`, under `networkMiddlewares`) are not
   checked, so `networkMiddlewares` is refused.
 
@@ -1046,6 +1048,16 @@ endpoint `host.openshell.internal` at `"<interceptor_port>"` and at
 `"<relay_port>"`, no slot may stand at another host, and no slot outside an
 endpoint's `port`. Every key and value is type-checked, so a malformed
 block is a named reason, never a crash.
+
+Every key and text in the block, the policy's and the rest (the agent
+command, the environment's names and values, `gateway_log`), must encode as
+UTF-8; the first one that does not is named by its path, and a key is shown
+escaped, so the reason itself always encodes. `build` checks every text of
+the runner's settings the same way before it writes them (the image ID,
+the gateway, the relay and MCP URLs, the model, the allowed tools and the
+whole definition), and fails the item's build with that path instead, for
+an unmanaged item too; the config loader refuses a
+`tools.midojo.openshell.gateway` that does not encode.
 
 When the OpenShell pin moves, run the script with MiDojo's new interpreter
 and commit its output: the `midojo` test

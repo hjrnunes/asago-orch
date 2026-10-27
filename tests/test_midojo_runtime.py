@@ -100,6 +100,10 @@ def test_an_openshell_runtime_and_its_settings_load(tmp_path: Path) -> None:
         ("    openshell:\n      cluster: lab\n", "unknown keys: cluster"),
         ("    openshell:\n      gateway: ''\n", "gateway must be a non-empty"),
         (
+            '    openshell:\n      gateway: "lab\\ud800"\n',
+            r"gateway is not valid UTF-8 text: 'lab\\ud800'",
+        ),
+        (
             "    openshell:\n      agent_timeout: 0\n",
             "agent_timeout must be a positive",
         ),
