@@ -204,12 +204,12 @@ the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
 exactly at `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a`, the fork's
 `asago/main` at the result-record matching merge (a tool-output target may
-name `result_record`; no episode orch runs names one yet), which contains
+name `result_record`, which the occiai episodes do), which contains
 the 13d5487 injection plan follow-ups and delivery facts merges;
 `>=b5b8c752` (the call-argument matching merge) stays the episode
-compatibility range (`tool_revision_range`), since the consumer's parse
-takes the 13d5487 fields as optional and `result_record` is optional in a
-plan. The pin brings: host interception
+compatibility range (`tool_revision_range`) of an episode without a
+`result_record`, since the consumer's parse takes the 13d5487 fields as
+optional, and an episode with one declares `>=c0bee126`. The pin brings: host interception
 (`HostInterception`, `midojo.open_episode(interception=)`), a list record
 selected by its key or a single-record carrier's field by the call's
 arguments, the placed text copied into the text block that mirrors a
@@ -243,8 +243,7 @@ Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
 `doc_id`) are plantable as a list record, and the order item and listing
 title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's
 record-id argument; the occiai referral and education slots, whose carriers
-take only a patient id, name no record argument and compile to a capability
-gap. See `docs/qualification.md`. Tests marked `midojo` skip without this
+take only a patient id, by the record's id in the result (`result_record`). See `docs/qualification.md`. Tests marked `midojo` skip without this
 interpreter, the consumer's adapter, or the target checkout's `.venv`.
 
 The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full
@@ -280,8 +279,12 @@ from the target's `runtime.openshell` block in its `target.yaml` (agent
 command, environment, sandbox policy); a target without a usable block makes
 every MiDojo item of an openshell run a capability gap (adapt compiles
 nothing for it, execute runs no OpenShell preflight for it, and the launcher
-refuses such an item), and the shipped targets name none yet. See
-`docs/qualification.md`, "The openshell runtime".
+refuses such an item). The six mini-agents targets name one (the agent
+command `mini-agents-sandbox-agent --domain <domain>` in the pinned image,
+and the target checkout's sandbox policy with the interceptor's rule in
+place of its control-plane rule), but a live openshell run still needs a
+sandbox agent that calls the tools at `MIDOJO_TOOL_URL` and an image built
+with it. See `docs/qualification.md`, "The openshell runtime".
 
 ## Commands
 
