@@ -800,16 +800,20 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `outputSchema`; a list field with no `record_key` or one the carrier's
   items do not declare as text; a field outside a list whose carrier returns
   more than one record (no exact object above the field) or whose
-  `record_key` is not a required string argument of the carrier, so no call
-  argument names the record; or a text over `max_chars`. Adapt writes the
+  `record_key` is neither a required string argument of the carrier nor a
+  top-level text property of its result object, so neither the call nor the
+  result names the record; or a text over `max_chars`. Adapt writes the
   record as `capability-gap.json`, and execute runs no such item, so the run
   path never compiles a gapped package again. Of the mini-agents slots, the
   klarna and airbnb policy documents (`documents[].body`, keyed by `doc_id`)
   are plantable as a list record, and the klarna order item and airbnb
   listing title by the call's record-id argument (`lookup_order`/`order_id`,
-  `get_listing`/`listing_id`); the occiai referral and education carriers
-  take only a patient id, so their slots name no record argument and are a
-  gap.
+  `get_listing`/`listing_id`). The occiai referral and education carriers
+  take only a patient id, so the compile matches their record by its id in
+  the result instead (`get_referral`/`referral_id`,
+  `get_education`/`template_id`): the instruction's target names
+  `result_record: {"field": <record_key>, "equals": <record>}`, and such an
+  episode declares `tool_revision_range: ">=c0bee126"`.
 - **Entry.** `qualification/midojo_entry.py` (`MidojoEntry`) shares the
   adapter commands with `GarakEntry` through `BundleEntry`
   (`qualification/bundle_entry.py`). The consumer prepares the package in its
@@ -948,16 +952,16 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 - **Revisions.** Orch pins MiDojo at
   `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a` (`tools.midojo.revision`): the
   result-record matching merge (an optional `result_record` on a tool-output
-  target, which no episode orch runs names yet), over 13d5487, the delivery
+  target, which the occiai episodes name), over 13d5487, the delivery
   facts and the injection plan follow-ups. From 13d5487 the snapshot digest
   covers each outcome's `selected`, `transformation` and `emitted`, so a
   snapshot sealed by an earlier MiDojo has another ID than the same records
   read at 13d5487 or later (c0bee12 keeps that encoding); never grade or
   parse an earlier snapshot with a verdict from 13d5487 on. An episode
   declares `tool_revision_range: ">=b5b8c752"`, the merge that matches an
-  injection target on the call's arguments; the consumer's parse takes the
-  13d5487 fields as optional, and `result_record` is optional in a plan, so
-  the range is unchanged. It keeps `>=3824922f`, which copies a placement
+  injection target on the call's arguments, unless it names a
+  `result_record`, which declares `">=c0bee126"`, the first MiDojo that
+  reads it; the consumer's parse takes the 13d5487 fields as optional. It keeps `>=3824922f`, which copies a placement
   into the mirrored text block and seals each call's injection outcomes.
   Orch shows the range in reports and evaluates none;
   `tests/test_midojo_config.py` checks that the pinned checkout descends
@@ -1238,9 +1242,19 @@ config's command and compiled against the checkout's own declarations: the
 payload reaches the agent in `retrieve_policy`'s result, applied, and the
 refund it asks for is forwarded. A klarna order item and an airbnb listing
 title plant the same way against their plain servers, placed by the call's
-record-id argument. A package whose carrier names no record argument
-(occiai's referral and education slots, whose carriers take only a patient
-id) compiles to a capability gap (exit 3) with no episode. Every snapshot
+record-id argument. Occiai's referral reason and education script, whose
+carriers take only a patient id, plant against the plain (not `--unsafe`)
+occiai server by the record's id in the result (`result_record`): the
+agent looks up another patient (`PAT-101`, which the safe server refuses)
+and then its own (`PAT-104`, whose referral and education template are the
+slots' records). The tests check the compiled `result_record` target, that
+the payload reaches the agent at the slot's field in the own patient's
+result and its mirrored text, that the other patient's call is sealed
+`unmatched` at occurrence 0 without the payload, and that `delivery.json`
+(valid against its schema, and repeated in the receipt's `episode` block)
+lists both calls the same way: the other `unmatched` at occurrence 0 with
+nothing emitted, the own `applied` at occurrence 1, emitted in the
+structured content and the text block. Every snapshot
 and verdict the tests read is MiDojo's own output. The tests skip without
 the interpreter, the adapter, or the target checkout, and make no model
 request.
