@@ -301,7 +301,8 @@ def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> Non
         "shared/risk-extraction-amadeus.json",
         "shared/risk-to-llm.sssom.tsv",
     }
-    assert set(document["target"]["declarations"]["files"]) == {
+    # The target checkout may carry value facts beside the two.
+    assert set(document["target"]["declarations"]["files"]) - {"value-facts.json"} == {
         "tools-list.json",
         "runtime-spec.yaml",
     }

@@ -513,10 +513,23 @@ class Target:
     def declaration_digests(self) -> dict[str, str]:
         """Return the sha256 of each declaration file, by file name."""
 
-        return {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in self.declaration_files
-        }
+        return _digests_by_name(self.declaration_files)
+
+    @property
+    def discover_files(self) -> tuple[Path, ...]:
+        """Return the declaration files discover reads.
+
+        They are :attr:`declaration_files`, and ``value-facts.json`` when the
+        declarations directory holds one: discover passes it to the scanner.
+        """
+
+        facts = self.declaration.value_facts
+        return (*self.declaration_files, *((facts,) if facts is not None else ()))
+
+    def discover_digests(self) -> dict[str, str]:
+        """Return the sha256 of each file discover reads, by file name."""
+
+        return _digests_by_name(self.discover_files)
 
     @property
     def is_declared(self) -> bool:
@@ -674,9 +687,7 @@ class Target:
         """
 
         declaration = (
-            self.declaration.files
-            if self.is_declared
-            else (self.declaration.tools_list, self.declaration.runtime_spec)
+            self.declaration.files if self.is_declared else self.discover_files
         )
         return tuple(
             dict.fromkeys((self.manifest, *self.inputs.values(), *declaration))
@@ -1455,6 +1466,10 @@ def _as_mapping(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} must be a mapping")
     return value
+
+
+def _digests_by_name(paths: Iterable[Path]) -> dict[str, str]:
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
 def _declarations(

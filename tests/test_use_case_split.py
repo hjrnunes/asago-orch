@@ -184,7 +184,8 @@ def test_a_run_record_names_the_use_case_and_its_target(config: Path, capsys) ->
         "klarna/target.yaml",
         "klarna/runtime-contract.json",
     }
-    assert set(document["target"]["declarations"]["files"]) == {
+    # The target checkout may carry value facts beside the two.
+    assert set(document["target"]["declarations"]["files"]) - {"value-facts.json"} == {
         "tools-list.json",
         "runtime-spec.yaml",
     }

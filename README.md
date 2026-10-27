@@ -580,12 +580,25 @@ declarations:
   path: src/mini_agents/declarations/klarna/safe
 ```
 
-Discover's fingerprint hashes both files, `run.json` records them under
+The same directory may hold a `value-facts.json` (the mini-agents emit one
+beside each tools list): facts about the tools' argument values, which
+`discover` passes to the scanner as `--value-facts <file>`, for a live scan
+(`mcp`) and a declared one (`file`) alike. Without the file the scanner
+command has no such option. A run copies the file to
+`inputs/declarations/value-facts.json` before its first stage, lists it in
+`run.json` `pinned_inputs` under `declarations/value-facts.json`, and the
+scanner reads the copy; `plan` and a dry run name the checkout file.
+
+Discover's fingerprint hashes the declaration files, `value-facts.json`
+included when there is one, `run.json` records them under
 `target.declarations` (the repository and each file's `sha256` and `size`),
 and a reuse of a stage that read the target refuses a source whose recorded
 files differ (`cannot reuse run '<id>': its target's tools-list.json was sha256
-<12 hex> and this run's is sha256 <12 hex>`); a record from before the key
-reads the copies listed under its `target.files`.
+<12 hex> and this run's is sha256 <12 hex>`). A file only one side has
+differs too (`... value-facts.json was missing and this run's is sha256 <12
+hex>`): a source recorded before value facts, against a target that now has
+them, was scanned without them. A record from before the key reads the copies
+listed under its `target.files`.
 
 Several use cases may
 share one target and repeat nothing of it. `data/targets/shared/` pins the
@@ -670,7 +683,7 @@ risks, scenarios and packages with their oracles, adapt compiles them, and
 evaluate checks each oracle on its own examples. Nothing is started and
 nothing executes.
 
-A declared target directory holds three files, and optionally a fourth:
+A declared target directory holds three files, and optionally two more:
 
 ```text
 data/targets/<id>/
@@ -678,6 +691,7 @@ data/targets/<id>/
   tools-list.json    # the planned agent's MCP tools/list result
   runtime-spec.yaml  # declared-runtime-v1: seed slots, deliveries, limits
   state.yaml         # optional example state, named by target.yaml `state:`
+  value-facts.json   # optional value facts, passed to the scanner
 ```
 
 `target.yaml` states `authorized_as` and names no `runtime_contract`, no
@@ -789,7 +803,8 @@ them, and every report says so.
 For a use case with a declared target:
 
 - `discover` runs `asago-target-scan file --tools-list <tools-list.json>` with
-  the options it passes `mcp` for a live target, starts no target and no
+  the options it passes `mcp` for a live target (`--value-facts` among them
+  when the target has a `value-facts.json`), starts no target and no
   gateway, captures nothing, marks the carriers the spec's seed slots name,
   and writes the built contract to
   `stages/discover/output/runtime-contract.json`. With declared state it
