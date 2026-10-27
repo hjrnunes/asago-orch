@@ -34,8 +34,9 @@ the file the command opens:
     (:func:`credential_files`: any file a configured stage passes as one, in
     any form :func:`profiles_values` reads, or names in a setting, however a
     command spells it), which holds credentials that run records must not
-    copy, so its digest leaves out each entry's ``api_key``, flat or nested
-    under ``profiles``, and nothing else; and a reference that names a
+    copy, so its digest leaves out each profile entry's ``api_key`` field,
+    flat or nested under ``profiles``, and nothing else (a profile named
+    ``api_key`` counts like any other); and a reference that names a
     directory, which is digested as a tree. An error in the check itself
     fails the stage too.
 

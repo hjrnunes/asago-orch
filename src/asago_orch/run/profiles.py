@@ -117,32 +117,55 @@ def profile_entry_fingerprint(
     return {"name": name, "entry_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
-def _without_credentials(profiles: Mapping[Any, Any]) -> dict[str, Any]:
-    """Return a profiles mapping whose entries keep every field but credentials."""
+def _entry_without_credentials(entry: Any) -> Any:
+    """Return one profile entry less its credential fields; a non-entry as is."""
 
+    if not isinstance(entry, Mapping):
+        return entry
     return {
-        str(name): (
-            {
-                str(field): value
-                for field, value in entry.items()
-                if field not in CREDENTIAL_FIELDS
-            }
-            if isinstance(entry, Mapping)
-            else entry
-        )
-        for name, entry in profiles.items()
+        str(field): value
+        for field, value in entry.items()
+        if field not in CREDENTIAL_FIELDS
     }
+
+
+def _profiles_without_credentials(document: Mapping[Any, Any]) -> dict[str, Any]:
+    """Return a profiles document with credentials stripped per file shape.
+
+    Credentials are fields of a profile entry, so only entries are stripped,
+    never a container of entries. Every top-level key but ``profiles`` is a
+    flat entry (the producer reads the file flat). A ``profiles`` mapping
+    holds the nested entries the consumer and orch read; each keeps its name,
+    ``api_key`` included, and loses only its own credential fields. A scalar
+    credential beside them is dropped too: the producer reads ``profiles`` as
+    one more flat entry, whose scalar ``api_key`` is a credential, while no
+    nested reader takes a scalar for a profile.
+    """
+
+    stripped = {
+        str(name): _entry_without_credentials(entry) for name, entry in document.items()
+    }
+    nested = document.get("profiles")
+    if isinstance(nested, Mapping):
+        stripped["profiles"] = {
+            str(name): _entry_without_credentials(entry)
+            for name, entry in nested.items()
+            if isinstance(entry, Mapping) or name not in CREDENTIAL_FIELDS
+        }
+    return stripped
 
 
 def profiles_file_digest(path: Path) -> str:
     """Return a digest of a whole profiles file without its credentials.
 
-    Every profile and every field counts except each entry's credential
-    fields (:data:`CREDENTIAL_FIELDS`, matched by exact name), in the flat
-    shape and in the one nested under ``profiles``, so any change
-    to a model setting changes the digest while a rotated key does not.
-    Profile names are never dropped. A file that is not a YAML mapping is
-    digested as bytes; a missing or unreadable file raises :class:`OSError`.
+    Every profile and every field counts except each profile entry's
+    credential fields (:data:`CREDENTIAL_FIELDS`, matched by exact name), in
+    the flat shape and in the one nested under ``profiles``
+    (:func:`_profiles_without_credentials`), so any change to a model
+    setting changes the digest while a rotated key does not. Profile names
+    are never dropped, ``api_key`` included. A file that is not a YAML
+    mapping is digested as bytes; a missing or unreadable file raises
+    :class:`OSError`.
     """
 
     raw = Path(path).read_bytes()
@@ -152,15 +175,8 @@ def profiles_file_digest(path: Path) -> str:
         document = None
     if not isinstance(document, Mapping):
         return hashlib.sha256(raw).hexdigest()
-    entries = _without_credentials(document)
-    # The consumer and orch also read profiles nested under ``profiles``; the
-    # producer reads that key as one more flat entry. Both readings are
-    # stripped, so neither reader's credentials count.
-    nested = entries.get("profiles")
-    if isinstance(nested, Mapping):
-        entries["profiles"] = _without_credentials(nested)
     canonical = json.dumps(
-        entries,
+        _profiles_without_credentials(document),
         ensure_ascii=True,
         sort_keys=True,
         separators=(",", ":"),
