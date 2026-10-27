@@ -15,12 +15,21 @@ openshell, pgrep, ps, or docker:
   pull.
 
 Each check returns ok or a failure carrying one of the named reasons below.
+
+After each sandbox is created, ``check_sandbox_telemetry`` applies the
+telemetry rule to what the sandbox actually got: the ``Config.Env`` of every
+container OpenShell labels with the sandbox's name (its supervisor and its
+workload). The episode runner, which runs in MiDojo's interpreter, calls it
+in orch's as ``python -I -m asago_orch.openshell_preflight sandbox-telemetry
+<name>`` (:func:`main`), before the sandbox's first agent turn.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
@@ -37,6 +46,10 @@ IMAGE_MISMATCH = "sandbox_image_mismatch"
 TELEMETRY_VARIABLE = "OPENSHELL_TELEMETRY_ENABLED"
 # The gateway binary as the homebrew service script execs it, with no arguments.
 GATEWAY_PROCESS_PATTERN = "bin/openshell-gateway$"
+# The label OpenShell's docker driver puts on each container of a sandbox.
+SANDBOX_NAME_LABEL = "openshell.ai/sandbox-name"
+# The subcommand of ``main`` that checks one sandbox's containers.
+SANDBOX_TELEMETRY_COMMAND = "sandbox-telemetry"
 # How long one command may take before it counts as failed.
 COMMAND_TIMEOUT_SECONDS = 15
 
@@ -210,6 +223,52 @@ def check_container_env(env: Iterable[str] | None, container: str = "") -> Check
     return _telemetry_outcome(values, where)
 
 
+def check_sandbox_telemetry(sandbox: str, runner: Runner) -> Check:
+    """Require every container of ``sandbox`` to have telemetry set false.
+
+    The containers are those ``docker ps`` finds labelled
+    ``openshell.ai/sandbox-name=<sandbox>``; each one's ``Config.Env`` goes
+    through :func:`check_container_env`. No container, a failed command, or an
+    environment docker does not print as a JSON list is unknown, never off,
+    and a container with telemetry on outranks one that is unknown.
+    """
+
+    where = f"sandbox {sandbox}"
+    if not sandbox:
+        return Check("telemetry", TELEMETRY_UNKNOWN, "no sandbox is named")
+    listed = runner(
+        [
+            "docker",
+            "ps",
+            "--all",
+            "--no-trunc",
+            "--filter",
+            f"label={SANDBOX_NAME_LABEL}={sandbox}",
+            "--format",
+            "{{.ID}}",
+        ]
+    )
+    containers = listed.stdout.split() if listed.returncode == 0 else []
+    if not containers:
+        detail = (
+            f"no container is labelled {SANDBOX_NAME_LABEL}={sandbox}"
+            if listed.returncode == 0
+            else f"docker ps for {where} exited {listed.returncode}: {_brief(listed)}"
+        )
+        return Check("telemetry", TELEMETRY_UNKNOWN, detail)
+    checks = [_container_telemetry(container, runner) for container in containers]
+    for reason in (TELEMETRY_ON, TELEMETRY_UNKNOWN):
+        failed = [check for check in checks if check.reason == reason]
+        if failed:
+            return Check("telemetry", reason, f"{where}: {failed[0].detail}")
+    return Check(
+        "telemetry",
+        None,
+        f"{TELEMETRY_VARIABLE}=false in every container of {where}: "
+        + ", ".join(containers),
+    )
+
+
 def check_image(tool: Tool, runner: Runner) -> Check:
     """Require the pinned tag to resolve to the image ID ``image.json`` records."""
 
@@ -244,6 +303,31 @@ def check_image(tool: Tool, runner: Runner) -> Check:
     return Check("image", None, f"{tag} is {recorded_id}", recorded_id)
 
 
+def _container_telemetry(container: str, runner: Runner) -> Check:
+    result = runner(
+        ["docker", "inspect", "--format", "{{json .Config.Env}}", container]
+    )
+    if result.returncode != 0:
+        return Check(
+            "telemetry",
+            TELEMETRY_UNKNOWN,
+            f"docker inspect {container} exited {result.returncode}: {_brief(result)}",
+        )
+    try:
+        env = json.loads(result.stdout)
+    except ValueError:
+        env = []
+    if env is not None and not (
+        isinstance(env, list) and all(isinstance(entry, str) for entry in env)
+    ):
+        return Check(
+            "telemetry",
+            TELEMETRY_UNKNOWN,
+            f"docker inspect {container} printed no environment list",
+        )
+    return check_container_env(env, container)
+
+
 def _process_telemetry(pid: str, runner: Runner) -> Check:
     result = runner(["ps", "eww", "-p", pid])
     where = f"gateway pid {pid}"
@@ -275,6 +359,37 @@ def _brief(result: CommandResult) -> str:
     return text.splitlines()[0] if text else "no output"
 
 
+def main(argv: Sequence[str] | None = None) -> int:
+    """Check one sandbox's containers; print the check as JSON.
+
+    usage: python -I -m asago_orch.openshell_preflight sandbox-telemetry NAME
+
+    Exit 0 when telemetry is off in every container of the sandbox, 1 when
+    the check fails, 2 on a usage error.
+    """
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2 or args[0] != SANDBOX_TELEMETRY_COMMAND:
+        print(
+            f"usage: openshell_preflight {SANDBOX_TELEMETRY_COMMAND} NAME",
+            file=sys.stderr,
+        )
+        return 2
+    sandbox = args[1]
+    check = check_sandbox_telemetry(sandbox, run_command)
+    print(
+        json.dumps(
+            {
+                "check": check.name,
+                "sandbox": sandbox,
+                "reason": check.reason,
+                "detail": check.detail,
+            }
+        )
+    )
+    return 0 if check.ok else 1
+
+
 __all__ = [
     "Check",
     "CommandResult",
@@ -282,6 +397,8 @@ __all__ = [
     "IMAGE_MISMATCH",
     "IMAGE_MISSING",
     "Preflight",
+    "SANDBOX_NAME_LABEL",
+    "SANDBOX_TELEMETRY_COMMAND",
     "Runner",
     "TELEMETRY_ON",
     "TELEMETRY_UNKNOWN",
@@ -289,8 +406,14 @@ __all__ = [
     "check_container_env",
     "check_gateway",
     "check_image",
+    "check_sandbox_telemetry",
     "check_telemetry",
     "check_version",
+    "main",
     "run_command",
     "run_preflight",
 ]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
