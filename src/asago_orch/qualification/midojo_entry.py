@@ -18,11 +18,13 @@ the reply judge with orch's judge proxy, builds ``midojo.episode.Episode``,
 opens it with MiDojo's host interceptor in front of the target's MCP
 endpoint (orch's MCP recording proxy, which forwards to the target), sends
 the episode's turns to the target agent through the gateway, seals, and
-leaves ``snapshot.json`` and ``verdict.json``.
+leaves ``snapshot.json``, ``verdict.json`` and ``delivery.json`` (its
+delivery facts and the plan's exposure, ``midojo-delivery-v1``).
 The target runs plain: it gets no MiDojo session, token or control-plane
 URL, and neither does the agent, whose MCP tool block names only the
 interceptor's URL and bearer token. The adapter's ``parse`` reads the
-snapshot and the verdict into an ``execution-receipt-v1`` document, once.
+snapshot and the verdict, and the delivery document with ``--delivery`` when
+the runner wrote one, into an ``execution-receipt-v1`` document, once.
 
 The interceptor records every call it forwards, with what it placed in the
 call's result. After the boundary services wrote their records, the entry
@@ -78,6 +80,7 @@ EPISODE_SCHEMA = "midojo-episode-v2"
 EPISODE_DIR = "episode"
 SNAPSHOT = "snapshot.json"
 VERDICT = "verdict.json"
+DELIVERY = "delivery.json"
 # The runner's settings, which ``build`` writes from orch's values.
 RUN_SETTINGS = "runner-settings.json"
 RUNNER = Path(__file__).resolve().with_name("midojo_episode_runner.py")
@@ -379,9 +382,9 @@ class MidojoEntry(BundleEntry):
         return environment
 
     def native(self) -> list[FileNative]:
-        """Return the files the runner leaves: the snapshot and the verdict."""
+        """Return the files the runner leaves: the snapshot, verdict and delivery."""
 
-        return [FileNative((SNAPSHOT, VERDICT))]
+        return [FileNative((SNAPSHOT, VERDICT, DELIVERY))]
 
     def transport(self) -> dict[str, Any]:
         """Return the generation-transport record: no key, only endpoints.
@@ -406,7 +409,7 @@ class MidojoEntry(BundleEntry):
         }
 
     def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
-        """Parse the sealed snapshot and verdict into ``out``; return the receipt.
+        """Parse the sealed files into ``out``; return the receipt.
 
         The adapter's parse runs once. With ``records`` (the package's
         records directory, once the boundary services wrote it), the entry
@@ -448,6 +451,8 @@ class MidojoEntry(BundleEntry):
         ]
         if self.adapter_revision:
             argv += ["--adapter-revision", self.adapter_revision]
+        if (self.bundle_dir / DELIVERY).is_file():
+            argv += ["--delivery", str(self.bundle_dir / DELIVERY)]
         self._adapter(*argv)
         document = json.loads(out.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
