@@ -1433,6 +1433,7 @@ def _execute(
         port_probes=dict(validation.port_probes),
         reserved_ports=reserved_ports,
         port_moved=port_moved,
+        judge_turns=route.judge_turns,
         **({"tool_places_seed": True} if request.tool == MIDOJO_TOOL_ID else {}),
         **({} if services else {"services": False}),
     )

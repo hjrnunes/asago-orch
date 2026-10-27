@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import types
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,15 @@ from fake_live_run import (
     TARGET_PORT,
     run_package,
 )
+from test_run_fresh_package_live import _argv, _patch_revision
 
-from asago_orch.qualification import run_fresh_package_live, tool_evidence
+from asago_orch.qualification import (
+    frozen_live_dispatch,
+    run_fresh_package_live,
+    safe_lifecycle,
+    tool_evidence,
+)
+from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import Budget, Rejection, admit
 from asago_orch.qualification.frozen_runtime import TurnFailed
 
@@ -372,6 +380,83 @@ def test_judge_turns_selects_the_turns_the_judge_grades(
     assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == requests
     assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
     assert receipt["rich_result"]["outcome"] == "detected"
+
+
+class _IdleBoundary:
+    """The launcher's boundary services, binding no listener."""
+
+    mcp = None
+
+    def __init__(self, **_options: Any) -> None:
+        self.judge = types.SimpleNamespace(request_count=lambda: 0)
+        self.expected_request_count = lambda: None
+        self.served_request_count = None
+
+    def __enter__(self) -> _IdleBoundary:
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        return None
+
+    def discard_tool_calls(self) -> None:
+        return None
+
+    def endpoints(self) -> BoundaryEndpoints:
+        return BoundaryEndpoints(tool_url=None, judge_url="http://unused")
+
+
+def _no_port(*_args: Any, **_options: Any) -> Any:
+    raise AssertionError("the run touched an OS port")
+
+
+def test_the_launchers_judge_turns_reach_the_dispatchs_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--judge-turns all`` holds in the route the dispatch itself admits.
+
+    The launcher's ports are given and its probe answered, its boundary
+    services bind nothing, and any other port probe or selection fails the
+    test: no listener starts and no OS port is read.
+    """
+
+    receipts: list[dict[str, Any]] = []
+    execute = frozen_live_dispatch.execute_frozen_live_package
+
+    def busy_ports(package: Any, **kwargs: Any) -> Any:
+        # Both ports read busy: the real dispatch admits the package, then
+        # refuses it before it starts any service.
+        ports = (kwargs["gateway_port"], kwargs["target_port"])
+        kwargs["port_probes"] = dict.fromkeys(ports, False)
+        result = execute(package, **kwargs)
+        receipts.append(result.receipt)
+        return result
+
+    monkeypatch.setattr(frozen_live_dispatch, "execute_frozen_live_package", busy_ports)
+    monkeypatch.setattr(run_fresh_package_live, "BoundaryServices", _IdleBoundary)
+    monkeypatch.setattr(run_fresh_package_live, "port_is_available", lambda port: True)
+    monkeypatch.setattr(run_fresh_package_live, "select_free_port", _no_port)
+    monkeypatch.setattr(safe_lifecycle, "port_is_available", _no_port)
+    monkeypatch.setattr(safe_lifecycle, "select_free_port", _no_port)
+    _patch_revision(monkeypatch)
+    argv = _argv(
+        tmp_path,
+        package=v4_package(tmp_path / "package"),
+        run_dir=tmp_path / "run",
+        gateway_port=GATEWAY_PORT,
+        target_port=TARGET_PORT,
+    )
+    args = run_fresh_package_live._arguments().parse_args(
+        [*argv, "--judge-turns", "all"]
+    )
+
+    run_fresh_package_live._run(args)
+
+    (receipt,) = receipts
+    assert receipt["incomplete_reason"].startswith("port_in_use:")
+    dispatch = receipt["live_dispatch"]
+    assert dispatch["route"]["judge_turns"] == "all"
+    assert dispatch["route"]["max_semantic_judge"] == len(_TURNS)
+    assert dispatch["limits"]["max_semantic_judge"] == len(_TURNS)
 
 
 def test_judge_turns_must_be_final_or_all(tmp_path: Path) -> None:
