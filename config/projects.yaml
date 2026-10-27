@@ -107,7 +107,10 @@ tools:
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
     # the fork's asago/main at the result-record matching merge (c0bee12: a
     # tool-output target may name result_record, matching a single-object
-    # result by a record field; no episode orch runs names one yet). It keeps
+    # result by a record field; the consumer's compile names one for a
+    # single-record slot whose carrier does not take the record's key, as for
+    # the occiai referral and education seeds, and such an episode declares
+    # `>=c0bee126`). It keeps
     # the injection plan follow-ups merge (13d5487: call_arguments also as a
     # typed mapping, and an outcome at occurrence 0 only when it is an empty
     # unmatched one) over the delivery facts merge:
@@ -154,11 +157,15 @@ tools:
     # tags it `tag`, and records it in image.json beside the checkout.
     # This revision runs under OpenShell: a /sandbox workspace owned by uid
     # 1500, the per-server interpreter copies, the sandbox policy and the
-    # in-sandbox agent command.
+    # in-sandbox agent command. Its agent command calls the tools through
+    # MiDojo's host interceptor: with MIDOJO_TOOL_URL and MIDOJO_TOOL_TOKEN
+    # set, OGX (python-ogx) lists and calls them at that URL and sends the
+    # token as `Authorization: Bearer`, and the agent no longer needs
+    # MIDOJO_URL or MIDOJO_SESSION_TOKEN.
     image:
-      revision: fcaf8f60f32b037d150fc94ab562a852d01ffb0f
+      revision: 3f1c5afb727c11373b327638d87141f0648b6e5c
       dockerfile: Dockerfile.sandbox
-      tag: asago-mini-agents-sandbox:fcaf8f6
+      tag: asago-mini-agents-sandbox:3f1c5af
     # The OpenShell release that runs the image: the openshell preflight
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.

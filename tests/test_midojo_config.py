@@ -121,8 +121,8 @@ def test_the_pinned_checkout_descends_from_every_bundle_range(declared: str) -> 
     assert ancestry.returncode == 0, f"{REVISION} does not descend from {lower}"
 
 
-IMAGE_REVISION = "fcaf8f60f32b037d150fc94ab562a852d01ffb0f"
-IMAGE_TAG = "asago-mini-agents-sandbox:fcaf8f6"
+IMAGE_REVISION = "3f1c5afb727c11373b327638d87141f0648b6e5c"
+IMAGE_TAG = "asago-mini-agents-sandbox:3f1c5af"
 
 
 def _with_image(tmp_path: Path, block: str):
