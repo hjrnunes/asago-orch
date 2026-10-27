@@ -118,19 +118,23 @@ def _funnel(
     rows: Sequence[Mapping[str, Any]],
     duplicates: Sequence[Mapping[str, str]],
     groups: Sequence[Mapping[str, Any]],
-) -> dict[str, dict[str, int]]:
-    target_of = {run["run_id"]: run["target"] for run in runs}
+) -> dict[str, dict[str, Any]]:
+    """Return the funnel per use case, each naming its target."""
+
+    use_case_of = {run["run_id"]: run["use_case"] for run in runs}
+    target_of = {run["use_case"]: run["target"] for run in runs}
     dropped = Counter(
-        target_of[item["package_key"].rpartition(":")[0]] for item in duplicates
+        use_case_of[item["package_key"].rpartition(":")[0]] for item in duplicates
     )
     return {
-        target: {
-            "runs": sum(1 for run in runs if run["target"] == target),
-            "unmatched_packages": sum(1 for row in rows if row["target"] == target),
-            "duplicates_dropped": dropped[target],
-            "groups": sum(1 for group in groups if group["target"] == target),
+        use_case: {
+            "target": target_of[use_case],
+            "runs": sum(1 for run in runs if run["use_case"] == use_case),
+            "unmatched_packages": sum(1 for row in rows if row["use_case"] == use_case),
+            "duplicates_dropped": dropped[use_case],
+            "groups": sum(1 for group in groups if group["use_case"] == use_case),
         }
-        for target in sorted(set(target_of.values()))
+        for use_case in sorted(set(use_case_of.values()))
     }
 
 
@@ -148,6 +152,7 @@ def _group_table(
         table.append(
             {
                 "group_id": group["group_id"],
+                "use_case": group["use_case"],
                 "target": group["target"],
                 "kind": group["kind"],
                 "claim_level": group["claim_level"],
@@ -216,12 +221,12 @@ def _outcomes(
     by_group: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, dict[str, int]]:
     return {
-        target: _tally(
+        use_case: _tally(
             outcome_key(by_group[g["group_id"]])
             for g in groups
-            if g["target"] == target
+            if g["use_case"] == use_case
         )
-        for target in sorted({g["target"] for g in groups})
+        for use_case in sorted({g["use_case"] for g in groups})
     }
 
 
@@ -269,16 +274,24 @@ def render_markdown(tables: Mapping[str, Any]) -> str:
         "",
     ]
     lines += _markdown_table(
-        ("Target", "Runs", "Unmatched packages", "Duplicates dropped", "Groups"),
+        (
+            "Use case",
+            "Target",
+            "Runs",
+            "Unmatched packages",
+            "Duplicates dropped",
+            "Groups",
+        ),
         (
             (
-                t,
+                u,
+                f["target"],
                 f["runs"],
                 f["unmatched_packages"],
                 f["duplicates_dropped"],
                 f["groups"],
             )
-            for t, f in tables["funnel"].items()
+            for u, f in tables["funnel"].items()
         ),
     )
     for name, title in (
@@ -290,10 +303,10 @@ def render_markdown(tables: Mapping[str, Any]) -> str:
         lines += _markdown_table((title, "Groups"), tables["coverage"][name].items())
     lines += ["## Outcomes", ""]
     lines += _markdown_table(
-        ("Target", "Outcome", "Groups"),
+        ("Use case", "Target", "Outcome", "Groups"),
         (
-            (target, outcome, count)
-            for target, counts in tables["outcomes"].items()
+            (use_case, tables["funnel"][use_case]["target"], outcome, count)
+            for use_case, counts in tables["outcomes"].items()
             for outcome, count in counts.items()
         ),
     )

@@ -361,14 +361,21 @@ outcomes:
 ```bash
 uv run asago-orch run --target klarna --tool garak
 uv run asago-orch run --target klarna-unsafe --tool garak
-uv run asago-orch report twin-pairing --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
+uv run asago-orch report twin-pairing [--config <projects.yaml>] --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
 
 The shipped `*-unsafe` targets are ordinary authorised target configs whose
 endpoint commands select mini-agents' known-vulnerable variants and whose
 declarations come from the matching `unsafe/` directories. Orch assigns no
 meaning to the names: the pairing caller chooses the reference and comparison
-runs. The report requires two distinct recorded target ids, reads no gold or
+runs. The report requires two distinct recorded target ids, so two runs of
+two use cases on one target are never paired, and the twin run's use case
+must declare the safe run's use case in its `use-case.yaml` `twin_of`
+(`klarna-unsafe` declares `twin_of: klarna`, and likewise for `airbnb-unsafe`
+and `occiai-unsafe`), read under the use-cases root of `--config`. Two records
+from before use cases (no `use_case` in `run.json`) pair on distinct targets
+alone, and the configuration is not loaded for them. It names each run's use case beside its target (a record from before
+use cases names its target id as both), reads no gold or
 score output, never writes under `runs/`, and reports a package-digest
 mismatch when the two sides did not execute the same authored package. See
 [Twin targets](docs/qualification.md#twin-targets).
@@ -391,12 +398,15 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   hazards), the checks, the twin pairing, execute's model requests and tokens
   per role (agent and judge), and the run's diagnostics and provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
-- `results.json` (`asago-orch-report-results-v3`) holds the target's id and
-  kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,
+- `results.json` (`asago-orch-report-results-v4`) holds the use case's id,
+  the target's id and kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,
   reason, detector outcome, violation class, judge verdict, attempts, and the
   operations the route watched and the assistant attempted) and how the tools
-  compare, the twin pairing per tool, and the recovery counts. Version 2
-  files still load, and version 1 files as one tool; both read as live targets. The pages render it and compute nothing
+  compare, the twin pairing per tool (with each run's use case and target),
+  and the recovery counts. Version 3 files still load and name no use case;
+  so do version 2 files, and version 1 files as one tool; both of those read
+  as live targets. Each page's header names the use case beside the target,
+  and a record from before use cases shows its target id as both. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
   pages; the engineering page lists every attempt. Neither page takes one
   tool's verdict as a test's: the summary names the tools that ran each test
@@ -414,7 +424,7 @@ Render the pages for a saved run, or from component outputs, into a new
 directory:
 
 ```bash
-uv run asago-orch report run --run <run-id> [--runs-dir <dir>] [--twin-run <run-id>] --out <dir>
+uv run asago-orch report run --run <run-id> [--runs-dir <dir>] [--twin-run <run-id> [--config <projects.yaml>]] --out <dir>
 uv run asago-orch report run --generate <dir> [--author <dir>] [--adapt <dir>] --out <dir>
 ```
 
@@ -609,7 +619,12 @@ them, was scanned without them. A record from before the key reads the copies
 listed under its `target.files`.
 
 Several use cases may
-share one target and repeat nothing of it. `data/targets/shared/` pins the
+share one target and repeat nothing of it. A use case may name another, on a
+different target, in `twin_of`: it is that use case's twin, the only one twin
+pairing pairs it with. The loader, `doctor` and twin pairing check it alike:
+they refuse a `twin_of` that names the use case itself or a missing use case,
+and one where either manifest names no valid target id or both name the same
+target. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
 

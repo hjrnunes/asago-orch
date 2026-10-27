@@ -64,12 +64,17 @@ def render_score_page(
     *,
     engineering_href: str,
     backbone: Backbone | None = None,
+    use_case: str | None = None,
+    target: str | None = None,
 ) -> str:
     """Return ``score.html`` for *score*, a ``score.json`` document.
 
     *engineering_href* is the engineering report's path relative to the page;
     each scenario links to ``<engineering_href>#<scenario id>``. With a
-    *backbone* the page also carries the gold map.
+    *backbone* the page also carries the gold map. *use_case* and *target* are
+    the ids the run record names; without them both read as the score's
+    ``target``, the use case's id, as a record from before use cases names one
+    bundle as both.
     """
 
     benchmark = score["benchmark"]
@@ -125,7 +130,8 @@ def render_score_page(
         "developer",
         [
             ("Run", score["run_id"]),
-            ("Target", score["target"]),
+            ("Use case", use_case or score["target"]),
+            ("Target", target or score["target"]),
             (
                 "Benchmark",
                 f"{benchmark['id']} revision {benchmark['revision']} "

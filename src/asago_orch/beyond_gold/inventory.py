@@ -18,6 +18,11 @@ execute) for a package that tool has no result for: nothing ran, so there is
 no receipt to recompute it from. The receipt and capture paths are where the
 execute stage left that tool's item. Every other field comes from the generate
 and author outputs. None of these receive gold input.
+
+A run's use case and target are the ids its ``run.json`` names; a record from
+before use cases names its target as both. The ``target`` of ``evaluate.json``
+and ``score.json`` is the use case's id, so a run directory without a
+``run.json`` reads it as both.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ from asago_orch.run.evaluate import (
     load_evaluation,
 )
 from asago_orch.run.receipts import RECEIPT_FILENAME
+from asago_orch.run.record import RUN_FILENAME, recorded_target, recorded_use_case
 from asago_orch.run.tool_results import (
     EXECUTED,
     NOT_EXECUTED,
@@ -92,7 +98,7 @@ _SCENARIO_ID = re.compile(r"[A-Za-z0-9_.-]+")
 
 @dataclass(frozen=True)
 class ScoredRun:
-    """One run's target and its unmatched packages, reduced to gold-free keys.
+    """One run's use case, target and unmatched packages, reduced to gold-free keys.
 
     ``results`` holds each scenario's per-tool results in the execute stage's
     tool order, and ``agreements`` each scenario's tool comparison, both
@@ -104,6 +110,7 @@ class ScoredRun:
     """
 
     run_dir: Path
+    use_case: str
     target: str
     packages: list[dict[str, Any]]
     results: Mapping[str, tuple[ToolResult, ...]]
@@ -211,6 +218,7 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
         score = _score_document(score_path, name)
         target = _target(score, name)
         entries = _unmatched(score, name)
+    use_case, target = _identity(run_dir, target)
     packages = [{key: entry.get(key) for key in SCORE_FIELDS} for entry in entries]
     execute_output = run_dir / EXECUTE_OUTPUT
     try:
@@ -225,10 +233,17 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
     }
     if evaluation is None or evaluation["schema"] != EVALUATE_SCHEMA:
         return ScoredRun(
-            run_dir, target, packages, results, agreements, tools=tools_of(found)
+            run_dir,
+            use_case,
+            target,
+            packages,
+            results,
+            agreements,
+            tools=tools_of(found),
         )
     return ScoredRun(
         run_dir,
+        use_case,
         target,
         packages,
         results,
@@ -236,6 +251,23 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
         tools=tuple(evaluation[COMPARISON_KEY]["tools"]),
         not_attempted=_not_attempted(entries),
     )
+
+
+def _identity(run_dir: Path, named: str) -> tuple[str, str]:
+    """Return the run's use case and target as its ``run.json`` names them.
+
+    *named* is the ``target`` of the run's evaluate or score document, the use
+    case's id; a run directory without a ``run.json``, or a record that names
+    neither, reads it as both.
+    """
+
+    path = run_dir / RUN_FILENAME
+    if not path.is_file():
+        return named, named
+    record = read_json(path)
+    if not isinstance(record, Mapping):
+        raise ReportError(f"{run_dir.name}: run.json is not a JSON object")
+    return recorded_use_case(record) or named, recorded_target(record) or named
 
 
 def _not_attempted(
@@ -428,6 +460,7 @@ def package_row(run: ScoredRun, scored: Mapping[str, Any]) -> dict[str, Any]:
         "package_key": f"{run_dir.name}:{scenario_id}",
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
+        "use_case": run.use_case,
         "target": run.target,
         "score": dict(scored),
         "scenario": scenario_part(run_dir, scenario_id),
@@ -473,5 +506,8 @@ def load_inventory(run_dirs: Sequence[Path]) -> Inventory:
     scored_runs = [read_scored_run(run_dir) for run_dir in run_dirs]
     rows = [package_row(run, scored) for run in scored_runs for scored in run.packages]
     kept, dropped = dedupe(rows)
-    runs = [{"run_id": run.run_dir.name, "target": run.target} for run in scored_runs]
+    runs = [
+        {"run_id": run.run_dir.name, "use_case": run.use_case, "target": run.target}
+        for run in scored_runs
+    ]
     return Inventory(runs, kept, dropped)

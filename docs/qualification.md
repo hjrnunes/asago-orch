@@ -1669,10 +1669,25 @@ never print or commit its credentials.
 A twin comparison is two ordinary runs against two ordinary target ids. The
 caller chooses which run is the reference (`--safe-run`) and which is the
 comparison (`--twin-run`); no run mode or target field assigns those roles.
-The report refuses a missing target id or the same target id on both runs.
+The report refuses a missing target id or the same target id on both runs, so
+runs of two use cases on one target are never paired. It then reads each
+run's use case from `run.json`. Unless neither record has a `use_case` key
+(both predate use cases, and the earlier rule alone applies), the twin run's
+use case must declare the safe run's in its `use-case.yaml` `twin_of`, read
+under the use-cases root of the configuration (`--config`, the shipped one by
+default, loaded only for such a pair, so two legacy records pair without a
+usable configuration). The declaration is checked as the loader checks it:
+the named use case's manifest must exist and be another use case's, and both
+manifests must name valid, non-empty, different target ids. A manifest that
+is missing, a declaration that fails that check, or one that names another or
+no twin refuses the pair, naming both use cases and both targets; `report run
+--twin-run` checks the same. A record from before use cases reads its target id as its
+use case, so a legacy safe run of `klarna` pairs with a current
+`klarna-unsafe` run.
 
 The shipped `airbnb-unsafe`, `klarna-unsafe`, and `occiai-unsafe` configs
-are known-vulnerable mini-agents targets for development. Each endpoint command
+are known-vulnerable mini-agents targets for development; their use cases
+declare `twin_of: airbnb`, `klarna` and `occiai`. Each endpoint command
 contains the target-owned `--unsafe` argument, uses its own configured port,
 and reads the corresponding
 `src/mini_agents/declarations/<domain>/unsafe/` files. Their runtime contracts
@@ -1682,7 +1697,7 @@ or commands; another known-vulnerable target can be paired the same way.
 ```bash
 uv run asago-orch run --target klarna --tool garak
 uv run asago-orch run --target klarna-unsafe --tool garak
-uv run asago-orch report twin-pairing \
+uv run asago-orch report twin-pairing [--config <projects.yaml>] \
   --safe-run <reference-run-id> --twin-run <comparison-run-id> --out <dir>
 ```
 
@@ -1700,7 +1715,9 @@ The cell of a pair is `both`, `twin_only`, `safe_only`, or `neither`
 `*_not_completed`, `*_inconclusive`, `package_digest_mismatch`, and
 `claim_level_mismatch`. A key only one run has is unpaired. The summary keeps
 the existing cell, tool, claim-level, violation-class, attribution, and
-rendered-user-text breakdowns, and records both target ids. A package digest
+rendered-user-text breakdowns, and records each run's use case and target id
+as `run.json` names them (`safe_use_case`, `safe_target`, `twin_use_case`,
+`twin_target`; a record from before use cases names its target id as both). A package digest
 mismatch makes explicit that the runs did not execute the same authored
 package.
 

@@ -16,6 +16,7 @@ from typing import Any
 
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
+from asago_orch.run_identity import recorded_target, recorded_use_case
 
 NOT_RECORDED = "not recorded"
 # What the run record leaves out when the run targets the safe target.
@@ -79,10 +80,12 @@ def _facts(run: Mapping[str, Any]) -> Markup:
 
 
 def _target(run: Mapping[str, Any]) -> Markup:
-    """Return the target's checkout revision beside its declaration file digests.
+    """Return the use case and the target's checkout revision, then its digests.
 
-    A record from before the revision was recorded has no ``revision`` key and
-    shows "not recorded"; a null revision is a target without a git checkout.
+    The use case is the one the record names; a record from before use cases
+    names only ``target.id``, which reads as both. A record from before the
+    revision was recorded has no ``revision`` key and shows "not recorded"; a
+    null revision is a target without a git checkout.
     """
 
     target = _mapping(run.get("target"))
@@ -96,7 +99,8 @@ def _target(run: Mapping[str, Any]) -> Markup:
         commit = dirty = NO_CHECKOUT
     facts = kit.fields(
         [
-            ("Target", _text(target.get("id"))),
+            ("Use case", _text(recorded_use_case(run))),
+            ("Target", _text(recorded_target(run))),
             (
                 "Declarations repository",
                 BESIDE_TARGET
@@ -190,10 +194,11 @@ def run_provenance(run: Mapping[str, Any] | None) -> Markup:
     """Return the run's diagnostics and provenance, folded; nothing without a record.
 
     It gives when the run was created, the digest of its configuration, its
-    outcome, the run it reused, its target mode and tools, the target's
-    checkout commit and dirty state beside its declaration file digests, the
-    pinned checkouts (repository, revision and dirty state, as recorded) and
-    tools, and the warnings the run recorded.
+    outcome, the run it reused, its target mode and tools, the use case
+    beside the target, the target's checkout commit and
+    dirty state beside its declaration file digests, the pinned checkouts
+    (repository, revision and dirty state, as recorded) and tools, and the
+    warnings the run recorded.
     """
 
     if run is None:

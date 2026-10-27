@@ -1,5 +1,7 @@
 # Score: run-golden (klarna)
 
+Use case `klarna`, target `klarna`.
+
 Benchmark `toy` revision 1 (supplemental), composed digest `b5ffb4015794`.
 Counts are per class over scored cases; there is no combined recall. Variant and capability cases report a status but are not counted.
 

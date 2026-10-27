@@ -26,6 +26,11 @@ from asago_orch.run.tool_results import (
     result_receipt,
     tool_results,
 )
+from asago_orch.run_identity import (
+    recorded_target,
+    recorded_use_case,
+    records_use_case,
+)
 from asago_orch.score.evidence import TOOL_CALL_CONDITION_MEMBER, violation_class
 from asago_orch.twin_pairing.errors import PairingError
 
@@ -37,11 +42,18 @@ NOT_RUN = "not_run"
 
 @dataclass(frozen=True)
 class RunTree:
-    """One run directory, read for the pairing."""
+    """One run directory, read for the pairing.
+
+    *use_case* and *target* are the ids ``run.json`` names; a record from
+    before use cases names its target as both, and *legacy* says it is one
+    (it has no ``use_case`` key).
+    """
 
     path: Path
     run_id: str
     target: str | None
+    use_case: str | None = None
+    legacy: bool = True
 
     @property
     def execute_output(self) -> Path:
@@ -96,11 +108,12 @@ def read_run_tree(path: Path) -> RunTree:
     document = _read_object(path / RUN_FILENAME, f"{path.name}: run.json")
     if not (path / EXECUTE_OUTPUT).is_dir():
         raise PairingError(f"{path.name}: no execute output at {EXECUTE_OUTPUT}")
-    target = document.get("target")
     return RunTree(
         path=path,
         run_id=str(document.get("run_id") or path.name),
-        target=target.get("id") if isinstance(target, Mapping) else None,
+        target=recorded_target(document),
+        use_case=recorded_use_case(document),
+        legacy=not records_use_case(document),
     )
 
 

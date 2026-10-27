@@ -728,9 +728,23 @@ def _twin_block(results: RunResults) -> Markup:
         [
             title,
             *blocks,
-            _note(f"Twin run: {results.twin_run}") if results.twin_run else Markup(""),
+            _note(_twin_run_text(results)) if results.twin_run else Markup(""),
         ]
     )
+
+
+def _twin_run_text(results: RunResults) -> str:
+    """Return the twin run's id, with the use case and target the file names."""
+
+    named = [
+        f"{label} {value}"
+        for label, value in (
+            ("use case", results.twin_use_case),
+            ("target", results.twin_target),
+        )
+        if value
+    ]
+    return f"Twin run: {results.twin_run}" + (f" ({', '.join(named)})" if named else "")
 
 
 def _int(value: Any) -> int | None:
