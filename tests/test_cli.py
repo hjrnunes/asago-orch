@@ -825,6 +825,64 @@ def test_run_reports_a_range_error(tmp_path: Path) -> None:
         command_run(args)
 
 
+@pytest.mark.parametrize(
+    ("selection", "message"),
+    [
+        (("--to", "nope"), "error: unknown stage 'nope'"),
+        (("--from", "nope"), "error: unknown stage 'nope'"),
+        (
+            ("--from", "check", "--to", "probe"),
+            "error: stage range is reversed: check comes after probe",
+        ),
+        (
+            ("--from", "check"),
+            "error: --from check requires --reuse to supply earlier outputs",
+        ),
+        (("--from", "nope", "--coverage"), "error: unknown stage 'nope'"),
+        (
+            ("--from", "check", "--to", "probe", "--coverage"),
+            "error: stage range is reversed: check comes after probe",
+        ),
+    ],
+    ids=[
+        "unknown-to",
+        "unknown-from",
+        "reversed",
+        "from-without-reuse",
+        "coverage-unknown-from",
+        "coverage-reversed",
+    ],
+)
+def test_a_refused_range_leaves_no_run_directory(
+    tmp_path: Path, selection: tuple[str, ...], message: str
+) -> None:
+    config_path = _contract_config(tmp_path)
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    document["stages"].append(
+        {"id": "check", "owner": "producer", "mode": "subprocess", "argv": ["true"]}
+    )
+    config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    runs = tmp_path / "runs"
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(
+            [
+                "run",
+                "--config",
+                str(config_path),
+                "--runs-dir",
+                str(runs),
+                "--run-id",
+                "refused",
+                *selection,
+            ]
+        )
+
+    assert excinfo.value.code == message
+    assert not (runs / "refused").exists()
+    assert not runs.exists() or not any(runs.iterdir())
+
+
 def test_run_records_an_interrupted_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
