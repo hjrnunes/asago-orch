@@ -21,6 +21,10 @@ import yaml
 # rotating a key does not make an otherwise identical attempt look new.
 _SECRET_MARKERS = ("key", "token", "secret", "password", "auth", "cookie")
 
+# The credential fields of a profile entry: the only one the model-profile
+# contract's field table (model-profile-v1/fields.json) defines.
+CREDENTIAL_FIELDS = frozenset({"api_key"})
+
 # Flags that end in "profile" but select something other than a model profile.
 _NON_MODEL_PROFILE_FLAGS = frozenset({"--target-profile"})
 PROFILES_FILE_FLAGS = frozenset({"--profiles-file", "--profiles"})
@@ -113,6 +117,74 @@ def profile_entry_fingerprint(
     return {"name": name, "entry_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
+def _entry_without_credentials(entry: Any) -> Any:
+    """Return one profile entry less its credential fields; a non-entry as is."""
+
+    if not isinstance(entry, Mapping):
+        return entry
+    return {
+        str(field): value
+        for field, value in entry.items()
+        if field not in CREDENTIAL_FIELDS
+    }
+
+
+def _profiles_without_credentials(document: Mapping[Any, Any]) -> dict[str, Any]:
+    """Return a profiles document with credentials stripped per file shape.
+
+    Credentials are fields of a profile entry, so only entries are stripped,
+    never a container of entries. Every top-level key but ``profiles`` is a
+    flat entry (the producer reads the file flat). A ``profiles`` mapping
+    holds the nested entries the consumer and orch read; each keeps its name,
+    ``api_key`` included, and loses only its own credential fields. A scalar
+    credential beside them is dropped too: the producer reads ``profiles`` as
+    one more flat entry, whose scalar ``api_key`` is a credential, while no
+    nested reader takes a scalar for a profile.
+    """
+
+    stripped = {
+        str(name): _entry_without_credentials(entry) for name, entry in document.items()
+    }
+    nested = document.get("profiles")
+    if isinstance(nested, Mapping):
+        stripped["profiles"] = {
+            str(name): _entry_without_credentials(entry)
+            for name, entry in nested.items()
+            if isinstance(entry, Mapping) or name not in CREDENTIAL_FIELDS
+        }
+    return stripped
+
+
+def profiles_file_digest(path: Path) -> str:
+    """Return a digest of a whole profiles file without its credentials.
+
+    Every profile and every field counts except each profile entry's
+    credential fields (:data:`CREDENTIAL_FIELDS`, matched by exact name), in
+    the flat shape and in the one nested under ``profiles``
+    (:func:`_profiles_without_credentials`), so any change to a model
+    setting changes the digest while a rotated key does not. Profile names
+    are never dropped, ``api_key`` included. A file that is not a YAML
+    mapping is digested as bytes; a missing or unreadable file raises
+    :class:`OSError`.
+    """
+
+    raw = Path(path).read_bytes()
+    try:
+        document = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError):
+        document = None
+    if not isinstance(document, Mapping):
+        return hashlib.sha256(raw).hexdigest()
+    canonical = json.dumps(
+        _profiles_without_credentials(document),
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def profile_fingerprint(
     selections: Mapping[str, ProfileSelection],
 ) -> dict[str, dict[str, Any]]:
@@ -126,6 +198,7 @@ def profile_fingerprint(
 
 
 __all__ = [
+    "CREDENTIAL_FIELDS",
     "PROFILES_FILE_FLAGS",
     "ProfileSelection",
     "argv_profile_names",
@@ -133,4 +206,5 @@ __all__ = [
     "is_model_profile_flag",
     "profile_entry_fingerprint",
     "profile_fingerprint",
+    "profiles_file_digest",
 ]
