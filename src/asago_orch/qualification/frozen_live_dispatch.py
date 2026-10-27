@@ -1347,6 +1347,7 @@ def execute_frozen_live_package(
     port_moved: Callable[[str, int], None] | None = None,
     tool_places_seed: bool = False,
     services: bool = True,
+    judge_turns: str = JUDGE_TURNS_FINAL,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one live target.
 
@@ -1371,8 +1372,9 @@ def execute_frozen_live_package(
     supplies the scenario, observation level, judge allowance, and permitted
     creation setup. ``package`` is either a package to admit with ``admit``
     or an ``Admitted`` value from it for the same target and ports.
-    ``read_only_operations`` is the target's read-only list for that
-    admission; an ``Admitted`` value already carries its own. Every
+    ``read_only_operations`` and ``judge_turns`` are the target's read-only
+    list and the judged turns for that admission; an ``Admitted`` value
+    already carries its own. Every
     package and target check completes before the lifecycle is constructed
     or started. ``prepare`` has the consumer prepare the package once the
     services run (its setup calls reach the running target), and the receipt
@@ -1399,6 +1401,7 @@ def execute_frozen_live_package(
             gateway_port=gateway_port,
             target_url=target_url,
             model_url=model_url,
+            judge_turns=judge_turns,
         )
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
