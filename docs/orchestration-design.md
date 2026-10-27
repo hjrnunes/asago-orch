@@ -327,13 +327,24 @@ two files plus this one when present; `Target.declaration_files`, which the
 MiDojo compile stages, stay the two). Discover's fingerprint inputs carry
 `declarations` (each file's sha256 by name; a declared target's
 `declared_files` list it by path), `run.json`'s target record carries
-`declarations` (`repository` and `files`, each with `sha256` and `size`), and
-`run` refuses to reuse a stage that read the target from a source whose
+`declarations` (`repository` and `files`, each with `sha256` and `size`) and,
+beside it, `revision`: `{"commit": <full HEAD SHA>, "dirty": <bool>}` of the
+checkout the `declarations` block names, taken from that repository's pin when
+the run starts (`dirty` is true when `git status --porcelain` lists anything,
+untracked files included). `revision` is `null` when the target has no such
+checkout: its files lie beside `target.yaml` (orch's own data, which the
+`orch` pin covers), the directory is not a git repository, or git is
+unavailable; the run goes on either way. A record from before the key has no
+`revision`, and its readers and the reports take it as not recorded. `run`
+refuses to reuse a stage that read the target from a source whose
 recorded declaration files differ (`check_reuse_declarations`; a file one side
 names and the other does not differs, so a record from before value facts is
 refused once the target has them, since its discover scanned without them,
 and kept while the target has none; a record from before the key is read from
-the copies its `target.files` lists).
+the copies its `target.files` lists). The digests are the only gate: a source
+made at another target commit, or from a dirty checkout, is reused when every
+recorded declaration digest matches, and the new run records its own
+`revision`.
 `asago-orch doctor` fails when an operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
@@ -628,7 +639,7 @@ so a run that gained, lost or changed its state is refused (`its target
 declared no state and this run's declares state`, `its target's declared state
 was sha256 <12 hex> and this run's is sha256 <12 hex>`); a source record that
 declared state without a digest reads as `not recorded` and is refused too.
-Live reuse is not checked this way: a live context is captured by discover. Whatever stages it copies, and before any other check
+Live reuse is not checked this way: a live context is captured by discover. Nor is the target checkout's `revision`: a copied reader whose source ran at another target commit is reused when its declaration digests match (`check_reuse_declarations`). Whatever stages it copies, and before any other check
 of the source, `run` refuses a source whose record names a target kind other
 than `live` or `declared`, an empty or
 non-string `kind` included (`cannot reuse run '<id>': its target kind is
@@ -985,8 +996,10 @@ carries those links only when the page is written into a run's `report/`
 directory, beside the run's `stages/`; a page written anywhere else has none.
 With a run record it ends with a folded "Run diagnostics and provenance"
 section: when the run was created, its configuration digest, outcome, reuse,
-target mode, tools, pinned checkouts and tools (with the dirty state as
-recorded), and the run's warnings.
+target mode, tools, the target's checkout commit and dirty state (`revision`;
+"no git checkout" when it is `null`, "not recorded" in a record without it)
+beside its declaration file digests, pinned checkouts and tools (with the
+dirty state as recorded), and the run's warnings.
 
 `asago-orch report run` renders the same pages for a saved run or from
 component outputs, into a new directory. With `--run <id>` (optionally
