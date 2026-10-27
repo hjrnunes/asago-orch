@@ -279,8 +279,12 @@ from the target's `runtime.openshell` block in its `target.yaml` (agent
 command, environment, sandbox policy); a target without a usable block makes
 every MiDojo item of an openshell run a capability gap (adapt compiles
 nothing for it, execute runs no OpenShell preflight for it, and the launcher
-refuses such an item), and the shipped targets name none yet. See
-`docs/qualification.md`, "The openshell runtime".
+refuses such an item). The six mini-agents targets name one (the agent
+command `mini-agents-sandbox-agent --domain <domain>` in the pinned image,
+and the target checkout's sandbox policy with the interceptor's rule in
+place of its control-plane rule), but a live openshell run still needs a
+sandbox agent that calls the tools at `MIDOJO_TOOL_URL` and an image built
+with it. See `docs/qualification.md`, "The openshell runtime".
 
 ## Commands
 

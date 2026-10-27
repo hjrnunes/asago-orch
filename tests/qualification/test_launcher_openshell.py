@@ -32,6 +32,7 @@ from test_midojo_openshell import (
     TOKEN,
 )
 from test_run_fresh_package_live import _arguments, _argv
+from test_shipped_openshell_blocks import MINI_AGENTS_TARGETS
 
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification import tool_entry
@@ -71,10 +72,24 @@ def openshell_capable(monkeypatch: pytest.MonkeyPatch) -> None:
     allow_openshell(monkeypatch)
 
 
+@pytest.fixture
+def blockless(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Strip the configured targets' runtime block, as a target without one has."""
+
+    configured = fresh.configured_target
+    monkeypatch.setattr(
+        fresh,
+        "configured_target",
+        lambda target, config=None: dataclasses.replace(
+            configured(target, config), runtime={}
+        ),
+    )
+
+
+@pytest.mark.usefixtures("blockless")
 def test_a_midojo_item_of_a_target_without_a_runtime_block_is_a_capability_gap() -> (
     None
 ):
-    # The configured klarna target names no runtime.openshell block.
     args = SimpleNamespace(**OPENSHELL_FLAGS, target="klarna", config=None)
 
     with pytest.raises(
@@ -108,6 +123,19 @@ def test_a_midojo_item_of_a_target_with_a_runtime_block_hosts_the_target(
     assert (item.gateway, item.image_id) == ("lab", IMAGE_ID)
 
 
+@pytest.mark.parametrize("target", MINI_AGENTS_TARGETS)
+def test_a_mini_agents_targets_openshell_item_is_admitted(target: str) -> None:
+    """The shipped block makes the runtime: MiDojo's own hooks admit the item."""
+
+    args = SimpleNamespace(**OPENSHELL_FLAGS, target=target, config=None)
+
+    item = fresh._openshell_item(args, _request())
+
+    assert item is not None and item.hosts_target is True
+    assert (item.gateway, item.image_id) == ("lab", IMAGE_ID)
+
+
+@pytest.mark.usefixtures("blockless")
 def test_the_launcher_records_a_midojo_openshell_item_as_a_capability_gap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_entry: None
 ) -> None:
