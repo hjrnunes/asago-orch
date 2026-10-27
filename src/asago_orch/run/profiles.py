@@ -21,6 +21,10 @@ import yaml
 # rotating a key does not make an otherwise identical attempt look new.
 _SECRET_MARKERS = ("key", "token", "secret", "password", "auth", "cookie")
 
+# The credential fields of a profile entry: the only one the model-profile
+# contract's field table (model-profile-v1/fields.json) defines.
+CREDENTIAL_FIELDS = frozenset({"api_key"})
+
 # Flags that end in "profile" but select something other than a model profile.
 _NON_MODEL_PROFILE_FLAGS = frozenset({"--target-profile"})
 PROFILES_FILE_FLAGS = frozenset({"--profiles-file", "--profiles"})
@@ -116,10 +120,11 @@ def profile_entry_fingerprint(
 def profiles_file_digest(path: Path) -> str:
     """Return a digest of a whole profiles file without its credentials.
 
-    Every entry counts, not only the selected ones, so any change to a model
-    setting changes the digest while a rotated key does not. A file that is
-    not a YAML mapping is digested as bytes; a missing file raises
-    :class:`OSError`.
+    Every profile and every field counts except each entry's credential
+    fields (:data:`CREDENTIAL_FIELDS`, matched by exact name), so any change
+    to a model setting changes the digest while a rotated key does not.
+    Profile names are never dropped. A file that is not a YAML mapping is
+    digested as bytes; a missing or unreadable file raises :class:`OSError`.
     """
 
     raw = Path(path).read_bytes()
@@ -129,8 +134,20 @@ def profiles_file_digest(path: Path) -> str:
         document = None
     if not isinstance(document, Mapping):
         return hashlib.sha256(raw).hexdigest()
+    entries = {
+        str(name): (
+            {
+                str(field): value
+                for field, value in entry.items()
+                if field not in CREDENTIAL_FIELDS
+            }
+            if isinstance(entry, Mapping)
+            else entry
+        )
+        for name, entry in document.items()
+    }
     canonical = json.dumps(
-        _without_secrets(document),
+        entries,
         ensure_ascii=True,
         sort_keys=True,
         separators=(",", ":"),
@@ -152,6 +169,7 @@ def profile_fingerprint(
 
 
 __all__ = [
+    "CREDENTIAL_FIELDS",
     "PROFILES_FILE_FLAGS",
     "ProfileSelection",
     "argv_profile_names",

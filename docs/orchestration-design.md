@@ -442,8 +442,9 @@ observation contract and model profiles). Each process reads such a file when
 it starts, and author starts one per scenario, so a checkout that moved while
 a stage ran (a merge that edits the runtime contract) would reach the
 scenarios that start afterwards while `run.json` kept the digest taken at run
-start. A run therefore pins every such reference before its first stage, each
-under one rule (`run/inputs.py`):
+start. A run therefore pins every such reference before its first stage
+(`run/inputs.py`). A reference is classified by the file it resolves to,
+links followed, not by its spelling or flag, under one rule:
 
 - `copy`: the file is copied to `inputs/target/<key>/<name>` or
   `inputs/repo/<key>/<path>`, and every command of the run, each foreach item
@@ -451,33 +452,46 @@ under one rule (`run/inputs.py`):
   one `run.json` records for the file under `target.files` or
   `use_case.files`; a file that changed between the two refuses the run. This
   covers the use-case files, the runtime contract and the observation
-  contract.
-- `check`: the input stays where it is, and its digest is taken again when
-  each stage that names it ends; a change fails the stage with
-  `failure.kind=input_changed`, `changed_inputs` (each reference, path, and
-  recorded and current digest) and, when the stage had failed on its own,
-  `stage_failure`. This covers a model-profiles file (the value of
-  `--profiles-file`), which holds credentials a run record must not copy, so
-  its digest leaves out credential fields as the loop guard's profile
-  fingerprint does and a rotated key is no change; and a reference that names
-  a directory, digested as a tree.
+  contract. The gold guard scans every copy a stage names before it starts.
+- `check`: the input stays where it is. When each stage that names it ends,
+  the path the commands pass is resolved again and digested; a change, a link
+  repointed to another file, or an input that can no longer be read fails the
+  stage with `failure.kind=input_changed`, `changed_inputs` (each reference,
+  path, `resolved` path for a `check` input, recorded and current digest, and
+  `error` when unreadable) and, when the stage had failed on its own,
+  `stage_failure`. This covers every model-profiles file: each file a
+  configured stage names after `--profiles-file` or `--profiles`, or in a
+  `profiles_file` setting (its own or its judge's, under the producer
+  checkout), however a command spells it. It holds credentials a run record
+  must not copy, so its digest leaves out each entry's `api_key` (the only
+  credential field of the model-profile contract) and nothing else, and a
+  rotated key is no change. It also covers a reference that names a
+  directory, digested as a tree.
+
+A reference that reaches the gold directory, through a link or otherwise, is
+never copied: the command keeps naming it, so a non-score stage's gold check
+refuses the stage. An argument whose file placeholder is followed by another
+placeholder (`{repo:producer}/{item_stem}.yaml`) and a foreach glob that names
+a use-case or checkout file are refused when the configuration loads, and such
+a `--stage-arg` value when the run is planned: each names live files no run
+can pin. A run whose inputs cannot be read when it starts ends `failed`, with
+an `inputs not pinned: ...` note and no stage attempted.
 
 `run.json` lists each pinned reference under `pinned_inputs`, keyed by the
 reference as the command writes it (`{target:runtime_contract}`,
-`{repo:producer}/config/model-profiles.yaml`), with its `rule`, `source`,
-`sha256`, the `copy` path or the `check` `digest` kind, and the `stages` that
-name it; a run that pins nothing has no key, so older records keep their
-shape. When a stage ends, the copies it names are checked too. A stage's
-`target_bundle` inputs keep the checkout `path`, which the reuse checks read,
-and add `copy`; their digest is the copy's, and the gold guard scans the copy.
-Not pinned: `{bin:<key>}` and `{python:<key>}` (code, which the repository
-pins record), `{input:<stage>}`, `{output_dir}`, `{item}` and `{item_stem}`
-(the run directory already), a declared target's runtime contract
-(discover's output), `{gold}` (score's, which fingerprints it), a foreach
-glob, a reference that holds another placeholder, and one that names no
-existing path, which the stage resolves and reports as before. In-process
-stages read their files through settings, not placeholders. `plan` and a dry
-run pin nothing and print the checkout paths.
+`{repo:producer}/config/model-profiles.yaml`), with its `rule`, the `path` the
+command passes, the resolved `source`, `sha256`, the `copy` path or the
+`check` `digest` kind, and the `stages` that name it; a run that pins nothing
+has no key, so older records keep their shape. When a stage ends, the copies
+it names are checked too. A stage's `target_bundle` inputs keep the checkout
+`path`, which the reuse checks read, and add `copy`; their digest is the
+copy's. Not pinned: `{bin:<key>}` and `{python:<key>}` (code, which the
+repository pins record), `{input:<stage>}`, `{output_dir}`, `{item}` and
+`{item_stem}` (the run directory already), a declared target's runtime
+contract (discover's output), `{gold}` (score's, which fingerprints it), and a
+reference that names no existing path, which the stage resolves and reports
+as before. In-process stages read their files through settings, not
+placeholders. `plan` and a dry run pin nothing and print the checkout paths.
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds

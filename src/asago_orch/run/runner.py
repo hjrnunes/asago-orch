@@ -38,6 +38,7 @@ from asago_orch.run.inputs import (
     copied_sources,
     pin_run_inputs,
     pinned_copies,
+    stage_copies,
 )
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import launch, prepend_interpreter_bin
@@ -416,13 +417,17 @@ def _target_bundle_record(
     """
 
     read = copy if copy is not None else path
+    try:
+        digest, size = sha256_file(read), read.stat().st_size
+    except OSError as exc:
+        raise RunRecordError(f"cannot read input {read}: {exc}") from exc
     record: dict[str, Any] = {
         "kind": "target_bundle",
         "use_case": use_case.key,
         "target": use_case.target.key,
         "path": str(path),
-        "sha256": sha256_file(read),
-        "size": read.stat().st_size,
+        "sha256": digest,
+        "size": size,
     }
     if copy is not None:
         record["copy"] = str(copy)
@@ -628,7 +633,7 @@ class RunRunner:
                     use_case=self.use_case,
                     extra_argv=self.extra_argv,
                 )
-            except RunRecordError as exc:
+            except (ConfigError, RunRecordError) as exc:
                 self.ledger.notes.append(f"inputs not pinned: {exc}")
                 self.ledger.finish("failed")
                 raise
@@ -1116,11 +1121,15 @@ class RunRunner:
         A failure the stage reached on its own is kept under ``stage_failure``.
         """
 
-        changed = changed_inputs(self.ledger, stage.id)
+        try:
+            changed = changed_inputs(self.ledger, stage.id)
+        except Exception as exc:  # noqa: BLE001 - the stage must end recorded
+            changed = [{"reference": None, "error": f"{type(exc).__name__}: {exc}"}]
         if not changed:
             return
         detail = f"stage '{stage.id}' inputs changed while it ran: " + ", ".join(
-            f"{item['reference']} ({item['path']})" for item in changed
+            f"{item['reference']} ({item.get('path') or item['error']})"
+            for item in changed
         )
         with log_path.open("a", encoding="utf-8") as log:
             log.write(detail + "\n")
@@ -1134,8 +1143,9 @@ class RunRunner:
             "changed_inputs": [
                 {
                     "reference": item["reference"],
-                    "recorded_sha256": item["recorded_sha256"],
-                    "current_sha256": item["current_sha256"],
+                    "recorded_sha256": item.get("recorded_sha256"),
+                    "current_sha256": item.get("current_sha256"),
+                    "resolved": item.get("resolved"),
                 }
                 for item in changed
             ],
@@ -1959,6 +1969,13 @@ class RunRunner:
                 )
             )
             supplied = self.use_case.used_files()
+        # Checkout files the run copied are scanned too: the copy carries no
+        # trace of where its bytes came from.
+        bundle_candidates.extend(
+            path
+            for path in stage_copies(self.ledger, stage.id)
+            if path not in bundle_candidates
+        )
         stage_candidates: list[Path] = []
         for directory in input_dirs.values():
             if directory.is_dir():

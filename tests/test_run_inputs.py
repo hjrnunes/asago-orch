@@ -17,10 +17,11 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 from run_record_builder import create_run_record
+from stage_doubles import FunctionStage
 from use_case_fixtures import RUNTIME_CONTRACT_FILE, write_use_case_with_target
 
-from asago_orch.__main__ import _target_document, _use_case_document
-from asago_orch.config import file_reference, load_config
+from asago_orch.__main__ import _target_document, _use_case_document, parse_stage_args
+from asago_orch.config import ConfigError, file_reference, load_config
 from asago_orch.pins import sha256_file
 from asago_orch.run import RunRecordError, RunRunner, read_run
 from asago_orch.run import runner as runner_module
@@ -32,12 +33,14 @@ from asago_orch.run.inputs import (
     TREE_DIGEST,
     stage_references,
 )
+from asago_orch.run.profiles import profiles_file_digest
 
 PYTHON = sys.executable
 USE_CASE = "demo"
 CONTRACT = "{target:runtime_contract}"
 PROFILES = "{repo:producer}/config/model-profiles.yaml"
 OBSERVATION = "{repo:producer}/data/contracts/observation-contract-v1.yaml"
+GOLD_ANSWERS = "answers.yaml"
 TARGET_INPUTS = (
     "{target:use_case}",
     "{target:risk_extraction}",
@@ -63,7 +66,8 @@ _GENERATE = (
 )
 
 # Records the item's arguments and the contract it read; then applies the
-# edits ``edits.json`` lists for the item, as a checkout change would.
+# edits ``edits.json`` lists for the item, as a checkout change would: new
+# text, or ``symlink:<target>`` to repoint a link, or ``unreadable``.
 _AUTHOR = (
     "import json, sys; from pathlib import Path\n"
     "item, out, contract = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[4])\n"
@@ -72,7 +76,14 @@ _AUTHOR = (
     "edits = Path(EDITS)\n"
     "plan = json.loads(edits.read_text()) if edits.is_file() else dict()\n"
     "for path, text in plan.get(item.stem, []):\n"
-    "    Path(path).write_text(text)\n"
+    "    edited = Path(path)\n"
+    "    if text.startswith('symlink:'):\n"
+    "        edited.unlink()\n"
+    "        edited.symlink_to(text.removeprefix('symlink:'))\n"
+    "    elif text == 'unreadable':\n"
+    "        edited.chmod(0)\n"
+    "    else:\n"
+    "        edited.write_text(text)\n"
 )
 
 _FINALIZE = (
@@ -105,17 +116,25 @@ def _write_producer(root: Path) -> Path:
     return producer
 
 
-def _document(root: Path, edits: Path, *, extra_author: tuple[str, ...] = ()) -> dict:
+def _document(
+    root: Path,
+    edits: Path,
+    *,
+    extra_author: tuple[str, ...] = (),
+    with_evaluate: bool = False,
+) -> dict:
     producer = _write_producer(root)
     repositories = {"producer": producer}
     for key in ("consumer", "target", "orch"):
         repositories[key] = root / key
         repositories[key].mkdir()
+    evaluate = {"id": "evaluate", "owner": "orch", "mode": "in_process"}
     return {
         "version": 1,
         "python_floor": ">=3.11",
         **CONFIG_KEYS,
         "gold_dir": "data/gold",
+        "gold_guard": {"answers": [GOLD_ANSWERS]},
         "targets": {"root": "data/targets"},
         "use_cases": {"root": "data/use-cases"},
         "repositories": {
@@ -162,6 +181,7 @@ def _document(root: Path, edits: Path, *, extra_author: tuple[str, ...] = ()) ->
                     *extra_author,
                 ],
             },
+            *([{**evaluate, "reads": ["author"]}] if with_evaluate else []),
         ],
     }
 
@@ -243,6 +263,7 @@ def test_a_run_copies_each_file_input_and_every_command_names_the_copy(
     inputs = run.path / "inputs"
     assert pinned[CONTRACT] == {
         "rule": COPY,
+        "path": str(_contract(use_case).resolve()),
         "source": str(_contract(use_case).resolve()),
         "copy": f"inputs/target/runtime_contract/{RUNTIME_CONTRACT_FILE}",
         "sha256": sha256_file(_contract(use_case)),
@@ -477,3 +498,258 @@ def test_a_run_reuses_and_reevaluates_a_run_recorded_before_pinning(
     assert sorted(read_run(resumed.path)["pinned_inputs"]) == sorted(
         (CONTRACT, PROFILES)
     )
+
+
+def _gold_file(tmp_path: Path, text: str = "answer: forty-two\n") -> Path:
+    gold = tmp_path / "data" / "gold" / GOLD_ANSWERS
+    gold.parent.mkdir(parents=True)
+    gold.write_text(text, encoding="utf-8")
+    return gold
+
+
+def _no_gold_bytes(run, gold: Path) -> None:
+    secret = gold.read_bytes()
+    copies = run.path / "inputs"
+    found = [
+        path
+        for path in (copies.rglob("*") if copies.is_dir() else ())
+        if path.is_file() and path.read_bytes() == secret
+    ]
+    assert found == []
+
+
+def test_a_repository_link_into_gold_is_never_copied(tmp_path: Path) -> None:
+    link = "{repo:producer}/config/notes.yaml"
+    config, use_case, _ = _load(tmp_path, extra_author=("--notes", link))
+    gold = _gold_file(tmp_path)
+    (tmp_path / "producer" / "config" / "notes.yaml").symlink_to(gold)
+    run = _new_run(config, use_case, tmp_path, "gold-link")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert link not in read_run(run.path)["pinned_inputs"]
+    _no_gold_bytes(run, gold)
+    # The stage still names the link, which its gold check refuses.
+    assert result.blocked == ("author",)
+    assert run.stage("author").failure["kind"] == "gold_leak"
+
+
+def test_a_repository_copy_holding_gold_content_is_refused(tmp_path: Path) -> None:
+    copied = "{repo:producer}/config/notes.yaml"
+    config, use_case, _ = _load(tmp_path, extra_author=("--notes", copied))
+    gold = _gold_file(tmp_path)
+    notes = tmp_path / "producer" / "config" / "notes.yaml"
+    notes.write_bytes(gold.read_bytes())
+    run = _new_run(config, use_case, tmp_path, "gold-content")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.blocked == ("author",)
+    assert run.stage("author").failure["kind"] == "gold_guard"
+
+
+def test_the_profiles_digest_keeps_every_setting_but_the_key(tmp_path: Path) -> None:
+    path = tmp_path / "profiles.yaml"
+    base = {
+        "author": {"base_url": "http://m.invalid", "model": "m", "api_key": "k1"},
+        "gemma4-oc": {"model": "g", "api_key": "k1", "max_completion_tokens": 8},
+    }
+
+    def digest(document: dict) -> str:
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+        return profiles_file_digest(path)
+
+    original = digest(base)
+    tokens = {**base, "gemma4-oc": {**base["gemma4-oc"], "max_completion_tokens": 9}}
+    author = {**base, "author": {**base["author"], "model": "m2"}}
+    rotated = {
+        "author": {**base["author"], "api_key": "k2"},
+        "gemma4-oc": {**base["gemma4-oc"], "api_key": "k2"},
+    }
+
+    assert digest(tokens) != original
+    assert digest(author) != original
+    assert digest(rotated) == original
+
+
+def test_a_repointed_profiles_link_fails_the_stage(tmp_path: Path) -> None:
+    config, use_case, edits = _load(tmp_path)
+    directory = tmp_path / "producer" / "config"
+    profiles = directory / "model-profiles.yaml"
+    first, second = directory / "profiles-a.yaml", directory / "profiles-b.yaml"
+    profiles.rename(first)
+    second.write_text(
+        yaml.safe_dump({"gemma4-oc": {"model": "other", "api_key": "k1"}}),
+        encoding="utf-8",
+    )
+    profiles.symlink_to(first)
+    edits.write_text(json.dumps({"A": [[str(profiles), f"symlink:{second}"]]}))
+    run = _new_run(config, use_case, tmp_path, "repointed")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert first.read_bytes() != second.read_bytes()
+    assert result.failed == ("author",)
+    changed = run.stage("author").failure["changed_inputs"]
+    assert [item["reference"] for item in changed] == [PROFILES]
+    assert changed[0]["resolved"] == str(second.resolve())
+
+
+def test_any_spelling_of_the_profiles_file_is_checked_not_copied(
+    tmp_path: Path,
+) -> None:
+    dotted = "{repo:producer}/config/./model-profiles.yaml"
+    alias = "{repo:producer}/config/profiles-alias.yaml"
+    config, use_case, _ = _load(tmp_path, extra_author=("--a", dotted, "--b", alias))
+    profiles = tmp_path / "producer" / "config" / "model-profiles.yaml"
+    (profiles.parent / "profiles-alias.yaml").symlink_to(profiles)
+    run = _new_run(config, use_case, tmp_path, "spellings")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.succeeded == ("generate", "author")
+    pinned = read_run(run.path)["pinned_inputs"]
+    assert {reference: pinned[reference]["rule"] for reference in (dotted, alias)} == {
+        dotted: CHECK,
+        alias: CHECK,
+    }
+    copies = run.path / "inputs"
+    assert not any(
+        path.is_file() and path.read_bytes() == profiles.read_bytes()
+        for path in copies.rglob("*")
+    )
+
+
+@pytest.mark.parametrize(
+    "part",
+    ["{repo:producer}/{item_stem}.yaml", "{target:sssom}{item_stem}"],
+)
+def test_a_file_reference_with_another_placeholder_is_refused(
+    tmp_path: Path, part: str
+) -> None:
+    with pytest.raises(ConfigError, match="names a file and another placeholder"):
+        _load(tmp_path, extra_author=("--per-item", part))
+
+
+def test_a_foreach_glob_over_a_checkout_file_is_refused(tmp_path: Path) -> None:
+    edits = tmp_path / "edits.json"
+    write_use_case_with_target(tmp_path / "data", USE_CASE)
+    document = _document(tmp_path, edits)
+    document["stages"][1]["foreach"]["glob"] = "{repo:producer}/config/*.yaml"
+    path = tmp_path / "config" / "projects.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="glob cannot name a checkout"):
+        load_config(path)
+
+
+def test_a_stage_arg_with_a_mixed_reference_is_refused(tmp_path: Path) -> None:
+    config, _, _ = _load(tmp_path)
+
+    with pytest.raises(ConfigError, match="names a file and another placeholder"):
+        parse_stage_args(["author={repo:producer}/{item_stem}.yaml"], config)
+
+
+def test_a_stage_arg_reference_is_pinned_like_the_command(tmp_path: Path) -> None:
+    config, use_case, _ = _load(tmp_path)
+    run = _new_run(config, use_case, tmp_path, "stage-arg")
+
+    result = RunRunner(
+        config,
+        run,
+        use_case=use_case,
+        extra_argv={"author": ["--sssom", "{target:sssom}"]},
+    ).execute()
+
+    assert result.succeeded == ("generate", "author")
+    pinned = read_run(run.path)["pinned_inputs"]["{target:sssom}"]
+    assert pinned["stages"] == ["generate", "author"]
+    copy = str(run.path / pinned["copy"])
+    for stem in ("A", "B", "C"):
+        assert _value(_item(run, stem)["argv"], "--sssom") == copy
+
+
+def test_an_unreadable_input_at_run_start_fails_the_run(tmp_path: Path) -> None:
+    config, use_case, _ = _load(tmp_path)
+    observation = tmp_path / "producer" / OBSERVATION.split("}/")[1]
+    observation.chmod(0)
+    run = _new_run(config, use_case, tmp_path, "unreadable-start")
+
+    try:
+        with pytest.raises(RunRecordError, match="cannot pin input"):
+            RunRunner(config, run, use_case=use_case).execute()
+    finally:
+        observation.chmod(0o644)
+
+    document = read_run(run.path)
+    assert document["outcome"] == "failed"
+    assert document["notes"][-1].startswith("inputs not pinned: cannot pin input")
+    assert document["stages"]["generate"] == "not_attempted"
+
+
+def test_an_unreadable_copy_when_the_stage_ends_fails_the_stage(
+    tmp_path: Path,
+) -> None:
+    config, use_case, edits = _load(tmp_path)
+    run = _new_run(config, use_case, tmp_path, "unreadable-copy")
+    copy = run.path / "inputs" / "target" / "runtime_contract" / RUNTIME_CONTRACT_FILE
+    # The last item makes the copy unreadable, so no later process reads it.
+    edits.write_text(json.dumps({"C": [[str(copy), "unreadable"]]}))
+
+    try:
+        result = RunRunner(config, run, use_case=use_case).execute()
+    finally:
+        if copy.exists():
+            copy.chmod(0o644)
+
+    assert result.failed == ("author",)
+    record = read_run(run.path)
+    assert record["stages"]["author"] == "failed"
+    assert record["outcome"] == "failed"
+    changed = run.stage("author").failure["changed_inputs"]
+    assert [item["reference"] for item in changed] == [CONTRACT]
+    assert changed[0]["current_sha256"] is None
+    assert "Permission denied" in changed[0]["error"]
+
+
+def test_an_offline_reevaluation_reuses_a_run_recorded_before_pinning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, use_case, _ = _load(tmp_path, with_evaluate=True)
+    seen: list[str] = []
+
+    def evaluate(stage, ledger) -> None:
+        authored = sorted(
+            path.name
+            for path in ledger.stage_output_dir("author").glob("*.json")
+            if path.name != "finalize.json"
+        )
+        seen.append(",".join(authored))
+        output = ledger.stage_output_dir(stage.id) / "evaluate.json"
+        output.write_text(json.dumps(authored), encoding="utf-8")
+
+    registry = {"evaluate": FunctionStage(evaluate)}
+    old = _new_run(config, use_case, tmp_path, "old")
+    with monkeypatch.context() as patch:
+        patch.setattr(runner_module, "pin_run_inputs", lambda *_, **__: {})
+        RunRunner(config, old, use_case=use_case, in_process=registry).execute()
+    assert "pinned_inputs" not in read_run(old.path)
+
+    for source in ("old", "new"):
+        if source == "new":
+            fresh = _new_run(config, use_case, tmp_path, "new")
+            RunRunner(config, fresh, use_case=use_case, in_process=registry).execute()
+            assert "pinned_inputs" in read_run(fresh.path)
+        again = _new_run(
+            config, use_case, tmp_path, f"again-{source}", reused_from=source
+        )
+        result = RunRunner(
+            config, again, use_case=use_case, in_process=registry
+        ).execute(from_stage="evaluate", reuse=tmp_path / "runs" / source)
+
+        assert result.reused == ("generate", "author")
+        assert result.succeeded == ("evaluate",)
+        # Re-evaluation runs no command that names a file, so it pins nothing.
+        assert "pinned_inputs" not in read_run(again.path)
+    assert seen[-1] == "A.json,B.json,C.json"
