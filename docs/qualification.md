@@ -1003,21 +1003,55 @@ two ports, and a relay URL that is not `host.openshell.internal` on the
 relay port fails the build. The agent's model key is the entry's
 placeholder: the relay holds the real key.
 
-The block is checked against the shape OpenShell's `SandboxPolicy` takes
-and MiDojo's OpenShell runtime reads: `agent_command`, `policy` and
-`gateway_log` are required; `policy` may hold only `version` (an integer),
-`filesystem` (`includeWorkdir`, `readOnly`, `readWrite`), `landlock`
-(`compatibility`), `process` (`runAsUser`, `runAsGroup`, texts) and
-`networkPolicies` (`networkMiddlewares` is not supported); each network
-rule holds a non-empty `endpoints` list (`host`, `port` as an integer
-1..65535 or a port slot, and optionally `protocol`, `tls`, `enforcement`,
-`access`, `path`, `allowedIps`) and a non-empty `binaries` list of absolute
-`path`s. The rules must name the endpoint `host.openshell.internal` at
-`"<interceptor_port>"` and at `"<relay_port>"`, no slot at another host,
-and no slot outside an endpoint's `port`. `gateway_log` is a normalized
-path under `/sandbox/workdir`, where MiDojo collects the files the agent
-created. Every key and value is type-checked, so a malformed block is a
-named reason, never a crash.
+The block is checked before any item runs. `agent_command`, `policy` and
+`gateway_log` are required. `gateway_log` is a normalized path under
+`/sandbox/workdir`, where MiDojo collects the files the agent created.
+
+The policy is checked against the pinned OpenShell release's own schema,
+the one `ParseDict(policy, SandboxSpec.policy)` in MiDojo's OpenShell
+runtime parses it with. `scripts/openshell_policy_schema.py`, run in
+MiDojo's interpreter, prints the schema of `SandboxPolicy` and every message
+it reaches (each field's camelCase name, whether it is repeated or a map,
+and its scalar kind, enum value names or message) from the release's
+protobuf descriptors into
+`src/asago_orch/qualification/openshell-policy-schema.json`, and
+`openshell_policy.check_policy` walks a policy against that file, with each
+endpoint's port slot standing for a port. It admits only what `ParseDict`
+takes, and is stricter where proto-JSON is lenient:
+
+- each key is a field's camelCase JSON name (a protobuf name such as
+  `allowed_ips` is refused with the name to write);
+- an enum is one of its value names (`tls`: `NETWORK_TLS_MODE_UNSPECIFIED`,
+  `_SKIP`, `_TERMINATE`, `_PASSTHROUGH`; `enforcement`:
+  `NETWORK_ENFORCEMENT_MODE_*`; `access`: `NETWORK_ACCESS_PRESET_*`), never
+  a number;
+- an integer is a JSON integer in its type's range (`uint32` such as
+  `version`, `port`, `ports` and the body-size limits: 0..4294967295;
+  `int32`: -2147483648..2147483647), never a bool, a float or a numeric
+  text;
+- a bool is a JSON bool, a text a text, a repeated field a list, a map a
+  mapping with text keys; no value is null; at most one field of a oneof is
+  set;
+- `google.protobuf` messages (`Struct`, under `networkMiddlewares`) are not
+  checked, so `networkMiddlewares` is refused.
+
+So every endpoint field of the release is accepted when well formed: the L7
+`rules` (`allow` with `method`, `path`, `command`, `query` and `params`
+matchers of `glob` and `any`, `operationType`, `operationName`, `fields`),
+`denyRules`, `mcp` options, GraphQL persisted queries and the rest. Beyond
+the schema, each network rule must name a non-empty `endpoints` list and a
+non-empty `binaries` list of absolute paths, an endpoint's `host` must be a
+name and its `port` 1..65535 or a port slot, the rules must hold the
+endpoint `host.openshell.internal` at `"<interceptor_port>"` and at
+`"<relay_port>"`, no slot may stand at another host, and no slot outside an
+endpoint's `port`. Every key and value is type-checked, so a malformed
+block is a named reason, never a crash.
+
+When the OpenShell pin moves, run the script with MiDojo's new interpreter
+and commit its output: the `midojo` test
+`test_the_schema_file_is_what_the_pinned_openshell_release_describes`
+fails while the file differs, and an offline test checks the file names the
+configured `tools.midojo.openshell_version`.
 
 `midojo_episode_runner.py` builds `OpenShellRuntime` from the definition,
 configures it with the gateway and the interceptor's URL as the sandbox
@@ -1095,7 +1129,15 @@ neither the target, the gateway nor the MCP recording proxy
 takes the gateway count from the receipt. The tests run that path with
 MiDojo given such hooks (`fake_midojo.allow_openshell`).
 
-`tests/qualification/test_midojo_openshell_runtime.py` covers the block,
+`tests/qualification/test_openshell_policy.py` holds policy cases (enum
+values, integer bounds 0, 2^32-1, 2^32 and -1, repeated against scalar,
+null, L7 rules valid and invalid) with orch's verdict on each and, where it
+is fixed, OpenShell's. Its offline test checks orch's verdicts; its
+`midojo` tests parse every case, and 3000 seeded mutations, with the pinned
+release's `ParseDict` in MiDojo's interpreter, require every policy orch
+admits to parse there, and compare the schema file with the script's
+output. `tests/qualification/test_midojo_openshell_runtime.py` covers the
+block,
 its refusals (malformed keys and values, seeded mutations that raise
 nothing but a named reason, each unusable policy shape, a missing or
 misplaced `gateway_log`), the definition and the interceptor it exposes, a
