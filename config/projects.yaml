@@ -105,9 +105,12 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the injection plan follow-ups merge (13d5487:
-    # call_arguments also as a typed mapping, and an outcome at occurrence 0
-    # only when it is an empty unmatched one), over the delivery facts merge:
+    # the fork's asago/main at the result-record matching merge (c0bee12: a
+    # tool-output target may name result_record, matching a single-object
+    # result by a record field; no episode orch runs names one yet). It keeps
+    # the injection plan follow-ups merge (13d5487: call_arguments also as a
+    # typed mapping, and an outcome at occurrence 0 only when it is an empty
+    # unmatched one) over the delivery facts merge:
     # each sealed injection outcome carries what the interceptor selected,
     # transformed and emitted (and the snapshot digest covers them), the grade
     # adds attempted, blocked, effect_observed and injection_delivered, and
@@ -128,7 +131,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 13d5487ce962422ed17dbf3e7c30838df8e43a87
+    revision: c0bee1266f51a18a9383fb8edd4cbb7b55217d9a
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python

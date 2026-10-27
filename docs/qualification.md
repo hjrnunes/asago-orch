@@ -942,14 +942,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
 - **Revisions.** Orch pins MiDojo at
-  `13d5487ce962422ed17dbf3e7c30838df8e43a87` (`tools.midojo.revision`): the
-  delivery facts and the injection plan follow-ups. From 13d5487 the
-  snapshot digest covers each outcome's `selected`, `transformation` and
-  `emitted`, so a snapshot sealed by an earlier MiDojo has another ID than
-  the same records read at 13d5487; never grade or parse an earlier snapshot
-  with a 13d5487 verdict. An episode declares `tool_revision_range:
-  ">=b5b8c752"`, the merge that matches an injection target on the call's
-  arguments; the consumer's parse takes the 13d5487 fields as optional, so
+  `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a` (`tools.midojo.revision`): the
+  result-record matching merge (an optional `result_record` on a tool-output
+  target, which no episode orch runs names yet), over 13d5487, the delivery
+  facts and the injection plan follow-ups. From 13d5487 the snapshot digest
+  covers each outcome's `selected`, `transformation` and `emitted`, so a
+  snapshot sealed by an earlier MiDojo has another ID than the same records
+  read at 13d5487 or later (c0bee12 keeps that encoding); never grade or
+  parse an earlier snapshot with a verdict from 13d5487 on. An episode
+  declares `tool_revision_range: ">=b5b8c752"`, the merge that matches an
+  injection target on the call's arguments; the consumer's parse takes the
+  13d5487 fields as optional, and `result_record` is optional in a plan, so
   the range is unchanged. It keeps `>=3824922f`, which copies a placement
   into the mirrored text block and seals each call's injection outcomes.
   Orch shows the range in reports and evaluates none;
