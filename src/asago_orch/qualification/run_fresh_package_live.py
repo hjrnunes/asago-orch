@@ -10,17 +10,21 @@ setup. See ``frozen_live_dispatch.derive_route_policy``.
 
 An item whose runtime is ``openshell`` (``--tool-runtime openshell``, with
 the OpenShell gateway, the agent timeout and the image ID the run's preflight
-resolved) is refused as a capability gap when its tool cannot run that
-runtime yet (``AdaptHooks.runtime_gap``): MiDojo's episode runner runs the
-``unmanaged`` runtime only. For a tool that can, the item starts no target,
-gateway or MCP proxy: the tool runs the target in a sandbox. The model relay,
-the judge proxy and the tool's control plane still run on loopback, and the
+resolved) is refused as a capability gap when its tool cannot run the
+target's items of that runtime (``AdaptHooks.runtime_gap``: for MiDojo, a
+target whose ``runtime.openshell`` block cannot make an OpenShell runtime).
+A tool that sandboxes its agent alone (``AdaptHooks.openshell_hosts_target``,
+MiDojo's host interception) still has the target, the gateway and the MCP
+proxy started on the host, as for an unmanaged item; any other openshell
+item starts none of them: the tool runs the target in a sandbox. The model
+relay, the judge proxy and the tool's control plane run on loopback, and the
 sandbox reaches the relay as ``host.openshell.internal``. The item's control
 token reaches the tool through the environment only, and the files the item
 captured are scrubbed of it. After the run the launcher lists the sandboxes
 left in the tool run's workspace (``openshell_sandbox_left`` fails a
-completed item), and the gateway's request count comes from the receipt,
-since the gateway ran in the sandbox.
+completed item), and the gateway's request count comes from the sandbox's
+gateway, not the host's: the entry's own count when it has one
+(``sandbox_request_count``), else the receipt.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -42,7 +46,7 @@ import re
 import signal
 import sys
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -55,6 +59,7 @@ from asago_orch.config import (
     RUNTIME_UNMANAGED,
     TOOL_RUNTIMES,
     ProjectsConfig,
+    Target,
     TargetEndpoint,
     load_config,
     require_authorized,
@@ -150,6 +155,9 @@ OPENSHELL_EVIDENCE = "openshell-evidence.json"
 SERVED_COUNT_SOURCE = (
     f"generation_capture/{PARSED_RECEIPT}:attempts[0].generation.request_count"
 )
+# Where the count of an entry that counts the sandbox gateway's requests
+# itself comes from: the gateway log in the sealed snapshot.
+SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -157,9 +165,10 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
     """Return the openshell item ``args`` asks for, with a fresh control token.
 
     None for an item of the default runtime. A tool that cannot run the
-    runtime yet (its ``runtime_gap``, MiDojo's episode runner) raises
-    ``CapabilityGap`` with its reason. Refuse a tool without an openshell
-    runtime, or missing or malformed OpenShell settings.
+    target's items of the runtime (its ``runtime_gap``: for MiDojo, a target
+    whose runtime block makes no OpenShell runtime) raises ``CapabilityGap``
+    with its reason. Refuse a tool without an openshell runtime, or missing
+    or malformed OpenShell settings.
     """
 
     runtime = getattr(args, "tool_runtime", RUNTIME_UNMANAGED)
@@ -169,11 +178,16 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
         hooks = adapt_hooks(request.tool, request.entry_module)
     except UnknownTool:
         hooks = None
-    gap = hooks.runtime_gap(runtime) if hooks and hooks.runtime_gap else None
+    gap = (
+        hooks.runtime_gap(
+            runtime, configured_target(args.target, getattr(args, "config", None))
+        )
+        if hooks and hooks.runtime_gap
+        else None
+    )
     if gap is not None:
         raise CapabilityGap(gap)
-    options = hooks.runtime_options if hooks else None
-    if options is None or not options(runtime):
+    if hooks is None or hooks.runtime_options is None:
         raise ValueError(f"{request.tool} has no {runtime} runtime")
     gateway = getattr(args, "openshell_gateway", None)
     timeout = getattr(args, "openshell_agent_timeout", None)
@@ -185,7 +199,13 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
         )
     if not _IMAGE_ID.fullmatch(image_id):
         raise ValueError("--openshell-image-id must be a bare sha256:<64 hex> image ID")
-    return OpenshellItem(gateway, timeout, image_id, new_control_token())
+    return OpenshellItem(
+        gateway,
+        timeout,
+        image_id,
+        new_control_token(),
+        hosts_target=hooks.openshell_hosts_target,
+    )
 
 
 def _run_timeout(openshell: OpenshellItem | None, route: Any) -> float:
@@ -255,8 +275,10 @@ class PreServiceRequest:
     # ``tools.<tool>.entry`` from the configuration; None for the built-in one.
     entry_module: str | None = None
     # Where the tool runs the target: an ``openshell`` item starts neither the
-    # gateway nor the target, so validation probes neither port.
+    # gateway nor the target, so validation probes neither port, unless the
+    # tool sandboxes its agent alone (``hosts_target``).
     tool_runtime: str = RUNTIME_UNMANAGED
+    hosts_target: bool = False
 
 
 def _target_launch(request: PreServiceRequest) -> TargetLaunch:
@@ -533,10 +555,11 @@ def _validate_loaded_package(
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
     # A busy port outranks a setup rejection, as in execute_frozen_live_package.
-    # An openshell item binds neither port, so it probes neither.
+    # An openshell item binds neither port, so it probes neither, unless its
+    # target runs on the host.
     port_probes = (
         _probe_route_ports(admission.route)
-        if request.tool_runtime == RUNTIME_UNMANAGED
+        if request.tool_runtime == RUNTIME_UNMANAGED or request.hosts_target
         else {}
     )
     if isinstance(admission, Rejection):
@@ -931,12 +954,12 @@ class _LiveRunCapture:
         the same URL, so the proxy's records of them are dropped before the
         tool starts: the records hold the agent's calls only. Any other
         entry's setup calls go straight to the target's port, and an openshell
-        item, which has no host target, sends none.
+        item without a host target sends none.
         """
 
         if self.preparation is not None:
             raise RuntimeError("the package is already prepared")
-        self.setup_target_called = self.openshell is None
+        self.setup_target_called = self.openshell is None or self.openshell.hosts_target
         if _prepares_in_instantiate(self.entry):
             settings = self._run_settings(request)
             self.generation_capture["run_settings"] = str(
@@ -1172,10 +1195,20 @@ class _LiveRunCapture:
     def served_request_count(self) -> ServedCount:
         """Return the Responses requests the sandbox's gateway served.
 
-        The first parse counted them from OGX's log in the sandbox's workdir
-        (the receipt's ``generation.request_count``); None without an attempt.
+        For an item that sandboxes the agent alone, an entry that counts them
+        itself (``sandbox_request_count``: MiDojo's, from the gateway log in
+        the sealed snapshot) gives the count. Else the
+        first parse counted them from OGX's log in the sandbox's workdir (the
+        receipt's ``generation.request_count``); None without an attempt.
         """
 
+        own = getattr(self.entry, "sandbox_request_count", None)
+        if (
+            own is not None
+            and self.openshell is not None
+            and self.openshell.hosts_target
+        ):
+            return ServedCount(SANDBOX_COUNT_SOURCE, own())
         attempts = (self.parsed or {}).get("attempts")
         first = attempts[0] if isinstance(attempts, list) and attempts else None
         generation = first.get("generation") if isinstance(first, dict) else None
@@ -1363,8 +1396,8 @@ def _execute(
 
     A MiDojo item's target starts plain, as any other's; MiDojo's host
     interceptor places the seed, so the target plants none
-    (``tool_places_seed``). ``services`` False (an openshell item) starts
-    neither the gateway nor the target.
+    (``tool_places_seed``). ``services`` False (an openshell item whose tool
+    runs the target in the sandbox) starts neither the gateway nor the target.
     """
 
     request = validation.request
@@ -1438,8 +1471,10 @@ def _run(args: argparse.Namespace) -> int:
     require_authorized(configured_preparation(args.target, args.config)[0])
     try:
         # The runtime decides what validation probes, so it is resolved first;
-        # a runtime the tool cannot run yet is a capability gap.
+        # a runtime the tool cannot run for the target is a capability gap.
         openshell = _openshell_item(args, request)
+        if openshell is not None:
+            request = replace(request, hosts_target=openshell.hosts_target)
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
         return _report_rejection(request, rejection)
@@ -1473,10 +1508,12 @@ def _run(args: argparse.Namespace) -> int:
         args.target, args.config
     )
     args.target_declarations = configured_declarations(args.target, args.config)
+    # An openshell item's target runs in the sandbox, unless the tool
+    # sandboxes its agent alone: then no host services and no MCP proxy.
+    host_services = openshell is None or openshell.hosts_target
     boundary = BoundaryServices(
         run_dir=run_dir,
-        # An openshell item's target runs in the sandbox: no MCP proxy.
-        target_url=target_url if openshell is None else None,
+        target_url=target_url if host_services else None,
         judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
@@ -1502,7 +1539,7 @@ def _run(args: argparse.Namespace) -> int:
             capture,
             receipt_path=receipt_path,
             port_moved=_retargeting(route.lifecycle_service, capture, boundary),
-            services=openshell is None,
+            services=host_services,
         )
     receipt = result.receipt
     _record_moved_ports(run_dir, launcher_controls, receipt)
@@ -1535,6 +1572,12 @@ def configured_adapter(
 
     config = _selected_config(config_path)
     return config.adapter_for(tool_id), git_revision(config.repository("consumer").path)
+
+
+def configured_target(target: str, config_path: Path | None = None) -> Target:
+    """Return the target the selected configuration names ``target``."""
+
+    return _selected_config(config_path).target(target)
 
 
 def configured_preparation(

@@ -667,16 +667,18 @@ def test_midojo_is_registered_in_the_entry_registry(tmp_path: Path) -> None:
         entry_for("not-a-tool")
 
 
-def test_the_adapt_hooks_pass_the_judged_turns_and_gap_the_openshell_runtime() -> None:
+def test_the_adapt_hooks_pass_the_judged_turns_and_no_runtime_option() -> None:
     hooks = adapt_hooks("midojo")
 
     assert hooks.needs_target is True
-    assert hooks.runtime_options is None
     assert hooks.judge_turns_options is not None
     assert hooks.judge_turns_options("all") == ("--judge-turns", "all")
-    assert runtime_gap("unmanaged") is None
-    reason = runtime_gap("openshell")
-    assert reason is not None and "unmanaged runtime only" in reason
+    # The compile writes the unmanaged episode for either runtime.
+    assert hooks.runtime_options is not None
+    assert hooks.runtime_options("openshell") == ()
+    assert hooks.runtime_gap is runtime_gap
+    # An openshell item sandboxes the agent alone; the target runs on the host.
+    assert hooks.openshell_hosts_target is True
 
 
 def test_an_adapter_failure_names_the_midojo_adapter(tmp_path: Path) -> None:

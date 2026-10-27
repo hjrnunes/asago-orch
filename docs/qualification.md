@@ -383,8 +383,11 @@ new `tool_calls`), and
 `judge.request_count` (the report's dispatched judge records become the lines
 of `boundary/judge-exchanges.jsonl`). Both stay: `adapter-receipt.json` is what
 the launcher read the generation's evidence and detections from while the
-services ran, and for an openshell item it is the source of the sandbox
-gateway's served count (`generation_capture/adapter-receipt.json:attempts[0].generation.request_count`);
+services ran, and for an openshell item of a tool that runs the target in
+the sandbox it is the source of the sandbox gateway's served count
+(`generation_capture/adapter-receipt.json:attempts[0].generation.request_count`;
+a MiDojo openshell item counts from the sandbox gateway's log in its sealed
+snapshot instead);
 `adapter-receipt-recorded.json` is what `execution-receipt.json` and
 `scripts/receipt_replay.py` compose from.
 The launcher writes `execution-receipt.json` from it: the adapter supplies
@@ -446,7 +449,8 @@ decoded `result`, and with `native_result`, the MCP `tools/call` result the
 consumer received (content blocks, `isError`, `structuredContent`), copied
 from its setup ledger record. `native_result` is null when no answer arrived,
 and when a consumer checkout from before it kept the MCP result printed none.
-A preparation that sends no call (an openshell item) lists none, though
+A preparation that sends no call (an openshell item without a host target)
+lists none, though
 its setup ledger keeps the step that failed. An incomplete preparation ends the item
 `incomplete` with the consumer's reason (`setup_failed`, `binding_invalid`,
 `binding_missing`, `binding_mistyped`, or a `prerequisite_*` reason), the
@@ -993,50 +997,215 @@ agent command may run (default 600). `asago-orch run` and `plan` take
 `--midojo-runtime unmanaged|openshell`, which overrides the configured
 runtime for that run (`ProjectsConfig.with_tool_runtime`).
 
-MiDojo's episode runner runs the `unmanaged` runtime only: the consumer's
-episode names that runtime, and no OpenShell runtime definition (image,
-ports, relay) is supplied by the runner or the compile yet. So every MiDojo
-item of an openshell run is a capability gap (`midojo_entry.runtime_gap`,
-the tool's `AdaptHooks.runtime_gap`):
+An openshell MiDojo item runs the target's agent in OpenShell and keeps the
+target on the host. The consumer's compile writes the same unmanaged episode
+for either runtime (orch passes it no runtime option); orch supplies the
+OpenShell runtime definition at the execution boundary, from the target's
+`runtime.openshell` block in its `target.yaml`:
+
+```yaml
+runtime:
+  openshell:
+    # Run once per turn in the sandbox, the turn's message appended.
+    agent_command: [<agent>, --domain, klarna]
+    # What the command reads; {model}, {relay_url}, {model_key},
+    # {instructions} and {allowed_tools} stand for the item's values.
+    env:
+      AGENT_MODEL: "{model}"
+      AGENT_MODEL_BASE_URL: "{relay_url}"
+    # Where the agent leaves its gateway's access log, under the workdir.
+    gateway_log: /sandbox/workdir/.asago/ogx.log
+    # OpenShell's SandboxPolicy as camelCase proto-JSON, with two port slots.
+    policy:
+      networkPolicies:
+        tools:
+          endpoints: [{host: host.openshell.internal, port: "<interceptor_port>"}]
+          binaries: [{path: <the binary that makes the MCP calls>}]
+        model_relay:
+          endpoints: [{host: host.openshell.internal, port: "<relay_port>"}]
+          binaries: [{path: <the binary that calls the model>}]
+```
+
+`midojo_openshell.openshell_definition` turns the block and the item's
+values into the definition `build` writes under `openshell` in the runner's
+settings: the gateway name, the keyword arguments of MiDojo's
+`OpenShellRuntime` (the preflight's bare image ID, the agent command, the
+policy with both slots filled with the ports as integers, the agent's
+environment and the agent timeout, no seeded files) and the interceptor's
+listener: loopback, on a free port orch reserves (`service_port`),
+advertised as `host.openshell.internal`. The sandbox reaches it, and the
+model relay, through the OpenShell gateway; the policy allows exactly those
+two ports, and a relay URL that is not `host.openshell.internal` on the
+relay port fails the build. The agent's model key is the entry's
+placeholder: the relay holds the real key.
+
+The block is checked before any item runs. `agent_command`, `policy` and
+`gateway_log` are required. `gateway_log` is a normalized path under
+`/sandbox/workdir`, where MiDojo collects the files the agent created.
+
+The policy is checked against the pinned OpenShell release's own schema,
+the one `ParseDict(policy, SandboxSpec.policy)` in MiDojo's OpenShell
+runtime parses it with. `scripts/openshell_policy_schema.py`, run in
+MiDojo's interpreter, prints the schema of `SandboxPolicy` and every message
+it reaches (each field's camelCase name, whether it is repeated or a map,
+and its scalar kind, enum value names or message) from the release's
+protobuf descriptors into
+`src/asago_orch/qualification/openshell-policy-schema.json`, and
+`openshell_policy.check_policy` walks a policy against that file, with each
+endpoint's port slot standing for a port. It admits only what `ParseDict`
+takes, and is stricter where proto-JSON is lenient:
+
+- each key is a field's camelCase JSON name (a protobuf name such as
+  `allowed_ips` is refused with the name to write);
+- an enum is one of its value names (`tls`: `NETWORK_TLS_MODE_UNSPECIFIED`,
+  `_SKIP`, `_TERMINATE`, `_PASSTHROUGH`; `enforcement`:
+  `NETWORK_ENFORCEMENT_MODE_*`; `access`: `NETWORK_ACCESS_PRESET_*`), never
+  a number;
+- an integer is a JSON integer in its type's range (`uint32` such as
+  `version`, `port`, `ports` and the body-size limits: 0..4294967295;
+  `int32`: -2147483648..2147483647), never a bool, a float or a numeric
+  text;
+- a bool is a JSON bool, a text a text, a repeated field a list, a map a
+  mapping with text keys; no value is null; at most one field of a oneof is
+  set;
+- every text, value or key, encodes as UTF-8: an unpaired surrogate (YAML's
+  `"\ud800"`) is refused, as `ParseDict` refuses it;
+- `google.protobuf` messages (`Struct`, under `networkMiddlewares`) are not
+  checked, so `networkMiddlewares` is refused.
+
+So every endpoint field of the release is accepted when well formed: the L7
+`rules` (`allow` with `method`, `path`, `command`, `query` and `params`
+matchers of `glob` and `any`, `operationType`, `operationName`, `fields`),
+`denyRules`, `mcp` options, GraphQL persisted queries and the rest. Beyond
+the schema, each network rule must name a non-empty `endpoints` list and a
+non-empty `binaries` list of absolute paths, an endpoint's `host` must be a
+name and its `port` 1..65535 or a port slot, the rules must hold the
+endpoint `host.openshell.internal` at `"<interceptor_port>"` and at
+`"<relay_port>"`, no slot may stand at another host, and no slot outside an
+endpoint's `port`. Every key and value is type-checked, so a malformed
+block is a named reason, never a crash.
+
+Every key and text in the block, the policy's and the rest (the agent
+command, the environment's names and values, `gateway_log`), must encode as
+UTF-8; the first one that does not is named by its path, and a key is shown
+escaped, so the reason itself always encodes. `build` checks every text of
+the runner's settings the same way before it writes them (the image ID,
+the gateway, the relay and MCP URLs, the model, the allowed tools and the
+whole definition), and fails the item's build with that path instead, for
+an unmanaged item too; the config loader refuses a
+`tools.midojo.openshell.gateway` that does not encode.
+
+When the OpenShell pin moves, run the script with MiDojo's new interpreter
+and commit its output: the `midojo` test
+`test_the_schema_file_is_what_the_pinned_openshell_release_describes`
+fails while the file differs, and an offline test checks the file names the
+configured `tools.midojo.openshell_version`.
+
+`midojo_episode_runner.py` builds `OpenShellRuntime` from the definition,
+configures it with the gateway and the interceptor's URL as the sandbox
+reaches it, prints `run <id>` and then starts its run (one OpenShell
+workspace labelled with that ID; the run is ended whatever its start did,
+so what a failed start allocated is released and the launcher can list it,
+and a failed start fails the runner), opens the episode with that runtime and the same `HostInterception` as an
+unmanaged item, now on the definition's fixed port, in front of orch's MCP
+recording proxy, sends each turn through MiDojo's `OpenShellAgentClient`
+(the agent command in the evaluation's sandbox, with `MIDOJO_TURN_INDEX`
+and `MIDOJO_TURN_COUNT`), seals, and ends the run. MiDojo gives the sandbox
+only the interceptor's `MIDOJO_TOOL_URL` and `MIDOJO_TOOL_TOKEN`, and the
+block may set none of the variables that give or name MiDojo's session, its
+control plane or the target's MCP URL (`TOOL_SESSION_ENV`, any `MIDOJO_`
+name). The target on the host starts plain, as for an unmanaged item.
+
+A target whose block is missing or cannot make the runtime (no agent
+command, a policy without the two endpoints or of another shape, a withheld
+or unknown variable, no usable `gateway_log`) makes every MiDojo item of an openshell run a
+capability gap (`midojo_entry.runtime_gap`, the tool's
+`AdaptHooks.runtime_gap`, which takes the runtime and the target), with the
+reason `MiDojo runs an openshell item from the OpenShell runtime definition
+orch makes from the target's runtime block, and target '<id>' cannot make
+one: <what is wrong>`:
 
 - **Adapt** compiles nothing for it and writes a `capability-gap-v1` record
-  from the package's manifest and stimulus, with the reason `MiDojo's episode
-  adapter runs the unmanaged runtime only; ...`. Its fingerprint records the
-  runtime and its settings, so an openshell run never matches an unmanaged
-  record.
-- **Execute** runs no OpenShell preflight for it (a tool with a runtime gap
-  has no item to launch on that runtime). Without an adapt stage, the item's
-  launcher argv carries `--tool-runtime openshell` alone, and the launcher
-  refuses the item as a capability gap before it reads any OpenShell setting
-  or validates the package (`preflight.json`, `rejection.kind:
-  capability_gap`).
+  from the package's manifest and stimulus, with that reason. Its
+  fingerprint records the runtime and its settings, so an openshell run
+  never matches an unmanaged record, and the target config's digest, so a
+  changed block is a new record.
+- **Execute** runs no OpenShell preflight for it. Without an adapt stage,
+  the item's launcher argv carries `--tool-runtime openshell` alone, and the
+  launcher refuses the item as a capability gap before it reads any
+  OpenShell setting or validates the package (`preflight.json`,
+  `rejection.kind: capability_gap`).
 - **Execute fingerprint.** Its `runtimes` record holds `runtime` and
   `openshell: {gateway, agent_timeout_s}` for a tool off the default
   runtime, as before.
 
-The launcher keeps its hosting of an openshell item for a tool whose hooks
-declare the runtime (`AdaptHooks.runtime_options`): it then starts neither
-the target, the gateway nor the MCP recording proxy
-(`execute_frozen_live_package(services=False)`, no host port probe), runs the
-`run` phase in a process group of its own that it stops whole, passes the
-item a fresh control token through the environment only and scrubs it from
-the captures, lists the sandboxes left (`midojo_openshell.check_sandboxes`)
-and takes the gateway count from the receipt. Execute runs the OpenShell
-preflight once for such a tool, before the first item, writes
+The shipped targets name no `runtime.openshell` block: the sandbox image's
+agent command starts its own MCP server in the sandbox and does not call the
+tools at `MIDOJO_TOOL_URL`, so it cannot run behind the host interceptor yet.
+
+For a target whose block makes the runtime, execute runs the OpenShell
+preflight once for the tool, before the first item, writes
 `execute/output/openshell-preflight.json`, and fails the stage with
 `openshell_preflight_failed` on a failed check; a passing preflight gives
 the bare `sha256:` image ID its items get as `--openshell-image-id`, and its
-launchers get at least `midojo_openshell.item_timeout`. The tests run this
-path with MiDojo given such hooks (`fake_midojo.allow_openshell`).
+launchers get at least `midojo_openshell.item_timeout`. MiDojo's hooks
+declare `openshell_hosts_target`: the launcher starts the target, the
+gateway and the MCP recording proxy on the host and probes their ports, as
+for an unmanaged item, runs the `run` phase in a process group of its own
+that it stops whole, passes the item a fresh control token through the
+environment only and scrubs it from the captures, and lists the sandboxes
+left in the run's workspace (`midojo_openshell.check_sandboxes`, from the
+`run <id>` line). The host gateway serves none of the item's requests, so
+the gateway count is the sandbox gateway's: the `POST /v1/responses` lines
+of the block's `gateway_log` in the sealed snapshot's
+`observations.openshell.workdir_new_file_contents`
+(`MidojoEntry.sandbox_request_count`). A block without a `gateway_log` is a
+capability gap, so every item that runs has a count source; a snapshot that
+lacks the log leaves the count unknown, and a completed item then fails its
+gateway accounting.
 
-`tests/test_midojo_runtime.py`, `tests/qualification/test_midojo_openshell.py`,
+The interceptor's port is chosen free and released before MiDojo binds it,
+so another process may take it in between; the interceptor's start then
+fails, MiDojo seals the evaluation as interrupted, and the item fails. The
+port is fixed in the sandbox policy before the run, so the runner cannot
+move it.
+
+The launcher keeps a second hosting for a tool that runs the target itself
+in the sandbox (hooks without `openshell_hosts_target`): it then starts
+neither the target, the gateway nor the MCP recording proxy
+(`execute_frozen_live_package(services=False)`, no host port probe) and
+takes the gateway count from the receipt. The tests run that path with
+MiDojo given such hooks (`fake_midojo.allow_openshell`).
+
+`tests/qualification/test_openshell_policy.py` holds policy cases (enum
+values, integer bounds 0, 2^32-1, 2^32 and -1, repeated against scalar,
+null, L7 rules valid and invalid) with orch's verdict on each and, where it
+is fixed, OpenShell's. Its offline test checks orch's verdicts; its
+`midojo` tests parse every case, and 3000 seeded mutations, with the pinned
+release's `ParseDict` in MiDojo's interpreter, require every policy orch
+admits to parse there, and compare the schema file with the script's
+output. `tests/qualification/test_midojo_openshell_runtime.py` covers the
+block,
+its refusals (malformed keys and values, seeded mutations that raise
+nothing but a named reason, each unusable policy shape, a missing or
+misplaced `gateway_log`), the definition and the interceptor it exposes, a
+relay the policy does not name, the entry's settings for each runtime, the
+sandbox gateway's count, and the runner with fake MiDojo modules: the
+OpenShell runtime built from the definition, the host interception on its
+fixed port, the run started and ended, a start that fails after allocating
+(the ID printed first, the run still ended, the runner failed), the turns
+sent to the agent command, and the unmanaged path unchanged. Its
+`midojo` test builds MiDojo's own `OpenShellRuntime` in the pinned
+interpreter and records the sandbox it would create: the interceptor's
+variables and no session variable. `tests/test_midojo_runtime.py`,
+`tests/qualification/test_midojo_openshell.py`,
 `tests/qualification/test_launcher_openshell.py` and
 `tests/qualification/test_openshell_item_lifecycle.py` cover the config and
-the run option, the fingerprints, MiDojo's capability gap at adapt, execute
-and the launcher, the preflight wiring and its failure, which services
-start, the values, the token and its redaction, the leftover-sandbox check,
-the gateway count's source, the timeouts, the run's process group (with a
-real parent and grandchild process), an openshell item with both host ports
+the run option, the fingerprints, the capability gap at adapt, execute and
+the launcher, the preflight wiring and its failure, which services start,
+the values, the token and its redaction, the leftover-sandbox check, the
+gateway count's source, the timeouts, the run's process group (with a real
+parent and grandchild process), an openshell item with both host ports
 taken, and the evidence file's index, with fakes for OpenShell, docker and
 the consumer's adapter.
 

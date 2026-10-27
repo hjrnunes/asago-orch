@@ -268,17 +268,20 @@ OpenShell preflight (gateway connected, `tools.midojo.openshell_version`,
 telemetry off in the running gateway, the tag's image ID against the record;
 see `docs/qualification.md`) and only warns when a check fails.
 
-`tools.midojo.runtime` chooses where a MiDojo item runs the target:
+`tools.midojo.runtime` chooses where a MiDojo item runs the target's agent:
 `unmanaged` (the default: orch starts the target and its gateway, as above) or
-`openshell` (the target in that image, one OpenShell sandbox per evaluation).
+`openshell` (the agent in that image, one OpenShell sandbox per evaluation,
+the target still on the host behind MiDojo's interceptor).
 `--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides it for one
 run; `tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
 default `openshell`) and the agent's time per evaluation (`agent_timeout`,
-default 600 seconds). MiDojo's episode runner runs the `unmanaged` runtime
-only, so an openshell run records every MiDojo item as a capability gap
-(adapt compiles nothing for it, execute runs no OpenShell preflight for it,
-and the launcher refuses such an item) until the runner can supply an
-OpenShell runtime. See `docs/qualification.md`, "The openshell runtime".
+default 600 seconds). The episode runner builds MiDojo's OpenShell runtime
+from the target's `runtime.openshell` block in its `target.yaml` (agent
+command, environment, sandbox policy); a target without a usable block makes
+every MiDojo item of an openshell run a capability gap (adapt compiles
+nothing for it, execute runs no OpenShell preflight for it, and the launcher
+refuses such an item), and the shipped targets name none yet. See
+`docs/qualification.md`, "The openshell runtime".
 
 ## Commands
 
