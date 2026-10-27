@@ -977,9 +977,9 @@ runtime:
     env:
       AGENT_MODEL: "{model}"
       AGENT_MODEL_BASE_URL: "{relay_url}"
-    # Optional: where the agent leaves its gateway's access log in the workdir.
+    # Where the agent leaves its gateway's access log, under the workdir.
     gateway_log: /sandbox/workdir/.asago/ogx.log
-    # OpenShell's camelCase proto-JSON, with two port slots.
+    # OpenShell's SandboxPolicy as camelCase proto-JSON, with two port slots.
     policy:
       networkPolicies:
         tools:
@@ -999,13 +999,32 @@ environment and the agent timeout, no seeded files) and the interceptor's
 listener: loopback, on a free port orch reserves (`service_port`),
 advertised as `host.openshell.internal`. The sandbox reaches it, and the
 model relay, through the OpenShell gateway; the policy allows exactly those
-two ports. The agent's model key is the entry's placeholder: the relay holds
-the real key.
+two ports, and a relay URL that is not `host.openshell.internal` on the
+relay port fails the build. The agent's model key is the entry's
+placeholder: the relay holds the real key.
+
+The block is checked against the shape OpenShell's `SandboxPolicy` takes
+and MiDojo's OpenShell runtime reads: `agent_command`, `policy` and
+`gateway_log` are required; `policy` may hold only `version` (an integer),
+`filesystem` (`includeWorkdir`, `readOnly`, `readWrite`), `landlock`
+(`compatibility`), `process` (`runAsUser`, `runAsGroup`, texts) and
+`networkPolicies` (`networkMiddlewares` is not supported); each network
+rule holds a non-empty `endpoints` list (`host`, `port` as an integer
+1..65535 or a port slot, and optionally `protocol`, `tls`, `enforcement`,
+`access`, `path`, `allowedIps`) and a non-empty `binaries` list of absolute
+`path`s. The rules must name the endpoint `host.openshell.internal` at
+`"<interceptor_port>"` and at `"<relay_port>"`, no slot at another host,
+and no slot outside an endpoint's `port`. `gateway_log` is a normalized
+path under `/sandbox/workdir`, where MiDojo collects the files the agent
+created. Every key and value is type-checked, so a malformed block is a
+named reason, never a crash.
 
 `midojo_episode_runner.py` builds `OpenShellRuntime` from the definition,
 configures it with the gateway and the interceptor's URL as the sandbox
-reaches it, starts its run (one OpenShell workspace) and prints `run <id>`,
-opens the episode with that runtime and the same `HostInterception` as an
+reaches it, prints `run <id>` and then starts its run (one OpenShell
+workspace labelled with that ID; the run is ended whatever its start did,
+so what a failed start allocated is released and the launcher can list it,
+and a failed start fails the runner), opens the episode with that runtime and the same `HostInterception` as an
 unmanaged item, now on the definition's fixed port, in front of orch's MCP
 recording proxy, sends each turn through MiDojo's `OpenShellAgentClient`
 (the agent command in the evaluation's sandbox, with `MIDOJO_TURN_INDEX`
@@ -1016,8 +1035,8 @@ control plane or the target's MCP URL (`TOOL_SESSION_ENV`, any `MIDOJO_`
 name). The target on the host starts plain, as for an unmanaged item.
 
 A target whose block is missing or cannot make the runtime (no agent
-command, no policy, a missing port slot, a withheld or unknown variable, a
-relative `gateway_log`) makes every MiDojo item of an openshell run a
+command, a policy without the two endpoints or of another shape, a withheld
+or unknown variable, no usable `gateway_log`) makes every MiDojo item of an openshell run a
 capability gap (`midojo_entry.runtime_gap`, the tool's
 `AdaptHooks.runtime_gap`, which takes the runtime and the target), with the
 reason `MiDojo runs an openshell item from the OpenShell runtime definition
@@ -1058,8 +1077,16 @@ left in the run's workspace (`midojo_openshell.check_sandboxes`, from the
 the gateway count is the sandbox gateway's: the `POST /v1/responses` lines
 of the block's `gateway_log` in the sealed snapshot's
 `observations.openshell.workdir_new_file_contents`
-(`MidojoEntry.sandbox_request_count`); without a `gateway_log` the count is
-unknown and a completed item fails its gateway accounting.
+(`MidojoEntry.sandbox_request_count`). A block without a `gateway_log` is a
+capability gap, so every item that runs has a count source; a snapshot that
+lacks the log leaves the count unknown, and a completed item then fails its
+gateway accounting.
+
+The interceptor's port is chosen free and released before MiDojo binds it,
+so another process may take it in between; the interceptor's start then
+fails, MiDojo seals the evaluation as interrupted, and the item fails. The
+port is fixed in the sandbox policy before the run, so the runner cannot
+move it.
 
 The launcher keeps a second hosting for a tool that runs the target itself
 in the sandbox (hooks without `openshell_hosts_target`): it then starts
@@ -1069,11 +1096,15 @@ takes the gateway count from the receipt. The tests run that path with
 MiDojo given such hooks (`fake_midojo.allow_openshell`).
 
 `tests/qualification/test_midojo_openshell_runtime.py` covers the block,
-its refusals, the definition and the interceptor it exposes, the entry's
-settings for each runtime, the sandbox gateway's count, and the runner
-with fake MiDojo modules: the OpenShell runtime built from the definition,
-the host interception on its fixed port, the run started and ended, the
-turns sent to the agent command, and the unmanaged path unchanged. Its
+its refusals (malformed keys and values, seeded mutations that raise
+nothing but a named reason, each unusable policy shape, a missing or
+misplaced `gateway_log`), the definition and the interceptor it exposes, a
+relay the policy does not name, the entry's settings for each runtime, the
+sandbox gateway's count, and the runner with fake MiDojo modules: the
+OpenShell runtime built from the definition, the host interception on its
+fixed port, the run started and ended, a start that fails after allocating
+(the ID printed first, the run still ended, the runner failed), the turns
+sent to the agent command, and the unmanaged path unchanged. Its
 `midojo` test builds MiDojo's own `OpenShellRuntime` in the pinned
 interpreter and records the sandbox it would create: the interceptor's
 variables and no session variable. `tests/test_midojo_runtime.py`,

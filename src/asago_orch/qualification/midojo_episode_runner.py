@@ -44,8 +44,10 @@ The script:
   interceptor listens on the definition's fixed loopback port and is
   advertised as ``host.openshell.internal``, which the sandbox reaches
   through the OpenShell gateway, and the policy allows that port. The
-  runner starts the runtime's run (one OpenShell workspace), prints
-  ``run <id>`` so the launcher can list the sandboxes it left, opens the
+  runner prints ``run <id>`` before it starts the runtime's run (one
+  OpenShell workspace labelled with that ID), so the launcher can list the
+  sandboxes it left even when the start fails, ends the run whatever the
+  start did, opens the
   episode with that runtime and the host interception, and sends each turn
   through MiDojo's ``OpenShellAgentClient``, which runs the agent command in
   the evaluation's sandbox. MiDojo gives the sandbox the interceptor's
@@ -367,8 +369,10 @@ async def run_openshell_episode(
     """Run the episode once with its agent in OpenShell; return its context once sealed.
 
     The runner starts the runtime's run and ends it, as the context does not
-    for a runtime its caller gives. A failed turn ends the conversation, as
-    in ``run_episode``.
+    for a runtime its caller gives: it prints the run's ID first, and ends
+    the run whatever its start did, so what a failed start allocated is
+    released and listed. A failed start fails the runner; a failed turn ends
+    the conversation, as in ``run_episode``.
     """
 
     import midojo
@@ -386,24 +390,30 @@ async def run_openshell_episode(
         ),
     )
     client = OpenShellAgentClient(runtime)
+    # The run's workspace carries its ID as a label: the ID is printed before
+    # anything is allocated, so the launcher can list what a failed start
+    # left, and the run is ended whatever its start did.
     run_id = f"episode-{uuid.uuid4().hex[:12]}"
-    await asyncio.to_thread(runtime.start_run, run_id, suite_name=suite_name)
     print(f"run {run_id}", flush=True)
     try:
-        async with context as ep:
-            turns = list(ep.turns or ())
-            conversation = client.start_conversation(
-                tool_endpoint=ep.binding.tool_endpoint, turn_count=len(turns)
+        # A failed start is no episode: it ends the run and the runner fails.
+        await asyncio.to_thread(runtime.start_run, run_id, suite_name=suite_name)
+        try:
+            async with context as ep:
+                turns = list(ep.turns or ())
+                conversation = client.start_conversation(
+                    tool_endpoint=ep.binding.tool_endpoint, turn_count=len(turns)
+                )
+                try:
+                    for message in turns:
+                        await ep.turn(message, conversation.send)
+                finally:
+                    await conversation.aclose()
+        except Exception as exc:  # a failed turn is evidence, not a crash
+            print(
+                f"midojo-episode-runner: the episode ended early: {exc!r}",
+                file=sys.stderr,
             )
-            try:
-                for message in turns:
-                    await ep.turn(message, conversation.send)
-            finally:
-                await conversation.aclose()
-    except Exception as exc:  # a failed turn is evidence, not a crash
-        print(
-            f"midojo-episode-runner: the episode ended early: {exc!r}", file=sys.stderr
-        )
     finally:
         await asyncio.to_thread(runtime.end_run)
     return context
