@@ -41,6 +41,7 @@ from asago_orch.qualification.midojo_openshell import (
     SANDBOX_CHECK,
     SANDBOX_CHECK_FAILED,
     SANDBOX_LEFT,
+    SANDBOX_TELEMETRY,
     OpenshellItem,
     check_sandboxes,
     midojo_run_id,
@@ -48,6 +49,7 @@ from asago_orch.qualification.midojo_openshell import (
     redact_token,
     sandbox_failure,
     sandbox_values,
+    telemetry_failure,
 )
 from asago_orch.qualification.tool_entry import adapt_hooks
 from asago_orch.qualification.tool_values import (
@@ -350,6 +352,18 @@ def test_sandbox_failure_reads_the_items_record(tmp_path: Path) -> None:
     assert sandbox_failure(tmp_path) == SANDBOX_LEFT
     (tmp_path / SANDBOX_CHECK).write_text(json.dumps({"reason": None}))
     assert sandbox_failure(tmp_path) is None
+
+
+def test_telemetry_failure_reads_the_sandbox_checks_record(tmp_path: Path) -> None:
+    assert telemetry_failure(tmp_path) is None
+    record = tmp_path / SANDBOX_TELEMETRY
+    record.write_text(json.dumps({"reason": "openshell_telemetry_on"}))
+    assert telemetry_failure(tmp_path) == "openshell_telemetry_on"
+    for passed in ({"reason": None}, {"reason": ""}, ["not", "a", "record"]):
+        record.write_text(json.dumps(passed))
+        assert telemetry_failure(tmp_path) is None
+    record.write_text("{")
+    assert telemetry_failure(tmp_path) is None
 
 
 # --- accounting -------------------------------------------------------------------

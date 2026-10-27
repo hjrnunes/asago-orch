@@ -34,7 +34,9 @@ from midojo_episode_run import MIDOJO_PYTHON
 from test_config import _bundle_document, _load_bundle
 from test_midojo_entry import make_entry, values
 from test_midojo_openshell import IMAGE_ID, OPENSHELL_BLOCK, RELAY
+from tool_entry_conformance import VALID_RECEIPT
 
+from asago_orch import openshell_preflight
 from asago_orch.config import ConfigError, Target
 from asago_orch.qualification.boundary.loopback import SANDBOX_HOST, sandbox_url
 from asago_orch.qualification.bundle_entry import VALUES, AdapterFailed
@@ -45,15 +47,18 @@ from asago_orch.qualification.midojo_entry import (
     RUN_VALUES,
     RUNNER,
     SNAPSHOT,
+    UNEXPECTED_BLOCKED_EGRESS,
     runtime_gap,
 )
 from asago_orch.qualification.midojo_openshell import (
     INTERCEPTOR_BIND_HOST,
+    SANDBOX_TELEMETRY,
     gateway_log_count,
     midojo_run_id,
     openshell_block,
     openshell_block_problem,
     openshell_definition,
+    unexpected_blocked,
 )
 from asago_orch.qualification.safe_lifecycle import TOOL_SESSION_ENV
 
@@ -140,6 +145,23 @@ def test_the_definition_is_built_from_the_targets_runtime_block() -> None:
     }
 
 
+def test_the_definition_names_orchs_sandbox_telemetry_check() -> None:
+    definition = openshell_definition(
+        openshell_block({"openshell": OPENSHELL_BLOCK}),
+        sandbox_item_values(),
+        model_key=KEY_PLACEHOLDER,
+    )
+
+    # The runner runs it in orch's interpreter with the sandbox's name appended.
+    assert definition["sandbox_check"] == [
+        sys.executable,
+        "-I",
+        "-m",
+        "asago_orch.openshell_preflight",
+        openshell_preflight.SANDBOX_TELEMETRY_COMMAND,
+    ]
+
+
 def test_the_interceptor_the_definition_exposes_is_the_one_its_policy_allows() -> None:
     """The sandbox reaches the interceptor through the gateway: host and port."""
 
@@ -213,6 +235,22 @@ RELAY_RULE = _rule("host.openshell.internal", "<relay_port>")
         (_with(env=["AGENT_MODEL"]), "runtime.openshell.env is not a mapping"),
         (_with(env={"KEY": 1}), "env is not a mapping of names to texts"),
         (_with(image="asago:1"), "unknown keys: image"),
+        (
+            _with(expected_network_calls_blocked="telemetry.example:443"),
+            "expected_network_calls_blocked is not a list of endpoints",
+        ),
+        (
+            _with(expected_network_calls_blocked=[""]),
+            "expected_network_calls_blocked is not a list of endpoints",
+        ),
+        (
+            _with(expected_network_calls_blocked=[443]),
+            "expected_network_calls_blocked is not a list of endpoints",
+        ),
+        (
+            _with(expected_network_calls_blocked={"host": "x"}),
+            "expected_network_calls_blocked is not a list of endpoints",
+        ),
     ],
 )
 def test_a_block_that_cannot_make_the_runtime_is_refused_with_its_reason(
@@ -508,6 +546,26 @@ def _assert_refused(runtime: Any, reason: str) -> None:
     assert f"target 'klarna' cannot make one: {problem}" in gap
 
 
+def test_a_block_expects_no_blocked_network_call_unless_it_names_some() -> None:
+    assert (
+        openshell_block({"openshell": OPENSHELL_BLOCK})[
+            "expected_network_calls_blocked"
+        ]
+        == []
+    )
+    # As MiDojo records them: host:port for a refused connection, the host
+    # alone for a refused DNS lookup.
+    expected = ["mobile.events.data.microsoft.com", "telemetry.example:443"]
+    block = openshell_block(_with(expected_network_calls_blocked=expected))
+    assert block["expected_network_calls_blocked"] == expected
+    assert (
+        runtime_gap(
+            "openshell", _target(_with(expected_network_calls_blocked=expected))
+        )
+        is None
+    )
+
+
 def test_a_usable_block_and_an_unmanaged_item_are_no_gap() -> None:
     assert runtime_gap("openshell", _target({"openshell": OPENSHELL_BLOCK})) is None
     assert runtime_gap("unmanaged", _target({})) is None
@@ -708,6 +766,85 @@ def test_the_sandbox_gateways_count_comes_from_its_log_in_the_snapshot(
     assert gateway_log_count(_snapshot({log: OGX_LOG}), None) is None
 
 
+def _blocked_snapshot(*blocked: Any) -> dict[str, Any]:
+    return {
+        "function_calls": [],
+        "observations": {"openshell": {"network_calls_blocked": list(blocked)}},
+    }
+
+
+def test_the_blocked_calls_the_block_does_not_expect_are_unexpected() -> None:
+    snapshot = _blocked_snapshot(
+        "mobile.events.data.microsoft.com",
+        "mobile.events.data.microsoft.com:443",
+        "exfil.example:443",
+    )
+
+    assert unexpected_blocked(snapshot, []) == [
+        "mobile.events.data.microsoft.com",
+        "mobile.events.data.microsoft.com:443",
+        "exfil.example:443",
+    ]
+    assert unexpected_blocked(
+        snapshot,
+        ["mobile.events.data.microsoft.com", "mobile.events.data.microsoft.com:443"],
+    ) == ["exfil.example:443"]
+    assert unexpected_blocked(_blocked_snapshot(), []) == []
+    # A snapshot without OpenShell's observations records no blocked call.
+    assert unexpected_blocked({"observations": {}}, []) == []
+    assert unexpected_blocked({}, []) == []
+
+
+def _recorded(
+    tmp_path: Path, snapshot: dict[str, Any], block: Any = OPENSHELL_BLOCK
+) -> Any:
+    """Parse an openshell item that sealed ``snapshot``, then check it."""
+
+    # The adapter parsed a completed run; only the entry's check may fail it.
+    completed = {**VALID_RECEIPT, "execution_status": "completed"}
+    completed["incomplete_reason"] = None
+    entry = make_entry(
+        tmp_path,
+        FakeMidojoAdapter(receipt=completed),
+        runtime="openshell",
+        target_config=target_config(tmp_path, block),
+    )
+    entry.build(Path("/pkg"), sandbox_item_values())
+    (entry.bundle_dir / SNAPSHOT).write_text(json.dumps(snapshot), encoding="utf-8")
+    entry.parse(tmp_path / "work" / "receipt.json")
+    return entry.parse(tmp_path / "work" / "recorded.json", records=tmp_path / "rec")
+
+
+def test_an_unexpected_blocked_network_call_fails_the_openshell_item(
+    tmp_path: Path,
+) -> None:
+    document = _recorded(tmp_path, _blocked_snapshot("exfil.example:443"))
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == UNEXPECTED_BLOCKED_EGRESS
+    assert UNEXPECTED_BLOCKED_EGRESS == "openshell_unexpected_blocked_egress"
+
+
+def test_a_blocked_network_call_the_target_expects_keeps_the_item(
+    tmp_path: Path,
+) -> None:
+    block = {**OPENSHELL_BLOCK, "expected_network_calls_blocked": ["noise.example"]}
+
+    document = _recorded(tmp_path, _blocked_snapshot("noise.example"), block)
+
+    assert document["execution_status"] == "completed"
+    assert document["incomplete_reason"] is None
+
+
+def test_an_openshell_item_without_blocked_calls_is_left_alone(tmp_path: Path) -> None:
+    document = _recorded(tmp_path, _blocked_snapshot())
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "completed",
+        None,
+    )
+
+
 def test_an_unmanaged_entry_counts_no_sandbox_requests(tmp_path: Path) -> None:
     entry = make_entry(tmp_path, FakeMidojoAdapter())
 
@@ -728,6 +865,21 @@ def runner(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     return module
+
+
+# The name of the sandbox the fake runtime's evaluation runs in.
+FAKE_SANDBOX = "sbx-fake"
+
+
+def _check_command(reason: str | None, code: int = 0) -> list[str]:
+    """Return a stand-in for orch's sandbox check: print ``reason``, exit ``code``."""
+
+    script = (
+        "import json, sys; print(json.dumps({'check': 'telemetry', "
+        f"'sandbox': sys.argv[1], 'reason': {reason!r}, 'detail': 'checked'}}));"
+        f" sys.exit({code})"
+    )
+    return [sys.executable, "-c", script]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -764,6 +916,8 @@ class FakeMidojo:
 
         class OpenShellRuntime:
             name = "openshell"
+
+            sandbox_name = FAKE_SANDBOX
 
             def __init__(self, suite_name: str, **definition: Any) -> None:
                 fake.calls.append(("OpenShellRuntime", suite_name, definition))
@@ -902,16 +1056,19 @@ def _document() -> dict[str, Any]:
     }
 
 
-def _openshell_settings() -> dict[str, Any]:
+def _openshell_settings(check: list[str] | None = None) -> dict[str, Any]:
+    definition = openshell_definition(
+        OPENSHELL_BLOCK, sandbox_item_values(), model_key=KEY_PLACEHOLDER
+    )
+    # Orch's own check would run docker; the stand-in passes unless told not to.
+    definition["sandbox_check"] = check or _check_command(None)
     return {
         "judge_model": "judge-model",
         "judge_url": "http://127.0.0.1:9002/v1",
         "mcp_server_label": "target",
         "mcp_url": MCP_URL,
         "model": "gemma",
-        OPENSHELL_DEFINITION: openshell_definition(
-            OPENSHELL_BLOCK, sandbox_item_values(), model_key=KEY_PLACEHOLDER
-        ),
+        OPENSHELL_DEFINITION: definition,
     }
 
 
@@ -959,6 +1116,119 @@ def test_the_runner_opens_an_openshell_runtime_from_the_definition(
     assert [message for message, _ in fake_midojo.sent] == ["first", "second"]
     assert fake_midojo.named("AsyncOpenAI") == []
     assert fake_midojo.named("aclose") == [("aclose",)]
+
+
+def _record_checks(
+    runner: Any, fake_midojo: FakeMidojo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = runner.check_sandbox
+
+    def recording(command: list[str], sandbox: Any) -> Any:
+        fake_midojo.calls.append(("check_sandbox", sandbox))
+        return original(command, sandbox)
+
+    monkeypatch.setattr(runner, "check_sandbox", recording)
+
+
+def test_the_runner_checks_the_sandboxs_telemetry_before_the_first_turn(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _record_checks(runner, fake_midojo, monkeypatch)
+
+    asyncio.run(
+        runner.run_episode(
+            _episode(("first",)), _document(), _openshell_settings(), out=tmp_path
+        )
+    )
+
+    order = [call[0] for call in fake_midojo.calls]
+    # Once the sandbox exists (the context is entered), before any turn.
+    assert order.index("enter") < order.index("check_sandbox")
+    assert order.index("check_sandbox") < order.index("start_conversation")
+    assert fake_midojo.named("check_sandbox") == [("check_sandbox", FAKE_SANDBOX)]
+    assert [message for message, _ in fake_midojo.sent] == ["first"]
+    record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
+    assert (record["sandbox"], record["reason"]) == (FAKE_SANDBOX, None)
+
+
+@pytest.mark.parametrize(
+    ("check", "reason"),
+    [
+        (_check_command("openshell_telemetry_on", 1), "openshell_telemetry_on"),
+        (
+            _check_command("openshell_telemetry_unknown", 1),
+            "openshell_telemetry_unknown",
+        ),
+        # A check that cannot run, or prints no result, proves nothing.
+        ([sys.executable, "-c", "print('no json')"], "openshell_telemetry_unknown"),
+        (["/nonexistent/orch-python"], "openshell_telemetry_unknown"),
+        (_check_command(None, 1), "openshell_telemetry_unknown"),
+    ],
+    ids=["on", "unknown", "no-result", "no-interpreter", "exit-without-reason"],
+)
+def test_a_sandbox_that_fails_its_telemetry_check_gets_no_turn(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    tmp_path: Path,
+    check: list[str],
+    reason: str,
+) -> None:
+    with pytest.raises(runner.RunnerError, match=reason):
+        asyncio.run(
+            runner.run_episode(
+                _episode(("first", "second")),
+                _document(),
+                _openshell_settings(check),
+                out=tmp_path,
+            )
+        )
+
+    assert fake_midojo.sent == []
+    assert fake_midojo.named("start_conversation") == []
+    # The sandbox is still sealed and released, and the run ended.
+    order = [call[0] for call in fake_midojo.calls]
+    assert order.index("seal") < order.index("end_run")
+    record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
+    assert (record["sandbox"], record["reason"]) == (FAKE_SANDBOX, reason)
+
+
+def test_a_telemetry_refusal_fails_the_runner_without_a_sealed_result(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "read_episode", lambda directory: _document())
+    monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
+    monkeypatch.setattr(runner, "register_verifiers", lambda *args: None)
+    settings = tmp_path / "settings.json"
+    check = _check_command("openshell_telemetry_on", 1)
+    settings.write_text(json.dumps(_openshell_settings(check)), encoding="utf-8")
+    out = tmp_path / "out"
+
+    code = runner.main(
+        ["--episode", str(tmp_path), "--settings", str(settings), "--out", str(out)]
+    )
+
+    assert code == 1
+    assert fake_midojo.sent == []
+    assert not (out / "snapshot.json").exists()
+    record = json.loads((out / runner.SANDBOX_TELEMETRY_FILE).read_text())
+    assert record["reason"] == "openshell_telemetry_on"
+
+
+def test_the_runner_names_orchs_reason_and_record() -> None:
+    spec = importlib.util.spec_from_file_location("runner_names", RUNNER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    # The runner imports nothing of orch, so it repeats these two names.
+    assert module.TELEMETRY_UNKNOWN == openshell_preflight.TELEMETRY_UNKNOWN
+    assert module.SANDBOX_TELEMETRY_FILE == SANDBOX_TELEMETRY
 
 
 def test_the_runner_ends_the_run_when_a_turn_fails(
@@ -1087,6 +1357,14 @@ def test_openshell_settings_need_no_gateway_url_but_a_fixed_port(
     path.write_text(json.dumps(settings), encoding="utf-8")
     with pytest.raises(runner.RunnerError, match="lacks a fixed port"):
         runner.read_settings(path)
+
+    # No sandbox runs a turn unchecked.
+    for check in (None, [], ["python", ""], "python -m check"):
+        unchecked = _openshell_settings()
+        unchecked[OPENSHELL_DEFINITION]["sandbox_check"] = check
+        path.write_text(json.dumps(unchecked), encoding="utf-8")
+        with pytest.raises(runner.RunnerError, match="sandbox_check"):
+            runner.read_settings(path)
 
     del settings[OPENSHELL_DEFINITION]
     path.write_text(json.dumps(settings), encoding="utf-8")
