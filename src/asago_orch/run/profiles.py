@@ -113,6 +113,32 @@ def profile_entry_fingerprint(
     return {"name": name, "entry_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
+def profiles_file_digest(path: Path) -> str:
+    """Return a digest of a whole profiles file without its credentials.
+
+    Every entry counts, not only the selected ones, so any change to a model
+    setting changes the digest while a rotated key does not. A file that is
+    not a YAML mapping is digested as bytes; a missing file raises
+    :class:`OSError`.
+    """
+
+    raw = Path(path).read_bytes()
+    try:
+        document = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeError, yaml.YAMLError):
+        document = None
+    if not isinstance(document, Mapping):
+        return hashlib.sha256(raw).hexdigest()
+    canonical = json.dumps(
+        _without_secrets(document),
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def profile_fingerprint(
     selections: Mapping[str, ProfileSelection],
 ) -> dict[str, dict[str, Any]]:
@@ -133,4 +159,5 @@ __all__ = [
     "is_model_profile_flag",
     "profile_entry_fingerprint",
     "profile_fingerprint",
+    "profiles_file_digest",
 ]

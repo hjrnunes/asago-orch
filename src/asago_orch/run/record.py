@@ -164,6 +164,10 @@ class RunRecord:
     # Problems that did not fail the run, such as a report page it could not
     # write; a run without one adds no key.
     warnings: list[str] = field(default_factory=list)
+    # Reference -> record of each file a stage command names by placeholder,
+    # pinned when the run starts (``asago_orch.run.inputs``); a run that pins
+    # nothing adds no key.
+    pinned_inputs: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def create(
@@ -321,6 +325,11 @@ class RunRecord:
         # records of runs without one keep their earlier shape.
         if self.warnings:
             document["warnings"] = list(self.warnings)
+        if self.pinned_inputs:
+            document["pinned_inputs"] = {
+                reference: dict(entry)
+                for reference, entry in self.pinned_inputs.items()
+            }
         return document
 
     def write(self) -> Path:
