@@ -84,7 +84,7 @@ from asago_orch.run.adapt import (
     template_dir,
 )
 from asago_orch.run.comparison import write_comparison
-from asago_orch.run.discover import _setting
+from asago_orch.run.discover import _item_timeout, _setting
 from asago_orch.run.execute_layout import (
     PLAN_NO_TEMPLATE,
     PLAN_RUN,
@@ -280,7 +280,7 @@ class ExecuteRunner(StageDefaults):
         profile = _setting(options, ("profile",), self.config.default_profile)
         if not isinstance(profile, str) or not profile:
             raise ConfigError("execute profile must be a non-empty string")
-        timeout = _item_timeout(options)
+        timeout = _item_timeout(options, "execute", DEFAULT_ITEM_TIMEOUT_S)
         launcher = _execute_launcher(options)
         judge_turns = _judge_turns(options)
         return ExecuteSettings(
@@ -1164,17 +1164,6 @@ def _log_line(item: Mapping[str, Any]) -> str:
         f"execution_status={item['execution_status']} "
         f"detector_outcome={item['detector_outcome']}\n"
     )
-
-
-def _item_timeout(options: Mapping[str, Any]) -> float:
-    timeout = _setting(options, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or timeout <= 0
-    ):
-        raise ConfigError("execute item_timeout_s must be a positive number")
-    return float(timeout)
 
 
 def _producer_path(producer_root: Path, value: Any, name: str) -> Path:

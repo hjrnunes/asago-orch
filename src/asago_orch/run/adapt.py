@@ -53,7 +53,7 @@ from asago_orch.qualification.judge_transport import (
     JUDGE_TURNS_FINAL,
 )
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
-from asago_orch.run.discover import _setting
+from asago_orch.run.discover import _item_timeout, _setting
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.record import RunRecord
 from asago_orch.run.stage_runner import (
@@ -280,7 +280,7 @@ class AdaptRunner(StageDefaults):
         if _INPUT_STAGE not in stage.reads:
             raise ConfigError(f"adapt stage must read '{_INPUT_STAGE}'")
         tools = self._selection()
-        timeout = _item_timeout(stage.settings)
+        timeout = _item_timeout(stage.settings, "adapt", DEFAULT_ITEM_TIMEOUT_S)
         output_dir = ledger.stage_output_dir(stage.id)
         packages = author_packages(
             ledger.stage_dir(_INPUT_STAGE) / "output", self.scenarios
@@ -471,17 +471,6 @@ class AdaptRunner(StageDefaults):
             record["failure_reason"] = (
                 f"adapter exited {completed.returncode}: {detail[:_DETAIL_LIMIT]}"
             ).rstrip()
-
-
-def _item_timeout(settings: Mapping[str, Any]) -> float:
-    timeout = _setting(settings, ("item_timeout_s",), DEFAULT_ITEM_TIMEOUT_S)
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or timeout <= 0
-    ):
-        raise ConfigError("adapt item_timeout_s must be a positive number")
-    return float(timeout)
 
 
 def _gap_record(stdout: str | None) -> dict[str, Any] | None:
