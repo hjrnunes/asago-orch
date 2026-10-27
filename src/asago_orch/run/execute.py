@@ -1210,8 +1210,24 @@ def _model_counts(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return counts
 
 
+def _run_failed(item: Mapping[str, Any]) -> bool:
+    """Say whether an item's run did not complete, as the comparison reads it.
+
+    That is an item failure (no readable receipt), and an executed item whose
+    receipt's execution status is anything but ``completed``.
+    """
+
+    if item["executed"]:
+        return item.get("execution_status") != "completed"
+    return _failed(item)
+
+
 def _counts(items: Sequence[Mapping[str, Any]], *, count_gaps: bool) -> dict[str, Any]:
-    """Return the counts of ``items``, each item one (tool, package) pair."""
+    """Return the counts of ``items``, each item one (tool, package) pair.
+
+    ``failed`` counts every item whose run did not complete, an executed one
+    included, so it agrees with the comparison's ``failed`` outcomes.
+    """
 
     executed = [item for item in items if item["executed"]]
     gaps = [item for item in items if item.get("kind") == CAPABILITY_GAP]
@@ -1221,7 +1237,7 @@ def _counts(items: Sequence[Mapping[str, Any]], *, count_gaps: bool) -> dict[str
     return {
         "items": len(items),
         "executed": len(executed),
-        "failed": len(items) - len(executed) - len(gaps),
+        "failed": sum(_run_failed(item) for item in items),
         **gap_counts,
         **_model_counts(items),
         "execution_status": _tally(executed, "execution_status"),
@@ -1242,7 +1258,7 @@ def _summary(
     ``counts.packages`` is the number of packages execute was given; every
     other count in ``counts`` is of items, one per (tool, package) pair that
     ran, was refused or failed, and is the sum of the tool's own counts in
-    ``counts_by_tool``.
+    ``counts_by_tool``. ``failed_ids`` names the items ``failed`` counts.
     """
 
     return {
@@ -1260,7 +1276,7 @@ def _summary(
             )
             for tool in tools
         },
-        "failed_ids": [str(item["id"]) for item in items if _failed(item)],
+        "failed_ids": [str(item["id"]) for item in items if _run_failed(item)],
         "items": [dict(item) for item in items],
     }
 

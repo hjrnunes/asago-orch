@@ -267,8 +267,7 @@ def _record_preparation(
     try:
         preparation = prepare()
     except Exception as exc:
-        receipt["runtime_failure"] = f"preparation_failed:{type(exc).__name__}"
-        receipt["runtime_failure_reason"] = _failure_reason(exc)
+        _record_failure(receipt, f"preparation_failed:{type(exc).__name__}", exc)
         return run.failed()
     run.setup_ledger.dispatches.extend(preparation.setup_ledger)
     receipt["setup_outputs"] = preparation.setup_outputs
@@ -327,8 +326,7 @@ def _dispatch_generation(
     except Exception as exc:
         for record in generation_records:
             generation_ledger.complete(record, status="failed", error=str(exc))
-        receipt["runtime_failure"] = f"generation_failed:{type(exc).__name__}"
-        receipt["runtime_failure_reason"] = _failure_reason(exc)
+        _record_failure(receipt, f"generation_failed:{type(exc).__name__}", exc)
         return run.failed()
     raw = raw_generation if isinstance(raw_generation, dict) else {}
     turns = raw.pop("turns", None)
@@ -352,6 +350,18 @@ def _dispatch_generation(
     return packet, detections
 
 
+def _record_failure(receipt: dict[str, Any], failure: str, exc: Exception) -> None:
+    """Record a failure's name and why it happened; the reason is never empty.
+
+    ``failure`` (such as ``generation_failed:RuntimeError``) is the
+    ``runtime_failure``; it is the ``runtime_failure_reason`` too when the
+    exception gives no reason of its own.
+    """
+
+    receipt["runtime_failure"] = failure
+    receipt["runtime_failure_reason"] = _failure_reason(exc) or failure
+
+
 def _failure_reason(exc: Exception) -> str | None:
     """Return why a generation failed: the exception's reason, else its message.
 
@@ -360,12 +370,17 @@ def _failure_reason(exc: Exception) -> str | None:
     A non-zero exit fails the run even when the adapter read a completed run:
     it is ``failed``, not ``incomplete``, because the tool itself broke,
     whatever its output read; ``incomplete`` stays the run that stopped short
-    before the generation.
+    before the generation. The launcher's tool-call guard names its rejection
+    (``generation_failed:tool_outside_allowlist``) as ``reason`` too. An
+    exception whose ``reason`` is None gives None, not its message, which
+    only repeats that missing reason.
     """
 
     reason = getattr(exc, "reason", None)
     if isinstance(reason, str) and reason:
         return reason
+    if hasattr(exc, "reason") and reason is None:
+        return None
     return str(exc) or None
 
 

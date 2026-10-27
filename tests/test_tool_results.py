@@ -434,9 +434,9 @@ def test_a_failure_with_no_recorded_reason_still_has_one(tmp_path: Path) -> None
 
     results = _by_key(tool_results(tmp_path))
 
-    assert results[("garak", "SCN-001")].reason == (
-        "execution failed without a recorded reason"
-    )
+    # The garak receipt is projected from the launcher's, which names the
+    # failure when nothing else does; the written midojo one keeps its blank.
+    assert results[("garak", "SCN-001")].reason == "failed_without_reason"
     assert results[("midojo", "SCN-001")].reason == "no attempt recorded"
     assert all(result.status == "failed" for result in results.values())
 

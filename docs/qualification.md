@@ -234,7 +234,12 @@ count in `counts` is of items, so with two tools and three packages `packages`
 is 3 and `items` is 6: `items`, `executed`, `failed`, `capability_gap` (when the
 run read `adapt`), `model_requests` and `model_tokens` (when an item counted
 any), and the
-`execution_status` and `detector_outcome` tallies of the executed items. A
+`execution_status` and `detector_outcome` tallies of the executed items.
+`failed` counts every item whose run did not complete, as the comparison
+reads it: an item that left no readable receipt, and an executed item whose
+execution status is anything but `completed`; `failed_ids` names those items.
+So an executed item may be counted failed too, while the stage's own item
+failures (`stage.json`) stay the items without a receipt. A
 capability gap is neither executed nor failed. `counts_by_tool` has one entry
 for each tool in `tools`, with the same keys except `packages`, and each item
 count in `counts` is the sum of the tools' own. The v1 summary (one tool, no
@@ -397,7 +402,10 @@ launcher failed without naming a reason, whose adapter receipt did not complete
 and says why, takes the adapter's status and reason instead: only the adapter
 read the tool's output. A failed run that still names no reason takes the
 launcher's `runtime_failure_reason`, so a tool that exited non-zero reads
-`incomplete_reason: <tool>_exit:<code>`. A failed
+`incomplete_reason: <tool>_exit:<code>`; without one it takes the launcher's
+`runtime_failure`, and with neither (the launcher completed and the adapter
+failed the run without a reason) `<status>_without_reason`, so a receipt that
+did not complete never has an empty `incomplete_reason`. A failed
 attempt whose adapter names no error (Garak finishes no attempt after a
 transport failure) takes `generation_failed:gateway_status_<code>` from the
 gateway's failing status, else the launcher's runtime failure. A package that
@@ -522,8 +530,14 @@ for the entry's tool, so a run that never reached the tool still validates.
 When a generation fails for any reason other than a failed turn,
 `receipt.json` records `runtime_failure: generation_failed:<error type>` and,
 beside it, `runtime_failure_reason`: the run's reason (`tool_not_ready`,
-`<tool>_exit:<code>`, `bundle_package_digest_mismatch`, or the adapter's), else
-the error's message. Runs
+`<tool>_exit:<code>`, `bundle_package_digest_mismatch`, the adapter's, or the
+tool-call guard's below), else the error's message, else, for an error that
+gives neither, `generation_failed:<error type>` itself, so the reason is never
+empty. A reply run whose agent called a tool the package did not expose fails
+the launcher's tool-call guard with
+`generation_failed:tool_outside_allowlist` (the generation ledger's error
+names the tool), and a tool-call capture that is not a list with
+`generation_failed:tool_calls_unreadable`. Runs
 recorded before this field have only the error type there.
 Readers of repeated receipts (`attempts`, `receipt_fields`, `violation_class`,
 `load_execution`, the beyond-gold evidence) report the first attempt and, when
