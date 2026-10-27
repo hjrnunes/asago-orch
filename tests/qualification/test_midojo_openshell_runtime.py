@@ -228,8 +228,8 @@ def test_a_block_that_cannot_make_the_runtime_is_refused_with_its_reason(
         (_with(env={1: "x"}), "runtime.openshell.env has keys that are not names"),
         (_with(policy={7: {}}), "runtime.openshell.policy has keys that are not"),
         (
-            _with(policy=_policy(**{"": TOOLS_RULE})),
-            "networkPolicies has keys that are not names",
+            _with(policy={**OPENSHELL_BLOCK["policy"], "networkPolicies": {1: {}}}),
+            "networkPolicies has keys that are not texts",
         ),
         (_with(policy=["networkPolicies"]), "runtime.openshell.policy is not a map"),
         (_with(gateway_log=7), "gateway_log is not a normalized path"),
@@ -240,6 +240,22 @@ def test_a_malformed_key_or_value_is_a_reason_not_a_crash(
     runtime: Any, reason: str
 ) -> None:
     _assert_refused(runtime, reason)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "openshell: &block {agent_command: [run], policy: *block}",
+        "openshell: {agent_command: [run], policy: &p {networkPolicies: {a: *p}}}",
+        "openshell: {agent_command: [run], gateway_log: &l [*l], policy: {}}",
+    ],
+)
+def test_a_block_that_refers_to_itself_is_a_reason_not_a_crash(text: str) -> None:
+    """YAML anchors can make a block refer to itself; it is refused like any other."""
+
+    runtime = yaml.safe_load(text)
+
+    _assert_refused(runtime, "runtime.openshell")
 
 
 def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
@@ -254,15 +270,17 @@ def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
             key = rng.choice(list(node))
             roll = rng.random()
             if roll < 0.2:
-                node[rng.choice([1, None, True, "", "zz", key])] = rng.choice(junk)
+                node[rng.choice([1, None, True, "", "zz", key])] = copy.deepcopy(
+                    rng.choice(junk)
+                )
             elif roll < 0.6:
-                node[key] = rng.choice(junk)
+                node[key] = copy.deepcopy(rng.choice(junk))
             else:
                 mutate(node[key])
         elif isinstance(node, list) and node:
             index = rng.randrange(len(node))
             if rng.random() < 0.5:
-                node[index] = rng.choice(junk)
+                node[index] = copy.deepcopy(rng.choice(junk))
             else:
                 mutate(node[index])
 
@@ -287,7 +305,8 @@ def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
             {"garbage": ["<interceptor_port>", "<relay_port>"]},
             "policy has unknown keys: garbage",
         ),
-        ({"version": 1}, "networkPolicies is not a mapping"),
+        ({"version": 1}, "networkPolicies holds no rule"),
+        ({"networkPolicies": ["tools"]}, "networkPolicies is not a mapping"),
         (_policy(), "networkPolicies holds no rule"),
         (
             _policy(relay=RELAY_RULE),
@@ -347,7 +366,7 @@ def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
         ),
         (
             _policy(tools=TOOLS_RULE, relay=_rule("host.openshell.internal", "80x")),
-            "endpoints[0].port is not a port",
+            "endpoints[0].port is not a uint32",
         ),
         (
             _policy(tools=TOOLS_RULE, relay=_rule("host.openshell.internal", 0)),
@@ -371,11 +390,11 @@ def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
                 },
                 relay=RELAY_RULE,
             ),
-            "endpoints[0].tls is not a str",
+            "endpoints[0].tls is not one of NETWORK_TLS_MODE_UNSPECIFIED,",
         ),
         (
             {**_policy(tools=TOOLS_RULE, relay=RELAY_RULE), "version": "1"},
-            "policy.version is not a non-negative integer",
+            "policy.version is not a uint32, an integer 0..4294967295",
         ),
         (
             {**_policy(tools=TOOLS_RULE, relay=RELAY_RULE), "process": {"uid": "1"}},
@@ -386,7 +405,7 @@ def test_no_malformed_block_raises_anything_but_a_block_error() -> None:
                 **_policy(tools=TOOLS_RULE, relay=RELAY_RULE),
                 "process": {"runAsUser": 1500},
             },
-            "policy.process.runAsUser is not a str",
+            "policy.process.runAsUser is not a text",
         ),
         (
             {**_policy(tools=TOOLS_RULE, relay=RELAY_RULE), "networkMiddlewares": {}},

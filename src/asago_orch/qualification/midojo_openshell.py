@@ -15,8 +15,10 @@ in its ``target.yaml``:
 - ``agent_command``: the command MiDojo runs in the sandbox once per turn,
   the turn's message appended;
 - ``policy``: the sandbox policy, OpenShell's ``SandboxPolicy`` as
-  camelCase proto-JSON (``version``, ``filesystem``, ``landlock``,
-  ``process``, ``networkPolicies``). Its network rules must include an
+  camelCase proto-JSON, checked against the pinned OpenShell release's
+  schema (``openshell_policy.check_policy``: field names, enum value names,
+  integer ranges, lists and maps; ``networkMiddlewares`` is refused). Its
+  network rules must include an
   endpoint ``{host: host.openshell.internal, port: "<interceptor_port>"}``
   (the host interceptor) and one ``{host: host.openshell.internal, port:
   "<relay_port>"}`` (the model relay), each rule naming the binaries it
@@ -72,6 +74,7 @@ from urllib.parse import urlsplit
 
 from .boundary.gateway_accounting import parse_gateway_log
 from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
+from .openshell_policy import PolicyShapeError, check_policy
 from .safe_lifecycle import TOOL_SESSION_ENV
 
 # The system message the agent gets. On the unmanaged path midojo-run sends
@@ -151,34 +154,6 @@ BLOCK_KEYS = ("agent_command", "env", "gateway_log", "policy")
 REQUIRED_BLOCK_KEYS = ("agent_command", "gateway_log", "policy")
 # The sandbox directory MiDojo seeds and carries created files out of.
 SANDBOX_WORKDIR = "/sandbox/workdir"
-# What the policy may hold: OpenShell's ``SandboxPolicy`` as camelCase
-# proto-JSON (MiDojo's OpenShell runtime parses it into ``SandboxSpec.policy``).
-_PORT = object()
-POLICY_KEYS = (
-    "filesystem",
-    "landlock",
-    "networkMiddlewares",
-    "networkPolicies",
-    "process",
-    "version",
-)
-POLICY_SECTIONS: dict[str, dict[str, Any]] = {
-    "filesystem": {"includeWorkdir": bool, "readOnly": list, "readWrite": list},
-    "landlock": {"compatibility": str},
-    "process": {"runAsUser": str, "runAsGroup": str},
-}
-RULE_KEYS = ("binaries", "endpoints", "name")
-# The ``NetworkEndpoint`` fields a rule's endpoint may set.
-ENDPOINT_FIELDS: dict[str, Any] = {
-    "access": str,
-    "allowedIps": list,
-    "enforcement": str,
-    "host": str,
-    "path": str,
-    "port": _PORT,
-    "protocol": str,
-    "tls": str,
-}
 INTERCEPTOR_PORT_SLOT = "<interceptor_port>"
 RELAY_PORT_SLOT = "<relay_port>"
 PORT_SLOTS = (INTERCEPTOR_PORT_SLOT, RELAY_PORT_SLOT)
@@ -199,9 +174,19 @@ def openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
 
     ``runtime`` is the target's whole ``runtime`` block. Raise
     ``RuntimeBlockError``, and nothing else, naming what makes the block
-    unusable: every key and value is type-checked before it is used.
+    unusable: every key and value is type-checked before it is used, and a
+    block YAML anchors make refer to itself is refused too.
     """
 
+    try:
+        return _openshell_block(runtime)
+    except RecursionError:
+        raise RuntimeBlockError(
+            "runtime.openshell refers to itself or is nested too deeply"
+        ) from None
+
+
+def _openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(runtime, Mapping):
         raise RuntimeBlockError("the target's runtime block is not a mapping")
     block = runtime.get(RUNTIME_BLOCK)
@@ -255,27 +240,26 @@ def openshell_block(runtime: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _check_policy(value: Any, where: str) -> None:
-    """Refuse a policy OpenShell's ``SandboxPolicy`` would not take as needed.
+    """Refuse a policy OpenShell would not take, or one that is no use here.
 
-    It is camelCase proto-JSON, as MiDojo's OpenShell runtime parses it into
-    ``SandboxSpec.policy``. Its ``networkPolicies`` must hold a rule whose
-    endpoint is ``host.openshell.internal:<interceptor_port>`` and one whose
-    endpoint is ``host.openshell.internal:<relay_port>`` (the relay as the
-    sandbox reaches it); a port slot may stand nowhere but in an endpoint's
-    ``port``.
+    The policy is checked against the pinned OpenShell release's
+    ``SandboxPolicy`` schema (``openshell_policy.check_policy``), as MiDojo's
+    OpenShell runtime parses it, with each endpoint's port slot standing for
+    a port. Then its ``networkPolicies`` must hold a rule whose endpoint is
+    ``host.openshell.internal:<interceptor_port>`` and one whose endpoint is
+    ``host.openshell.internal:<relay_port>`` (the relay as the sandbox
+    reaches it); each rule names the endpoints and the binaries it lets out;
+    a port slot may stand nowhere but in an endpoint's ``port``.
     """
 
     policy = _mapping(value, where)
-    _known_keys(policy, POLICY_KEYS, where)
+    try:
+        check_policy(_slots_as_ports(policy), where)
+    except PolicyShapeError as error:
+        raise RuntimeBlockError(str(error)) from None
     if "networkMiddlewares" in policy:
         raise RuntimeBlockError(f"{where}.networkMiddlewares is not supported")
-    version = policy.get("version", 1)
-    if not _is_int(version) or version < 0:
-        raise RuntimeBlockError(f"{where}.version is not a non-negative integer")
-    for section, fields in POLICY_SECTIONS.items():
-        if section in policy:
-            _check_fields(policy[section], fields, f"{where}.{section}")
-    rules = _mapping(policy.get("networkPolicies"), f"{where}.networkPolicies")
+    rules = policy.get("networkPolicies", {})
     if not rules:
         raise RuntimeBlockError(f"{where}.networkPolicies holds no rule")
     endpoints = []
@@ -301,38 +285,30 @@ def _check_policy(value: Any, where: str) -> None:
             raise RuntimeBlockError(f"{where} uses {slot!r} outside an endpoint's port")
 
 
-def _check_rule(value: Any, where: str) -> list[tuple[Any, Any]]:
-    """Check one network rule; return each endpoint's ``(host, port)``."""
+def _check_rule(rule: Mapping[str, Any], where: str) -> list[tuple[Any, Any]]:
+    """Check one network rule the schema took; return each ``(host, port)``."""
 
-    rule = _mapping(value, where)
-    _known_keys(rule, RULE_KEYS, where)
-    if "name" in rule and not isinstance(rule["name"], str):
-        raise RuntimeBlockError(f"{where}.name is not a text")
-    endpoints = rule.get("endpoints")
-    if not isinstance(endpoints, list) or not endpoints:
+    endpoints = rule.get("endpoints", [])
+    if not endpoints:
         raise RuntimeBlockError(f"{where}.endpoints is not a non-empty list")
-    binaries = rule.get("binaries")
-    if not isinstance(binaries, list) or not binaries:
+    binaries = rule.get("binaries", [])
+    if not binaries:
         raise RuntimeBlockError(
             f"{where}.binaries is not a non-empty list: a rule names the "
             "executables it lets out"
         )
     for index, binary in enumerate(binaries):
-        binary = _mapping(binary, f"{where}.binaries[{index}]")
-        _known_keys(binary, ("path",), f"{where}.binaries[{index}]")
-        path = binary.get("path")
-        if not (isinstance(path, str) and path.startswith("/")):
+        if not binary.get("path", "").startswith("/"):
             raise RuntimeBlockError(
                 f"{where}.binaries[{index}].path is not an absolute path"
             )
     found = []
     for index, endpoint in enumerate(endpoints):
         at = f"{where}.endpoints[{index}]"
-        endpoint = _check_fields(endpoint, ENDPOINT_FIELDS, at)
-        host, port = endpoint.get("host"), endpoint.get("port")
-        if not (isinstance(host, str) and host):
+        host, port = endpoint.get("host", ""), endpoint.get("port", 0)
+        if not host:
             raise RuntimeBlockError(f"{at}.host is not a host name")
-        if not (port in PORT_SLOTS or (_is_int(port) and 0 < port < 65536)):
+        if not (port in PORT_SLOTS or 0 < port < 65536):
             raise RuntimeBlockError(
                 f"{at}.port is not a port (1..65535) or one of {', '.join(PORT_SLOTS)}"
             )
@@ -340,25 +316,31 @@ def _check_rule(value: Any, where: str) -> list[tuple[Any, Any]]:
     return found
 
 
-def _check_fields(value: Any, fields: Mapping[str, Any], where: str) -> dict[str, Any]:
-    """Check a mapping's keys and each value's type; return it."""
+def _slots_as_ports(policy: Mapping[str, Any]) -> Any:
+    """Return a copy of ``policy`` with each endpoint's port slot as a port.
 
-    checked = _mapping(value, where)
-    _known_keys(checked, tuple(fields), where)
-    for key, kind in fields.items():
-        if key not in checked:
-            continue
-        item = checked[key]
-        if kind is _PORT:
-            continue
-        if kind is list:
-            if not (
-                isinstance(item, list) and all(isinstance(entry, str) for entry in item)
-            ):
-                raise RuntimeBlockError(f"{where}.{key} is not a list of texts")
-        elif not isinstance(item, kind):
-            raise RuntimeBlockError(f"{where}.{key} is not a {kind.__name__}")
-    return checked
+    Only an endpoint's ``port`` holds a slot that orch fills; a slot anywhere
+    else stays a text, which the schema or the slot check refuses.
+    """
+
+    rules = policy.get("networkPolicies")
+    if not isinstance(rules, Mapping):
+        return policy
+
+    def endpoint(item: Any) -> Any:
+        if isinstance(item, Mapping) and item.get("port") in PORT_SLOTS:
+            return {**item, "port": 1}
+        return item
+
+    def rule(item: Any) -> Any:
+        if isinstance(item, Mapping) and isinstance(item.get("endpoints"), list):
+            return {**item, "endpoints": [endpoint(each) for each in item["endpoints"]]}
+        return item
+
+    return {
+        **policy,
+        "networkPolicies": {name: rule(item) for name, item in rules.items()},
+    }
 
 
 def _check_gateway_log(value: Any, where: str) -> None:
@@ -392,10 +374,6 @@ def _known_keys(value: Mapping[str, Any], known: tuple[str, ...], where: str) ->
     unknown = sorted(set(value) - set(known))
     if unknown:
         raise RuntimeBlockError(f"{where} has unknown keys: {', '.join(unknown)}")
-
-
-def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def openshell_block_problem(runtime: Mapping[str, Any]) -> str | None:
