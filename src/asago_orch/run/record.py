@@ -463,8 +463,9 @@ def recorded_declared_state(document: Mapping[str, Any]) -> str | None:
     return digest if isinstance(digest, str) and digest else UNRECORDED_STATE
 
 
-# The declaration files a target is described by.
-DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml")
+# The declaration files a target is described by; value-facts.json is
+# optional, so a record that names none had none.
+DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml", "value-facts.json")
 
 
 def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
@@ -473,7 +474,8 @@ def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
     A record names them under ``target.declarations.files``. One from before
     that key kept the files beside the target's ``target.yaml``, so their
     digests are its ``target.files`` entries ``<id>/<file>``. None when the
-    record holds neither.
+    record holds neither. A record from before value facts names no
+    ``value-facts.json``, which reads as a target without one.
     """
 
     target = document.get("target")

@@ -879,7 +879,7 @@ def _resolve_reuse_for_run(
                 readers=readers,
             )
             check_reuse_declarations(
-                run_digests=use_case.target.declaration_digests() if use_case else None,
+                run_digests=use_case.target.discover_digests() if use_case else None,
                 source_digests=recorded_declarations(source),
                 source_id=reused_from,
                 reused=reused,
@@ -1201,14 +1201,16 @@ def _declarations_document(target: Target) -> dict[str, object]:
     """Return where the target's declaration files lie and their digests.
 
     ``repository`` names the configured repository whose checkout holds them,
-    or is null when they lie beside the target's ``target.yaml``.
+    or is null when they lie beside the target's ``target.yaml``. ``files``
+    names each file discover reads, ``value-facts.json`` only when the target
+    has one.
     """
 
     return {
         "repository": target.declarations_repository,
         "files": {
             path.name: {"sha256": sha256_file(path), "size": path.stat().st_size}
-            for path in target.declaration_files
+            for path in target.discover_files
         },
     }
 
