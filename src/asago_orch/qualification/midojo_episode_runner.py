@@ -317,25 +317,30 @@ def openshell_runtime(definition: dict[str, Any], suite_name: str) -> Any:
     return runtime
 
 
-def check_sandbox(command: list[str], sandbox: str | None) -> dict[str, Any]:
-    """Run orch's telemetry check of ``sandbox``; return the record it printed.
+def unchecked(sandbox: str, detail: str) -> dict[str, Any]:
+    """Return the record of a sandbox whose telemetry nothing proved off."""
 
-    The check prints one JSON object, ``reason`` null when telemetry is off
-    in every container of the sandbox. A check that cannot run, prints no
-    such object, or exits non-zero without a reason proves nothing, so its
-    record carries ``openshell_telemetry_unknown``.
+    return {
+        "check": "telemetry",
+        "sandbox": sandbox,
+        "reason": TELEMETRY_UNKNOWN,
+        "detail": detail,
+    }
+
+
+def check_sandbox(command: list[str], sandbox: str | None) -> dict[str, Any]:
+    """Run orch's telemetry check of ``sandbox``; return its record.
+
+    The check prints one JSON object. It passes only when it exited 0 and
+    its ``reason`` is null: the record then has ``reason`` None. A check
+    that exited non-zero with a reason (a non-empty text) keeps it, and so
+    does one that exited 0 with one. Any other outcome proves nothing
+    (it could not run, printed no object, exited non-zero without a reason,
+    or gave a reason that is not a non-empty text, such as ``""`` or
+    ``false``), so its record carries ``openshell_telemetry_unknown``.
     """
 
     name = sandbox or ""
-
-    def unknown(detail: str) -> dict[str, Any]:
-        return {
-            "check": "telemetry",
-            "sandbox": name,
-            "reason": TELEMETRY_UNKNOWN,
-            "detail": detail,
-        }
-
     try:
         completed = subprocess.run(
             [*command, name],
@@ -346,21 +351,51 @@ def check_sandbox(command: list[str], sandbox: str | None) -> dict[str, Any]:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return unknown(f"the sandbox check could not run: {exc}")
+        return unchecked(name, f"the sandbox check could not run: {exc}")
     lines = completed.stdout.strip().splitlines()
     try:
         record = json.loads(lines[-1]) if lines else None
     except ValueError:
         record = None
+    code = completed.returncode
     if not isinstance(record, dict) or "reason" not in record:
-        return unknown(
-            f"the sandbox check exited {completed.returncode} and printed no result"
-        )
-    if completed.returncode != 0 and not record.get("reason"):
-        return unknown(
-            f"the sandbox check exited {completed.returncode} without a reason"
-        )
-    return {**record, "sandbox": name}
+        return unchecked(name, f"the sandbox check exited {code} and printed no result")
+    reason = record["reason"]
+    if reason is None and code == 0:
+        return {**record, "sandbox": name}
+    if isinstance(reason, str) and reason:
+        return {**record, "sandbox": name}
+    return unchecked(
+        name, f"the sandbox check exited {code} with reason {reason!r}, no named one"
+    )
+
+
+def verify_sandbox(
+    command: list[str], runtime: Any, out: Path | None
+) -> dict[str, Any] | None:
+    """Check the evaluation's sandbox and record it; return the refusal, else None.
+
+    Never raises: a check that raises refuses the sandbox as
+    ``openshell_telemetry_unknown``, and so does a record that cannot be
+    written to ``out``, since the launcher reads the outcome from it. The
+    refusal is decided before the record is written.
+    """
+
+    name = ""
+    try:
+        name = runtime.sandbox_name or ""
+        checked = check_sandbox(command, name)
+    except Exception as exc:  # a check that breaks proves nothing
+        checked = unchecked(name, f"the sandbox check raised {exc!r}")
+    refused = checked if checked.get("reason") is not None else None
+    if out is not None:
+        try:
+            write_json(out / SANDBOX_TELEMETRY_FILE, checked)
+        except Exception as exc:  # no record, no proof the launcher can read
+            refused = refused or unchecked(
+                name, f"the sandbox check's record could not be written: {exc!r}"
+            )
+    return refused
 
 
 def mcp_tool(endpoint: Any, label: str, tools: list[str]) -> dict[str, Any]:
@@ -491,13 +526,13 @@ async def run_openshell_episode(
         try:
             async with context as ep:
                 # The sandbox exists now; no turn reaches it unchecked.
-                checked = await asyncio.to_thread(
-                    check_sandbox, definition["sandbox_check"], runtime.sandbox_name
-                )
-                if out is not None:
-                    write_json(out / SANDBOX_TELEMETRY_FILE, checked)
-                if checked.get("reason"):
-                    refused = checked
+                try:
+                    refused = await asyncio.to_thread(
+                        verify_sandbox, definition["sandbox_check"], runtime, out
+                    )
+                except Exception as exc:  # never a turn on a failed check
+                    refused = unchecked("", f"the sandbox check failed: {exc!r}")
+                if refused is not None:
                     return context
                 turns = list(ep.turns or ())
                 conversation = client.start_conversation(

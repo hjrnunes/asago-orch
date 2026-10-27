@@ -1075,6 +1075,14 @@ class _LiveRunCapture:
         discard = getattr(self.entry, "discard_unread_output", None)
         if discard is not None:
             discard()
+        # A sandbox that failed its telemetry check got no turn and the runner
+        # sealed no result, so there is nothing to parse: the check's reason is
+        # the item's (the adapter would read only a missing snapshot).
+        refused = (
+            telemetry_failure(self.capture_dir) if self.openshell is not None else None
+        )
+        if refused is not None:
+            raise ToolRunFailed(refused, None)
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
@@ -1674,7 +1682,8 @@ def finish_package(
         status == "completed" or left == RUN_GROUP_ALIVE or left == telemetry
     ):
         receipt.update(status="failed", runtime_status="failed")
-        receipt["runtime_failure"] = left
+        # The execution receipt reads runtime_failure_reason first.
+        receipt["runtime_failure"] = receipt["runtime_failure_reason"] = left
         status = "failed"
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)

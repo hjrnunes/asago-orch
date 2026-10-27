@@ -790,6 +790,13 @@ def test_the_blocked_calls_the_block_does_not_expect_are_unexpected() -> None:
         ["mobile.events.data.microsoft.com", "mobile.events.data.microsoft.com:443"],
     ) == ["exfil.example:443"]
     assert unexpected_blocked(_blocked_snapshot(), []) == []
+    # A host and its host:port are different records: neither allows the other.
+    assert unexpected_blocked(
+        _blocked_snapshot("noise.example:443"), ["noise.example"]
+    ) == ["noise.example:443"]
+    assert unexpected_blocked(
+        _blocked_snapshot("noise.example"), ["noise.example:443"]
+    ) == ["noise.example"]
     # A snapshot without OpenShell's observations records no blocked call.
     assert unexpected_blocked({"observations": {}}, []) == []
     assert unexpected_blocked({}, []) == []
@@ -871,7 +878,7 @@ def runner(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
 FAKE_SANDBOX = "sbx-fake"
 
 
-def _check_command(reason: str | None, code: int = 0) -> list[str]:
+def _check_command(reason: Any, code: int = 0) -> list[str]:
     """Return a stand-in for orch's sandbox check: print ``reason``, exit ``code``."""
 
     script = (
@@ -1166,8 +1173,30 @@ def test_the_runner_checks_the_sandboxs_telemetry_before_the_first_turn(
         ([sys.executable, "-c", "print('no json')"], "openshell_telemetry_unknown"),
         (["/nonexistent/orch-python"], "openshell_telemetry_unknown"),
         (_check_command(None, 1), "openshell_telemetry_unknown"),
+        # A reason that is not a non-empty text names nothing: not a pass.
+        (_check_command(""), "openshell_telemetry_unknown"),
+        (_check_command(False), "openshell_telemetry_unknown"),
+        (_check_command(0), "openshell_telemetry_unknown"),
+        (_check_command([]), "openshell_telemetry_unknown"),
+        (_check_command({}), "openshell_telemetry_unknown"),
+        (_check_command("", 1), "openshell_telemetry_unknown"),
+        # A named reason fails the sandbox whatever the exit.
+        (_check_command("openshell_telemetry_on"), "openshell_telemetry_on"),
     ],
-    ids=["on", "unknown", "no-result", "no-interpreter", "exit-without-reason"],
+    ids=[
+        "on",
+        "unknown",
+        "no-result",
+        "no-interpreter",
+        "exit-without-reason",
+        "empty-reason",
+        "false-reason",
+        "zero-reason",
+        "list-reason",
+        "object-reason",
+        "empty-reason-exit-1",
+        "named-reason-exit-0",
+    ],
 )
 def test_a_sandbox_that_fails_its_telemetry_check_gets_no_turn(
     runner: Any,
@@ -1193,6 +1222,94 @@ def test_a_sandbox_that_fails_its_telemetry_check_gets_no_turn(
     assert order.index("seal") < order.index("end_run")
     record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
     assert (record["sandbox"], record["reason"]) == (FAKE_SANDBOX, reason)
+
+
+def _assert_refused_before_any_turn(
+    runner: Any, fake_midojo: FakeMidojo, settings: dict[str, Any], out: Path
+) -> str:
+    """Run the episode, which must fail; return the runner's error."""
+
+    with pytest.raises(runner.RunnerError) as raised:
+        asyncio.run(
+            runner.run_episode(
+                _episode(("first", "second")), _document(), settings, out=out
+            )
+        )
+
+    assert fake_midojo.sent == []
+    assert fake_midojo.named("start_conversation") == []
+    order = [call[0] for call in fake_midojo.calls]
+    assert order.index("seal") < order.index("end_run")
+    return str(raised.value)
+
+
+def test_a_check_that_raises_fails_the_runner_before_any_turn(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def broken(command: list[str], sandbox: Any) -> Any:
+        raise RuntimeError("docker went away")
+
+    monkeypatch.setattr(runner, "check_sandbox", broken)
+
+    error = _assert_refused_before_any_turn(
+        runner, fake_midojo, _openshell_settings(), tmp_path
+    )
+
+    assert "openshell_telemetry_unknown" in error and "docker went away" in error
+    record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
+    assert (record["sandbox"], record["reason"]) == (
+        FAKE_SANDBOX,
+        "openshell_telemetry_unknown",
+    )
+
+
+@pytest.mark.parametrize("reason", [None, "openshell_telemetry_on"])
+def test_a_record_that_cannot_be_written_fails_the_runner_before_any_turn(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reason: str | None,
+) -> None:
+    original = runner.write_json
+
+    def failing(path: Path, document: Any) -> None:
+        if path.name == runner.SANDBOX_TELEMETRY_FILE:
+            raise OSError("disk full")
+        original(path, document)
+
+    monkeypatch.setattr(runner, "write_json", failing)
+    check = _check_command(reason, 0 if reason is None else 1)
+
+    error = _assert_refused_before_any_turn(
+        runner, fake_midojo, _openshell_settings(check), tmp_path
+    )
+
+    # A refused sandbox keeps its own reason; a passed one without its record
+    # is no proof the launcher can read.
+    assert (reason or "openshell_telemetry_unknown") in error
+    assert not (tmp_path / runner.SANDBOX_TELEMETRY_FILE).exists()
+
+
+def test_a_check_that_outlasts_its_timeout_fails_the_runner_before_any_turn(
+    runner: Any,
+    fake_midojo: FakeMidojo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(runner, "SANDBOX_CHECK_TIMEOUT_SECONDS", 0.5)
+    check = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+    error = _assert_refused_before_any_turn(
+        runner, fake_midojo, _openshell_settings(check), tmp_path
+    )
+
+    assert "openshell_telemetry_unknown" in error and "could not run" in error
+    record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
+    assert record["reason"] == "openshell_telemetry_unknown"
 
 
 def test_a_telemetry_refusal_fails_the_runner_without_a_sealed_result(
