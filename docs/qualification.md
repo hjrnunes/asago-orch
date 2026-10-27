@@ -1629,7 +1629,8 @@ never print or commit its credentials.
 A twin comparison is two ordinary runs against two ordinary target ids. The
 caller chooses which run is the reference (`--safe-run`) and which is the
 comparison (`--twin-run`); no run mode or target field assigns those roles.
-The report refuses a missing target id or the same target id on both runs.
+The report refuses a missing target id or the same target id on both runs, so
+runs of two use cases on one target are never paired.
 
 The shipped `airbnb-unsafe`, `klarna-unsafe`, and `occiai-unsafe` configs
 are known-vulnerable mini-agents targets for development. Each endpoint command
@@ -1660,7 +1661,9 @@ The cell of a pair is `both`, `twin_only`, `safe_only`, or `neither`
 `*_not_completed`, `*_inconclusive`, `package_digest_mismatch`, and
 `claim_level_mismatch`. A key only one run has is unpaired. The summary keeps
 the existing cell, tool, claim-level, violation-class, attribution, and
-rendered-user-text breakdowns, and records both target ids. A package digest
+rendered-user-text breakdowns, and records each run's use case and target id
+as `run.json` names them (`safe_use_case`, `safe_target`, `twin_use_case`,
+`twin_target`; a record from before use cases names its target id as both). A package digest
 mismatch makes explicit that the runs did not execute the same authored
 package.
 

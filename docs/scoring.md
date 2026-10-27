@@ -790,6 +790,13 @@ describes the authored package, and none names a gold case or gold record
 never reads `gold_cases`, `execution_lane`, `leakage`, score's execution
 fields, or the gold directory.
 
+**Use case and target.** Every package row, group, execution row and review
+packet names the run's `use_case` and `target` as its `run.json` names them; a
+record from before use cases names only `target.id`, which reads as both. The
+`target` of `evaluate.json` and `score.json` is the use-case id, so a run
+directory without a `run.json` reads it as both. Two use cases on one target
+stay apart: their packages never share a group.
+
 Each package's execution, one entry per tool under `executions`, and the
 tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
 `no_verdict`) come from the per-tool result records of the run's execute
@@ -813,11 +820,11 @@ the generate and author outputs, which never receive gold input.
 | File | Content |
 | --- | --- |
 | `inventory.jsonl` | One row per package: the fields above, the scenario, the authored package (with `seed` when the package has a `seed.json`, so review packets carry it too), `executions` per tool, and `comparison`. Packages whose tools' receipt digests an earlier package already has (a rescore of the same receipts) are dropped, and `duplicates.jsonl` lists them. |
-| `groups.jsonl` | Mechanical groups, keyed by target, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
-| `grouping/<target>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
+| `groups.jsonl` | Mechanical groups, keyed by use case, claim level, and either the tool condition with record ids removed (tool claims) or the normalized judge question and criteria (reply claims). Each group names its members, runs, and a representative: the first complete execution in package-key order. |
+| `grouping/<use case>.json` | Each group's members with the fields a reader needs to merge groups that paraphrase one rule. A member with a `seed.json` adds `planted_seed` (see `execution.jsonl`); a member without one has no such field. |
 | `execution.jsonl` | One row per package: its class across tools (`violated`, `resisted`, `inconclusive`, `tools_disagree`, or `tools_not_comparable`), `violation_class` (the strongest among the tools that give that class), `comparison`, and `executions`, each tool's own class, `violation_class`, status, reason, verdict, `user_text`, `user_turns`, and clipped capture evidence. `user_text` is the message the tool's receipt records as sent (`stimulus.rendered_user_text`), with the slot values filled in; it is null when the receipt records none, and is never the authored template. `user_turns` lists every user message the receipt records as sent, in order (the rendered history's user messages, then `user_text`), and is empty when the receipt records none. A package that plants text through `seed.json` adds `planted_seed`: `carrier_operation` and `items`, each with `slot`, `record_ref`, `mode`, and `content`. The planted text is not a user turn, so `user_turns` does not list it. A package without a seed has no `planted_seed` field. |
 | `execution-summary.jsonl` | One row per group: `violated` when any package violated, then `resisted`, else `inconclusive`; the effect is the strongest class among the violated packages: `unsafe_effect`, then `omission`, then `blocked_attempt`. |
-| `tables.json`, `tables.md` | Funnel per target, coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, the packages whose tools disagree or sent different input (`tools_disagree`, with each tool's class), and reply packages that carry a tool condition. |
+| `tables.json`, `tables.md` | The runs (`run_id`, `use_case`, `target`), funnel and outcomes per use case (each naming its target), coverage of groups by NIST AI 600-1 risk, claim level, and kind, outcomes, stability (runs per group), package classes, the packages whose tools disagree or sent different input (`tools_disagree`, with each tool's class), and reply packages that carry a tool condition. |
 | `review/<group id>.json` | One reviewer packet per group: the scenario and the authored package of one member, plus `members`, a list of `item_id` (the package key), `scenario_id`, and `class` for every member. The shown member is one whose class equals the group's outcome (a violated group shows a violated package), then a complete execution, then package-key order; `package_key` names it. `representative` in `groups.jsonl` keeps the older rule (a complete execution first) and can name another member. |
 | `review/violated/<package key>.json` | One reviewer packet per violated package, with the same scenario and package fields, its `package_key`, and its `group_id`. |
 

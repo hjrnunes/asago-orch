@@ -48,8 +48,8 @@ def _reading_passes(
     groups: Sequence[Mapping[str, Any]], by_key: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, str]:
     files = {}
-    for target in sorted({group["target"] for group in groups}):
-        files[f"grouping/{target}.json"] = _json(
+    for use_case in sorted({group["use_case"] for group in groups}):
+        files[f"grouping/{use_case}.json"] = _json(
             [
                 {
                     "group_id": group["group_id"],
@@ -59,7 +59,7 @@ def _reading_passes(
                     ],
                 }
                 for group in groups
-                if group["target"] == target
+                if group["use_case"] == use_case
             ]
         )
     return files

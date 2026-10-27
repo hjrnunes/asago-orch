@@ -17,6 +17,7 @@ from typing import Any
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
 from asago_orch.run.execution_receipt import first_attempt
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
+from asago_orch.run.record import recorded_target, recorded_use_case
 from asago_orch.run.tool_results import (
     EXECUTED,
     FAILED,
@@ -37,11 +38,16 @@ NOT_RUN = "not_run"
 
 @dataclass(frozen=True)
 class RunTree:
-    """One run directory, read for the pairing."""
+    """One run directory, read for the pairing.
+
+    *use_case* and *target* are the ids ``run.json`` names; a record from
+    before use cases names its target as both.
+    """
 
     path: Path
     run_id: str
     target: str | None
+    use_case: str | None = None
 
     @property
     def execute_output(self) -> Path:
@@ -96,11 +102,11 @@ def read_run_tree(path: Path) -> RunTree:
     document = _read_object(path / RUN_FILENAME, f"{path.name}: run.json")
     if not (path / EXECUTE_OUTPUT).is_dir():
         raise PairingError(f"{path.name}: no execute output at {EXECUTE_OUTPUT}")
-    target = document.get("target")
     return RunTree(
         path=path,
         run_id=str(document.get("run_id") or path.name),
-        target=target.get("id") if isinstance(target, Mapping) else None,
+        target=recorded_target(document),
+        use_case=recorded_use_case(document),
     )
 
 

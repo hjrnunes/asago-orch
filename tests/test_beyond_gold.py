@@ -1218,6 +1218,7 @@ def test_a_review_packet_holds_the_scenario_and_package_and_no_results(
 
     assert set(item) == {
         "item_id",
+        "use_case",
         "target",
         "run_dir",
         "scenario_id",
@@ -1347,6 +1348,7 @@ def test_the_tables_count_groups_outcomes_and_stability(
     tables = json.loads((out / "tables.json").read_text())
 
     assert tables["funnel"]["klarna"] == {
+        "target": "klarna",
         "runs": 2,
         "unmatched_packages": 5,
         "duplicates_dropped": 0,

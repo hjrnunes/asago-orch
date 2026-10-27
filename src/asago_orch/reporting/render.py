@@ -47,7 +47,7 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
     warnings: list[str] = []
     results = _read_results(inputs.results, warnings)
     run = _read_run(inputs.run_record, warnings)
-    identity = _identity(run)
+    identity = _identity(run, results)
     score_page = _links_to_score_page(out_dir)
     in_run = sits_in_run(out_dir)
     pages = (
@@ -132,8 +132,15 @@ def _read_run(path: Path | None, warnings: list[str]) -> Mapping[str, Any] | Non
     return document
 
 
-def _identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
-    """Return the header's label and value pairs the run record gives."""
+def _identity(
+    run: Mapping[str, Any] | None, results: RunResults | None = None
+) -> Sequence[tuple[str, str]]:
+    """Return the header's label and value pairs the run record gives.
+
+    The use case is the one the results file names: orchestration reads it
+    from the record, where a record from before use cases names its target as
+    both. Without results the header names no use case.
+    """
 
     if run is None:
         return ()
@@ -141,6 +148,8 @@ def _identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
     run_id = run.get("run_id")
     if isinstance(run_id, str) and run_id:
         rows.append(("Run", run_id))
+    if results is not None and results.use_case:
+        rows.append(("Use case", results.use_case))
     target = run.get("target")
     target_id = target.get("id") if isinstance(target, Mapping) else None
     if isinstance(target_id, str) and target_id:
