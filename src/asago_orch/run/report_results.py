@@ -12,8 +12,8 @@ recorded them. Execution is read only through the per-tool result records
 (``run.tool_results``) and the tools' comparison (``run.comparison``), in
 either execute layout.
 
-The results file is version 3: it names the run's target and the target's
-kind (``target_kind``, ``live`` or ``declared``), and each scenario carries one
+The results file is version 4: it names the run's use case and target and the
+target's kind (``target_kind``, ``live`` or ``declared``), and each scenario carries one
 execution per tool (``executions``, a capability gap's or a failure's reason
 included) and the tools' ``comparison`` (agreement). Nothing in a scenario
 stands for one tool, so a reader that wants one picks it from ``executions``
@@ -32,7 +32,11 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import DECLARED, LIVE, RESULTS_SCHEMA, TARGET_KINDS
 from asago_orch.run.comparison import outcome, read_comparison
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
-from asago_orch.run.record import recorded_target_kind
+from asago_orch.run.record import (
+    recorded_target,
+    recorded_target_kind,
+    recorded_use_case,
+)
 from asago_orch.run.tool_results import (
     EXECUTED,
     ToolResult,
@@ -56,7 +60,9 @@ def build_report_results(
 ) -> dict[str, Any]:
     """Return the results document of the run in *run_dir*.
 
-    ``target`` is the id of the target ``run.json`` names and ``target_kind``
+    ``use_case`` and ``target`` are the ids of the use case and the target
+    ``run.json`` names; a record from before use cases names its target as
+    both. ``target_kind``
     its kind, read as the reuse check reads it: a record that names a target
     without a kind names a live one, and both are None without a target. A
     record naming a kind other than ``live`` or ``declared`` raises
@@ -75,7 +81,8 @@ def build_report_results(
     return {
         "schema": RESULTS_SCHEMA,
         "run_id": _text(record.get("run_id")) or run_dir.name,
-        "target": _target(record.get("target")),
+        "use_case": recorded_use_case(record),
+        "target": recorded_target(record),
         "target_kind": _target_kind(record),
         "tools": _tools(record.get("tools"), results),
         "scenarios": _scenarios(run_dir, results),
@@ -108,10 +115,6 @@ def _run_record(run_dir: Path) -> Mapping[str, Any]:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
-
-
-def _target(value: Any) -> str | None:
-    return _text(value.get("id")) if isinstance(value, Mapping) else None
 
 
 def _target_kind(record: Mapping[str, Any]) -> str | None:
@@ -272,7 +275,9 @@ def _twin(run_dir: Path, twin_run: Path) -> dict[str, Any]:
         }
     return {
         "twin_run": twin_tree.run_id,
+        "safe_use_case": safe_tree.use_case,
         "safe_target": safe_tree.target,
+        "twin_use_case": twin_tree.use_case,
         "twin_target": twin_tree.target,
         "pairs": pairs,
     }

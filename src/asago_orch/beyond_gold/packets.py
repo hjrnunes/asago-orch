@@ -20,6 +20,7 @@ from asago_orch.beyond_gold.grouping import is_complete
 def review_item(row: Mapping[str, Any], item_id: str) -> dict[str, Any]:
     return {
         "item_id": item_id,
+        "use_case": row["use_case"],
         "target": row["target"],
         "run_dir": row["run_dir"],
         "scenario_id": row["score"]["scenario_id"],

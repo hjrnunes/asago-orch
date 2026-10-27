@@ -14,7 +14,11 @@ from asago_orch.twin_pairing.summary import render_markdown, summarize
 
 
 def _check_targets(safe: RunTree, twin: RunTree) -> None:
-    """Require the two run records to name two distinct target ids."""
+    """Require the two run records to name two distinct target ids.
+
+    Two runs on one target are never paired, whatever their use cases: runs
+    of two use cases on one target are two use cases, not a twin.
+    """
 
     if safe.target is None:
         raise PairingError(f"{safe.run_id}: --safe-run records no target")
@@ -23,6 +27,7 @@ def _check_targets(safe: RunTree, twin: RunTree) -> None:
     if safe.target == twin.target:
         raise PairingError(
             f"the runs must name different targets; both name {safe.target}"
+            f" (use cases {safe.use_case} and {twin.use_case})"
         )
 
 
@@ -76,6 +81,8 @@ def write_twin_pairing(
         twin_run=twin.run_id,
         safe_target=safe.target,
         twin_target=twin.target,
+        safe_use_case=safe.use_case,
+        twin_use_case=twin.use_case,
     )
     out.mkdir(parents=True, exist_ok=True)
     (out / "pairs.jsonl").write_text(_jsonl(pairs), encoding="utf-8")

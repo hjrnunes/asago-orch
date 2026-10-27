@@ -1060,12 +1060,25 @@ def _funnel_line(funnel: Mapping[str, Any]) -> str:
     )
 
 
-def render_markdown(score: Mapping[str, Any]) -> str:
-    """Return a short human summary of a score document."""
+def render_markdown(
+    score: Mapping[str, Any],
+    *,
+    use_case: str | None = None,
+    target: str | None = None,
+) -> str:
+    """Return a short human summary of a score document.
+
+    *use_case* and *target* are the ids the run record names. Without them
+    both read as the score's ``target``, the use case's id, as a record from
+    before use cases names one bundle as both.
+    """
 
     benchmark = score["benchmark"]
     lines = [
         f"# Score: {score['run_id']} ({score['target']})",
+        "",
+        f"Use case `{use_case or score['target']}`, "
+        f"target `{target or score['target']}`.",
         "",
         f"Benchmark `{benchmark['id']}` revision {benchmark['revision']} "
         f"({benchmark['role']}), composed digest "

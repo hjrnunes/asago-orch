@@ -2605,7 +2605,7 @@ def test_score_writes_score_html_beside_score_md(tmp_path: Path) -> None:
 def test_a_score_html_failure_is_a_warning_not_a_stage_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(score, *, engineering_href, backbone=None):
+    def broken(score, *, engineering_href, backbone=None, **identity):
         raise RuntimeError("no kit")
 
     monkeypatch.setattr("asago_orch.run.score.render_score_page", broken)
@@ -2650,10 +2650,10 @@ def test_a_map_that_cannot_be_drawn_leaves_the_map_out_not_the_page(
 ) -> None:
     real = render_score_page
 
-    def render(score, *, engineering_href, backbone=None):
+    def render(score, *, engineering_href, backbone=None, **identity):
         if backbone is not None:
             raise ValueError("no room")
-        return real(score, engineering_href=engineering_href)
+        return real(score, engineering_href=engineering_href, **identity)
 
     monkeypatch.setattr("asago_orch.run.score.render_score_page", render)
     config = _config(tmp_path)

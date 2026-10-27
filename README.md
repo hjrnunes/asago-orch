@@ -366,7 +366,10 @@ The shipped `*-unsafe` targets are ordinary authorised target configs whose
 endpoint commands select mini-agents' known-vulnerable variants and whose
 declarations come from the matching `unsafe/` directories. Orch assigns no
 meaning to the names: the pairing caller chooses the reference and comparison
-runs. The report requires two distinct recorded target ids, reads no gold or
+runs. The report requires two distinct recorded target ids, so two runs of
+two use cases on one target are never paired; it names each run's use case
+beside its target (a record from before use cases names its target id as
+both), reads no gold or
 score output, never writes under `runs/`, and reports a package-digest
 mismatch when the two sides did not execute the same authored package. See
 [Twin targets](docs/qualification.md#twin-targets).
@@ -389,12 +392,15 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   hazards), the checks, the twin pairing, execute's model requests and tokens
   per role (agent and judge), and the run's diagnostics and provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
-- `results.json` (`asago-orch-report-results-v3`) holds the target's id and
-  kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,
+- `results.json` (`asago-orch-report-results-v4`) holds the use case's id,
+  the target's id and kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,
   reason, detector outcome, violation class, judge verdict, attempts, and the
   operations the route watched and the assistant attempted) and how the tools
-  compare, the twin pairing per tool, and the recovery counts. Version 2
-  files still load, and version 1 files as one tool; both read as live targets. The pages render it and compute nothing
+  compare, the twin pairing per tool (with each run's use case and target),
+  and the recovery counts. Version 3 files still load and name no use case;
+  so do version 2 files, and version 1 files as one tool; both of those read
+  as live targets. Each page's header names the use case beside the target,
+  and a record from before use cases shows its target id as both. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
   pages; the engineering page lists every attempt. Neither page takes one
   tool's verdict as a test's: the summary names the tools that ran each test
