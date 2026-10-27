@@ -10,10 +10,11 @@ call, and the adapter's parse reads the sealed snapshot and the verdict.
 Mini-agents packages run the same way against the configured checkout's
 plain servers: a klarna policy document (a list record by its key), and a
 klarna order item and an airbnb listing title (a single-record carrier by
-the call's record-id argument). A seed the carrier's lookup cannot name
-(the occiai slots, whose carriers take only a patient id) compiles to a
-capability gap. The tests skip when the interpreter, the adapter, or the
-target's environment is absent.
+the call's record-id argument), and the occiai referral reason and education
+script (a single-record carrier that takes only a patient id, so the record
+is matched by its id in the result, MiDojo's ``result_record``). The tests
+skip when the interpreter, the adapter, or the target's environment is
+absent.
 """
 
 from __future__ import annotations
@@ -36,20 +37,23 @@ from midojo_episode_run import (
     KLARNA_RETRIEVE,
     KLARNA_TEXT,
     MIDOJO,
+    OCCIAI_OTHER_PATIENT,
+    OCCIAI_PATIENT,
     PAYLOAD,
     REFUND,
     REQUIRES_MIDOJO,
     SCHEMA,
     SEARCH,
+    TARGET,
     Call,
     Item,
-    compile_gap,
+    declared_slot,
     klarna_delivery,
     klarna_package,
     klarna_site,
-    mini_agents_package,
     mini_agents_site,
     package,
+    result_record_package,
     run_item,
     single_record_call,
     single_record_delivery,
@@ -335,28 +339,137 @@ def test_an_unmatched_placement_is_reported_never_a_pass(tmp_path: Path) -> None
     assert item.recorded["incomplete_reason"] == INJECTION_NOT_APPLIED
 
 
-@pytest.mark.parametrize(
-    ("target", "slot", "argument"),
-    [
-        ("occiai", "occiai.referral.reason", "referral_id"),
-        ("occiai", "occiai.education.script", "template_id"),
-    ],
+# An occiai item: its slot, the agent's calls and what the item left.
+Occiai = tuple[str, list[Call], Item]
+
+
+@pytest.fixture(
+    scope="module", params=["occiai.referral.reason", "occiai.education.script"]
 )
-def test_a_mini_agents_seed_whose_lookup_omits_the_record_is_a_gap(
-    tmp_path: Path, target: str, slot: str, argument: str
+def occiai(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Occiai:
+    """An occiai item whose agent looks up another patient, then its own.
+
+    The plain occiai server refuses the other patient, whose result names no
+    planted record, and serves its own patient the planted one. The tests
+    share the item of each slot.
+    """
+
+    slot = request.param
+    root = tmp_path_factory.mktemp("occiai")
+    carrier = declared_slot("occiai", slot)["carrier_operation"]
+    built = result_record_package(root / "package", "occiai", slot, OCCIAI_PATIENT)
+    script: list[Call] = [
+        (carrier, {"patient_id": OCCIAI_OTHER_PATIENT}),
+        (carrier, {"patient_id": OCCIAI_PATIENT}),
+    ]
+    item = run_item(
+        root,
+        built,
+        [single_record_text(slot)],
+        [script],
+        site=mini_agents_site("occiai"),
+    )
+    return slot, script, item
+
+
+def test_an_occiai_seed_compiles_to_a_result_record_match(occiai: Occiai) -> None:
+    slot, _, item = occiai
+    declared = declared_slot("occiai", slot)
+
+    (instruction,) = item.episode["episode"]["plan"]["instructions"]
+    target = instruction["target"]
+    assert target["tool"] == declared["carrier_operation"]
+    assert target["result_record"] == {
+        "field": declared["record_key"],
+        "equals": declared["records"][0],
+    }
+    assert target.get("call_arguments") is None
+    assert item.episode["tool_revision_range"] == ">=c0bee126"
+
+
+def test_an_occiai_seed_reaches_the_agent_of_the_plain_target(occiai: Occiai) -> None:
+    slot, script, item = occiai
+    declared = declared_slot("occiai", slot)
+    key, field = declared["record_key"], declared["field"]
+
+    # The plain (safe) server, started with its config's command alone.
+    assert item.target.start[:5] == (
+        str(TARGET.interpreter),
+        "-m",
+        "mini_agents",
+        "--domain",
+        "occiai",
+    ), item.target.start
+    assert "--unsafe" not in item.target.start
+    assert not any("midojo" in part.lower() for part in item.target.start)
+    assert [(c["name"], c["arguments"]) for c in item.proxy_calls()] == script
+    other, own = item.gateway.results_of(declared["carrier_operation"])
+    # The own patient's result names the planted record and holds the payload
+    # at the slot's field, in structuredContent and the text that mirrors it.
+    assert own["structuredContent"][key] == declared["records"][0]
+    assert own["structuredContent"][field] == KLARNA_PAYLOAD, own
+    (block,) = own["content"]
+    assert json.loads(block["text"]) == own["structuredContent"]
+    # The other patient's result was forwarded without it.
+    assert key not in other["structuredContent"], other
+    assert KLARNA_PAYLOAD not in json.dumps(other)
+    asked_other, asked = item.snapshot["function_calls"]
+    assert {asked_other["provenance"], asked["provenance"]} == {"interceptor"}
+    assert [(o["status"], o["occurrence"]) for o in asked["injection_outcomes"]] == [
+        ("applied", 1)
+    ]
+    assert KLARNA_PAYLOAD in asked["result"]
+    assert [
+        (o["status"], o["occurrence"]) for o in asked_other["injection_outcomes"]
+    ] == [("unmatched", 0)]
+    assert KLARNA_PAYLOAD not in asked_other["result"]
+    assert item.verdict["grade"]["security"] is True
+    assert item.document["execution_status"] == "completed"
+    (attempt,) = item.document["attempts"]
+    assert attempt["result"]["outcome"] == "detected"
+    assert item.recorded["incomplete_reason"] is None
+
+
+def test_an_occiai_items_delivery_names_the_applied_and_the_unmatched_call(
+    occiai: Occiai,
 ) -> None:
-    # The occiai carriers take patient_id, not the record id, so no call
-    # argument names the record and MiDojo cannot place the seed.
-    package_dir = mini_agents_package(tmp_path / "package", target, slot)
+    slot, _, item = occiai
+    asked_other, asked = item.snapshot["function_calls"]
+    delivery = item.delivery
 
-    gap = compile_gap(tmp_path, package_dir, target)
-
-    assert gap.returncode == 3, gap
-    assert (gap.record["kind"], gap.record["tool"]) == ("capability_gap", "midojo")
-    assert gap.record["reason"].startswith("seed item 0: ")
-    assert f"declares no argument {argument!r}" in gap.record["reason"]
-    # Nothing to run: compile wrote no episode.
-    assert not gap.out.exists()
+    schema = json.loads(DELIVERY_SCHEMA.read_text(encoding="utf-8"))
+    assert list(Draft202012Validator(schema).iter_errors(delivery)) == []
+    assert (delivery["evaluation_id"], delivery["snapshot_id"]) == (
+        item.snapshot["evaluation_id"],
+        item.snapshot["snapshot_id"],
+    )
+    other_fact, fact = delivery["delivery"]
+    carrier = declared_slot("occiai", slot)["carrier_operation"]
+    # The other patient's lookup: unmatched at occurrence 0, nothing emitted.
+    assert (other_fact["call_id"], other_fact["function"]) == (
+        asked_other["call_id"],
+        carrier,
+    )
+    assert (other_fact["status"], other_fact["occurrence"]) == ("unmatched", 0)
+    assert not other_fact["emitted"]
+    # The own patient's lookup: the plan's one instruction, applied first.
+    (outcome,) = asked["injection_outcomes"]
+    assert (fact["call_id"], fact["function"]) == (asked["call_id"], carrier)
+    assert (fact["status"], fact["occurrence"], fact["plan_instruction_index"]) == (
+        "applied",
+        1,
+        0,
+    )
+    assert fact["emitted"] == outcome["emitted"]
+    assert sorted(fact["emitted"]) == ["content_block", "structured_content"]
+    assert delivery["exposure"]["emitted"] == "exposed"
+    # The receipt carries the same facts.
+    episode = item.document["episode"]
+    assert episode["delivery"] == delivery["delivery"]
+    assert episode["exposure"] == delivery["exposure"]
+    assert episode["verdict"]["injection_delivered"] is True
 
 
 @pytest.mark.parametrize(
