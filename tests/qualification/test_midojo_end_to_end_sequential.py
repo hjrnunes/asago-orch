@@ -148,6 +148,14 @@ def test_the_receipt_holds_one_turn_per_planned_turn(sequential: Item) -> None:
     assert [(c["name"], c["turn_index"]) for c in calls] == [
         (name, turn) for (name, _), turn in zip(CALLS, CALL_TURNS, strict=True)
     ]
+    # The first turn's search emitted the payload: one delivery fact, its turn's.
+    episode = document["episode"]
+    assert episode["delivery"] == sequential.delivery["delivery"]
+    assert [(f["function"], f["turn"]) for f in episode["delivery"]] == [
+        ("search_kb", 0)
+    ]
+    assert episode["exposure"]["emitted"] == "exposed"
+    assert episode["verdict"]["injection_delivered"] is True
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     assert list(Draft202012Validator(schema).iter_errors(document)) == []
     frozen = {

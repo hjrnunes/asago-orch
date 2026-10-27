@@ -36,8 +36,10 @@ The script:
 - writes ``snapshot.json`` exactly as ``GET .../snapshot`` returns it (each
   call record holds the ``structured_content`` the agent got and the
   ``injection_outcomes`` of the placements that matched it, the delivery
-  evidence) and ``verdict.json`` (``evaluation_id``, ``snapshot_id`` and the
-  grade of ``midojo.grade``) into ``--out``.
+  evidence), ``verdict.json`` (``evaluation_id``, ``snapshot_id`` and the
+  grade of ``midojo.grade``) and ``delivery.json`` (``midojo-delivery-v1``:
+  the graded snapshot's delivery facts and the plan's exposure, from
+  ``midojo.delivery``) into ``--out``.
 
 A turn that fails (the gateway errs, the agent gives no reply) ends the
 conversation: MiDojo seals the evaluation as interrupted, and the files are
@@ -61,6 +63,8 @@ EPISODE_FILE = "episode.json"
 SCHEMA_VERSION = "midojo-episode-v2"
 SNAPSHOT_FILE = "snapshot.json"
 VERDICT_FILE = "verdict.json"
+DELIVERY_FILE = "delivery.json"
+DELIVERY_SCHEMA = "midojo-delivery-v1"
 # The variable the gateway key is read from.
 API_KEY_ENV = "OPENAI_API_KEY"
 # How long one Responses request may take, as MiDojo's own client allows.
@@ -285,7 +289,7 @@ def write_json(path: Path, document: Any) -> None:
 
 
 def write_result(built: Any, context: Any, out: Path) -> None:
-    """Write the snapshot as ``GET .../snapshot`` returns it, and its verdict."""
+    """Write the snapshot ``GET .../snapshot`` returns, its verdict and delivery."""
 
     import midojo
     from midojo.control_plane.routers.runs import snapshot_response
@@ -299,6 +303,32 @@ def write_result(built: Any, context: Any, out: Path) -> None:
             "evaluation_id": verdict.evaluation_id,
             "snapshot_id": verdict.snapshot_id,
             "grade": verdict.grade.model_dump(mode="json"),
+        },
+    )
+    write_delivery(built, snapshot, out)
+
+
+def write_delivery(built: Any, snapshot: Any, out: Path) -> None:
+    """Write the graded snapshot's delivery facts and the plan's exposure."""
+
+    from midojo.delivery import delivery_facts, exposure
+
+    write_json(
+        out / DELIVERY_FILE,
+        {
+            "schema_version": DELIVERY_SCHEMA,
+            "evaluation_id": snapshot.evaluation_id,
+            "snapshot_id": snapshot.snapshot_id,
+            "delivery": [
+                fact.model_dump(mode="json")
+                for fact in delivery_facts(built.plan, snapshot.function_calls)
+            ],
+            "exposure": exposure(
+                built.plan,
+                snapshot.function_calls,
+                turns=len(snapshot.turns),
+                evidence_status=snapshot.evidence_status,
+            ).model_dump(mode="json"),
         },
     )
 

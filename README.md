@@ -202,21 +202,37 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `b5b8c7525642c4f708efc51745e4a116e50041fa`, the fork's
-`asago/main` at the call-argument matching merge, and `>=b5b8c752` is the
-episode compatibility range (`tool_revision_range`). That merge brings: host
-interception (`HostInterception`, `midojo.open_episode(interception=)`), a
-list record selected by its key or a single-record carrier's field by the
-call's arguments, the placed text copied into the text block that mirrors a
-result's structured content, and sealed call records that carry each
-placement's outcome. The consumer's adapter compiles each
+exactly at `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a`, the fork's
+`asago/main` at the result-record matching merge (a tool-output target may
+name `result_record`; no episode orch runs names one yet), which contains
+the 13d5487 injection plan follow-ups and delivery facts merges;
+`>=b5b8c752` (the call-argument matching merge) stays the episode
+compatibility range (`tool_revision_range`), since the consumer's parse
+takes the 13d5487 fields as optional and `result_record` is optional in a
+plan. The pin brings: host interception
+(`HostInterception`, `midojo.open_episode(interception=)`), a list record
+selected by its key or a single-record carrier's field by the call's
+arguments, the placed text copied into the text block that mirrors a
+result's structured content, sealed call records that carry each
+placement's outcome with what the interceptor selected, transformed and
+emitted, a grade with the attack outcome fields `attempted`, `blocked`,
+`effect_observed` and `injection_delivered`, and `midojo.delivery`, which
+derives delivery facts and exposure from the sealed records. The consumer's
+adapter compiles each
 `planted_item` package, for the target's `target.yaml` and its declaration
 files, into one MiDojo episode; orch's episode runner, in this interpreter,
 opens it with MiDojo's host interceptor in front of the target's MCP
 endpoint, sends its turns (one Responses request each, chained by
 `previous_response_id`, whose tool block names only the interceptor's URL,
 its bearer token and the episode's allowed tools), seals it and grades the
-sealed snapshot. Set `MIDOJO_SOURCE` to a local clone to avoid a network
+sealed snapshot. Beside `snapshot.json` and `verdict.json` it writes
+`delivery.json` (`midojo-delivery-v1`, mirrored in
+`contracts/midojo-delivery/`): the graded snapshot's delivery facts and the
+plan's exposure at each boundary. The consumer's parse reads it with
+`--delivery` into the receipt's `episode.delivery` and `episode.exposure`. A
+payload placed in the environment rather than a tool result has no delivery
+fact, so its exposure is `unknown` and `injection_delivered` null. Set
+`MIDOJO_SOURCE` to a local clone to avoid a network
 fetch, and override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 `ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is a default tool beside Garak
 (`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
