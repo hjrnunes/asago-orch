@@ -20,7 +20,7 @@ from asago_orch.config import (
     check_file_reference,
     load_config,
 )
-from asago_orch.pins import capture_pins, sha256_file
+from asago_orch.pins import ProjectPins, capture_pins, sha256_file
 from asago_orch.reporting import ReportError as ReportingError
 from asago_orch.reporting import ReportInputs, load_backbone, render_reports
 from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
@@ -505,7 +505,7 @@ def _new_run(
                 *(["plan only"] if getattr(args, "dry_run", False) else []),
                 *notes,
             ],
-            target=_target_document(use_case),
+            target=_target_document(use_case, pins=pins),
             use_case=_use_case_document(use_case),
             persist=persist,
             tools=tools,
@@ -1170,9 +1170,13 @@ def _use_case(config: ProjectsConfig, use_case_id: str | None) -> UseCase | None
         raise SystemExit(f"error: {exc}") from exc
 
 
-def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
+def _target_document(
+    use_case: UseCase | None, *, pins: ProjectPins | None = None
+) -> dict[str, object] | None:
     """Return the run's target record.
 
+    ``revision`` is the commit and dirty flag of the checkout that holds the
+    target's declaration files, or null (see :func:`_target_revision`).
     A declared target's record also states its kind, that discover's profile
     was declared (built from the target's tools list), not scanned from a
     running agent, its ``runtime_context``: ``declared`` when discover writes
@@ -1187,6 +1191,7 @@ def _target_document(use_case: UseCase | None) -> dict[str, object] | None:
     target = use_case.target
     document = _input_document(target.key, target.root, use_case)
     document["declarations"] = _declarations_document(target)
+    document["revision"] = _target_revision(target, pins)
     if target.is_declared:
         document.update(
             kind=DECLARED,
@@ -1213,6 +1218,27 @@ def _declarations_document(target: Target) -> dict[str, object]:
             for path in target.discover_files
         },
     }
+
+
+def _target_revision(
+    target: Target, pins: ProjectPins | None
+) -> dict[str, object] | None:
+    """Return the target checkout's commit and dirty flag, as the run's pins hold it.
+
+    The checkout is the configured repository the target's ``declarations``
+    block names (the mini-agents checkout for the shipped targets): ``commit``
+    is its full ``HEAD`` SHA and ``dirty`` whether its working tree has
+    changes. None when the declaration files lie beside ``target.yaml`` (orch's
+    own data, which the ``orch`` pin covers), when the checkout is not a git
+    repository or git is unavailable (the pin names no commit), or without
+    pins. The reuse checks do not compare it: the declaration digests decide.
+    """
+
+    key = target.declarations_repository
+    pin = pins.repositories.get(key) if pins is not None and key else None
+    if pin is None or pin.commit is None:
+        return None
+    return {"commit": pin.commit, "dirty": pin.dirty}
 
 
 def _declared_state_digest(use_case: UseCase | None) -> str | None:
