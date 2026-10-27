@@ -444,7 +444,9 @@ a stage ran (a merge that edits the runtime contract) would reach the
 scenarios that start afterwards while `run.json` kept the digest taken at run
 start. A run therefore pins every such reference before its first stage
 (`run/inputs.py`). A reference is classified by the file it resolves to,
-links followed, not by its spelling or flag, under one rule:
+not by its spelling or flag, under one rule. Paths are resolved only through
+the file system, links followed and `..` taken after them, never normalized
+as text first, so `link/../x` names the file the command opens:
 
 - `copy`: the file is copied to `inputs/target/<key>/<name>` or
   `inputs/repo/<key>/<path>`, and every command of the run, each foreach item
@@ -459,14 +461,18 @@ links followed, not by its spelling or flag, under one rule:
   stage with `failure.kind=input_changed`, `changed_inputs` (each reference,
   path, `resolved` path for a `check` input, recorded and current digest, and
   `error` when unreadable) and, when the stage had failed on its own,
-  `stage_failure`. This covers every model-profiles file: each file a
-  configured stage names after `--profiles-file` or `--profiles`, or in a
+  `stage_failure`; an error in the check itself fails the stage the same
+  way. This covers every model-profiles file: each file a configured stage's
+  command or finalize command passes with `--profiles-file` or `--profiles`
+  (as `--flag value` or `--flag=value`, by placeholder, absolute path, or a
+  path relative to the checkout the command runs in), or names in a
   `profiles_file` setting (its own or its judge's, under the producer
   checkout), however a command spells it. It holds credentials a run record
   must not copy, so its digest leaves out each entry's `api_key` (the only
-  credential field of the model-profile contract) and nothing else, and a
-  rotated key is no change. It also covers a reference that names a
-  directory, digested as a tree.
+  credential field of the model-profile contract), in the flat shape and
+  under a nested `profiles` mapping, and nothing else; a rotated key is no
+  change. It also covers a reference that names a directory, digested as a
+  tree.
 
 A reference that reaches the gold directory, through a link or otherwise, is
 never copied: the command keeps naming it, so a non-score stage's gold check
@@ -474,8 +480,9 @@ refuses the stage. An argument whose file placeholder is followed by another
 placeholder (`{repo:producer}/{item_stem}.yaml`) and a foreach glob that names
 a use-case or checkout file are refused when the configuration loads, and such
 a `--stage-arg` value when the run is planned: each names live files no run
-can pin. A run whose inputs cannot be read when it starts ends `failed`, with
-an `inputs not pinned: ...` note and no stage attempted.
+can pin. A run that cannot pin its inputs when it starts, for any reason (an
+unreadable file, a profiles file that cannot be digested, any other error),
+ends `failed`, with an `inputs not pinned: ...` note and no stage attempted.
 
 `run.json` lists each pinned reference under `pinned_inputs`, keyed by the
 reference as the command writes it (`{target:runtime_contract}`,

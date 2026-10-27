@@ -633,10 +633,19 @@ class RunRunner:
                     use_case=self.use_case,
                     extra_argv=self.extra_argv,
                 )
-            except (ConfigError, RunRecordError) as exc:
-                self.ledger.notes.append(f"inputs not pinned: {exc}")
+            except Exception as exc:  # noqa: BLE001 - the run must end recorded
+                error = (
+                    exc
+                    if isinstance(exc, ConfigError | RunRecordError)
+                    else RunRecordError(
+                        f"cannot pin inputs: {type(exc).__name__}: {exc}"
+                    )
+                )
+                self.ledger.notes.append(f"inputs not pinned: {error}")
                 self.ledger.finish("failed")
-                raise
+                if error is exc:
+                    raise
+                raise error from exc
         try:
             return self._execute_range(stages, from_stage, reuse, stop_on_failure)
         except StageInterrupted:

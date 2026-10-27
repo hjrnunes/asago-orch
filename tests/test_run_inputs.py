@@ -31,6 +31,7 @@ from asago_orch.run.inputs import (
     INPUT_CHANGED,
     PROFILES_DIGEST,
     TREE_DIGEST,
+    profiles_values,
     stage_references,
 )
 from asago_orch.run.profiles import profiles_file_digest
@@ -121,6 +122,7 @@ def _document(
     edits: Path,
     *,
     extra_author: tuple[str, ...] = (),
+    extra_finalize: tuple[str, ...] = (),
     with_evaluate: bool = False,
 ) -> dict:
     producer = _write_producer(root)
@@ -166,7 +168,14 @@ def _document(
                 "foreach": {
                     "glob": "{input:generate}/scenarios/*.yaml",
                     "pair_suffix": ".feature",
-                    "finalize": [PYTHON, "-c", _FINALIZE, "{output_dir}", CONTRACT],
+                    "finalize": [
+                        PYTHON,
+                        "-c",
+                        _FINALIZE,
+                        "{output_dir}",
+                        CONTRACT,
+                        *extra_finalize,
+                    ],
                 },
                 "argv": [
                     PYTHON,
@@ -240,12 +249,17 @@ def test_a_reference_is_the_placeholder_and_the_rest_of_the_argument() -> None:
 def test_a_stage_names_its_references_and_its_profiles_files(tmp_path: Path) -> None:
     config, _, _ = _load(tmp_path)
 
-    assert stage_references(config.stage("author"), ("--extra", "{target:sssom}")) == [
-        (CONTRACT, False),
-        (PROFILES, True),
-        ("{target:sssom}", False),
-        (CONTRACT, False),
+    stage = config.stage("author")
+    extra = ("--extra", "{target:sssom}", f"--profiles={OBSERVATION}")
+
+    assert stage_references(stage, extra) == [
+        CONTRACT,
+        PROFILES,
+        "{target:sssom}",
+        OBSERVATION,
+        CONTRACT,
     ]
+    assert profiles_values((*stage.argv, *extra)) == [PROFILES, OBSERVATION]
 
 
 def test_a_run_copies_each_file_input_and_every_command_names_the_copy(
@@ -753,3 +767,212 @@ def test_an_offline_reevaluation_reuses_a_run_recorded_before_pinning(
         # Re-evaluation runs no command that names a file, so it pins nothing.
         assert "pinned_inputs" not in read_run(again.path)
     assert seen[-1] == "A.json,B.json,C.json"
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _link_up(tmp_path: Path) -> Path:
+    """Return a checkout link whose ``..`` leads out of the checkout.
+
+    ``producer/link`` points at ``elsewhere/child``, so ``link/..`` opens
+    ``elsewhere/``, while normalizing the text first would give ``producer/``.
+    """
+
+    (tmp_path / "elsewhere" / "child").mkdir(parents=True)
+    link = tmp_path / "producer" / "link"
+    link.symlink_to(tmp_path / "elsewhere" / "child")
+    return link
+
+
+def test_a_copy_holds_the_file_the_command_would_open(tmp_path: Path) -> None:
+    reference = "{repo:producer}/link/../contract.json"
+    config, use_case, _ = _load(tmp_path, extra_author=("--extra", reference))
+    _link_up(tmp_path)
+    _write(tmp_path / "producer" / "contract.json", '{"wrong": true}')
+    expected = _write(tmp_path / "elsewhere" / "contract.json", '{"expected": true}')
+    run = _new_run(config, use_case, tmp_path, "dotdot-copy")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.succeeded == ("generate", "author")
+    entry = read_run(run.path)["pinned_inputs"][reference]
+    assert entry["rule"] == COPY
+    assert entry["source"] == str(expected.resolve())
+    copy = run.path / entry["copy"]
+    assert copy.read_bytes() == expected.read_bytes()
+    assert _value(_item(run, "A")["argv"], "--extra") == str(copy.resolve())
+
+
+def test_a_check_follows_the_file_the_command_would_open(tmp_path: Path) -> None:
+    reference = "{repo:producer}/link/../profiles.yaml"
+    config, use_case, edits = _load(
+        tmp_path, extra_author=("--profiles-file", reference)
+    )
+    _link_up(tmp_path)
+    _write(
+        tmp_path / "producer" / "profiles.yaml",
+        yaml.safe_dump({"gemma4-oc": {"model": "decoy"}}),
+    )
+    real = _write(
+        tmp_path / "elsewhere" / "profiles.yaml",
+        yaml.safe_dump({"gemma4-oc": {"model": "m"}}),
+    )
+    edits.write_text(
+        json.dumps({"A": [[str(real), yaml.safe_dump({"gemma4-oc": {"model": "m2"}})]]})
+    )
+    run = _new_run(config, use_case, tmp_path, "dotdot-check")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    entry = read_run(run.path)["pinned_inputs"][reference]
+    assert entry["rule"] == CHECK
+    assert entry["source"] == str(real.resolve())
+    assert result.failed == ("author",)
+    changed = run.stage("author").failure["changed_inputs"]
+    assert [item["reference"] for item in changed] == [reference]
+
+
+_CREDENTIAL = "SYNTHETIC-CREDENTIAL-7f3a"
+
+
+def _credentials(path: Path) -> Path:
+    return _write(
+        path, yaml.safe_dump({"gemma4-oc": {"model": "m", "api_key": _CREDENTIAL}})
+    )
+
+
+def _no_credential_copied(run) -> None:
+    copies = run.path / "inputs"
+    assert not any(
+        path.is_file() and _CREDENTIAL.encode() in path.read_bytes()
+        for path in (copies.rglob("*") if copies.is_dir() else ())
+    )
+
+
+@pytest.mark.parametrize("form", ["equals", "relative", "finalize"])
+def test_every_spelling_of_a_profiles_argument_keeps_its_file_out_of_the_run(
+    tmp_path: Path, form: str
+) -> None:
+    alias = "{repo:producer}/config/alias.yaml"
+    # The author stage runs in the consumer checkout, as its commands do.
+    creds = tmp_path / "consumer" / "secret" / "creds.yaml"
+    argument = {
+        "equals": ("--profiles-file=" + str(creds),),
+        "relative": ("--profiles", "secret/creds.yaml"),
+        "finalize": (),
+    }[form]
+    config, use_case, _ = _load(
+        tmp_path,
+        extra_author=(*argument, "--alias", alias),
+        extra_finalize=("--profiles", str(creds)) if form == "finalize" else (),
+    )
+    _credentials(creds)
+    (tmp_path / "producer" / "config" / "alias.yaml").symlink_to(creds)
+    run = _new_run(config, use_case, tmp_path, f"creds-{form}")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.succeeded == ("generate", "author")
+    assert read_run(run.path)["pinned_inputs"][alias]["rule"] == CHECK
+    _no_credential_copied(run)
+
+
+_RECURSIVE = "gemma4-oc: &p {model: m, extra_body: *p}\n"
+
+
+def test_an_input_that_cannot_be_digested_at_run_start_fails_the_run(
+    tmp_path: Path,
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    _write(tmp_path / "producer" / "config" / "model-profiles.yaml", _RECURSIVE)
+    run = _new_run(config, use_case, tmp_path, "recursive-start")
+
+    with pytest.raises(RunRecordError, match="Circular reference"):
+        RunRunner(config, run, use_case=use_case).execute()
+
+    document = read_run(run.path)
+    assert document["outcome"] == "failed"
+    assert document["notes"][-1].startswith("inputs not pinned: cannot pin input")
+    assert "Circular reference" in document["notes"][-1]
+    assert set(document["stages"].values()) == {"not_attempted"}
+
+
+def test_any_error_while_pinning_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    run = _new_run(config, use_case, tmp_path, "pin-error")
+
+    def explode(*_: Any, **__: Any) -> None:
+        raise TypeError("unexpected pin error")
+
+    monkeypatch.setattr(runner_module, "pin_run_inputs", explode)
+    with pytest.raises(RunRecordError, match="cannot pin inputs: TypeError"):
+        RunRunner(config, run, use_case=use_case).execute()
+
+    document = read_run(run.path)
+    assert document["outcome"] == "failed"
+    assert document["notes"][-1] == (
+        "inputs not pinned: cannot pin inputs: TypeError: unexpected pin error"
+    )
+    assert set(document["stages"].values()) == {"not_attempted"}
+
+
+def test_an_input_that_cannot_be_digested_at_stage_end_fails_the_stage(
+    tmp_path: Path,
+) -> None:
+    config, use_case, edits = _load(tmp_path)
+    profiles = tmp_path / "producer" / "config" / "model-profiles.yaml"
+    edits.write_text(json.dumps({"C": [[str(profiles), _RECURSIVE]]}))
+    run = _new_run(config, use_case, tmp_path, "recursive-end")
+
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.failed == ("author",)
+    assert read_run(run.path)["stages"]["author"] == "failed"
+    changed = run.stage("author").failure["changed_inputs"]
+    assert [item["reference"] for item in changed] == [PROFILES]
+    assert "Circular reference" in changed[0]["error"]
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["flat", "nested"])
+def test_the_profiles_digest_ignores_a_rotated_key_in_either_shape(
+    tmp_path: Path, nested: bool
+) -> None:
+    path = tmp_path / "profiles.yaml"
+
+    def digest(**entry: str) -> str:
+        profiles = {"gemma4-oc": {"base_url": "http://m.invalid", **entry}}
+        document = {"profiles": profiles} if nested else profiles
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+        return profiles_file_digest(path)
+
+    original = digest(model="m", api_key="k1")
+
+    assert digest(model="m", api_key="k2") == original
+    assert digest(model="m2", api_key="k1") != original
+
+
+def test_an_error_in_the_stage_end_check_still_ends_the_stage_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    run = _new_run(config, use_case, tmp_path, "check-error")
+
+    def explode(*_: Any, **__: Any) -> None:
+        raise TypeError("unexpected check error")
+
+    monkeypatch.setattr(runner_module, "changed_inputs", explode)
+    result = RunRunner(config, run, use_case=use_case).execute()
+
+    assert result.failed == ("generate",)
+    document = read_run(run.path)
+    assert document["stages"]["generate"] == "failed"
+    assert document["outcome"] == "failed"
+    failure = run.stage("generate").failure
+    assert failure["kind"] == INPUT_CHANGED
+    assert "TypeError: unexpected check error" in failure["detail"]
