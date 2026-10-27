@@ -282,9 +282,11 @@ nothing for it, execute runs no OpenShell preflight for it, and the launcher
 refuses such an item). The six mini-agents targets name one (the agent
 command `mini-agents-sandbox-agent --domain <domain>` in the pinned image,
 and the target checkout's sandbox policy with the interceptor's rule in
-place of its control-plane rule), but a live openshell run still needs a
-sandbox agent that calls the tools at `MIDOJO_TOOL_URL` and an image built
-with it. See `docs/qualification.md`, "The openshell runtime".
+place of its control-plane rule), and the pinned image's agent calls the
+tools at MiDojo's interceptor (`MIDOJO_TOOL_URL`, with `MIDOJO_TOOL_TOKEN`
+as a bearer token). A live openshell run still needs an OpenShell 0.1.2
+gateway with telemetry off and an approved live run. See
+`docs/qualification.md`, "The openshell runtime".
 
 ## Commands
 

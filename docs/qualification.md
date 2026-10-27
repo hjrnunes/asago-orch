@@ -1195,31 +1195,24 @@ as a `midojo` test, that each filled policy parses in the pinned OpenShell
 release. `test_launcher_openshell.py` checks that the launcher admits each
 target's openshell item with MiDojo's own hooks.
 
-A live openshell run of these targets still needs:
+The pinned image's agent command (target revision `3f1c5af`) calls the
+tools through MiDojo's interceptor: with `MIDOJO_TOOL_URL` and
+`MIDOJO_TOOL_TOKEN` set, OGX (`python-ogx`, the binary the `tools` rule
+lets out) lists and calls them at that URL and sends the token as
+`Authorization: Bearer`. The agent no longer requires `MIDOJO_URL` or
+`MIDOJO_SESSION_TOKEN`. Build and record the image with
+`./scripts/setup-midojo-image.sh`; `scripts/smoke_sandbox_image.sh <tag>`
+in the target checkout checks it offline.
 
-1. **An agent that calls the interceptor.** The sandbox agent command
-   starts its own MCP server in the sandbox and points OGX at it; it does
-   not read `MIDOJO_TOOL_URL` or `MIDOJO_TOOL_TOKEN`, so its tool calls
-   reach neither MiDojo's interceptor nor the host target, and no seed is
-   placed. A separate mini-agents change makes OGX's MCP connector use
-   them. The `tools` rule lets `python-ogx` out to the interceptor on that
-   assumption; if the change makes the calls from another executable, the
-   rule's `binaries` must name it.
-2. **An image with that change.** The pinned image revision's agent also
-   requires `MIDOJO_URL` and `MIDOJO_SESSION_TOKEN`, which the sandbox
-   never gets (and the block may not set), so every turn fails
-   `input-missing`; later revisions drop that requirement. Move
-   `tools.midojo.image.revision` and `tag` to a target revision with the
-   tool URL change, build and record it with
-   `./scripts/setup-midojo-image.sh`, and smoke-check it from the target
-   checkout: `scripts/smoke_sandbox_image.sh <tag>`, then
+A live openshell episode of these targets still needs:
+
+1. **A running OpenShell 0.1.2 gateway** that passes the preflight:
+   connected, `openshell --version` exactly
+   `tools.midojo.openshell_version`, and telemetry off. Under it,
    `<midojo venv>/bin/python scripts/smoke_sandbox_openshell.py <image ID>`
-   under the running gateway.
-3. **A running OpenShell gateway** that passes the preflight: connected,
-   `openshell --version` exactly `tools.midojo.openshell_version`, and
-   telemetry off.
-4. **A live model run**, `asago-orch run --midojo-runtime openshell`, which
-   spends model calls and needs the usual approval for its profile.
+   in the target checkout checks the image and its policy.
+2. **An approved live run**, `asago-orch run --midojo-runtime openshell`,
+   which spends model calls and needs the usual approval for its profile.
 
 For a target whose block makes the runtime, execute runs the OpenShell
 preflight once for the tool, before the first item, writes
