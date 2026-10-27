@@ -202,11 +202,14 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `13d5487ce962422ed17dbf3e7c30838df8e43a87`, the fork's
-`asago/main` at the injection plan follow-ups merge, over the delivery facts
-merge; `>=b5b8c752` (the call-argument matching merge) stays the episode
-compatibility range (`tool_revision_range`), since what 13d5487 adds is
-optional to the consumer's parse. The pin brings: host interception
+exactly at `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a`, the fork's
+`asago/main` at the result-record matching merge (a tool-output target may
+name `result_record`; no episode orch runs names one yet), which contains
+the 13d5487 injection plan follow-ups and delivery facts merges;
+`>=b5b8c752` (the call-argument matching merge) stays the episode
+compatibility range (`tool_revision_range`), since the consumer's parse
+takes the 13d5487 fields as optional and `result_record` is optional in a
+plan. The pin brings: host interception
 (`HostInterception`, `midojo.open_episode(interception=)`), a list record
 selected by its key or a single-record carrier's field by the call's
 arguments, the placed text copied into the text block that mirrors a
