@@ -838,8 +838,20 @@ def test_run_reports_a_range_error(tmp_path: Path) -> None:
             ("--from", "check"),
             "error: --from check requires --reuse to supply earlier outputs",
         ),
+        (("--from", "nope", "--coverage"), "error: unknown stage 'nope'"),
+        (
+            ("--from", "check", "--to", "probe", "--coverage"),
+            "error: stage range is reversed: check comes after probe",
+        ),
     ],
-    ids=["unknown-to", "unknown-from", "reversed", "from-without-reuse"],
+    ids=[
+        "unknown-to",
+        "unknown-from",
+        "reversed",
+        "from-without-reuse",
+        "coverage-unknown-from",
+        "coverage-reversed",
+    ],
 )
 def test_a_refused_range_leaves_no_run_directory(
     tmp_path: Path, selection: tuple[str, ...], message: str

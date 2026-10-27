@@ -244,8 +244,45 @@ def test_null_gold_set_entry_is_not_a_gold_set(tmp_path: Path) -> None:
     _assert_score_not_planned(ledger)
 
 
+NO_GOLD = (
+    f"error: use case '{TARGET}' has no gold set; the score stage cannot be selected"
+)
+
+
+@pytest.mark.parametrize(
+    ("selection", "message"),
+    [
+        (("--to", "score"), NO_GOLD),
+        (("--from", "nope", "--to", "score"), NO_GOLD),
+        (("--from", "score", "--to", "evaluate"), NO_GOLD),
+        (("--from", "adapt", "--to", "score"), NO_GOLD),
+        # Coverage prep checks the stage names first, so its refusals win.
+        (
+            ("--from", "nope", "--to", "score", "--coverage"),
+            "error: unknown stage 'nope'",
+        ),
+        (
+            ("--from", "score", "--to", "evaluate", "--coverage"),
+            "error: stage range is reversed: score comes after evaluate",
+        ),
+        (
+            ("--to", "score", "--coverage"),
+            "error: --coverage found no component subprocess stage in the "
+            "selected range",
+        ),
+    ],
+    ids=[
+        "to-score",
+        "unknown-from",
+        "reversed",
+        "from-without-reuse",
+        "coverage-unknown-from",
+        "coverage-reversed",
+        "coverage-prep",
+    ],
+)
 def test_the_cli_refuses_score_without_gold_before_creating_the_run(
-    tmp_path: Path,
+    tmp_path: Path, selection: tuple[str, ...], message: str
 ) -> None:
     config = _config_without_gold_set(tmp_path)
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
@@ -266,16 +303,12 @@ def test_the_cli_refuses_score_without_gold_before_creating_the_run(
                 str(runs),
                 "--use-case",
                 TARGET,
-                "--to",
-                "score",
                 "--run-id",
                 "cli-no-gold",
+                *selection,
             ]
         )
 
-    assert excinfo.value.code == (
-        f"error: use case '{TARGET}' has no gold set; "
-        "the score stage cannot be selected"
-    )
+    assert excinfo.value.code == message
     assert not (runs / "cli-no-gold").exists()
     assert not runs.exists() or not any(runs.iterdir())
