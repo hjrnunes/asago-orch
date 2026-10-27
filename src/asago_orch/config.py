@@ -145,6 +145,31 @@ DEFAULT_AGENT_TIMEOUT_S = 600.0
 _OPENSHELL_KEYS = ("gateway", "agent_timeout")
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
+# The placeholders that name a file outside the run: a use-case or target
+# input, and a path in a configured checkout. A run pins each such reference
+# when it starts (``asago_orch.run.inputs``).
+FILE_REFERENCE_KINDS = frozenset({"target", "repo"})
+
+
+def file_reference(value: str) -> tuple[str, str] | None:
+    """Split an argument at the file it names by placeholder.
+
+    Return the text before the first ``{target:KEY}`` or ``{repo:KEY}``
+    placeholder and the reference: that placeholder and the rest of the
+    argument, so ``@{target:use_case}`` gives ``("@", "{target:use_case}")``
+    and ``{repo:producer}/config/model-profiles.yaml`` gives an empty prefix
+    and the whole argument. Return None when the argument names no such file,
+    or when the reference holds another placeholder (an item path, say), which
+    names no single file.
+    """
+
+    for match in _PLACEHOLDER.finditer(value):
+        if match.group(1) not in FILE_REFERENCE_KINDS or match.group(2) is None:
+            continue
+        if _PLACEHOLDER.search(value, match.end()) is not None:
+            return None
+        return value[: match.start()], value[match.start() :]
+    return None
 
 
 class ConfigError(ValueError):
@@ -879,12 +904,14 @@ class Stage:
         input_dirs: Mapping[str, Path | str] | None = None,
         use_case: UseCase | None = None,
         item: Path | str | None = None,
+        pinned: Mapping[str, str] | None = None,
     ) -> tuple[str, ...]:
         """Substitute configured interpreter, repository, and output paths.
 
         Rendering fails loudly on an unknown placeholder, so a typo in the
         configuration cannot silently produce a command that runs the wrong
-        interpreter or an empty path.
+        interpreter or an empty path. ``pinned`` maps a file reference (see
+        :func:`file_reference`) to the run's copy of that file.
         """
 
         return tuple(
@@ -895,6 +922,7 @@ class Stage:
                 input_dirs=input_dirs,
                 use_case=use_case,
                 item=item,
+                pinned=pinned,
             )
             for part in self._target_parts(self.argv, use_case)
         )
@@ -923,6 +951,7 @@ class Stage:
         output_dir: Path | str | None = None,
         input_dirs: Mapping[str, Path | str] | None = None,
         use_case: UseCase | None = None,
+        pinned: Mapping[str, str] | None = None,
     ) -> tuple[str, ...]:
         """Substitute placeholders in the foreach finalize command."""
 
@@ -935,6 +964,7 @@ class Stage:
                 output_dir=output_dir,
                 input_dirs=input_dirs,
                 use_case=use_case,
+                pinned=pinned,
             )
             for part in self._target_parts(self.foreach.finalize, use_case)
         )
@@ -948,8 +978,14 @@ class Stage:
         input_dirs: Mapping[str, Path | str] | None = None,
         use_case: UseCase | None = None,
         item: Path | str | None = None,
+        pinned: Mapping[str, str] | None = None,
     ) -> str:
-        """Resolve placeholders in one configured or caller-supplied argument."""
+        """Resolve placeholders in one configured or caller-supplied argument.
+
+        An argument whose file reference ``pinned`` maps names that copy in
+        place of the reference; the text before the reference resolves as
+        usual.
+        """
 
         if "\x00" in value:
             raise ConfigError(
@@ -1038,6 +1074,10 @@ class Stage:
                 f"stage '{self.id}': unknown placeholder {match.group(0)!r}"
             )
 
+        reference = file_reference(value) if pinned else None
+        if pinned and reference is not None and reference[1] in pinned:
+            prefix, key = reference
+            return _PLACEHOLDER.sub(replace, prefix) + pinned[key]
         return _PLACEHOLDER.sub(replace, value)
 
     def _declared_contract(
@@ -2595,6 +2635,7 @@ __all__ = [
     "DECLARED",
     "DECLARED_RUNTIME_CONTRACT",
     "DECLARED_TARGET",
+    "FILE_REFERENCE_KINDS",
     "Foreach",
     "LIVE",
     "ProjectsConfig",
@@ -2613,5 +2654,6 @@ __all__ = [
     "ToolImage",
     "SharedContract",
     "default_config_path",
+    "file_reference",
     "load_config",
 ]

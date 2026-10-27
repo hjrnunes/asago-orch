@@ -417,6 +417,7 @@ The hub creates a new run directory for every invocation:
 ```text
 runs/<run-id>/
   run.json
+  inputs/
   stages/<stage>/
     stage.json
     output/
@@ -433,6 +434,50 @@ fields and `executed`. An item with `kind: capability_gap` (adapt and
 execute) is neither a success nor a failure. When any item is a gap, the stage
 record adds `counts: {executed, capability_gap, failed}`, and `run` prints them
 beside the status (`succeeded    execute (1 executed, 2 capability gaps)`).
+
+A subprocess stage names some inputs by placeholder: `{target:<key>}` (a
+use-case or target file, the runtime contract among them) and
+`{repo:<key>}/<path>` (a file in a checkout, such as the producer's
+observation contract and model profiles). Each process reads such a file when
+it starts, and author starts one per scenario, so a checkout that moved while
+a stage ran (a merge that edits the runtime contract) would reach the
+scenarios that start afterwards while `run.json` kept the digest taken at run
+start. A run therefore pins every such reference before its first stage, each
+under one rule (`run/inputs.py`):
+
+- `copy`: the file is copied to `inputs/target/<key>/<name>` or
+  `inputs/repo/<key>/<path>`, and every command of the run, each foreach item
+  and the finalize command included, names the copy. The copy's digest is the
+  one `run.json` records for the file under `target.files` or
+  `use_case.files`; a file that changed between the two refuses the run. This
+  covers the use-case files, the runtime contract and the observation
+  contract.
+- `check`: the input stays where it is, and its digest is taken again when
+  each stage that names it ends; a change fails the stage with
+  `failure.kind=input_changed`, `changed_inputs` (each reference, path, and
+  recorded and current digest) and, when the stage had failed on its own,
+  `stage_failure`. This covers a model-profiles file (the value of
+  `--profiles-file`), which holds credentials a run record must not copy, so
+  its digest leaves out credential fields as the loop guard's profile
+  fingerprint does and a rotated key is no change; and a reference that names
+  a directory, digested as a tree.
+
+`run.json` lists each pinned reference under `pinned_inputs`, keyed by the
+reference as the command writes it (`{target:runtime_contract}`,
+`{repo:producer}/config/model-profiles.yaml`), with its `rule`, `source`,
+`sha256`, the `copy` path or the `check` `digest` kind, and the `stages` that
+name it; a run that pins nothing has no key, so older records keep their
+shape. When a stage ends, the copies it names are checked too. A stage's
+`target_bundle` inputs keep the checkout `path`, which the reuse checks read,
+and add `copy`; their digest is the copy's, and the gold guard scans the copy.
+Not pinned: `{bin:<key>}` and `{python:<key>}` (code, which the repository
+pins record), `{input:<stage>}`, `{output_dir}`, `{item}` and `{item_stem}`
+(the run directory already), a declared target's runtime contract
+(discover's output), `{gold}` (score's, which fingerprints it), a foreach
+glob, a reference that holds another placeholder, and one that names no
+existing path, which the stage resolves and reports as before. In-process
+stages read their files through settings, not placeholders. `plan` and a dry
+run pin nothing and print the checkout paths.
 
 `stage.json` `status` is one of `not_attempted`, `running`, `succeeded`,
 `partial`, `failed`, `blocked`, `reused`, or `interrupted`. `run.json` adds
@@ -502,6 +547,15 @@ failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
 `dependency`) and exits 1 when any of those blocks a stage.
 
 ## Resume by verified copy
+
+A run that reuses a saved run pins the inputs of the stages it runs from the
+checkout, like any new run, and does not take the saved run's `inputs/`
+copies: its `run.json` records the checkout's digests, which its copies must
+match, and an edited input (a regenerated runtime contract, say) is what a
+rerun of one stage is for. Reused stages read no inputs, offline
+re-evaluation and re-scoring run in-process stages, which pin nothing, and a
+saved run recorded before pinning, with no `pinned_inputs` and no copies, is
+reused the same way.
 
 `--from` selects an inclusive later range. It requires `--reuse` when the
 selected range does not start at `generate`. Before it creates the run or copies
