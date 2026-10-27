@@ -1635,9 +1635,13 @@ run's use case from `run.json`. Unless neither record has a `use_case` key
 (both predate use cases, and the earlier rule alone applies), the twin run's
 use case must declare the safe run's in its `use-case.yaml` `twin_of`, read
 under the use-cases root of the configuration (`--config`, the shipped one by
-default). A manifest that is missing or declares another or no twin refuses
-the pair, naming both use cases and both targets; `report run --twin-run`
-checks the same. A record from before use cases reads its target id as its
+default, loaded only for such a pair, so two legacy records pair without a
+usable configuration). The declaration is checked as the loader checks it:
+the named use case's manifest must exist and be another use case's, and both
+manifests must name valid, non-empty, different target ids. A manifest that
+is missing, a declaration that fails that check, or one that names another or
+no twin refuses the pair, naming both use cases and both targets; `report run
+--twin-run` checks the same. A record from before use cases reads its target id as its
 use case, so a legacy safe run of `klarna` pairs with a current
 `klarna-unsafe` run.
 

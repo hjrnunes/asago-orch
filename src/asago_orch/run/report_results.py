@@ -47,13 +47,13 @@ from asago_orch.score.evidence import (
     read_json,
     violation_class,
 )
-from asago_orch.twin_pairing.command import read_run_pair
+from asago_orch.twin_pairing.command import UseCaseRoot, read_run_pair
 from asago_orch.twin_pairing.pairs import pair_runs
 from asago_orch.twin_pairing.side import AUTHOR_OUTPUT, EXECUTE_OUTPUT, RUN_FILENAME
 
 
 def build_report_results(
-    run_dir: Path, *, twin_run: Path | None = None, use_case_root: Path | None = None
+    run_dir: Path, *, twin_run: Path | None = None, use_case_root: UseCaseRoot = None
 ) -> dict[str, Any]:
     """Return the results document of the run in *run_dir*.
 
@@ -262,7 +262,7 @@ def _names(value: Any) -> list[str] | None:
     return None
 
 
-def _twin(run_dir: Path, twin_run: Path, use_case_root: Path | None) -> dict[str, Any]:
+def _twin(run_dir: Path, twin_run: Path, use_case_root: UseCaseRoot) -> dict[str, Any]:
     safe_tree, twin_tree = read_run_pair(run_dir, twin_run, use_case_root=use_case_root)
     pairs = {}
     for row in pair_runs(safe_tree, twin_tree):

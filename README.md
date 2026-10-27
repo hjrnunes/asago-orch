@@ -372,7 +372,7 @@ must declare the safe run's use case in its `use-case.yaml` `twin_of`
 (`klarna-unsafe` declares `twin_of: klarna`, and likewise for `airbnb-unsafe`
 and `occiai-unsafe`), read under the use-cases root of `--config`. Two records
 from before use cases (no `use_case` in `run.json`) pair on distinct targets
-alone. It names each run's use case beside its target (a record from before
+alone, and the configuration is not loaded for them. It names each run's use case beside its target (a record from before
 use cases names its target id as both), reads no gold or
 score output, never writes under `runs/`, and reports a package-digest
 mismatch when the two sides did not execute the same authored package. See
@@ -619,8 +619,10 @@ listed under its `target.files`.
 Several use cases may
 share one target and repeat nothing of it. A use case may name another, on a
 different target, in `twin_of`: it is that use case's twin, the only one twin
-pairing pairs it with. The loader and `doctor` refuse a `twin_of` that names
-the use case itself, a missing use case, or one on the same target. `data/targets/shared/` pins the
+pairing pairs it with. The loader, `doctor` and twin pairing check it alike:
+they refuse a `twin_of` that names the use case itself or a missing use case,
+and one where either manifest names no valid target id or both name the same
+target. `data/targets/shared/` pins the
 shared SSSOM, the risk extractions and the shared runtime-contract base. Loss
 analysis and capability profiles remain producer-derived.
 

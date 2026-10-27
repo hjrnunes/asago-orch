@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +12,11 @@ from asago_orch.twin_pairing.errors import PairingError
 from asago_orch.twin_pairing.pairs import pair_runs
 from asago_orch.twin_pairing.side import RunTree, read_run_tree
 from asago_orch.twin_pairing.summary import render_markdown, summarize
+
+# The configured use-cases root, or a function that returns it: pairing asks
+# for it only when a record names a use case, so a pair of records from before
+# use cases needs no configuration.
+UseCaseRoot = Path | Callable[[], Path] | None
 
 
 def _check_targets(safe: RunTree, twin: RunTree) -> None:
@@ -36,28 +41,31 @@ def _describe(flag: str, tree: RunTree) -> str:
     return f"{flag} {tree.run_id} (use case {tree.use_case}, target {tree.target})"
 
 
-def _check_use_cases(safe: RunTree, twin: RunTree, use_case_root: Path | None) -> None:
+def _check_use_cases(safe: RunTree, twin: RunTree, use_case_root: UseCaseRoot) -> None:
     """Require the twin run's use case to declare the safe run's as its twin.
 
     Two records from before use cases keep the earlier rule alone: any two
-    distinct targets pair. Otherwise the manifest of the twin run's use case,
-    under *use_case_root*, must name the safe run's use case in ``twin_of``;
-    a manifest that is missing, unreadable or declares no twin refuses the
-    pair, and so does a missing *use_case_root*.
+    distinct targets pair, and *use_case_root* is never asked for. Otherwise
+    the manifest of the twin run's use case, under *use_case_root*, must name
+    the safe run's use case in ``twin_of``, checked as the loader checks it
+    (``config.declared_twin_of``); a manifest that is missing or invalid, a
+    declaration that is refused or absent, and a missing *use_case_root*
+    refuse the pair.
     """
 
     if safe.legacy and twin.legacy:
         return
+    root = use_case_root() if callable(use_case_root) else use_case_root
     declared: str | None = None
-    if use_case_root is None:
+    if root is None:
         reason = "no use-case root to read its manifest from"
     elif twin.use_case is None:
         reason = "it records no use case"
     else:
         try:
-            declared = declared_twin_of(use_case_root, twin.use_case)
+            declared = declared_twin_of(root, twin.use_case)
         except ConfigError as error:
-            reason = f"its manifest cannot be read: {error}"
+            reason = f"its twin declaration is refused: {error}"
         else:
             reason = (
                 f"its use case declares twin_of: {declared}"
@@ -72,16 +80,16 @@ def _check_use_cases(safe: RunTree, twin: RunTree, use_case_root: Path | None) -
 
 
 def read_run_pair(
-    safe_run: Path, twin_run: Path, *, use_case_root: Path | None = None
+    safe_run: Path, twin_run: Path, *, use_case_root: UseCaseRoot = None
 ) -> tuple[RunTree, RunTree]:
     """Read the two runs of a pairing and check that they can be paired.
 
     The paths and their recorded target ids must differ. Unless both records
     predate use cases, the twin run's use case, read from *use_case_root* (the
-    configured use-cases root), must declare ``twin_of`` the safe run's use
-    case. The caller identifies the reference and twin. Raise
-    :class:`PairingError` otherwise; nothing is paired before these checks
-    pass.
+    configured use-cases root, or a function that returns it, called only
+    then), must declare ``twin_of`` the safe run's use case. The caller
+    identifies the reference and twin. Raise :class:`PairingError` otherwise;
+    nothing is paired before these checks pass.
     """
 
     safe_path, twin_path = Path(safe_run).resolve(), Path(twin_run).resolve()
@@ -110,7 +118,7 @@ def write_twin_pairing(
     twin_run: Path,
     *,
     out_dir: Path,
-    use_case_root: Path | None = None,
+    use_case_root: UseCaseRoot = None,
 ) -> dict[str, Any]:
     """Write ``pairs.jsonl``, ``summary.json`` and ``summary.md`` to ``out_dir``.
 
