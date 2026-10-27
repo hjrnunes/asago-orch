@@ -698,10 +698,11 @@ def command_run(args: argparse.Namespace) -> int:
         args, config, use_case, extra_argv=extra_argv, flags=flags
     )
     notes = (*left_out, *_target_notes(use_case))
-    _check_run_range(args, config, use_case, reuse=reuse_path)
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
+    # After coverage prep, whose stage-name checks win; before the record.
+    _check_run_range(args, config, use_case, reuse=reuse_path)
     run = _new_run(
         config,
         args,
@@ -768,6 +769,7 @@ def _check_run_range(
 ) -> None:
     """Refuse the run's stage range before the run record exists; exit on one.
 
+    The checks run in the runner's order, so each refusal keeps its message.
     The runner checks the same range again, but a refusal there would leave a
     record behind that never finishes.
     """
