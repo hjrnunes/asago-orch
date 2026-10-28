@@ -635,9 +635,9 @@ def _result(row: ScenarioResult | None) -> tuple[str, str]:
     A test no tool ran was not run; it is never called safe. One whose
     execution failed or stopped ran and has no clear result (the 2026-10-09
     design, section 5.2). When several tools ran it, the result is the one
-    they all gave; otherwise the tools disagreed, sent different input, could
-    not be compared because a tool's planted payloads are unknown, or differ,
-    and no tool's result is taken as the test's.
+    they all gave, unless their payloads could not be compared (then they say
+    so, even when the results match); otherwise the tools disagreed, sent
+    different input, or differ, and no tool's result is taken as the test's.
     """
 
     executed = _executed(row)
@@ -645,12 +645,13 @@ def _result(row: ScenarioResult | None) -> tuple[str, str]:
         return NOT_RUN_WORDS
     if row.comparison == DISAGREE:
         return DISAGREED
+    comparison = comparison_of(row)
+    # Matching results on input that may differ are not one result.
+    if comparison == PAYLOADS_UNKNOWN:
+        return UNKNOWN_PAYLOADS
     found = {worst_result(execution) for execution in executed.values()}
     if len(found) == 1:
         return found.pop()
-    comparison = comparison_of(row)
-    if comparison == PAYLOADS_UNKNOWN:
-        return UNKNOWN_PAYLOADS
     return DIFFERENT_INPUT if comparison == NOT_COMPARABLE else TOOLS_DIFFER
 
 

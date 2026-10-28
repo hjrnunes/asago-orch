@@ -391,8 +391,10 @@ the response-injection path. Version 1 covered the user turns only.
   slot, record, mode and text, or an unreadable launcher receipt are
   `unknown`; nothing is guessed. An episode receipt whose launcher record
   says the target planted a seed too is `unknown`, since the episode does
-  not cover it, and so is one beside an unreadable launcher receipt, which
-  may hold such a seed.
+  not cover it, and so is one beside an unreadable launcher receipt, or a
+  `seed` record without `delivery` (written before the field) or with any
+  value but `start`, `command` or null, since each may hold such a seed. An
+  explicit null `delivery` (the tool placed the seed) rules it out.
 
 **Same input across channels.** Identical payload text counts as the same
 input whichever channel delivered it, the seed step or the interceptor at run
@@ -406,8 +408,12 @@ from the outcome, and it counts in its slot only when its selector matched
 there (`selected` true). The payload digest is of the text before any
 transformation, so the entry keeps the transformation: a `json_string`
 placement is other bytes than the seed's verbatim text and reads as
-different input, and an outcome that does not say how it transformed the
-text (a null `transformation`) leaves the slots unknown. Two tools sent
+different input. An emitted outcome that does not say how it transformed the
+text (a null `transformation`) leaves the placed bytes unknown: its digest
+keeps the value it had, but the run is the same input as no other, even an
+episode with an equal digest (`not_comparable`, `<tool>'s planted payloads
+do not say what was placed where (...)`, cause `slots_unknown`), the same as
+an episode read from its receipt alone. Two tools sent
 the same input when their stimulus digests are equal, or when one planted
 through the seed step and its digest is the other's slot digest; between two
 episode receipts the digests themselves are compared, so the delivery
