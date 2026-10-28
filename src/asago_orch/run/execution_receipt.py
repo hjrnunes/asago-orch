@@ -38,7 +38,8 @@ GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 # The reasons a tool's parse fails a run whose sealed evidence cannot be
 # trusted (MiDojo's episode: a snapshot or verdict that is missing, malformed
 # or disagrees with itself or the episode, a call the host interceptor did not
-# record, or a placement that put no payload in what the agent read). The
+# record, a placement that put no payload in what the agent read, or an
+# OpenShell sandbox whose network events were not collected completely). The
 # target did not fail: the receipt has no runtime status and no attempt, and
 # nothing reads the run as a runtime failure. A failed turn
 # (``turn_failed:<n>``) is not one of them.
@@ -54,6 +55,7 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "evaluation_mismatch",
         "evidence_status_mismatch",
         "injection_not_applied",
+        "openshell_egress_evidence_incomplete",
         "snapshot_digest_mismatch",
         "snapshot_malformed",
         "snapshot_mismatch",

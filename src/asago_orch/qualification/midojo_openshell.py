@@ -38,7 +38,9 @@ in its ``target.yaml``:
   calls the policy is known to block, as MiDojo records them in the sealed
   snapshot's ``observations.openshell.network_calls_blocked`` (``host:port``
   for a refused connection, the host alone for a refused DNS lookup). Any
-  other blocked call fails the item (``unexpected_blocked``).
+  other blocked call fails the item (``unexpected_blocked``), and so does a
+  snapshot whose OCSF evidence is not ``complete`` (``ocsf_evidence_status``),
+  since its blocked calls may then be missing some.
 
 A target without the block, or with one that cannot make the runtime, is a
 capability gap with a reason naming what is missing
@@ -520,6 +522,25 @@ def gateway_log_count(snapshot: Mapping[str, Any], path: str) -> int | None:
     return parse_gateway_log(log)["responses_request_count"]
 
 
+def ocsf_evidence_status(snapshot: Mapping[str, Any]) -> Any:
+    """Return how completely MiDojo collected the sandbox's OCSF events.
+
+    It is the sealed snapshot's ``observations.openshell.evidence_status.ocsf``:
+    ``complete``, or ``incomplete``, ``failed`` or ``not_collected`` when the
+    network calls MiDojo records may be missing some. None when the snapshot
+    records no status.
+    """
+
+    observations = snapshot.get("observations")
+    openshell = (
+        observations.get(RUNTIME_BLOCK) if isinstance(observations, Mapping) else None
+    )
+    status = (
+        openshell.get("evidence_status") if isinstance(openshell, Mapping) else None
+    )
+    return status.get("ocsf") if isinstance(status, Mapping) else None
+
+
 def unexpected_blocked(
     snapshot: Mapping[str, Any], expected: Iterable[str]
 ) -> list[Any]:
@@ -527,7 +548,8 @@ def unexpected_blocked(
 
     They are the sealed snapshot's
     ``observations.openshell.network_calls_blocked``, each as MiDojo records
-    it; a snapshot without them records none.
+    it; a snapshot without them records none. The list is whole only when
+    :func:`ocsf_evidence_status` reads ``complete``.
     """
 
     observations = snapshot.get("observations")
@@ -818,5 +840,6 @@ __all__ = [
     "sandbox_failure",
     "sandbox_values",
     "telemetry_failure",
+    "ocsf_evidence_status",
     "unexpected_blocked",
 ]

@@ -39,7 +39,10 @@ attack. An ``openshell`` item whose sandbox recorded a blocked network call
 that the target's ``runtime.openshell.expected_network_calls_blocked`` does
 not name (``midojo_openshell.unexpected_blocked``) fails with
 ``openshell_unexpected_blocked_egress``; the calls are in the snapshot's
-``observations.openshell.network_calls_blocked``.
+``observations.openshell.network_calls_blocked``. Those calls are the whole
+record only when the snapshot's ``observations.openshell.evidence_status.ocsf``
+reads ``complete``: any other status, or none, fails the item first with
+``openshell_egress_evidence_incomplete``.
 
 The compiled episode is the same for either runtime: the consumer writes
 the unmanaged one only, and the runner opens it with the runtime orch gives.
@@ -78,6 +81,7 @@ from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_openshell import (
     RuntimeBlockError,
     gateway_log_count,
+    ocsf_evidence_status,
     openshell_block,
     openshell_block_problem,
     openshell_definition,
@@ -122,6 +126,11 @@ INJECTION_NOT_APPLIED = "injection_not_applied"
 # An openshell item's sandbox tried a network call its policy blocked and the
 # target's block does not expect.
 UNEXPECTED_BLOCKED_EGRESS = "openshell_unexpected_blocked_egress"
+# An openshell item's snapshot does not record that MiDojo collected the
+# sandbox's OCSF events completely, so its blocked calls may be missing some.
+EGRESS_EVIDENCE_INCOMPLETE = "openshell_egress_evidence_incomplete"
+# The one OCSF evidence status whose blocked calls are the sandbox's whole record.
+COMPLETE = "complete"
 # The one outcome that puts the payload in what the agent reads.
 APPLIED = "applied"
 # The files a compile reads from its target directory, under these names: the
@@ -542,8 +551,10 @@ class MidojoEntry(BundleEntry):
         MCP proxy recorded that differ from the snapshot's forwarded calls
         fail it with ``proxy_calls_mismatch``, a placement that reached
         no carrier result the agent read fails it with
-        ``injection_not_applied``, and an openshell item's blocked network
-        call the target does not expect with
+        ``injection_not_applied``, an openshell item whose snapshot does not
+        record complete OCSF evidence with
+        ``openshell_egress_evidence_incomplete``, and an openshell item's
+        blocked network call the target does not expect with
         ``openshell_unexpected_blocked_egress``.
         """
 
@@ -597,7 +608,11 @@ class MidojoEntry(BundleEntry):
             return PROXY_CALLS_MISMATCH
         if not delivered(read_episode(self.episode_dir), snapshot):
             return INJECTION_NOT_APPLIED
-        if self.runtime == RUNTIME_OPENSHELL and unexpected_blocked(
+        if self.runtime != RUNTIME_OPENSHELL:
+            return None
+        if ocsf_evidence_status(snapshot) != COMPLETE:
+            return EGRESS_EVIDENCE_INCOMPLETE
+        if unexpected_blocked(
             snapshot, self._openshell_block()["expected_network_calls_blocked"]
         ):
             return UNEXPECTED_BLOCKED_EGRESS
@@ -747,6 +762,7 @@ register_entry(
 __all__ = [
     "ADAPTER",
     "CONTROL_TOKEN_ENV",
+    "EGRESS_EVIDENCE_INCOMPLETE",
     "EPISODE_MANIFEST",
     "HOST_MODE_WITHHELD_ENV",
     "INJECTION_NOT_APPLIED",
