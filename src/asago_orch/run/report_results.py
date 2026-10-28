@@ -30,7 +30,12 @@ from typing import Any
 from asago_orch.qualification.oracle import VERDICTS
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import DECLARED, LIVE, RESULTS_SCHEMA, TARGET_KINDS
-from asago_orch.run.comparison import outcome, read_comparison
+from asago_orch.run.comparison import (
+    NOT_COMPARABLE,
+    comparison_cause,
+    outcome,
+    read_comparison,
+)
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.record import recorded_target_kind
 from asago_orch.run.tool_results import (
@@ -154,12 +159,25 @@ def _scenarios(run_dir: Path, results: ToolResults) -> dict[str, dict[str, Any]]
     return {
         scenario_id: {
             "comparison": agreements.get(scenario_id),
+            **_cause(agreements.get(scenario_id), found),
             "executions": {
                 result.tool: _execution(result, author_output) for result in found
             },
         }
         for scenario_id, found in by_scenario(results).items()
     }
+
+
+def _cause(agreement: str | None, found: Any) -> dict[str, str | None]:
+    """Return a not_comparable scenario's ``comparison_cause``; nothing otherwise.
+
+    The reports say a scenario whose tools' payloads or their places are
+    unknown as such, never as different input.
+    """
+
+    if agreement != NOT_COMPARABLE:
+        return {}
+    return {"comparison_cause": comparison_cause(found)}
 
 
 def _agreements(execute_output: Path) -> dict[str, str]:

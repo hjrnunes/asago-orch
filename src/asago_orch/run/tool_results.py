@@ -78,7 +78,8 @@ class ToolResult:
     covers the same turns and each payload by its slot alone, whatever the
     channel, and ``seeded`` says the payloads went in through the seed step
     (the digest is then the slot digest); ``slot_reason`` says why an episode's
-    placements have no slot digest.
+    placements have no slot digest, and ``place_reason`` why its digest names
+    no place for its payloads (then it is the same input as no other run's).
     """
 
     tool: str
@@ -96,6 +97,7 @@ class ToolResult:
     slot_digest: str | None = None
     seeded: bool = False
     slot_reason: str | None = None
+    place_reason: str | None = None
 
 
 class ToolResults(tuple[ToolResult, ...]):
@@ -279,6 +281,7 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
         slot_digest=sent.slot_digest,
         seeded=sent.seeded,
         slot_reason=sent.slot_reason,
+        place_reason=sent.place_reason,
     )
 
 

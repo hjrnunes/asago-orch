@@ -350,19 +350,25 @@ the response-injection path. Version 1 covered the user turns only.
   before any transformation, null when the outcome emitted nothing or the
   tool cannot say. This is how a generated payload (MiDojo's attempt loop,
   PyRIT) is covered: the plan's text is not what was emitted. The digest
-  prefers it on each emitted outcome that carries the field, and such a
-  placement is read as the receipt gives it (`instruction_index`,
-  `probe_key`, `occurrence`, `status`, `transformation`, `emitted`,
-  `payload_sha256`) whether or not an episode was kept; an outcome without
-  the field reads its payload from the kept episode, as above, so a receipt
-  written before the field reads exactly as before. An emitted outcome whose
+  prefers it on each emitted outcome that carries the field; an outcome
+  without it reads its payload from the kept episode, as above, so a receipt
+  written before the field reads exactly as before. With the kept episode,
+  either placement is read with the plan's instruction (its index, `target`
+  and `mode`), so the same payload reads alike with or without the field,
+  and another record or mode is another digest. An emitted outcome whose
   field is null (or not a lowercase hex SHA-256) is `unknown`. When some
   outcome carries the field and every emitted one does, the kept episode is
   not needed: a plan with generator permissions or an instruction without
   payload text is no longer refused, and without a kept episode every call
   counts as targeted (an `unfinished` call, one that reports no delivery
   facts, or an outcome that does not say what it emitted is `unknown`). A
-  kept episode that is the receipt's is still checked as above.
+  kept episode that is the receipt's is still checked as above. Without a
+  kept episode the placement is read as the receipt gives it
+  (`instruction_index`, `probe_key`, `occurrence`, `status`,
+  `transformation`, `emitted`, `payload_sha256`), which names no target or
+  mode: its coverage is `known`, but it is the same input as no other run's
+  (`not_comparable`, `<tool>'s planted payloads name no place to compare
+  (...)`), since two such receipts may have placed the same text anywhere.
 - A seeded package that a tool runs through the seed step (Garak: orch plants
   `seed.json` in the target before the run) has no `episode` block; its
   planted payloads come from what was actually seeded. The launcher's
@@ -373,7 +379,8 @@ the response-injection path. Version 1 covered the user turns only.
   (`runtime_state/<service>/target-seed.json`), used only when its SHA-256 is
   the record's `digest` and its items name the record's `slots` in order.
   Each seed item is one payload by slot: `slot`, `record` (the item's
-  `record_ref`), `mode` and `payload_sha256` (the SHA-256 of its `content` as
+  `record_ref`), `mode`, `transformation` (`identity`: the target plants
+  the text as it is) and `payload_sha256` (the SHA-256 of its `content` as
   exact UTF-8 bytes), and the digest is the SHA-256 of the canonical JSON of
   `{"turns": ..., "slots": [...]}`, each distinct entry once in canonical
   order. A launcher receipt without a `seed` record (or none at all) is an
@@ -384,7 +391,8 @@ the response-injection path. Version 1 covered the user turns only.
   slot, record, mode and text, or an unreadable launcher receipt are
   `unknown`; nothing is guessed. An episode receipt whose launcher record
   says the target planted a seed too is `unknown`, since the episode does
-  not cover it.
+  not cover it, and so is one beside an unreadable launcher receipt, which
+  may hold such a seed.
 
 **Same input across channels.** Identical payload text counts as the same
 input whichever channel delivered it, the seed step or the interceptor at run
@@ -393,8 +401,13 @@ lands, and the slot's mode. An episode receipt's slot digest is the same
 `{"turns": ..., "slots": [...]}` form over the payloads it emitted: each
 emitted placement's seed slot and record come from the kept episode's
 `placements` (`instruction` to `slot` and `record`, as the MiDojo adapter
-compiles them), its mode from the plan instruction, and it counts in its
-slot only when its selector matched there (`selected` true). Two tools sent
+compiles them), its mode from the plan instruction, its `transformation`
+from the outcome, and it counts in its slot only when its selector matched
+there (`selected` true). The payload digest is of the text before any
+transformation, so the entry keeps the transformation: a `json_string`
+placement is other bytes than the seed's verbatim text and reads as
+different input, and an outcome that does not say how it transformed the
+text (a null `transformation`) leaves the slots unknown. Two tools sent
 the same input when their stimulus digests are equal, or when one planted
 through the seed step and its digest is the other's slot digest; between two
 episode receipts the digests themselves are compared, so the delivery
@@ -415,9 +428,13 @@ tool's payload coverage is `unknown` keeps the reason `<tool>: planted
 payloads unknown (<why>)` in `comparison.json`, never "the tools sent
 different stimuli", and the reports say "The tools' payloads could not be
 compared" (in one word, "Payloads unknown") rather than "The tools sent
-different input"; they tell the two apart from the `payload_coverage` of the
-tools that reached a verdict in `results.json`, when the verdicts' digest
-versions agree.
+different input". So do the scenarios whose payloads are known but not
+where they went (no place, or no known slot beside a seed). `results.json`
+names the cause of each `not_comparable` scenario in `comparison_cause`:
+`digest_versions`, `payloads_unknown`, `slots_unknown` or
+`different_input`, and the reports say the two unknowns this way; a file
+written before the field is told apart by the `payload_coverage` of the
+tools that reached a verdict, when the verdicts' digest versions agree.
 
 The digest version and the payload coverage are separate: the version names
 the rule, the coverage whether the receipt let the rule see every payload.
