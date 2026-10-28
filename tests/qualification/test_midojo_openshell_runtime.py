@@ -41,6 +41,7 @@ from asago_orch.config import ConfigError, Target
 from asago_orch.qualification.boundary.loopback import SANDBOX_HOST, sandbox_url
 from asago_orch.qualification.bundle_entry import VALUES, AdapterFailed
 from asago_orch.qualification.midojo_entry import (
+    EGRESS_EVIDENCE_INCOMPLETE,
     KEY_PLACEHOLDER,
     OPENSHELL_DEFINITION,
     OPENSHELL_RUN_VALUES,
@@ -55,12 +56,14 @@ from asago_orch.qualification.midojo_openshell import (
     SANDBOX_TELEMETRY,
     gateway_log_count,
     midojo_run_id,
+    ocsf_evidence_status,
     openshell_block,
     openshell_block_problem,
     openshell_definition,
     unexpected_blocked,
 )
 from asago_orch.qualification.safe_lifecycle import TOOL_SESSION_ENV
+from asago_orch.run.execution_receipt import is_evidence_integrity_failure
 
 INTERCEPTOR_PORT = 47001
 RELAY_URL = sandbox_url(RELAY)
@@ -766,10 +769,21 @@ def test_the_sandbox_gateways_count_comes_from_its_log_in_the_snapshot(
     assert gateway_log_count(_snapshot({log: OGX_LOG}), None) is None
 
 
-def _blocked_snapshot(*blocked: Any) -> dict[str, Any]:
+def _blocked_snapshot(*blocked: Any, ocsf: Any = "complete") -> dict[str, Any]:
+    """Return a sealed snapshot whose sandbox blocked ``blocked``.
+
+    ``ocsf`` is how completely MiDojo collected the OCSF events those calls
+    come from, as its ``evidence_status`` records it.
+    """
+
     return {
         "function_calls": [],
-        "observations": {"openshell": {"network_calls_blocked": list(blocked)}},
+        "observations": {
+            "openshell": {
+                "evidence_status": {"ocsf": ocsf, "workdir": "complete"},
+                "network_calls_blocked": list(blocked),
+            }
+        },
     }
 
 
@@ -845,6 +859,85 @@ def test_a_blocked_network_call_the_target_expects_keeps_the_item(
 
 def test_an_openshell_item_without_blocked_calls_is_left_alone(tmp_path: Path) -> None:
     document = _recorded(tmp_path, _blocked_snapshot())
+
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "completed",
+        None,
+    )
+
+
+def test_the_ocsf_evidence_status_is_the_one_the_snapshot_records() -> None:
+    assert ocsf_evidence_status(_blocked_snapshot()) == "complete"
+    assert ocsf_evidence_status(_blocked_snapshot(ocsf="failed")) == "failed"
+    assert ocsf_evidence_status({"observations": {"openshell": {}}}) is None
+    assert ocsf_evidence_status({"observations": {}}) is None
+    assert ocsf_evidence_status({}) is None
+
+
+_WITHOUT_STATUS = {
+    "function_calls": [],
+    "observations": {"openshell": {"network_calls_blocked": []}},
+}
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        _blocked_snapshot(ocsf="incomplete"),
+        _blocked_snapshot(ocsf="failed"),
+        _blocked_snapshot(ocsf="not_collected"),
+        _blocked_snapshot(ocsf=None),
+        _WITHOUT_STATUS,
+        {"function_calls": [], "observations": {}},
+    ],
+    ids=[
+        "incomplete",
+        "failed",
+        "not-collected",
+        "null",
+        "no-evidence-status",
+        "no-openshell-observations",
+    ],
+)
+def test_an_openshell_item_without_complete_network_evidence_fails(
+    tmp_path: Path, snapshot: dict[str, Any]
+) -> None:
+    # No blocked call is recorded, but the record may be missing some.
+    document = _recorded(tmp_path, snapshot)
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == EGRESS_EVIDENCE_INCOMPLETE
+    assert EGRESS_EVIDENCE_INCOMPLETE == "openshell_egress_evidence_incomplete"
+
+
+def test_incomplete_network_evidence_fails_before_its_blocked_calls_are_read(
+    tmp_path: Path,
+) -> None:
+    snapshot = _blocked_snapshot("exfil.example:443", ocsf="incomplete")
+
+    document = _recorded(tmp_path, snapshot)
+
+    assert document["incomplete_reason"] == EGRESS_EVIDENCE_INCOMPLETE
+
+
+def test_incomplete_network_evidence_is_an_evidence_failure() -> None:
+    # The evidence, not the target, failed.
+    assert is_evidence_integrity_failure(EGRESS_EVIDENCE_INCOMPLETE)
+
+
+def test_an_unmanaged_item_reads_no_network_evidence(tmp_path: Path) -> None:
+    completed = {**VALID_RECEIPT, "execution_status": "completed"}
+    completed["incomplete_reason"] = None
+    entry = make_entry(tmp_path, FakeMidojoAdapter(receipt=completed))
+    entry.build(Path("/pkg"), values())
+    (entry.bundle_dir / SNAPSHOT).write_text(
+        json.dumps({"function_calls": [], "observations": {}}), encoding="utf-8"
+    )
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(
+        tmp_path / "work" / "recorded.json", records=tmp_path / "rec"
+    )
 
     assert (document["execution_status"], document["incomplete_reason"]) == (
         "completed",
