@@ -419,8 +419,9 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   is labelled "Results from the current orchestration (preliminary)".
 
 Every run also gets an index at its root, `runs/<run-id>/index.html` with the
-same content in `runs/<run-id>/index.md`, written after the pages (for a run
-that stopped before `generate` too). It names the run (id, use case, target and
+same content in `runs/<run-id>/index.md`, written after the pages on every
+exit of a recorded run: one that completed, failed, stopped before `generate`,
+was interrupted, or was a dry run. It names the run (id, use case, target and
 the target's checkout revision, created at, outcome, the run it reused, and the
 repository, tool and contract-lock pins `run.json` records), lists each
 pipeline stage with its status from `run.json`, its item counts from its
@@ -453,14 +454,17 @@ The first form takes a run id under `--runs-dir` (or a run directory), computes
 `--twin-run` pairs a twin run into it. It also writes the run's index
 (`index.html` and `index.md`) into `--out`, linking the pages beside it and the
 stage reports in the run with paths relative to `--out`, so an old run gets an
-index without its record being touched. The second form takes component output
+index without its record being touched. The index is written even when the
+pages cannot be (a run that stopped before `generate`): the pages and the
+results file then read as missing in it. The second form takes component output
 directories (the generate output is required) and needs no run record, so the
 pages render without results. `report run` reads no gold and no score output,
 and never writes under `runs/`: `--out` must not exist or must be empty, and
 must not be inside `--runs-dir`, the run, the twin run, or a component
 directory. It prints one line per page and a `warning:` line for each problem.
-It exits nonzero, writing nothing, when the analysis cannot be read or `--out`
-is refused, and exits `1` when no page could be written. See
+It exits nonzero, writing nothing, when `--out` or `--twin-run` is refused; it
+exits nonzero, writing no page and no results file (only a run's index), when
+the analysis cannot be read; and it exits `1` when no page could be written. See
 [the orchestration design](docs/orchestration-design.md#run-reports).
 
 ## Stage coverage

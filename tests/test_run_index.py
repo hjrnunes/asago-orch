@@ -379,6 +379,44 @@ def test_an_old_record_reads_its_target_as_the_use_case(tmp_path: Path) -> None:
     assert kit.badge("skip", "not run") in _row(html, "author")
 
 
+def test_both_files_name_a_declared_target_and_its_unobserved_state(
+    tmp_path: Path,
+) -> None:
+    run = old_run(tmp_path)
+    record = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    record["use_case"] = {"id": "declared-case"}
+    record["target"] = {
+        "id": "declared-target",
+        "kind": "declared",
+        "runtime_context": "declared",
+    }
+    record["tools"] = ["garak"]
+    _json(run / "run.json", record)
+
+    html, markdown = _write(run)
+
+    header = re.search(r'<p class="meta">(.*?)</p>', html).group(1)
+    assert "Target state <b>declared, not observed</b>" in header
+    assert "Target <b>declared-target (declared)</b>" in header
+    # The Markdown file says everything the page's header does, once.
+    assert "- **Target:** declared-target (declared)" in markdown
+    assert "- **Target state:** declared, not observed" in markdown
+    assert "<dt>Target state</dt><dd>declared, not observed</dd>" in html
+    for label, value in re.findall(r"<span>([^<]+) <b>([^<]+)</b></span>", header):
+        assert value in markdown, label
+    facts = [line for line in markdown.splitlines() if line.startswith("- **")]
+    labels = [line.split(":**")[0] for line in facts]
+    assert len(labels) == len(set(labels)), labels
+    assert labels.index("- **Target state") == labels.index("- **Target revision") + 1
+
+
+def test_a_live_target_has_no_target_state(tmp_path: Path) -> None:
+    html, markdown = _write(full_run(tmp_path))
+
+    assert "Target state" not in html
+    assert "Target state" not in markdown
+
+
 def test_a_run_without_a_record_still_gets_an_index(tmp_path: Path) -> None:
     run = tmp_path / "bare"
     _text(run / "stages" / "score" / "output" / "score.md")
