@@ -1531,11 +1531,10 @@ def test_a_named_receipt_slot_needs_no_kept_episode(tmp_path: Path) -> None:
     sent = _unkept([_call(outcomes=[_named()])])
 
     assert (sent.payload_coverage, sent.reason, sent.slot_reason) == (KNOWN, None, None)
-    # The slots are the seed's, though the digest itself names no place.
+    # The receipt names where every payload went: the slots are the seed's,
+    # and the digest names the place.
     assert sent.slot_digest == _seeded(tmp_path).digest
-    assert sent.place_reason == (
-        "no kept episode names the slots (the episode given to the runner was not kept)"
-    )
+    assert sent.place_reason is None
 
 
 def test_without_a_kept_episode_an_outcome_without_a_named_slot_has_none() -> None:
@@ -1545,6 +1544,29 @@ def test_without_a_kept_episode_an_outcome_without_a_named_slot_has_none() -> No
     assert sent.slot_reason == (
         "no kept episode names the slots (the episode given to the runner was not kept)"
     )
+    assert sent.place_reason == sent.slot_reason
+
+
+def test_a_named_slot_counts_in_the_digest_beside_an_unnamed_placement(
+    tmp_path: Path,
+) -> None:
+    """With the kept plan, a receipt that names some slots reads the plan for
+    the rest, and the slots it names are part of the digest."""
+
+    second = "planted_item:seed_1"
+    plan = _plan(_instruction(), _instruction(probe=second))
+
+    def sent(name: str, slot: dict[str, Any]) -> Any:
+        outcomes = [_named(slot), _described(instruction_index=1, probe_key=second)]
+        return _sent(tmp_path / name, [_call(outcomes=outcomes)], plan=plan)
+
+    one = sent("a", NAMED)
+    same = sent("b", NAMED)
+    other = sent("c", {**NAMED, "record": "NOTE-2"})
+
+    assert (one.payload_coverage, one.place_reason) == (KNOWN, None)
+    assert one.digest == same.digest
+    assert one.digest != other.digest
 
 
 @pytest.mark.parametrize(
