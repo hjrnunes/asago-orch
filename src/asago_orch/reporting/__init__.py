@@ -10,6 +10,7 @@ from asago_orch.reporting.inputs import ReportInputs, load_backbone
 from asago_orch.reporting.model import Backbone
 from asago_orch.reporting.render import RenderResult, render_reports
 from asago_orch.reporting.results import RunResults, load_results
+from asago_orch.reporting.run_index import write_run_index
 from asago_orch.reporting.score_page import grounding_rows, render_score_page
 
 __all__ = [
@@ -23,4 +24,5 @@ __all__ = [
     "load_results",
     "render_reports",
     "render_score_page",
+    "write_run_index",
 ]

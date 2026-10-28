@@ -1000,6 +1000,27 @@ records of runs without a problem keep their earlier shape. A message reads
 written: ...`. The stage-level counterpart is `warnings` in `stage.json` (the
 `score.html` messages).
 
+The run index (`src/asago_orch/reporting/run_index.py`) is written after the
+pages, as `runs/<run-id>/index.html` and `runs/<run-id>/index.md` with the same
+content, on every exit of a recorded run, apart from the pages: a run that
+completed or failed (after the pages), a dry run, a run interrupted by a
+signal, and a run the runner refused once its `run.json` existed, whether or
+not it reached `generate`. It reads `run.json` (identity, stage statuses, pins) and
+each stage's `report/stage-summary.json` (the stage-summary contract: its
+status, headline and `report`); of every other report it checks only that the
+file exists. The item counts per stage come from each `stage.json` and are
+computed in `asago_orch/run/run_index.py` (`run.status.item_tally`), so the
+reporting module stays free of orch's logic. It links the run's pages
+(`report/summary.html`, `report/engineering.html`, `report/results.json`), the
+generate and author stage reports (and any other stage that wrote a stage
+summary), and the score stage's `score.html`, `score.md` and `score.json`. A
+file the run lacks is named "missing" in plain text and never linked; a stage
+the record marks `not_attempted` or `not_planned`, or does not name, reads
+"not run". Each link is relative to the directory the index is written to. An
+index that cannot be read or written adds `run.json not read: ...`,
+`index.html not written: ...` or `index.md not written: ...` to the run's
+`warnings` and never changes the outcome.
+
 Each page's header, and the provenance's Target block, name the run's use
 case and target as `run.json` names them (a record from before use cases
 names only `target.id`, which reads as both), whatever the results file: a
@@ -1022,13 +1043,18 @@ dirty state as recorded), and the run's warnings.
 
 `asago-orch report run` renders the same pages for a saved run or from
 component outputs, into a new directory. With `--run <id>` (optionally
-`--twin-run`) it computes `results.json` and writes it beside the pages; with
+`--twin-run`) it computes `results.json` and writes it beside the pages, and
+writes the run index into `--out` too, its links relative to `--out` (the pages
+beside it, the stage reports in the run). It writes the index even when the
+analysis cannot be read (a run that stopped before `generate`), names the pages
+and the results file as missing in it, and still exits with the error; with
 `--generate <dir>` (optionally `--author` and `--adapt`) it needs no run
 record and writes no results file. It reads no gold and no score output, and it
 never writes under `runs/`: it refuses an `--out` inside the runs directory, the
 run, the twin run, or a component directory, or one that already holds files.
-Only `asago-orch run` writes `runs/<run-id>/report/`, as part of creating the
-run. The commands print a `warning:` line for each message.
+Only `asago-orch run` writes `runs/<run-id>/report/` and the run's
+`index.html` and `index.md`, as part of creating the run; an old run's index
+comes from `report run` into a directory of its own. The commands print a `warning:` line for each message.
 
 ## Next
 
