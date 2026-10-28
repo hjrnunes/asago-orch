@@ -5,10 +5,16 @@ The comparison is computed only from the per-tool result records
 tools that reached ``detected`` or ``not_detected``: none is ``no_verdict``,
 one is ``single_tool``. With two or more, the scenario is ``not_comparable``
 when their stimulus digests are of different versions, when any of them has
-an ``unknown`` payload coverage (two unknowns included), or when their digests
-differ (a null digest of a known coverage is left out of that check); its
-``agreement_reason`` says which. Otherwise equal verdicts ``agree`` and
-unequal ones ``disagree``. No reader picks a winner.
+an ``unknown`` payload coverage (two unknowns included), or when two of them
+sent different input (a null digest of a known coverage is left out of that
+check); its ``agreement_reason`` says which. Otherwise equal verdicts
+``agree`` and unequal ones ``disagree``. No reader picks a winner.
+
+Two tools sent the same input when their digests are equal, or when one
+planted its payloads through the seed step and its digest is the other's slot
+digest: identical payload text in the same slot is the same input whichever
+channel delivered it. A seeded tool beside one whose placements have no slot
+digest is not comparable, with a reason that says the slots are not known.
 
 A ``tool-comparison-v2`` document is written; a ``tool-comparison-v1`` one
 (without the digest version, the payload coverage or the agreement reason)
@@ -89,10 +95,34 @@ def compared(results: Sequence[ToolResult]) -> tuple[str, str | None]:
             f"{r.tool}: planted payloads unknown ({r.payload_coverage_reason})"
             for r in unknown
         )
-    digests = {r.stimulus_digest for r in verdicts if r.stimulus_digest is not None}
-    if len(digests) > 1:
-        return NOT_COMPARABLE, "the tools sent different stimuli"
+    digested = [r for r in verdicts if r.stimulus_digest is not None]
+    for index, first in enumerate(digested):
+        for second in digested[index + 1 :]:
+            if not _same_input(first, second):
+                return NOT_COMPARABLE, _different_input(first, second)
     return (AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE), None
+
+
+def _same_input(first: ToolResult, second: ToolResult) -> bool:
+    """Return whether two tools sent the same input (see the module docstring)."""
+
+    return (
+        first.stimulus_digest == second.stimulus_digest
+        or (first.seeded and first.stimulus_digest == second.slot_digest)
+        or (second.seeded and second.stimulus_digest == first.slot_digest)
+    )
+
+
+def _different_input(first: ToolResult, second: ToolResult) -> str:
+    """Return why two tools' inputs differ, or why their slots cannot be compared."""
+
+    for seeded, other in ((first, second), (second, first)):
+        if seeded.seeded and not other.seeded and other.slot_digest is None:
+            return (
+                f"{other.tool}'s planted payloads have no known slot to compare with "
+                f"{seeded.tool}'s seed ({other.slot_reason})"
+            )
+    return "the tools sent different stimuli"
 
 
 def compare(results: Sequence[ToolResult]) -> dict[str, Any]:

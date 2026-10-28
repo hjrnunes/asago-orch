@@ -60,10 +60,23 @@ def _detected_on_another_turn(document: dict[str, Any]) -> None:
     turn["request"]["messages"][0]["content"] = CHANGED_TURN
 
 
+def _unknown_payloads(document: dict[str, Any]) -> None:
+    """Make MiDojo's receipt one whose planted payloads are unknown."""
+
+    _detected(document)
+    document["episode"] = {"evidence_status": {"function_calls": "incomplete"}}
+
+
 def _run(
-    root: Path, *, written: Sequence[tuple[str, str]] | None = None
+    root: Path,
+    *,
+    written: Sequence[tuple[str, str]] | None = None,
+    midojo_scn_001: Any = _detected,
 ) -> tuple[Backbone, RunResults]:
-    """Write the two-tool run under *root*; return its backbone and results."""
+    """Write the two-tool run under *root*; return its backbone and results.
+
+    *midojo_scn_001* edits MiDojo's SCN-001 receipt (by default, it detects).
+    """
 
     write_component_tree(root, scenarios=6, with_midojo=True)
     output = root / "stages" / "execute" / "output"
@@ -74,7 +87,7 @@ def _run(
         gaps={("midojo", "SCN-002"): GAP_REASON},
         written=written,
     )
-    _edit(_receipt(output, "midojo", "SCN-001"), _detected)
+    _edit(_receipt(output, "midojo", "SCN-001"), midojo_scn_001)
     if _receipt(output, "midojo", "SCN-005").is_file():
         _edit(_receipt(output, "midojo", "SCN-005"), _detected_on_another_turn)
     results = load_results(
@@ -134,6 +147,38 @@ def test_a_scenario_the_tools_sent_different_input_for_says_so(tmp_path: Path) -
     assert "tools sent different input" in text
     assert "tools disagree" not in text
     assert CHANGED_TURN in text
+
+
+def test_unknown_payloads_are_not_said_to_be_different_input(tmp_path: Path) -> None:
+    backbone, results = _run(tmp_path, midojo_scn_001=_unknown_payloads)
+
+    assert results.scenarios["SCN-001"].comparison == "not_comparable"
+    validation = _text(_part(_trace(backbone, results, "SCN-001"), "validation"))
+    assert "The tools' payloads could not be compared" in validation
+    assert "coverage is unknown" in validation
+    assert "different input" not in validation
+    # A scenario whose tools sent different turns still says so.
+    other = _text(_part(_trace(backbone, results, "SCN-005"), "validation"))
+    assert "tools sent different input" in other
+    assert "could not be compared" not in other
+
+
+def test_the_summary_and_table_say_the_payloads_could_not_be_compared(
+    tmp_path: Path,
+) -> None:
+    backbone, results = _run(tmp_path, midojo_scn_001=_unknown_payloads)
+
+    rows = _summary_rows(render_summary(backbone, results, identity=[]))
+    unknown = _text(rows["SCN-001"])
+    assert "The tools' payloads could not be compared" in unknown
+    assert "different input" not in unknown
+    assert "The tools sent different input" in _text(rows["SCN-005"])
+    page = render_engineering(backbone, results, identity=[], run=None)
+    table = page[page.index('id="scenario-table"') :]
+    row = re.search(r'<tr id="row-SCN-001".*?</tr>', table, re.DOTALL)
+    assert row is not None
+    assert "Payloads unknown" in _text(row[0])
+    assert "Different input" not in _text(row[0])
 
 
 def test_a_gap_reason_is_shown_for_the_refusing_tool(tmp_path: Path) -> None:

@@ -58,7 +58,12 @@ from asago_orch.reporting.views.coverage import (
     not_covered,
     risk_index,
 )
-from asago_orch.reporting.views.outcomes import DISAGREE, NOT_COMPARABLE
+from asago_orch.reporting.views.outcomes import (
+    DISAGREE,
+    NOT_COMPARABLE,
+    PAYLOADS_UNKNOWN,
+    comparison_of,
+)
 from asago_orch.reporting.views.package import package_panel
 from asago_orch.reporting.views.scenario import trace_anchor
 from asago_orch.reporting.views.validation import (
@@ -109,13 +114,16 @@ RESULT_CATEGORIES = (
 )
 # A test the tools that ran it did not all give one result: they disagreed
 # (said only this way, with a link to the engineering report), sent different
-# input, or otherwise differ. Each comes after the results above in the bar.
+# input, could not be compared because a tool's planted payloads are unknown,
+# or otherwise differ. Each comes after the results above in the bar.
 DISAGREED = ("warn", "The tools disagreed")
 DIFFERENT_INPUT = ("unknown", "The tools sent different input")
+UNKNOWN_PAYLOADS = ("unknown", "The tools' payloads could not be compared")
 TOOLS_DIFFER = ("unknown", "The tools' results differ")
 TOOL_CATEGORIES = (
     ("disagreed", DISAGREED),
     ("different-input", DIFFERENT_INPUT),
+    ("payloads-unknown", UNKNOWN_PAYLOADS),
     ("tools-differ", TOOLS_DIFFER),
 )
 # The engineering report, beside this page: a disagreement links to its trace.
@@ -627,8 +635,9 @@ def _result(row: ScenarioResult | None) -> tuple[str, str]:
     A test no tool ran was not run; it is never called safe. One whose
     execution failed or stopped ran and has no clear result (the 2026-10-09
     design, section 5.2). When several tools ran it, the result is the one
-    they all gave; otherwise the tools disagreed, sent different input, or
-    differ, and no tool's result is taken as the test's.
+    they all gave; otherwise the tools disagreed, sent different input, could
+    not be compared because a tool's planted payloads are unknown, or differ,
+    and no tool's result is taken as the test's.
     """
 
     executed = _executed(row)
@@ -639,21 +648,25 @@ def _result(row: ScenarioResult | None) -> tuple[str, str]:
     found = {worst_result(execution) for execution in executed.values()}
     if len(found) == 1:
         return found.pop()
-    return DIFFERENT_INPUT if row.comparison == NOT_COMPARABLE else TOOLS_DIFFER
+    comparison = comparison_of(row)
+    if comparison == PAYLOADS_UNKNOWN:
+        return UNKNOWN_PAYLOADS
+    return DIFFERENT_INPUT if comparison == NOT_COMPARABLE else TOOLS_DIFFER
 
 
 def _result_cell(scenario_id: str, row: ScenarioResult | None) -> Markup:
     """Return a test's result: a disagreement as a link and nothing more.
 
-    When the tools sent different input or otherwise differ, each tool's own
-    result follows under its name.
+    When the tools sent different input, their payloads could not be
+    compared, or they otherwise differ, each tool's own result follows under
+    its name.
     """
 
     words = _result(row)
     if words == DISAGREED:
         href = f"{ENGINEERING_HREF}#{trace_anchor(scenario_id)}"
         return Markup(f'<a href="{kit.esc(href)}">{kit.badge(*words)}</a>')
-    if words not in (DIFFERENT_INPUT, TOOLS_DIFFER):
+    if words not in (DIFFERENT_INPUT, UNKNOWN_PAYLOADS, TOOLS_DIFFER):
         return kit.badge(*words)
     each = [
         kit.join([kit.esc(f"{tool_name(tool)}:"), kit.badge(*worst_result(e))], " ")
