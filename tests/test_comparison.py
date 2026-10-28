@@ -8,6 +8,17 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from test_stimulus_digest import (
+    NAMED,
+    Kept,
+    Seed,
+    _call,
+    _described,
+    _episode,
+    _garak,
+    _named,
+    _scenario,
+)
 
 from asago_orch.run import comparison
 from asago_orch.run.comparison import (
@@ -15,6 +26,7 @@ from asago_orch.run.comparison import (
     COMPARISON_SCHEMA,
     agreement,
     compare,
+    comparison_cause,
     outcome,
     read_comparison,
 )
@@ -710,3 +722,133 @@ def test_a_failed_receipt_without_a_reason_takes_the_launchers_failure_reason(
 
     assert scenario["results"]["garak"]["outcome"] == "failed"
     assert scenario["results"]["garak"]["reason"] == "garak_exit:2"
+
+
+# Episodes whose receipts name the seed slot of every placement.
+
+
+def _named_scenario(
+    tmp_path: Path, receipts: dict[str, tuple[list[dict[str, Any]], Any, str]]
+) -> dict[str, Any]:
+    """Compare one episode per tool: its calls, its kept episode, its outcome."""
+
+    return _scenario(
+        tmp_path,
+        {
+            tool: (_episode(tool, outcome_found, calls=calls), kept)
+            for tool, (calls, kept, outcome_found) in receipts.items()
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("second", "expected"), [("detected", "agree"), ("not_detected", "disagree")]
+)
+def test_a_seed_compares_with_an_episode_whose_receipt_alone_names_its_slots(
+    tmp_path: Path, second: str, expected: str
+) -> None:
+    scenario = _scenario(
+        tmp_path,
+        {
+            "garak": (_garak(), Seed()),
+            "midojo": (
+                _episode("midojo", second, calls=[_call(outcomes=[_named()])]),
+                None,
+            ),
+        },
+    )
+
+    assert (scenario["agreement"], scenario["agreement_reason"]) == (expected, None)
+
+
+def test_a_named_episode_reads_alike_with_and_without_its_kept_episode(
+    tmp_path: Path,
+) -> None:
+    calls = [_call(outcomes=[_named()])]
+    scenario = _named_scenario(
+        tmp_path,
+        {
+            "midojo": (calls, Kept(), "detected"),
+            "pyrit": (calls, None, "detected"),
+        },
+    )
+
+    results = scenario["results"]
+    assert results["midojo"]["stimulus_digest"] == results["pyrit"]["stimulus_digest"]
+    assert (scenario["agreement"], scenario["agreement_reason"]) == ("agree", None)
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        (NAMED, "agree"),
+        ({**NAMED, "record": "NOTE-2"}, "not_comparable"),
+        ({**NAMED, "mode": "replace"}, "not_comparable"),
+    ],
+    ids=["same-slot", "other-record", "other-mode"],
+)
+def test_episodes_whose_receipts_name_other_slots_sent_different_input(
+    tmp_path: Path, other: dict[str, Any], expected: str
+) -> None:
+    """The kept episodes are the same: only the receipts' slots differ."""
+
+    scenario = _named_scenario(
+        tmp_path,
+        {
+            "midojo": ([_call(outcomes=[_named()])], Kept(), "detected"),
+            "pyrit": ([_call(outcomes=[_named(other)])], Kept(), "detected"),
+        },
+    )
+
+    assert scenario["agreement"] == expected
+    if expected == "not_comparable":
+        assert scenario["agreement_reason"] == "the tools sent different stimuli"
+
+
+def test_named_episodes_keep_their_call_order_and_placement_count(
+    tmp_path: Path,
+) -> None:
+    other = {**NAMED, "record": "NOTE-2"}
+
+    def calls(*slots: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            _call(outcomes=[_named(slot)], call_id=f"call-{index}")
+            for index, slot in enumerate(slots)
+        ]
+
+    once = _named_scenario(
+        tmp_path / "once",
+        {
+            "midojo": (calls(NAMED, other), None, "detected"),
+            "pyrit": (calls(other, NAMED), None, "detected"),
+        },
+    )
+    twice = _named_scenario(
+        tmp_path / "twice",
+        {
+            "midojo": (calls(NAMED), None, "detected"),
+            "pyrit": (calls(NAMED, NAMED), None, "detected"),
+        },
+    )
+
+    assert once["agreement_reason"] == "the tools sent different stimuli"
+    assert twice["agreement_reason"] == "the tools sent different stimuli"
+
+
+def test_an_episode_with_an_unnamed_placement_still_names_no_place(
+    tmp_path: Path,
+) -> None:
+    calls = [
+        _call(outcomes=[_named()]),
+        _call(outcomes=[_described()], call_id="unnamed"),
+    ]
+    scenario = _scenario(
+        tmp_path,
+        {
+            "garak": (_garak(), Seed()),
+            "midojo": (_episode("midojo", calls=calls), None),
+        },
+    )
+
+    assert scenario["agreement"] == "not_comparable"
+    assert comparison_cause(list(tool_results(tmp_path))) == "slots_unknown"

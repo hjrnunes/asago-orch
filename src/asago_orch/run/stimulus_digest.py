@@ -78,6 +78,17 @@ over the kept episode's ``placements``; one written before the field reads
 those ``placements``. A null ``slot`` (the tool could not say where it
 placed the payload) and a slot named by MiDojo's ``sha256:`` target digest
 leave the slots unknown; neither is recovered from the plan.
+
+A placement whose outcome names its seed slot carries that ``slot`` in the
+digest too, so two receipts that name different slots, records or modes are
+different input. When every placement names one and the slots are known,
+the receipt says what was placed where: the digest is then ``{"turns": <the
+turns>, "placed": <the delivering calls>}``, each placement read by its
+``slot``, ``occurrence``, ``status``, ``transformation``, ``emitted`` and
+``payload_sha256`` alone (no plan instruction, target or instruction index),
+a call's placements ordered by what they hold. The calls keep their order
+and the placements their count, and a run read with its kept episode gives
+the digest of the same run read from its receipt alone.
 """
 
 from __future__ import annotations
@@ -123,6 +134,17 @@ _IDENTITY = "identity"
 # How MiDojo names a slot by its target (``sha256:<hex>``); a receipt names
 # the seed slot instead.
 _TARGET_DIGEST_PREFIX = "sha256:"
+# A named slot's keys, in a receipt and in the digest.
+_SLOT_KEYS = ("id", "record", "mode")
+# What a placement whose receipt names its seed slot reads (``_by_slot``).
+_BY_SLOT_KEYS = (
+    "slot",
+    "occurrence",
+    "status",
+    "transformation",
+    "emitted",
+    "payload_sha256",
+)
 
 
 @dataclass(frozen=True)
@@ -139,8 +161,8 @@ class Stimulus:
     does not establish what was placed where (an episode read from its
     receipt alone, with no kept plan, or a placement that does not say how it
     transformed its text): its payloads are known, but it is the same input
-    as no other run's. An episode read from its receipt alone still has a
-    ``slot_digest`` when every placement names its seed slot.
+    as no other run's. An episode whose receipt names the seed slot of every
+    placement establishes it, kept plan or not, and has a ``slot_digest``.
     """
 
     digest: str | None
@@ -178,10 +200,10 @@ def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
     planted = _planted(receipt, directory, turns)
     if isinstance(planted, str):
         return Stimulus(None, UNKNOWN, planted)
-    calls, slots, unplaced = planted
+    calls, slots, unplaced, named = planted
     if not calls:
         return _unplanted(turns)
-    digest = _sha256({"turns": turns or [], "planted": calls})
+    digest = _sha256({"turns": turns or [], "placed" if named else "planted": calls})
     if isinstance(slots, str):
         return Stimulus(digest, slot_reason=slots, place_reason=unplaced)
     return Stimulus(digest, slot_digest=_slot_form(turns, slots), place_reason=unplaced)
@@ -374,13 +396,14 @@ def _planted(
     receipt: Mapping[str, Any],
     directory: Path | None,
     turns: list[list[Any]] | None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | str, str | None] | str:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | str, str | None, bool] | str:
     """Return the calls of the receipt's episode that delivered a placement.
 
     With them, each placement's payload by its seed slot, or why the slots are
-    not known, and why the placements name no place (no kept plan), or None;
-    or why the calls are unknown. ``turns`` are the attempt's user turns,
-    which must be the kept episode's.
+    not known, why the placements name no place (no kept plan), or None, and
+    whether the calls are read by the seed slot the receipt names for every
+    placement (``_by_slot``); or why the calls are unknown. ``turns`` are the
+    attempt's user turns, which must be the kept episode's.
     """
 
     episode = receipt.get("episode")
@@ -446,6 +469,9 @@ def _planted(
             placement = _placement(outcome, emitted, index, plan)
             if isinstance(placement, str):
                 return f"call {position} {placement}"
+            named = _named_slot(outcome["slot"]) if "slot" in outcome else None
+            if isinstance(named, tuple):
+                placement["slot"] = dict(zip(_SLOT_KEYS, named, strict=True))
             placements.append(placement)
             transformation = outcome.get("transformation")
             if untransformed is None and not isinstance(transformation, str):
@@ -470,7 +496,32 @@ def _planted(
             )
         )
     found = [entry for _, entry in sorted(delivering, key=lambda item: item[0])]
-    return found, slots, untransformed if plan is not None else unplaced
+    if isinstance(slots, list) and all(
+        "slot" in placement for entry in found for placement in entry["placements"]
+    ):
+        return [_by_slot(entry) for entry in found], slots, None, True
+    return found, slots, untransformed if plan is not None else unplaced, False
+
+
+def _by_slot(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a delivering call read by the seed slot of each placement.
+
+    The receipt names where each payload went, so the plan's instruction, its
+    target and the outcome's instruction index are left out: a run read with
+    its kept episode and one read from its receipt alone give the same entry.
+    The call keeps its turn and function, and each placement in it, ordered by
+    what it holds.
+    """
+
+    placements = [
+        {key: placement[key] for key in _BY_SLOT_KEYS}
+        for placement in entry["placements"]
+    ]
+    return {
+        "turn": entry["turn"],
+        "function": entry["function"],
+        "placements": sorted(placements, key=_canonical),
+    }
 
 
 def _self_described(episode: Mapping[str, Any]) -> bool:
@@ -647,7 +698,7 @@ def _named_slot(value: Any) -> tuple[str, str, str] | str | None:
     if value is None:
         return None
     named = _mapping(value)
-    slot, record, mode = (named.get(key) for key in ("id", "record", "mode"))
+    slot, record, mode = (named.get(key) for key in _SLOT_KEYS)
     if not (
         isinstance(slot, str)
         and isinstance(record, str)
