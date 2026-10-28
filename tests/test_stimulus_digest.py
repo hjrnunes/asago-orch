@@ -241,7 +241,7 @@ def test_an_old_receipt_read_through_the_results_keeps_its_digest(
     (result,) = tool_results(tmp_path)
 
     assert result.stimulus_digest == TURNS_ONLY
-    assert (result.stimulus_digest_version, result.payload_coverage) == (2, KNOWN)
+    assert (result.stimulus_digest_version, result.payload_coverage) == (3, KNOWN)
 
 
 def test_an_episode_that_emitted_nothing_keeps_the_turns_only_digest(
@@ -734,7 +734,7 @@ def test_mixed_digest_versions_are_not_comparable() -> None:
 
     assert compared(results) == (
         "not_comparable",
-        "stimulus digest versions differ (garak v1, midojo v2)",
+        "stimulus digest versions differ (garak v1, midojo v3)",
     )
     assert compared([_verdict("garak"), _verdict("midojo")]) == ("agree", None)
     # The document that records them is still a valid comparison.
