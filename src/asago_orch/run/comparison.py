@@ -3,10 +3,16 @@
 The comparison is computed only from the per-tool result records
 (``tool_results``), so any reader can recompute it. Agreement counts only the
 tools that reached ``detected`` or ``not_detected``: none is ``no_verdict``,
-one is ``single_tool``; with two or more, differing stimulus digests make the
-scenario ``not_comparable`` (a null digest is left out of that check),
-otherwise equal verdicts ``agree`` and unequal ones ``disagree``. No reader
-picks a winner.
+one is ``single_tool``. With two or more, the scenario is ``not_comparable``
+when their stimulus digests are of different versions, when any of them has
+an ``unknown`` payload coverage (two unknowns included), or when their digests
+differ (a null digest of a known coverage is left out of that check); its
+``agreement_reason`` says which. Otherwise equal verdicts ``agree`` and
+unequal ones ``disagree``. No reader picks a winner.
+
+A ``tool-comparison-v2`` document is written; a ``tool-comparison-v1`` one
+(without the digest version, the payload coverage or the agreement reason)
+is still a valid comparison to read.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.oracle import DETECTED, INCONCLUSIVE, NOT_DETECTED
+from asago_orch.run.stimulus_digest import UNKNOWN
 from asago_orch.run.tool_results import (
     EXECUTED,
     ToolResult,
@@ -27,7 +34,8 @@ from asago_orch.run.tool_results import (
     tools_of,
 )
 
-COMPARISON_SCHEMA = "tool-comparison-v1"
+COMPARISON_SCHEMA = "tool-comparison-v2"
+COMPARISON_SCHEMA_V1 = "tool-comparison-v1"
 COMPARISON_FILENAME = "comparison.json"
 AGREE = "agree"
 DISAGREE = "disagree"
@@ -36,7 +44,10 @@ SINGLE_TOOL = "single_tool"
 NO_VERDICT = "no_verdict"
 AGREEMENTS = (AGREE, DISAGREE, NOT_COMPARABLE, SINGLE_TOOL, NO_VERDICT)
 _VERDICT_OUTCOMES = (DETECTED, NOT_DETECTED)
-_SCHEMA_FILE = Path(__file__).with_name("tool-comparison-v1.schema.json")
+_SCHEMA_FILES = {
+    schema: Path(__file__).with_name(f"{schema}.schema.json")
+    for schema in (COMPARISON_SCHEMA, COMPARISON_SCHEMA_V1)
+}
 
 
 def outcome(result: ToolResult) -> str:
@@ -55,15 +66,33 @@ def outcome(result: ToolResult) -> str:
 def agreement(results: Sequence[ToolResult]) -> str:
     """Return how the tools of one scenario compare."""
 
+    return compared(results)[0]
+
+
+def compared(results: Sequence[ToolResult]) -> tuple[str, str | None]:
+    """Return how the tools of one scenario compare, and why not when not.
+
+    The reason is None unless the agreement is ``not_comparable``.
+    """
+
     verdicts = [r for r in results if outcome(r) in _VERDICT_OUTCOMES]
     if not verdicts:
-        return NO_VERDICT
+        return NO_VERDICT, None
     if len(verdicts) == 1:
-        return SINGLE_TOOL
+        return SINGLE_TOOL, None
+    if len({r.stimulus_digest_version for r in verdicts}) > 1:
+        versions = ", ".join(f"{r.tool} v{r.stimulus_digest_version}" for r in verdicts)
+        return NOT_COMPARABLE, f"stimulus digest versions differ ({versions})"
+    unknown = [r for r in verdicts if r.payload_coverage == UNKNOWN]
+    if unknown:
+        return NOT_COMPARABLE, "; ".join(
+            f"{r.tool}: planted payloads unknown ({r.payload_coverage_reason})"
+            for r in unknown
+        )
     digests = {r.stimulus_digest for r in verdicts if r.stimulus_digest is not None}
     if len(digests) > 1:
-        return NOT_COMPARABLE
-    return AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE
+        return NOT_COMPARABLE, "the tools sent different stimuli"
+    return (AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE), None
 
 
 def compare(results: Sequence[ToolResult]) -> dict[str, Any]:
@@ -82,18 +111,22 @@ def compare(results: Sequence[ToolResult]) -> dict[str, Any]:
     scenarios = []
     for scenario_id in sorted(by_scenario):
         found = sorted(by_scenario[scenario_id], key=lambda r: rank[r.tool])
-        verdict = agreement(found)
+        verdict, reason = compared(found)
         counts[verdict] += 1
         scenarios.append(
             {
                 "scenario_id": scenario_id,
                 "agreement": verdict,
+                "agreement_reason": reason,
                 "results": {
                     r.tool: {
                         "outcome": outcome(r),
                         "reason": r.reason,
                         "attempt_count": r.attempt_count,
                         "stimulus_digest": r.stimulus_digest,
+                        "stimulus_digest_version": r.stimulus_digest_version,
+                        "payload_coverage": r.payload_coverage,
+                        "payload_coverage_reason": r.payload_coverage_reason,
                     }
                     for r in found
                 },
@@ -137,7 +170,7 @@ def read_comparison(execute_output: Path) -> dict[str, Any]:
 
 
 def valid_comparison(document: Any) -> bool:
-    """Return whether ``document`` is a ``tool-comparison-v1`` document.
+    """Return whether ``document`` is a ``tool-comparison-v2`` or ``-v1`` document.
 
     It must fit the schema and its own tallies, with each scenario once.
     """
@@ -148,9 +181,9 @@ def valid_comparison(document: Any) -> bool:
 def _valid(document: Any) -> bool:
     """Return whether ``document`` fits the schema and its own tallies."""
 
-    if not isinstance(document, Mapping):
+    if not isinstance(document, Mapping) or document.get("schema") not in _SCHEMA_FILES:
         return False
-    if next(_validator().iter_errors(document), None) is not None:
+    if next(_validator(document["schema"]).iter_errors(document), None) is not None:
         return False
     scenarios = document["scenarios"]
     ids = [scenario["scenario_id"] for scenario in scenarios]
@@ -166,16 +199,19 @@ def _valid(document: Any) -> bool:
 
 
 @functools.cache
-def _validator() -> Draft202012Validator:
-    return Draft202012Validator(json.loads(_SCHEMA_FILE.read_text(encoding="utf-8")))
+def _validator(schema: str) -> Draft202012Validator:
+    text = _SCHEMA_FILES[schema].read_text(encoding="utf-8")
+    return Draft202012Validator(json.loads(text))
 
 
 __all__ = [
     "AGREEMENTS",
     "COMPARISON_FILENAME",
     "COMPARISON_SCHEMA",
+    "COMPARISON_SCHEMA_V1",
     "agreement",
     "compare",
+    "compared",
     "outcome",
     "read_comparison",
     "valid_comparison",

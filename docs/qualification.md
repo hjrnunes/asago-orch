@@ -246,8 +246,10 @@ count in `counts` is the sum of the tools' own. The v1 summary (one tool, no
 `tools` or `counts_by_tool`, `counts.packages` counting items) still reads.
 An interrupted stage writes neither the summary nor the comparison.
 
-**The comparison** (`comparison.json`, schema `tool-comparison-v1`,
-`src/asago_orch/run/tool-comparison-v1.schema.json`) is derived only from the
+**The comparison** (`comparison.json`, schema `tool-comparison-v2`,
+`src/asago_orch/run/tool-comparison-v2.schema.json`; a `tool-comparison-v1`
+document, without the digest version, the payload coverage and the agreement
+reason, is still a valid comparison to read) is derived only from the
 per-tool result records (`run/tool_results.py`), checked against the schema
 before it is written, and so recomputable by any reader. A reader of the execute
 output (score, the run reports, the beyond-gold report) recomputes it from the
@@ -255,13 +257,16 @@ records rather than reading the stored file, so a recorded run's comparison
 follows the rule below although its `comparison.json` was written under an
 older one; reading never rewrites the run. Per scenario it has each tool's `outcome` (`detected`,
 `not_detected`, `inconclusive`, `capability_gap`, `failed` or `not_executed`)
-with its `reason`, `attempt_count` and `stimulus_digest`, and one `agreement`:
+with its `reason`, `attempt_count`, `stimulus_digest`, `stimulus_digest_version`,
+`payload_coverage` (`known` or `unknown`) and `payload_coverage_reason`, and
+one `agreement` with its `agreement_reason` (why the tools are not comparable;
+null for any other agreement):
 
 | Agreement | Meaning |
 | --- | --- |
 | `agree` | Two or more tools reached a verdict (`detected` or `not_detected`), the same one |
 | `disagree` | Two or more reached a verdict, and the verdicts differ |
-| `not_comparable` | Two or more reached a verdict but sent different user turns (their digests differ; a null digest is left out) |
+| `not_comparable` | Two or more reached a verdict, but their stimulus digests are of different versions, one of them has an `unknown` payload coverage (two unknowns included), or they sent different stimuli (their digests differ; a null digest of a known coverage is left out) |
 | `single_tool` | Exactly one tool reached a verdict; the others' reasons say why (a capability gap, a failure, `model_request_cap`) |
 | `no_verdict` | No tool reached a verdict |
 
@@ -285,6 +290,67 @@ verdict and no violation class; twin pairing likewise restores no detector
 verdict, judge verdict or violation class from it, and its model attempt
 reads `failed`. A completed run reads as it always has. `counts` tallies the
 scenarios per agreement. No reader picks a winner when tools disagree.
+
+**The stimulus digest** (`run/stimulus_digest.py`, version 2) identifies what
+a tool sent: the first attempt's user turns (each turn's user-role request
+`content`, in order) and every planted payload it emitted in a tool result on
+the response-injection path. Version 1 covered the user turns only.
+
+- With nothing planted, the digest is the SHA-256 of the turns' canonical
+  JSON, the bytes version 1 gave. That holds for a receipt with no `episode`
+  block (Garak's native run, any tool that plants nothing, the frozen
+  runtime), and for an episode receipt whose complete capture shows no
+  emitted payload. With a payload emitted, it is the SHA-256 of the canonical
+  JSON of `{"turns": ..., "planted": [...]}`, which no turns-only value can
+  equal.
+- A placement is an injection outcome of the receipt's `episode.call_injections`
+  whose `emitted` names a part of the returned result. `selected` does not
+  decide it: a `fallback` emits with `selected` false, and an `applied`
+  placement a later one overwrote emits nothing. `planted` lists the
+  delivering calls (the calls with a placement), each as its `turn` (from the
+  attempt's tool call), its `function` and its `placements`. A placement
+  records the instruction's index in the episode's plan, its `target` and
+  `mode`, the outcome's `occurrence`, `status`, `transformation` and
+  `emitted`, and the SHA-256 of the instruction's payload as its exact UTF-8
+  bytes (no normalisation). The calls are listed by turn, then call order
+  within the attempt, and a call's placements by plan index. So two
+  placements in one call never read as one in each of two calls, delivery
+  order counts, and duplicates stay; call ids and the calls that placed
+  nothing are left out, so another run's ids or an extra call that placed
+  nothing change nothing.
+- The receipt names where a payload went but not which payload. The payload
+  is read from the episode orch gave the runner, kept in
+  `generation_capture/bundle/episode/`, and only when that directory's digest
+  (the MiDojo adapter's: the SHA-256 of each file's SHA-256 by relative path,
+  `__pycache__` left out) is the receipt's `bundle_digest`. An outcome's
+  `instruction_index` counts the plan's `tool_output` instructions only; it
+  maps to the plan as MiDojo's `delivery_facts` maps it (same probe key, and a
+  target tool that is the call's or none). A `user_prompt` instruction is
+  placed in a turn, which the turns cover.
+- When an episode receipt cannot establish exactly what was emitted, the
+  payload coverage is `unknown` with a reason, the digest is null, and the
+  scenario is `not_comparable`; missing evidence is never read as nothing
+  planted. The episode is checked whether or not the attempt sent a turn.
+  That is the case for a turn or function-call capture that is not
+  `complete` in the episode's `evidence_status` (a source it does not name
+  counts as complete, as MiDojo reads it; no `evidence_status` at all is
+  unknown); a kept episode that is missing or is not the receipt's; an
+  attempt whose user turns are not the kept episode's `episode.turns`; a plan
+  with generator permissions (payloads generated at run time) or an
+  instruction in another channel; no attempt; `call_injections` that are null
+  or do not match the
+  attempt's tool calls; for a call to a tool an instruction targets, a call
+  that is `unfinished`, reports no delivery facts (null, as a blocked call
+  does, which the receipt does not mark), has no fact for the instruction,
+  names it with another probe key, or does not say what it emitted; and an
+  emitted outcome whose plan instruction or payload cannot be resolved.
+
+The digest version and the payload coverage are separate: the version names
+the rule, the coverage whether the receipt let the rule see every payload.
+Every result orch reads today is version 2; a comparison of results of
+different versions is `not_comparable`, and its document is still valid (the
+schema accepts any version from 1). A `results.json` row written before
+the version reads with neither field.
 The `evaluate` stage carries the same comparison, computed by the same code
 over the evaluated packages that have execute items (the packages
 `comparison.json` covers), in `evaluate.json` (`docs/scoring.md`, "The

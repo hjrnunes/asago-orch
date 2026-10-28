@@ -65,11 +65,14 @@ class ExecutionResult:
     ``not_executed``; *outcome* is the comparison's word for it (``detected``,
     ``not_detected``, ``inconclusive`` or the status). *verdict* is the first
     attempt's, None when there is none, and *reason* is why the tool did not
-    run or why its capture is incomplete. *stimulus_digest* identifies the user
-    turns the tool sent. The remaining fields are those of an executed
-    package and are None otherwise: *watched_operations* are the operations
-    the launcher route watched (not what the assistant did) and
-    *attempted_operations* the watched ones the assistant called, each None
+    run or why its capture is incomplete. *stimulus_digest* identifies what
+    the tool sent, by the rule of *stimulus_digest_version*, and
+    *payload_coverage* says whether the planted payloads it covers are
+    ``known`` or ``unknown``; a file written before them has neither (None),
+    and its digest covers the user turns only. The remaining fields are
+    those of an executed package and are None otherwise: *watched_operations*
+    are the operations the launcher route watched (not what the assistant
+    did) and *attempted_operations* the watched ones the assistant called, each None
     when the run recorded none. *attempts* holds what every attempt showed
     when the package ran more than once, and is empty when it ran once (or
     when the file predates the list).
@@ -81,6 +84,8 @@ class ExecutionResult:
     reason: str | None
     attempt_count: int
     stimulus_digest: str | None = None
+    stimulus_digest_version: int | None = None
+    payload_coverage: str | None = None
     execution_status: str | None = None
     violation_class: str | None = None
     judge_verdict: str | None = None
@@ -342,6 +347,8 @@ def _execution(row: Mapping[str, Any]) -> ExecutionResult:
         verdict=_text(row.get("verdict"), "verdict"),
         reason=_text(row.get("reason"), "reason"),
         stimulus_digest=_text(row.get("stimulus_digest"), "stimulus_digest"),
+        stimulus_digest_version=_version(row.get("stimulus_digest_version")),
+        payload_coverage=_text(row.get("payload_coverage"), "payload_coverage"),
         receipt_sha256=_text(row.get("receipt_sha256"), "receipt_sha256"),
         **_measurements(row),
     )
@@ -424,6 +431,12 @@ def _list(value: Any, label: str) -> list[Any]:
 def _text(value: Any, label: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise ValueError(f"{label} is not text")
+    return value
+
+
+def _version(value: Any) -> int | None:
+    if value is not None and type(value) is not int:
+        raise ValueError("stimulus_digest_version is not an integer")
     return value
 
 

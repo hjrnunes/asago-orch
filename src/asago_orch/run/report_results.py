@@ -189,6 +189,8 @@ def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
         "reason": result.reason,
         "attempt_count": result.attempt_count,
         "stimulus_digest": result.stimulus_digest,
+        "stimulus_digest_version": result.stimulus_digest_version,
+        "payload_coverage": result.payload_coverage,
         "execution_status": None,
         "violation_class": None,
         "judge_verdict": None,

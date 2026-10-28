@@ -481,9 +481,11 @@ under `executions`, keyed by tool id, and the scenario's tool comparison under
 
 `comparison` counts only the tools whose verdict is `detected` or
 `not_detected`: none is `no_verdict`, one is `single_tool`; with two or more,
-tools that sent different user turns (their stimulus digests differ, a null
-digest left out) are `not_comparable`, otherwise equal verdicts `agree` and
-unequal ones `disagree`. There is no top-level verdict when several tools ran:
+tools whose stimulus digests are of different versions, whose planted payloads
+are unknown, or that sent different stimuli (their digests, over the user turns
+and the planted payloads emitted, differ; a null digest of a known coverage
+left out) are `not_comparable` (`docs/qualification.md`, "The stimulus
+digest"), otherwise equal verdicts `agree` and unequal ones `disagree`. There is no top-level verdict when several tools ran:
 score reports a disagreement and does not resolve it.
 `executor_state_change` is always `not_observed`. Packages that match no case
 appear in `unmatched_packages` with the same `executions` and `comparison`:
@@ -728,7 +730,7 @@ against it before writing, and `load_evaluation` checks it again on reading.
 | `schema`, `target` | Identity. |
 | `inputs` | The read stages' output tree digests, the selected scenarios, `oracle_checks`, and `judge` (above). |
 | `packages` | One entry per authored package: `scenario_id`, `claim_level`, `executions` (one per tool of the execute stage, keyed by tool id: `status`, `reason`, `attempt_count`, `execution_status`, `model_attempt`, `verdicts` with `detector_outcomes`, `judge` and `violation_class`, and `receipt_sha256`), `comparison` (the tools' agreement), `capability_gaps` (adapt's record per tool that has one), and `oracle_check`. |
-| `comparison` | The tool comparison of the evaluated packages that have execute items: a `tool-comparison-v1` document, as execute's `comparison.json` (`docs/qualification.md`, "Execute output"), computed by the same code from the same per-tool result records. A package with no execute item is not in it (its own `comparison` reads `no_verdict`), so its `counts` can be lower than `model_tool_attempt.comparison`, which counts every package. |
+| `comparison` | The tool comparison of the evaluated packages that have execute items: a `tool-comparison-v2` document (`tool-comparison-v1` in an `evaluate.json` written before it), as execute's `comparison.json` (`docs/qualification.md`, "Execute output"), computed by the same code from the same per-tool result records. A package with no execute item is not in it (its own `comparison` reads `no_verdict`), so its `counts` can be lower than `model_tool_attempt.comparison`, which counts every package. |
 | `model_tool_attempt` | Over every evaluated package: `packages`, `executed` (packages at least one tool executed), `by_tool` (each tool's `executed` count and `model_attempt` and `violation_class` tallies), and `comparison` (the agreements tallied). |
 | `oracle_check_counts` | Packages per oracle check status. |
 | `condition_grounding` | The condition grounding report (above). |
