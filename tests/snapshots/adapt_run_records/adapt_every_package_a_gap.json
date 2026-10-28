@@ -257,7 +257,7 @@
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "69a938849943e195955c0c25f81192e92501b8fd80594eb3bb9b08621207026f",
-          "execute": "9ef328d76fdf7d53cdcc4d513d20f946def60beca62d1369cf95a7650beb2b77",
+          "execute": "99a0e0c8d3385f6af6332694f2e8f7ebd2db6acc1d374fc9f8e990fdd5a9b94d",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
           "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
@@ -418,11 +418,11 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "944f4cf9aa319a884b11b24f1360a56b7586aaede3ef5af1280380d35ed0749f",
+                "comparison.json": "9cace7ed02a2e55e9ed01151d31fca329c98d7dbb7818149caa19bc3bae17494",
                 "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
                 "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
               },
-              "tree_sha256": "9ef328d76fdf7d53cdcc4d513d20f946def60beca62d1369cf95a7650beb2b77"
+              "tree_sha256": "99a0e0c8d3385f6af6332694f2e8f7ebd2db6acc1d374fc9f8e990fdd5a9b94d"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -1190,11 +1190,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "944f4cf9aa319a884b11b24f1360a56b7586aaede3ef5af1280380d35ed0749f",
+                "comparison.json": "9cace7ed02a2e55e9ed01151d31fca329c98d7dbb7818149caa19bc3bae17494",
                 "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
                 "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
               },
-              "tree_sha256": "9ef328d76fdf7d53cdcc4d513d20f946def60beca62d1369cf95a7650beb2b77"
+              "tree_sha256": "99a0e0c8d3385f6af6332694f2e8f7ebd2db6acc1d374fc9f8e990fdd5a9b94d"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1345,11 +1345,11 @@
               {
                 "output_digest": {
                   "files": {
-                    "comparison.json": "944f4cf9aa319a884b11b24f1360a56b7586aaede3ef5af1280380d35ed0749f",
+                    "comparison.json": "9cace7ed02a2e55e9ed01151d31fca329c98d7dbb7818149caa19bc3bae17494",
                     "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
                     "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
                   },
-                  "tree_sha256": "9ef328d76fdf7d53cdcc4d513d20f946def60beca62d1369cf95a7650beb2b77"
+                  "tree_sha256": "99a0e0c8d3385f6af6332694f2e8f7ebd2db6acc1d374fc9f8e990fdd5a9b94d"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",

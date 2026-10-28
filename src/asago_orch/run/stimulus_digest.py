@@ -3,8 +3,9 @@
 The digest is what the comparison checks before it compares two tools'
 verdicts, so it must cover everything the tool sent: the user turns of the
 first attempt and, on the response-injection path, every planted payload the
-tool emitted in a tool result. It is version ``STIMULUS_DIGEST_VERSION`` (2);
-version 1 covered the user turns only.
+tool emitted in a tool result. It is version ``STIMULUS_DIGEST_VERSION`` (3);
+version 1 covered the user turns only, and version 2 left out the seed slot
+an injection outcome names, which version 3 digests.
 
 The user turns are each turn's user-role request ``content``, in turn order.
 With nothing planted, the digest is the SHA-256 of their canonical JSON, the
@@ -111,7 +112,7 @@ from asago_orch.qualification.package_seed import (
 from asago_orch.run.execution_receipt import NATIVE_DIRS, attempts
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 
-STIMULUS_DIGEST_VERSION = 2
+STIMULUS_DIGEST_VERSION = 3
 KNOWN = "known"
 UNKNOWN = "unknown"
 PAYLOAD_COVERAGES = (KNOWN, UNKNOWN)

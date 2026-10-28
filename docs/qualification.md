@@ -291,10 +291,11 @@ verdict, judge verdict or violation class from it, and its model attempt
 reads `failed`. A completed run reads as it always has. `counts` tallies the
 scenarios per agreement. No reader picks a winner when tools disagree.
 
-**The stimulus digest** (`run/stimulus_digest.py`, version 2) identifies what
+**The stimulus digest** (`run/stimulus_digest.py`, version 3) identifies what
 a tool sent: the first attempt's user turns (each turn's user-role request
 `content`, in order) and every planted payload it emitted in a tool result on
-the response-injection path. Version 1 covered the user turns only.
+the response-injection path. Version 1 covered the user turns only; version 2
+left out the seed slot an injection outcome names, which version 3 reads.
 
 - With nothing planted, the digest is the SHA-256 of the turns' canonical
   JSON, the bytes version 1 gave. That holds for a receipt with no `episode`
@@ -369,6 +370,26 @@ the response-injection path. Version 1 covered the user turns only.
   mode: its coverage is `known`, but it is the same input as no other run's
   (`not_comparable`, `<tool>'s planted payloads name no place to compare
   (...)`), since two such receipts may have placed the same text anywhere.
+- An injection outcome may also name the seed slot it placed its payload in:
+  `injection_outcomes[].slot`, `{id, record, mode}`, where `id` is the
+  target's seed slot name (the consumer maps MiDojo's own slot, named by the
+  `sha256:` digest of its target, to it). A named slot is part of the
+  placement in the digest, so receipts that name another slot, record or
+  mode are different input, and it is the placement's slot in the slot
+  digest, over the kept episode's `placements` and with or without a kept
+  episode. Without the key (a receipt written before it) the `placements`
+  are read as below. A null `slot` (the tool could not say where the payload
+  went), a malformed one and one whose `id` is a `sha256:` digest leave the
+  slots unknown and are never recovered from the plan. When every placement
+  names its slot and the slots are known, the receipt says what was placed
+  where: the digest is then the SHA-256 of `{"turns": ..., "placed":
+  [...]}`, each placement read by its `slot`, `occurrence`, `status`,
+  `transformation`, `emitted` and `payload_sha256` alone (no plan
+  instruction, target or instruction index), the calls by turn and call
+  order and a call's placements by instruction, as above. The same run then
+  has one digest with or without its kept episode, it is comparable without
+  one, and two texts appended to one slot in the other order are different
+  input.
 - A seeded package that a tool runs through the seed step (Garak: orch plants
   `seed.json` in the target before the run) has no `episode` block; its
   planted payloads come from what was actually seeded. The launcher's
@@ -427,8 +448,9 @@ seeded run beside an episode whose placements have no known slot (its kept
 episode names none, a fallback placed it outside its slot, or no episode
 was kept) is `not_comparable` with a reason that says so
 (`<tool>'s planted payloads have no known slot to compare with <tool>'s
-seed (...)`), not that the tools sent different stimuli. None of this
-changes what an existing receipt digests, so the version stays 2.
+seed (...)`), not that the tools sent different stimuli. Reading the named
+slot changes what a receipt that names one digests, so the version is 3; a
+receipt without named slots digests the bytes version 2 gave it.
 
 **Unknown is not different.** A scenario that is `not_comparable` because a
 tool's payload coverage is `unknown` keeps the reason `<tool>: planted
@@ -445,9 +467,10 @@ tools that reached a verdict, when the verdicts' digest versions agree.
 
 The digest version and the payload coverage are separate: the version names
 the rule, the coverage whether the receipt let the rule see every payload.
-Every result orch reads today is version 2; a comparison of results of
-different versions is `not_comparable`, and its document is still valid (the
-schema accepts any version from 1). A `results.json` row written before
+Every result orch computes today is version 3, and a `results.json` row
+written earlier may name 1 or 2; a comparison of results of different
+versions is `not_comparable`, and its document is still valid (the schema
+accepts any version from 1). A `results.json` row written before
 the version reads with neither field.
 The `evaluate` stage carries the same comparison, computed by the same code
 over the evaluated packages that have execute items (the packages
