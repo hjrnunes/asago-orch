@@ -140,12 +140,12 @@ def scenario_outcome(row: ScenarioResult | None) -> str | None:
     """Return the one word for what the tools that ran a scenario found.
 
     None when no tool ran it. ``disagree`` when the comparison says the tools
-    disagree; else the outcome every tool found (its worst attempt's, None
-    when it reached none); else
-    ``not_comparable`` when the tools sent different input,
-    ``payloads_unknown`` when their payloads could not be compared
-    (``comparison_of``), and ``differ`` otherwise (one tool reached no
-    verdict, or repeated attempts differ).
+    disagree, and ``payloads_unknown`` when their payloads could not be
+    compared (``comparison_of``), even when the verdicts match: matching
+    verdicts on input that may differ are not one result. Else the outcome
+    every tool found (its worst attempt's, None when it reached none); else
+    ``not_comparable`` when the tools sent different input, and ``differ``
+    otherwise (one tool reached no verdict, or repeated attempts differ).
     """
 
     executed = {} if row is None else row.executed
@@ -153,6 +153,8 @@ def scenario_outcome(row: ScenarioResult | None) -> str | None:
         return None
     if row is not None and row.comparison == DISAGREE:
         return DISAGREE
+    if comparison_of(row) == PAYLOADS_UNKNOWN:
+        return PAYLOADS_UNKNOWN
     found = {worst_outcome(execution) for execution in executed.values()}
     if len(found) == 1:
         return found.pop()

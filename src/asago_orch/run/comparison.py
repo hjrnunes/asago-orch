@@ -13,8 +13,10 @@ check); its ``agreement_reason`` says which. Otherwise equal verdicts
 Two tools sent the same input when their digests are equal, or when one
 planted its payloads through the seed step and its digest is the other's slot
 digest: identical payload text in the same slot is the same input whichever
-channel delivered it. A tool whose digest names no place for its payloads
-(an episode read from its receipt alone) is the same input as no other, and a
+channel delivered it. A tool whose digest does not establish what was placed
+where (an episode read from its receipt alone, or a placement that does not
+say how it transformed its text) is the same input as no other, even one with
+an equal digest, and a
 seeded tool beside one whose placements have no slot digest is not
 comparable; the reason says the places or slots are not known.
 
@@ -153,7 +155,7 @@ def _unplaced(first: ToolResult, second: ToolResult) -> str | None:
     for result in (first, second):
         if result.place_reason is not None:
             return (
-                f"{result.tool}'s planted payloads name no place to compare "
+                f"{result.tool}'s planted payloads do not say what was placed where "
                 f"({result.place_reason})"
             )
     for seeded, other in ((first, second), (second, first)):

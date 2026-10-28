@@ -32,6 +32,7 @@ from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.summary import render_summary
 from asago_orch.reporting.views import backbone_map
 from asago_orch.reporting.views.funnels import scenario_funnel
+from asago_orch.reporting.views.outcomes import scenario_outcome
 from asago_orch.reporting.views.scenario import scenario_trace
 from asago_orch.run.report_results import build_report_results, write_report_results
 
@@ -219,6 +220,39 @@ def test_payloads_whose_place_is_unknown_are_not_said_to_be_different_input(
     path.write_text(json.dumps(document), encoding="utf-8")
     older = _text(_part(_trace(backbone, load_results(path), "SCN-001"), "validation"))
     assert "tools sent different input" in older
+
+
+def _keep_not_detected(document: dict[str, Any]) -> None:
+    """Leave MiDojo's receipt as written: it did not detect, as Garak did not."""
+
+
+def test_matching_verdicts_on_unknown_payloads_say_so_in_compact_cells(
+    tmp_path: Path,
+) -> None:
+    backbone, _results = _run(tmp_path, midojo_scn_001=_keep_not_detected)
+    path = tmp_path / "results.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    row = document["scenarios"]["SCN-001"]
+    assert {e["verdict"] for e in row["executions"].values()} == {"not_detected"}
+    row.update(comparison="not_comparable", comparison_cause="slots_unknown")
+    path.write_text(json.dumps(document), encoding="utf-8")
+    results = load_results(path)
+
+    assert scenario_outcome(results.scenarios["SCN-001"]) == "payloads_unknown"
+    page = render_engineering(backbone, results, identity=[], run=None)
+    table = page[page.index('id="scenario-table"') :]
+    cell = re.search(r'<tr id="row-SCN-001".*?</tr>', table, re.DOTALL)
+    assert cell is not None
+    assert "Payloads unknown" in _text(cell[0])
+    assert "Not detected" not in _text(cell[0])
+    summary = _text(
+        _summary_rows(render_summary(backbone, results, identity=[]))["SCN-001"]
+    )
+    assert "The tools' payloads could not be compared" in summary
+    # A not_comparable scenario of different input keeps the common outcome.
+    row["comparison_cause"] = "different_input"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert scenario_outcome(load_results(path).scenarios["SCN-001"]) == "not_detected"
 
 
 def test_a_gap_reason_is_shown_for_the_refusing_tool(tmp_path: Path) -> None:

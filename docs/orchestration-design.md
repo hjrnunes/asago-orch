@@ -966,15 +966,17 @@ The pages show every tool and how the tools compare, and pick no winner:
 - Where a view has room for one word per scenario (the scenario table, the
   harm cards, the marks on an attack tree, the checks column of the map), it
   shows the outcome every tool that ran the scenario found, else "Tools
-  disagree", "Different input", "Payloads unknown" or "Tools differ". In a run of several tools
+  disagree", "Different input", "Payloads unknown" or "Tools differ". A
+  scenario whose tools' payloads could not be compared shows "Payloads
+  unknown" even when their outcomes match. In a run of several tools
   the checks column counts the disagreements, the validation summary counts
   each tool's executions and the scenarios by comparison, and the scenario
   funnels count each tool's executed packages.
 - The summary's results table names the tools that ran each test. A test the
   tools disagreed on reads only "The tools disagreed", linked to its trace in
   `engineering.html`; one whose tools sent different input, whose payloads
-  could not be compared, or that otherwise differ shows each tool's result
-  under its name.
+  could not be compared (said so even when their results match), or that
+  otherwise differ shows each tool's result under its name.
 
 A single-tool run's pages read per-tool results too, which changes two things
 from earlier reports: the validation summary's "did not run to completion"

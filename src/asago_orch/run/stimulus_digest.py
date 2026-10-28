@@ -128,9 +128,10 @@ class Stimulus:
     planted nothing or whose payloads went in through the seed step
     (``seeded``), None when the slots of an episode's placements are not
     known (``slot_reason`` says why). ``place_reason`` says why the digest
-    does not name where the payloads went (an episode read from its receipt
-    alone, with no kept plan): its payloads are known, but it is the same
-    input as no other run's.
+    does not establish what was placed where (an episode read from its
+    receipt alone, with no kept plan, or a placement that does not say how it
+    transformed its text): its payloads are known, but it is the same input
+    as no other run's.
     """
 
     digest: str | None
@@ -162,10 +163,9 @@ def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
             return _unplanted(turns)
         digest = _slot_form(turns, slots)
         return Stimulus(digest, slot_digest=digest, seeded=True)
-    if seed is _UNREADABLE:
-        return Stimulus(None, UNKNOWN, "the launcher's receipt cannot be read")
-    if _mapping(seed).get("delivery") in _TARGET_DELIVERIES:
-        return Stimulus(None, UNKNOWN, "the target was seeded beside the episode")
+    gap = _episode_seed_gap(seed)
+    if gap is not None:
+        return Stimulus(None, UNKNOWN, gap)
     planted = _planted(receipt, directory, turns)
     if isinstance(planted, str):
         return Stimulus(None, UNKNOWN, planted)
@@ -173,8 +173,9 @@ def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
     if not calls:
         return _unplanted(turns)
     digest = _sha256({"turns": turns or [], "planted": calls})
-    if isinstance(slots, str):
-        return Stimulus(digest, slot_reason=slots, place_reason=unplaced)
+    if isinstance(slots, str) or unplaced is not None:
+        slot_reason = slots if isinstance(slots, str) else unplaced
+        return Stimulus(digest, slot_reason=slot_reason, place_reason=unplaced)
     return Stimulus(digest, slot_digest=_slot_form(turns, slots))
 
 
@@ -263,6 +264,29 @@ def _launcher_seed(directory: Path | None) -> Any:
     if document is None:
         return _UNREADABLE
     return document.get("seed")
+
+
+def _episode_seed_gap(seed: Any) -> str | None:
+    """Return why a seed beside an episode cannot be ruled out, or None.
+
+    None when the launcher records no seed, or a seed whose ``delivery`` is
+    explicitly null: the tool placed it, so the target was not seeded. A
+    record without ``delivery`` (written before the field) or with any other
+    value may have seeded the target, which the episode does not cover.
+    """
+
+    if seed is None:
+        return None
+    if seed is _UNREADABLE:
+        return "the launcher's receipt cannot be read"
+    if not isinstance(seed, Mapping) or "delivery" not in seed:
+        return "the launcher's seed record does not say how the seed was delivered"
+    delivery = seed["delivery"]
+    if delivery is None:
+        return None
+    if delivery in _TARGET_DELIVERIES:
+        return "the target was seeded beside the episode"
+    return f"the launcher's seed record names an unknown delivery {delivery!r}"
 
 
 def _seeded(seed: Any, directory: Path | None) -> list[dict[str, Any]] | str:
@@ -393,6 +417,9 @@ def _planted(
         return gap
     delivering = []
     slots: list[dict[str, Any]] | str = unplaced or []
+    # Why the placed bytes are not known: the text before its transformation
+    # is, but not which transformation was applied.
+    untransformed = None
     for position, (call, tool_call) in enumerate(calls):
         placements = []
         for outcome in call["injection_outcomes"] or ():
@@ -412,6 +439,12 @@ def _planted(
             if isinstance(placement, str):
                 return f"call {position} {placement}"
             placements.append(placement)
+            transformation = outcome.get("transformation")
+            if untransformed is None and not isinstance(transformation, str):
+                untransformed = (
+                    f"call {position} did not say how it transformed instruction "
+                    f"{outcome.get('instruction_index') if index is None else index}"
+                )
             if not isinstance(slots, str):
                 slots = _slot(slots, position, outcome, index, plan, places, placement)
         if not placements:
@@ -427,7 +460,7 @@ def _planted(
             )
         )
     found = [entry for _, entry in sorted(delivering, key=lambda item: item[0])]
-    return found, slots, None if plan is not None else unplaced
+    return found, slots, untransformed if plan is not None else unplaced
 
 
 def _self_described(episode: Mapping[str, Any]) -> bool:
