@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import signal
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ import asago_orch.reporting.render as render
 import asago_orch.reporting.run_index as run_index
 from asago_orch.__main__ import build_parser, main
 from asago_orch.reporting.results import RESULTS_SCHEMA
+from asago_orch.run.interrupt import StageInterrupted
 
 # --- report run ----------------------------------------------------------------------
 
@@ -379,7 +381,66 @@ def test_report_run_turns_a_run_without_policy_coverage_into_an_exit(
     with pytest.raises(SystemExit, match="error: .*policy-coverage.json"):
         main(argv)
 
-    assert not (tmp_path / "out").exists()
+    # No page and no results file; the run's index still names what it lacks.
+    out = tmp_path / "out"
+    assert sorted(path.name for path in out.iterdir()) == ["index.html", "index.md"]
+    assert "No run record (run.json)" in (out / "index.md").read_text(encoding="utf-8")
+
+
+def test_report_run_writes_the_index_of_a_run_that_never_generated(
+    tmp_path: Path, capsys
+) -> None:
+    run = tmp_path / "runs" / "stopped"
+    (run / "stages" / "discover").mkdir(parents=True)
+    (run / "run.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "run_id": "stopped",
+                "outcome": "failed",
+                "use_case": {"id": "klarna"},
+                "target": {"id": "klarna"},
+                "stages": {
+                    "discover": "succeeded",
+                    "generate": "failed",
+                    "author": "not_attempted",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run / "stages" / "discover" / "stage.json").write_text(
+        json.dumps({"id": "discover", "status": "succeeded", "items": []}),
+        encoding="utf-8",
+    )
+    before = sorted(run.rglob("*"))
+    argv = _argv(tmp_path)
+    argv[argv.index("run-1")] = "stopped"
+
+    # The pages cannot be rendered, and the command still says so.
+    with pytest.raises(SystemExit, match="error: .*policy-coverage.json"):
+        main(argv)
+
+    out = (tmp_path / "out").resolve()
+    assert capsys.readouterr().out.splitlines() == [
+        f"index: {out / 'index.html'}",
+        f"index: {out / 'index.md'}",
+    ]
+    assert sorted(path.name for path in out.iterdir()) == ["index.html", "index.md"]
+    html = (out / "index.html").read_text(encoding="utf-8")
+    markdown = (out / "index.md").read_text(encoding="utf-8")
+    # Nothing the run lacks is linked; each page reads as missing.
+    assert re.findall(r'href="([^"#]+)"', html) == []
+    for name in ("summary.html", "engineering.html", "results.json"):
+        assert f'data-missing="{name}"' in html, name
+    assert "- Summary: missing (summary.html)" in markdown
+    assert "- **Run:** stopped" in markdown
+    assert "- **Outcome:** failed" in markdown
+    assert "| discover | succeeded | no items recorded |" in markdown
+    assert "| generate | failed | no stage record |" in markdown
+    assert "| author | not run (not\\_attempted) |" in markdown
+    # The run is an immutable record: nothing was written into it.
+    assert sorted(run.rglob("*")) == before
 
 
 def test_a_page_that_fails_to_render_is_a_warning_line_and_the_exit_is_zero(
@@ -669,12 +730,77 @@ def test_a_results_file_that_cannot_be_built_is_a_warning_and_the_pages_render(
     assert (report / "engineering.html").is_file()
 
 
-def test_a_dry_run_writes_no_report(pipeline: ReportingPipeline) -> None:
+def test_a_dry_run_writes_no_report_but_an_index(pipeline: ReportingPipeline) -> None:
     assert pipeline.run("--run-id", "plan", "--dry-run") == 0
 
     assert not pipeline.report("plan").exists()
-    assert not (pipeline.runs / "plan" / "index.html").exists()
+    index = (pipeline.runs / "plan" / "index.md").read_text(encoding="utf-8")
+    assert "- **Run:** plan" in index
+    assert "- Summary: missing (report/summary.html)" in index
+    assert (pipeline.runs / "plan" / "index.html").is_file()
     assert "warnings" not in pipeline.document("plan")
+
+
+def test_an_interrupted_run_writes_its_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    built = Pipeline(tmp_path)
+
+    def interrupt(stage, ledger) -> None:
+        raise StageInterrupted(signal.SIGTERM)
+
+    def registry(config, bundle, **options: Any):
+        stages = built.registry(config, bundle, **options)
+        stages["author"] = FunctionStage(interrupt)
+        return stages
+
+    monkeypatch.setattr(cli, "default_registry", registry)
+
+    assert built.run("--run-id", "stopped", "--to", "execute") == 128 + signal.SIGTERM
+
+    run = built.runs / "stopped"
+    assert built.document("stopped")["outcome"] == "interrupted"
+    assert "warnings" not in built.document("stopped")
+    html = (run / "index.html").read_text(encoding="utf-8")
+    markdown = (run / "index.md").read_text(encoding="utf-8")
+    assert "- **Outcome:** interrupted" in markdown
+    assert "| author | interrupted |" in markdown
+    assert "| adapt | not run" in markdown
+    for href in re.findall(r'href="([^"#]+)"', html):
+        assert (run / href).is_file(), href
+    out = capsys.readouterr().out
+    assert "outcome: interrupted (SIGTERM)" in out
+    assert "warning:" not in out
+
+
+def test_an_interrupted_run_records_an_index_failure_as_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    built = Pipeline(tmp_path)
+
+    def interrupt(stage, ledger) -> None:
+        raise StageInterrupted(signal.SIGTERM)
+
+    def registry(config, bundle, **options: Any):
+        stages = built.registry(config, bundle, **options)
+        stages["author"] = FunctionStage(interrupt)
+        return stages
+
+    def broken(index: object) -> str:
+        raise RuntimeError("no index")
+
+    monkeypatch.setattr(cli, "default_registry", registry)
+    monkeypatch.setattr(run_index, "render_index_markdown", broken)
+
+    assert built.run("--run-id", "stopped", "--to", "execute") == 128 + signal.SIGTERM
+
+    document = built.document("stopped")
+    assert document["outcome"] == "interrupted"
+    assert document["warnings"] == ["index.md not written: RuntimeError: no index"]
+    assert (built.runs / "stopped" / "index.html").is_file()
+    assert "warning: index.md not written: RuntimeError: no index" in (
+        capsys.readouterr().out
+    )
 
 
 def test_run_json_has_no_warnings_key_when_reports_render_cleanly(

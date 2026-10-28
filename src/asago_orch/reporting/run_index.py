@@ -210,9 +210,10 @@ def build_run_index(
         )
         for stage in _stage_names(run, summaries)
     )
+    header = tuple(header_identity(run))
     return RunIndex(
-        header=tuple(header_identity(run)),
-        facts=_facts(run),
+        header=header,
+        facts=_facts(run, header),
         pages=pages,
         stages=stages,
         repositories=tuple(tuple(row) for row in repository_rows(pins)),
@@ -270,7 +271,16 @@ def _stage_names(
     return [*STAGE_ORDER, *extra]
 
 
-def _facts(run: Mapping[str, Any] | None) -> tuple[tuple[str, str], ...]:
+def _facts(
+    run: Mapping[str, Any] | None, header: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, str], ...]:
+    """Return the run's facts, which both files show.
+
+    The HTML page's header carries *header* too; a header row the facts do not
+    name (such as a declared target's state) is added after the target's
+    revision, so the Markdown file says everything the page does.
+    """
+
     if run is None:
         return (("Run record", f"No run record ({RUN_FILE}): nothing is recorded."),)
     target = _mapping(run.get("target"))
@@ -299,6 +309,11 @@ def _facts(run: Mapping[str, Any] | None) -> tuple[tuple[str, str], ...]:
     facts.append(
         ("Pins captured at", _text(_mapping(run.get("pins")).get("captured_at")))
     )
+    named = {label for label, _ in facts}
+    after = [label for label, _ in facts].index("Target revision") + 1
+    facts[after:after] = [
+        (label, value) for label, value in header if label not in named
+    ]
     return tuple(facts)
 
 

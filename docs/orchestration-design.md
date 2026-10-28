@@ -996,8 +996,10 @@ written: ...`. The stage-level counterpart is `warnings` in `stage.json` (the
 
 The run index (`src/asago_orch/reporting/run_index.py`) is written after the
 pages, as `runs/<run-id>/index.html` and `runs/<run-id>/index.md` with the same
-content, for every run that is not a dry run or an interruption, whether or not
-it reached `generate`. It reads `run.json` (identity, stage statuses, pins) and
+content, on every exit of a recorded run, apart from the pages: a run that
+completed or failed (after the pages), a dry run, a run interrupted by a
+signal, and a run the runner refused once its `run.json` existed, whether or
+not it reached `generate`. It reads `run.json` (identity, stage statuses, pins) and
 each stage's `report/stage-summary.json` (the stage-summary contract: its
 status, headline and `report`); of every other report it checks only that the
 file exists. The item counts per stage come from each `stage.json` and are
@@ -1037,7 +1039,9 @@ dirty state as recorded), and the run's warnings.
 component outputs, into a new directory. With `--run <id>` (optionally
 `--twin-run`) it computes `results.json` and writes it beside the pages, and
 writes the run index into `--out` too, its links relative to `--out` (the pages
-beside it, the stage reports in the run); with
+beside it, the stage reports in the run). It writes the index even when the
+analysis cannot be read (a run that stopped before `generate`), names the pages
+and the results file as missing in it, and still exits with the error; with
 `--generate <dir>` (optionally `--author` and `--adapt`) it needs no run
 record and writes no results file. It reads no gold and no score output, and it
 never writes under `runs/`: it refuses an `--out` inside the runs directory, the
