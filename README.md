@@ -418,6 +418,22 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   they did. Everything they show from it
   is labelled "Results from the current orchestration (preliminary)".
 
+Every run also gets an index at its root, `runs/<run-id>/index.html` with the
+same content in `runs/<run-id>/index.md`, written after the pages (for a run
+that stopped before `generate` too). It names the run (id, use case, target and
+the target's checkout revision, created at, outcome, the run it reused, and the
+repository, tool and contract-lock pins `run.json` records), lists each
+pipeline stage with its status from `run.json`, its item counts from its
+`stage.json`, and the status and headline of its `stage-summary.json`, and
+links each report the run holds: `report/summary.html`,
+`report/engineering.html`, `report/results.json`, the generate and author stage
+reports (`stages/<stage>/output/report/index.html` and its
+`stage-summary.json`), and the score stage's `score.html`, `score.md` and
+`score.json`. A report the run lacks reads "missing" in plain text, never as a
+link, and a stage the run did not reach reads "not run". The links are relative
+to the index, so it works when the run folder is opened from disk. An index
+that cannot be written is a `warnings` entry in `run.json`, like a page.
+
 Each page is one self-contained HTML file: it opens from disk, loads nothing
 remote, and can be sent alone. A button on a diagram loads the interactive
 version from a pinned CDN URL after a click. Only `score.html` shows gold; the
@@ -434,7 +450,10 @@ uv run asago-orch report run --generate <dir> [--author <dir>] [--adapt <dir>] -
 
 The first form takes a run id under `--runs-dir` (or a run directory), computes
 `results.json` from the run, and writes it into `--out` beside the pages;
-`--twin-run` pairs a twin run into it. The second form takes component output
+`--twin-run` pairs a twin run into it. It also writes the run's index
+(`index.html` and `index.md`) into `--out`, linking the pages beside it and the
+stage reports in the run with paths relative to `--out`, so an old run gets an
+index without its record being touched. The second form takes component output
 directories (the generate output is required) and needs no run record, so the
 pages render without results. `report run` reads no gold and no score output,
 and never writes under `runs/`: `--out` must not exist or must be empty, and

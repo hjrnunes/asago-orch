@@ -71,6 +71,20 @@ def item_counts_by_tool(
     return {tool: _split(group) for tool, group in by_tool.items()}
 
 
+def item_tally(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Return the item total and the executed, gap, failed and skipped counts.
+
+    Unlike :func:`item_counts` it always counts, for a reader of any stage.
+    """
+
+    split = _split(items)
+    return {
+        "items": len(items),
+        **split,
+        "skipped": len(items) - sum(split.values()),
+    }
+
+
 def _split(items: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     gaps = sum(is_capability_gap(item) for item in items)
     executed = sum(item_succeeded(item) for item in items)

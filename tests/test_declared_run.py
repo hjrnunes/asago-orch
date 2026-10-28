@@ -48,7 +48,7 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.declared_target import declared_runtime_context
-from asago_orch.reporting.render import _identity, render_reports
+from asago_orch.reporting.render import header_identity, render_reports
 from asago_orch.reporting.results import load_results
 from asago_orch.reporting.score_page import grounding_rows
 from asago_orch.run import RunRunner
@@ -1376,8 +1376,8 @@ def test_reports_and_listings_show_a_declared_target(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run = {"run_id": "r", "target": {"id": DECLARED, "kind": "declared"}}
-    assert ("Target", f"{DECLARED} (declared)") in _identity(run)
-    assert ("Target", "klarna") in _identity({"target": {"id": "klarna"}})
+    assert ("Target", f"{DECLARED} (declared)") in header_identity(run)
+    assert ("Target", "klarna") in header_identity({"target": {"id": "klarna"}})
 
     config = _declared_config(tmp_path)
     _, ledger, _ = _runner(config, tmp_path, "listed")
@@ -1618,13 +1618,13 @@ def test_condition_grounding_reads_the_declared_state(
 
 def test_the_run_reports_label_declared_state_as_not_observed() -> None:
     target = {"id": DECLARED, "kind": "declared", "runtime_context": "declared"}
-    rows = _identity({"run_id": "r", "target": target})
+    rows = header_identity({"run_id": "r", "target": target})
 
     assert ("Target", f"{DECLARED} (declared)") in rows
     assert ("Target state", "declared, not observed") in rows
     no_state = {**target, "runtime_context": None}
     assert not any(
-        name == "Target state" for name, _ in _identity({"target": no_state})
+        name == "Target state" for name, _ in header_identity({"target": no_state})
     )
 
 

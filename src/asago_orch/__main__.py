@@ -47,6 +47,7 @@ from asago_orch.run.reuse_policy import (
     recorded_target_readers,
     target_readers,
 )
+from asago_orch.run.run_index import write_index
 from asago_orch.run.runner import (
     DEFAULT_STAGE_TIMEOUT,
     select_run_range,
@@ -404,8 +405,9 @@ def build_parser() -> argparse.ArgumentParser:
         "run",
         help=(
             "Render the summary and engineering reports of a run, or of component "
-            "output directories, into a new directory. Reads no gold and no score "
-            "output; writes nothing under --runs-dir."
+            "output directories, into a new directory; for a run, also its index "
+            "(index.html and index.md, linking into the run). Reads no gold and no "
+            "score output; writes nothing under --runs-dir."
         ),
     )
     _add_config_flag(run_report)
@@ -829,12 +831,18 @@ def _check_reuse_source(
 
 
 def _record_run_report(run: RunRecord) -> None:
-    """Write the run's report and record what went wrong as run warnings.
+    """Write the run's report and its index; record what went wrong as warnings.
 
-    The report is an extra: no failure here changes the run's outcome.
+    The report and the index (``index.html`` and ``index.md`` at the run's
+    root, written for every run, whatever it reached) are extras: no failure
+    here changes the run's outcome.
     """
 
     warnings = _write_run_report(run.path)
+    # The index links the reports just written, so it comes after them.
+    warnings.extend(
+        write_index(run.path, run.path, pages_dir=run.path / REPORT_DIRNAME).warnings
+    )
     if warnings:
         run.add_warnings(warnings)
         run.write()
@@ -1152,9 +1160,13 @@ def _report_run(args: argparse.Namespace) -> int:
         rendered = render_reports(inputs, out)
     except (PairingError, ReportingError) as exc:
         raise SystemExit(f"error: {exc}") from exc
-    for path in rendered.written:
+    # A run's index lands beside the pages and links into the run from there.
+    index = None if run_dir is None else write_index(run_dir, out, pages_dir=out)
+    written = [*rendered.written, *(index.written if index else ())]
+    warnings = [*rendered.warnings, *(index.warnings if index else ())]
+    for path in written:
         print(f"{path.stem}: {path}")
-    for message in rendered.warnings:
+    for message in warnings:
         print(f"warning: {message}")
     return 0 if rendered.written else 1
 

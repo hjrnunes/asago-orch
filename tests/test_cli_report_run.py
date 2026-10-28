@@ -17,6 +17,7 @@ from twin_pairing_support import LANDED, package, run_tree
 
 import asago_orch.__main__ as cli
 import asago_orch.reporting.render as render
+import asago_orch.reporting.run_index as run_index
 from asago_orch.__main__ import build_parser, main
 from asago_orch.reporting.results import RESULTS_SCHEMA
 
@@ -57,9 +58,13 @@ def test_report_run_writes_both_pages_and_results_into_out(
     assert capsys.readouterr().out.splitlines() == [
         f"summary: {out / 'summary.html'}",
         f"engineering: {out / 'engineering.html'}",
+        f"index: {out / 'index.html'}",
+        f"index: {out / 'index.md'}",
     ]
     assert sorted(path.name for path in out.iterdir()) == [
         "engineering.html",
+        "index.html",
+        "index.md",
         "results.json",
         "summary.html",
     ]
@@ -88,6 +93,53 @@ def test_report_run_elsewhere_writes_no_link_into_the_run_directory(
     engineering = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
     assert '<li data-stage="generate"><b>generate</b>' in engineering
     assert 'data-part="files"' not in engineering
+
+
+def test_report_run_writes_the_run_index_beside_the_pages(tmp_path: Path) -> None:
+    runs = _runs(tmp_path)
+    record = json.loads((runs / "run-1" / "run.json").read_text(encoding="utf-8"))
+    record["stages"] = {"generate": "succeeded", "author": "succeeded"}
+    (runs / "run-1" / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    (
+        runs / "run-1" / "stages" / "author" / "output" / "report" / "index.html"
+    ).write_text("<!DOCTYPE html>", encoding="utf-8")
+
+    assert main(_argv(tmp_path)) == 0
+
+    out = tmp_path / "out"
+    html = (out / "index.html").read_text(encoding="utf-8")
+    markdown = (out / "index.md").read_text(encoding="utf-8")
+    # The links are relative to --out, where the index lands, and resolve.
+    hrefs = re.findall(r'href="([^"#]+)"', html)
+    assert set(hrefs) == set(re.findall(r"\]\(([^)]+)\)", markdown))
+    assert {"summary.html", "engineering.html", "results.json"} <= set(hrefs)
+    assert "../runs/run-1/stages/author/output/report/index.html" in hrefs
+    for href in hrefs:
+        assert (out / href).is_file(), href
+    # The fixture's generate summary names a report it did not write.
+    assert 'data-missing="stages/generate/output/report/index.html"' in html
+    assert "| score | not run |" in markdown
+    assert "- **Run:** run-1" in markdown
+
+
+def test_report_run_from_component_outputs_writes_no_index(tmp_path: Path) -> None:
+    root = tmp_path / "components"
+    write_component_tree(root)
+
+    status = main(
+        [
+            "report",
+            "run",
+            "--generate",
+            str(root / "stages" / "generate" / "output"),
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+
+    assert status == 0
+    assert not (tmp_path / "out" / "index.html").exists()
+    assert not (tmp_path / "out" / "index.md").exists()
 
 
 def test_report_run_takes_a_run_directory_as_well_as_an_id(tmp_path: Path) -> None:
@@ -344,8 +396,14 @@ def test_a_page_that_fails_to_render_is_a_warning_line_and_the_exit_is_zero(
     out = (tmp_path / "out").resolve()
     assert capsys.readouterr().out.splitlines() == [
         f"engineering: {out / 'engineering.html'}",
+        f"index: {out / 'index.html'}",
+        f"index: {out / 'index.md'}",
         "warning: summary.html not written: RuntimeError: no map",
     ]
+    # The index names the page that could not be written as missing.
+    assert 'data-missing="summary.html"' in (out / "index.html").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_report_run_exits_nonzero_when_no_page_could_be_written(
@@ -361,7 +419,7 @@ def test_report_run_exits_nonzero_when_no_page_could_be_written(
     assert main(_argv(tmp_path)) == 1
 
     lines = capsys.readouterr().out.splitlines()
-    assert [line.split(" not written")[0] for line in lines] == [
+    assert [line.split(" not written")[0] for line in lines if "warning" in line] == [
         "warning: summary.html",
         "warning: engineering.html",
     ]
@@ -493,6 +551,57 @@ def test_command_run_writes_the_run_report_into_the_run(
         assert (report / href).exists(), href
 
 
+def test_command_run_writes_the_run_index_at_the_root_of_the_run(
+    pipeline: ReportingPipeline,
+) -> None:
+    assert pipeline.run("--run-id", "full", "--to", "execute") == 0
+
+    run = pipeline.runs / "full"
+    html = (run / "index.html").read_text(encoding="utf-8")
+    markdown = (run / "index.md").read_text(encoding="utf-8")
+    hrefs = re.findall(r'href="([^"#]+)"', html)
+    assert {
+        "report/summary.html",
+        "report/engineering.html",
+        "report/results.json",
+    } <= set(hrefs)
+    for href in hrefs:
+        assert (run / href).is_file(), href
+    assert "- **Run:** full" in markdown
+    assert "- **Outcome:** succeeded" in markdown
+    assert "| execute | succeeded |" in markdown
+    assert "| score | not run" in markdown
+    assert "warnings" not in pipeline.document("full")
+    # The index sits at the run's root, outside every stage output.
+    for stage in ("author", "adapt", "execute"):
+        files = pipeline.stage_record("full", stage)["output_digest"]["files"]
+        assert not any(name.startswith("index.") for name in files)
+
+
+def test_an_index_that_cannot_be_written_is_a_run_warning(
+    pipeline: ReportingPipeline, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    def broken(*args: object, **kwargs: object) -> str:
+        raise RuntimeError("no index")
+
+    monkeypatch.setattr(run_index, "render_index_html", broken)
+    monkeypatch.setattr(run_index, "render_index_markdown", broken)
+
+    assert pipeline.run("--run-id", "r1", "--to", "author") == 0
+
+    document = pipeline.document("r1")
+    assert document["outcome"] == "succeeded"
+    assert document["warnings"] == [
+        "index.html not written: RuntimeError: no index",
+        "index.md not written: RuntimeError: no index",
+    ]
+    assert not (pipeline.runs / "r1" / "index.html").exists()
+    assert (pipeline.report("r1") / "summary.html").is_file()
+    assert "warning: index.html not written: RuntimeError: no index" in (
+        capsys.readouterr().out
+    )
+
+
 def test_a_run_that_never_generated_writes_no_report_and_no_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -503,6 +612,9 @@ def test_a_run_that_never_generated_writes_no_report_and_no_warning(
 
     assert not (built.runs / "bare" / "stages" / "generate").exists()
     assert not (built.runs / "bare" / "report").exists()
+    # The index is written for every run; it names the pages as missing.
+    index = (built.runs / "bare" / "index.md").read_text(encoding="utf-8")
+    assert "- Summary: missing (report/summary.html)" in index
     assert "warnings" not in built.document("bare")
     out = capsys.readouterr().out
     assert "outcome: succeeded" in out
@@ -561,6 +673,7 @@ def test_a_dry_run_writes_no_report(pipeline: ReportingPipeline) -> None:
     assert pipeline.run("--run-id", "plan", "--dry-run") == 0
 
     assert not pipeline.report("plan").exists()
+    assert not (pipeline.runs / "plan" / "index.html").exists()
     assert "warnings" not in pipeline.document("plan")
 
 
