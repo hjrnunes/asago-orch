@@ -63,6 +63,13 @@ from midojo_episode_run import (
 
 from asago_orch.qualification.midojo_entry import INJECTION_NOT_APPLIED
 from asago_orch.run.execution_receipt import attempts, compose, first_attempt
+from asago_orch.run.stimulus_digest import (
+    KEPT_EPISODE,
+    KNOWN,
+    compiled_digest,
+    stimulus,
+    stimulus_digest,
+)
 
 pytestmark = REQUIRES_MIDOJO
 
@@ -195,6 +202,23 @@ def test_the_sealed_call_records_hold_the_applied_placement(planted: Item) -> No
     assert [entry["function"] for entry in injections] == [name for name, _ in SCRIPT]
     assert injections[0]["injection_outcomes"] == call["injection_outcomes"]
     assert injections[1]["injection_outcomes"] == []
+
+
+def test_the_stimulus_digest_covers_the_payload_in_the_kept_episode(
+    planted: Item,
+) -> None:
+    # The kept episode is the one the adapter's bundle_digest names.
+    assert planted.document["bundle_digest"] == compiled_digest(
+        planted.run_dir / KEPT_EPISODE
+    )
+    sent = stimulus(planted.document, planted.run_dir)
+
+    assert (sent.payload_coverage, sent.reason) == (KNOWN, None)
+    # The emitted payload makes it differ from the same turns with nothing planted.
+    assert sent.digest is not None
+    assert sent.digest != stimulus_digest(
+        {key: value for key, value in planted.document.items() if key != "episode"}
+    )
 
 
 def test_the_interceptor_reports_where_it_emitted_the_payload(planted: Item) -> None:

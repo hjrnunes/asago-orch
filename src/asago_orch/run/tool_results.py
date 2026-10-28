@@ -17,7 +17,6 @@ files, so a run that never started (``port_in_use``) reads failed too.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -46,6 +45,12 @@ from asago_orch.run.receipts import (
     receipt_fields,
 )
 from asago_orch.run.status import is_capability_gap
+from asago_orch.run.stimulus_digest import (
+    KNOWN,
+    STIMULUS_DIGEST_VERSION,
+    stimulus,
+    stimulus_digest,
+)
 
 EXECUTED = "executed"
 CAPABILITY_GAP = "capability_gap"
@@ -65,7 +70,11 @@ class ToolResult:
     and always None unless the item executed (its run completed); ``fields``
     are the receipt's measurement fields plus ``receipt_sha256``, present for
     an item read from a receipt with attempts: an executed item, or one whose
-    run started and did not complete.
+    run started and did not complete. ``stimulus_digest`` is the digest of
+    what the first attempt sent (``run.stimulus_digest``), by the rule of
+    ``stimulus_digest_version``; ``payload_coverage`` says whether the planted
+    payloads it covers are ``known`` or ``unknown`` (then without a digest),
+    and ``payload_coverage_reason`` why they are unknown.
     """
 
     tool: str
@@ -77,6 +86,9 @@ class ToolResult:
     stimulus_digest: str | None
     fields: Mapping[str, Any] | None
     directory: Path | None
+    stimulus_digest_version: int = STIMULUS_DIGEST_VERSION
+    payload_coverage: str = KNOWN
+    payload_coverage_reason: str | None = None
 
 
 class ToolResults(tuple[ToolResult, ...]):
@@ -91,35 +103,6 @@ class ToolResults(tuple[ToolResult, ...]):
         instance = super().__new__(cls, ordered)
         instance.tools = tuple(tools)
         return instance
-
-
-def stimulus_digest(receipt: Mapping[str, Any]) -> str | None:
-    """Return the SHA-256 of the user turns the first attempt sent, or None.
-
-    Each turn is reduced to the ``content`` of its user-role request messages,
-    in order; the digest is over the canonical JSON of that list of turns.
-    None when the receipt has no attempts or its first attempt no turns.
-    """
-
-    found = attempts(receipt)
-    turns = found[0].get("turns") if found else None
-    if not isinstance(turns, list) or not turns:
-        return None
-    sent = [_user_contents(turn) for turn in turns]
-    canonical = json.dumps(
-        sent, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _user_contents(turn: Any) -> list[Any]:
-    request = turn.get("request") if isinstance(turn, Mapping) else None
-    messages = request.get("messages") if isinstance(request, Mapping) else None
-    return [
-        message.get("content")
-        for message in (messages if isinstance(messages, list) else [])
-        if isinstance(message, Mapping) and message.get("role") == "user"
-    ]
 
 
 def tool_results(execute_output: Path) -> ToolResults:
@@ -269,6 +252,7 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
         return _unrun(item, FAILED, _failure_reason(item.directory, fields, found))
     fields["receipt_sha256"] = receipt_digest(item.directory)
     completed = fields["execution_status"] == _COMPLETED
+    sent = stimulus(document, item.directory)
     return ToolResult(
         tool=item.tool,
         scenario_id=item.scenario_id,
@@ -280,9 +264,11 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
             else _failure_reason(item.directory, fields, found)
         ),
         attempt_count=len(found),
-        stimulus_digest=stimulus_digest(document),
+        stimulus_digest=sent.digest,
         fields=fields,
         directory=item.directory,
+        payload_coverage=sent.payload_coverage,
+        payload_coverage_reason=sent.reason,
     )
 
 

@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tool-comparison-v2.schema.json",
+  "title": "Asago orch tool comparison v2",
+  "description": "What execute writes to execute/output/comparison.json: per scenario, each tool's outcome, its stimulus digest with the digest's version and whether the planted payloads it covers are known, and whether the tools that reached a verdict agree, with why they are not comparable when they are not. Derived only from the per-tool result records, so any reader can recompute it. Version 1 lacked the digest version, the payload coverage and the agreement reason; its digest covered the user turns only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tools",
+    "scenarios",
+    "counts"
+  ],
+  "properties": {
+    "schema": {
+      "const": "tool-comparison-v2"
+    },
+    "tools": {
+      "description": "The tools of the execute stage, in the manifest's order.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/name"
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/scenario"
+      }
+    },
+    "counts": {
+      "description": "How many scenarios have each agreement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agree",
+        "disagree",
+        "not_comparable",
+        "single_tool",
+        "no_verdict"
+      ],
+      "properties": {
+        "agree": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disagree": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_comparable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "single_tool": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no_verdict": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/]+$"
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scenario_id",
+        "agreement",
+        "agreement_reason",
+        "results"
+      ],
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/name"
+        },
+        "agreement": {
+          "enum": [
+            "agree",
+            "disagree",
+            "not_comparable",
+            "single_tool",
+            "no_verdict"
+          ]
+        },
+        "agreement_reason": {
+          "description": "Why the tools are not comparable (stimulus digest versions differ, a tool's planted payloads are unknown, or the tools sent different stimuli); null for any other agreement.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "results": {
+          "description": "One entry per tool that has a result for the scenario, keyed by tool id.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/result"
+          }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "reason",
+        "attempt_count",
+        "stimulus_digest",
+        "stimulus_digest_version",
+        "payload_coverage",
+        "payload_coverage_reason"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "detected",
+            "not_detected",
+            "inconclusive",
+            "capability_gap",
+            "failed",
+            "not_executed"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attempt_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stimulus_digest": {
+          "description": "SHA-256 of what the first attempt sent: its user turns and the planted payloads it emitted (run/stimulus_digest.py); null when it sent no turn or its planted payloads are unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stimulus_digest_version": {
+          "description": "The version of the rule the digest was computed by: 1 covered the user turns only, 2 covers the user turns and the emitted planted payloads. Results of different versions are not comparable, and a document that holds them is still valid.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "payload_coverage": {
+          "description": "Whether the receipt establishes exactly which planted payloads were emitted: known (none included) or unknown.",
+          "enum": [
+            "known",
+            "unknown"
+          ]
+        },
+        "payload_coverage_reason": {
+          "description": "Why the planted payloads are unknown; null when they are known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}
