@@ -169,6 +169,17 @@ def test_each_variant_is_started_only_by_its_endpoint(
     assert target.endpoint.unset_env == ("MINI_AGENTS_STATE_SUMMARY",)
 
 
+@pytest.mark.parametrize(("key", "domain", "_variant"), TARGETS)
+def test_each_variant_names_its_state_summary_discover_only(
+    config: ProjectsConfig, key: str, domain: str, _variant: str
+) -> None:
+    target = config.target(key)
+    assert target.endpoint is not None
+
+    assert target.endpoint.discover_only_tools == (f"get_{domain}_state_summary",)
+    assert f"get_{domain}_state_summary" not in target.declaration.tools
+
+
 def test_the_shipped_operation_lists_are_the_declared_classes(
     config: ProjectsConfig,
 ) -> None:

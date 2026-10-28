@@ -292,16 +292,20 @@ fills `{port}` with a free loopback port for each item (a port equal to
 `safe_gateway_port` is refused). The optional `start`, `health`, `seed` and
 `reset` are argument lists, as are `start_seed` (the arguments `start` takes
 when the run plants a package's seed) and each entry of `start_stage` (the
-arguments `start` takes in one stage, by stage id); `unset_env` names the
+arguments `start` takes in one stage, by stage id); `discover_only_tools`
+names the tools the target lists only when discover starts it, which needs
+`start_stage.discover` and excludes every declared tool; `unset_env` names the
 variables the target never inherits from orch's environment. The commands'
 placeholders are `{python}` (the target repository's interpreter), `{port}`,
 `{mcp_url}` and, in `seed` and `start_seed`, `{seed_file}`. Without `health`
 the target serves once its port accepts a connection; without `reset` a fresh
 start is its reset. The mini-agents name `start`, `start_seed` (they plant a
 seed only when they start), `start_stage.discover: [--state-summary]` (discover's
-capture reads the state-summary observer, which they list only on request)
-and `unset_env: [MINI_AGENTS_STATE_SUMMARY]`, so execute's target keeps the
-observer hidden. `discovery` requires
+capture reads the state-summary observer, which they list only on request),
+`discover_only_tools: [get_<domain>_state_summary]` and
+`unset_env: [MINI_AGENTS_STATE_SUMMARY]`, so execute's target keeps the
+observer hidden and, since discover's published profile leaves the named
+observer out, no later stage's inventory lists it either. `discovery` requires
 `target_id`, `authorization_scope_id`, `read_only_operations`, and
 `mutating_operations` and accepts `capture` (`query_source`); it no longer
 reads `mcp`. Each operation list holds unique,

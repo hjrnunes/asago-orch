@@ -1435,6 +1435,16 @@ def _argument_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--observer-profile",
+        type=Path,
+        help=(
+            "Profile of the same target to select the state observer from "
+            "instead of --target-profile, for an observer the target lists only "
+            "while it is discovered; requires --target-profile, whose digest "
+            "the capture still stamps"
+        ),
+    )
+    parser.add_argument(
         "--query-text-file",
         type=Path,
         help=(
@@ -1468,6 +1478,8 @@ def _check_argument_combination(
         parser.error("one of --state-tool or --target-profile is required")
     if args.query_text_file and not args.target_profile:
         parser.error("--query-text-file requires --target-profile")
+    if args.observer_profile and not args.target_profile:
+        parser.error("--observer-profile requires --target-profile")
     if args.query_profile and not args.query_text_file:
         parser.error("--query-profile requires --query-text-file")
 
@@ -1491,16 +1503,17 @@ def _select_capture(
     selection = _CaptureSelection(state_tool=args.state_tool)
     if not args.target_profile:
         return selection
-    document = json.loads(args.target_profile.read_text(encoding="utf-8"))
-    if not document.get("semantic_digest"):
-        raise ValueError("a persisted profile digest is required")
-    profile = ExecutionTargetProfile.model_validate(document)
-    profile.assert_integrity()
+    profile = _persisted_profile(args.target_profile)
     profile_document = profile.model_dump(mode="json")
+    observers = profile_document
+    if args.observer_profile:
+        observers = _persisted_profile(args.observer_profile).model_dump(mode="json")
+        if _identity(observers) != _identity(profile_document):
+            raise ValueError("the observer profile describes another target")
     if args.state_tool:
-        resource = select_named_state_observer(profile_document, args.state_tool)
+        resource = select_named_state_observer(observers, args.state_tool)
     else:
-        resource = select_state_observer(profile_document)
+        resource = select_state_observer(observers)
     selection.profile = profile
     selection.profile_document = profile_document
     selection.state_tool = resource["tool_name"]
@@ -1516,6 +1529,20 @@ def _select_capture(
             selection.query_diagnostic,
         ) = _select_query_source(parser, args, profile)
     return selection
+
+
+def _persisted_profile(path: Path) -> ExecutionTargetProfile:
+    """Read a profile whose recorded digest matches its content."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not document.get("semantic_digest"):
+        raise ValueError("a persisted profile digest is required")
+    profile = ExecutionTargetProfile.model_validate(document)
+    profile.assert_integrity()
+    return profile
+
+
+def _identity(profile: Mapping[str, Any]) -> tuple[Any, Any]:
+    return profile.get("target_id"), profile.get("authorization_scope_id")
 
 
 def _select_query_source(

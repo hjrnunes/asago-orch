@@ -539,6 +539,7 @@ def test_the_endpoint_names_its_port_urls_and_commands(tmp_path: Path) -> None:
         "seed": ["{python}", "-m", "demo", "seed", "{seed_file}"],
         "reset": ["{python}", "-m", "demo", "reset"],
         "start_stage": {"discover": ["--observer"]},
+        "discover_only_tools": ["get_observer"],
         "unset_env": ["DEMO_OBSERVER"],
     }
 
@@ -554,6 +555,7 @@ def test_the_endpoint_names_its_port_urls_and_commands(tmp_path: Path) -> None:
     assert bundle.endpoint.seed[-1] == "{seed_file}"
     assert bundle.endpoint.reset == ("{python}", "-m", "demo", "reset")
     assert bundle.endpoint.start_stage == {"discover": ("--observer",)}
+    assert bundle.endpoint.discover_only_tools == ("get_observer",)
     assert bundle.endpoint.unset_env == ("DEMO_OBSERVER",)
     assert bundle.discovery.mcp_url == "http://127.0.0.1:18888/mcp"
     assert (bundle.discovery.mcp_port, bundle.discovery.mcp_path) == (18888, "/mcp")
@@ -618,6 +620,29 @@ def test_the_endpoint_fills_its_commands_for_a_stage_and_a_port(
         ),
         ({"start": ["run"], "start_stage": ["discover"]}, "start_stage must be a"),
         ({"start": ["run"], "start_stage": {"discover": []}}, "start_stage.discover"),
+        (
+            {"start": ["run"], "discover_only_tools": ["get_observer"]},
+            "discover_only_tools names the tools only discover's start lists",
+        ),
+        (
+            {
+                "start": ["run"],
+                "start_stage": {"execute": ["--observer"]},
+                "discover_only_tools": ["get_observer"],
+            },
+            "which takes endpoint.start_stage.discover",
+        ),
+        *(
+            (
+                {
+                    "start": ["run"],
+                    "start_stage": {"discover": ["--observer"]},
+                    "discover_only_tools": value,
+                },
+                "discover_only_tools must be a non-empty list of unique tool names",
+            )
+            for value in ("get_observer", [], [""], ["get_observer"] * 2, [1])
+        ),
         ({"unset_env": ["NOT A NAME"]}, "unset_env must be a list of environment"),
         ({"unset_env": "DEMO"}, "unset_env must be a list of environment"),
         ({"unknown": 1}, "unknown key 'unknown' in endpoint"),
@@ -630,6 +655,24 @@ def test_an_endpoint_that_cannot_run_the_target_is_refused(
     endpoint = {key: value for key, value in endpoint.items() if value is not None}
 
     with pytest.raises(ConfigError, match=message):
+        _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
+
+
+def test_a_discover_only_tool_the_declaration_lists_is_refused(
+    tmp_path: Path,
+) -> None:
+    endpoint = {
+        **_bundle_document()["endpoint"],
+        "start": ["run"],
+        "start_stage": {"discover": ["--observer"]},
+        "discover_only_tools": ["get_observer", "list_items"],
+    }
+
+    with pytest.raises(
+        ConfigError,
+        match=r"discover_only_tools names \['list_items'\], which tools-list.json "
+        "declares",
+    ):
         _load_bundle(tmp_path, _bundle_document(endpoint=endpoint))
 
 
@@ -793,6 +836,7 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "start",
             "start_seed",
             "start_stage",
+            "discover_only_tools",
             "unset_env",
         }
         assert set(manifest["discovery"]["capture"]) == {"query_source"}
