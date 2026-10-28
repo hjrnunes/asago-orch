@@ -1037,7 +1037,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
 - **Revisions.** Orch pins MiDojo at
-  `8239e16befbc43a9f3fbf40e3bb3b373d27cc0a6` (`tools.midojo.revision`): the
+  `5cadb090231af7846214bbc7eac38f9a1f054d95` (`tools.midojo.revision`): the
   tool-call-condition v2 merge, over the host-mode session boundary (a
   control plane served over HTTP without a control token refuses host mode;
   the runner's `midojo.open_episode` opens an in-process control plane no

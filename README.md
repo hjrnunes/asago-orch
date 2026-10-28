@@ -202,7 +202,7 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `8239e16befbc43a9f3fbf40e3bb3b373d27cc0a6`, the fork's
+exactly at `5cadb090231af7846214bbc7eac38f9a1f054d95`, the fork's
 `asago/main` at the tool-call-condition v2 merge (its verifiers implement
 v2, and its checkout carries the v2 vectors doctor compares). It contains
 the host-mode session boundary (a control plane served over HTTP without a
