@@ -18,7 +18,7 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
 from test_score_tools import GAP, _write_two_tool_execute
 
 from asago_orch.run import RunRunner
-from asago_orch.run.comparison import COMPARISON_SCHEMA, read_comparison
+from asago_orch.run.comparison import COMPARISON_SCHEMA, compare, read_comparison
 from asago_orch.run.evaluate import (
     COMPARISON_KEY,
     EVALUATE_FILENAME,
@@ -34,6 +34,7 @@ from asago_orch.run.evaluate import (
     make_evaluate_runner,
 )
 from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
+from asago_orch.run.tool_results import ToolResult
 from asago_orch.score.conditions import REPORT_KEY, condition_grounding
 
 
@@ -475,6 +476,39 @@ def test_an_evaluate_v1_document_keeps_its_own_package_list(tmp_path: Path) -> N
     assert [row["scenario_id"] for row in rows] == ["SCN-003"]
     assert attempts["packages"] == 1
     assert (empty_rows, empty["packages"], empty["by_tool"]) == ([], 0, {})
+
+
+def test_an_evaluate_v2_document_with_mixed_digest_versions_loads(
+    tmp_path: Path,
+) -> None:
+    ledger = _two_tool_run(tmp_path)
+    document = load_evaluation(ledger.stage_output_dir("evaluate"))
+    mixed = [
+        ToolResult(
+            tool=tool,
+            scenario_id="SCN-001",
+            status="executed",
+            verdict="detected",
+            reason=None,
+            attempt_count=1,
+            stimulus_digest="a" * 64,
+            fields=None,
+            directory=None,
+            stimulus_digest_version=version,
+        )
+        for tool, version in (("garak", 1), ("midojo", 2))
+    ]
+    document[COMPARISON_KEY] = compare(mixed)
+    path = tmp_path / "mixed.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = load_evaluation(path)
+
+    (scenario,) = loaded[COMPARISON_KEY]["scenarios"]
+    assert scenario["agreement"] == "not_comparable"
+    assert scenario["agreement_reason"] == (
+        "stimulus digest versions differ (garak v1, midojo v2)"
+    )
 
 
 @pytest.mark.parametrize(

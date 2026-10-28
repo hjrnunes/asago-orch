@@ -11,18 +11,22 @@ With nothing planted, the digest is the SHA-256 of their canonical JSON, the
 same bytes version 1 gave, so a receipt without an ``episode`` block (Garak's
 native run, any tool that plants nothing) keeps its digest. With a planted
 payload, it is the SHA-256 of the canonical JSON of ``{"turns": <the turns>,
-"planted": <the placements>}``, a shape no turn list has.
+"planted": <the delivering calls>}``, a shape no turn list has.
 
 A placement is one injection outcome whose ``emitted`` names a part of the
 returned result (MiDojo checks emission after every placement: a fallback
 emits with ``selected`` false, and an applied placement a later one overwrote
-emits nothing). It reads ``turn`` (the call's turn), ``instruction`` (the
-instruction's index in the episode's plan), the instruction's ``target`` and
-``mode``, the call's ``function``, the outcome's ``occurrence``, ``status``,
-``transformation`` and ``emitted``, and ``payload_sha256``, the SHA-256 of the
-instruction's payload as its exact UTF-8 bytes. Per-run call ids and a call's
-position are left out; delivery order is kept: placements are listed by turn,
-then call order within the attempt, then plan index, and duplicates stay.
+emits nothing). A delivering call is a call with at least one placement; it
+reads its ``turn`` and ``function`` and its ``placements``, each with
+``instruction`` (the instruction's index in the episode's plan), the
+instruction's ``target`` and ``mode``, the outcome's ``occurrence``,
+``status``, ``transformation`` and ``emitted``, and ``payload_sha256``, the
+SHA-256 of the instruction's payload as its exact UTF-8 bytes. The delivering
+calls are listed by turn, then call order within the attempt, and each call's
+placements by plan index, so two placements in one call never read as one in
+each of two calls, delivery order counts, and duplicates stay. Per-run call
+ids are left out, and so are the calls that placed nothing: one more of them
+changes nothing.
 
 The receipt names where a payload went, not which payload: the payload text is
 read from the episode orch kept for the runner
@@ -34,10 +38,13 @@ probe key, and a target tool that is the call's or none).
 
 When an episode receipt cannot establish exactly what was emitted, the payload
 coverage is ``unknown``, with a reason, and there is no digest: missing
-evidence is never read as nothing planted. That is the case for a kept episode
-that is missing or not the receipt's, a plan that may generate payloads at run
-time or that places one outside tool results and user turns, a function-call
-capture that is not complete, call injections that are missing or do not match
+evidence is never read as nothing planted. The episode is checked whether or
+not the attempt sent a turn. That is the case for a turn or function-call
+capture the evidence status does not name complete (or no evidence status), a
+kept episode that is missing or not the receipt's, an attempt whose user turns
+are not the kept episode's, a plan that may generate payloads at run time or
+that places one outside tool results and user turns, no attempt, call
+injections that are missing or do not match
 the attempt's tool calls, and, for a call to a tool an instruction targets, a
 call that is unfinished, reports no delivery facts, has no fact for the
 instruction, names it with another probe key, or does not say what it emitted
@@ -67,7 +74,9 @@ KEPT_EPISODE = Path(NATIVE_DIRS[0], BUNDLE, EPISODE_DIR)
 TOOL_OUTPUT = "tool_output"
 # A user-prompt payload is placed in a turn's message, which the turns cover.
 _TURN_CHANNELS = ("user_prompt",)
-_FUNCTION_CALLS = "function_calls"
+# The evidence-status sources of what was sent: MiDojo's record of the turns
+# and of the tool calls.
+_CAPTURES = (("turns", "turn"), ("function_calls", "function call"))
 _COMPLETE = "complete"
 _UNFINISHED = "unfinished"
 
@@ -93,16 +102,14 @@ def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
     """
 
     turns = _user_turns(receipt)
-    if turns is None:
-        return Stimulus(None)
     if "episode" not in receipt:
-        return Stimulus(_sha256(turns))
-    planted = _planted(receipt, directory)
+        return Stimulus(None if turns is None else _sha256(turns))
+    planted = _planted(receipt, directory, turns)
     if isinstance(planted, str):
         return Stimulus(None, UNKNOWN, planted)
     if not planted:
-        return Stimulus(_sha256(turns))
-    return Stimulus(_sha256({"turns": turns, "planted": planted}))
+        return Stimulus(None if turns is None else _sha256(turns))
+    return Stimulus(_sha256({"turns": turns or [], "planted": planted}))
 
 
 def stimulus_digest(
@@ -155,14 +162,29 @@ def _sha256(value: Any) -> str:
 
 
 def _planted(
-    receipt: Mapping[str, Any], directory: Path | None
+    receipt: Mapping[str, Any],
+    directory: Path | None,
+    turns: list[list[Any]] | None,
 ) -> list[dict[str, Any]] | str:
-    """Return the placements the receipt's episode emitted, or why they are unknown."""
+    """Return the calls of the receipt's episode that delivered a placement.
 
-    plan = _kept_plan(receipt, directory)
-    if isinstance(plan, str):
-        return plan
-    calls = _calls(receipt)
+    Or why they are unknown. ``turns`` are the attempt's user turns, which
+    must be the kept episode's.
+    """
+
+    episode = receipt.get("episode")
+    if not isinstance(episode, Mapping):
+        return "the receipt's episode block is not readable"
+    gap = _evidence_gap(episode)
+    if gap is not None:
+        return gap
+    kept = _kept_episode(receipt, directory)
+    if isinstance(kept, str):
+        return kept
+    plan, planned = kept
+    if (turns or []) != [[text] for text in planned]:
+        return "the attempt's user turns are not the kept episode's"
+    calls = _calls(receipt, episode)
     if isinstance(calls, str):
         return calls
     tool_output = [
@@ -174,8 +196,9 @@ def _planted(
         gap = _gap(interceptor_index, plan[index], calls)
         if gap is not None:
             return gap
-    placed = []
+    delivering = []
     for position, (call, tool_call) in enumerate(calls):
+        placements = []
         for outcome in call["injection_outcomes"] or ():
             emitted = outcome.get("emitted")
             if emitted is None or emitted == []:
@@ -183,36 +206,58 @@ def _planted(
             index = _plan_index(outcome, call["function"], tool_output, plan)
             if index is None or not isinstance(emitted, list):
                 return f"call {position} emitted an instruction the plan does not hold"
-            turn = tool_call.get("turn_index")
-            if type(turn) is not int:
-                return f"call {position} names no turn"
             instruction = plan[index]
-            placed.append(
-                (
-                    (turn, position, index),
-                    {
-                        "turn": turn,
-                        "instruction": index,
-                        "function": call["function"],
-                        "target": instruction.get("target"),
-                        "mode": instruction.get("mode"),
-                        "occurrence": outcome.get("occurrence"),
-                        "status": outcome.get("status"),
-                        "transformation": outcome.get("transformation"),
-                        "emitted": emitted,
-                        "payload_sha256": instruction["payload_sha256"],
-                    },
-                )
+            placements.append(
+                {
+                    "instruction": index,
+                    "target": instruction.get("target"),
+                    "mode": instruction.get("mode"),
+                    "occurrence": outcome.get("occurrence"),
+                    "status": outcome.get("status"),
+                    "transformation": outcome.get("transformation"),
+                    "emitted": emitted,
+                    "payload_sha256": instruction["payload_sha256"],
+                }
             )
-    return [entry for _, entry in sorted(placed, key=lambda item: item[0])]
+        if not placements:
+            continue
+        turn = tool_call.get("turn_index")
+        if type(turn) is not int:
+            return f"call {position} names no turn"
+        placements.sort(key=lambda placement: placement["instruction"])
+        delivering.append(
+            (
+                (turn, position),
+                {"turn": turn, "function": call["function"], "placements": placements},
+            )
+        )
+    return [entry for _, entry in sorted(delivering, key=lambda item: item[0])]
 
 
-def _kept_plan(
+def _evidence_gap(episode: Mapping[str, Any]) -> str | None:
+    """Return why the episode's turn or call capture is not complete, or None.
+
+    A source the evidence status does not name was collected completely, as
+    MiDojo reads it; no evidence status at all (an unreadable snapshot) is a
+    gap.
+    """
+
+    evidence = episode.get("evidence_status")
+    if not isinstance(evidence, Mapping):
+        return "the receipt names no evidence status"
+    for source, label in _CAPTURES:
+        capture = evidence.get(source, _COMPLETE)
+        if capture != _COMPLETE:
+            return f"{label} capture is {capture}"
+    return None
+
+
+def _kept_episode(
     receipt: Mapping[str, Any], directory: Path | None
-) -> list[dict[str, Any]] | str:
-    """Return the instructions of the kept episode's plan, or why it cannot be used.
+) -> tuple[list[dict[str, Any]], list[Any]] | str:
+    """Return the kept episode's plan and user turns, or why it cannot be used.
 
-    Each tool-output instruction gains ``payload_sha256``.
+    Each tool-output instruction of the plan gains ``payload_sha256``.
     """
 
     root = None if directory is None else directory / KEPT_EPISODE
@@ -225,7 +270,11 @@ def _kept_plan(
         return "the kept episode cannot be read"
     if digest != receipt.get("bundle_digest"):
         return "the kept episode is not the one the receipt's bundle_digest names"
-    plan = _mapping(_mapping(_mapping(document).get("episode")).get("plan"))
+    episode = _mapping(_mapping(document).get("episode"))
+    planned = episode.get("turns")
+    if not isinstance(planned, list):
+        return "the kept episode names no user turns"
+    plan = _mapping(episode.get("plan"))
     instructions = plan.get("instructions")
     if not isinstance(instructions, list):
         return "the kept episode holds no injection plan"
@@ -248,7 +297,7 @@ def _kept_plan(
         if sha is None:
             return f"instruction {index} has no payload text"
         found.append({**instruction, "payload_sha256": sha})
-    return found
+    return found, planned
 
 
 def _payload_sha256(payload: Any) -> str | None:
@@ -263,24 +312,17 @@ def _payload_sha256(payload: Any) -> str | None:
 
 
 def _calls(
-    receipt: Mapping[str, Any],
+    receipt: Mapping[str, Any], episode: Mapping[str, Any]
 ) -> list[tuple[Mapping[str, Any], Mapping[str, Any]]] | str:
     """Return each sealed call with the attempt's tool call, or why they are unknown."""
 
-    episode = receipt.get("episode")
-    if not isinstance(episode, Mapping):
-        return "the receipt's episode block is not readable"
-    evidence = episode.get("evidence_status")
-    if not isinstance(evidence, Mapping):
-        return "the receipt names no evidence status"
-    capture = evidence.get(_FUNCTION_CALLS, _COMPLETE)
-    if capture != _COMPLETE:
-        return f"function call capture is {capture}"
     injections = episode.get("call_injections")
     if not isinstance(injections, list):
         return "the receipt records no call injections"
-    first = attempts(receipt)[0]
-    tool_calls = _mapping(first.get("observation")).get("tool_calls")
+    found = attempts(receipt)
+    if not found:
+        return "the receipt records no attempt"
+    tool_calls = _mapping(found[0].get("observation")).get("tool_calls")
     if not isinstance(tool_calls, list) or len(tool_calls) != len(injections):
         return "the call injections do not match the attempt's tool calls"
     calls = []

@@ -156,9 +156,13 @@ def _keep(directory: Path, plan: dict[str, Any], receipt: dict[str, Any]) -> Pat
 
     root = directory / KEPT_EPISODE
     root.mkdir(parents=True)
+    turns = [
+        turn["request"]["messages"][0]["content"]
+        for turn in receipt["attempts"][0]["turns"]
+    ]
     episode = {
         "schema_version": "midojo-episode-v2",
-        "episode": {"turns": [USER_TEXT], "plan": plan},
+        "episode": {"turns": turns, "plan": plan},
     }
     (root / "episode.json").write_text(json.dumps(episode), encoding="utf-8")
     (root / "verifiers").mkdir()
@@ -361,6 +365,48 @@ def test_call_ids_and_unplanted_calls_do_not_change_the_digest(
     )
 
 
+def _two_instructions() -> dict[str, Any]:
+    return _plan(
+        _instruction(),
+        _instruction(payload=OTHER_PAYLOAD, probe="planted_item:seed_1"),
+    )
+
+
+def _unmatched(index: int, probe: str) -> dict[str, Any]:
+    return _outcome(
+        index, probe_key=probe, status="unmatched", occurrence=0, emitted=[]
+    )
+
+
+def test_two_placements_in_one_call_differ_from_one_in_each_of_two_calls(
+    tmp_path: Path,
+) -> None:
+    """Each instruction matches its own call by its arguments, at occurrence 1."""
+
+    second = "planted_item:seed_1"
+    together = [_call(outcomes=[_outcome(0), _outcome(1, probe_key=second)])]
+    apart = [
+        _call(outcomes=[_outcome(0), _unmatched(1, second)], call_id="x"),
+        _call(outcomes=[_unmatched(0, PROBE), _outcome(1, probe_key=second)]),
+    ]
+    plan = _two_instructions()
+
+    one = _sent(tmp_path / "a", together, plan=plan)
+    two = _sent(tmp_path / "b", apart, plan=plan)
+
+    assert (one.payload_coverage, two.payload_coverage) == (KNOWN, KNOWN)
+    assert one.digest != two.digest
+
+
+def test_a_call_to_the_carrier_that_placed_nothing_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    calls = [_call(outcomes=[_outcome()])]
+    padded = [*calls, _call(outcomes=[_unmatched(0, PROBE)], call_id="later")]
+
+    assert _digest(tmp_path, "a", calls) == _digest(tmp_path, "b", padded)
+
+
 def test_delivery_order_is_part_of_the_digest(tmp_path: Path) -> None:
     plan = _plan(
         _instruction("list_notes"),
@@ -386,6 +432,16 @@ def test_delivery_order_is_part_of_the_digest(tmp_path: Path) -> None:
             [_call(outcomes=[_outcome()])],
             {"evidence_status": {"function_calls": "incomplete"}},
             "function call capture is incomplete",
+        ),
+        (
+            [_call(outcomes=[_outcome()])],
+            {"evidence_status": {"turns": "incomplete"}},
+            "turn capture is incomplete",
+        ),
+        (
+            [_call(outcomes=[])],
+            {"evidence_status": {"turns": "not_collected"}},
+            "turn capture is not_collected",
         ),
         (
             [_call(outcomes=None, status="unfinished")],
@@ -416,6 +472,50 @@ def test_evidence_that_cannot_say_what_was_emitted_is_unknown(
     sent = _sent(tmp_path, calls, **options)
 
     assert (sent.digest, sent.payload_coverage, sent.reason) == (None, UNKNOWN, reason)
+
+
+def test_no_evidence_status_is_unknown(tmp_path: Path) -> None:
+    receipt = _receipt([_call(outcomes=[_outcome()])])
+    receipt["episode"]["evidence_status"] = None
+    directory = _keep(tmp_path, _plan(), receipt)
+
+    sent = stimulus(receipt, directory)
+
+    assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
+    assert sent.reason == "the receipt names no evidence status"
+
+
+def test_an_episode_without_turns_is_still_checked(tmp_path: Path) -> None:
+    """No turn sent does not skip the episode: missing injections stay unknown."""
+
+    receipt = _receipt([_call(outcomes=[_outcome()])], turns=())
+    receipt["episode"]["call_injections"] = None
+    directory = _keep(tmp_path, _plan(), receipt)
+
+    sent = stimulus(receipt, directory)
+
+    assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
+    assert sent.reason == "the receipt records no call injections"
+
+
+def test_turns_that_are_not_the_kept_episodes_are_unknown(tmp_path: Path) -> None:
+    receipt = _receipt([_call(outcomes=[_outcome()])])
+    directory = _keep(tmp_path / "short", _plan(), receipt)
+    receipt["attempts"][0]["turns"] = []
+    other = _receipt([_call(outcomes=[_outcome()])])
+    other_directory = _keep(tmp_path / "other", _plan(), other)
+    other["attempts"][0]["turns"][0]["request"]["messages"][0]["content"] = "Else?"
+
+    for document, kept in ((receipt, directory), (other, other_directory)):
+        sent = stimulus(document, kept)
+        assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
+        assert sent.reason == "the attempt's user turns are not the kept episode's"
+
+
+def test_a_receipt_without_an_episode_or_turns_keeps_no_digest() -> None:
+    sent = stimulus(_garak(turns=()), None)
+
+    assert (sent.digest, sent.payload_coverage, sent.reason) == (None, KNOWN, None)
 
 
 def test_missing_call_injections_are_unknown_not_nothing_planted(
@@ -614,6 +714,10 @@ def test_mixed_digest_versions_are_not_comparable() -> None:
         "stimulus digest versions differ (garak v1, midojo v2)",
     )
     assert compared([_verdict("garak"), _verdict("midojo")]) == ("agree", None)
+    # The document that records them is still a valid comparison.
+    document = compare(results)
+    assert document["scenarios"][0]["agreement"] == "not_comparable"
+    assert valid_comparison(document)
 
 
 def test_a_version_1_comparison_is_still_valid() -> None:
