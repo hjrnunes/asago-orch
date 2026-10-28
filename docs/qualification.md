@@ -1135,8 +1135,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
 - **Revisions.** Orch pins MiDojo at
-  `5cadb090231af7846214bbc7eac38f9a1f054d95` (`tools.midojo.revision`): the
-  tool-call-condition v2 merge, over the host-mode session boundary (a
+  `c75a066bd3696546fae9ba3e3fd1d844bfa18125` (`tools.midojo.revision`): the
+  evidence-honesty merge (OpenShell keeps the logs it read, marked
+  incomplete, when its log sync marker cannot be sent, and drops every sync
+  marker's events from the evidence), over the independence checks (05ca5a1,
+  tests and docs only), the placed-payload recording (a19562e: each placement
+  outcome records the payload's digest, the digest of what it wrote and its
+  slot; the consumer maps that slot to its seed slot name in the receipt, and
+  a snapshot without the new fields keeps its digest), the agent-mode session
+  boundary (52be235: agent-mode sandboxes no longer get the control token;
+  orch's host interception is unchanged) and the tool-call-condition v2
+  merge, over the host-mode session boundary (a
   control plane served over HTTP without a control token refuses host mode;
   the runner's `midojo.open_episode` opens an in-process control plane no
   app serves, which needs no token) and the result-record matching merge,

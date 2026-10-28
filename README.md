@@ -202,8 +202,15 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `5cadb090231af7846214bbc7eac38f9a1f054d95`, the fork's
-`asago/main` at the tool-call-condition v2 merge (its verifiers implement
+exactly at `c75a066bd3696546fae9ba3e3fd1d844bfa18125`, the fork's
+`asago/main` at the evidence-honesty merge (OpenShell keeps the logs it
+read, marked incomplete, when its log sync marker cannot be sent, and
+leaves every sync marker out of the evidence). Below it are the
+independence checks (05ca5a1, tests and docs only), the placed-payload
+recording (a19562e: each placement outcome in a sealed snapshot records
+the payload's digest, the digest of what it wrote and its slot), the
+agent-mode session boundary (52be235, which leaves orch's host interception
+unchanged) and the tool-call-condition v2 merge (its verifiers implement
 v2, and its checkout carries the v2 vectors doctor compares). It contains
 the host-mode session boundary (a control plane served over HTTP without a
 control token refuses host mode; the in-process one orch's runner opens
