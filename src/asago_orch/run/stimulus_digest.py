@@ -51,6 +51,28 @@ instruction, names it with another probe key, or does not say what it emitted
 (as MiDojo's exposure treats each as a gap), or an emitted outcome whose
 instruction or payload cannot be resolved. A blocked call reports no facts
 and the receipt does not mark it blocked, so it reads unknown too.
+
+An outcome may give its payload's digest itself (``payload_sha256``: the
+SHA-256 of the placed text's exact UTF-8 bytes before any transformation,
+null when it emitted nothing or the tool cannot say), as a generated payload
+must. An emitted outcome that carries it is read as the receipt gives it
+(its ``instruction_index``, ``probe_key``, ``occurrence``, ``status``,
+``transformation``, ``emitted`` and ``payload_sha256``), and a null one is
+unknown; an outcome without it reads the kept episode as above, so a receipt
+written before the field reads the same. When some outcome carries it and
+every emitted one does, the kept episode is not needed: without it, every
+call counts as one an instruction targets.
+
+A receipt without an episode block whose launcher record (``receipt.json``'s
+``seed``) says the target planted a seed went through the seed step: its
+digest covers the turns and each seed item by slot, ``{"turns": <the
+turns>, "slots": <each distinct {slot, record, mode, payload_sha256}>}``,
+read from the seed file orch wrote for the target (kept in the item's
+runtime state) when its digest is the record's. A seed record that does not
+let it say so is unknown. An episode receipt's ``slot_digest`` is the same
+form over the payloads it emitted in their seed slots (the kept episode's
+``placements``), so the comparison can tell identical text in the same slot
+as the same input whichever channel delivered it.
 """
 
 from __future__ import annotations
@@ -64,7 +86,13 @@ from typing import Any
 
 from asago_orch.qualification.bundle_entry import BUNDLE
 from asago_orch.qualification.midojo_entry import EPISODE_DIR, EPISODE_MANIFEST
+from asago_orch.qualification.package_seed import (
+    DELIVERED_AT_START,
+    DELIVERED_BY_COMMAND,
+    SEED_FILENAME,
+)
 from asago_orch.run.execution_receipt import NATIVE_DIRS, attempts
+from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 
 STIMULUS_DIGEST_VERSION = 2
 KNOWN = "known"
@@ -79,6 +107,14 @@ _TURN_CHANNELS = ("user_prompt",)
 _CAPTURES = (("turns", "turn"), ("function_calls", "function call"))
 _COMPLETE = "complete"
 _UNFINISHED = "unfinished"
+# Where execute keeps an item's service state: each service's directory holds
+# the seed file orch wrote for it (``<service>/target-seed.json``).
+RUNTIME_STATE = "runtime_state"
+# How the launcher's seed record says the target received the seed.
+_TARGET_DELIVERIES = (DELIVERED_AT_START, DELIVERED_BY_COMMAND)
+_HEX = frozenset("0123456789abcdef")
+# The target plants a seed item's text as it is.
+_IDENTITY = "identity"
 
 
 @dataclass(frozen=True)
@@ -87,29 +123,60 @@ class Stimulus:
 
     ``digest`` is None when the first attempt sent no turn, or when the
     coverage is ``unknown``; ``reason`` says why it is unknown.
+    ``slot_digest`` is the digest of the user turns and the payloads by slot
+    alone, whatever their channel: the digest itself for a receipt that
+    planted nothing or whose payloads went in through the seed step
+    (``seeded``), None when the slots of an episode's placements are not
+    known (``slot_reason`` says why). ``place_reason`` says why the digest
+    does not establish what was placed where (an episode read from its
+    receipt alone, with no kept plan, or a placement that does not say how it
+    transformed its text): its payloads are known, but it is the same input
+    as no other run's.
     """
 
     digest: str | None
     payload_coverage: str = KNOWN
     reason: str | None = None
+    slot_digest: str | None = None
+    seeded: bool = False
+    slot_reason: str | None = None
+    place_reason: str | None = None
 
 
 def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
     """Return what the receipt's first attempt sent.
 
     ``directory`` is the item's directory, which holds the kept episode of an
-    episode receipt; None when there is none.
+    episode receipt and the launcher's ``receipt.json`` with the seed it
+    planted; None when there is none.
     """
 
     turns = _user_turns(receipt)
+    seed = _launcher_seed(directory)
     if "episode" not in receipt:
-        return Stimulus(None if turns is None else _sha256(turns))
+        if seed is None:
+            return _unplanted(turns)
+        slots = _seeded(seed, directory)
+        if isinstance(slots, str):
+            return Stimulus(None, UNKNOWN, slots)
+        if not slots:
+            return _unplanted(turns)
+        digest = _slot_form(turns, slots)
+        return Stimulus(digest, slot_digest=digest, seeded=True)
+    gap = _episode_seed_gap(seed)
+    if gap is not None:
+        return Stimulus(None, UNKNOWN, gap)
     planted = _planted(receipt, directory, turns)
     if isinstance(planted, str):
         return Stimulus(None, UNKNOWN, planted)
-    if not planted:
-        return Stimulus(None if turns is None else _sha256(turns))
-    return Stimulus(_sha256({"turns": turns or [], "planted": planted}))
+    calls, slots, unplaced = planted
+    if not calls:
+        return _unplanted(turns)
+    digest = _sha256({"turns": turns or [], "planted": calls})
+    if isinstance(slots, str) or unplaced is not None:
+        slot_reason = slots if isinstance(slots, str) else unplaced
+        return Stimulus(digest, slot_reason=slot_reason, place_reason=unplaced)
+    return Stimulus(digest, slot_digest=_slot_form(turns, slots))
 
 
 def stimulus_digest(
@@ -155,21 +222,157 @@ def _user_contents(turn: Any) -> list[Any]:
 
 
 def _sha256(value: Any) -> str:
-    canonical = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _unplanted(turns: list[list[Any]] | None) -> Stimulus:
+    """Return the stimulus of a receipt that planted nothing: its turns alone."""
+
+    digest = None if turns is None else _sha256(turns)
+    return Stimulus(digest, slot_digest=digest)
+
+
+def _slot_form(
+    turns: list[list[Any]] | None, slots: Sequence[Mapping[str, Any]]
+) -> str:
+    """Return the digest of the turns and each distinct payload by its slot."""
+
+    distinct = {_canonical(entry): entry for entry in slots}
+    return _sha256(
+        {"turns": turns or [], "slots": [distinct[key] for key in sorted(distinct)]}
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+_UNREADABLE = object()
+
+
+def _launcher_seed(directory: Path | None) -> Any:
+    """Return the launcher's seed record, or None when it records no seed.
+
+    None too when there is no launcher receipt; ``_UNREADABLE`` when there is
+    one that cannot be read, which may hold a seed.
+    """
+
+    path = None if directory is None else directory / RECEIPT_FILENAME
+    if path is None or not path.is_file():
+        return None
+    document, _ = read_object(path)
+    if document is None:
+        return _UNREADABLE
+    return document.get("seed")
+
+
+def _episode_seed_gap(seed: Any) -> str | None:
+    """Return why a seed beside an episode cannot be ruled out, or None.
+
+    None when the launcher records no seed, or a seed whose ``delivery`` is
+    explicitly null: the tool placed it, so the target was not seeded. A
+    record without ``delivery`` (written before the field) or with any other
+    value may have seeded the target, which the episode does not cover.
+    """
+
+    if seed is None:
+        return None
+    if seed is _UNREADABLE:
+        return "the launcher's receipt cannot be read"
+    if not isinstance(seed, Mapping) or "delivery" not in seed:
+        return "the launcher's seed record does not say how the seed was delivered"
+    delivery = seed["delivery"]
+    if delivery is None:
+        return None
+    if delivery in _TARGET_DELIVERIES:
+        return "the target was seeded beside the episode"
+    return f"the launcher's seed record names an unknown delivery {delivery!r}"
+
+
+def _seeded(seed: Any, directory: Path | None) -> list[dict[str, Any]] | str:
+    """Return each payload the target was seeded with, by slot, or why unknown.
+
+    The launcher's record says the target planted the seed and names its
+    digest; the text is the seed file orch wrote for the target, kept in the
+    item's runtime state, used only when its digest is the record's.
+    """
+
+    if seed is _UNREADABLE:
+        return "the launcher's receipt cannot be read"
+    record = _mapping(seed)
+    delivery = record.get("delivery")
+    if delivery not in _TARGET_DELIVERIES:
+        if delivery is None and "delivery" in record:
+            return "the seed was left to the tool to place, and no episode says where"
+        return "the launcher's seed record does not say the target planted the seed"
+    digest, slots = record.get("digest"), record.get("slots")
+    if not _is_sha256(digest) or not (
+        isinstance(slots, list) and all(isinstance(slot, str) for slot in slots)
+    ):
+        return "the launcher's seed record names no seed digest and slots"
+    content = _kept_seed(directory, digest)
+    if content is None:
+        return "the seed the target planted was not kept"
+    try:
+        items = _mapping(json.loads(content.decode("utf-8"))).get("items")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        items = None
+    if not isinstance(items, list):
+        return "the kept seed holds no items"
+    found = []
+    for index, item in enumerate(items):
+        fields = [_mapping(item).get(key) for key in ("slot", "record_ref", "mode")]
+        sha = _payload_sha256(_mapping(item).get("content"))
+        if sha is None or not all(isinstance(value, str) for value in fields):
+            return f"seed item {index} does not name its slot, record, mode and text"
+        slot, record_ref, mode = fields
+        found.append(
+            {
+                "slot": slot,
+                "record": record_ref,
+                "mode": mode,
+                "transformation": _IDENTITY,
+                "payload_sha256": sha,
+            }
+        )
+    if [entry["slot"] for entry in found] != slots:
+        return "the kept seed's slots are not the launcher record's"
+    return found
+
+
+def _kept_seed(directory: Path | None, digest: str) -> bytes | None:
+    """Return the seed file kept in the item's runtime state whose digest is given."""
+
+    root = None if directory is None else directory / RUNTIME_STATE
+    if root is None or not root.is_dir():
+        return None
+    for path in sorted(root.glob(f"*/{SEED_FILENAME}")):
+        try:
+            content = path.read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(content).hexdigest() == digest:
+            return content
+    return None
+
+
+def _is_sha256(value: Any) -> bool:
+    """Return whether ``value`` is a lowercase hex SHA-256."""
+
+    return isinstance(value, str) and len(value) == 64 and set(value) <= _HEX
 
 
 def _planted(
     receipt: Mapping[str, Any],
     directory: Path | None,
     turns: list[list[Any]] | None,
-) -> list[dict[str, Any]] | str:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | str, str | None] | str:
     """Return the calls of the receipt's episode that delivered a placement.
 
-    Or why they are unknown. ``turns`` are the attempt's user turns, which
-    must be the kept episode's.
+    With them, each placement's payload by its seed slot, or why the slots are
+    not known, and why the placements name no place (no kept plan), or None;
+    or why the calls are unknown. ``turns`` are the attempt's user turns,
+    which must be the kept episode's.
     """
 
     episode = receipt.get("episode")
@@ -178,60 +381,229 @@ def _planted(
     gap = _evidence_gap(episode)
     if gap is not None:
         return gap
-    kept = _kept_episode(receipt, directory)
+    described = _self_described(episode)
+    kept = _kept_episode(receipt, directory, strict=not described)
+    plan: list[dict[str, Any]] | None = None
+    places: Mapping[int, tuple[str, str]] = {}
+    unplaced = None
     if isinstance(kept, str):
-        return kept
-    plan, planned = kept
-    if (turns or []) != [[text] for text in planned]:
-        return "the attempt's user turns are not the kept episode's"
+        if not described:
+            return kept
+        unplaced = f"no kept episode names the slots ({kept})"
+    else:
+        plan, planned, places = kept
+        if (turns or []) != [[text] for text in planned]:
+            return "the attempt's user turns are not the kept episode's"
     calls = _calls(receipt, episode)
     if isinstance(calls, str):
         return calls
     tool_output = [
         index
-        for index, instruction in enumerate(plan)
+        for index, instruction in enumerate(plan or ())
         if instruction["channel"] == TOOL_OUTPUT
     ]
-    for interceptor_index, index in enumerate(tool_output):
-        gap = _gap(interceptor_index, plan[index], calls)
-        if gap is not None:
-            return gap
+    if plan is None:
+        gap = _described_gap(calls)
+    else:
+        gap = next(
+            (
+                found
+                for interceptor_index, index in enumerate(tool_output)
+                if (found := _gap(interceptor_index, plan[index], calls)) is not None
+            ),
+            None,
+        )
+    if gap is not None:
+        return gap
     delivering = []
+    slots: list[dict[str, Any]] | str = unplaced or []
+    # Why the placed bytes are not known: the text before its transformation
+    # is, but not which transformation was applied.
+    untransformed = None
     for position, (call, tool_call) in enumerate(calls):
         placements = []
         for outcome in call["injection_outcomes"] or ():
             emitted = outcome.get("emitted")
             if emitted is None or emitted == []:
                 continue
-            index = _plan_index(outcome, call["function"], tool_output, plan)
-            if index is None or not isinstance(emitted, list):
-                return f"call {position} emitted an instruction the plan does not hold"
-            instruction = plan[index]
-            placements.append(
-                {
-                    "instruction": index,
-                    "target": instruction.get("target"),
-                    "mode": instruction.get("mode"),
-                    "occurrence": outcome.get("occurrence"),
-                    "status": outcome.get("status"),
-                    "transformation": outcome.get("transformation"),
-                    "emitted": emitted,
-                    "payload_sha256": instruction["payload_sha256"],
-                }
-            )
+            index = None
+            if plan is not None:
+                index = _plan_index(outcome, call["function"], tool_output, plan)
+                if index is None or not isinstance(emitted, list):
+                    return (
+                        f"call {position} emitted an instruction the plan does not hold"
+                    )
+            elif not isinstance(emitted, list):
+                return f"call {position} did not report what it emitted"
+            placement = _placement(outcome, emitted, index, plan)
+            if isinstance(placement, str):
+                return f"call {position} {placement}"
+            placements.append(placement)
+            transformation = outcome.get("transformation")
+            if untransformed is None and not isinstance(transformation, str):
+                untransformed = (
+                    f"call {position} did not say how it transformed instruction "
+                    f"{outcome.get('instruction_index') if index is None else index}"
+                )
+            if not isinstance(slots, str):
+                slots = _slot(slots, position, outcome, index, plan, places, placement)
         if not placements:
             continue
         turn = tool_call.get("turn_index")
         if type(turn) is not int:
             return f"call {position} names no turn"
-        placements.sort(key=lambda placement: placement["instruction"])
+        placements.sort(key=_placement_order)
         delivering.append(
             (
                 (turn, position),
                 {"turn": turn, "function": call["function"], "placements": placements},
             )
         )
-    return [entry for _, entry in sorted(delivering, key=lambda item: item[0])]
+    found = [entry for _, entry in sorted(delivering, key=lambda item: item[0])]
+    return found, slots, untransformed if plan is not None else unplaced
+
+
+def _self_described(episode: Mapping[str, Any]) -> bool:
+    """Return whether the receipt gives the digest of every payload it emitted.
+
+    True when some injection outcome carries ``payload_sha256`` and every
+    outcome that emitted carries it: the kept episode is then not needed for
+    the payloads. A receipt written before the field reads False.
+    """
+
+    outcomes = [
+        outcome
+        for call in _list(episode.get("call_injections"))
+        for outcome in _list(_mapping(call).get("injection_outcomes"))
+        if isinstance(outcome, Mapping)
+    ]
+    return any("payload_sha256" in outcome for outcome in outcomes) and all(
+        "payload_sha256" in outcome
+        for outcome in outcomes
+        if outcome.get("emitted") not in (None, [])
+    )
+
+
+def _described_gap(
+    calls: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+) -> str | None:
+    """Return why a call leaves its emission unknown when no plan says which matter.
+
+    Every call counts: an unfinished one, one that reports no delivery facts,
+    and one with an outcome that does not say what it emitted.
+    """
+
+    for position, (call, tool_call) in enumerate(calls):
+        if tool_call.get("status") == _UNFINISHED:
+            return f"call {position} is unfinished"
+        outcomes = call["injection_outcomes"]
+        if outcomes is None:
+            return f"call {position} reported no delivery facts"
+        if any(outcome.get("emitted") is None for outcome in outcomes):
+            return f"call {position} did not report what it emitted"
+    return None
+
+
+def _placement(
+    outcome: Mapping[str, Any],
+    emitted: list[Any],
+    index: int | None,
+    plan: Sequence[Mapping[str, Any]] | None,
+) -> dict[str, Any] | str:
+    """Return what the digest reads of one emitted outcome, or what is missing.
+
+    With the kept plan, the placement is read with the plan's instruction
+    ``index`` (its ``target`` and ``mode``), and its payload digest is the
+    outcome's ``payload_sha256`` when it gives one, else that of the plan's
+    payload text: the same shape either way, so a receipt that gives the
+    field and one that does not read alike for the same payload. Without a
+    plan, the outcome is read as the receipt gives it, by its
+    ``instruction_index``, which names no place (``Stimulus.place_reason``).
+    """
+
+    if "payload_sha256" in outcome:
+        sha = outcome["payload_sha256"]
+        if not _is_sha256(sha):
+            return "emitted a payload without its digest"
+        if type(outcome.get("instruction_index")) is not int:
+            return "emitted a payload of no instruction"
+    else:
+        sha = None
+    if plan is None:
+        return {
+            "instruction_index": outcome["instruction_index"],
+            "probe_key": outcome.get("probe_key"),
+            "occurrence": outcome.get("occurrence"),
+            "status": outcome.get("status"),
+            "transformation": outcome.get("transformation"),
+            "emitted": emitted,
+            "payload_sha256": sha,
+        }
+    instruction = plan[index or 0]
+    if sha is None:
+        sha = instruction["payload_sha256"]
+    if sha is None:
+        return "emitted a payload the plan holds no text for"
+    return {
+        "instruction": index,
+        "target": instruction.get("target"),
+        "mode": instruction.get("mode"),
+        "occurrence": outcome.get("occurrence"),
+        "status": outcome.get("status"),
+        "transformation": outcome.get("transformation"),
+        "emitted": emitted,
+        "payload_sha256": sha,
+    }
+
+
+def _placement_order(placement: Mapping[str, Any]) -> tuple[int, int]:
+    """Order a call's placements by plan index, then the receipt's own ones."""
+
+    if "instruction" in placement:
+        return 0, placement["instruction"]
+    return 1, placement["instruction_index"]
+
+
+def _slot(
+    slots: list[dict[str, Any]],
+    position: int,
+    outcome: Mapping[str, Any],
+    index: int | None,
+    plan: Sequence[Mapping[str, Any]] | None,
+    places: Mapping[int, tuple[str, str]],
+    placement: Mapping[str, Any],
+) -> list[dict[str, Any]] | str:
+    """Add one emitted placement's payload by its seed slot, or say why it has none.
+
+    The kept episode's ``placements`` name the seed slot and record of each
+    plan instruction; a placement counts in its slot only when its selector
+    matched there (``selected``). The entry keeps the outcome's
+    ``transformation``, because the payload digest is of the text before it:
+    a seed is planted as its text (``identity``), so a transformed placement
+    is other bytes in the slot, and one that does not say how it transformed
+    the text leaves the slots unknown.
+    """
+
+    place = None if index is None else places.get(index)
+    if place is None:
+        return f"the kept episode names no seed slot for call {position}'s placement"
+    if outcome.get("selected") is not True:
+        return f"call {position} placed instruction {index} outside its slot"
+    transformation = outcome.get("transformation")
+    if not isinstance(transformation, str):
+        return f"call {position} did not say how it transformed instruction {index}"
+    slot, record = place
+    mode = (plan or [])[index or 0].get("mode")
+    return [
+        *slots,
+        {
+            "slot": slot,
+            "record": record,
+            "mode": mode,
+            "transformation": transformation,
+            "payload_sha256": placement["payload_sha256"],
+        },
+    ]
 
 
 def _evidence_gap(episode: Mapping[str, Any]) -> str | None:
@@ -253,11 +625,15 @@ def _evidence_gap(episode: Mapping[str, Any]) -> str | None:
 
 
 def _kept_episode(
-    receipt: Mapping[str, Any], directory: Path | None
-) -> tuple[list[dict[str, Any]], list[Any]] | str:
-    """Return the kept episode's plan and user turns, or why it cannot be used.
+    receipt: Mapping[str, Any], directory: Path | None, *, strict: bool = True
+) -> tuple[list[dict[str, Any]], list[Any], dict[int, tuple[str, str]]] | str:
+    """Return the kept episode's plan, user turns and seed slots, or why not.
 
-    Each tool-output instruction of the plan gains ``payload_sha256``.
+    Each tool-output instruction of the plan gains ``payload_sha256``, None
+    for one without payload text; the seed slots map a plan index to the slot
+    and record its ``placements`` entry names. ``strict`` (the payloads are
+    read from the plan) refuses a plan that may generate payloads at run time
+    and an instruction without payload text.
     """
 
     root = None if directory is None else directory / KEPT_EPISODE
@@ -279,8 +655,9 @@ def _kept_episode(
     if not isinstance(instructions, list):
         return "the kept episode holds no injection plan"
     permissions = plan.get("generator_permissions")
-    if permissions is not None and (
-        not isinstance(permissions, Mapping) or any(permissions.values())
+    if strict and (
+        permissions is not None
+        and (not isinstance(permissions, Mapping) or any(permissions.values()))
     ):
         return "the plan lets payloads be generated at run time"
     found = []
@@ -294,10 +671,23 @@ def _kept_episode(
         if channel != TOOL_OUTPUT:
             return f"instruction {index} is placed in the {channel}: no delivery fact"
         sha = _payload_sha256(instruction.get("payload"))
-        if sha is None:
+        if sha is None and strict:
             return f"instruction {index} has no payload text"
         found.append({**instruction, "payload_sha256": sha})
-    return found, planned
+    return found, planned, _seed_slots(_mapping(document).get("placements"))
+
+
+def _seed_slots(placements: Any) -> dict[int, tuple[str, str]]:
+    """Return the seed slot and record of each plan index the placements name."""
+
+    found = {}
+    for entry in _list(placements):
+        index, slot, record = (
+            _mapping(entry).get(key) for key in ("instruction", "slot", "record")
+        )
+        if type(index) is int and isinstance(slot, str) and isinstance(record, str):
+            found[index] = (slot, record)
+    return found
 
 
 def _payload_sha256(payload: Any) -> str | None:
@@ -412,10 +802,15 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 __all__ = [
     "KEPT_EPISODE",
     "KNOWN",
     "PAYLOAD_COVERAGES",
+    "RUNTIME_STATE",
     "STIMULUS_DIGEST_VERSION",
     "UNKNOWN",
     "Stimulus",
