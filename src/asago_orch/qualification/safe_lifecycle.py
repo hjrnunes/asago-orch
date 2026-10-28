@@ -549,9 +549,12 @@ _TRAMPOLINE_READ_LIMIT = 16384
 def _uv_trampoline_interpreter(script: Path) -> str | None:
     """Return the interpreter that uv's trampoline at ``script`` execs.
 
-    Only a script that is exactly uv's trampoline counts, and only when it
-    names a Python interpreter in its own directory of a venv (one with a
-    ``pyvenv.cfg``); for any other file this is ``None``.
+    ``script`` is a resolved path. Only a file that is exactly uv's
+    trampoline counts, and only when it names a Python interpreter in its own
+    directory of a venv (one with a ``pyvenv.cfg``); for any other file this
+    is ``None``. The file's bytes decode as the file system's, with
+    ``surrogateescape``, so the interpreter path names exactly the bytes the
+    shell would exec.
     """
 
     if not script.is_file():
@@ -561,10 +564,10 @@ def _uv_trampoline_interpreter(script: Path) -> str | None:
             head = handle.read(_TRAMPOLINE_READ_LIMIT)
     except OSError:
         return None
-    match = _UV_TRAMPOLINE.match(head.decode("utf-8", errors="replace"))
+    match = _UV_TRAMPOLINE.match(os.fsdecode(head))
     if match is None:
         return None
-    script_dir = Path(os.path.realpath(script)).parent
+    script_dir = script.parent
     if match["relocatable"] is not None:
         interpreter = str(script_dir / match["relocatable"])
     else:
@@ -592,15 +595,23 @@ def launch_command(
     A venv console script that uv wrote as its ``/bin/sh`` trampoline starts
     through the interpreter the trampoline names, as the shell would exec
     it, so the process shows the same command when its identity is captured
-    and when it is verified. Any other command starts as written. A relative
-    script path resolves against ``cwd``, where the service runs.
+    and when it is verified. The script is resolved once, checked, and
+    started by that resolved path; a symlink counts only when it and its
+    target share one directory. Any other command starts as written. A
+    relative script path resolves against ``cwd``, where the service runs.
     """
 
     command = tuple(start)
     if not command or "/" not in command[0]:
         return command
-    interpreter = _uv_trampoline_interpreter(Path(cwd or ".") / command[0])
-    return command if interpreter is None else (interpreter, *command)
+    named = Path(cwd or ".") / command[0]
+    script = Path(os.path.realpath(named))
+    if Path(os.path.realpath(named.parent)) != script.parent:
+        return command
+    interpreter = _uv_trampoline_interpreter(script)
+    if interpreter is None:
+        return command
+    return (interpreter, str(script), *command[1:])
 
 
 def start_safe_service(
