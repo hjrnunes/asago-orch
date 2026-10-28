@@ -958,19 +958,22 @@ The pages show every tool and how the tools compare, and pick no winner:
   (`execute/output/<tool>/<SCN>/`, or `execute/output/<SCN>/` in the old
   layout), and its twin pair. A scenario with several tools leads with the
   comparison: "The tools agree", "The tools disagree", "The tools sent
-  different input" (`not_comparable`), "Only one tool reached a verdict" or
-  "No tool reached a verdict".
+  different input" (`not_comparable`), "The tools' payloads could not be
+  compared" (`not_comparable` because a tool that reached a verdict has an
+  `unknown` payload coverage), "Only one tool reached a verdict" or "No tool
+  reached a verdict".
 - Where a view has room for one word per scenario (the scenario table, the
   harm cards, the marks on an attack tree, the checks column of the map), it
   shows the outcome every tool that ran the scenario found, else "Tools
-  disagree", "Different input" or "Tools differ". In a run of several tools
+  disagree", "Different input", "Payloads unknown" or "Tools differ". In a run of several tools
   the checks column counts the disagreements, the validation summary counts
   each tool's executions and the scenarios by comparison, and the scenario
   funnels count each tool's executed packages.
 - The summary's results table names the tools that ran each test. A test the
   tools disagreed on reads only "The tools disagreed", linked to its trace in
-  `engineering.html`; one whose tools sent different input or otherwise
-  differ shows each tool's result under its name.
+  `engineering.html`; one whose tools sent different input, whose payloads
+  could not be compared, or that otherwise differ shows each tool's result
+  under its name.
 
 A single-tool run's pages read per-tool results too, which changes two things
 from earlier reports: the validation summary's "did not run to completion"
