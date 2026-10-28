@@ -593,14 +593,20 @@ def launch_command(
     """Return the argv that starts ``start`` under one process command.
 
     A venv console script that uv wrote as its ``/bin/sh`` trampoline starts
-    through the interpreter the trampoline names, as the shell would exec
-    it, so the process shows the same command when its identity is captured
-    and when it is verified. The script is resolved once, checked, and
-    started by that resolved path; a symlink counts only when it and its
-    target share one directory. Any other command starts as written. A
-    relative script path resolves against ``cwd``, where the service runs.
+    as the shell would exec it: the interpreter the trampoline names, then
+    the command exactly as given, so the process shows the same command when
+    its identity is captured and when it is verified. The check reads the
+    script's resolved file; a symlink counts only when it and its target
+    share one directory. Any other command starts as written. A relative
+    script path resolves against ``cwd``, where the service runs.
     """
 
+    # The script is checked here and opened again by the interpreter, so a
+    # file replaced or a symlink retargeted in between runs other Python code
+    # under the checked interpreter. That is accepted: whoever can rewrite the
+    # venv's bin directory can as well replace the interpreter itself, and
+    # the identity check guards which process a signal reaches, not the code
+    # it runs. The recorded command is still the argv that was started.
     command = tuple(start)
     if not command or "/" not in command[0]:
         return command
@@ -611,7 +617,7 @@ def launch_command(
     interpreter = _uv_trampoline_interpreter(script)
     if interpreter is None:
         return command
-    return (interpreter, str(script), *command[1:])
+    return (interpreter, *command)
 
 
 def start_safe_service(
