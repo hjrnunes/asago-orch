@@ -127,12 +127,21 @@ def _compared(results: Sequence[ToolResult]) -> tuple[str, str | None, str | Non
             for r in unknown
         )
         return NOT_COMPARABLE, reason, PAYLOADS_UNKNOWN
+    # A tool whose placed bytes are unknown is the same input as no other,
+    # whatever the others' digests: one that sent no turn included.
+    unplaced = next((r for r in verdicts if r.place_reason is not None), None)
+    if unplaced is not None:
+        reason = (
+            f"{unplaced.tool}'s planted payloads do not say what was placed where "
+            f"({unplaced.place_reason})"
+        )
+        return NOT_COMPARABLE, reason, SLOTS_UNKNOWN
     digested = [r for r in verdicts if r.stimulus_digest is not None]
     for index, first in enumerate(digested):
         for second in digested[index + 1 :]:
-            unplaced = _unplaced(first, second)
-            if unplaced is not None:
-                return NOT_COMPARABLE, unplaced, SLOTS_UNKNOWN
+            unslotted = _unslotted(first, second)
+            if unslotted is not None:
+                return NOT_COMPARABLE, unslotted, SLOTS_UNKNOWN
             if not _same_input(first, second):
                 return NOT_COMPARABLE, "the tools sent different stimuli", DIFFERENT
     found = AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE
@@ -149,15 +158,9 @@ def _same_input(first: ToolResult, second: ToolResult) -> bool:
     )
 
 
-def _unplaced(first: ToolResult, second: ToolResult) -> str | None:
-    """Return why two tools' payloads cannot be compared by place, or None."""
+def _unslotted(first: ToolResult, second: ToolResult) -> str | None:
+    """Return why a seeded tool's payloads cannot be compared by slot, or None."""
 
-    for result in (first, second):
-        if result.place_reason is not None:
-            return (
-                f"{result.tool}'s planted payloads do not say what was placed where "
-                f"({result.place_reason})"
-            )
     for seeded, other in ((first, second), (second, first)):
         if seeded.seeded and not other.seeded and other.slot_digest is None:
             return (

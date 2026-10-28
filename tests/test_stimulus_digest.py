@@ -1476,3 +1476,32 @@ def test_an_unknown_transformation_leaves_the_digest_as_it_was(tmp_path: Path) -
 
     assert sent.digest == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert sent.place_reason == "call 0 did not say how it transformed instruction 0"
+
+
+@pytest.mark.parametrize(
+    ("second", "would_be"), [("detected", "agree"), ("not_detected", "disagree")]
+)
+def test_unknown_placed_bytes_beside_a_run_that_sent_no_turn_are_not_comparable(
+    tmp_path: Path, second: str, would_be: str
+) -> None:
+    """Only the episode has a digest; its unknown bytes still block the comparison."""
+
+    unsaid = [_call(outcomes=[_outcome(transformation=None)])]
+    scenario = _scenario(
+        tmp_path,
+        {
+            "garak": (_garak(turns=()), None),
+            "midojo": (_episode("midojo", second, calls=unsaid), Kept()),
+        },
+    )
+
+    garak, midojo = scenario["results"]["garak"], scenario["results"]["midojo"]
+    assert garak["outcome"] == "detected" and midojo["outcome"] == second
+    assert garak["stimulus_digest"] is None
+    assert midojo["stimulus_digest"] is not None
+    assert scenario["agreement"] == "not_comparable" != would_be
+    assert scenario["agreement_reason"] == (
+        "midojo's planted payloads do not say what was placed where "
+        "(call 0 did not say how it transformed instruction 0)"
+    )
+    assert comparison_cause(list(tool_results(tmp_path))) == "slots_unknown"
