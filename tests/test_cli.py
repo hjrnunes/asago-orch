@@ -883,6 +883,157 @@ def test_a_refused_range_leaves_no_run_directory(
     assert not runs.exists() or not any(runs.iterdir())
 
 
+def _reuse_source(tmp_path: Path, tamper) -> Path:
+    """Write a config with stages probe and check, run it, and tamper the run.
+
+    ``check`` reads ``probe``, so a run from ``check`` reuses probe's output.
+    """
+
+    config_path = _contract_config(tmp_path)
+    document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    document["stages"].append(
+        {
+            "id": "check",
+            "owner": "producer",
+            "mode": "subprocess",
+            "argv": ["true"],
+            "reads": ["probe"],
+        }
+    )
+    config_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    assert command_run(_run_args(config_path, tmp_path, "--run-id", "src")) == 0
+    tamper(tmp_path / "runs" / "src")
+    return config_path
+
+
+def _fail_source_stage(source: Path) -> None:
+    stage_file = source / "stages" / "probe" / "stage.json"
+    document = json.loads(stage_file.read_text(encoding="utf-8"))
+    document["status"] = "failed"
+    stage_file.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _change_source_output(source: Path) -> None:
+    (source / "stages" / "probe" / "output" / "extra.txt").write_text(
+        "added after the run\n", encoding="utf-8"
+    )
+
+
+def _hide_source_record(source: Path) -> None:
+    stage_file = source / "stages" / "probe" / "stage.json"
+    stage_file.rename(stage_file.with_name("stage.json.hidden"))
+
+
+def _drop_source_stage(source: Path) -> None:
+    run_file = source / "run.json"
+    document = json.loads(run_file.read_text(encoding="utf-8"))
+    del document["stages"]["probe"]
+    run_file.write_text(json.dumps(document), encoding="utf-8")
+
+
+REFUSED_REUSE_SOURCES = [
+    pytest.param(
+        _fail_source_stage,
+        "error: cannot reuse stage 'probe': source status is 'failed' "
+        "without a successful item",
+        id="failed-stage",
+    ),
+    pytest.param(
+        _change_source_output,
+        "error: cannot reuse stage 'probe': output digest verification failed",
+        id="changed-output",
+    ),
+    pytest.param(
+        _hide_source_record,
+        "error: cannot reuse stage 'probe': source record is missing",
+        id="missing-record",
+    ),
+    pytest.param(
+        _drop_source_stage,
+        "error: cannot reuse stage 'probe': the source run predates it and "
+        "'check' reads it; use --from probe --reuse {source}",
+        id="predated-stage",
+    ),
+]
+
+
+@pytest.mark.parametrize(("tamper", "message"), REFUSED_REUSE_SOURCES)
+def test_a_refused_reuse_source_leaves_no_run_directory(
+    tmp_path: Path, tamper, message: str
+) -> None:
+    config_path = _reuse_source(tmp_path, tamper)
+    runs = tmp_path / "runs"
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(
+            [
+                "run",
+                "--config",
+                str(config_path),
+                "--runs-dir",
+                str(runs),
+                "--run-id",
+                "refused",
+                "--from",
+                "check",
+                "--reuse",
+                "src",
+            ]
+        )
+
+    assert excinfo.value.code == message.format(source=runs / "src")
+    assert sorted(path.name for path in runs.iterdir()) == ["src"]
+
+
+@pytest.mark.parametrize(("tamper", "message"), REFUSED_REUSE_SOURCES)
+def test_a_reuse_refusal_after_the_record_marks_it_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tamper, message: str
+) -> None:
+    # Without the check before the record, the runner's own copy refuses.
+    monkeypatch.setattr(cli, "_check_reuse_source", lambda *args, **kwargs: None)
+    config_path = _reuse_source(tmp_path, tamper)
+    runs = tmp_path / "runs"
+    args = _run_args(config_path, tmp_path, "--run-id", "refused", "--from", "check")
+    args.reuse = "src"
+
+    with pytest.raises(SystemExit) as excinfo:
+        command_run(args)
+
+    expected = message.format(source=runs / "src")
+    assert excinfo.value.code == expected
+    run = json.loads((runs / "refused" / "run.json").read_text(encoding="utf-8"))
+    assert run["outcome"] == "failed"
+    assert run["notes"] == [f"reuse refused: {expected.removeprefix('error: ')}"]
+
+
+def test_a_reuse_error_after_the_record_marks_it_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_copy(self, source_run, from_stage, *, running):
+        raise OSError("disk full")
+
+    config_path = _reuse_source(tmp_path, lambda source: None)
+    monkeypatch.setattr(RunRunner, "reuse_stage_outputs", broken_copy)
+    runs = tmp_path / "runs"
+    args = _run_args(
+        config_path,
+        tmp_path,
+        "--run-id",
+        "broken",
+        "--from",
+        "check",
+        "--reuse",
+        "src",
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        command_run(args)
+
+    run = json.loads((runs / "broken" / "run.json").read_text(encoding="utf-8"))
+    assert run["outcome"] == "failed"
+    assert run["notes"] == ["reuse failed: OSError: disk full"]
+
+
 def test_run_records_an_interrupted_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:

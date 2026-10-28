@@ -855,13 +855,15 @@
       "run": {
         "config_digest": "<config-digest>",
         "created_at": "<time>",
-        "notes": [],
+        "notes": [
+          "reuse refused: cannot reuse stage 'author': source status is 'failed' without a successful item"
+        ],
         "observations": {
           "authored_test_recovery": null,
           "executor_state_change": null,
           "model_tool_attempt": null
         },
-        "outcome": "running",
+        "outcome": "failed",
         "pins": {
           "captured_at": "<time>",
           "contract_locks": {},

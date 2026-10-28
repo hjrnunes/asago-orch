@@ -708,6 +708,7 @@ def command_run(args: argparse.Namespace) -> int:
         stage_coverage = _prepare_stage_coverage(config, args)
     # After coverage prep, whose stage-name checks win; before the record.
     _check_run_range(args, config, use_case, reuse=reuse_path)
+    _check_reuse_source(args, config, use_case, extra_argv=extra_argv, reuse=reuse_path)
     run = _new_run(
         config,
         args,
@@ -795,6 +796,36 @@ def _check_run_range(
             f"error: --from {args.from_stage} requires --reuse to supply "
             "earlier outputs"
         )
+
+
+def _check_reuse_source(
+    args: argparse.Namespace,
+    config: ProjectsConfig,
+    use_case: UseCase | None,
+    *,
+    extra_argv: Mapping[str, Sequence[str]],
+    reuse: Path | None,
+) -> None:
+    """Refuse the ``--reuse`` source's stages before the run record exists.
+
+    The runner copies the source with the same checks, but a refusal there
+    comes after the record: the run then ends failed with the refusal noted.
+    """
+
+    if reuse is None:
+        return
+    runner = RunRunner(
+        config,
+        _new_run(config, args, use_case=use_case, persist=False),
+        extra_argv=extra_argv,
+        use_case=use_case,
+    )
+    try:
+        runner.check_reuse(
+            from_stage=args.from_stage, to_stage=args.to_stage, reuse=reuse
+        )
+    except (ConfigError, RunRecordError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 def _record_run_report(run: RunRecord) -> None:
