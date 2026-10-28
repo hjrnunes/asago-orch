@@ -85,7 +85,7 @@ def test_shipped_config_names_each_tools_condition_vectors() -> None:
     )
     assert (
         shipped.tools["midojo"].condition_vectors
-        == "tests/fixtures/tool_call_condition"
+        == "tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors"
     )
 
 

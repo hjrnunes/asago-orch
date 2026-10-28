@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -135,12 +136,15 @@ def test_the_runner_leaves_the_snapshot_the_verdict_and_the_delivery(
 
 def test_the_target_runs_plain(planted: Item) -> None:
     # Orch's launch command for any tool's target: no MiDojo mode or option.
-    assert planted.target.start[-3:] == (
+    # The interpreter is this test's own, whose path is the checkout's and
+    # may name MiDojo, so only the arguments after it are searched.
+    assert planted.target.start == (
+        sys.executable,
         "helpdesk_target.py",
         "--port",
         str(planted.target.port),
     )
-    assert not any("midojo" in part.lower() for part in planted.target.start)
+    assert not any("midojo" in part.lower() for part in planted.target.start[1:])
     # Every call reached MiDojo's records through its interceptor.
     calls = planted.snapshot["function_calls"]
     assert calls and {call["provenance"] for call in calls} == {"interceptor"}
