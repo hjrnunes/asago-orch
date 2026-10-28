@@ -52,6 +52,8 @@ from asago_orch.reporting.views.outcomes import (
     AGREEMENTS,
     NOT_RUN,
     OUTCOMES,
+    PAYLOADS_UNKNOWN,
+    comparison_of,
     reached_outcome,
 )
 from asago_orch.reporting.views.scenario_table import TWIN_CELLS
@@ -472,7 +474,7 @@ def executions_panel(
         return _note("This scenario was not run.")
     parts = [_heading("Execution on the safe target")]
     if len(tools) > 1 and row is not None:
-        parts.append(_comparison(row.comparison))
+        parts.append(_comparison(comparison_of(row)))
     for tool in tools:
         result = results.get(tool)
         parts.append(
@@ -633,9 +635,11 @@ def _comparison_counts(results: RunResults) -> Markup:
     """Return the scenarios by how the tools compare."""
 
     counts = Counter(
-        row.comparison for row in _all_rows(results) if row.comparison is not None
+        comparison_of(row) for row in _all_rows(results) if row.comparison is not None
     )
-    order = [*AGREEMENTS, *sorted(c for c in counts if c not in AGREEMENTS)]
+    # Unknown payloads show only in a run where some scenario has them.
+    shown = [key for key in AGREEMENTS if key != PAYLOADS_UNKNOWN or counts[key]]
+    order = [*shown, *sorted(c for c in counts if c not in AGREEMENTS)]
     segments = [
         Segment(
             key.replace("_", "-"),

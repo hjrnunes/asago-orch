@@ -74,7 +74,13 @@ class ToolResult:
     what the first attempt sent (``run.stimulus_digest``), by the rule of
     ``stimulus_digest_version``; ``payload_coverage`` says whether the planted
     payloads it covers are ``known`` or ``unknown`` (then without a digest),
-    and ``payload_coverage_reason`` why they are unknown.
+    and ``payload_coverage_reason`` why they are unknown. ``slot_digest``
+    covers the same turns and each payload by its slot alone, whatever the
+    channel, and ``seeded`` says the payloads went in through the seed step
+    (the digest is then the slot digest); ``slot_reason`` says why an episode's
+    placements have no slot digest, and ``place_reason`` why its digest does
+    not establish what was placed where (then it is the same input as no
+    other run's).
     """
 
     tool: str
@@ -89,6 +95,10 @@ class ToolResult:
     stimulus_digest_version: int = STIMULUS_DIGEST_VERSION
     payload_coverage: str = KNOWN
     payload_coverage_reason: str | None = None
+    slot_digest: str | None = None
+    seeded: bool = False
+    slot_reason: str | None = None
+    place_reason: str | None = None
 
 
 class ToolResults(tuple[ToolResult, ...]):
@@ -269,6 +279,10 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
         directory=item.directory,
         payload_coverage=sent.payload_coverage,
         payload_coverage_reason=sent.reason,
+        slot_digest=sent.slot_digest,
+        seeded=sent.seeded,
+        slot_reason=sent.slot_reason,
+        place_reason=sent.place_reason,
     )
 
 

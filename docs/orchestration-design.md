@@ -945,7 +945,7 @@ that tool; both of those read as runs of a live target:
 | Key | Content |
 | --- | --- |
 | `schema`, `run_id`, `use_case`, `target`, `target_kind`, `tools` | Identity. `use_case` and `target` are the use-case id and the target id `run.json` names (a record from before use cases names only `target.id`, which reads as both) and `target_kind` its kind, `live` or `declared` (a record that names no kind names a live target, as the reuse check reads it); both are `null` when `run.json` names no target, and only then. A run record naming another kind is refused, and so is a results file whose kind is another word or whose target and kind are not both named or both `null`. `tools` lists the tools the run selected in recorded order, then any more that ran. |
-| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, computed from the per-tool result records; a stored `comparison.json` is not read) and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its run failed: a run that did not complete is `failed`, not `executed`), `attempt_count`, `stimulus_digest` with its `stimulus_digest_version` and `payload_coverage` (`known` or `unknown`; a file written before them has neither), and, for an executed package, `execution_status` and `receipt_sha256` (which a run that started and did not complete keeps too), `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
+| `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, computed from the per-tool result records; a stored `comparison.json` is not read), for a `not_comparable` one `comparison_cause` (`digest_versions`, `payloads_unknown`, `slots_unknown` or `different_input`), and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its run failed: a run that did not complete is `failed`, not `executed`), `attempt_count`, `stimulus_digest` with its `stimulus_digest_version` and `payload_coverage` (`known` or `unknown`; a file written before them has neither), and, for an executed package, `execution_status` and `receipt_sha256` (which a run that started and did not complete keeps too), `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
 | `twin` | `null`, or `{twin_run, safe_use_case, safe_target, twin_use_case, twin_target, pairs}` where the ids are each run's as `run.json` names them and each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
 
@@ -958,19 +958,25 @@ The pages show every tool and how the tools compare, and pick no winner:
   (`execute/output/<tool>/<SCN>/`, or `execute/output/<SCN>/` in the old
   layout), and its twin pair. A scenario with several tools leads with the
   comparison: "The tools agree", "The tools disagree", "The tools sent
-  different input" (`not_comparable`), "Only one tool reached a verdict" or
-  "No tool reached a verdict".
+  different input" (`not_comparable`), "The tools' payloads could not be
+  compared" (`not_comparable` because a tool's planted payloads, or where
+  they went, are unknown: `comparison_cause` `payloads_unknown` or
+  `slots_unknown`), "Only one tool reached a verdict" or "No tool
+  reached a verdict".
 - Where a view has room for one word per scenario (the scenario table, the
   harm cards, the marks on an attack tree, the checks column of the map), it
   shows the outcome every tool that ran the scenario found, else "Tools
-  disagree", "Different input" or "Tools differ". In a run of several tools
+  disagree", "Different input", "Payloads unknown" or "Tools differ". A
+  scenario whose tools' payloads could not be compared shows "Payloads
+  unknown" even when their outcomes match. In a run of several tools
   the checks column counts the disagreements, the validation summary counts
   each tool's executions and the scenarios by comparison, and the scenario
   funnels count each tool's executed packages.
 - The summary's results table names the tools that ran each test. A test the
   tools disagreed on reads only "The tools disagreed", linked to its trace in
-  `engineering.html`; one whose tools sent different input or otherwise
-  differ shows each tool's result under its name.
+  `engineering.html`; one whose tools sent different input, whose payloads
+  could not be compared (said so even when their results match), or that
+  otherwise differ shows each tool's result under its name.
 
 A single-tool run's pages read per-tool results too, which changes two things
 from earlier reports: the validation summary's "did not run to completion"

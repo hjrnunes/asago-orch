@@ -266,7 +266,7 @@ null for any other agreement):
 | --- | --- |
 | `agree` | Two or more tools reached a verdict (`detected` or `not_detected`), the same one |
 | `disagree` | Two or more reached a verdict, and the verdicts differ |
-| `not_comparable` | Two or more reached a verdict, but their stimulus digests are of different versions, one of them has an `unknown` payload coverage (two unknowns included), or they sent different stimuli (their digests differ; a null digest of a known coverage is left out) |
+| `not_comparable` | Two or more reached a verdict, but their stimulus digests are of different versions, one of them has an `unknown` payload coverage (two unknowns included), or two of them sent different input (a null digest of a known coverage is left out; see "Same input across channels" below) |
 | `single_tool` | Exactly one tool reached a verdict; the others' reasons say why (a capability gap, a failure, `model_request_cap`) |
 | `no_verdict` | No tool reached a verdict |
 
@@ -344,6 +344,104 @@ the response-injection path. Version 1 covered the user turns only.
   does, which the receipt does not mark), has no fact for the instruction,
   names it with another probe key, or does not say what it emitted; and an
   emitted outcome whose plan instruction or payload cannot be resolved.
+- An injection outcome may give its payload's digest itself:
+  `episode.call_injections[].injection_outcomes[].payload_sha256`, the
+  lowercase hex SHA-256 of the exact UTF-8 bytes of the placed payload text
+  before any transformation, null when the outcome emitted nothing or the
+  tool cannot say. This is how a generated payload (MiDojo's attempt loop,
+  PyRIT) is covered: the plan's text is not what was emitted. The digest
+  prefers it on each emitted outcome that carries the field; an outcome
+  without it reads its payload from the kept episode, as above, so a receipt
+  written before the field reads exactly as before. With the kept episode,
+  either placement is read with the plan's instruction (its index, `target`
+  and `mode`), so the same payload reads alike with or without the field,
+  and another record or mode is another digest. An emitted outcome whose
+  field is null (or not a lowercase hex SHA-256) is `unknown`. When some
+  outcome carries the field and every emitted one does, the kept episode is
+  not needed: a plan with generator permissions or an instruction without
+  payload text is no longer refused, and without a kept episode every call
+  counts as targeted (an `unfinished` call, one that reports no delivery
+  facts, or an outcome that does not say what it emitted is `unknown`). A
+  kept episode that is the receipt's is still checked as above. Without a
+  kept episode the placement is read as the receipt gives it
+  (`instruction_index`, `probe_key`, `occurrence`, `status`,
+  `transformation`, `emitted`, `payload_sha256`), which names no target or
+  mode: its coverage is `known`, but it is the same input as no other run's
+  (`not_comparable`, `<tool>'s planted payloads name no place to compare
+  (...)`), since two such receipts may have placed the same text anywhere.
+- A seeded package that a tool runs through the seed step (Garak: orch plants
+  `seed.json` in the target before the run) has no `episode` block; its
+  planted payloads come from what was actually seeded. The launcher's
+  `receipt.json` beside the execution receipt holds the `seed` record
+  (`digest`, the SHA-256 of the seed bytes orch wrote; `slots`; `delivery`,
+  `start` or `command` when the target planted it), and the payload text is
+  the seed file orch wrote for the target, kept in the item's runtime state
+  (`runtime_state/<service>/target-seed.json`), used only when its SHA-256 is
+  the record's `digest` and its items name the record's `slots` in order.
+  Each seed item is one payload by slot: `slot`, `record` (the item's
+  `record_ref`), `mode`, `transformation` (`identity`: the target plants
+  the text as it is) and `payload_sha256` (the SHA-256 of its `content` as
+  exact UTF-8 bytes), and the digest is the SHA-256 of the canonical JSON of
+  `{"turns": ..., "slots": [...]}`, each distinct entry once in canonical
+  order. A launcher receipt without a `seed` record (or none at all) is an
+  unseeded run and keeps the turns-only digest. A `seed` record that does
+  not say the target planted it (no `delivery`, as in records written before
+  the field, or `delivery` null outside an episode), a kept seed file that is
+  missing or whose digest is not the record's, items that do not name their
+  slot, record, mode and text, or an unreadable launcher receipt are
+  `unknown`; nothing is guessed. An episode receipt whose launcher record
+  says the target planted a seed too is `unknown`, since the episode does
+  not cover it, and so is one beside an unreadable launcher receipt, or a
+  `seed` record without `delivery` (written before the field) or with any
+  value but `start`, `command` or null, since each may hold such a seed. An
+  explicit null `delivery` (the tool placed the seed) rules it out.
+
+**Same input across channels.** Identical payload text counts as the same
+input whichever channel delivered it, the seed step or the interceptor at run
+time, but the slot must match: the seed slot and record where the payload
+lands, and the slot's mode. An episode receipt's slot digest is the same
+`{"turns": ..., "slots": [...]}` form over the payloads it emitted: each
+emitted placement's seed slot and record come from the kept episode's
+`placements` (`instruction` to `slot` and `record`, as the MiDojo adapter
+compiles them), its mode from the plan instruction, its `transformation`
+from the outcome, and it counts in its slot only when its selector matched
+there (`selected` true). The payload digest is of the text before any
+transformation, so the entry keeps the transformation: a `json_string`
+placement is other bytes than the seed's verbatim text and reads as
+different input. An emitted outcome that does not say how it transformed the
+text (a null `transformation`) leaves the placed bytes unknown: its digest
+keeps the value it had, but the run is the same input as no other, even an
+episode with an equal digest or a run that sent no turn and so has no digest
+(`not_comparable`, `<tool>'s planted payloads
+do not say what was placed where (...)`, cause `slots_unknown`), the same as
+an episode read from its receipt alone. Two tools sent
+the same input when their stimulus digests are equal, or when one planted
+through the seed step and its digest is the other's slot digest; between two
+episode receipts the digests themselves are compared, so the delivery
+details still keep them apart. A payload emitted twice is one entry of the
+slot form, and a seed item the interceptor never emitted (the agent never
+read the record) is missing from it, so that run reads as different input.
+Each tool's `stimulus_digest` in `comparison.json` keeps its own form; the
+slot digest is part of the per-tool result record, not of the document. A
+seeded run beside an episode whose placements have no known slot (its kept
+episode names none, a fallback placed it outside its slot, or no episode
+was kept) is `not_comparable` with a reason that says so
+(`<tool>'s planted payloads have no known slot to compare with <tool>'s
+seed (...)`), not that the tools sent different stimuli. None of this
+changes what an existing receipt digests, so the version stays 2.
+
+**Unknown is not different.** A scenario that is `not_comparable` because a
+tool's payload coverage is `unknown` keeps the reason `<tool>: planted
+payloads unknown (<why>)` in `comparison.json`, never "the tools sent
+different stimuli", and the reports say "The tools' payloads could not be
+compared" (in one word, "Payloads unknown") rather than "The tools sent
+different input". So do the scenarios whose payloads are known but not
+where they went (no place, or no known slot beside a seed). `results.json`
+names the cause of each `not_comparable` scenario in `comparison_cause`:
+`digest_versions`, `payloads_unknown`, `slots_unknown` or
+`different_input`, and the reports say the two unknowns this way; a file
+written before the field is told apart by the `payload_coverage` of the
+tools that reached a verdict, when the verdicts' digest versions agree.
 
 The digest version and the payload coverage are separate: the version names
 the rule, the coverage whether the receipt let the rule see every payload.

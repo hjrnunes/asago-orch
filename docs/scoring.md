@@ -484,8 +484,9 @@ under `executions`, keyed by tool id, and the scenario's tool comparison under
 tools whose stimulus digests are of different versions, whose planted payloads
 are unknown, or that sent different stimuli (their digests, over the user turns
 and the planted payloads emitted, differ; a null digest of a known coverage
-left out) are `not_comparable` (`docs/qualification.md`, "The stimulus
-digest"), otherwise equal verdicts `agree` and unequal ones `disagree`. There is no top-level verdict when several tools ran:
+left out; the same payload text in the same slot is the same input whether
+the seed step or the interceptor delivered it) are `not_comparable`
+(`docs/qualification.md`, "The stimulus digest"), otherwise equal verdicts `agree` and unequal ones `disagree`. There is no top-level verdict when several tools ran:
 score reports a disagreement and does not resolve it.
 `executor_state_change` is always `not_observed`. Packages that match no case
 appear in `unmatched_packages` with the same `executions` and `comparison`:

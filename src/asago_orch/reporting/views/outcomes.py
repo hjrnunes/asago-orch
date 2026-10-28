@@ -5,7 +5,9 @@ orchestration computed them (``results.json``). A view that has room for one
 word per scenario (a table cell, a mark on an attack tree, a count on the map)
 takes it from ``scenario_outcome``: the outcome every tool that ran it found,
 "tools disagree" when the comparison says so, and otherwise a word that says
-the tools differ. No view picks one tool's verdict as the scenario's. In a
+the tools differ. A scenario the comparison could not compare because a
+tool's planted payloads are unknown is said as such (``comparison_of``),
+never as different input. No view picks one tool's verdict as the scenario's. In a
 run of several tools, a scenario only one tool ran takes that tool's word, and
 ``sole_tool`` names the tool so the view can say where the word came from.
 """
@@ -40,29 +42,68 @@ DISAGREE = "disagree"
 NOT_COMPARABLE = "not_comparable"
 SINGLE_TOOL = "single_tool"
 NO_VERDICT = "no_verdict"
+# The report's word for a ``not_comparable`` scenario whose tools' input could
+# not be compared, because a tool's planted payload coverage is unknown.
+PAYLOADS_UNKNOWN = "payloads_unknown"
+_VERDICTS = ("detected", "not_detected")
+_UNKNOWN_COVERAGE = "unknown"
+# The comparison's causes of a not_comparable scenario that are unknowns.
+_UNKNOWN_CAUSES = ("payloads_unknown", "slots_unknown")
 # How the tools compare -> badge status and words.
 AGREEMENTS = {
     AGREE: ("pass", "The tools agree"),
     DISAGREE: ("warn", "The tools disagree"),
     NOT_COMPARABLE: ("unknown", "The tools sent different input"),
+    PAYLOADS_UNKNOWN: ("unknown", "The tools' payloads could not be compared"),
     SINGLE_TOOL: ("info", "Only one tool reached a verdict"),
     NO_VERDICT: ("skip", "No tool reached a verdict"),
 }
 AGREEMENT_NOTES = {
     DISAGREE: "The tools sent the same input and reached different verdicts. "
     "Neither verdict is taken as the result.",
-    NOT_COMPARABLE: "The tools reached verdicts on different user turns, so "
-    "their verdicts are not compared.",
+    NOT_COMPARABLE: "The tools reached verdicts on different input (user turns "
+    "or planted payloads), so their verdicts are not compared.",
+    PAYLOADS_UNKNOWN: "A tool's record does not establish which planted "
+    "payloads it sent (their coverage is unknown) or where they landed, so "
+    "whether the tools sent the same input is not known and their verdicts "
+    "are not compared.",
 }
 
 # The one word of a scenario whose tools did not all find the same: they
-# disagree, sent different input, or (any other case) differ.
+# disagree, sent different input, their payloads could not be compared, or
+# (any other case) differ.
 DIFFER = "differ"
 TOOL_OUTCOMES = {
     DISAGREE: ("warn", "Tools disagree"),
     NOT_COMPARABLE: ("unknown", "Different input"),
+    PAYLOADS_UNKNOWN: ("unknown", "Payloads unknown"),
     DIFFER: ("unknown", "Tools differ"),
 }
+
+
+def comparison_of(row: ScenarioResult | None) -> str | None:
+    """Return how the tools of a scenario compare, as the views say it.
+
+    The row's comparison, but ``payloads_unknown`` for a ``not_comparable``
+    one whose cause is that a tool's planted payloads, or where they went,
+    are unknown. A row written before the cause reads it from the payload
+    coverage: a tool that reached a verdict has an ``unknown`` one and the
+    verdicts' digest versions agree (the comparison checks the versions
+    first). None for no row.
+    """
+
+    if row is None or row.comparison != NOT_COMPARABLE:
+        return None if row is None else row.comparison
+    if row.comparison_cause is not None:
+        unknown = row.comparison_cause in _UNKNOWN_CAUSES
+        return PAYLOADS_UNKNOWN if unknown else NOT_COMPARABLE
+    verdicts = [e for e in row.executions.values() if e.outcome in _VERDICTS]
+    versions = {execution.stimulus_digest_version for execution in verdicts}
+    if len(versions) == 1 and any(
+        execution.payload_coverage == _UNKNOWN_COVERAGE for execution in verdicts
+    ):
+        return PAYLOADS_UNKNOWN
+    return NOT_COMPARABLE
 
 
 def reached_outcome(execution: ExecutionResult | None) -> bool:
@@ -99,8 +140,10 @@ def scenario_outcome(row: ScenarioResult | None) -> str | None:
     """Return the one word for what the tools that ran a scenario found.
 
     None when no tool ran it. ``disagree`` when the comparison says the tools
-    disagree; else the outcome every tool found (its worst attempt's, None
-    when it reached none); else
+    disagree, and ``payloads_unknown`` when their payloads could not be
+    compared (``comparison_of``), even when the verdicts match: matching
+    verdicts on input that may differ are not one result. Else the outcome
+    every tool found (its worst attempt's, None when it reached none); else
     ``not_comparable`` when the tools sent different input, and ``differ``
     otherwise (one tool reached no verdict, or repeated attempts differ).
     """
@@ -110,11 +153,13 @@ def scenario_outcome(row: ScenarioResult | None) -> str | None:
         return None
     if row is not None and row.comparison == DISAGREE:
         return DISAGREE
+    if comparison_of(row) == PAYLOADS_UNKNOWN:
+        return PAYLOADS_UNKNOWN
     found = {worst_outcome(execution) for execution in executed.values()}
     if len(found) == 1:
         return found.pop()
     if row is not None and row.comparison == NOT_COMPARABLE:
-        return NOT_COMPARABLE
+        return comparison_of(row)
     return DIFFER
 
 
@@ -161,7 +206,9 @@ __all__ = [
     "NOT_COMPARABLE",
     "NOT_RUN",
     "OUTCOMES",
+    "PAYLOADS_UNKNOWN",
     "common_cell",
+    "comparison_of",
     "outcome_words",
     "reached_outcome",
     "scenario_outcome",
