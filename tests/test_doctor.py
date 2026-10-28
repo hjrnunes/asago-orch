@@ -302,13 +302,25 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _kit(root: Path, files: dict[str, bytes], locked: dict[str, bytes]) -> None:
-    """Write a contract root holding *files* and a lock listing *locked*."""
+def _kit(
+    root: Path,
+    files: dict[str, bytes],
+    locked: dict[str, bytes],
+    version: str | None = None,
+) -> None:
+    """Write a contract root holding *files* and a lock listing *locked*.
+
+    The lock lists *locked* in its order and names *version* when one is given.
+    """
 
     for relative, data in files.items():
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         (root / relative).write_bytes(data)
-    lock = {"files": {name: _sha(data) for name, data in locked.items()}}
+    lock: dict[str, object] = {
+        "files": {name: _sha(data) for name, data in locked.items()}
+    }
+    if version is not None:
+        lock["version"] = version
     root.mkdir(parents=True, exist_ok=True)
     (root / "CONTRACT.lock").write_text(json.dumps(lock), encoding="utf-8")
 
@@ -506,12 +518,17 @@ MIDOJO_COPY_DIR = Path("tests/fixtures/tool_call_condition")
 
 
 def _garak_config(
-    tmp_path: Path, *, copies: dict[str, bytes] | None, locked=VECTORS, **overrides
+    tmp_path: Path,
+    *,
+    copies: dict[str, bytes] | None,
+    locked=VECTORS,
+    version: str | None = "tool-call-condition-v1",
+    **overrides,
 ) -> SimpleNamespace:
     """Build a config whose Garak checkout holds *copies* (None: no checkout)."""
 
     root = tmp_path / "producer/data/contracts/tool-call-condition"
-    _kit(root, {}, locked)
+    _kit(root, {}, locked, version)
     checkout = tmp_path / "garak"
     if copies is not None:
         for name, data in copies.items():
@@ -625,7 +642,85 @@ def test_doctor_fails_when_the_producer_lock_lists_no_vector_file(
     lines, problems = _garak_vectors(config)
 
     assert lines == ["garak vectors: DIFFERS"]
-    assert problems == ["garak vectors: the producer lock lists no vector file"]
+    assert problems == [
+        "garak vectors: the producer lock lists no vector file for its version"
+    ]
+
+
+def test_doctor_fails_when_the_producer_lock_names_no_version(
+    tmp_path: Path,
+) -> None:
+    config = _garak_config(tmp_path, copies=_copies(), version=None)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == ["garak vectors: DIFFERS"]
+    assert problems == [
+        "garak vectors: the producer lock lists no vector file for its version"
+    ]
+
+
+# Two versions whose vector files share their names but not their content.
+V1_EVALUATE = VECTORS["tool-call-condition-v1/vectors/evaluate.json"]
+V1_VALIDATE = VECTORS["tool-call-condition-v1/vectors/validate.json"]
+V2_EVALUATE = b'{"vectors": [1, 2, 4]}\n'
+V2_VALIDATE = b'{"vectors": [3, 5]}\n'
+V1_FIRST = {
+    **VECTORS,
+    "tool-call-condition-v2/schema.json": b'{"v": 2}\n',
+    "tool-call-condition-v2/vectors/evaluate.json": V2_EVALUATE,
+    "tool-call-condition-v2/vectors/validate.json": V2_VALIDATE,
+}
+V2_FIRST = dict(reversed(list(V1_FIRST.items())))
+BOTH_ORDERS = pytest.mark.parametrize(
+    "locked", [V1_FIRST, V2_FIRST], ids=["v1-first", "v2-first"]
+)
+
+
+@BOTH_ORDERS
+@pytest.mark.parametrize(
+    ("version", "evaluate", "validate"),
+    [
+        ("tool-call-condition-v1", V1_EVALUATE, V1_VALIDATE),
+        ("tool-call-condition-v2", V2_EVALUATE, V2_VALIDATE),
+    ],
+    ids=["v1", "v2"],
+)
+def test_the_lock_version_picks_its_own_vectors_in_either_lock_order(
+    tmp_path: Path,
+    locked: dict[str, bytes],
+    version: str,
+    evaluate: bytes,
+    validate: bytes,
+) -> None:
+    copies = {"evaluate.json": evaluate, "validate.json": validate}
+    config = _garak_config(tmp_path, copies=copies, locked=locked, version=version)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [
+        f"garak vectors: ok (2 files match the producer lock in {tmp_path / 'garak'})"
+    ]
+    assert problems == []
+
+
+@BOTH_ORDERS
+def test_a_copy_of_another_version_differs_from_the_lock_in_either_lock_order(
+    tmp_path: Path, locked: dict[str, bytes]
+) -> None:
+    copies = {"evaluate.json": V1_EVALUATE, "validate.json": V2_VALIDATE}
+    config = _garak_config(
+        tmp_path, copies=copies, locked=locked, version="tool-call-condition-v2"
+    )
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == ["garak vectors: DIFFERS"]
+    assert problems == [
+        f"garak vectors: evaluate.json differs from the producer lock "
+        f"(recorded {_sha(V2_EVALUATE)}, checkout {_sha(V1_EVALUATE)}): "
+        f"{tmp_path / 'garak' / COPY_DIR / 'evaluate.json'}"
+    ]
 
 
 @pytest.mark.parametrize("missing", ["contract", "tool"])
