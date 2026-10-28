@@ -109,7 +109,22 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main after the tool-call-condition v2 merge (8239e16: the
+    # the fork's asago/main at the evidence-honesty merge (c75a066: when the
+    # OpenShell log sync marker cannot be sent, the logs already read are kept
+    # and marked incomplete, and every sync marker's events are left out of the
+    # network evidence; tests pin Kleene logic for nested combinators and
+    # completeness scoped per OpenShell claim). Below it are the independence
+    # checks (05ca5a1, tests and docs only: delivery facts checked against an
+    # independent wire record, hand-written cases that kill single-edit
+    # mutants of the condition evaluator and the injection splice, and a
+    # re-grade of calls an earlier MiDojo recorded), the placed-payload
+    # recording (a19562e: every placement outcome in a sealed snapshot records
+    # the payload's digest, the digest of what it wrote and the slot it wrote
+    # into, and a snapshot without those fields keeps its digest) and the
+    # agent-mode session boundary (52be235: an agent-mode sandbox no longer
+    # gets the control token and an app's wiring is fixed at construction;
+    # orch's host interception over an in-process control plane is
+    # unaffected). Below those it is the tool-call-condition v2 merge (8239e16: the
     # verifiers implement tool-call-condition v2 and the checkout carries the
     # v2 vectors; 5cadb09 resyncs those vectors with the producer, now computed
     # with Garak). Over the result-record matching merge it adds the PI SDK's
@@ -147,7 +162,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 5cadb090231af7846214bbc7eac38f9a1f054d95
+    revision: c75a066bd3696546fae9ba3e3fd1d844bfa18125
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python

@@ -36,6 +36,7 @@ from midojo_episode_run import (
     klarna_package,
     klarna_site,
     package,
+    receipt_facts,
     run_item,
     stimulus,
 )
@@ -150,7 +151,7 @@ def test_the_receipt_holds_one_turn_per_planned_turn(sequential: Item) -> None:
     ]
     # The first turn's search emitted the payload: one delivery fact, its turn's.
     episode = document["episode"]
-    assert episode["delivery"] == sequential.delivery["delivery"]
+    assert episode["delivery"] == receipt_facts(sequential.delivery)
     assert [(f["function"], f["turn"]) for f in episode["delivery"]] == [
         ("search_kb", 0)
     ]

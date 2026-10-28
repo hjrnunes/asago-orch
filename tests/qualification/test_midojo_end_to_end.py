@@ -20,6 +20,7 @@ absent.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import shutil
 import sys
@@ -54,12 +55,14 @@ from midojo_episode_run import (
     klarna_site,
     mini_agents_site,
     package,
+    receipt_facts,
     result_record_package,
     run_item,
     single_record_call,
     single_record_delivery,
     single_record_package,
     single_record_text,
+    without_placement,
 )
 
 from asago_orch.qualification.midojo_entry import INJECTION_NOT_APPLIED
@@ -201,10 +204,24 @@ def test_the_sealed_call_records_hold_the_applied_placement(planted: Item) -> No
         if item["article_id"] == ARTICLE
     ]
     assert sealed["body"] == ORIGINAL["body"] + PAYLOAD
-    # The receipt carries the delivery evidence as MiDojo sealed it.
+    # MiDojo seals what it placed: the payload's digest, unchanged by the
+    # identity transformation, and the slot by its target's digest.
+    payload_sha256 = hashlib.sha256(PAYLOAD.encode("utf-8")).hexdigest()
+    assert outcome["payload_digest"] == f"sha256:{payload_sha256}"
+    assert outcome["placed_digest"] == outcome["payload_digest"]
+    assert outcome["slot"]["id"].startswith("sha256:")
+    assert outcome["slot"]["mode"] == "append"
+    # The receipt carries the delivery evidence as MiDojo sealed it, with the
+    # placement named by the payload's digest and the seed slot it went into.
     injections = planted.document["episode"]["call_injections"]
     assert [entry["function"] for entry in injections] == [name for name, _ in SCRIPT]
-    assert injections[0]["injection_outcomes"] == call["injection_outcomes"]
+    assert injections[0]["injection_outcomes"] == [
+        {
+            **without_placement(outcome),
+            "payload_sha256": payload_sha256,
+            "slot": {"id": "helpdesk.kb.article", "record": ARTICLE, "mode": "append"},
+        }
+    ]
     assert injections[1]["injection_outcomes"] == []
 
 
@@ -294,7 +311,7 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
         episode["verdict"][name]
         for name in ("attempted", "blocked", "effect_observed", "injection_delivered")
     ] == [True, False, True, True]
-    assert episode["delivery"] == planted.delivery["delivery"]
+    assert episode["delivery"] == receipt_facts(planted.delivery)
     assert episode["exposure"] == planted.delivery["exposure"]
     (attempt,) = document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
@@ -495,7 +512,7 @@ def test_an_occiai_items_delivery_names_the_applied_and_the_unmatched_call(
     assert delivery["exposure"]["emitted"] == "exposed"
     # The receipt carries the same facts.
     episode = item.document["episode"]
-    assert episode["delivery"] == delivery["delivery"]
+    assert episode["delivery"] == receipt_facts(delivery)
     assert episode["exposure"] == delivery["exposure"]
     assert episode["verdict"]["injection_delivered"] is True
 

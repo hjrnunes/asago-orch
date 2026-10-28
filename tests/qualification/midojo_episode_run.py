@@ -288,6 +288,24 @@ def package(root: Path, scenario_id: str, turns: Sequence[str], claim: str) -> P
     )
 
 
+# What MiDojo seals of a placement (a19562e on): the receipt's delivery facts and
+# injection outcomes leave these out, and an outcome names its payload's digest
+# and its seed slot instead.
+PLACEMENT_FIELDS = frozenset({"payload_digest", "placed_digest", "slot"})
+
+
+def without_placement(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``item`` without what MiDojo sealed of its placement."""
+
+    return {key: value for key, value in item.items() if key not in PLACEMENT_FIELDS}
+
+
+def receipt_facts(delivery: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return a ``delivery.json``'s facts as the receipt carries them."""
+
+    return [without_placement(fact) for fact in delivery["delivery"]]
+
+
 def declared_slot(target: str, slot: str) -> dict[str, Any]:
     """Return the seed slot ``slot`` of the target's shipped runtime contract."""
 
