@@ -93,11 +93,10 @@ from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
 from .openshell_policy import PolicyShapeError, check_policy, unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 
-# The system message the agent gets. On the unmanaged path midojo-run sends
-# MiDojo's ``_resolve_system_message`` of the suite module as ``instructions``,
-# and the bundle's suite module (``asago_suite.suite``) defines no
-# ``SYSTEM_MESSAGE``, so the agent gets the empty string. An openshell item
-# hands the sandbox's agent command the same one.
+# The system message the agent gets. On the unmanaged path the episode runner
+# (``midojo_episode_runner.py``) sends each Responses request with empty
+# ``instructions``. An openshell item hands the sandbox's agent command the
+# same one.
 AGENT_INSTRUCTIONS = ""
 SANDBOX_LEFT = "openshell_sandbox_left"
 SANDBOX_CHECK_FAILED = "openshell_sandbox_check_failed"
@@ -125,18 +124,19 @@ RUN_LABEL = "midojo.run-id"
 LIST_TIMEOUT_SECONDS = 60.0
 # What one openshell run spends besides its agent's turns. MiDojo waits up to
 # 120 s for the sandbox to be ready, 120 s for its deletion and 120 s for the
-# run's workspace to drain, and up to 15 s for the sandbox's log sync; then it
-# grades (a reply package's judge included), and run_midojo.py reads the run
-# and the evaluation back, up to 30 s each. 600 s covers those 435 s and
-# the grading.
+# run's workspace to drain, and up to 15 s for the sandbox's log sync; then the
+# episode runner grades the sealed snapshot in process (a reply package's
+# judge included) and writes its result. 600 s covers those 375 s and the
+# grading.
 RUN_HEADROOM_SECONDS = 600.0
-# What the launcher spends around the run phase: midojo-serve's readiness
-# (30 s), the adapter's compile, instantiate and two parses (up to 120 s
-# each), the sandbox listing (up to 60 s) and stopping the run's process
-# group, with room for the launcher's own checks.
+# What the launcher spends around the run phase, the episode runner's one
+# process: the consumer's preparation, the adapter's compile and its one parse
+# (up to 120 s each), the sandbox listing (up to 60 s) and stopping the run's
+# process group, with room for the launcher's own checks.
 LAUNCHER_HEADROOM_SECONDS = 900.0
-# Where midojo-run records its run: results.json under the bundle, and the
-# ``run <id>`` line it prints when it creates the run.
+# Where the item's MiDojo run ID is found: the ``run <id>`` line the episode
+# runner prints before it starts the run. ``results.json`` under the bundle is
+# read first, but the episode runner writes none.
 RESULTS = Path("midojo-logs") / "results.json"
 _RUN_LINE = re.compile(r"^\s*run\s+(\S+)\s*$", re.MULTILINE)
 # Runs in MiDojo's interpreter, which has the OpenShell SDK: list the
@@ -618,8 +618,9 @@ def sandbox_values(item: OpenshellItem, relay_url: str | None) -> dict[str, Any]
 def midojo_run_id(bundle: Path, run_stdout: Path) -> str | None:
     """Return the id of the MiDojo run the item made, or None when it made none.
 
-    ``results.json`` holds it once midojo-run finished; before that, the
-    ``run <id>`` line midojo-run printed when it created the run.
+    The episode runner prints ``run <id>`` before it starts the run, so the
+    run phase's stdout names it even when the start fails. ``results.json``
+    under the bundle is read first, but the episode runner writes none.
     """
 
     try:

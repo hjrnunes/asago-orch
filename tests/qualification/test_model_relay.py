@@ -317,6 +317,34 @@ def test_an_upstream_failure_answers_502_and_leaves_a_counted_row_with_the_error
     assert (finished["status"], finished["error"]) == (0, type(error).__name__)
 
 
+def test_a_failed_request_is_finished_in_the_rows_before_its_502_is_sent(
+    tmp_path: Path, started: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    real_reply = model_relay._reply
+
+    def reply(request: BaseHTTPRequestHandler, status: int, message: str) -> None:
+        order.append(f"reply {status}")
+        real_reply(request, status, message)
+
+    def fail(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(model_relay, "_reply", reply)
+    relay, meter = started(_Upstream(fail))
+    real_finish = meter.finish
+
+    def finish(sequence: int, **fields: Any) -> None:
+        order.append("finish")
+        real_finish(sequence, **fields)
+
+    monkeypatch.setattr(meter, "finish", finish)
+
+    _send(relay, "POST", "/chat/completions")
+
+    assert order == ["finish", "reply 502"]
+
+
 def test_hop_by_hop_headers_are_dropped_and_the_encoding_is_identity(
     tmp_path: Path, started: Any
 ) -> None:
