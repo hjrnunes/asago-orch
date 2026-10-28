@@ -11,6 +11,7 @@ starts as written, and the identity check stays exactly as strict.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import signal
@@ -206,8 +207,124 @@ def test_a_relative_uv_trampoline_resolves_against_the_service_cwd(
     _script(long_venv / "bin" / "ogx", uv_header(python) + "pass\n")
     command = (".venv/bin/ogx", "run")
 
-    assert launch_command(command, cwd=root) == (str(python), *command)
+    assert launch_command(command, cwd=root) == (
+        str(python),
+        str(long_venv / "bin" / "ogx"),
+        "run",
+    )
     assert launch_command(command, cwd=tmp_path) == command
+
+
+# Prints the argv the interpreter was exec'd with, so a test can compare what
+# the shell runs with what the launcher would.
+PRINTS_ORIG_ARGV = "import json, sys\nprint(json.dumps(sys.orig_argv))\n"
+
+
+def _shell_execs(script: str, *args: str) -> tuple[str, ...]:
+    """Run ``script`` as the kernel does (by its /bin/sh line); return its argv."""
+
+    result = subprocess.run([script, *args], capture_output=True, text=True, check=True)
+    return tuple(json.loads(result.stdout))
+
+
+@pytest.mark.parametrize("form", ["absolute", "relocatable"])
+def test_the_shell_execs_the_argv_the_launcher_starts(
+    long_venv: Path, form: str
+) -> None:
+    header = (
+        uv_header(long_venv / "bin" / "python")
+        if form == "absolute"
+        else UV_RELOCATABLE_HEADER
+    )
+    ogx = _script(long_venv / "bin" / "ogx", header + PRINTS_ORIG_ARGV)
+    command = (str(ogx), "run", "c y.yaml")
+
+    assert _shell_execs(*command) == launch_command(command)
+    assert launch_command(command) != command
+
+
+def test_the_shell_execs_the_quoted_interpreter_the_launcher_starts(
+    tmp_path: Path,
+) -> None:
+    venv = _venv(tmp_path / "it's a checkout")
+    python = venv / "bin" / "python"
+    ogx = _script(venv / "bin" / "ogx", uv_header(python) + PRINTS_ORIG_ARGV)
+    command = (str(ogx), "run")
+
+    assert _shell_execs(*command) == launch_command(command)
+    assert launch_command(command)[0] == str(python)
+
+
+def _bytes_trampoline(path: Path, interpreter: bytes) -> Path:
+    """Write uv's trampoline naming ``interpreter``, whatever its bytes."""
+
+    quoted = b"'" + interpreter.replace(b"'", b"'\"'\"'") + b"'"
+    header = uv_header("@").encode()
+    path.write_bytes(header.replace(b"'@'", quoted) + b"pass\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_a_malformed_utf8_interpreter_path_never_names_another_file(
+    long_venv: Path, tmp_path: Path
+) -> None:
+    # ``alias�`` leads to the venv's bin directory; the trampoline names
+    # ``alias\xff``, which a lossy decoding would turn into that alias.
+    (tmp_path / "alias�").symlink_to(long_venv / "bin", target_is_directory=True)
+    ogx = _bytes_trampoline(
+        long_venv / "bin" / "ogx", os.fsencode(tmp_path) + b"/alias\xff/python"
+    )
+
+    assert launch_command((str(ogx), "run")) == (str(ogx), "run")
+
+
+def test_a_malformed_utf8_interpreter_path_launches_byte_for_byte(
+    tmp_path: Path,
+) -> None:
+    root = os.fsencode(tmp_path) + b"/checkout\xff"
+    try:
+        os.mkdir(root)
+    except OSError:
+        pytest.skip("this file system takes only UTF-8 names")
+    venv = Path(os.fsdecode(root)) / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (venv / "bin" / "python").symlink_to(sys.executable)
+    python = os.fsencode(venv / "bin" / "python")
+    ogx = _bytes_trampoline(venv / "bin" / "ogx", python)
+
+    launched = launch_command((str(ogx),))
+
+    assert os.fsencode(launched[0]) == python
+    assert os.fsencode(launched[1]) == os.fsencode(ogx)
+
+
+def test_a_symlinked_script_launches_by_its_resolved_path(long_venv: Path) -> None:
+    python = long_venv / "bin" / "python"
+    ogx = _script(long_venv / "bin" / "ogx", uv_header(python) + "pass\n")
+    link = long_venv / "bin" / "ogx-link"
+    link.symlink_to(ogx.name)
+
+    assert launch_command((str(link), "run")) == (str(python), str(ogx), "run")
+
+
+def test_a_symlinked_script_whose_target_is_outside_its_venv_starts_as_written(
+    long_venv: Path, tmp_path: Path
+) -> None:
+    python = long_venv / "bin" / "python"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    outside = _script(elsewhere / "ogx", uv_header(python) + "pass\n")
+    other = _venv(tmp_path / "other")
+    other_ogx = _script(
+        other / "bin" / "ogx", uv_header(other / "bin" / "python") + "pass\n"
+    )
+    link = long_venv / "bin" / "ogx"
+
+    for target in (outside, other_ogx):
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        assert launch_command((str(link), "run")) == (str(link), "run")
 
 
 def test_a_relocatable_uv_trampoline_launches_through_its_own_venv_python(
