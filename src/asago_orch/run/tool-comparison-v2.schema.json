@@ -152,9 +152,9 @@
           ]
         },
         "stimulus_digest_version": {
-          "description": "The version of the rule the digest was computed by: 2 covers the user turns and the emitted planted payloads.",
+          "description": "The version of the rule the digest was computed by: 1 covered the user turns only, 2 covers the user turns and the emitted planted payloads. Results of different versions are not comparable, and a document that holds them is still valid.",
           "type": "integer",
-          "minimum": 2
+          "minimum": 1
         },
         "payload_coverage": {
           "description": "Whether the receipt establishes exactly which planted payloads were emitted: known (none included) or unknown.",
