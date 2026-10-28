@@ -10,14 +10,18 @@ import pytest
 from jsonschema import Draft202012Validator
 from test_stimulus_digest import (
     NAMED,
+    OTHER_SHA,
+    PAYLOAD_SHA,
     Kept,
     Seed,
+    _appended,
     _call,
     _described,
     _episode,
     _garak,
     _named,
     _scenario,
+    _two_instructions,
 )
 
 from asago_orch.run import comparison
@@ -852,3 +856,29 @@ def test_an_episode_with_an_unnamed_placement_still_names_no_place(
 
     assert scenario["agreement"] == "not_comparable"
     assert comparison_cause(list(tool_results(tmp_path))) == "slots_unknown"
+
+
+@pytest.mark.parametrize(
+    "kept", [Kept(plan=_two_instructions()), None], ids=["kept", "receipt-only"]
+)
+def test_two_texts_appended_to_one_slot_in_the_other_order_are_other_input(
+    tmp_path: Path, kept: Any
+) -> None:
+    scenario = _named_scenario(
+        tmp_path,
+        {
+            "midojo": (
+                [_call(outcomes=_appended(PAYLOAD_SHA, OTHER_SHA))],
+                kept,
+                "detected",
+            ),
+            "pyrit": (
+                [_call(outcomes=_appended(OTHER_SHA, PAYLOAD_SHA))],
+                kept,
+                "detected",
+            ),
+        },
+    )
+
+    assert scenario["agreement"] == "not_comparable"
+    assert scenario["agreement_reason"] == "the tools sent different stimuli"
