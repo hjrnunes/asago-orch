@@ -35,7 +35,7 @@ Every listener the launcher starts binds `127.0.0.1`:
 | Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
 | Twin target | `--host 127.0.0.1` | `select_free_port` |
 | MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | The OS assigns the port at bind, so no race |
-| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | The OS assigns the port at bind, so no race |
+| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | Unmanaged item: the OS assigns the port at bind, so no race. `openshell` item: `select_free_port` reserves it (the item's `service_port`), because the sandbox policy names it before the run; it is released before MiDojo binds it, so another process can take it in between (see "The openshell runtime") |
 
 `select_free_port` picks a random port from 20000-32767, below the OS ephemeral
 range (macOS takes outgoing source ports from 49152-65535), and checks each
