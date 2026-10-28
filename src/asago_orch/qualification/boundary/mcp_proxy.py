@@ -13,8 +13,9 @@ tool's calls only. Any other tool's setup calls go to the target directly.
 
 An optional ``CallSink`` also receives each settled call, synchronously and
 before the reply bytes reach the client, so a consumer that holds the call
-list sees a call before the model sees its result. Without a sink the proxy
-behaves and records exactly as before.
+list sees a call before the model sees its result. A call left without a
+reply reaches the sink before the end of its session's stream reaches the
+client. Without a sink the proxy behaves and records exactly as before.
 """
 
 from __future__ import annotations
@@ -88,12 +89,15 @@ class SseStream:
         self._recorder = recorder
         self._token = token
         self._buffer = b""
+        self._closed = False
         self.session_id: str | None = None
 
     def close(self) -> None:
-        """Report that the session's stream has ended."""
+        """Report, once, that the session's stream has ended."""
 
-        self._recorder.on_close(self.session_id)
+        if not self._closed:
+            self._closed = True
+            self._recorder.on_close(self.session_id)
 
     def feed(self, data: bytes) -> None:
         text = self._buffer + data
@@ -388,6 +392,11 @@ class _Handler(QuietHandler):
                     stream.feed(data)
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
                 self.wfile.flush()
+            # Before the end reaches the client: an unanswered call is pushed
+            # to the sink first, as an answered one is before its reply. The
+            # ``finally`` close then does nothing; it covers a cut stream.
+            if stream is not None:
+                stream.close()
             self.wfile.write(b"0\r\n\r\n")
         except _STREAM_CUT:
             return

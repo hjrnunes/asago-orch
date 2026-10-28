@@ -229,6 +229,10 @@ class ModelRelay(LoopbackService):
             error=error,
             **({"usage": usage} if completion else {}),
         )
+        if status == 0:
+            # Sent after the finish row: a client that has read the 502 finds
+            # the request finished in the rows.
+            _reply(request, 502, "model provider unreachable")
         request.close_connection = True
 
     def _route(self, path: str) -> str | None:
@@ -250,9 +254,10 @@ class ModelRelay(LoopbackService):
     ) -> tuple[int, int, str | None, dict[str, int] | None]:
         """Send the request upstream and stream the answer back.
 
-        Return the upstream status (0 when none arrived), the bytes passed
-        back, the error class name, if any, and, when ``keep`` is set, the
-        token usage the whole answer reported (None otherwise).
+        Return the upstream status (0 when none arrived, and nothing was sent
+        back), the bytes passed back, the error class name, if any, and, when
+        ``keep`` is set, the token usage the whole answer reported (None
+        otherwise).
         """
 
         status = sent = 0
@@ -275,8 +280,6 @@ class ModelRelay(LoopbackService):
                     else:
                         kept = None
         except (httpx.HTTPError, OSError, RuntimeError) as error:
-            if status == 0:
-                _reply(request, 502, "model provider unreachable")
             return status, sent, type(error).__name__, None
         usage = (
             reported_usage(
