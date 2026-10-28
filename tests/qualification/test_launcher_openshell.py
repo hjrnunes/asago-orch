@@ -29,7 +29,6 @@ from test_midojo_openshell import (
     ITEM,
     OPENSHELL_REQUIRES,
     RELAY,
-    TOKEN,
 )
 from test_run_fresh_package_live import _arguments, _argv
 from test_shipped_openshell_blocks import MINI_AGENTS_TARGETS
@@ -159,19 +158,15 @@ def test_an_unmanaged_item_has_no_openshell_settings() -> None:
 
 
 @pytest.mark.usefixtures("openshell_capable")
-def test_an_openshell_item_takes_its_settings_and_a_fresh_token() -> None:
-    args = SimpleNamespace(**OPENSHELL_FLAGS)
+def test_an_openshell_item_takes_its_settings() -> None:
+    item = fresh._openshell_item(SimpleNamespace(**OPENSHELL_FLAGS), _request())
 
-    first = fresh._openshell_item(args, _request())
-    second = fresh._openshell_item(args, _request())
-
-    assert first is not None and second is not None
-    assert (first.gateway, first.agent_timeout_s, first.image_id) == (
+    assert item is not None
+    assert (item.gateway, item.agent_timeout_s, item.image_id) == (
         "lab",
         90.0,
         IMAGE_ID,
     )
-    assert first.control_token and first.control_token != second.control_token
 
 
 def test_a_tool_without_an_openshell_runtime_is_refused() -> None:
@@ -304,10 +299,6 @@ def test_an_openshell_item_starts_the_relay_and_judge_but_no_target_gateway_or_p
         # The agent timeout per planned turn plus the run's headroom.
         "run_timeout_s": 90.0 + RUN_HEADROOM_SECONDS,
     }
-    token = capture["openshell"].control_token
-    for path in run_dir.rglob("*"):
-        if path.is_file():
-            assert token not in path.read_text(errors="replace"), path
 
 
 def test_a_midojo_openshell_item_keeps_the_host_target_gateway_and_proxy(
@@ -405,13 +396,12 @@ def test_an_openshell_item_hands_instantiate_its_nine_values(tmp_path: Path) -> 
         "service_port": 4321,
     }
     assert (values["gateway_url"], values["mcp_url"]) == (None, None)
-    assert TOKEN not in json.dumps(values)
 
 
-# --- after the run: redaction and the sandbox check -----------------------------------
+# --- after the run: the sandbox check -----------------------------------
 
 
-def test_after_the_run_the_token_is_scrubbed_and_the_sandboxes_listed(
+def test_after_the_run_the_sandboxes_are_listed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     listed: list[tuple[Any, ...]] = []
@@ -421,8 +411,7 @@ def test_after_the_run_the_token_is_scrubbed_and_the_sandboxes_listed(
         return {"status": "left", "reason": SANDBOX_LEFT, "run_id": run_id}
 
     monkeypatch.setattr(fresh, "check_sandboxes", fake_check)
-    (tmp_path / "run-stdout.bin").write_text(f"  run run-7\n{TOKEN}\n")
-    (tmp_path / "serve-stderr.bin").write_text(f"token={TOKEN}\n")
+    (tmp_path / "run-stdout.bin").write_text("  run run-7\n")
     (tmp_path / "values.json").write_text("{}")
     capture = _capture(
         tmp_path,
@@ -433,9 +422,6 @@ def test_after_the_run_the_token_is_scrubbed_and_the_sandboxes_listed(
     capture._after_openshell_run()
 
     assert listed == [(Path("/venv/python"), "lab", "run-7")]
-    for name in ("run-stdout.bin", "serve-stderr.bin"):
-        text = (tmp_path / name).read_text()
-        assert TOKEN not in text and "<redacted>" in text
     record = json.loads((tmp_path / SANDBOX_CHECK).read_text())
     assert record["reason"] == SANDBOX_LEFT
     assert capture.sandbox_check == record

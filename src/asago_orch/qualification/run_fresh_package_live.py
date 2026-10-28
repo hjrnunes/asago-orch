@@ -18,15 +18,13 @@ MiDojo's host interception) still has the target, the gateway and the MCP
 proxy started on the host, as for an unmanaged item; any other openshell
 item starts none of them: the tool runs the target in a sandbox. The model
 relay, the judge proxy and the tool's control plane run on loopback, and the
-sandbox reaches the relay as ``host.openshell.internal``. The item's control
-token reaches the tool through the environment only, and the files the item
-captured are scrubbed of it. After the run the launcher lists the sandboxes
-left in the tool run's workspace (``openshell_sandbox_left`` fails a
-completed item) and keeps the record of the telemetry check the runner ran on
-the sandbox before its first turn (a failed check names the item's failure),
-and the gateway's request count comes from the sandbox's
-gateway, not the host's: the entry's own count when it has one
-(``sandbox_request_count``), else the receipt.
+sandbox reaches the relay as ``host.openshell.internal``. After the run the
+launcher lists the sandboxes left in the tool run's workspace
+(``openshell_sandbox_left`` fails a completed item) and keeps the record of
+the telemetry check the runner ran on the sandbox before its first turn (a
+failed check names the item's failure), and the gateway's request count comes
+from the sandbox's gateway, not the host's: the entry's own count when it has
+one (``sandbox_request_count``), else the receipt.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -101,16 +99,12 @@ from .frozen_runtime import _base_receipt
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .midojo_openshell import (
-    REDACTED_SUFFIX,
     RUN_GROUP_ALIVE,
     SANDBOX_CHECK,
     SANDBOX_TELEMETRY,
     OpenshellItem,
     check_sandboxes,
-    detach_redacted,
     midojo_run_id,
-    new_control_token,
-    redact_token,
     run_timeout,
     sandbox_failure,
     sandbox_values,
@@ -166,7 +160,7 @@ _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | None:
-    """Return the openshell item ``args`` asks for, with a fresh control token.
+    """Return the openshell item ``args`` asks for.
 
     None for an item of the default runtime. A tool that cannot run the
     target's items of the runtime (its ``runtime_gap``: for MiDojo, a target
@@ -207,7 +201,6 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
         gateway,
         timeout,
         image_id,
-        new_control_token(),
         hosts_target=hooks.openshell_hosts_target,
     )
 
@@ -933,14 +926,7 @@ class _LiveRunCapture:
                 target_config=_optional_path(args, "target_config"),
                 consumer_python=_optional_path(args, "consumer_python"),
                 target_declarations=getattr(args, "target_declarations", None),
-                **(
-                    {
-                        "runtime": RUNTIME_OPENSHELL,
-                        "control_token": openshell.control_token,
-                    }
-                    if openshell is not None
-                    else {}
-                ),
+                **({"runtime": RUNTIME_OPENSHELL} if openshell is not None else {}),
             ),
             module=configured_entry_module(
                 validation.request.tool, getattr(args, "config", None)
@@ -1064,7 +1050,9 @@ class _LiveRunCapture:
             )
         except RunGroupAlive as error:
             alive = error
-            raise ToolRunFailed(RUN_GROUP_ALIVE, None) from error
+            # An unmanaged item has no sandbox: it keeps the runner's reason.
+            reason = RUN_GROUP_ALIVE if self.openshell is not None else error.reason
+            raise ToolRunFailed(reason, None) from error
         finally:
             if self.openshell is not None:
                 self._after_openshell_run(alive)
@@ -1160,26 +1148,19 @@ class _LiveRunCapture:
             raise self.entry.run_failed(BUNDLE_DIGEST_MISMATCH, None)
 
     def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
-        """Scrub the control token from the captures; check no sandbox is left.
+        """Check that no sandbox is left; keep the sandbox's telemetry record.
 
         The record of the sandbox's telemetry check, which the runner left
         beside its result, is kept in the capture (``SANDBOX_TELEMETRY``).
 
-        The ``serve-*`` captures are settled (the runner stopped ``serve``), so
-        they are redacted in place. ``alive`` is the run's process group that
-        outlived the SIGKILL grace: a MiDojo process may still use a sandbox
-        or write a ``run-*`` capture. Each of those is then replaced by a
-        redacted copy (``detach_redacted``), so no file left in the run
-        directory holds the token; no sandbox is listed, and the check's
-        reason is ``openshell_run_group_alive``.
+        ``alive`` is the run's process group that outlived the SIGKILL grace:
+        a MiDojo process may still use a sandbox or write a ``run-*``
+        capture, so no sandbox is listed, and the check's reason is
+        ``openshell_run_group_alive``.
         """
 
         assert self.openshell is not None
-        token = self.openshell.control_token
-        redact_token(self._captures("serve-"), token)
         if alive is not None:
-            for path in self._captures("run-"):
-                detach_redacted(path, token)
             self.sandbox_check = {
                 "gateway": self.openshell.gateway,
                 "run_id": None,
@@ -1189,7 +1170,6 @@ class _LiveRunCapture:
             }
             write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
             return
-        redact_token(self._captures("run-"), token)
         run_id = midojo_run_id(
             self.entry.bundle_dir, self.capture_dir / "run-stdout.bin"
         )
@@ -1209,15 +1189,6 @@ class _LiveRunCapture:
         if isinstance(telemetry, dict):
             self.sandbox_telemetry = telemetry
             write_private_json(self.capture_dir / SANDBOX_TELEMETRY, telemetry)
-
-    def _captures(self, prefix: str) -> list[Path]:
-        """Return the phase captures whose names start with ``prefix``."""
-
-        return sorted(
-            path
-            for path in self.capture_dir.glob(f"{prefix}*")
-            if path.is_file() and not path.name.endswith(REDACTED_SUFFIX)
-        )
 
     def served_request_count(self) -> ServedCount:
         """Return the Responses requests the sandbox's gateway served.
@@ -1293,9 +1264,6 @@ class _LiveRunCapture:
             PREPARATION,
             VALUES,
             *self.entry.capture_names(),
-            # An openshell run whose group outlived SIGKILL leaves redacted
-            # copies of its captures instead (``detach_redacted``).
-            *(f"{name}{REDACTED_SUFFIX}" for name in self.entry.capture_names()),
             PARSED_RECEIPT,
             RECORDED_RECEIPT,
             OPENSHELL_EVIDENCE,
@@ -1379,10 +1347,7 @@ def _launcher_controls(
 
 
 def _runtime_record(openshell: OpenshellItem, route: Any) -> dict[str, Any]:
-    """Return what the launcher's controls record of an openshell item.
-
-    The control token is never recorded.
-    """
+    """Return what the launcher's controls record of an openshell item."""
 
     return {
         "tool_runtime": RUNTIME_OPENSHELL,
@@ -1838,7 +1803,10 @@ def _arguments() -> argparse.ArgumentParser:
         "--openshell-agent-timeout",
         type=_positive_seconds,
         default=None,
-        help="With --tool-runtime openshell: seconds the agent may run per evaluation.",
+        help=(
+            "With --tool-runtime openshell: seconds each run of the agent "
+            "command (one per turn) may take."
+        ),
     )
     parser.add_argument(
         "--openshell-image-id",

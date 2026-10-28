@@ -209,7 +209,8 @@ tools:
     # `asago-orch run --midojo-runtime` overrides it for one run.
     runtime: unmanaged
     # The openshell runtime's settings: the OpenShell gateway (cluster) name,
-    # and the seconds one evaluation's agent command may run in its sandbox.
+    # and the seconds each run of the agent command (one per turn) may take in
+    # its sandbox.
     openshell:
       gateway: openshell
       agent_timeout: 600

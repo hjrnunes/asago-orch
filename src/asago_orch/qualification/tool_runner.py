@@ -12,13 +12,15 @@ Each phase writes ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and
 bundle; ``stem`` is ``Phase.capture_stem``.
 
 A ``run`` phase with ``process_group`` starts in a session of its own. When it
-exits or times out, the runner signals the whole group (SIGTERM, then SIGKILL
-after ``STOP_GRACE_SECONDS``) and waits until no live process of it is left,
-so a child the phase started cannot keep running or writing its captures
-after ``run_tool`` returns. The session leader is reaped only after that: its
-unreaped exit keeps the group's ID from being reused, so the signals never
-reach an unrelated group. A group still alive after the SIGKILL grace raises
-``RunGroupAlive``; the phase's captures are then not settled.
+exits or times out, or an exception unwinds the wait (the launcher's SIGTERM
+exit, a ``KeyboardInterrupt``), the runner signals the whole group (SIGTERM,
+then SIGKILL after ``STOP_GRACE_SECONDS``) and waits until no live process of
+it is left, so a child the phase started cannot keep running or writing its
+captures after ``run_tool`` returns or raises. The session leader is reaped
+only after that: its unreaped exit keeps the group's ID from being reused, so
+the signals never reach an unrelated group. A group still alive after the
+SIGKILL grace raises ``RunGroupAlive``; the phase's captures are then not
+settled.
 """
 
 from __future__ import annotations

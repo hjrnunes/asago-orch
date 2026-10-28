@@ -322,6 +322,7 @@ def test_the_one_phase_runs_the_episode_runner_in_midojos_interpreter(
 
     assert run.name == "run"
     assert run.ready is None
+    assert run.process_group is True
     assert run.cwd == bundle
     assert run.argv == (
         str(entry.tool_python),
