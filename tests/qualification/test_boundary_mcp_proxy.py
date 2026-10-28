@@ -333,6 +333,19 @@ def test_recorder_ignores_bodies_that_are_not_json_rpc() -> None:
     assert [(c["session"], c["name"]) for c in recorder.calls()] == [(None, "x")]
 
 
+def test_a_stream_reports_its_end_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = McpCallRecorder()
+    ended: list[str | None] = []
+    monkeypatch.setattr(recorder, "on_close", ended.append)
+    stream = recorder.stream()
+    stream.feed(b"event: endpoint\ndata: /messages/?session_id=aa\n\n")
+
+    stream.close()
+    stream.close()
+
+    assert ended == ["aa"]
+
+
 def test_stopping_twice_and_writing_without_calls_is_safe(tmp_path: Path) -> None:
     proxy = mcp_proxy.McpRecordingProxy("http://127.0.0.1:9/sse")
     proxy.start()

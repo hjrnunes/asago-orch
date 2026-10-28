@@ -230,6 +230,22 @@ def test_a_call_with_no_reply_is_pushed_at_stream_close_as_no_response() -> None
     ]
 
 
+def test_the_no_response_push_finishes_before_the_stream_end_is_read() -> None:
+    sink = FakeSink(delay=0.3)
+    with StubSseMcp() as upstream:
+        with McpRecordingProxy(upstream.url, sink=sink) as proxy:
+            client = SseClient(proxy.port, {TOKEN_HEADER: "T1"})
+            client.call(1, "hang")
+            upstream.end_stream(client.session)
+            client.wait_closed()
+            closed_at = time.monotonic()
+            client.close()
+
+    [(_token, _record, pushed_at)] = sink.pushes
+    assert pushed_at <= closed_at
+    assert [c["sink"] for c in proxy.calls()] == ["ok"]
+
+
 def test_a_call_still_open_when_the_proxy_stops_is_marked_failed() -> None:
     sink = FakeSink()
     with StubSseMcp() as upstream:
