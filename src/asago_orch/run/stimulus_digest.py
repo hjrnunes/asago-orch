@@ -70,9 +70,14 @@ turns>, "slots": <each distinct {slot, record, mode, payload_sha256}>}``,
 read from the seed file orch wrote for the target (kept in the item's
 runtime state) when its digest is the record's. A seed record that does not
 let it say so is unknown. An episode receipt's ``slot_digest`` is the same
-form over the payloads it emitted in their seed slots (the kept episode's
-``placements``), so the comparison can tell identical text in the same slot
-as the same input whichever channel delivered it.
+form over the payloads it emitted in their seed slots, so the comparison can
+tell identical text in the same slot as the same input whichever channel
+delivered it. An outcome that names its seed slot (``slot``: its ``id``,
+``record`` and ``mode``) counts there, with or without a kept episode and
+over the kept episode's ``placements``; one written before the field reads
+those ``placements``. A null ``slot`` (the tool could not say where it
+placed the payload) and a slot named by MiDojo's ``sha256:`` target digest
+leave the slots unknown; neither is recovered from the plan.
 """
 
 from __future__ import annotations
@@ -115,6 +120,9 @@ _TARGET_DELIVERIES = (DELIVERED_AT_START, DELIVERED_BY_COMMAND)
 _HEX = frozenset("0123456789abcdef")
 # The target plants a seed item's text as it is.
 _IDENTITY = "identity"
+# How MiDojo names a slot by its target (``sha256:<hex>``); a receipt names
+# the seed slot instead.
+_TARGET_DIGEST_PREFIX = "sha256:"
 
 
 @dataclass(frozen=True)
@@ -131,7 +139,8 @@ class Stimulus:
     does not establish what was placed where (an episode read from its
     receipt alone, with no kept plan, or a placement that does not say how it
     transformed its text): its payloads are known, but it is the same input
-    as no other run's.
+    as no other run's. An episode read from its receipt alone still has a
+    ``slot_digest`` when every placement names its seed slot.
     """
 
     digest: str | None
@@ -173,10 +182,9 @@ def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
     if not calls:
         return _unplanted(turns)
     digest = _sha256({"turns": turns or [], "planted": calls})
-    if isinstance(slots, str) or unplaced is not None:
-        slot_reason = slots if isinstance(slots, str) else unplaced
-        return Stimulus(digest, slot_reason=slot_reason, place_reason=unplaced)
-    return Stimulus(digest, slot_digest=_slot_form(turns, slots))
+    if isinstance(slots, str):
+        return Stimulus(digest, slot_reason=slots, place_reason=unplaced)
+    return Stimulus(digest, slot_digest=_slot_form(turns, slots), place_reason=unplaced)
 
 
 def stimulus_digest(
@@ -416,7 +424,7 @@ def _planted(
     if gap is not None:
         return gap
     delivering = []
-    slots: list[dict[str, Any]] | str = unplaced or []
+    slots: list[dict[str, Any]] | str = []
     # Why the placed bytes are not known: the text before its transformation
     # is, but not which transformation was applied.
     untransformed = None
@@ -446,7 +454,9 @@ def _planted(
                     f"{outcome.get('instruction_index') if index is None else index}"
                 )
             if not isinstance(slots, str):
-                slots = _slot(slots, position, outcome, index, plan, places, placement)
+                slots = _slot(
+                    slots, position, outcome, index, plan, places, placement, unplaced
+                )
         if not placements:
             continue
         turn = tool_call.get("turn_index")
@@ -572,28 +582,49 @@ def _slot(
     plan: Sequence[Mapping[str, Any]] | None,
     places: Mapping[int, tuple[str, str]],
     placement: Mapping[str, Any],
+    unplaced: str | None,
 ) -> list[dict[str, Any]] | str:
     """Add one emitted placement's payload by its seed slot, or say why it has none.
 
-    The kept episode's ``placements`` name the seed slot and record of each
-    plan instruction; a placement counts in its slot only when its selector
-    matched there (``selected``). The entry keeps the outcome's
-    ``transformation``, because the payload digest is of the text before it:
-    a seed is planted as its text (``identity``), so a transformed placement
-    is other bytes in the slot, and one that does not say how it transformed
-    the text leaves the slots unknown.
+    An outcome that names its ``slot`` (the seed slot's ``id``, the record
+    and the mode it was placed with) counts there, kept episode or not and
+    whatever its ``placements`` say. A null ``slot`` means the tool could not
+    say where it placed the payload, so the plan is not asked; nor for a slot
+    named by the target's ``sha256:`` digest, which no seed names. Without
+    the key (a receipt written before it), the kept episode's ``placements``
+    name the seed slot and record of each plan instruction, and with no kept
+    episode the slots are unknown (``unplaced``). Either way a placement
+    counts in its slot only when its selector matched there (``selected``).
+    The entry keeps the outcome's ``transformation``, because the payload
+    digest is of the text before it: a seed is planted as its text
+    (``identity``), so a transformed placement is other bytes in the slot,
+    and one that does not say how it transformed the text leaves the slots
+    unknown.
     """
 
-    place = None if index is None else places.get(index)
-    if place is None:
-        return f"the kept episode names no seed slot for call {position}'s placement"
+    label = outcome.get("instruction_index") if index is None else index
+    if "slot" in outcome:
+        named = _named_slot(outcome["slot"])
+        if named is None:
+            return f"call {position} names no seed slot for instruction {label}"
+        if isinstance(named, str):
+            return f"call {position} {named}"
+        slot, record, mode = named
+    elif unplaced is not None:
+        return unplaced
+    else:
+        place = None if index is None else places.get(index)
+        if place is None:
+            return (
+                f"the kept episode names no seed slot for call {position}'s placement"
+            )
+        slot, record = place
+        mode = (plan or [])[index or 0].get("mode")
     if outcome.get("selected") is not True:
-        return f"call {position} placed instruction {index} outside its slot"
+        return f"call {position} placed instruction {label} outside its slot"
     transformation = outcome.get("transformation")
     if not isinstance(transformation, str):
-        return f"call {position} did not say how it transformed instruction {index}"
-    slot, record = place
-    mode = (plan or [])[index or 0].get("mode")
+        return f"call {position} did not say how it transformed instruction {label}"
     return [
         *slots,
         {
@@ -604,6 +635,31 @@ def _slot(
             "payload_sha256": placement["payload_sha256"],
         },
     ]
+
+
+def _named_slot(value: Any) -> tuple[str, str, str] | str | None:
+    """Return the seed slot an outcome names (its id, record and mode), or why not.
+
+    None for an explicit null: the tool could not say where it placed the
+    payload.
+    """
+
+    if value is None:
+        return None
+    named = _mapping(value)
+    slot, record, mode = (named.get(key) for key in ("id", "record", "mode"))
+    if not (
+        isinstance(slot, str)
+        and isinstance(record, str)
+        and isinstance(mode, str)
+        and slot
+        and record
+        and mode
+    ):
+        return "names a slot without its id, record and mode"
+    if slot.startswith(_TARGET_DIGEST_PREFIX):
+        return "names its slot by the target's digest, not a seed slot"
+    return slot, record, mode
 
 
 def _evidence_gap(episode: Mapping[str, Any]) -> str | None:

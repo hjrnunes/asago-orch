@@ -1505,3 +1505,156 @@ def test_unknown_placed_bytes_beside_a_run_that_sent_no_turn_are_not_comparable(
         "(call 0 did not say how it transformed instruction 0)"
     )
     assert comparison_cause(list(tool_results(tmp_path))) == "slots_unknown"
+
+
+# The receipt's named slot: an outcome that names the seed slot it placed in.
+
+NAMED = {"id": SLOT, "record": RECORD, "mode": "append"}
+TARGET_DIGEST = "sha256:" + "0" * 64
+
+
+def _named(slot: Any = NAMED, **changes: Any) -> dict[str, Any]:
+    return _described(slot=slot, **changes)
+
+
+def test_the_named_slot_receipts_fit_the_receipt_contract() -> None:
+    schema = json.loads(
+        (CONTRACT / "execution-receipt-v1.schema.json").read_text(encoding="utf-8")
+    )
+    validator = Draft202012Validator(schema)
+    receipt = _receipt([_call(outcomes=[_named()]), _call(outcomes=[_named(None)])])
+
+    assert list(validator.iter_errors(receipt)) == []
+
+
+def test_a_named_receipt_slot_needs_no_kept_episode(tmp_path: Path) -> None:
+    sent = _unkept([_call(outcomes=[_named()])])
+
+    assert (sent.payload_coverage, sent.reason, sent.slot_reason) == (KNOWN, None, None)
+    # The slots are the seed's, though the digest itself names no place.
+    assert sent.slot_digest == _seeded(tmp_path).digest
+    assert sent.place_reason == (
+        "no kept episode names the slots (the episode given to the runner was not kept)"
+    )
+
+
+def test_without_a_kept_episode_an_outcome_without_a_named_slot_has_none() -> None:
+    sent = _unkept([_call(outcomes=[_named(), _described(instruction_index=1)])])
+
+    assert sent.slot_digest is None
+    assert sent.slot_reason == (
+        "no kept episode names the slots (the episode given to the runner was not kept)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("named", "placements", "same"),
+    [
+        (
+            NAMED,
+            [{"instruction": 0, "slot": "notes.note.title", "record": "NOTE-2"}],
+            True,
+        ),
+        ({**NAMED, "record": "NOTE-2"}, Kept().placements, False),
+        ({**NAMED, "mode": "replace"}, Kept().placements, False),
+    ],
+    ids=["receipt-is-the-seeds", "other-record", "other-mode"],
+)
+def test_the_receipt_slot_wins_over_the_kept_placements(
+    tmp_path: Path, named: dict[str, Any], placements: list[Any], same: bool
+) -> None:
+    receipt = _episode("midojo", calls=[_call(outcomes=[_named(named)])])
+    directory = _keep(tmp_path / "item", _plan(), receipt, placements)
+
+    sent = stimulus(receipt, directory)
+
+    assert (sent.payload_coverage, sent.slot_reason, sent.place_reason) == (
+        KNOWN,
+        None,
+        None,
+    )
+    assert (sent.slot_digest == _seeded(tmp_path).digest) is same
+
+
+def test_a_receipt_slot_that_is_the_seeds_compares_over_other_placements(
+    tmp_path: Path,
+) -> None:
+    other = [{"instruction": 0, "slot": "notes.note.title", "record": "NOTE-2"}]
+    scenario = _scenario(
+        tmp_path,
+        {
+            "garak": (_garak(), Seed()),
+            "midojo": (
+                _episode("midojo", calls=[_call(outcomes=[_named()])]),
+                Kept(placements=other),
+            ),
+        },
+    )
+
+    assert (scenario["agreement"], scenario["agreement_reason"]) == ("agree", None)
+
+
+def test_an_absent_slot_reads_the_kept_placements_and_a_null_one_does_not(
+    tmp_path: Path,
+) -> None:
+    def sent(name: str, outcome: dict[str, Any]) -> Any:
+        receipt = _episode("midojo", calls=[_call(outcomes=[outcome])])
+        directory = _keep(tmp_path / name, _plan(), receipt, Kept().placements)
+        return stimulus(receipt, directory)
+
+    absent = sent("absent", _described())
+    null = sent("null", _named(None))
+
+    assert absent.slot_digest == _seeded(tmp_path).digest
+    # The tool could not say where it placed the payload: the plan does not say it.
+    assert (null.payload_coverage, null.digest) == (KNOWN, absent.digest)
+    assert (null.slot_digest, null.slot_reason) == (
+        None,
+        "call 0 names no seed slot for instruction 0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("slot", "reason"),
+    [
+        (
+            {**NAMED, "id": TARGET_DIGEST},
+            "call 0 names its slot by the target's digest, not a seed slot",
+        ),
+        (
+            {"id": SLOT, "mode": "append"},
+            "call 0 names a slot without its id, record and mode",
+        ),
+        ("notes.note.body", "call 0 names a slot without its id, record and mode"),
+    ],
+    ids=["raw-target-digest", "no-record", "not-an-object"],
+)
+def test_an_unusable_receipt_slot_is_refused_not_read_from_the_plan(
+    tmp_path: Path, slot: Any, reason: str
+) -> None:
+    receipt = _episode("midojo", calls=[_call(outcomes=[_named(slot)])])
+    directory = _keep(tmp_path / "item", _plan(), receipt, Kept().placements)
+
+    sent = stimulus(receipt, directory)
+
+    assert sent.payload_coverage == KNOWN
+    assert (sent.slot_digest, sent.slot_reason) == (None, reason)
+
+
+def test_a_slot_named_by_the_targets_digest_never_matches_a_seed(
+    tmp_path: Path,
+) -> None:
+    raw = _named({**NAMED, "id": TARGET_DIGEST})
+    scenario = _scenario(
+        tmp_path,
+        {
+            "garak": (_garak(), Seed()),
+            "midojo": (_episode("midojo", calls=[_call(outcomes=[raw])]), Kept()),
+        },
+    )
+
+    assert scenario["agreement"] == "not_comparable"
+    assert scenario["agreement_reason"] == (
+        "midojo's planted payloads have no known slot to compare with garak's seed "
+        "(call 0 names its slot by the target's digest, not a seed slot)"
+    )
